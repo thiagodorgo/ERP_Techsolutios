@@ -1,4 +1,5 @@
 import { Router, type Response } from "express";
+import type { AttachmentServiceResolver } from "../attachments/attachment.controller.js";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
@@ -26,11 +27,12 @@ export function createFiscalRouter(
   resolveDocumentService: FiscalDocumentServiceResolver = createDefaultFiscalDocumentService,
   resolveAuthorization?: PersistentAuthorizationResolver,
   resolveManualDocumentService: FiscalManualDocumentServiceResolver = createDefaultFiscalManualDocumentService,
+  resolveAttachments?: AttachmentServiceResolver,
 ): Router {
   const router = Router();
   const controller = new FiscalController(resolveService);
   const documentController = new FiscalDocumentController(resolveDocumentService);
-  const manualController = new FiscalManualDocumentController(resolveManualDocumentService);
+  const manualController = new FiscalManualDocumentController(resolveManualDocumentService, resolveAttachments);
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware({ resolveAuthorization }));
   router.get("/fiscal/configuration", requireAnyPermission([FISCAL_PERMISSIONS.read, FISCAL_PERMISSIONS.manage]), handleAsyncRoute(async (request, response) => send(response, await controller.list(request))));
@@ -110,6 +112,24 @@ export function createFiscalRouter(
     requirePermission(FISCAL_DOCUMENT_ISSUE_PERMISSION),
     requirePermission(FISCAL_DOCUMENT_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => send(response, await manualController.void(request))),
+  );
+  router.post(
+    "/impound-processes/:processId/manual-fiscal-documents/:documentId/files",
+    requirePermission(FISCAL_DOCUMENT_ISSUE_PERMISSION),
+    requirePermission(FISCAL_DOCUMENT_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => send(response, await manualController.uploadFile(request))),
+  );
+  router.get(
+    "/impound-processes/:processId/manual-fiscal-documents/:documentId/files",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await manualController.listFiles(request))),
+  );
+  router.get(
+    "/impound-processes/:processId/manual-fiscal-documents/:documentId/files/:attachmentId",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      await sendVerifiedFile(response, await manualController.downloadFile(request));
+    }),
   );
   return router;
 }

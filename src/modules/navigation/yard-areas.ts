@@ -670,6 +670,15 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /impound-processes/:processId/manual-fiscal-documents/:documentId/void",
   ]),
   ...area({
+    area: "notas-fiscais", class: "SEPARA", owner: null,
+    reach: ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse"],
+    evidence: "tests/n9-notamao3-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/manual-fiscal-documents/:documentId/files",
+    "GET /impound-processes/:processId/manual-fiscal-documents/:documentId/files",
+    "GET /impound-processes/:processId/manual-fiscal-documents/:documentId/files/:attachmentId",
+  ]),
+  ...area({
     area: "regras-fiscais", class: "SEPARA", owner: null,
     reach: ["fiscal_config:manage", "fiscal_documents:read"],
     evidence: "tests/b-seg-rotas-fiscal-config-patio-db.test.ts",

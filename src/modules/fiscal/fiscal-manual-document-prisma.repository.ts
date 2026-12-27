@@ -96,7 +96,7 @@ function registrationRace(error: unknown): RegistrationRace | undefined {
   return match && new RegistrationRace(match.reason, error);
 }
 
-async function lockProcess(tx: Tx, tenantId: string, processId: string): Promise<ManualFiscalProcess | undefined> {
+export async function lockProcess(tx: Tx, tenantId: string, processId: string): Promise<ManualFiscalProcess | undefined> {
   const [row] = await tx.$queryRaw<Array<{ id: string; yard_id: string | null; status: string }>>`
     SELECT id, yard_id, status FROM impound_processes
     WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
@@ -163,6 +163,14 @@ async function writeAudit(tx: Tx, entry: FiscalManualDocumentAudit): Promise<voi
       metadata: entry.metadata,
     },
   });
+}
+
+export async function findManualFiscalAttachmentTarget(tx: Tx, tenantId: string, documentId: string) {
+  const row = await tx.fiscalManualDocument.findFirst({
+    where: { tenant_id: tenantId, id: documentId },
+    select: { id: true, process_id: true },
+  });
+  return row && { id: row.id, processId: row.process_id };
 }
 
 export class PrismaFiscalManualDocumentRepository implements FiscalManualDocumentRepository {
@@ -242,6 +250,10 @@ export class PrismaFiscalManualDocumentRepository implements FiscalManualDocumen
       });
       return rows.map(mapDocument);
     });
+  }
+
+  async findAttachmentTarget(tenantId: string, documentId: string) {
+    return (await withTenantRls(this.prisma, tenantId, (tx) => findManualFiscalAttachmentTarget(tx, tenantId, documentId))) ?? undefined;
   }
 
   async findById(tenantId: string, processId: string, documentId: string): Promise<FiscalManualDocument | undefined> {

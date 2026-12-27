@@ -59,6 +59,17 @@ export class FiscalManualDocumentService {
     return this.write(() => this.documents.void(input, authorization));
   }
 
+  async attachmentTarget(actor: FiscalActor, documentId: string, expectedProcessId?: string) {
+    const notFound = "document_not_found";
+    if (!UUID_PATTERN.test(documentId)) throw new FiscalManualDocumentError(404, notFound);
+    const note = await this.documents.findAttachmentTarget(actor.tenantId, documentId);
+    if (!note || (expectedProcessId !== undefined && note.processId !== expectedProcessId)) {
+      throw new FiscalManualDocumentError(404, notFound);
+    }
+    await this.assertProcessScope(actor, note.processId, this.authorization(actor, notFound), notFound);
+    return note;
+  }
+
   private actionContext(actor: FiscalActor, processId: string) {
     return { tenantId: actor.tenantId, actorId: actor.userId, processId, now: this.clock() };
   }
@@ -132,20 +143,25 @@ export function createDefaultFiscalManualDocumentService(): Promise<FiscalManual
   return service;
 }
 
-async function createMemoryFiscalManualDocumentService(): Promise<FiscalManualDocumentService> {
+async function loadMemoryProcess(tenantId: string, processId: string) {
   const { getMemoryImpoundRepositoryForTests } = await import("../impound/impound.service.js");
-  const processes = getMemoryImpoundRepositoryForTests();
-  const loadProcess = async (tenantId: string, processId: string) => {
-    const process = await processes.findProcessById(tenantId, processId);
-    return process && { id: process.id, tenantId, yardId: process.yardId ?? null, status: process.status };
-  };
-  const issued = getMemoryFiscalDocumentRepositoryForTests();
+  const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
+  return process && { id: process.id, tenantId, yardId: process.yardId ?? null, status: process.status };
+}
+
+const memoryDocuments = new InMemoryFiscalManualDocumentRepository({
+  loadProcess: loadMemoryProcess,
+  issuedUsesAccessKey: (tenantId, key) => getMemoryFiscalDocumentRepositoryForTests().hasActiveAccessKey(tenantId, key),
+});
+
+export function getMemoryFiscalManualDocumentRepository() {
+  return memoryDocuments;
+}
+
+async function createMemoryFiscalManualDocumentService(): Promise<FiscalManualDocumentService> {
   return new FiscalManualDocumentService(
-    new InMemoryFiscalManualDocumentRepository({
-      loadProcess,
-      issuedUsesAccessKey: (tenantId, key) => issued.hasActiveAccessKey(tenantId, key),
-    }),
-    loadProcess,
+    memoryDocuments,
+    loadMemoryProcess,
     new AllowMemoryFiscalYardAuthorizer(),
     new AllowMemoryFiscalOrgAuthorizer(),
   );

@@ -22,6 +22,7 @@ import {
   AttachmentError,
   CUSTODY_DOCUMENT_ENTITY_TYPE,
   CUSTODY_DOCUMENT_TYPES,
+  FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE,
   USER_TERM_IDENTITY_DOCUMENT_TYPES,
   USER_TERM_IDENTITY_ENTITY_TYPE,
   USER_PROFILE_PHOTO_ENTITY_TYPE,
@@ -129,6 +130,7 @@ export class AttachmentService {
     try {
       const attachment = await this.repository.createAttachment({
         tenantId: actor.tenantId,
+        ...(entityType === FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE ? { actor } : {}),
         entityType,
         entityId,
         fileUrl: stored.fileUrl,
@@ -156,8 +158,14 @@ export class AttachmentService {
     }
   }
 
-  async getAttachmentDownload(actor: AttachmentActorContext, attachmentIdRaw: string): Promise<AttachmentDownload> {
-    const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (a, descriptor) => this.requireReadPermissions(a, descriptor));
+  async getAttachmentDownload(
+    actor: AttachmentActorContext,
+    attachmentIdRaw: string,
+    expectedTarget?: Pick<Attachment, "entityType" | "entityId">,
+  ): Promise<AttachmentDownload> {
+    const attachment = await this.loadOwnedAttachment(
+      actor, attachmentIdRaw, (a, descriptor) => this.requireReadPermissions(a, descriptor), expectedTarget,
+    );
     // Gate de download (RN-ANEXO-04, forward-compat AV-assíncrono): só 'stored' pode ser baixado.
     if (attachment.status !== "stored") {
       throw new AttachmentError(409, "ATTACHMENT_NOT_READY", "attachment_not_ready", "Attachment is not ready for download.");
@@ -283,6 +291,9 @@ export class AttachmentService {
 
   async deleteAttachment(actor: AttachmentActorContext, attachmentIdRaw: string): Promise<Attachment> {
     const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (a, descriptor) => this.requireWritePermissions(a, descriptor, descriptor.permUpdate));
+    if (attachment.entityType === FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE) {
+      throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_manual_document", "Os arquivos da nota lançada à mão são mantidos.");
+    }
     // B-LEG-M03-04b (F2b) — logo congelado num recibo de quitação: o recibo é imutável e não se apaga, então o
     // anexo marcado (pela PK já carregada, sem consultar receipt_snapshot) nunca sofre exclusão lógica nem física.
     // Troca/remoção do logo da filial segue desvinculando-o da filial; linha e blob ficam para a reimpressão.
@@ -314,11 +325,13 @@ export class AttachmentService {
     actor: AttachmentActorContext,
     attachmentIdRaw: string,
     authorize: (actor: AttachmentActorContext, descriptor: AttachmentEntityDescriptor) => void,
+    expectedTarget?: Pick<Attachment, "entityType" | "entityId">,
   ): Promise<Attachment> {
     const attachmentId = parseRequiredUuid(attachmentIdRaw, "attachmentId");
     const attachment = await this.repository.findById(actor.tenantId, attachmentId);
-    if (!attachment) {
-      throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
+    if (!attachment || (expectedTarget &&
+      (attachment.entityType !== expectedTarget.entityType || attachment.entityId !== expectedTarget.entityId))) {
+      throw this.attachmentNotFound();
     }
     const descriptor = this.resolver.descriptorFor(attachment.entityType);
     if (!descriptor) {
@@ -338,7 +351,7 @@ export class AttachmentService {
   // documentType é metadado SÓ de custody_document; valor fora do enum é recusado (422) — nunca gravado. Para outras entidades o campo é ignorado (mesmo padrão de stage/position).
   private buildAttachmentMetadata(entityType: string, upload: AttachmentUpload): Record<string, unknown> {
     const metadata: Record<string, unknown> = {};
-    if (upload.description) {
+    if (upload.description && entityType !== FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE) {
       metadata.description = upload.description;
     }
     if (upload.documentType && entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {

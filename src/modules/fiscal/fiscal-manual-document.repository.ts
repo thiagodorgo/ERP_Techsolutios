@@ -21,6 +21,7 @@ export interface FiscalManualDocumentRepository {
   void(input: VoidFiscalManualDocumentInput, context: FiscalManualDocumentAuthorization): Promise<FiscalManualDocumentResult>;
   listByProcess(tenantId: string, processId: string, scope?: FiscalManualListScope): Promise<readonly FiscalManualDocument[]>;
   findById(tenantId: string, processId: string, documentId: string): Promise<FiscalManualDocument | undefined>;
+  findAttachmentTarget(tenantId: string, documentId: string): Promise<Pick<FiscalManualDocument, "id" | "processId"> | undefined>;
 }
 
 export type ManualFiscalProcess = {
@@ -202,6 +203,16 @@ export class InMemoryFiscalManualDocumentRepository implements FiscalManualDocum
       .filter((document) => document.tenantId === tenantId && document.processId === processId)
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))
       .map((document) => structuredClone(document));
+  }
+
+  async findAttachmentTarget(tenantId: string, documentId: string) {
+    const note = this.documents.get(documentId);
+    return note?.tenantId === tenantId ? { id: note.id, processId: note.processId, status: note.status } : undefined;
+  }
+
+  // Compartilha a fila de escrita com a anulação para conferir estado e gravar o arquivo em memória.
+  withAttachmentTarget<T>(tenantId: string, documentId: string, write: (status: FiscalManualDocument["status"] | undefined) => Promise<T>) {
+    return this.serialize(async () => write((await this.findAttachmentTarget(tenantId, documentId))?.status));
   }
 
   async findById(tenantId: string, processId: string, documentId: string): Promise<FiscalManualDocument | undefined> {

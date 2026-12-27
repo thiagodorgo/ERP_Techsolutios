@@ -10,7 +10,7 @@ import {
   isMultipartAttachmentRequest,
   parseMultipartAttachmentRequest,
 } from "./attachment.storage.js";
-import { AttachmentError } from "./attachment.types.js";
+import { AttachmentError, FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE } from "./attachment.types.js";
 
 export type AttachmentServiceResolver = () => Promise<AttachmentService>;
 
@@ -55,7 +55,7 @@ export class AttachmentController {
       metadata: {
         attachmentId: attachment.id,
         entityType: attachment.entityType,
-        fileName: attachment.fileName,
+        ...(attachment.entityType !== FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE && { fileName: attachment.fileName }),
         extension: attachment.extension,
         contentType: attachment.contentType,
         sizeBytes: attachment.sizeBytes,
@@ -90,7 +90,11 @@ export class AttachmentController {
   }
 
   private async resolveServiceWithActor(request: Request) {
-    return [await this.resolveService(), requireTenantContext(request)] as const;
+    return [await this.resolveService(), {
+      ...requireTenantContext(request),
+      email: request.actor?.email,
+      authType: request.actor?.authType,
+    }] as const;
   }
 }
 

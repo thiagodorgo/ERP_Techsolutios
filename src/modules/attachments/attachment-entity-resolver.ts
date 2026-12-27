@@ -1,3 +1,4 @@
+import type { FiscalManualDocumentServiceResolver } from "../fiscal/fiscal-manual-document.controller.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { canManageUserTarget, canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
@@ -5,6 +6,7 @@ import type { UsersReach } from "../core-saas/access-scope/user-target-reach.js"
 import {
   AttachmentError,
   CUSTODY_DOCUMENT_ENTITY_TYPE,
+  FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE,
   USER_TERM_IDENTITY_ENTITY_TYPE,
   OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,
   OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,
@@ -86,7 +88,8 @@ async function resolveVia<T extends { readonly id: string }>(
 
 let defaultResolver: AttachmentEntityResolver | undefined;
 
-export function createDefaultAttachmentEntityResolver(): AttachmentEntityResolver {
+export function createDefaultAttachmentEntityResolver(resolveManualFiscal?: FiscalManualDocumentServiceResolver): AttachmentEntityResolver {
+  if (resolveManualFiscal) return buildDefaultResolver(undefined, resolveManualFiscal);
   defaultResolver ??= buildDefaultResolver();
   return defaultResolver;
 }
@@ -110,7 +113,13 @@ export function resetAttachmentEntityResolverForTests(): void {
   coreServicePromise = undefined;
 }
 
-function buildDefaultResolver(userReach?: AttachmentUserReachReader): AttachmentEntityResolver {
+function buildDefaultResolver(
+  userReach?: AttachmentUserReachReader,
+  resolveManualFiscal: FiscalManualDocumentServiceResolver = async () => {
+    const { createDefaultFiscalManualDocumentService } = await import("../fiscal/fiscal-manual-document.service.js");
+    return createDefaultFiscalManualDocumentService();
+  },
+): AttachmentEntityResolver {
   const registry = new Map<string, AttachmentEntityDescriptor>();
 
   // Os 4 tipos da Frota (dano, multa, seguro, manutenção) pedem também a TELA da Frota, liberada por pessoa: sem ela o
@@ -222,6 +231,14 @@ function buildDefaultResolver(userReach?: AttachmentUserReachReader): Attachment
       });
       if (!writable) throw new AttachmentError(404, "ATTACHMENT_ENTITY_NOT_FOUND", "entity_not_found", "The target entity was not found.");
     },
+  });
+
+  registry.set(FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE, {
+    permRead: "fiscal_documents:read",
+    permCreate: "fiscal_documents:issue",
+    permUpdate: "fiscal_documents:issue",
+    additionalWritePermissions: ["screen:patios:processo:nfse"],
+    get: (actor, entityId) => resolveVia(async () => (await resolveManualFiscal()).attachmentTarget(actor, entityId)),
   });
 
   // B-LEG-M01-08 — arquivo (PDF/imagem) do ofício recebido pelo processo de custódia. Mesmo eixo das rotas do ofício:
