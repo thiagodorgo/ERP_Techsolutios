@@ -163,6 +163,12 @@ function isPatioAdjustmentEvent(event: StripeEvent): boolean {
   return event.type === "charge.refunded" || isDisputeEvent(event);
 }
 
+function captureMovementIdFromEvent(event: StripeEvent): string | undefined {
+  if (event.type === "payment_intent.succeeded") return undefined;
+  const movement = event.data?.object?.balance_transaction;
+  return typeof movement === "string" ? movement : movement?.id;
+}
+
 function timestampOf(seconds: unknown): string | undefined {
   if (!isPositiveCents(seconds)) return undefined;
   const instant = new Date(seconds * 1000);
@@ -402,9 +408,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
 
     const fullCapture = capture?.capturedCents === charge.amount_captured && capture.previousCapturedCents === undefined;
     // Para um incremento, a associação precisa vir da fotografia do evento, não do acumulado atual.
-    const eventMovement = !adjustmentEvent && capture && event.type !== "payment_intent.succeeded"
-      ? event.data?.object?.balance_transaction : undefined;
-    const eventMovementId = typeof eventMovement === "string" ? eventMovement : eventMovement?.id;
+    const eventMovementId = !adjustmentEvent && capture ? captureMovementIdFromEvent(event) : undefined;
     const specific = isResourceId(eventMovementId, "txn_") && capture && !fullCapture;
     const transaction = specific
       ? await this.lookupCaptureMovement({ ...charge, balance_transaction: eventMovementId }, headers)
