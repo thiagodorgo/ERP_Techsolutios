@@ -70,6 +70,7 @@ import {
 } from "./charge.process-access.js";
 import {
   ChargeError,
+  SettlementBlockedByStuckNfseError,
   ManualSettlementDuplicateActionError,
   RemovalDuplicateActionError,
   SettlementReversalDuplicateError,
@@ -1851,7 +1852,19 @@ function buildEstornoInstructions(
     .map((charge) => ({ dailyChargeId: charge.id, currency: charge.currency }));
 }
 
-// Leitura da prévia: a ordem do ato (processo → pátio/ator → corte de leilão → conferência → livro), sem nenhuma escrita.
+// Fiscal-019: consultar somente o pátio do processo lido e autorizado nesta unidade.
+async function assertNoStuckNfseAtCounter(
+  unit: SettlementUnitContext,
+  tenantId: string,
+  process: SettlementProcessRef,
+  now: Date,
+): Promise<void> {
+  if (!process.yardId) return;
+  const count = await unit.countStuckNfse(tenantId, process.yardId, now);
+  if (count > 0) throw new SettlementBlockedByStuckNfseError(count);
+}
+
+// A prévia lê o processo e autoriza seu pátio antes de checar as guardas e calcular o débito.
 async function readSettlementPreviewInUnit(
   unit: SettlementUnitContext,
   actor: ChargeActorContext,
@@ -1862,6 +1875,7 @@ async function readSettlementPreviewInUnit(
   const process = await unit.findProcessForUpdate(tenantId, processId);
   if (!process) throw processNotFoundError();
   const scope = await unit.assertActorScopeAfterProcessLock(actor, process); // recorte-patio-03r preview-tx
+  await assertNoStuckNfseAtCounter(unit, tenantId, process, now);
   assertSettlementBeforeAuctionList(process.status);
   const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
   if (!accrual) throw processNotFoundError();
@@ -1949,6 +1963,7 @@ async function runManualSettlementInUnit(
     }
     throw duplicateSettlementActionError();
   }
+  await assertNoStuckNfseAtCounter(unit, tenantId, process, input.registeredAt);
   const { accrual, ledger, selection, estornos, suspendedFrom, stoppedAt } = await prepareSettlementInUnit(unit, process, {
     tenantId, processId, occurredAt: parsed.occurredAt, registeredAt: input.registeredAt, today: input.today,
     amountCents: parsed.amountCents,

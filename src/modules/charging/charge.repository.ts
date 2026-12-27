@@ -1608,6 +1608,10 @@ export function createMemorySettlementUnitRunner(
           // B-LEG-M03-03r — memória: sem recorte de pátio (o impound de memória é organização inteira).
           // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio do processo (null sem pátio ou sem conta).
           assertActorScopeAfterProcessLock: (_actor, process) => lockProcessYard(process),
+          async countStuckNfse(tenant, yardId, now) {
+            const { getMemoryFiscalDocumentRepositoryForTests } = await import("../fiscal/fiscal-document.service.js");
+            return getMemoryFiscalDocumentRepositoryForTests().countStuckNfse(tenant, yardId, now);
+          },
           assertFiscalRitoBeforeReversal: (tenant, process) => assertMemoryFiscalRito(tenant, process),
           ...withReceiptEntryNotice(settlements, (tenant, processId) => loadMemoryReceiptSources(impound, tenant, processId)),
           // F2b — memória: a marca de retenção vai ao repositório de anexos de memória (merge de metadata).

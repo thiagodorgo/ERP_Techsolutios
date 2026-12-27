@@ -180,6 +180,21 @@ function canApplyDispatchOutcome(expectedGeneration: number): Prisma.Sql {
   return Prisma.sql`status IN ('DRAFT','PROCESSING','UNKNOWN') AND dispatch_state IN ('LEASED','SENT','UNKNOWN') AND dispatch_generation = ${expectedGeneration} AND refresh_lease_until IS NULL`;
 }
 
+// Execução no tx do balcão, que já carrega o contexto da organização e a trava do processo.
+export function countStuckNfseInTx(executor: Prisma.TransactionClient, tenantId: string, yardId: string, now: Date): Promise<number> {
+  const stuckCutoff = new Date(now.getTime() - STUCK_AFTER_MS);
+  return executor.fiscalDocument.count({
+    where: {
+      tenant_id: tenantId,
+      yard_id: yardId,
+      document_type: FISCAL_DOCUMENT_TYPE,
+      status: "PROCESSING",
+      archived_at: null,
+      issued_at: { lte: stuckCutoff },
+    },
+  });
+}
+
 export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository {
   constructor(private readonly prisma: PrismaClient) {}
 

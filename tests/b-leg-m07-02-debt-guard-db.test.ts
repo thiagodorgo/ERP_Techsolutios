@@ -1,0 +1,148 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import { requestJson } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, portador } from "./helpers/users-seg-desativado-sessao.js";
+
+const connectionString = process.env.DATABASE_URL;
+
+test("T-11 DB: prévia e quitação aplicam 48 h inclusive no pátio e preservam o financeiro no 422", {
+  skip: !connectionString && "backend-postgres fornece banco migrado",
+}, async (t) => {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET ||= "dev-only-change-me";
+
+  const h = await montarSessaoReal(connectionString!);
+  t.after(() => desmontarSessaoReal(h));
+  const db = h.admin;
+  const { tenantId, userId, roleId, email, password } = await novaOrganizacao(h, "fiscal-019", { roleKey: "manager" });
+  const tenant = { tenant_id: tenantId };
+  await db.tenant.update({ where: { id: tenantId }, data: { modules: [...TODOS_OS_MODULOS] } });
+  for (const key of ["charging:settle", "screen:impound_settlement"]) {
+    const permission = await ensurePermission(db, key);
+    await db.rolePermission.create({ data: { role_id: roleId, permission_id: permission.id } });
+  }
+
+  const { insertFilialSql } = await import("./helpers/yard-branch-seed.js");
+  const branchId = await insertFilialSql(db, tenantId, { name: "Filial" });
+  const account = await db.financialAccount.create({ data: {
+    ...tenant, name: "Conta do pátio", kind: "bank", currency: "BRL", opening_balance: 0, status: "active", is_active: true,
+  } });
+  const makeYard = (name: string) => db.yard.create({ data: {
+    ...tenant, branch_id: branchId, name, address: "Rua 1", financial_account_id: account.id,
+  } });
+  const yard = await makeYard("Pátio do balcão");
+  const otherYard = await makeYard("Outro pátio");
+  await db.userAccessScope.create({ data: {
+    ...tenant, user_id: userId, scope_type: "YARD", yard_id: yard.id, created_by: userId, updated_by: userId,
+  } });
+  const headers = portador((await entrar(h, { tenantId, email, password })).accessToken);
+  const now = new Date();
+  t.mock.timers.enable({ apis: ["Date"], now });
+
+  const catalog = await db.serviceCatalog.create({ data: { ...tenant, name: "Diária" } });
+  const profile = await db.jurisdictionProfile.create({ data: {
+    ...tenant, name: "Perfil", scope: "PUBLIC_AGREEMENT", owner_notif_days: 5, notice_edict_day: 10, auction_eligible_day: 60,
+    auction_edict_business_days: 15, daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", release_requirements: [],
+    daily_service_catalog_id: catalog.id,
+  } });
+  const makeProcess = async (yardId: string, released = false) => {
+    const enteredAt = released ? new Date(now.getTime() - 72 * 60 * 60_000) : now;
+    const process = await db.impoundProcess.create({ data: {
+      ...tenant, profile_id: profile.id, yard_id: yardId, origin_authority: "Autoridade sintética",
+      vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`,
+      status: released ? "RELEASED" : "RELEASE_IN_PROGRESS", entered_at: enteredAt, frozen_at: enteredAt,
+      regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,
+      regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+      custody_seq_head: 1, custody_hash_head: "a".repeat(64),
+    } });
+    await db.custodyEvent.create({ data: {
+      ...tenant, process_id: process.id, seq: 1, type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL" },
+      occurred_at: enteredAt, prev_hash: "b".repeat(64), hash: "a".repeat(64),
+    } });
+    const charge = await db.processCharge.create({ data: {
+      ...tenant, process_id: process.id, kind: "REMOVAL", quantity: 1, unit_amount: 200, total_amount: 200, currency: "BRL",
+      ...(released ? { settled_at: enteredAt } : {}),
+    } });
+    return { id: process.id, chargeId: charge.id, yardId };
+  };
+
+  const vehicle = await makeProcess(yard.id);
+  const affected = await makeProcess(yard.id, true);
+  const elsewhere = await makeProcess(otherYard.id, true);
+  const classification = await db.fiscalServiceClassification.create({ data: {
+    ...tenant, service_code: "06.04", description: "Estadia e remoção", created_by: userId, updated_by: userId,
+  } });
+  const taxRule = await db.fiscalTaxRule.create({ data: {
+    ...tenant, yard_id: yard.id, scope_type: "YARD", tax_level: "MUNICIPAL", tax_code: "ISS",
+    rate_percent: 5, regime: "1", created_by: userId,
+  } });
+  const issuer = await db.tenantFiscalSetting.create({ data: {
+    ...tenant, scope_type: "TENANT", issuer_document: "12345678000190", issuer_municipality_code: "3550308",
+    dps_series: "00001", credential_secret_ref: "secret://fiscal/sintetico", created_by: userId,
+  } });
+  const at48h = new Date(now.getTime() - 48 * 60 * 60_000);
+  const makeNote = (process: typeof vehicle) => db.fiscalDocument.create({ data: {
+    ...tenant, process_id: process.id, yard_id: process.yardId, charge_id: process.chargeId,
+    status: "PROCESSING", issued_at: at48h, total_amount: 200, recipient_role: "OWNER",
+    recipient_snapshot: { displayName: "Pessoa sintética" }, service_snapshot: {},
+    classification_id: classification.id, tax_rule_id: taxRule.id, issuer_setting_id: issuer.id,
+    actor_id: userId, client_action_id: randomUUID(), payload_digest: "synthetic",
+    dispatch_state: "DONE", created_by: userId, updated_by: userId,
+  } });
+  const note = await makeNote(affected);
+  await makeNote(elsewhere);
+
+  const route = `/api/v1/impound-processes/${vehicle.id}/charges`;
+  const { deriveBusinessDate } = await import("../src/config/business-time.js");
+  const body = { client_action_id: randomUUID(), amount: "200.00", account_id: account.id, payment_method: "pix", occurred_at: deriveBusinessDate(now) };
+  const preview = () => requestJson(h.baseUrl, `${route}/settlement-preview`, { method: "GET", headers });
+  const settle = () => requestJson(h.baseUrl, `${route}/settle`, { method: "POST", headers, body });
+  const picture = () => Promise.all([
+    db.processCharge.findMany({ where: tenant, orderBy: { id: "asc" } }),
+    db.financialTitle.findMany({ where: tenant, orderBy: { id: "asc" } }),
+    db.financialEntry.findMany({ where: tenant, orderBy: { id: "asc" } }),
+    db.impoundManualSettlement.findMany({ where: tenant, orderBy: { id: "asc" } }),
+    db.custodyEvent.findMany({ where: tenant, orderBy: { id: "asc" } }),
+    db.impoundProcess.findMany({ where: tenant, orderBy: { id: "asc" } }),
+  ]);
+  const before = await picture();
+  for (const call of [preview, settle]) {
+    const blocked = await call();
+    assert.equal(blocked.status, 422, JSON.stringify(blocked.body));
+    assert.deepEqual(blocked.body, { error: {
+      code: "CHARGE_FISCAL_NFSE_STUCK", reason: "fiscal_nfse_stuck",
+      message: "Há NFS-e em processamento há pelo menos dois dias neste pátio.", count: 1,
+    } });
+    assert.deepEqual(await picture(), before);
+  }
+
+  for (const update of [
+    { issued_at: new Date(at48h.getTime() + 60_000) },
+    { issued_at: at48h, archived_at: now },
+    { archived_at: null, status: "CONFIRMED", confirmed_at: now },
+  ]) {
+    await db.fiscalDocument.update({ where: { id: note.id }, data: update });
+    const allowed = await preview();
+    assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+  }
+  const paid = await settle();
+  assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  const paidRows = await picture();
+  assert.equal(paidRows[1].length, 1);
+  assert.equal(paidRows[2].length, 1);
+  assert.equal(paidRows[3].length, 1);
+
+  await db.fiscalDocument.update({ where: { id: note.id }, data: { status: "PROCESSING", confirmed_at: null } });
+  assert.equal((await preview()).status, 422);
+  const replay = await settle();
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  assert.deepEqual(replay.body, { data: { ...(paid.body as { data: object }).data, replayed: true } });
+  assert.deepEqual(await picture(), paidRows);
+});

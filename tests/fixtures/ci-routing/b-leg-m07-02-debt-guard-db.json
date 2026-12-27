@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m07-02-debt-guard-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-11 mede pela prévia e pela quitação autenticada o limite de 48 horas, o recorte por pátio e a ausência de escrita financeira no 422."
+}

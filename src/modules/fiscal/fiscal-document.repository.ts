@@ -499,6 +499,14 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
 
   constructor(private readonly ledger: FiscalDocumentLedger = new MemoryFiscalDocumentLedger()) {}
 
+  countStuckNfse(tenantId: string, yardId: string, now: Date): number {
+    return this.rows.filter((row) =>
+      row.tenantId === tenantId && row.yardId === yardId &&
+      row.documentType === FISCAL_DOCUMENT_TYPE && !row.archivedAt &&
+      isStuckFiscalDocument(row.status, row.issuedAt, now),
+    ).length;
+  }
+
   async loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined> {
     return this.ledger.loadProcess(tenantId, processId);
   }
