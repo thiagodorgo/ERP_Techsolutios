@@ -80,7 +80,7 @@ if (!connectionString) {
         due_date: "2027-03-10",
         issue_date: "2027-01-10",
       });
-      await h.installHistoryFailure();
+      await h.installHistoryFailure(s.tenantId);
       try {
         const before = await projection(h, s.tenantId, title.id);
 
@@ -104,6 +104,17 @@ if (!connectionString) {
           "DELETE falha quando o histórico falha",
         );
         assert.deepEqual(await projection(h, s.tenantId, title.id), before, "a exclusão não aconteceu");
+
+        const neighbour = await seedTenant(h, "c5-vizinha");
+        await h.titleService.create(neighbour.actor, {
+          direction: "receivable",
+          party_type: "customer",
+          party_name: "Cliente de outra organização",
+          amount: "10.00",
+          due_date: "2027-03-10",
+          issue_date: "2027-01-10",
+        });
+        assert.equal((await h.changesOf(neighbour.tenantId)).length, 1, "a falha injetada não atinge outra organização");
 
         const rows = await h.changesOf(s.tenantId);
         assert.equal(rows.length, 1, "nenhuma linha nova de histórico: só o launched da criação, que commitou antes");
@@ -187,7 +198,7 @@ if (!connectionString) {
       }
 
       // Falha injetada no histórico desfaz o lançamento inteiro: 0 títulos, 0 lançamento, 0 pessoa nova.
-      await h.installHistoryFailure();
+      await h.installHistoryFailure(s.tenantId);
       try {
         const customersBefore = await h.countCustomers(s.tenantId);
         await assert.rejects(
@@ -266,7 +277,9 @@ async function bootstrap(connection: string) {
       return rows[0]!.n;
     },
     // Falha injetada (molde T-B9): gatilho TEMPORÁRIO criado e removido pela suíte, no banco dela.
-    async installHistoryFailure(): Promise<void> {
+    // Só vale para a organização do teste: o banco é compartilhado com as suítes que rodam ao mesmo tempo.
+    async installHistoryFailure(tenantId: string): Promise<void> {
+      assert.match(tenantId, /^[0-9a-f-]{36}$/);
       await client.$executeRawUnsafe(
         `CREATE OR REPLACE FUNCTION m04_02c_fail_history() RETURNS trigger LANGUAGE plpgsql AS $fn$
          BEGIN
@@ -275,7 +288,7 @@ async function bootstrap(connection: string) {
          $fn$`,
       );
       await client.$executeRawUnsafe(
-        `CREATE TRIGGER m04_02c_fail_history BEFORE INSERT ON financial_title_changes FOR EACH ROW EXECUTE FUNCTION m04_02c_fail_history()`,
+        `CREATE TRIGGER m04_02c_fail_history BEFORE INSERT ON financial_title_changes FOR EACH ROW WHEN (NEW.tenant_id = '${tenantId}'::uuid) EXECUTE FUNCTION m04_02c_fail_history()`,
       );
     },
     async removeHistoryFailure(): Promise<void> {

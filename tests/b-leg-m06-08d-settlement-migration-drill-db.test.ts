@@ -7,7 +7,7 @@ import test from "node:test";
 import { Client } from "pg";
 
 test("repartição: o banco recusa venda importada", async () => {
-  const sql = readFileSync("prisma/migrations/20261229120100_settlement_refuses_legacy_sale/migration.sql", "utf8").replaceAll("\r\n", "\n");
+  const sql = readFileSync("prisma/migrations/20261230150200_settlement_refuses_legacy_sale/migration.sql", "utf8").replaceAll("\r\n", "\n");
   const body = sql.match(/^BEGIN;\n([\s\S]+?)\nCOMMIT;/m)?.[1];
   assert.ok(body);
   const rollback = sql.split("-- ROLLBACK")[1]!.split("\n").filter((line) => line.startsWith("-- DROP ")).map((line) => line.slice(3)).join("\n");

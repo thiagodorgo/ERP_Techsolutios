@@ -171,6 +171,8 @@ if (!connectionString) {
         );
 
       const tecnicoA = await usuario(A, "tec-a", ["field_technician"]);
+      // O mesmo técnico é alcançável nos dois pátios, inclusive depois da troca de acesso do ator.
+      await definirEscopo(tecnicoA, [{ type: "YARD", id: EA.patio1 }, { type: "YARD", id: EA.patio2 }]);
       const tecnicoB = await usuario(B, "tec-b", ["field_technician"]);
       const gestorA = await usuario(A, "gestor-a", ["manager"]);
       await definirEscopo(gestorA, [{ type: "ORGANIZATION" }]);
@@ -328,15 +330,16 @@ if (!connectionString) {
       });
 
       await t.test("B-MAPA-OPERADOR-ALOCA db: operator só TEAM ou só AUTHORITY não aloca OS de pátio fora do acesso (404 sem escrita)", async () => {
-        const opTeam = await usuario(A, "op-team", ["operator"]);
+        // Sem pátio em comum, escolher a si mesmo mantém o alvo alcançável sem ampliar o escopo da OS.
+        const opTeam = await usuario(A, "op-team", ["operator", "field_technician"]);
         await definirEscopo(opTeam, [{ type: "TEAM", id: EA.equipe1 }]);
-        const opAuthority = await usuario(A, "op-authority", ["operator"]);
+        const opAuthority = await usuario(A, "op-authority", ["operator", "field_technician"]);
         await definirEscopo(opAuthority, [{ type: "AUTHORITY", id: EA.perfil }]);
         // A OS é da equipe do ator, mas o pátio dela não está no acesso dele.
         const osDaEquipe = await novaOs(A, { unidade: EA.unidade2, equipe: EA.equipe1 });
         for (const status of ["assigned", "draft"] as const) {
-          await esperar404SemEscrita(`só TEAM (${status})`, () => despachar(opTeam, osDaEquipe, status));
-          await esperar404SemEscrita(`só AUTHORITY (${status})`, () => despachar(opAuthority, osDaEquipe, status));
+          await esperar404SemEscrita(`só TEAM (${status})`, () => despachar(opTeam, osDaEquipe, status, { operatorUserId: opTeam }));
+          await esperar404SemEscrita(`só AUTHORITY (${status})`, () => despachar(opAuthority, osDaEquipe, status, { operatorUserId: opAuthority }));
         }
         assert.equal(await responsavel(osDaEquipe), null);
         // BRANCH alcança os pátios da filial: a filial 2 abre a OS do pátio 2 (controle positivo da derivação).
