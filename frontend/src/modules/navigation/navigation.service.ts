@@ -3,12 +3,13 @@ import { apiRequest } from "../../services/api/client";
 import { getMockNavigationMenu } from "./navigation.mock";
 import type { BackendNavigationMenuResponse, NavigationScope } from "./navigation.types";
 
-export async function getNavigationMenu(scope?: NavigationScope): Promise<BackendNavigationMenuResponse> {
+/** `context`: a sessão que ainda não é a da tela (a entrada na organização pergunta o menu antes de abrir a tela inicial). */
+export async function getNavigationMenu(scope?: NavigationScope, context?: { readonly token?: string; readonly tenantId?: string }): Promise<BackendNavigationMenuResponse> {
   if (isMockMode()) {
     return getMockNavigationMenu(scope);
   }
 
-  return apiRequest<BackendNavigationMenuResponse>(navigationMenuPath(scope));
+  return apiRequest<BackendNavigationMenuResponse>(navigationMenuPath(scope), context);
 }
 
 function navigationMenuPath(scope?: NavigationScope): string {

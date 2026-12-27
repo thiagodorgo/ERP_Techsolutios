@@ -18,6 +18,7 @@ let preferences: Record<string, unknown> = {};
 let factorActive = false;
 let faq: { id: string; subject: string; answer: string }[] = [];
 let failures: Record<string, { status: number; reason: string }> = {};
+let menu: unknown = { data: [] };
 
 const reply = (status: number, payload: unknown) => new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
 const device = (id: string, label: string, current: boolean) => ({
@@ -63,6 +64,7 @@ globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
     factorActive = true;
     return reply(200, { data: { enabled: true, recovery_codes: ["AAAA-1111", "BBBB-2222"] } });
   }
+  if (path === "/navigation/menu") return reply(200, menu);
   if (path.startsWith("/faq")) return reply(200, { items: faq, pagination: { limit: 100, offset: 0, total: faq.length } });
   return reply(200, { data: [] });
 }) as typeof fetch;
@@ -279,6 +281,25 @@ test("Preferências: grava só o que mudou, e a tela inicial vale só para tela 
   assert.equal(await resolveStartRoute({ tenantId: "org-1" }, user, "/dashboard"), "/work-orders");
   preferences = { startPage: "/tela-que-nao-existe" };
   assert.equal(await resolveStartRoute({ tenantId: "org-1" }, user, "/dashboard"), "/dashboard");
+});
+
+test("P-CONTA-TELA-INICIAL: a tela que o menu do servidor não dá à pessoa cai na tela do perfil", async () => {
+  seed();
+  const user = { roles: ["Gestor Operacional"], permissions: ["dashboard:read", "work_orders:read"] };
+  const context = { token: "sessao-nova", tenantId: "org-1" };
+  const entry = (path: string) => ({ id: path, label: path, path, status: "available" });
+  preferences = { startPage: "/work-orders" };
+  try {
+    menu = { data: [entry("/dashboard"), entry("/work-orders")], metadata: { governedPaths: ["/dashboard", "/work-orders"] } };
+    assert.equal(await resolveStartRoute(context, user, "/dashboard"), "/work-orders", "no menu: abre a escolhida");
+    menu = { data: [entry("/dashboard")], metadata: { governedPaths: ["/dashboard", "/work-orders"] } };
+    assert.equal(await resolveStartRoute(context, user, "/dashboard"), "/dashboard", "fora do menu: a do perfil");
+    failures = { "/navigation/menu": { status: 503, reason: "unavailable" } };
+    assert.equal(await resolveStartRoute(context, user, "/dashboard"), "/dashboard", "sem resposta do menu: a do perfil");
+  } finally {
+    menu = { data: [] };
+    failures = {};
+  }
 });
 
 test("Ajuda: perguntas só para quem pode ler, e o bloco some sem pergunta", async () => {
