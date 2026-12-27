@@ -207,3 +207,30 @@ test("CP8 — OS encerrada não recebe chegada nova, mas o reenvio da chegada j�
   assert.equal((await c.enviar(c.tecnico, os)).motivo, "work_order_closed");
   assert.equal((await c.eventos(os)).length, 1);
 });
+
+test("CP9 — gestão que lê e altera a OS, mas não é o técnico dela, é recusada como o nunca-técnico; atribuída a ela, a chegada entra; trocado o técnico, vira conflito", async () => {
+  const c = await montar();
+  for (const papel of ["manager", "tenant_admin", "operator", "field_dispatcher"]) {
+    const os = await c.aCaminhoDoPatio();
+    const gestao = c.ator(papel);
+    assert.equal((await c.ordens.getForMutation(gestao as never, os)).id, os, `${papel}: alcança a OS`);
+
+    const r = await c.enviar(gestao, os);
+    assert.equal(r.status, "rejected", `${papel}: ${JSON.stringify(r.acao)}`);
+    assert.equal((await c.eventos(os)).length, 0, papel);
+    const esperado = await c.enviar(c.ator("field_technician"), os);
+    if (gestao.permissions.includes("work_orders:status")) assert.deepEqual(r.acao.error, esperado.acao.error, papel);
+    else assert.equal(r.motivo, "permission_required", papel);
+  }
+
+  const os = await c.aCaminhoDoPatio();
+  assert.equal((await c.enviar(c.gestor, os)).motivo, "not_assigned_to_actor");
+  await c.ordens.assign(c.gestor as never, os, { userId: c.gestor.userId });
+  assert.equal((await c.enviar(c.gestor, os)).status, "accepted");
+  assert.equal((await c.eventos(os)).length, 1);
+  await c.ordens.assign(c.gestor as never, os, { userId: c.tecnico.userId });
+  const ex = await c.enviar(c.gestor, os);
+  assert.equal(ex.status, "conflict", JSON.stringify(ex.acao));
+  assert.equal(ex.conflito, "assignment_changed_pending_review");
+  assert.equal((await c.eventos(os)).length, 1);
+});

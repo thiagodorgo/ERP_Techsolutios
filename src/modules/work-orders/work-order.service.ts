@@ -1166,7 +1166,11 @@ export class WorkOrderService {
     workOrder: WorkOrder,
   ): Promise<void> {
     if (!actorMutatesAssignedOnly(actor)) return;
+    await this.assertActorIsAssigned(actor, workOrder);
+  }
 
+  /** O ator é o técnico atribuído à OS, qualquer que seja o perfil dele; senão, 403 `not_assigned_to_actor`. */
+  private async assertActorIsAssigned(actor: WorkOrderActorContext, workOrder: WorkOrder): Promise<void> {
     const resolver = this.references.resolveActorOperatorProfileId;
     const operatorProfileId = resolver ? await resolver(actor) : undefined;
 
@@ -1977,6 +1981,8 @@ export class WorkOrderService {
     effects: FieldRequestEffects = {},
   ): Promise<FieldRequestOutcome> {
     const target = await this.getForMutation(actor, workOrderId);
+    // B-APP-PONTA-A-PONTA FP-3 — a chegada ao pátio é só do técnico da OS: nem a gestão, que altera a OS, registra por ele.
+    if (kind === "yard_arrival") await this.assertActorIsAssigned(actor, target);
     const eventType = FIELD_REQUEST_EVENT_TYPES[kind];
     const collectionConcluded = kind !== "yard_arrival" || (await this.hasConcludedCollectionRun(actor, target));
     const outcome = await this.repository.runFieldRequestUnit(
