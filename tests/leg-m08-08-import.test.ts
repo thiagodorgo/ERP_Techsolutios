@@ -7,6 +7,7 @@ import {
   assertLegacyArchiveProjection,
 } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { transformLegacyRow } from "../src/modules/legacy-import/legacy-row.transformer.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import {
   compileLegacyM08ArchivePlan,
   LEGACY_M08_ARCHIVED_TABLES,
@@ -501,6 +502,92 @@ test("T-F2-CONTADOR-SUJO contador sem explicacao para a tabela", async () => {
   });
   assert.equal(result.archived, 3);
   assert.equal(explainedActions.filter((action) => action === "counter-hold").length, 1);
+});
+
+test("T-46-COMPRADOR classifica pelo veículo da mesma empresa e preserva as fichas", async () => {
+  // Resposta do orquestrador (27/12 15:31): ve_id é único no banco antigo inteiro; duas empresas nunca
+  // têm o mesmo ve_id. O vínculo entre empresas NÃO resolve e vira evidência de vínculo não resolvido.
+  const archived: Array<Parameters<M08ProjectionTargetTx["archive"]>[0]> = [];
+  const issues: Array<Parameters<M08ProjectionTargetTx["hold"]>[0]> = [];
+  let sequence = 0;
+  const tx: M08ProjectionTargetTx = {
+    async resolveMap() { return null; },
+    async putMap() {},
+    async archive(record) { archived.push(record); },
+    async hold(issue) { issues.push(issue); },
+    async recordCounterHold(issue) { issues.push(issue); },
+    async resolveProcessId() { return null; },
+    async ensureParty() { sequence += 1; return { id: `party-${sequence}`, created: true }; },
+    async ensurePartyDocument() { return { id: "document", created: true }; },
+    async ensurePartyContact() { return { id: "contact", created: true }; },
+    async ensurePartyKind() { return { id: "kind", created: true }; },
+    async ensureProcessPartyRole() { return { id: "role", created: true }; },
+    async checkpoint() {},
+  };
+  const target: M08ProjectionTarget = {
+    async resolveBranchId(id) { return id; },
+    async resolveYardId() { return null; },
+    async resolveAuthorityUnitId() { return null; },
+    async runTable(_table, _context, work) { return work(tx); },
+  };
+  const blank = (table: string) => Object.fromEntries(csvColumns(table).map((column) => [column, ""]));
+  const vehicles = [
+    // A: nunca foi a leilão (situação 1, sem número de leilão, sem saída).
+    { ...blank("veiculos"), ve_id: "1", ve_empresa: "A", ve_status: "1", ve_prop_nome: "Proprietaria Um", ve_prop_cpfcnpj: "52998224725" },
+    // B: foi a leilão (situação 7) e já saiu.
+    { ...blank("veiculos"), ve_id: "2", ve_empresa: "B", ve_status: "7", ve_data_saida: "2024-01-01", ve_prop_nome: "Proprietaria Dois", ve_prop_cpfcnpj: "11144477735" },
+    // A: foi a leilão pelo número, sem saída.
+    { ...blank("veiculos"), ve_id: "3", ve_empresa: "A", ve_status: "1", ve_leilao_num: "12", ve_prop_nome: "Proprietaria Tres", ve_prop_cpfcnpj: "52998224725" },
+    // A: veículo da ficha parcialmente preenchida.
+    { ...blank("veiculos"), ve_id: "4", ve_empresa: "A", ve_status: "1", ve_prop_nome: "Proprietaria Quatro", ve_prop_cpfcnpj: "11144477735" },
+  ];
+  const additional = [
+    { ...blank("veiculos_adicional"), vea_id: "11", vea_empresa: "A", vea_id_veic: "1" },
+    { ...blank("veiculos_adicional"), vea_id: "12", vea_empresa: "B", vea_id_veic: "2" },
+    { ...blank("veiculos_adicional"), vea_id: "13", vea_empresa: "A", vea_id_veic: "3" },
+    // Ficha da empresa B apontando para o ve_id 1 da empresa A: não pode resolver.
+    { ...blank("veiculos_adicional"), vea_id: "14", vea_empresa: "B", vea_id_veic: "1" },
+    // Dado preenchido sem nome: caso preservado.
+    { ...blank("veiculos_adicional"), vea_id: "15", vea_empresa: "A", vea_id_veic: "4", vea_comprador_cpfcnpj: "52998224725" },
+  ];
+  const result = await applyLegacyM08People({
+    sourceSystem: SOURCE_SYSTEM, importBatchId: "batch-t-46-comprador", inventory: inventoryRows(),
+    sourceOrganizationMap: { A: "branch-a", B: "branch-b" },
+    rows: { veiculos: vehicles, veiculos_adicional: additional },
+    target,
+  });
+  const ref = (key: string) => legacyIssueKeyRef(SOURCE_SYSTEM, "veiculos_adicional", key);
+  // Fichas originais preservadas no acervo: todas, inclusive a sem nenhuma pendência.
+  assert.equal(archived.filter((record) => record.sourceTable === "veiculos_adicional").length, 5);
+  assert.equal(archived.filter((record) => record.sourceTable === "veiculos").length, 4);
+  // Comprador em branco em carro que nunca foi a leilão: nenhuma pendência.
+  assert.deepEqual(issues.filter((issue) => issue.sourceKeyRef === ref("11")), []);
+  // Foi a leilão e está sem saída: exatamente uma espera, a conferir.
+  const semSaida = issues.filter((issue) => issue.sourceKeyRef === ref("13"));
+  assert.equal(semSaida.length, 1);
+  assert.equal(semSaida[0]!.issueCode, "NO_EXIT_DATE");
+  assert.equal(semSaida[0]!.severity, "review");
+  // Foi a leilão e já saiu: só contado no relatório por organização, sem espera.
+  assert.deepEqual(issues.filter((issue) => issue.sourceKeyRef === ref("12")), []);
+  assert.equal(result.byOrganization.B?.byReason.COMPRADOR_LEILAO_COM_SAIDA, 1);
+  // Vínculo entre empresas não resolvido: a conferir, com a evidência.
+  const semVeiculo = issues.filter((issue) => issue.sourceKeyRef === ref("14"));
+  assert.equal(semVeiculo.length, 1);
+  assert.equal(semVeiculo[0]!.issueCode, "ORPHAN_PARENT");
+  assert.equal(semVeiculo[0]!.severity, "review");
+  // Dado preenchido sem nome: PESSOA_SEM_NOME preservado.
+  const semNome = issues.filter((issue) => issue.sourceKeyRef === ref("15"));
+  assert.equal(semNome.length, 1);
+  assert.equal(semNome[0]!.issueCode, "PESSOA_SEM_NOME");
+  assert.equal(semNome[0]!.severity, "blocking");
+  // Contagem por classe: relatório não conta como espera.
+  assert.equal(issues.length, 3);
+  assert.deepEqual(result.byOrganization.A?.byReason, { NO_EXIT_DATE: 1, PESSOA_SEM_NOME: 1 });
+  assert.equal(result.byOrganization.A?.held, 2);
+  assert.equal(result.byOrganization.B?.held, 1);
+  // Comprador em branco não cria pessoa; os donos projetam normalmente (mesmo documento funde).
+  assert.equal(result.partiesCreated, 2);
+  assert.deepEqual(result.reconciliation, { rowsRead: 9, accounted: 9, closed: true });
 });
 
 test("T-49 vínculos preservam veículo e retrato de cada ficha", () => {

@@ -344,3 +344,38 @@ test("T-P18 planner nao importa efeito externo", () => {
   assert.deepEqual([...files].filter((f) => FORBIDDEN_MODULE.test(f)), [], "módulo proibido no grafo do planner");
   assert.deepEqual([...packages].filter((p) => !ALLOWED_PACKAGES.has(p)).sort(), [], "pacote fora da lista fechada");
 });
+
+test("T-46-COMPRADOR-PLANO tres destinos do comprador em branco e vinculo entre empresas", async () => {
+  // Import dinâmico: na base de hoje as funções não existem e só este teste fica vermelho.
+  const { planLegacyBuyers, indexLegacyM08Vehicles, LEGACY_M08_BUYER_AUCTION_EXITED_REPORT } =
+    await import("../src/modules/legacy-import/importers/m08.js");
+  assert.equal(LEGACY_M08_BUYER_AUCTION_EXITED_REPORT, "COMPRADOR_LEILAO_COM_SAIDA");
+  const vehicles: readonly LegacyM08Row[] = [
+    { ve_id: "1", ve_empresa: "A", ve_status: "1" },                               // nunca foi a leilão
+    { ve_id: "2", ve_empresa: "B", ve_status: "21", ve_data_saida: "2024-01-01" }, // leilão (situação 21) + saída
+    { ve_id: "3", ve_empresa: "A", ve_leilao_num: "9" },                           // leilão pelo número, sem saída
+    { ve_id: "4", ve_empresa: "A", ve_status: "8", ve_data_saida: "01/02/2024" },  // situação 8 + saída inválida p/ o leitor vigente
+  ];
+  const index = indexLegacyM08Vehicles(vehicles);
+  const ficha = (vea_id: string, vea_empresa: string, vea_id_veic: string, extra: Readonly<Record<string, unknown>> = {}): LegacyM08Row =>
+    ({ vea_id, vea_empresa, vea_id_veic, ...extra });
+  const plan = planLegacyBuyers([
+    ficha("11", "A", "1"),                                       // sem leilão → nenhuma pendência
+    ficha("12", "B", "2"),                                       // leilão + saída → só relatório
+    ficha("13", "A", "3"),                                       // leilão + sem saída → a conferir
+    ficha("14", "B", "1"),                                       // empresa B não resolve o veículo da empresa A
+    ficha("15", "A", "4"),                                       // saída inválida não deduz saída → a conferir
+    ficha("16", "A", "1", { vea_comprador_cpfcnpj: CPF_VALID }), // dado sem nome → caso preservado
+  ], index);
+  assert.deepEqual(plan.holds.map((hold) => [hold.sourceKey, hold.code, hold.severity]), [
+    ["13", "NO_EXIT_DATE", "review"],
+    ["14", "ORPHAN_PARENT", "review"],
+    ["15", "NO_EXIT_DATE", "review"],
+    ["16", "PESSOA_SEM_NOME", "blocking"],
+  ]);
+  // Evidência do vínculo não resolvido: a coluna do vínculo da ficha, sem valor na razão.
+  assert.equal(plan.holds.find((hold) => hold.code === "ORPHAN_PARENT")!.column, "vea_id_veic");
+  assert.deepEqual(plan.reports.map((report) => [report.sourceKey, report.reason]), [["12", LEGACY_M08_BUYER_AUCTION_EXITED_REPORT]]);
+  // Comprador em branco nunca cria pessoa; dado sem nome também não.
+  assert.equal(plan.parties.length, 0);
+});
