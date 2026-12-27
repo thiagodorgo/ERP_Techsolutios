@@ -1,11 +1,14 @@
-import { Pencil, Plus, RefreshCw } from "lucide-react";
-import type { CSSProperties } from "react";
+import { CheckCircle2, Map as MapIcon, MapPin, Pencil, Plus } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
 import { useMemo, useState } from "react";
 
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -16,12 +19,21 @@ import { useCities } from "../useCities";
 
 // Lista de "Cidades" (B-LEG-M12-01) — ligada ao endpoint real /api/v1/geographic-codes.
 // Mostra as cidades ATENDIDAS da organização; busca/ordenação/paginação são client-side.
+// B-PADRAO-ONDAS-WEB 1A — cartões e barras por UF que filtram, lista de uma linha por registro e detalhe logo abaixo.
 const STABLE_FILTERS: CitiesFilters = { search: "", kind: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
+type CardFilter = "cities" | "states" | "attended";
+const CARD_FILTERS: Record<CardFilter, { readonly label: string; readonly test: (city: CityItem) => boolean }> = {
+  cities: { label: "Cidades", test: (city) => city.kind === "MUNICIPIO" },
+  states: { label: "Estados", test: (city) => city.kind === "UF" },
+  attended: { label: "Atendidas", test: (city) => city.isAttended },
+};
+// Um filtro por vez: o de um cartão ou o de uma barra ("uf:SP").
+type Filter = CardFilter | `uf:${string}`;
+const NO_UF = "Sem UF";
+
+const ufOf = (city: CityItem) => city.uf ?? NO_UF;
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const nameCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)" };
 
 // A dense-list exige o vocabulário {search, isActive}; a tela de cidades não tem situação
 // (todas as linhas listadas são atendidas), então o filtro de tipo é fixo em "all".
@@ -33,13 +45,16 @@ export function CitiesPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useCities(STABLE_FILTERS);
+  const { items, pagination, source, loading, error, refresh } = useCities(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const [editing, setEditing] = useState<CityItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [filter, setFilter] = useState<Filter | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
+  const canRead = can("geographic:read");
   const canManage = can("geographic:manage");
 
   const context = useMemo(
@@ -52,6 +67,31 @@ export function CitiesPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  const scope = `${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`;
+  // Última resposta boa + registro recém-salvo, para mostrar "dados desatualizados" sem voltar ao valor velho.
+  const { rows, total, kept, unavailable, applySaved } = useKeptList<CityItem>({
+    items,
+    total: pagination.total,
+    failed: source === "fallback",
+    scope,
+    belongs: (city) => city.isAttended,
+  });
+  const windowNote = total > rows.length ? `nos primeiros ${rows.length}` : undefined;
+
+  const baseItems = useMemo(() => {
+    if (!filter) return rows;
+    if (filter.startsWith("uf:")) return rows.filter((city) => ufOf(city) === filter.slice(3));
+    return rows.filter(CARD_FILTERS[filter as CardFilter].test);
+  }, [filter, rows]);
+  // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
+  const count = (key: CardFilter) => ((unavailable || loading) && rows.length === 0 ? "—" : rows.filter(CARD_FILTERS[key].test).length);
+
+  const byUf = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const city of rows) totals.set(ufOf(city), (totals.get(ufOf(city)) ?? 0) + 1);
+    return [...totals].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [rows]);
 
   function openCreate() {
     setEditing(null);
@@ -72,18 +112,23 @@ export function CitiesPage() {
     {
       key: "name",
       header: "Cidade",
+      width: "40%",
       sortable: true,
       sortValue: (city) => city.name,
-      render: (city) => (
-        <span style={nameCellStyle}>
-          <strong>{city.name}</strong>
-          <Chip tone="default">{getCityKindLabel(city.kind)}</Chip>
-        </span>
-      ),
+      render: (city) => <strong title={city.name}>{city.name}</strong>,
+    },
+    {
+      key: "kind",
+      header: "Tipo",
+      width: "15%",
+      sortable: true,
+      sortValue: (city) => getCityKindLabel(city.kind),
+      render: (city) => getCityKindLabel(city.kind),
     },
     {
       key: "uf",
       header: "UF",
+      width: "10%",
       sortable: true,
       tabular: true,
       sortValue: (city) => city.uf ?? "",
@@ -92,6 +137,7 @@ export function CitiesPage() {
     {
       key: "code",
       header: "Código IBGE",
+      width: "18%",
       sortable: true,
       tabular: true,
       sortValue: (city) => city.code,
@@ -100,95 +146,113 @@ export function CitiesPage() {
     {
       key: "version",
       header: "Versão",
+      width: "17%",
       sortable: true,
       sortValue: (city) => city.version,
       render: (city) => city.version,
     },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (city) =>
-        canManage ? (
-          <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-            <Button type="button" size="sm" variant="secondary" aria-label={`Editar cidade ${city.name}`} onClick={() => openEdit(city)}>
-              <Pencil size={14} aria-hidden /> Editar
-            </Button>
-          </div>
-        ) : (
-          <span style={countStyle}>—</span>
-        ),
-    },
   ];
 
-  const dense = useDenseList<CityItem>({ items, columns, filter: filterCitiesForList, defaultSort: { key: "name", dir: "asc" } });
+  const dense = useDenseList<CityItem>({ items: baseItems, columns, filter: filterCitiesForList, defaultSort: { key: "name", dir: "asc" } });
+
+  function toggleFilter(next: Filter) {
+    setFilter((current) => (current === next ? null : next));
+    setExpandedId(null);
+    dense.setPage(1);
+  }
+
+  const header = (actions?: ReactNode) => (
+    <PageHeader kicker="Cadastros" title="Cidades" subtitle="Cidades atendidas da organização — municípios e UFs com código IBGE." actions={actions} />
+  );
+
+  if (!canRead) {
+    return (
+      <section className="page-stack work-orders-page">
+        {header()}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso ao cadastro de cidades. Peça ao administrador da organização." />
+      </section>
+    );
+  }
+
+  const filtered = Boolean(filter) || dense.hasActiveFilters;
+  const filterLabel = !filter ? null : filter.startsWith("uf:") ? (filter === `uf:${NO_UF}` ? NO_UF : `UF ${filter.slice(3)}`) : CARD_FILTERS[filter as CardFilter].label;
 
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Cadastros</span>
-          <h1>Cidades</h1>
-          <p>Cidades atendidas da organização — municípios e UFs com código IBGE.</p>
-        </div>
-        <div className="work-orders-actions">
+      {header(
+        <>
           <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, UF ou código…" />
           {canManage ? (
-            <Button type="button" onClick={openCreate}>
-              <Plus size={16} aria-hidden /> Nova cidade
-            </Button>
+            <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+              <Plus size={15} aria-hidden /> Nova cidade
+            </button>
           ) : null}
-        </div>
-      </header>
+        </>,
+      )}
 
-      {error ? (
-        <Alert title="Não foi possível carregar as cidades" tone="warning">
-          {error}
-        </Alert>
-      ) : null}
+      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      {error ? (
-        <div style={filterRowStyle}>
-          <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        </div>
-      ) : null}
+      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+        <KpiStatCard icon={MapPin} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={count("cities")} label="Cidades" hint={windowNote} pressed={filter === "cities"} onClick={() => toggleFilter("cities")} />
+        <KpiStatCard icon={MapIcon} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={count("states")} label="Estados" hint={windowNote} pressed={filter === "states"} onClick={() => toggleFilter("states")} />
+        <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={count("attended")} label="Atendidas" hint={windowNote} pressed={filter === "attended"} onClick={() => toggleFilter("attended")} />
+      </div>
 
-      <Card
-        title="Cidades atendidas"
-        action={
-          <span style={countStyle}>
-            {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiras ${items.length} de ${pagination.total}` : ""}
-          </span>
-        }
-      >
-        {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
-
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
-            title="Nenhuma cidade atendida"
-            detail={dense.hasActiveFilters ? "Ajuste a busca para encontrar cidades." : "Cadastre a primeira cidade atendida pela organização."}
+      {rows.length > 0 ? (
+        <Card title="Atendidas por UF" action={windowNote ? <span style={mutedStyle}>{windowNote}</span> : undefined}>
+          <ProportionBars
+            ariaLabel="Atendidas por UF"
+            pressedKey={filter?.startsWith("uf:") ? filter.slice(3) : null}
+            onSelect={(uf) => toggleFilter(`uf:${uf}`)}
+            items={byUf.map(([uf, value]) => ({ key: uf, label: uf, value, displayValue: String(value), color: "var(--color-status-info)" }))}
           />
-        ) : null}
+        </Card>
+      ) : null}
 
-        {!error && dense.total > 0 ? (
-          <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(city) => city.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
-            <DenseListPagination
-              page={dense.page}
-              pageSize={dense.pageSize}
-              pageSizeOptions={dense.pageSizeOptions}
-              total={dense.total}
-              totalPages={dense.totalPages}
-              pageStart={dense.pageStart}
-              pageEnd={dense.pageEnd}
-              onPageChange={dense.setPage}
-              onPageSizeChange={dense.setPageSize}
+      <FilterChip label={filterLabel} onClear={() => setFilter(null)} />
+
+      {unavailable && !loading ? (
+        <StatePanel tone="error" title="Não foi possível carregar as cidades" detail={error ?? "Tente de novo em instantes."} actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
+      ) : (
+        <Card title="Cidades atendidas" action={<span style={mutedStyle}>{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
+          {loading && rows.length === 0 ? <Skeleton lines={5} /> : null}
+
+          {!loading && dense.total === 0 ? (
+            <StatePanel
+              embedded
+              tone="empty"
+              title={filtered ? "Nenhuma cidade neste filtro" : "Nenhuma cidade atendida"}
+              detail={filtered ? "Ajuste a busca ou o filtro para encontrar cidades." : "Cadastre a primeira cidade atendida pela organização."}
             />
-          </>
-        ) : null}
-      </Card>
+          ) : null}
+
+          {dense.total > 0 ? (
+            <>
+              <DenseTable
+                rows={dense.visibleItems}
+                keyForRow={(city) => city.id}
+                columns={columns}
+                sort={dense.sort}
+                onSort={dense.toggleSort}
+                onRowClick={(city) => setExpandedId((current) => (current === city.id ? null : city.id))}
+                expandedKey={expandedId}
+                renderDetail={(city) => <CityDetail city={city} onEdit={canManage ? () => openEdit(city) : undefined} />}
+              />
+              <DenseListPagination
+                page={dense.page}
+                pageSize={dense.pageSize}
+                pageSizeOptions={dense.pageSizeOptions}
+                total={dense.total}
+                totalPages={dense.totalPages}
+                pageStart={dense.pageStart}
+                pageEnd={dense.pageEnd}
+                onPageChange={dense.setPage}
+                onPageSizeChange={dense.setPageSize}
+              />
+            </>
+          ) : null}
+        </Card>
+      )}
 
       {modalOpen ? (
         <CityFormModal
@@ -196,7 +260,8 @@ export function CitiesPage() {
           city={editing}
           context={context}
           onClose={closeModal}
-          onSaved={() => {
+          onSaved={(saved) => {
+            applySaved(saved);
             closeModal();
             void refresh();
           }}
@@ -204,6 +269,46 @@ export function CitiesPage() {
       ) : null}
     </section>
   );
+}
+
+function CityDetail({ city, onEdit }: { readonly city: CityItem; readonly onEdit?: () => void }) {
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Nome">
+            <strong>{city.name}</strong>
+          </DetailProp>
+          <DetailProp label="Tipo">{getCityKindLabel(city.kind)}</DetailProp>
+          <DetailProp label="UF">{city.uf ?? "—"}</DetailProp>
+          <DetailProp label="Código do IBGE">{city.code}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Versão da tabela">{city.version || "—"}</DetailProp>
+          <DetailProp label="Atendida">
+            {city.isAttended ? (
+              <StatusPill sm label="Sim" bg="var(--ps-ok-fundo)" fg="var(--ps-ok)" dot="var(--ps-ok)" />
+            ) : (
+              <StatusPill sm label="Não" bg="var(--ps-superficie-2)" fg="var(--ps-texto-mudo)" dot="var(--ps-texto-mudo)" />
+            )}
+          </DetailProp>
+          <DetailProp label="Cadastrada em">{formatDate(city.createdAt)}</DetailProp>
+        </div>
+      </div>
+      {onEdit ? (
+        <div className="pat-ab-detail-actions">
+          <Button type="button" size="sm" variant="secondary" aria-label={`Editar cidade ${city.name}`} onClick={onEdit}>
+            <Pencil size={14} aria-hidden /> Editar
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  return value && !Number.isNaN(date.getTime()) ? new Intl.DateTimeFormat("pt-BR").format(date) : "—";
 }
 
 export default CitiesPage;
