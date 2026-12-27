@@ -44,7 +44,7 @@ export class YardController {
 
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const yard = await service.get(actor, readRouteParam(request.params.yardId));
+    const yard = await service.getForRead(actor, readRouteParam(request.params.yardId));
     return { data: toYardDto(yard, { includeSensitive: canManageYard(actor.permissions) }) };
   }
 
