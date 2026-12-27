@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { deriveBusinessDate } from "../../config/business-time.js";
+import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js";
+import { titleNotFoundError } from "../financial-titles/financial-title.repository.js";
 import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import { parseBusinessDate } from "../../config/business-time.js";
@@ -484,6 +486,7 @@ export class FuelLogService {
     const updated = await unitOfWork.run(actor, async (unit) => {
       // O período precede a linha do gasto nas alterações que podem afetar a conta.
       const financialChange = input.fueledAt !== undefined || input.totalValue !== undefined || input.supplierId !== undefined || input.stationType !== undefined || input.paymentMode !== undefined || input.paymentDueDate !== undefined || input.isActive !== undefined;
+      const scope = unit.finance && financialChange ? await unit.finance.lockActorYardScope(actor.userId) : undefined;
       const lockedPeriods = new Set<string>();
       if (unit.finance && financialChange) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
@@ -497,12 +500,15 @@ export class FuelLogService {
             lockedPeriods.add(period);
           }
         }
+        if (activeTitle && !canSeeFinancialRow(scope, activeTitle.yardId)) throw titleNotFoundError();
       }
-      // Trava a linha antes de decidir: quem desativa e quem reativa ao mesmo tempo passam um de cada vez, e o segundo já
-      // enxerga a devolução do primeiro.
-      // (Grava quem editou porque uma edição sem campo nenhum vira só leitura no Prisma, e leitura não trava.)
-      const locked = await unit.fuelLogs.update({ tenantId: actor.tenantId, fuelLogId: existing.id, updatedBy: actor.userId });
+      // Trava a linha antes de decidir, sem gravar antes da conferência financeira.
+      const locked = await unit.fuelLogs.findByIdForUpdate(actor.tenantId, existing.id);
       if (!locked) return undefined;
+      if (unit.finance && financialChange) {
+        const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
+        if (activeTitle && !canSeeFinancialRow(scope, activeTitle.yardId)) throw titleNotFoundError();
+      }
       if (unit.finance && lockedPeriods.size > 0) {
         const { deriveCompetencia } = await import("../../config/business-time.js");
         if (!lockedPeriods.has(deriveCompetencia(locked.fueledAt))) throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");

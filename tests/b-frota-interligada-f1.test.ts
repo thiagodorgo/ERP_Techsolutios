@@ -27,7 +27,7 @@ function fixture() {
   } });
   const flags = { abatement: false, cheque: false, closed: "" };
   const finance = {
-    titles: observedTitles, titleChanges: changes,
+    titles: observedTitles, titleChanges: changes, lockActorYardScope: async () => undefined,
     abatements: { findActiveByTitle: async () => flags.abatement ? { id: "abatement" } : undefined },
     cheques: { findPendingByTitle: async () => flags.cheque ? [{ id: "cheque" }] : [] },
     suppliers: { findById: async () => ({ id: supplier, name: "Fornecedor de teste" }) },
@@ -250,7 +250,7 @@ test("[FI-03] alteração financeira compara sob trava depois de prender o perí
   });
   events.length = 0;
   await service.update(actor, first.fuelLog.id, { total_value: 123.45 });
-  assert.deepEqual(events, ["source", "period:2026-07", "source", "period:2026-07", "lock"]);
+  assert.deepEqual(events, ["source", "period:2026-07", "source", "source", "period:2026-07", "lock"]);
 });
 
 test("[FI-05] rollback em memória não apaga outro abastecimento da organização", async () => {
