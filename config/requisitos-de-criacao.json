@@ -1528,6 +1528,34 @@
       "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
       "motivo": "Fluxo interno de organização permanece controlado pela plataforma e não abre nova porta pública."
     },
+    "fiscalManualDocument": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["process_id", "yard_id", "client_action_id", "document_type", "document_number", "issue_date", "justification", "access_key_or_document_url"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-manual-document.repository.ts",
+        "funcao": "normalizeFiscalManualRegistration / authorizeFiscalManualProcess"
+      },
+      "tela": null,
+      "teste": "tests/n9-notamao1-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Registro fiscal manual criado pelo repositório com processo da organização e pátio obrigatório. Exige tipo, número, data, justificativa, chave de ação e exatamente um entre chave de acesso e URL fiscal."
+    },
+    "fiscal_dps_sequences": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "issuer_document", "issuer_municipality_code", "series", "last_number"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-document-prisma.repository.ts",
+        "funcao": "reserve"
+      },
+      "tela": null,
+      "teste": "tests/b-nfse-nacional-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Contador técnico criado na reserva da DPS, depois da validação fiscal. Cada organização, documento e município do emissor e série configurada começa em 1 e incrementa na transação que grava a nota."
+    },
     "legacy_import_tenant_branch_bindings": {
       "classe": "INTERNO",
       "exige": [

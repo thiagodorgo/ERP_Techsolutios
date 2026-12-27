@@ -123,7 +123,7 @@ test("T-NAC-02 emissão usa a série do emissor configurado no servidor", async 
 
 test("T-NAC-02 configuração fiscal normaliza a série e rejeita valor inválido", () => {
   const body = {
-    scopeType: "TENANT", issuerDocument: "12345678000190",
+    scopeType: "TENANT", issuerDocument: "12345678000190", effectiveFrom: "2026-01-01",
     issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/teste",
   };
   assert.equal(parseIssuerSetting({ ...body, dps_series: "23" }).dpsSeries, "00023");
