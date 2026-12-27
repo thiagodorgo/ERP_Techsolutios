@@ -33,7 +33,7 @@ const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage"
 const { mockSession } = await import("../src/mocks/auth/context");
 const { WorkOrderCreatePage } = await import("../src/modules/work-orders/pages/WorkOrderCreatePage");
 const { DuplicateWorkOrderModal } = await import("../src/modules/work-orders/components/DuplicateWorkOrderModal");
-const { ServiceQuoteApproveDialog } = await import("../src/modules/registry/service-quotes/components/ServiceQuoteApproveDialog");
+const { ServiceQuoteFormModal } = await import("../src/modules/registry/service-quotes/components/ServiceQuoteFormModal");
 const { GeneralInfoTab } = await import("../src/modules/work-orders/components/tabs/GeneralInfoTab");
 const { ClientCell, clientCellTitle } = await import("../src/modules/work-orders/pages/views/work-orders.shared");
 const { adaptWorkOrderResponse, adaptWorkOrderYardOptions, workOrderYardLabel } = await import("../src/modules/work-orders/work-orders.adapter");
@@ -164,21 +164,13 @@ const optionLabels = (select: MiniDomElement) => elements(select, (el) => el.loc
 
 const NEW = "work-order-yard";
 const DUP = "duplicate-work-order-yard";
-const QUOTE = "approve-field-yard";
+const QUOTE = "quote-field-yard";
 const page = <WorkOrderCreatePage />;
 const duplicate = (yardId: string | null | undefined, tenantId = ORG_A) => (
   <DuplicateWorkOrderModal workOrderId="os-1" workOrderCode="OS-000001" yardId={yardId} context={{ tenantId, permissions: OPERATOR }} onClose={() => undefined} />
 );
-const approve = (approved: (string | null)[] = []) => (
-  <ServiceQuoteApproveDialog
-    context={{ tenantId: ORG_A, permissions: FINANCE }}
-    quote={{ id: "orc-1", serviceCatalogId: null, number: "ORC-1", frozenTotal: 100, frozenCurrency: "BRL" } as never}
-    destinationRule="optional"
-    onApproved={(id) => void approved.push(id)}
-    onReload={() => undefined}
-    onNotice={() => undefined}
-    onClose={() => undefined}
-  />
+const quoteForm = (saved: unknown[] = []) => (
+  <ServiceQuoteFormModal context={{ tenantId: ORG_A, permissions: FINANCE }} services={[{ id: "svc-1", label: "Serviço Sintético" }]} onClose={() => undefined} onSaved={(row) => void saved.push(row)} />
 );
 
 test("T-11 Nova OS pede o pátio responsável: um pátio só vem preenchido, só leitura, e vai no pedido", async () => {
@@ -314,30 +306,33 @@ test("T-11 Nova OS pede o pátio responsável: a cópia vem com o pátio da OS c
   }
 });
 
-test("T-11 Nova OS pede o pátio responsável: o Financeiro aprova o orçamento escolhendo o pátio", async () => {
+test("T-11 Nova OS pede o pátio responsável: o Financeiro escolhe o pátio ao criar o orçamento, e a OS herda", async () => {
   assert.ok(FINANCE.includes("service_quotes:approve") && !FINANCE.includes("work_orders:create"), "é a pessoa que não cria OS");
-  const approved: (string | null)[] = [];
-  serve({ yards: [yards(NORTE, SUL)], posts: [() => refusal(422, "yard_required"), () => reply(200, { data: { id: "orc-1", workOrderId: "os-9" }, workOrderId: "os-9" })] });
-  const m = await mount(approve(approved), FINANCE);
+  const saved: unknown[] = [];
+  serve({ yards: [yards(NORTE, SUL)], posts: [() => refusal(422, "yard_not_available"), () => reply(201, { data: { id: "orc-1", serviceCatalogId: "svc-1" } })] });
+  const m = await mount(quoteForm(saved), FINANCE);
+  for (const [id, value] of [
+    ["quote-field-service", "svc-1"], ["quote-field-vehicle-plate", "ABC1D23"], ["quote-field-vehicle-model", "Modelo Sintético"], ["quote-field-vehicle-color", "Branca"],
+    ["quote-field-owner-name", "Pessoa Sintética"], ["quote-field-service-address", "Rua Digitada, 10"], ["quote-field-destination-address", "Rua do Destino, 20"],
+  ] as const) await change(byId(m, id), value);
   await submit(m);
   assert.equal(sent.length, 0);
-  says(m, CHOOSE);
-  await change(byId(m, "approve-field-service-address"), "Rua Digitada, 10");
+  says(m, "Escolha o pátio responsável.");
   await change(byId(m, QUOTE), SUL.id);
   await submit(m);
-  says(m, "Não foi possível aprovar");
+  says(m, "Não foi possível salvar");
   assert.equal(yardReads, 2, "recusa por pátio relê a lista");
-  assert.equal(propsOf(byId(m, "approve-field-service-address")).value, "Rua Digitada, 10");
+  assert.equal(propsOf(byId(m, "quote-field-service-address")).value, "Rua Digitada, 10");
   assert.equal(propsOf(byId(m, QUOTE)).value, SUL.id);
   await submit(m);
-  assert.deepEqual(sent.map((call) => [call.path, call.body.yard_id]), [["/service-quotes/orc-1/approve", SUL.id], ["/service-quotes/orc-1/approve", SUL.id]]);
-  assert.equal(approved.length, 1);
+  assert.deepEqual(sent.map((call) => [call.path, call.body.yard_id]), [["/service-quotes", SUL.id], ["/service-quotes", SUL.id]]);
+  assert.equal(saved.length, 1);
   await m.unmount();
 
   serve({ yards: [yards()] });
-  const none = await mount(approve(), FINANCE);
+  const none = await mount(quoteForm(), FINANCE);
   says(none, "Você ainda não tem pátio liberado.");
-  assert.equal(disabled(button(none, "Aprovar")), true);
+  assert.equal(disabled(button(none, "Criar orçamento")), true);
   await none.unmount();
 });
 

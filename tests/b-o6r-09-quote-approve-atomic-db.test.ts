@@ -1,3 +1,4 @@
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -62,11 +63,11 @@ if (!baseConnection) {
     await comCenario(connection, async (c) => {
       const quote = await c.criarOrcamento(c.catalogoComDestino);
       await c.comGatilho("work_orders_events_insert", "work_order_events", "BEFORE INSERT", "NEW.event_type = 'work_order_created'", "B_O6R_09_Q_EVENTO", async () => {
-        await assert.rejects(() => c.svc.approve(c.ator, quote, DESTINO_X), injetado("B_O6R_09_Q_EVENTO"));
+        await assert.rejects(() => c.svc.approve(c.ator, quote, { expected_version: 1 }), injetado("B_O6R_09_Q_EVENTO"));
       });
       assert.equal(await c.contarOs(), 0, "sobrou OS depois da falha no evento");
       assert.deepEqual(await c.orcamento(quote), { status: "draft", created_work_order_id: null });
-      const { workOrderId } = await c.svc.approve(c.ator, quote, DESTINO_X);
+      const { workOrderId } = await c.svc.approve(c.ator, quote, { expected_version: 1 });
       await c.assertReturnedWorkOrderExists(workOrderId);
       assert.equal(await c.contarOs(), 1, "a nova aprovação deixou mais de uma OS");
       assert.equal((await c.os(workOrderId)).destination_address, DESTINO_X.destinationAddress);
@@ -80,11 +81,11 @@ if (!baseConnection) {
         const svc = await c.servicoSobPapel(papel.client);
         const quote = await c.criarOrcamento(c.catalogoComDestino);
         await c.comGatilho("work_orders_events_insert", "work_order_events", "BEFORE INSERT", "NEW.event_type = 'work_order_created'", "B_O6R_09_Q_EVENTO", async () => {
-          await assert.rejects(() => svc.approve(c.ator, quote, DESTINO_X), injetado("B_O6R_09_Q_EVENTO"));
+          await assert.rejects(() => svc.approve(c.ator, quote, { expected_version: 1 }), injetado("B_O6R_09_Q_EVENTO"));
         });
         assert.equal(await c.contarOs(), 0);
         assert.deepEqual(await c.orcamento(quote), { status: "draft", created_work_order_id: null });
-        const { workOrderId } = await svc.approve(c.ator, quote, DESTINO_X);
+        const { workOrderId } = await svc.approve(c.ator, quote, { expected_version: 1 });
         await c.assertReturnedWorkOrderExists(workOrderId);
         assert.equal(await c.contarOs(), 1);
       } finally {
@@ -97,11 +98,11 @@ if (!baseConnection) {
     await comCenario(connection, async (c) => {
       const quote = await c.criarOrcamento(c.catalogoComDestino);
       await c.comGatilho("service_quotes_link", "service_quotes", "BEFORE UPDATE", "NEW.created_work_order_id IS NOT NULL", "B_O6R_09_Q_VINCULO", async () => {
-        await assert.rejects(() => c.svc.approve(c.ator, quote, DESTINO_X), injetado("B_O6R_09_Q_VINCULO"));
+        await assert.rejects(() => c.svc.approve(c.ator, quote, { expected_version: 1 }), injetado("B_O6R_09_Q_VINCULO"));
       });
       assert.equal(await c.contarOs(), 0, "OS órfã: a OS ficou e o vínculo não");
       assert.deepEqual(await c.orcamento(quote), { status: "draft", created_work_order_id: null });
-      const { workOrderId } = await c.svc.approve(c.ator, quote, DESTINO_X);
+      const { workOrderId } = await c.svc.approve(c.ator, quote, { expected_version: 1 });
       await c.assertReturnedWorkOrderExists(workOrderId);
       assert.equal(await c.contarOs(), 1);
     });
@@ -111,7 +112,7 @@ if (!baseConnection) {
     await comCenario(connection, async (c) => {
       const quote = await c.criarOrcamento(c.catalogoComDestino);
       await c.comGatilho("work_orders_insert", "work_orders", "BEFORE INSERT", "true", "B_O6R_09_Q_OS", async () => {
-        await assert.rejects(() => c.svc.approve(c.ator, quote, DESTINO_X), injetado("B_O6R_09_Q_OS"));
+        await assert.rejects(() => c.svc.approve(c.ator, quote, { expected_version: 1 }), injetado("B_O6R_09_Q_OS"));
       });
       assert.equal(await c.contarOs(), 0);
       assert.deepEqual(await c.orcamento(quote), { status: "draft", created_work_order_id: null });
@@ -124,9 +125,9 @@ if (!baseConnection) {
       const qb = await c.criarOrcamento(c.catalogoComDestino);
       const chave = `b-o6r-09-codigo-${randomUUID()}`;
       await c.comTrava("work_order_events", "NEW.event_type = 'work_order_created'", chave, async (soltar) => {
-        const a = captureSettled(c.svc.approve(c.ator, qa, DESTINO_X));
+        const a = captureSettled(c.svc.approve(c.ator, qa, { expected_version: 1 }));
         await waitForOwnAdvisoryWaiters(c.admin, { applicationName: APP, lockKey: chave, minWaiters: 1, label: "1ª presa no evento, com a OS gravada" });
-        const b = captureSettled(c.svc.approve(c.ator, qb, DESTINO_X));
+        const b = captureSettled(c.svc.approve(c.ator, qb, { expected_version: 1 }));
         await waitForOwnBlockedStatement(c.admin, { applicationName: APP, fragment: 'INSERT INTO "public"."work_orders"', label: "2ª esperando no índice (tenant_id, code)" });
         await soltar();
         const ra = await a;
@@ -147,11 +148,11 @@ if (!baseConnection) {
       try {
         const quote = await c.criarOrcamento(c.catalogoComDestino);
         await c.comGatilho("work_order_checklists_insert", "work_order_checklists", "BEFORE INSERT", "true", "B_O6R_09_Q_VISTORIA", async () => {
-          await assert.rejects(() => c.svc.approve(c.ator, quote, DESTINO_X), injetado("B_O6R_09_Q_VISTORIA"));
+          await assert.rejects(() => c.svc.approve(c.ator, quote, { expected_version: 1 }), injetado("B_O6R_09_Q_VISTORIA"));
         });
         assert.equal(await c.contarOs(), 0);
         assert.deepEqual(await c.orcamento(quote), { status: "draft", created_work_order_id: null });
-        const { workOrderId } = await c.svc.approve(c.ator, quote, DESTINO_X);
+        const { workOrderId } = await c.svc.approve(c.ator, quote, { expected_version: 1 });
         await c.assertReturnedWorkOrderExists(workOrderId);
         const [{ n }] = await c.sql("SELECT count(*)::int AS n FROM work_order_checklists WHERE tenant_id = $1::uuid AND work_order_id = $2::uuid", [c.tenantId, workOrderId]);
         assert.equal(n, 1, "controle: a OS do orçamento não gravou a vistoria aplicável");
@@ -166,9 +167,9 @@ if (!baseConnection) {
       const quote = await c.criarOrcamento(c.catalogoComDestino);
       const chave = `b-o6r-09-corrida-${randomUUID()}`;
       await c.comTrava("work_order_events", "NEW.event_type = 'work_order_created'", chave, async (soltar) => {
-        const primeira = captureSettled(c.svc.approve(c.ator, quote, DESTINO_X));
+        const primeira = captureSettled(c.svc.approve(c.ator, quote, { expected_version: 1 }));
         await waitForOwnAdvisoryWaiters(c.admin, { applicationName: APP, lockKey: chave, minWaiters: 1, label: "1ª presa no evento da OS" });
-        const segunda = captureSettled(c.svc.approve(c.ator, quote, DESTINO_X));
+        const segunda = captureSettled(c.svc.approve(c.ator, quote, { expected_version: 1 }));
         await waitForOwnBlockedStatement(c.admin, { applicationName: APP, fragment: 'UPDATE "public"."service_quotes"', label: "2ª esperando a linha do orçamento" });
         await soltar();
         const r1 = await primeira;
@@ -196,9 +197,9 @@ if (!baseConnection) {
           "NEW.event_type = 'work_order_created'",
           chave,
           async (soltar) => {
-            const primeira = captureSettled(c.svc.approve(c.ator, quote, DESTINO_X));
+            const primeira = captureSettled(c.svc.approve(c.ator, quote, { expected_version: 1 }));
             await waitForOwnAdvisoryWaiters(c.admin, { applicationName: APP, lockKey: chave, minWaiters: 1, label: "1ª presa no evento da OS" });
-            const segunda = captureSettled(c.svc.approve(c.ator, quote, DESTINO_X));
+            const segunda = captureSettled(c.svc.approve(c.ator, quote, { expected_version: 1 }));
             await waitForOwnBlockedStatement(c.admin, { applicationName: APP, fragment: 'UPDATE "public"."service_quotes"', label: "2ª esperando a linha do orçamento" });
             await soltar();
             injetado("B_O6R_09_Q_1A")(expectRejected(await primeira, "a 1ª, com a falha injetada"));
@@ -220,10 +221,10 @@ if (!baseConnection) {
   test("[Q3] aprovar 2× → 1 OS; a 2ª → 409 quote_already_approved com details.workOrderId = o da 1ª", async () => {
     await comCenario(connection, async (c) => {
       const quote = await c.criarOrcamento(c.catalogoComDestino);
-      const { workOrderId } = await c.svc.approve(c.ator, quote, DESTINO_X);
+      const { workOrderId } = await c.svc.approve(c.ator, quote, { expected_version: 1 });
       await c.assertReturnedWorkOrderExists(workOrderId);
       await assert.rejects(
-        () => c.svc.approve(c.ator, quote, DESTINO_X),
+        () => c.svc.approve(c.ator, quote, { expected_version: 1 }),
         (e: any) => e.statusCode === 409 && e.reason === "quote_already_approved" && e.details?.workOrderId === workOrderId,
       );
       assert.equal(await c.contarOs(), 1);
@@ -233,9 +234,9 @@ if (!baseConnection) {
   test("[Q3 · corpo diferente] aprova com destino X; repete com destino Y → 409 quote_already_approved, details.workOrderId = o da 1ª; a OS continua com o destino X; 1 OS", async () => {
     await comCenario(connection, async (c) => {
       const quote = await c.criarOrcamento(c.catalogoComDestino);
-      const { workOrderId } = await c.svc.approve(c.ator, quote, DESTINO_X);
+      const { workOrderId } = await c.svc.approve(c.ator, quote, { expected_version: 1 });
       await assert.rejects(
-        () => c.svc.approve(c.ator, quote, DESTINO_Y),
+        () => c.svc.approve(c.ator, quote, { expected_version: 1, ...DESTINO_Y }),
         (e: any) => e.statusCode === 409 && e.reason === "quote_already_approved" && e.details?.workOrderId === workOrderId,
       );
       assert.equal((await c.os(workOrderId)).destination_address, DESTINO_X.destinationAddress, "a repetição mudou o destino da OS");
@@ -243,12 +244,12 @@ if (!baseConnection) {
     });
   });
 
-  test("[Q2 · sem destino] serviço sem destino obrigatório: aprovar sem destino → 1 OS sem destino", async () => {
+  test("[Q2 · sem destino] serviço sem destino obrigatório: a OS recebe o destino do orçamento", async () => {
     await comCenario(connection, async (c) => {
       const quote = await c.criarOrcamento(c.catalogoSemDestino);
-      const { workOrderId } = await c.svc.approve(c.ator, quote, {});
+      const { workOrderId } = await c.svc.approve(c.ator, quote, { expected_version: 1 });
       await c.assertReturnedWorkOrderExists(workOrderId);
-      assert.equal((await c.os(workOrderId)).destination_address, null);
+      assert.equal((await c.os(workOrderId)).destination_address, DESTINO_X.destinationAddress);
       assert.deepEqual(await c.orcamento(quote), { status: "approved", created_work_order_id: workOrderId });
     });
   });
@@ -257,16 +258,16 @@ if (!baseConnection) {
     await comCenario(connection, async (a) => {
       await comCenario(connection, async (b) => {
         const quoteB = await b.criarOrcamento(b.catalogoComDestino);
-        await assert.rejects(() => a.svc.approve(a.ator, quoteB, DESTINO_X), (e: any) => e.statusCode === 404);
+        await assert.rejects(() => a.svc.approve(a.ator, quoteB, { expected_version: 1 }), (e: any) => e.statusCode === 404);
         const papel = await createEphemeralRole(a.admin as never, connection);
         try {
           const svcPapel = await a.servicoSobPapel(papel.client);
-          await assert.rejects(() => svcPapel.approve(a.ator, quoteB, DESTINO_X), (e: any) => e.statusCode === 404);
+          await assert.rejects(() => svcPapel.approve(a.ator, quoteB, { expected_version: 1 }), (e: any) => e.statusCode === 404);
           assert.equal(await a.contarOs(), 0);
           assert.equal(await b.contarOs(), 0);
           assert.deepEqual(await b.orcamento(quoteB), { status: "draft", created_work_order_id: null });
           const quoteA = await a.criarOrcamento(a.catalogoComDestino);
-          const { workOrderId } = await svcPapel.approve(a.ator, quoteA, DESTINO_X);
+          const { workOrderId } = await svcPapel.approve(a.ator, quoteA, { expected_version: 1 });
           await a.assertReturnedWorkOrderExists(workOrderId);
           assert.equal(await a.contarOs(), 1);
         } finally {
@@ -303,7 +304,7 @@ async function montarCenario(connection: string) {
   const tenantId = tenant.id;
   assert.match(tenantId, UUID);
   const gestor = await admin.user.create({ data: { tenant_id: tenantId, name: `Gestor ${sufixo}`, email: `b-o6r-09-quote-${sufixo}@example.com` } });
-  await garantirPatioDaOs(admin, tenantId, { userId: gestor.id });
+  const { yardId } = await garantirPatioDaOs(admin, tenantId, { userId: gestor.id });
   const sql = async (texto: string, params: readonly unknown[] = []): Promise<any[]> => admin.$queryRawUnsafe(texto, ...params);
   const catalogo = async (nome: string, requiresDestination: boolean): Promise<string> =>
     (await sql("INSERT INTO service_catalog (tenant_id, name, requires_destination) VALUES ($1::uuid, $2, $3) RETURNING id::text", [tenantId, nome, requiresDestination]))[0].id;
@@ -396,13 +397,14 @@ async function montarCenario(connection: string) {
     comGatilho,
     comTrava,
     async criarOrcamento(serviceCatalogId: string): Promise<string> {
-      return (
-        await sql(
-          `INSERT INTO service_quotes (tenant_id, service_catalog_id, frozen_unit_price, frozen_total, quantity, price_source, status)
-           VALUES ($1::uuid, $2::uuid, 100, 100, 1, 'manual', 'draft') RETURNING id::text`,
-          [tenantId, serviceCatalogId],
-        )
-      )[0].id;
+      const quote = await admin.serviceQuote.create({
+        data: {
+          ...completeQuoteFields(yardId), destination_address: DESTINO_X.destinationAddress,
+          tenant_id: tenantId, service_catalog_id: serviceCatalogId, frozen_unit_price: 100, frozen_total: 100,
+          created_by: gestor.id, price_source: "manual",
+        },
+      });
+      return quote.id;
     },
     async servicoSobPapel(cliente: unknown) {
       return new sq.ServiceQuoteService(new sqRepo.RlsPrismaServiceQuoteRepository(cliente as never), await sq.createApplicableTariffResolver());

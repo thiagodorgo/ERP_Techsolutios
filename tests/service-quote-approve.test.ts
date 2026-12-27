@@ -1,3 +1,4 @@
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -8,6 +9,7 @@ import test from "node:test";
 
 import {
   createMemoryServiceQuoteService,
+  getMemoryServiceQuoteRepositoryForTests,
   resetServiceQuoteRuntimeForTests,
 } from "../src/modules/service-quotes/service-quote.service.js";
 import { toServiceQuoteDto } from "../src/modules/service-quotes/service-quote.dto.js";
@@ -95,9 +97,9 @@ test("approve de orçamento draft (tarifa) → cria OS, createdWorkOrderId preen
   const ctx = actor();
   const serviceCatalogId = await seedServiceCatalog(ctx);
   await seedTariff(ctx.tenantId, serviceCatalogId, 150);
-  const quote = await svc.create(ctx, { service_catalog_id: serviceCatalogId, quantity: 2 });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: serviceCatalogId, quantity: 2 });
 
-  const { quote: approved, workOrderId } = await svc.approve(ctx, quote.id, {});
+  const { quote: approved, workOrderId } = await svc.approve(ctx, quote.id, { expected_version: quote.version });
   assert.ok(workOrderId);
   assert.equal(approved.status, "approved");
   assert.equal(approved.createdWorkOrderId, workOrderId);
@@ -113,10 +115,10 @@ test("CONCORRÊNCIA (condição critico J-Ω3F-4B): dois approve simultâneos �
   const ctx = actor();
   const serviceCatalogId = await seedServiceCatalog(ctx);
   await seedTariff(ctx.tenantId, serviceCatalogId, 150);
-  const quote = await svc.create(ctx, { service_catalog_id: serviceCatalogId, quantity: 1 });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: serviceCatalogId, quantity: 1 });
 
   // Duplo-clique/retry: dois approve concorrentes do MESMO orçamento.
-  const results = await Promise.allSettled([svc.approve(ctx, quote.id, {}), svc.approve(ctx, quote.id, {})]);
+  const results = await Promise.allSettled([svc.approve(ctx, quote.id, { expected_version: quote.version }), svc.approve(ctx, quote.id, { expected_version: quote.version })]);
   const fulfilled = results.filter((r) => r.status === "fulfilled");
   const rejected = results.filter((r) => r.status === "rejected");
   // Exatamente um vencedor (1 OS) e um 409 — nunca 2 OSs.
@@ -132,18 +134,18 @@ test("CONCORRÊNCIA (condição critico J-Ω3F-4B): dois approve simultâneos �
   assert.equal(wos.items.length, 1);
 });
 
-test("approve encaminha a ORIGEM do corpo à OS (condição fid-avaliador J-Ω3F-4B)", async () => {
+test("approve encaminha a ORIGEM do orçamento à OS (condição fid-avaliador J-Ω3F-4B)", async () => {
   const svc = setup();
   const ctx = actor();
   const serviceCatalogId = await seedServiceCatalog(ctx);
   await seedTariff(ctx.tenantId, serviceCatalogId, 150);
-  const quote = await svc.create(ctx, { service_catalog_id: serviceCatalogId, quantity: 1 });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: serviceCatalogId, quantity: 1,
+    service_address: "Rua da Coleta, 10", service_city: "Curitiba",
+    destination_address: "Oficina Central, 200", activation_mode: "guincho",
+  });
 
   const { workOrderId } = await svc.approve(ctx, quote.id, {
-    serviceAddress: "Rua da Coleta, 10",
-    serviceCity: "Curitiba",
-    destinationAddress: "Oficina Central, 200",
-    activation_mode: "guincho",
+    expected_version: quote.version,
   });
   const wo = await createMemoryWorkOrderService().get(ctx, workOrderId);
   assert.equal(wo.serviceAddress, "Rua da Coleta, 10");
@@ -158,12 +160,13 @@ test("approve de orçamento MANUAL (sem tarifa, cliente+serviço) → SUCESSO (p
   const customerId = await seedCustomer(ctx);
   // Orçamento manual com cliente E serviço, mas SEM tarifa vigente. Sem o skip, a validação #4 daria 422.
   const quote = await svc.create(ctx, {
+    ...completeQuoteFields(),
     service_catalog_id: serviceCatalogId,
     customer_id: customerId,
     price_source: "manual",
     unit_price: 99,
   });
-  const { workOrderId } = await svc.approve(ctx, quote.id, {});
+  const { workOrderId } = await svc.approve(ctx, quote.id, { expected_version: quote.version });
   assert.ok(workOrderId);
   const wo = await createMemoryWorkOrderService().get(ctx, workOrderId);
   assert.equal(wo.customerId, customerId);
@@ -173,15 +176,15 @@ test("approve replay (2ª chamada) → 409 quote_already_approved", async () => 
   const svc = setup();
   const ctx = actor();
   const serviceCatalogId = await seedServiceCatalog(ctx);
-  const quote = await svc.create(ctx, { service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 10 });
-  const first = await svc.approve(ctx, quote.id, {});
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 10 });
+  const first = await svc.approve(ctx, quote.id, { expected_version: quote.version });
   await assert.rejects(
-    () => svc.approve(ctx, quote.id, {}),
+    () => svc.approve(ctx, quote.id, { expected_version: quote.version }),
     (e: unknown) => e instanceof ServiceQuoteError && e.statusCode === 409 && e.reason === "quote_already_approved",
   );
   // B-O6R-09 (emenda 1.1, EM1-02) — a repetição leva o id da OS já criada.
   await assert.rejects(
-    () => svc.approve(ctx, quote.id, {}),
+    () => svc.approve(ctx, quote.id, { expected_version: quote.version }),
     (e: unknown) => (e as { details?: { workOrderId?: string } }).details?.workOrderId === first.workOrderId,
   );
 });
@@ -189,10 +192,10 @@ test("approve replay (2ª chamada) → 409 quote_already_approved", async () => 
 test("approve de orçamento rejected → 409 quote_not_approvable", async () => {
   const svc = setup();
   const ctx = actor();
-  const quote = await svc.create(ctx, { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
-  await svc.updateStatus(ctx, quote.id, { status: "rejected" });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
+  await svc.reject(ctx, quote.id, { reason: "Serviço recusado", expected_version: quote.version });
   await assert.rejects(
-    () => svc.approve(ctx, quote.id, {}),
+    () => svc.approve(ctx, quote.id, { expected_version: quote.version }),
     (e: unknown) => e instanceof ServiceQuoteError && e.statusCode === 409 && e.reason === "quote_not_approvable",
   );
 });
@@ -200,10 +203,10 @@ test("approve de orçamento rejected → 409 quote_not_approvable", async () => 
 test("approve de orçamento void → 409 quote_not_approvable", async () => {
   const svc = setup();
   const ctx = actor();
-  const quote = await svc.create(ctx, { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
   await svc.updateStatus(ctx, quote.id, { status: "void" });
   await assert.rejects(
-    () => svc.approve(ctx, quote.id, {}),
+    () => svc.approve(ctx, quote.id, { expected_version: quote.version }),
     (e: unknown) => e instanceof ServiceQuoteError && e.statusCode === 409 && e.reason === "quote_not_approvable",
   );
 });
@@ -211,10 +214,13 @@ test("approve de orçamento void → 409 quote_not_approvable", async () => {
 test("approve de orçamento já approved (via status, sem OS) → 409 quote_not_approvable", async () => {
   const svc = setup();
   const ctx = actor();
-  const quote = await svc.create(ctx, { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
-  await svc.updateStatus(ctx, quote.id, { status: "approved" });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
+  await getMemoryServiceQuoteRepositoryForTests().update({
+    tenantId: ctx.tenantId, serviceQuoteId: quote.id,
+    expectedStatus: "draft", expectedVersion: quote.version, status: "approved",
+  });
   await assert.rejects(
-    () => svc.approve(ctx, quote.id, {}),
+    () => svc.approve(ctx, quote.id, { expected_version: quote.version }),
     (e: unknown) => e instanceof ServiceQuoteError && e.statusCode === 409 && e.reason === "quote_not_approvable",
   );
 });
@@ -224,13 +230,14 @@ test("approve com valid_until no passado → 422 quote_expired", async () => {
   const ctx = actor();
   const serviceCatalogId = await seedServiceCatalog(ctx);
   const quote = await svc.create(ctx, {
+    ...completeQuoteFields(),
     service_catalog_id: serviceCatalogId,
     price_source: "manual",
     unit_price: 10,
     valid_until: "2020-01-01T00:00:00Z",
   });
   await assert.rejects(
-    () => svc.approve(ctx, quote.id, {}),
+    () => svc.approve(ctx, quote.id, { expected_version: quote.version }),
     (e: unknown) => e instanceof ServiceQuoteError && e.statusCode === 422 && e.reason === "quote_expired",
   );
 });
@@ -238,10 +245,10 @@ test("approve com valid_until no passado → 422 quote_expired", async () => {
 test("approve com frozen_total = 0 (unit_price 0) → 422 quote_empty", async () => {
   const svc = setup();
   const ctx = actor();
-  const quote = await svc.create(ctx, { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 0 });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 0 });
   assert.equal(quote.frozenTotal, 0);
   await assert.rejects(
-    () => svc.approve(ctx, quote.id, {}),
+    () => svc.approve(ctx, quote.id, { expected_version: quote.version }),
     (e: unknown) => e instanceof ServiceQuoteError && e.statusCode === 422 && e.reason === "quote_empty",
   );
 });
@@ -250,9 +257,9 @@ test("approve cross-tenant → 404", async () => {
   const svc = setup();
   const owner = actor();
   const serviceCatalogId = await seedServiceCatalog(owner);
-  const quote = await svc.create(owner, { service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 10 });
+  const quote = await svc.create(owner, { ...completeQuoteFields(), service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 10 });
   await assert.rejects(
-    () => svc.approve(actor(), quote.id, {}),
+    () => svc.approve(actor(), quote.id, { expected_version: quote.version }),
     (e: unknown) => e instanceof ServiceQuoteError && e.statusCode === 404,
   );
 });
@@ -261,8 +268,8 @@ test("approve grava activation_mode no service_details da OS criada", async () =
   const svc = setup();
   const ctx = actor();
   const serviceCatalogId = await seedServiceCatalog(ctx);
-  const quote = await svc.create(ctx, { service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 10 });
-  const { workOrderId } = await svc.approve(ctx, quote.id, { activation_mode: "aplicativo" });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 10, activation_mode: "aplicativo" });
+  const { workOrderId } = await svc.approve(ctx, quote.id, { expected_version: quote.version });
   const wo = await createMemoryWorkOrderService().get(ctx, workOrderId);
   assert.equal(wo.serviceDetails?.activation_mode, "aplicativo");
 });
@@ -272,7 +279,7 @@ test("approve grava activation_mode no service_details da OS criada", async () =
 test("share gera token; 2ª chamada reusa (idempotente); token NÃO aparece no DTO normal", async () => {
   const svc = setup();
   const ctx = actor();
-  const quote = await svc.create(ctx, { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
   const first = await svc.share(ctx, quote.id);
   assert.ok(first.shareToken);
   assert.equal(first.sharePath, `/orcamentos/compartilhado/${first.shareToken}`);
@@ -288,7 +295,7 @@ test("share gera token; 2ª chamada reusa (idempotente); token NÃO aparece no D
 test("share de orçamento void → 422 quote_not_shareable", async () => {
   const svc = setup();
   const ctx = actor();
-  const quote = await svc.create(ctx, { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
   await svc.updateStatus(ctx, quote.id, { status: "void" });
   await assert.rejects(
     () => svc.share(ctx, quote.id),
@@ -299,7 +306,7 @@ test("share de orçamento void → 422 quote_not_shareable", async () => {
 test("share cross-tenant → 404", async () => {
   const svc = setup();
   const owner = actor();
-  const quote = await svc.create(owner, { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
+  const quote = await svc.create(owner, { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 });
   await assert.rejects(
     () => svc.share(actor(), quote.id),
     (e: unknown) => e instanceof ServiceQuoteError && e.statusCode === 404,
@@ -312,35 +319,35 @@ test("PATCH em draft edita number/valid_until; approve usa o number no título d
   const svc = setup();
   const ctx = actor();
   const serviceCatalogId = await seedServiceCatalog(ctx);
-  const quote = await svc.create(ctx, { service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 10 });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 10 });
   const updated = await svc.update(ctx, quote.id, { number: "ORC-2026-001" });
   assert.equal(updated.number, "ORC-2026-001");
-  const { workOrderId } = await svc.approve(ctx, quote.id, {});
+  const { workOrderId } = await svc.approve(ctx, quote.id, { expected_version: updated.version });
   const wo = await createMemoryWorkOrderService().get(ctx, workOrderId);
   assert.equal(wo.title, "OS do orçamento ORC-2026-001");
 });
 
-test("approve de reboque: sem placa, modelo e cor recusa e o orçamento segue em rascunho; com eles a OS nasce completa", async () => {
+test("approve de reboque: o PATCH não remove placa, modelo ou cor e a OS nasce completa", async () => {
   const svc = setup();
   const ctx = actor();
   const customerId = await seedCustomer(ctx);
   const reboque = await createMemoryServiceCatalogService().create(ctx, exigenciasDoServico({ name: `Reboque ${randomUUID()}`, service_type: "reboque" }));
-  const quote = await svc.create(ctx, { service_catalog_id: reboque.id, customer_id: customerId, price_source: "manual", unit_price: 99 });
-  const destino = { destinationAddress: "Oficina Central, 200" };
-  await assert.rejects(() => svc.approve(ctx, quote.id, destino), (e: unknown) => (e as { reason?: string }).reason === "incomplete_request");
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: reboque.id, customer_id: customerId, price_source: "manual", unit_price: 99, vehicle_model: "Uno", vehicle_color: "Prata" });
+  await assert.rejects(() => svc.update(ctx, quote.id, { vehicle_plate: "", vehicle_model: "", vehicle_color: "" }),
+    (e: unknown) => (e as { reason?: string }).reason === "quote_incomplete");
   assert.equal((await svc.get(ctx, quote.id)).status, "draft");
-  const { workOrderId } = await svc.approve(ctx, quote.id, { ...destino, vehiclePlate: "ABC1D23", vehicleModel: "Uno", vehicleColor: "Prata" });
+  const { workOrderId } = await svc.approve(ctx, quote.id, { expected_version: quote.version });
   const wo = await createMemoryWorkOrderService().get(ctx, workOrderId);
   assert.deepEqual(wo.serviceDetails, { plate: "ABC1D23", vehicle: "Uno", color: "Prata" });
 });
 
-test("approve de reboque sem cliente: o proprietário informado na aprovação completa o chamado", async () => {
+test("approve de reboque sem cliente: o proprietário do orçamento completa o chamado", async () => {
   const svc = setup();
   const ctx = actor();
   const reboque = await createMemoryServiceCatalogService().create(ctx, exigenciasDoServico({ name: `Reboque ${randomUUID()}`, service_type: "reboque" }));
-  const quote = await svc.create(ctx, { service_catalog_id: reboque.id, price_source: "manual", unit_price: 99 });
-  const corpo = { destinationAddress: "Oficina Central, 200", vehiclePlate: "ABC1D23", vehicleModel: "Uno", vehicleColor: "Prata" };
-  await assert.rejects(() => svc.approve(ctx, quote.id, corpo), (e: unknown) => (e as { reason?: string }).reason === "incomplete_request");
-  const { workOrderId } = await svc.approve(ctx, quote.id, { ...corpo, customerName: "Maria da Silva" });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: reboque.id, price_source: "manual", unit_price: 99 });
+  await assert.rejects(() => svc.update(ctx, quote.id, { owner_name: "" }),
+    (e: unknown) => (e as { reason?: string }).reason === "quote_incomplete");
+  const { workOrderId } = await svc.approve(ctx, quote.id, { expected_version: quote.version });
   assert.ok(workOrderId);
 });

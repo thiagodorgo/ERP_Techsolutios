@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useState } from "react";
-import { BadgeCheck, Share2 } from "lucide-react";
+import { ClipboardCheck, Eye, Pencil, Share2 } from "lucide-react";
+
+import { Chip } from "../../../../components/ui";
 
 import {
   formatMoney,
@@ -9,6 +11,7 @@ import {
   getServiceQuoteStatusTone,
 } from "../../../registry/service-quotes/service-quotes.adapter";
 import { ServiceQuoteApproveDialog } from "../../../registry/service-quotes/components/ServiceQuoteApproveDialog";
+import { ServiceQuoteFormModal } from "../../../registry/service-quotes/components/ServiceQuoteFormModal";
 import {
   listServiceQuoteItems,
   listServiceQuotesFromApi,
@@ -23,10 +26,10 @@ import { ApiError } from "../../../../services/api/client";
 
 // Ω3F-4c — aba "Orçamento" do Hub da OS (espelho do FinancialTab). Lista os orçamentos DA OS (filtro por
 // work_order_id), cada um com número/situação/validade/total (do BACKEND, o front nunca soma) e suas
-// linhas. Ações gated: Aprovar (draft + service_quotes:approve → cria OS) e Compartilhar
+// linhas. Ações gated: Analisar (draft + service_quotes:approve), Completar dados e Compartilhar
 // (service_quotes:update → link). Estados §7: loading/erro/vazio. "Acesso não permitido" fica no shell.
-// B-SAN3-08 — Aprovar abre o diálogo único (`ServiceQuoteApproveDialog`), que pergunta origem e destino; a aba não chama
-// mais o approve direto.
+// B-ORCAMENTO-COMPLETO — a decisão (aprovar ou recusar) mora na janela única `ServiceQuoteApproveDialog`; completar os dados,
+// na `ServiceQuoteFormModal`. A aba só abre as janelas.
 
 const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
 const th: CSSProperties = { fontSize: 11.5, color: "#94A3B8", fontWeight: 700, textAlign: "left", padding: "8px 12px", textTransform: "uppercase", letterSpacing: ".3px" };
@@ -67,12 +70,13 @@ export function QuoteTab({
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [approving, setApproving] = useState<ServiceQuoteRow | null>(null);
+  const [completing, setCompleting] = useState<ServiceQuoteRow | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [approvedByQuote, setApprovedByQuote] = useState<Record<string, string>>({});
   const [sharedByQuote, setSharedByQuote] = useState<Record<string, string>>({});
 
   const canApprove = permissions.includes("service_quotes:approve");
-  const canShare = permissions.includes("service_quotes:update");
+  const canUpdate = permissions.includes("service_quotes:update");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -102,23 +106,19 @@ export function QuoteTab({
     void load();
   }, [load]);
 
-  // B-SAN3-08 — Aprovar abre o diálogo; o desfecho (OS criada, recusa, lista desatualizada) volta pelos callbacks.
-  const approve = (quote: ServiceQuoteRow) => {
+  // Uma janela por vez: decidir ou completar os dados.
+  const openQuote = (quote: ServiceQuoteRow, gesture: "decide" | "complete") => {
     setActionError(null);
     setActionNotice(null);
-    setApproving(quote);
+    setApproving(gesture === "decide" ? quote : null);
+    setCompleting(gesture === "complete" ? quote : null);
   };
 
-  const approved = (quote: ServiceQuoteRow, workOrderId: string | null) => {
-    if (workOrderId) setApprovedByQuote((prev) => ({ ...prev, [quote.id]: workOrderId }));
-    setActionNotice("Orçamento aprovado. A ordem de serviço foi criada e o link aparece no cartão do orçamento.");
+  const closeQuote = (text: string) => {
     setApproving(null);
+    setCompleting(null);
+    setActionNotice(text);
     void load();
-  };
-
-  const notice = (text: string, tone: "info" | "danger") => {
-    if (tone === "info") setActionNotice(text);
-    else setActionError(text);
   };
 
   const share = async (quote: ServiceQuoteRow) => {
@@ -139,7 +139,7 @@ export function QuoteTab({
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <div style={{ ...card, padding: 20 }}>
         <div style={{ fontSize: 15, fontWeight: 800 }}>Orçamentos da OS</div>
-        <div style={{ fontSize: 12.5, color: "#64748B", marginTop: 3 }}>Documentos de preço congelado vinculados a esta ordem de serviço. O total vem do backend.</div>
+        <div style={{ fontSize: 12.5, color: "#64748B", marginTop: 3 }}>Documentos de preço congelado vinculados a esta ordem de serviço.</div>
       </div>
 
       {error ? (
@@ -168,11 +168,11 @@ export function QuoteTab({
             quote={quote}
             items={itemsByQuote[quote.id] ?? null}
             canApprove={canApprove}
-            canShare={canShare}
+            canUpdate={canUpdate}
             busy={busyId === quote.id}
             approvedWorkOrderId={approvedByQuote[quote.id] ?? quote.createdWorkOrderId ?? null}
             sharePath={sharedByQuote[quote.id] ?? null}
-            onApprove={() => approve(quote)}
+            onOpen={(gesture) => openQuote(quote, gesture)}
             onShare={() => void share(quote)}
           />
         ))
@@ -181,11 +181,34 @@ export function QuoteTab({
       {approving ? (
         <ServiceQuoteApproveDialog
           context={context}
+          key={approving.id}
           quote={approving}
-          onApproved={(createdWorkOrderId) => approved(approving, createdWorkOrderId)}
-          onReload={() => void load()}
-          onNotice={notice}
+          canDecide={canApprove}
+          canEdit={canUpdate}
+          workOrderLabel="Esta ordem de serviço"
+          onApproved={(createdWorkOrderId) => {
+            if (createdWorkOrderId) setApprovedByQuote((prev) => ({ ...prev, [approving.id]: createdWorkOrderId }));
+            closeQuote("Orçamento aprovado. A ordem de serviço foi criada.");
+          }}
+          onRejected={() => closeQuote("Orçamento recusado.")}
+          onComplete={(quote) => openQuote(quote, "complete")}
+          onStale={closeQuote}
           onClose={() => setApproving(null)}
+        />
+      ) : null}
+
+      {completing ? (
+        <ServiceQuoteFormModal
+          key={completing.id}
+          context={context}
+          quote={completing}
+          workOrders={[{ id: workOrderId, label: "Esta ordem de serviço" }]}
+          onClose={() => setCompleting(null)}
+          onSaved={(saved) => {
+            closeQuote("Dados do orçamento salvos.");
+            if (saved && canApprove) openQuote(saved, "decide");
+          }}
+          onStale={closeQuote}
         />
       ) : null}
     </div>
@@ -196,21 +219,21 @@ export function QuoteCard({
   quote,
   items,
   canApprove,
-  canShare,
+  canUpdate,
   busy,
   approvedWorkOrderId,
   sharePath,
-  onApprove,
+  onOpen,
   onShare,
 }: {
   quote: ServiceQuoteRow;
   items: ServiceQuoteLineList | null;
   canApprove: boolean;
-  canShare: boolean;
+  canUpdate: boolean;
   busy: boolean;
   approvedWorkOrderId: string | null;
   sharePath: string | null;
-  onApprove: () => void;
+  onOpen: (gesture: "decide" | "complete") => void;
   onShare: () => void;
 }) {
   const tone = TONE_STYLE[getServiceQuoteStatusTone(quote.status)] ?? TONE_STYLE.default;
@@ -218,6 +241,8 @@ export function QuoteCard({
   // neutro (nunca fragmento de UUID cru, nem no hover).
   const title = quote.number ?? "Orçamento sem número";
   const lineItems = items?.items ?? [];
+  const draft = quote.status === "draft";
+  const incomplete = draft && quote.missingFields.length > 0;
   const [copied, setCopied] = useState(false);
 
   return (
@@ -229,6 +254,7 @@ export function QuoteCard({
             <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 99, color: tone.color, background: tone.background }}>
               {getServiceQuoteStatusLabel(quote.status)}
             </span>
+            {incomplete ? <Chip tone="warning">Faltam dados</Chip> : null}
           </div>
           <div style={{ fontSize: 12, color: "#64748B", marginTop: 4 }}>
             Validade: {formatServiceQuoteDate(quote.validUntil)}
@@ -304,14 +330,24 @@ export function QuoteCard({
         </div>
       ) : null}
 
-      {(canApprove && quote.status === "draft") || canShare ? (
+      {!draft || canApprove || canUpdate ? (
         <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
-          {canApprove && quote.status === "draft" ? (
-            <button type="button" style={primaryBtn} disabled={busy} onClick={onApprove}>
-              <BadgeCheck size={15} aria-hidden /> Aprovar
+          {draft && canApprove ? (
+            <button type="button" style={primaryBtn} disabled={busy} onClick={() => onOpen("decide")}>
+              <ClipboardCheck size={15} aria-hidden /> Analisar
             </button>
           ) : null}
-          {canShare ? (
+          {incomplete && canUpdate ? (
+            <button type="button" style={ghostBtn} disabled={busy} onClick={() => onOpen("complete")}>
+              <Pencil size={15} aria-hidden /> Completar dados
+            </button>
+          ) : null}
+          {!draft ? (
+            <button type="button" style={ghostBtn} disabled={busy} onClick={() => onOpen("decide")}>
+              <Eye size={15} aria-hidden /> Ver
+            </button>
+          ) : null}
+          {canUpdate ? (
             <button type="button" style={ghostBtn} disabled={busy} onClick={onShare}>
               <Share2 size={15} aria-hidden /> Compartilhar
             </button>

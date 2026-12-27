@@ -1,3 +1,4 @@
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -83,6 +84,7 @@ async function createQuote(
   overrides: Record<string, unknown> = {},
 ): Promise<string> {
   const quote = await quotes.create(ctx, {
+    ...completeQuoteFields(),
     service_catalog_id: randomUUID(),
     price_source: "manual",
     unit_price: 1,
@@ -321,7 +323,7 @@ test("REGRA NOVA: criar/editar/deletar item em orçamento NÃO-draft → 422 quo
   const quoteId = await createQuote(s.quotes, ctx);
   // Lança um item enquanto draft, depois aprova o orçamento.
   const item = await s.items.create(ctx, quoteId, { source: "manual", description: "x", unit_amount: 10 });
-  await s.quotes.updateStatus(ctx, quoteId, { status: "approved" });
+  await s.quotes.reject(ctx, quoteId, { reason: "Serviço recusado", expected_version: 1 });
   // create → 422
   await assert.rejects(
     () => s.items.create(ctx, quoteId, { source: "manual", description: "y", unit_amount: 5 }),

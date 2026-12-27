@@ -1,9 +1,10 @@
-import { BadgeCheck, Ban, Plus, Share2 } from "lucide-react";
+import { Ban, ClipboardCheck, Eye, Pencil, Plus, Share2 } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useMemo, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DetailProp } from "../../../../components/patterns/DetailProp";
 import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -15,14 +16,16 @@ import {
   filterServiceQuotes,
   formatMoney,
   formatQuantity,
+  formatQuotePlace,
   getServiceQuotePriceSourceLabel,
   getServiceQuoteStatusLabel,
   getServiceQuoteStatusTone,
   shortRef,
 } from "../service-quotes.adapter";
-import { changeServiceQuoteStatus, shareServiceQuote } from "../service-quotes.service";
+import { shareServiceQuote, voidServiceQuote } from "../service-quotes.service";
 import { ApiError } from "../../../../services/api/client";
 import type { ServiceQuoteRow, ServiceQuoteStatus, ServiceQuotesFilters } from "../service-quotes.types";
+import { missingFieldsMessage } from "../service-quote-approve.model";
 import { useServiceQuotes } from "../useServiceQuotes";
 import { useServiceQuoteReferences } from "../useServiceQuoteReferences";
 
@@ -34,7 +37,7 @@ const STATUS_TABS: readonly { value: QuoteStatusFilter; label: string }[] = [
   { value: "all", label: "Todos" },
   { value: "draft", label: "Rascunho" },
   { value: "approved", label: "Aprovado" },
-  { value: "rejected", label: "Rejeitado" },
+  { value: "rejected", label: "Recusado" },
   { value: "void", label: "Anulado" },
 ];
 
@@ -42,6 +45,12 @@ const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", g
 const filterLabelStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
+// A linha da lista tem altura de linha de 40 px; o selo precisa da dele.
+const chipsStyle: CSSProperties = { lineHeight: 1.2 };
+const noteStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
+// Colunas que quebram antes de espremer o valor na tela estreita.
+const detailGridStyle: CSSProperties = { gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))" };
+const touchTarget: CSSProperties = { minHeight: 44 };
 const monoStyle: CSSProperties = { fontFamily: "var(--font-mono, monospace)", fontSize: "var(--text-xs)" };
 const moneyStyle: CSSProperties = { fontVariantNumeric: "tabular-nums", fontWeight: 600 };
 
@@ -81,7 +90,7 @@ export function ActionNoticeBody({ notice }: { readonly notice: ActionNotice }) 
 export function OrcamentosPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { permissions } = usePermissions();
   const { items, pagination, loading, error, refresh } = useServiceQuotes(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
@@ -92,13 +101,16 @@ export function OrcamentosPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNoticeState] = useState<ActionNotice | null>(null);
   const [approving, setApproving] = useState<ServiceQuoteRow | null>(null);
+  const [completing, setCompleting] = useState<ServiceQuoteRow | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   // O aviso pode levar o link da OS criada (B-SAN3-08); os outros avisos são só texto.
   const setActionNotice = (text: string | null, workOrderId: string | null = null) =>
     setActionNoticeState(text ? { text, workOrderId } : null);
 
-  const canCreate = can("service_quotes:create");
-  const canUpdate = can("service_quotes:update");
-  const canApprove = can("service_quotes:approve");
+  // Cada ato pede a permissão EXATA da rota do servidor, sem o atalho de plataforma de `can`.
+  const canCreate = permissions.includes("service_quotes:create");
+  const canUpdate = permissions.includes("service_quotes:update");
+  const canApprove = permissions.includes("service_quotes:approve");
 
   const context = useMemo(
     () => ({
@@ -116,35 +128,37 @@ export function OrcamentosPage() {
     [items, statusFilter],
   );
 
-  async function applyStatus(quote: ServiceQuoteRow, status: ServiceQuoteStatus) {
+  async function voidQuote(quote: ServiceQuoteRow) {
     setActionError(null);
     setActionNotice(null);
     try {
-      await changeServiceQuoteStatus(context, quote.id, status);
+      await voidServiceQuote(context, quote.id);
+      setActionNotice("Orçamento anulado.");
       void refresh();
     } catch (actionErr) {
-      setActionError(actionErr instanceof Error ? actionErr.message : "Não foi possível alterar a situação do orçamento.");
+      setActionError(messageForQuoteError(actionErr, "Não foi possível anular o orçamento."));
     }
   }
 
-  // Ω3F-4c — aprova o orçamento (draft) → CRIA a OS. B-SAN3-08: Aprovar abre o diálogo único, que pergunta origem e
-  // destino; o desfecho volta pelos callbacks (OS criada, recusa, lista desatualizada).
-  function approveQuote(quote: ServiceQuoteRow) {
+  // Uma janela por vez: decidir (`approving`) ou completar os dados (`completing`). O desfecho volta pelos callbacks.
+  function openQuote(quote: ServiceQuoteRow, gesture: "decide" | "complete") {
     setActionError(null);
     setActionNotice(null);
-    setApproving(quote);
+    setApproving(gesture === "decide" ? quote : null);
+    setCompleting(gesture === "complete" ? quote : null);
   }
 
-  function quoteApproved(workOrderId: string | null) {
-    const notice = approvedNoticeFor({ workOrderId });
-    setActionNotice(notice.text, notice.workOrderId);
+  function closeQuote(text: string | null, workOrderId: string | null = null) {
     setApproving(null);
-    void refresh();
+    setCompleting(null);
+    setActionNotice(text, workOrderId);
+    void refresh(true);
   }
 
-  function approveNotice(text: string, tone: "info" | "danger") {
-    if (tone === "info") setActionNotice(text);
-    else setActionError(text);
+  // Completou os dados: quem decide segue direto para a aprovação.
+  function quoteCompleted(saved: ServiceQuoteRow | null) {
+    closeQuote("Dados do orçamento salvos.");
+    if (saved && canApprove) openQuote(saved, "decide");
   }
 
   // Ω3F-4c — compartilha o orçamento: devolve o link (sharePath) para copiar.
@@ -175,10 +189,11 @@ export function OrcamentosPage() {
       key: "workOrderId",
       header: "OS",
       sortable: true,
+      width: "12%",
       sortValue: (quote) => workOrderCode(quote) ?? quote.workOrderId ?? "",
       render: (quote) =>
         quote.workOrderId ? (
-          <span title={quote.workOrderId}>{workOrderCode(quote) ?? shortRef(quote.workOrderId)}</span>
+          <span>{workOrderCode(quote) ?? shortRef(quote.workOrderId)}</span>
         ) : (
           <span style={mutedStyle}>Avulso</span>
         ),
@@ -189,7 +204,7 @@ export function OrcamentosPage() {
       sortable: true,
       sortValue: (quote) => serviceName(quote) ?? quote.serviceCatalogId,
       render: (quote) => (
-        <span title={quote.serviceCatalogId}>
+        <span>
           {serviceName(quote) ?? <span style={monoStyle}>{shortRef(quote.serviceCatalogId)}</span>}
         </span>
       ),
@@ -198,91 +213,53 @@ export function OrcamentosPage() {
       key: "customerId",
       header: "Cliente",
       sortable: true,
-      sortValue: (quote) => customerName(quote) ?? quote.customerId ?? "",
+      sortValue: (quote) => customerName(quote) ?? quote.ownerName ?? "",
       render: (quote) =>
         quote.customerId ? (
-          <span title={quote.customerId}>{customerName(quote) ?? shortRef(quote.customerId)}</span>
+          <span>{customerName(quote) ?? shortRef(quote.customerId)}</span>
         ) : (
-          <span style={mutedStyle}>—</span>
+          (quote.ownerName ?? <span style={mutedStyle}>Sem cliente</span>)
         ),
     },
     {
-      key: "frozenUnitPrice",
-      header: "Valor unit.",
+      key: "vehiclePlate",
+      header: "Placa",
       sortable: true,
-      tabular: true,
-      sortValue: (quote) => quote.frozenUnitPrice,
-      render: (quote) => <span style={moneyStyle}>{formatMoney(quote.frozenUnitPrice, quote.frozenCurrency)}</span>,
-    },
-    {
-      key: "quantity",
-      header: "Qtd.",
-      sortable: true,
-      tabular: true,
-      sortValue: (quote) => quote.quantity,
-      render: (quote) => formatQuantity(quote.quantity),
+      width: "12%",
+      sortValue: (quote) => quote.vehiclePlate ?? "",
+      render: (quote) => quote.vehiclePlate ?? <span style={mutedStyle}>Sem placa</span>,
     },
     {
       key: "frozenTotal",
       header: "Total",
       sortable: true,
+      width: "15%",
       tabular: true,
       sortValue: (quote) => quote.frozenTotal,
       render: (quote) => <span style={moneyStyle}>{formatMoney(quote.frozenTotal, quote.frozenCurrency)}</span>,
     },
     {
-      key: "priceSource",
-      header: "Origem",
-      sortable: true,
-      sortValue: (quote) => quote.priceSource,
-      render: (quote) => <Chip tone={quote.priceSource === "tariff" ? "info" : "default"}>{getServiceQuotePriceSourceLabel(quote.priceSource)}</Chip>,
-    },
-    {
       key: "status",
       header: "Situação",
       sortable: true,
+      width: "24%",
       sortValue: (quote) => getServiceQuoteStatusLabel(quote.status),
-      render: (quote) => <Chip tone={getServiceQuoteStatusTone(quote.status)}>{getServiceQuoteStatusLabel(quote.status)}</Chip>,
-    },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (quote) => {
-        if (!canUpdate && !canApprove) return <span style={countStyle}>—</span>;
-        const actions = [];
-        // Aprovar (draft) → cria a OS. Exige a permissão dedicada service_quotes:approve.
-        if (quote.status === "draft" && canApprove) {
-          actions.push(
-            <Button key="approve" type="button" size="sm" variant="secondary" aria-label="Aprovar orçamento" onClick={() => approveQuote(quote)}>
-              <BadgeCheck size={14} aria-hidden /> Aprovar
-            </Button>,
-          );
-        }
-        // Compartilhar (gera/reusa o link). Reusa service_quotes:update.
-        if (canUpdate && quote.status !== "void") {
-          actions.push(
-            <Button key="share" type="button" size="sm" variant="ghost" aria-label="Compartilhar orçamento" onClick={() => void shareQuote(quote)}>
-              <Share2 size={14} aria-hidden /> Compartilhar
-            </Button>,
-          );
-        }
-        if (canUpdate && (quote.status === "draft" || quote.status === "approved" || quote.status === "rejected")) {
-          actions.push(
-            <Button key="void" type="button" size="sm" variant="ghost" aria-label="Anular orçamento" onClick={() => void applyStatus(quote, "void")}>
-              <Ban size={14} aria-hidden /> Anular
-            </Button>,
-          );
-        }
-        return actions.length ? (
-          <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-            {actions}
-          </div>
-        ) : (
-          <span style={countStyle}>—</span>
-        );
-      },
+      render: (quote) => (
+        <span style={chipsStyle}>
+          {isIncomplete(quote) ? <><Chip tone="warning">Faltam dados</Chip> </> : null}
+          <Chip tone={getServiceQuoteStatusTone(quote.status)}>{getServiceQuoteStatusLabel(quote.status)}</Chip>
+        </span>
+      ),
     },
   ];
+
+  const cellTitle = (quote: ServiceQuoteRow, key: string) => {
+    if (key === "serviceCatalogId") return serviceName(quote);
+    if (key === "customerId") return customerName(quote) ?? quote.ownerName ?? undefined;
+    if (key === "workOrderId") return workOrderCode(quote);
+    if (key === "status" && isIncomplete(quote)) return `${getServiceQuoteStatusLabel(quote.status)}. ${missingFieldsMessage(quote.missingFields)}`;
+    return undefined;
+  };
 
   // Busca casa os RÓTULOS resolvidos (nome do serviço/cliente, código da OS), não só o UUID.
   const filterWithLabels = useCallback(
@@ -291,6 +268,9 @@ export function OrcamentosPage() {
         q.serviceCatalogId ? references.serviceLabelById.get(q.serviceCatalogId) : undefined,
         q.customerId ? references.customerLabelById.get(q.customerId) : undefined,
         q.workOrderId ? references.workOrderLabelById.get(q.workOrderId) : undefined,
+        q.vehiclePlate,
+        q.ownerName,
+        q.number,
       ]),
     [references],
   );
@@ -306,7 +286,7 @@ export function OrcamentosPage() {
           <p>Preço congelado a partir da Tarifa vigente — OS, serviço, valor, quantidade, total e situação.</p>
         </div>
         <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por OS, serviço, cliente, situação ou origem…" />
+          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por OS, serviço, cliente, placa ou situação…" />
           {canCreate ? (
             <Button type="button" onClick={() => setModalOpen(true)}>
               <Plus size={16} aria-hidden /> Novo orçamento
@@ -373,7 +353,28 @@ export function OrcamentosPage() {
 
         {!error && dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(quote) => quote.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <div className="reboques-table-scroll">
+              <DenseTable
+                rows={dense.visibleItems}
+                keyForRow={(quote) => quote.id}
+                columns={columns}
+                sort={dense.sort}
+                onSort={dense.toggleSort}
+                onRowClick={(quote) => setExpandedId((current) => (current === quote.id ? null : quote.id))}
+                expandedKey={expandedId}
+                cellTitle={cellTitle}
+                renderDetail={(quote) => (
+                  <QuoteDetail
+                    quote={quote}
+                    canApprove={canApprove}
+                    canUpdate={canUpdate}
+                    onOpen={(gesture) => openQuote(quote, gesture)}
+                    onShare={() => void shareQuote(quote)}
+                    onVoid={() => void voidQuote(quote)}
+                  />
+                )}
+              />
+            </div>
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}
@@ -398,22 +399,116 @@ export function OrcamentosPage() {
           onClose={() => setModalOpen(false)}
           onSaved={() => {
             setModalOpen(false);
-            void refresh();
+            closeQuote("Orçamento criado.");
           }}
+        />
+      ) : null}
+
+      {completing ? (
+        <ServiceQuoteFormModal
+          key={completing.id}
+          context={context}
+          quote={completing}
+          services={references.services}
+          customers={references.customers}
+          workOrders={references.workOrders}
+          onClose={() => setCompleting(null)}
+          onSaved={quoteCompleted}
+          onStale={closeQuote}
         />
       ) : null}
 
       {approving ? (
         <ServiceQuoteApproveDialog
+          key={approving.id}
           context={context}
           quote={approving}
-          onApproved={quoteApproved}
-          onReload={() => void refresh()}
-          onNotice={approveNotice}
+          canDecide={canApprove}
+          canEdit={canUpdate}
+          serviceName={serviceName(approving)}
+          workOrderLabel={workOrderCode(approving)}
+          onApproved={(workOrderId) => {
+            const notice = approvedNoticeFor({ workOrderId });
+            closeQuote(notice.text, notice.workOrderId);
+          }}
+          onRejected={() => closeQuote("Orçamento recusado.")}
+          onComplete={(quote) => openQuote(quote, "complete")}
+          onStale={closeQuote}
           onClose={() => setApproving(null)}
         />
       ) : null}
     </section>
+  );
+}
+
+const isIncomplete = (quote: ServiceQuoteRow) => quote.status === "draft" && quote.missingFields.length > 0;
+
+// O detalhe aberto abaixo da linha: as propriedades e TODAS as ações (a linha não tem botão).
+function QuoteDetail({
+  quote,
+  canApprove,
+  canUpdate,
+  onOpen,
+  onShare,
+  onVoid,
+}: {
+  readonly quote: ServiceQuoteRow;
+  readonly canApprove: boolean;
+  readonly canUpdate: boolean;
+  readonly onOpen: (gesture: "decide" | "complete") => void;
+  readonly onShare: () => void;
+  readonly onVoid: () => void;
+}) {
+  const draft = quote.status === "draft";
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid" style={detailGridStyle}>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Número">{quote.number ?? "Orçamento sem número"}</DetailProp>
+          <DetailProp label="Modelo">{quote.vehicleModel ?? "Não informado"}</DetailProp>
+          <DetailProp label="Cor">{quote.vehicleColor ?? "Não informada"}</DetailProp>
+          <DetailProp label="Proprietário">{quote.ownerName ?? "Não informado"}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Origem">{formatQuotePlace(quote, "service")}</DetailProp>
+          <DetailProp label="Destino">{formatQuotePlace(quote, "destination")}</DetailProp>
+          {quote.status === "rejected" ? <DetailProp label="Motivo da recusa">{quote.rejectionReason ?? "Motivo não registrado"}</DetailProp> : null}
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Valor unitário">{formatMoney(quote.frozenUnitPrice, quote.frozenCurrency)}</DetailProp>
+          <DetailProp label="Quantidade">{formatQuantity(quote.quantity)}</DetailProp>
+          <DetailProp label="Origem do preço">{getServiceQuotePriceSourceLabel(quote.priceSource)}</DetailProp>
+        </div>
+      </div>
+      {isIncomplete(quote) ? <p role="note" style={noteStyle}>{missingFieldsMessage(quote.missingFields)}</p> : null}
+      <div className="pat-ab-detail-actions">
+        {draft && canApprove ? (
+          <Button type="button" size="sm" style={touchTarget} onClick={() => onOpen("decide")}>
+            <ClipboardCheck size={14} aria-hidden /> Analisar
+          </Button>
+        ) : null}
+        {isIncomplete(quote) && canUpdate ? (
+          <Button type="button" size="sm" variant="secondary" style={touchTarget} onClick={() => onOpen("complete")}>
+            <Pencil size={14} aria-hidden /> Completar dados
+          </Button>
+        ) : null}
+        {!draft ? (
+          <Button type="button" size="sm" variant="secondary" style={touchTarget} onClick={() => onOpen("decide")}>
+            <Eye size={14} aria-hidden /> Ver
+          </Button>
+        ) : null}
+        {canUpdate && quote.status !== "void" ? (
+          <>
+            <Button type="button" size="sm" variant="ghost" style={touchTarget} onClick={onShare}>
+              <Share2 size={14} aria-hidden /> Compartilhar
+            </Button>
+            <Button type="button" size="sm" variant="ghost" style={touchTarget} onClick={onVoid}>
+              <Ban size={14} aria-hidden /> Anular
+            </Button>
+          </>
+        ) : null}
+      </div>
+    </div>
   );
 }
 

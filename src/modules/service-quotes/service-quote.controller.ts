@@ -19,7 +19,8 @@ export class ServiceQuoteController {
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const item = await service.create(actor, request.body ?? {});
+    const { quote: item, replayed } = await service.createOnce(actor, request.body ?? {});
+    if (replayed) return { status: 200, data: toServiceQuoteDto(item) };
     // Auditoria: só rastreabilidade não-sensível (nunca o valor bruto? total é dado de negócio, não PII —
     // registramos status/priceSource/total para trilha financeira, sem tokens/paths/tenant externo).
     await recordRequestAuditBestEffort(request, {
@@ -31,6 +32,11 @@ export class ServiceQuoteController {
       metadata: { status: item.status, priceSource: item.priceSource, serviceCatalogId: item.serviceCatalogId },
     });
     return { status: 201, data: toServiceQuoteDto(item) };
+  }
+
+  async workOrderYard(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: await service.workOrderYard(actor, request.query as Record<string, unknown>) };
   }
 
   async get(request: Request) {
@@ -84,6 +90,20 @@ export class ServiceQuoteController {
       metadata: { status: quote.status, workOrderId },
     });
     return { data: { ...toServiceQuoteDto(quote), workOrderId } };
+  }
+
+  async reject(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const item = await service.reject(actor, readRouteParam(request.params.serviceQuoteId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "service_quote.rejected",
+      resourceType: "service_quote",
+      resourceId: item.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { status: item.status },
+    });
+    return { data: toServiceQuoteDto(item) };
   }
 
   // Ω3F-4b — compartilhar orçamento: devolve o link ao dono. §2.8: o token NUNCA vai para a auditoria.

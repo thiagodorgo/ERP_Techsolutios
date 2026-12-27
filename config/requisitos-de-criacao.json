@@ -86,6 +86,11 @@
     "period_start": "Início do período",
     "period_end": "Fim do período",
     "origin": "Origem",
+    "destination": "Destino",
+    "vehicle_plate": "Placa",
+    "vehicle_model": "Modelo do veículo",
+    "vehicle_color": "Cor do veículo",
+    "owner_name": "Proprietário",
     "policy_terms": "Regras, limites ou Sem limites",
     "title": "Título",
     "message": "Mensagem",
@@ -468,6 +473,29 @@
         "POST /api/v1/vehicles"
       ],
       "naoCobrados": []
+    },
+    "serviceQuote": {
+      "classe": "CADASTRO",
+      "exige": [
+        "vehicle_plate",
+        "vehicle_model",
+        "vehicle_color",
+        "owner_name",
+        "yard_id",
+        "origin",
+        "destination"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/service-quotes/service-quote.service.ts",
+        "funcao": "createOnce"
+      },
+      "tela": "frontend/src/modules/registry/service-quotes/components/ServiceQuoteFormModal.tsx",
+      "teste": "tests/b-orcamento-completo.test.ts",
+      "rotas": [
+        "POST /api/v1/service-quotes",
+        "POST /api/v1/service-quotes/:serviceQuoteId/reject"
+      ],
+      "falta": null
     },
     "customer": {
       "classe": "CADASTRO",
@@ -2355,7 +2383,6 @@
     "MODELO purchaseQuoteItem",
     "MODELO releaseInternalApprovalUndo",
     "MODELO releaseRequirementCheck",
-    "MODELO serviceQuote",
     "MODELO serviceQuoteItem",
     "MODELO settlement",
     "MODELO settlementAllocation",
@@ -2595,7 +2622,6 @@
     "ROTA POST /api/v1/purchase-quotes",
     "ROTA POST /api/v1/purchase-quotes/:quoteId/approve",
     "ROTA POST /api/v1/purchase-quotes/:quoteId/reject",
-    "ROTA POST /api/v1/service-quotes",
     "ROTA POST /api/v1/service-quotes/:serviceQuoteId/approve",
     "ROTA POST /api/v1/service-quotes/:serviceQuoteId/items",
     "ROTA POST /api/v1/service-quotes/:serviceQuoteId/share",

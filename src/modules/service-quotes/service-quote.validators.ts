@@ -1,5 +1,5 @@
 import { createFinancialItemParsers, roundMoney } from "../tariffs/financial-item.shape.js";
-import { ServiceQuoteError } from "./service-quote.types.js";
+import { ServiceQuoteError, type QuoteCompletenessInput } from "./service-quote.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -124,4 +124,70 @@ export function parseOptionalSearch(value: unknown): string | undefined {
   const search = optionalString(value);
   if (!search) return undefined;
   return search.slice(0, 120);
+}
+
+function parseQuoteText(value: unknown, field: string, max: number): string | undefined {
+  if (value == null) return undefined;
+  if (typeof value !== "string" || value.trim().length > max) {
+    throw new ServiceQuoteError(400, "SERVICE_QUOTE_INVALID", 'invalid_' + field, field + " must be a string of at most " + max + " characters.");
+  }
+  return optionalString(value);
+}
+
+function parsePlate(value: unknown): string | undefined {
+  const text = parseQuoteText(value, "vehicle_plate", 10);
+  if (text === undefined) return undefined;
+  return text.toUpperCase();
+}
+
+function parseQuoteCoordinate(value: unknown, field: string, max: number): number | undefined {
+  if (value == null || value === "") return undefined;
+  const number = typeof value === "number" || (typeof value === "string" && value.trim()) ? Number(value) : NaN;
+  if (!Number.isFinite(number) || Math.abs(number) > max) {
+    throw new ServiceQuoteError(400, "SERVICE_QUOTE_INVALID", 'invalid_' + field, field + " is not a valid coordinate.");
+  }
+  return Math.round(number * 10_000_000) / 10_000_000;
+}
+
+export function parseQuoteFields(
+  body: Record<string, unknown>, current: QuoteCompletenessInput = {}, linkedCustomer = false,
+): QuoteCompletenessInput {
+  const read = <K extends keyof QuoteCompletenessInput>(
+    key: K, field: string, parse: (value: unknown) => QuoteCompletenessInput[K],
+  ): QuoteCompletenessInput[K] => Object.hasOwn(body, field) ? parse(body[field]) : current[key];
+
+  return {
+    vehiclePlate: read("vehiclePlate", "vehicle_plate", parsePlate),
+    vehicleModel: read("vehicleModel", "vehicle_model", (value) => parseQuoteText(value, "vehicle_model", 120)),
+    vehicleColor: read("vehicleColor", "vehicle_color", (value) => parseQuoteText(value, "vehicle_color", 40)),
+    ownerName: linkedCustomer ? current.ownerName : read("ownerName", "owner_name", (value) => parseQuoteText(value, "owner_name", 120)),
+    serviceAddress: read("serviceAddress", "service_address", (value) => parseQuoteText(value, "service_address", 500)),
+    serviceCity: read("serviceCity", "service_city", (value) => parseQuoteText(value, "service_city", 120)),
+    serviceState: read("serviceState", "service_state", (value) => parseQuoteText(value, "service_state", 40)),
+    serviceZipCode: read("serviceZipCode", "service_zip_code", (value) => parseQuoteText(value, "service_zip_code", 20)),
+    serviceLatitude: read("serviceLatitude", "service_latitude", (value) => parseQuoteCoordinate(value, "service_latitude", 90)),
+    serviceLongitude: read("serviceLongitude", "service_longitude", (value) => parseQuoteCoordinate(value, "service_longitude", 180)),
+    destinationAddress: read("destinationAddress", "destination_address", (value) => parseQuoteText(value, "destination_address", 500)),
+    destinationCity: read("destinationCity", "destination_city", (value) => parseQuoteText(value, "destination_city", 120)),
+    destinationState: read("destinationState", "destination_state", (value) => parseQuoteText(value, "destination_state", 40)),
+    destinationZipCode: read("destinationZipCode", "destination_zip_code", (value) => parseQuoteText(value, "destination_zip_code", 20)),
+    destinationLatitude: read("destinationLatitude", "destination_latitude", (value) => parseQuoteCoordinate(value, "destination_latitude", 90)),
+    destinationLongitude: read("destinationLongitude", "destination_longitude", (value) => parseQuoteCoordinate(value, "destination_longitude", 180)),
+    activationMode: read("activationMode", "activation_mode", (value) => parseQuoteText(value, "activation_mode", 120)),
+  };
+}
+
+export function parseQuoteYardId(value: unknown): string | undefined {
+  return parseOptionalUuid(parseQuoteText(value, "yard_id", 36), "yard_id")?.toLowerCase();
+}
+
+export function parseClientActionId(value: unknown): string | undefined {
+  return parseQuoteText(value, "client_action_id", 100);
+}
+
+export function parseExpectedVersion(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 2_147_483_647) {
+    throw new ServiceQuoteError(400, "SERVICE_QUOTE_INVALID", "expected_version_required", "A positive integer expected_version is required.");
+  }
+  return value;
 }

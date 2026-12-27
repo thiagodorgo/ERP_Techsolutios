@@ -1,3 +1,4 @@
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -14,7 +15,7 @@ test("POST /service-quotes congela o preço da Tarifa publicada e retorna 201 (D
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: serviceCatalogId, quantity: 2 },
+      body: { ...completeQuoteFields(), service_catalog_id: serviceCatalogId, quantity: 2 },
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.data.frozenUnitPrice, 175.5);
@@ -34,7 +35,7 @@ test("GET /service-quotes lista com DTO completo (moeda + links) e pagina", asyn
     await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: serviceCatalogId },
+      body: { ...completeQuoteFields(), service_catalog_id: serviceCatalogId },
     });
     const list = await requestJson(baseUrl, "/api/v1/service-quotes", {
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
@@ -52,7 +53,7 @@ test("POST source=manual congela unit_price informado (201)", async () => {
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 88, quantity: 3 },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 88, quantity: 3 },
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.data.frozenUnitPrice, 88);
@@ -66,7 +67,7 @@ test("POST sem tarifa aplicável (source=tariff) → 422 tariff_not_found_for_se
     const res = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: randomUUID() },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID() },
     });
     assert.equal(res.status, 422);
     assert.equal(res.body.error.reason, "tariff_not_found_for_service");
@@ -78,7 +79,7 @@ test("POST quantity=0 → 400 invalid_quantity", async () => {
     const res = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10, quantity: 0 },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10, quantity: 0 },
     });
     assert.equal(res.status, 400);
     assert.equal(res.body.error.reason, "invalid_quantity");
@@ -93,12 +94,12 @@ test("POST duplicado (mesma work_order + service ativo) → 409; void libera re-
     const first = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { work_order_id: workOrderId, service_catalog_id: serviceCatalogId },
+      body: { ...completeQuoteFields(), work_order_id: workOrderId, service_catalog_id: serviceCatalogId },
     });
     const dup = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { work_order_id: workOrderId, service_catalog_id: serviceCatalogId },
+      body: { ...completeQuoteFields(), work_order_id: workOrderId, service_catalog_id: serviceCatalogId },
     });
     assert.equal(first.status, 201);
     assert.equal(dup.status, 409);
@@ -112,23 +113,23 @@ test("POST duplicado (mesma work_order + service ativo) → 409; void libera re-
     const reQuote = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { work_order_id: workOrderId, service_catalog_id: serviceCatalogId },
+      body: { ...completeQuoteFields(), work_order_id: workOrderId, service_catalog_id: serviceCatalogId },
     });
     assert.equal(reQuote.status, 201);
   });
 });
 
-test("PATCH /:id/status draft→approved; depois PATCH quantidade → 422 quote_not_editable", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+test("POST /:id/approve muda draft→approved; depois PATCH quantidade → 422 quote_not_editable", async () => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id), price_source: "manual", unit_price: 10 },
     });
-    const approved = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/status`, {
-      method: "PATCH",
+    const approved = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/approve`, {
+      method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { status: "approved" },
+      body: { expected_version: created.body.data.version },
     });
     const edit = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}`, {
       method: "PATCH",
@@ -142,17 +143,17 @@ test("PATCH /:id/status draft→approved; depois PATCH quantidade → 422 quote_
   });
 });
 
-test("PATCH /:id/status transição inválida (approved→draft) → 422 invalid_status_transition", async () => {
-  await withQuoteApi(async ({ baseUrl, seed }) => {
+test("PATCH /:id/status transição inválida (approved→draft) → 422 decision_route_required", async () => {
+  await withQuoteApi(async ({ baseUrl, seed, seedServiceCatalog }) => {
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: await seedServiceCatalog(seed.tenantA.id), price_source: "manual", unit_price: 10 },
     });
-    await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/status`, {
-      method: "PATCH",
+    await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/approve`, {
+      method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { status: "approved" },
+      body: { expected_version: created.body.data.version },
     });
     const invalid = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/status`, {
       method: "PATCH",
@@ -160,7 +161,7 @@ test("PATCH /:id/status transição inválida (approved→draft) → 422 invalid
       body: { status: "draft" },
     });
     assert.equal(invalid.status, 422);
-    assert.equal(invalid.body.error.reason, "invalid_status_transition");
+    assert.equal(invalid.body.error.reason, "decision_route_required");
   });
 });
 
@@ -169,7 +170,7 @@ test("[isolamento] GET /service-quotes/:id de outra organização → 404", asyn
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
     });
     const cross = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
@@ -184,7 +185,7 @@ test("[isolamento] a lista da organização B nunca contém itens da A", async (
     await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
     });
     const listB = await requestJson(baseUrl, "/api/v1/service-quotes", {
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
@@ -199,7 +200,7 @@ test("[RBAC] POST sem service_quotes:create (viewer) → 403; sem headers → 40
     const asViewer = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.viewerA, "viewer"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
     });
     const anon = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
@@ -224,7 +225,7 @@ test("[RBAC] operator CRIA orçamento (service_quotes:create) → 201", async ()
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 20 },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 20 },
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.data.frozenUnitPrice, 20);
@@ -236,7 +237,7 @@ test("[isolamento] POST forjando tenant_id no corpo é ignorado; registro perten
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10, tenant_id: seed.tenantB.id, tenantId: seed.tenantB.id },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10, tenant_id: seed.tenantB.id, tenantId: seed.tenantB.id },
     });
     const fromForged = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantB, seed.managerB, "manager"),
@@ -254,14 +255,14 @@ test("POST /:id/approve (manager) cria OS: 200 com workOrderId+createdWorkOrderI
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 120 },
+      body: { ...completeQuoteFields(), service_catalog_id: serviceCatalogId, price_source: "manual", unit_price: 120 },
     });
     assert.equal(created.status, 201);
 
     const approved = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/approve`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { activation_mode: "aplicativo" },
+      body: { expected_version: created.body.data.version },
     });
     assert.equal(approved.status, 200);
     assert.equal(approved.body.data.status, "approved");
@@ -271,7 +272,7 @@ test("POST /:id/approve (manager) cria OS: 200 com workOrderId+createdWorkOrderI
     const replay = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/approve`, {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: {},
+      body: { expected_version: created.body.data.version },
     });
     assert.equal(replay.status, 409);
     assert.equal(replay.body.error.reason, "quote_already_approved");
@@ -285,7 +286,7 @@ test("[RBAC] POST /:id/approve sem service_quotes:approve (viewer) → 403; sem 
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
     });
     const asViewer = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/approve`, {
       method: "POST",
@@ -306,7 +307,7 @@ test("POST /:id/share (manager) devolve shareToken+sharePath; token NÃO aparece
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
     });
     const shared = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/share`, {
       method: "POST",
@@ -339,7 +340,7 @@ test("[RBAC] POST /:id/share sem service_quotes:update (viewer) → 403", async 
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
     });
     const asViewer = await requestJson(baseUrl, `/api/v1/service-quotes/${created.body.data.id}/share`, {
       method: "POST",
@@ -495,3 +496,50 @@ async function closeServer(server: Server): Promise<void> {
     server.close((error) => (error ? reject(error) : resolve()));
   });
 }
+
+test("[CA-01 · CA-09] a API devolve os campos faltantes e distingue a repetição válida", async () => {
+  await withQuoteApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+    const payload = {
+      ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10,
+      client_action_id: randomUUID(),
+    };
+    const send = (body: Record<string, unknown>) => requestJson(baseUrl, "/api/v1/service-quotes", { method: "POST", headers, body });
+    const incomplete = await send({ ...payload, owner_name: "" });
+    assert.equal(incomplete.status, 422);
+    assert.equal(incomplete.body.error.reason, "quote_incomplete");
+    assert.deepEqual(incomplete.body.error.details, { missing: ["owner_name"] });
+    const first = await send(payload);
+    const replay = await send(payload);
+    assert.deepEqual([first.status, replay.status], [201, 200]);
+    assert.deepEqual(replay.body, first.body);
+    const conflict = await send({ ...payload, vehicle_plate: "XYZ9X87" });
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.body.error.reason, "client_action_reused");
+  });
+});
+
+test("[CA-08] a API de recusa exige motivo e conserva a primeira decisão", async () => {
+  await withQuoteApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+    const first = await requestJson(baseUrl, "/api/v1/service-quotes", {
+      method: "POST", headers,
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 10 },
+    });
+    assert.equal(first.status, 201);
+    const path = "/api/v1/service-quotes/" + first.body.data.id + "/reject";
+    const send = (reason: string) => requestJson(baseUrl, path, {
+      method: "POST", headers, body: { reason, expected_version: first.body.data.version },
+    });
+    const invalid = await send(" ");
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.error.reason, "rejection_reason_required");
+    const rejected = await send(" Serviço dispensado ");
+    assert.equal(rejected.status, 200);
+    assert.equal(rejected.body.data.status, "rejected");
+    assert.equal(rejected.body.data.rejectionReason, "Serviço dispensado");
+    const repeated = await send("Outro motivo");
+    assert.equal(repeated.status, 409);
+    assert.equal(repeated.body.error.reason, "quote_already_rejected");
+  });
+});

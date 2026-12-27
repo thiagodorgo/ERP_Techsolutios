@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-orcamento-completo-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita as rotas com sessão real, recorte por pátio e organização, transações de aprovação, alcance na gravação e a chave única de reenvio."
+}

@@ -1,3 +1,4 @@
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -51,7 +52,7 @@ async function setup() {
   const svc = createMemoryServiceQuoteService();
   const ctx = actor();
   const catalog = await createMemoryServiceCatalogService().create(ctx, exigenciasDoServico({ name: `Serviço ${randomUUID()}` }));
-  const quote = await svc.create(ctx, { service_catalog_id: catalog.id, price_source: "manual", unit_price: 80 });
+  const quote = await svc.create(ctx, { ...completeQuoteFields(), service_catalog_id: catalog.id, price_source: "manual", unit_price: 80 });
   const contarOs = async () => (await createMemoryWorkOrderService().list(ctx, {})).items.length;
   return { svc, ctx, quote, catalogId: catalog.id, contarOs };
 }
@@ -76,14 +77,14 @@ test("[mem] falha injetada no createEvent do escopo → rejeita, 0 OS, draft; no
   const { svc, ctx, quote, contarOs } = await setup();
   const restaurar = falharUmaVez(getMemoryWorkOrderRepositoryForTests() as never, "createEvent", "B_O6R_09_MEM_EVENTO");
   try {
-    await assert.rejects(() => svc.approve(ctx, quote.id, {}), /B_O6R_09_MEM_EVENTO/);
+    await assert.rejects(() => svc.approve(ctx, quote.id, { expected_version: quote.version }), /B_O6R_09_MEM_EVENTO/);
   } finally {
     restaurar();
   }
   assert.equal(await contarOs(), 0, "sobrou OS depois da falha no evento");
   const reread = await svc.get(ctx, quote.id);
   assert.deepEqual([reread.status, reread.createdWorkOrderId], ["draft", undefined]);
-  const { workOrderId } = await svc.approve(ctx, quote.id, {});
+  const { workOrderId } = await svc.approve(ctx, quote.id, { expected_version: quote.version });
   assert.ok(workOrderId);
   assert.equal(await contarOs(), 1, "a sonda E: duas OS para um orçamento");
 });
@@ -98,7 +99,7 @@ test("[mem] falha no vínculo → rejeita, 0 OS, draft", async () => {
     throw new Error("B_O6R_09_MEM_VINCULO");
   };
   try {
-    await assert.rejects(() => svc.approve(ctx, quote.id, {}), /B_O6R_09_MEM_VINCULO/);
+    await assert.rejects(() => svc.approve(ctx, quote.id, { expected_version: quote.version }), /B_O6R_09_MEM_VINCULO/);
   } finally {
     restaurarUpdate();
     if (linkOriginal) repo.linkCreatedWorkOrderSync = linkOriginal;
@@ -113,7 +114,7 @@ test("[mem] falha na escrita da OS (create do escopo) → rejeita, 0 OS, draft",
   const { svc, ctx, quote, contarOs } = await setup();
   const restaurar = falharUmaVez(getMemoryWorkOrderRepositoryForTests() as never, "create", "B_O6R_09_MEM_OS");
   try {
-    await assert.rejects(() => svc.approve(ctx, quote.id, {}), /B_O6R_09_MEM_OS/);
+    await assert.rejects(() => svc.approve(ctx, quote.id, { expected_version: quote.version }), /B_O6R_09_MEM_OS/);
   } finally {
     restaurar();
   }
@@ -124,7 +125,7 @@ test("[mem] falha na escrita da OS (create do escopo) → rejeita, 0 OS, draft",
 
 test("[mem · T25c] 2 aprovações simultâneas → 1 OS; o perdedor → 409 quote_already_approved com details.workOrderId do vencedor", async () => {
   const { svc, ctx, quote, contarOs } = await setup();
-  const results = await Promise.allSettled([svc.approve(ctx, quote.id, {}), svc.approve(ctx, quote.id, {})]);
+  const results = await Promise.allSettled([svc.approve(ctx, quote.id, { expected_version: quote.version }), svc.approve(ctx, quote.id, { expected_version: quote.version })]);
   const fulfilled = results.filter((r): r is PromiseFulfilledResult<{ workOrderId: string }> => r.status === "fulfilled");
   const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
   assert.equal(fulfilled.length, 1);
@@ -164,7 +165,7 @@ test("[mem · T25c-rb] o vencedor falha no evento enquanto o 2º espera → o 2�
     return createEvent.apply(workOrders, args);
   };
   try {
-    const [primeira, segunda] = await Promise.allSettled([svc.approve(ctx, quote.id, {}), svc.approve(ctx, quote.id, {})]);
+    const [primeira, segunda] = await Promise.allSettled([svc.approve(ctx, quote.id, { expected_version: quote.version }), svc.approve(ctx, quote.id, { expected_version: quote.version })]);
     assert.equal(primeira.status, "rejected", "o vencedor, com a falha injetada, não rejeitou");
     assert.match(String((primeira as PromiseRejectedResult).reason?.message), /B_O6R_09_MEM_1A/);
     assert.equal(segunda.status, "fulfilled", `o 2º não criou a sua OS: ${String((segunda as PromiseRejectedResult).reason?.message ?? "")}`);
@@ -178,15 +179,12 @@ test("[mem · T25c-rb] o vencedor falha no evento enquanto o 2º espera → o 2�
 test("[mem · T25d] a OS do caminho preparado é igual, campo a campo, à do create normal com o mesmo corpo (fora id, code e datas)", async () => {
   const { svc, ctx, quote, catalogId } = await setup();
   const corpo = {
-    title: "OS de paridade",
-    serviceAddress: "Rua da Coleta, 10",
-    serviceCity: "Curitiba",
-    destinationAddress: "Oficina Central, 200",
-    destinationCity: "Curitiba",
-    priority: "high",
-    activation_mode: "aplicativo",
+    title: "OS do orçamento " + quote.id,
+    serviceAddress: quote.serviceAddress,
+    destinationAddress: quote.destinationAddress,
+    priority: "medium",
   };
-  const { workOrderId } = await svc.approve(ctx, quote.id, corpo);
+  const { workOrderId } = await svc.approve(ctx, quote.id, { expected_version: quote.version });
   const workOrders = createMemoryWorkOrderService();
   const viaOrcamento = await workOrders.get(ctx, workOrderId);
   const normal = await workOrders.create(
@@ -196,10 +194,10 @@ test("[mem · T25d] a OS do caminho preparado é igual, campo a campo, à do cre
       customer_id: quote.customerId,
       service_catalog_id: catalogId,
       serviceAddress: corpo.serviceAddress,
-      serviceCity: corpo.serviceCity,
       destinationAddress: corpo.destinationAddress,
-      destinationCity: corpo.destinationCity,
-      service_details: { activation_mode: corpo.activation_mode },
+      yard_id: quote.yardId,
+      customerName: quote.ownerName,
+      service_details: { plate: quote.vehiclePlate, vehicle: quote.vehicleModel, color: quote.vehicleColor },
       priority: corpo.priority,
     },
     { skipApplicableTariffCheck: true },
@@ -213,7 +211,7 @@ test("[mem · T25d] a OS do caminho preparado é igual, campo a campo, à do cre
 
 test("[mem · T22] aprovar 2× → 1 OS; a 2ª → 409 quote_already_approved com details.workOrderId = o da 1ª", async () => {
   const { svc, ctx, quote, contarOs } = await setup();
-  const { workOrderId } = await svc.approve(ctx, quote.id, {});
+  const { workOrderId } = await svc.approve(ctx, quote.id, { expected_version: quote.version });
   await assert.rejects(
     () => svc.approve(ctx, quote.id, { destinationAddress: "Outro destino" }),
     (e: any) => e instanceof ServiceQuoteError && e.statusCode === 409 && e.reason === "quote_already_approved" && e.details?.workOrderId === workOrderId,

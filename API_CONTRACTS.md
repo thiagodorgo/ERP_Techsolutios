@@ -793,7 +793,7 @@ a OS a `on_site`: `PATCH /work-orders/:id/status` e a ação `work_order.status_
 Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, mesmo que o veículo nunca entre nele.
 
 - **`yard_id`** (aceita `yardId`), UUID, opcional em `POST /work-orders`, `POST /work-orders/:workOrderId/duplicate`,
-  `POST /service-quotes/:id/approve` e no `payload` de `work_order.create` (fila do app). Malformado → 400.
+  e no `payload` de `work_order.create` (fila do app). Malformado → 400. Aprovar orçamento usa o pátio gravado no orçamento.
 - **Quem alcança um pátio só** não precisa mandar: o servidor preenche. Com vários ou nenhum, sem `yard_id` →
   422 `yard_required` ("Escolha o pátio responsável por esta ordem de serviço."). O servidor nunca escolhe entre vários.
 - **422 `yard_not_available`** ("Este pátio não está disponível para você."): fora do alcance, desativado, de outra
@@ -1167,9 +1167,11 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 | GET/POST/GET:id/PATCH:id | `/suppliers` | `suppliers:read`/`create`/`update` | Fornecedores (+ CRUD padrão). Recorte por vínculo explícito (B-LEG-M09-03a-v): lista, total, detalhe e PATCH só alcançam o prestador visível ao ator; invisível = 404 indistinguível. Campo aditivo `accessScopes` (`[{type: BRANCH\|YARD\|AUTHORITY, resourceId}]`): omitido preserva, presente é o conjunto desejado do subconjunto que o ator gere por concessão explícita (fora do alcance é preservado); `[]` revoga logicamente. POST de quem não tem ORGANIZATION exige ≥ 1 vínculo (422 `access_scope_required`); alvo fora do alcance → 403 `access_scope_forbidden`; alvo inexistente ou de outra organização → 404 `access_scope_target_not_found`; formato inválido → 400 `invalid_access_scopes`. Motorista vinculado vê só o próprio prestador, não cria (403) nem envia `accessScopes` (403). Sem permissão nova. |
 | GET/POST/GET:id/PATCH:id | `/service-catalog` | `service_catalog:read`/`create`/`update` | Catálogo de serviços (+ CRUD padrão). `freeAllowance`/`free_allowance` e `quantityCap`/`quantity_cap` são quantidades opcionais não negativas, com até 6 casas; a resposta usa camelCase. Zero em `quantityCap` significa sem limite. |
 | GET/POST/GET:id/PATCH:id | `/price-tables` | `price_tables:read`/`create`/`update` | Tabelas de preço (+ CRUD padrão). |
-| GET/POST/GET:id/PATCH:id | `/service-quotes` | `service_quotes:read`/`create`/`update` | Orçamentos. |
-| PATCH | `/service-quotes/:id/status` | `service_quotes:update` | Muda status do orçamento. |
-| POST | `/service-quotes/:id/approve` | `service_quotes:approve` | Aprova orçamento e cria a OS. Em remoção exige `vehiclePlate`, `vehicleModel` e `vehicleColor` (e `customerName` se o orçamento não tem cliente); faltando → 400 `incomplete_request`. |
+| GET/POST/GET:id/PATCH:id | `/service-quotes` | `service_quotes:read`/`create`/`update` | Cria e completa com placa, modelo, cor, proprietário, pátio, origem e destino. |
+| PATCH | `/service-quotes/:id/status` | `service_quotes:update` | Anula o orçamento com `status: "void"`. |
+| POST | `/service-quotes/:id/approve` | `service_quotes:approve` | Aprova a versão indicada em `expected_version` e cria a OS com os dados gravados. |
+| POST | `/service-quotes/:id/reject` | `service_quotes:approve` | Recusa a versão indicada em `expected_version`. Exige `reason` (até 500 caracteres). |
+| GET | `/service-quotes/options/work-order-yard?work_order_id=<id>` | `service_quotes:create` ou `service_quotes:update` | Retorna os campos `yardId` e `yardName` do pátio efetivo. |
 | POST | `/service-quotes/:id/share` | `service_quotes:update` | Compartilha orçamento. |
 | GET/POST/PATCH/DELETE | `/service-quotes/:serviceQuoteId/items` (+ `/:itemId`) | `service_quotes:read`/`create`/`update` | Itens do orçamento. |
 | GET/POST/GET:id/PATCH:id | `/tags` | `tags:read`/`create`/`update` | Tags (+ CRUD padrão). |

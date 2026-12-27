@@ -88,7 +88,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
   // Os pátios em que a pessoa pode abrir OS: a mesma conta da criação, só id e nome.
   { method: "GET", pattern: "/work-orders/options/yards", area: "patios-da-os", class: "SEPARA",
-    owner: null, reach: ["work_orders:create", "service_quotes:approve"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
+    owner: null, reach: ["work_orders:create", "service_quotes:approve", "service_quotes:create", "service_quotes:update"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
   // Completar ou trocar o pátio da OS: o atual e o novo são conferidos sob trava; OS sem pátio, só a empresa inteira.
   { method: "PATCH", pattern: "/work-orders/:workOrderId/yard", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:update"], evidence: "tests/b-os-completar-patio-db.test.ts" },
@@ -972,8 +972,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /cycle-counts/:cycleCountId/close",
     "PATCH /cycle-counts/:cycleCountId/entries/:entryId",
   ]),
-  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — o orçamento separa por pátio: o autor vê o que criou e o pátio da OS dele;
-  // o de outro pátio/outra organização responde 404 como o inexistente. As rotas de itens seguem o mesmo 404 do get.
+  // O alcance considera o pátio do orçamento e o pátio efetivo da OS quando ela existe.
   ...area({
     area: "orcamento-por-patio", class: "SEPARA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",
     reach: ["service_quotes:approve", "service_quotes:create", "service_quotes:read", "service_quotes:update"],
@@ -982,8 +981,10 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /service-quotes",
     "POST /service-quotes",
     "GET /service-quotes/:serviceQuoteId",
+    "GET /service-quotes/options/work-order-yard",
     "PATCH /service-quotes/:serviceQuoteId",
     "POST /service-quotes/:serviceQuoteId/approve",
+    "POST /service-quotes/:serviceQuoteId/reject",
     "POST /service-quotes/:serviceQuoteId/share",
     "PATCH /service-quotes/:serviceQuoteId/status",
     "GET /service-quotes/:serviceQuoteId/items",

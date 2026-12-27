@@ -1,19 +1,16 @@
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
-import { adaptServiceQuoteLineList, adaptServiceQuoteResponse, adaptServiceQuotesResponse } from "./service-quotes.adapter";
-import { buildServiceQuoteApproveBody } from "./service-quote-approve.model";
+import { adaptServiceQuoteLineList, adaptServiceQuoteResponse, adaptServiceQuotesResponse, adaptWorkOrderYard } from "./service-quotes.adapter";
+import { buildApproveBody, buildRejectBody } from "./service-quote-approve.model";
 import type {
-  ServiceQuoteApprovePayload,
   ServiceQuoteApproveResult,
-  ServiceQuoteCreatePayload,
   ServiceQuoteLineList,
   ServiceQuoteRow,
   ServiceQuoteShareResult,
-  ServiceQuoteStatus,
-  ServiceQuoteUpdatePayload,
   ServiceQuotesApiContext,
   ServiceQuotesData,
   ServiceQuotesFilters,
+  WorkOrderYard,
 } from "./service-quotes.types";
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
@@ -40,48 +37,40 @@ export async function listServiceQuotesFromApi(
   }
 }
 
-export async function createServiceQuote(
-  context: ServiceQuotesApiContext,
-  payload: ServiceQuoteCreatePayload,
-): Promise<ServiceQuoteRow | null> {
-  const response = await apiRequest<unknown>("/service-quotes", {
-    ...context,
-    method: "POST",
-    body: {
-      service_catalog_id: payload.serviceCatalogId,
-      work_order_id: payload.workOrderId,
-      customer_id: payload.customerId,
-      price_source: payload.priceSource,
-      unit_price: payload.unitPrice,
-      quantity: payload.quantity,
-      notes: payload.notes,
-    },
-  });
-  return adaptServiceQuoteResponse(response);
+/** O orçamento inteiro (com observações e a versão atual). Resposta estranha é falha, nunca orçamento vazio. */
+export async function getServiceQuote(context: ServiceQuotesApiContext, id: string): Promise<ServiceQuoteRow> {
+  const quote = adaptServiceQuoteResponse(await apiRequest<unknown>(`/service-quotes/${encodeURIComponent(id)}`, context));
+  if (!quote) throw new Error("Não foi possível ler o orçamento.");
+  return quote;
+}
+
+/** O pátio da ordem de serviço, que é o do orçamento dela. */
+export async function getWorkOrderYard(context: ServiceQuotesApiContext, workOrderId: string): Promise<WorkOrderYard> {
+  const query = new URLSearchParams({ work_order_id: workOrderId });
+  const yard = adaptWorkOrderYard(await apiRequest<unknown>(`/service-quotes/options/work-order-yard?${query.toString()}`, context));
+  if (!yard) throw new Error("Não foi possível ler o pátio da ordem de serviço.");
+  return yard;
+}
+
+// O corpo de criar e completar é montado por `buildServiceQuoteBody` (`service-quote-form.model.ts`).
+export async function createServiceQuote(context: ServiceQuotesApiContext, body: Record<string, unknown>): Promise<ServiceQuoteRow | null> {
+  return adaptServiceQuoteResponse(await apiRequest<unknown>("/service-quotes", { ...context, method: "POST", body }));
 }
 
 export async function updateServiceQuote(
   context: ServiceQuotesApiContext,
   id: string,
-  patch: ServiceQuoteUpdatePayload,
+  body: Record<string, unknown>,
 ): Promise<ServiceQuoteRow | null> {
-  const response = await apiRequest<unknown>(`/service-quotes/${id}`, {
-    ...context,
-    method: "PATCH",
-    body: { quantity: patch.quantity, notes: patch.notes },
-  });
-  return adaptServiceQuoteResponse(response);
+  return adaptServiceQuoteResponse(await apiRequest<unknown>(`/service-quotes/${encodeURIComponent(id)}`, { ...context, method: "PATCH", body }));
 }
 
-export async function changeServiceQuoteStatus(
-  context: ServiceQuotesApiContext,
-  id: string,
-  status: ServiceQuoteStatus,
-): Promise<ServiceQuoteRow | null> {
-  const response = await apiRequest<unknown>(`/service-quotes/${id}/status`, {
+// Pela situação só se anula; aprovar e recusar têm rota própria.
+export async function voidServiceQuote(context: ServiceQuotesApiContext, id: string): Promise<ServiceQuoteRow | null> {
+  const response = await apiRequest<unknown>(`/service-quotes/${encodeURIComponent(id)}/status`, {
     ...context,
     method: "PATCH",
-    body: { status },
+    body: { status: "void" },
   });
   return adaptServiceQuoteResponse(response);
 }
@@ -101,15 +90,13 @@ export async function listServiceQuoteItems(
 // Leitura defensiva: aceita tanto data.quote aninhado quanto o quote espalhado com workOrderId ao lado.
 export async function approveServiceQuote(
   context: ServiceQuotesApiContext,
-  id: string,
-  body: ServiceQuoteApprovePayload = {},
+  quote: Pick<ServiceQuoteRow, "id" | "version">,
 ): Promise<ServiceQuoteApproveResult> {
   if (isMockMode()) return { quote: null, workOrderId: null };
-  // B-SAN3-08 (P1) — o corpo é montado pelo builder do modelo puro, com as chaves que o servidor lê (camelCase).
-  const response = await apiRequest<unknown>(`/service-quotes/${encodeURIComponent(id)}/approve`, {
+  const response = await apiRequest<unknown>(`/service-quotes/${encodeURIComponent(quote.id)}/approve`, {
     ...context,
     method: "POST",
-    body: buildServiceQuoteApproveBody(body),
+    body: buildApproveBody(quote),
   });
   const data = readEnvelope(response);
   const nested = readObject(data.quote);
@@ -118,6 +105,20 @@ export async function approveServiceQuote(
     readOptionalString(data.workOrderId ?? data.work_order_id) ??
     readOptionalString(quoteSource.createdWorkOrderId ?? quoteSource.created_work_order_id);
   return { quote: adaptServiceQuoteResponse(quoteSource), workOrderId };
+}
+
+// Recusa o orçamento em rascunho, com o motivo. A resposta traz o orçamento já recusado.
+export async function rejectServiceQuote(
+  context: ServiceQuotesApiContext,
+  quote: Pick<ServiceQuoteRow, "id" | "version">,
+  reason: string,
+): Promise<ServiceQuoteRow | null> {
+  const response = await apiRequest<unknown>(`/service-quotes/${encodeURIComponent(quote.id)}/reject`, {
+    ...context,
+    method: "POST",
+    body: buildRejectBody(quote, reason),
+  });
+  return adaptServiceQuoteResponse(response);
 }
 
 // Ω3F-4b — compartilhar o orçamento. Resposta: { data: { shareToken, sharePath } }.

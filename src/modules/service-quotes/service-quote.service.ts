@@ -1,11 +1,16 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
-import type { PrismaClient } from "@prisma/client";
+import { CustomerError } from "../customers/customer.types.js";
+import { missingQuoteFields, type QuoteMissingField } from "./service-quote-completeness.js";
+
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
+import { WorkOrderError } from "../work-orders/work-order.types.js";
+import type { ConfirmCreationYardInput } from "../work-orders/work-order-create-unit.js";
 import type { ServiceQuoteYardScope } from "../financial-entries/financial-yard-scope-sql.js";
 import { getMemoryPriceTableRepositoryForTests } from "../price-tables/price-table.service.js";
 import type { PriceTableRepository } from "../price-tables/price-table.repository.js";
@@ -26,6 +31,8 @@ import {
   assertMoneyInRange,
   optionalString,
   parseCurrency,
+  parseClientActionId,
+  parseExpectedVersion,
   parseLimit,
   parseOffset,
   parseOptionalDate,
@@ -36,6 +43,8 @@ import {
   parseOptionalUuid,
   parsePriceSource,
   parseQuantity,
+  parseQuoteFields,
+  parseQuoteYardId,
   parseRequiredUuid,
   parseStatus,
   parseUnitPrice,
@@ -75,19 +84,22 @@ export class ServiceQuoteService {
   }
 
   async create(actor: ServiceQuoteActorContext, body: RawRecord): Promise<ServiceQuote> {
-    const serviceCatalogId = parseRequiredUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId");
-    const workOrderId = parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId");
-    const customerId = parseOptionalUuid(body.customer_id ?? body.customerId, "customerId");
-    // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2, §3 item 1) — criar com OS: para o restrito, a OS fora do alcance, a sem
-    // pátio e a de id desconhecido são o MESMO 404 (work_order_not_found). Para a organização inteira nada muda
-    // (o id desconhecido segue no 400 da FK). Em memória não há pátio nem concessão: nada muda.
-    if (workOrderId !== undefined && env.CORE_SAAS_PERSISTENCE === "prisma") {
-      const scope = await resolveActorYardScope(actor);
-      if (!scope.organizationWide) {
-        const yardId = await resolveServiceQuoteOsYard(actor.tenantId, workOrderId);
-        if (yardId === undefined || !scope.yardIds.has(yardId)) throw workOrderNotFoundError();
-      }
-    }
+    return (await this.createOnce(actor, body)).quote;
+  }
+
+  async createOnce(actor: ServiceQuoteActorContext, body: RawRecord): Promise<{ quote: ServiceQuote; replayed: boolean }> {
+    const serviceCatalogId = parseRequiredUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId").toLowerCase();
+    const workOrderId = parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId")?.toLowerCase();
+    const customerId = parseOptionalUuid(body.customer_id ?? body.customerId, "customerId")?.toLowerCase();
+    const yardId = await resolveQuoteYard(actor, workOrderId, parseQuoteYardId(body.yard_id));
+    const parsedFields = parseQuoteFields(body, {}, customerId !== undefined);
+    const fields = {
+      ...parsedFields,
+      ownerName: customerId === undefined ? parsedFields.ownerName : await resolveOwnerName(actor, customerId),
+      yardId,
+    };
+    const missing = missingQuoteFields(fields);
+    if (missing.length > 0) throw quoteIncompleteError(missing); // ORC-COMPLETO:criar
     // A3+ (achado validador-mestre): quantity é Decimal(12,2). Sem teto, uma quantidade absurda estoura
     // o numeric no Postgres (500) mesmo com o total dentro da faixa — e diverge do InMemory. Guard aqui
     // garante paridade e 422 em vez de 500.
@@ -99,6 +111,30 @@ export class ServiceQuoteService {
     const issuedAt = parseOptionalDate(body.issued_at ?? body.issuedAt, "issuedAt");
     const validUntil = parseOptionalDate(body.valid_until ?? body.validUntil, "validUntil");
 
+    const manualPrice = priceSource === "manual" ? {
+      frozenUnitPrice: roundMoney(parseUnitPrice(body.unit_price ?? body.unitPrice)),
+      frozenCurrency: parseCurrency(body.currency),
+    } : undefined;
+    const clientActionId = parseClientActionId(body.client_action_id);
+    const clientActionHash = clientActionId === undefined ? undefined : createHash("sha256").update(JSON.stringify({
+      serviceCatalogId, workOrderId, customerId, quantity, notes, priceSource, number, issuedAt, validUntil,
+      fields: { ...parsedFields, yardId },
+      manualPrice,
+    })).digest("hex");
+    const findReplay = async () => {
+      if (!clientActionId) return undefined;
+      const existing = await this.repository.findByClientActionId(actor.tenantId, actor.userId, clientActionId);
+      if (!existing) return undefined;
+      const quote = await this.get(actor, existing.id);
+      if (quote.clientActionHash !== clientActionHash) {
+        throw new ServiceQuoteError(409, "SERVICE_QUOTE_CONFLICT", "client_action_reused", "This client action was submitted with different quote data.");
+      }
+      return { quote, replayed: true };
+    };
+    const replay = await findReplay();
+    if (replay) return replay;
+    const confirmYard = await quoteYardConfirmation(actor, yardId);
+
     // A5 (crítico) — o snapshot vem de UMA única leitura da fonte; nada é relido depois. Todos os
     // `frozen_*` derivam desta resolução atômica.
     let frozenUnitPrice: number;
@@ -106,9 +142,8 @@ export class ServiceQuoteService {
     let sourceTariffId: string | undefined;
     let sourcePriceTableId: string | undefined;
 
-    if (priceSource === "manual") {
-      frozenUnitPrice = roundMoney(parseUnitPrice(body.unit_price ?? body.unitPrice));
-      frozenCurrency = parseCurrency(body.currency);
+    if (manualPrice) {
+      ({ frozenUnitPrice, frozenCurrency } = manualPrice);
       sourceTariffId = undefined;
       sourcePriceTableId = undefined;
     } else {
@@ -131,7 +166,8 @@ export class ServiceQuoteService {
     assertMoneyInRange(frozenUnitPrice, "frozenUnitPrice");
     const frozenTotal = assertMoneyInRange(roundMoney(frozenUnitPrice * quantity), "frozenTotal");
 
-    return this.repository.create({
+    const input = {
+      ...fields,
       tenantId: actor.tenantId,
       workOrderId,
       customerId,
@@ -145,13 +181,33 @@ export class ServiceQuoteService {
       frozenAt: new Date(),
       priceSource,
       status: "draft",
+      clientActionId,
+      clientActionHash,
       notes,
       number,
       issuedAt,
       validUntil,
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+    };
+    try {
+      const quote = await this.repository.create(input, confirmYard);
+      return { quote, replayed: false };
+    } catch (error) {
+      if (error instanceof ServiceQuoteError && error.reason === "duplicate_quote_for_service") {
+        const replayAfterCollision = await findReplay();
+        if (replayAfterCollision) return replayAfterCollision;
+      }
+      throw error;
+    }
+  }
+
+  async workOrderYard(actor: ServiceQuoteActorContext, query: RawRecord): Promise<{ yardId: string; yardName: string }> {
+    const workOrderId = parseRequiredUuid(query.work_order_id, "work_order_id");
+    if (env.CORE_SAAS_PERSISTENCE !== "prisma") throw workOrderNotFoundError();
+    const order = await loadReachableWorkOrderYard(actor, workOrderId, true);
+    if (!order.yardId || order.yardName === undefined) throw workOrderYardMissingError();
+    return { yardId: order.yardId, yardName: order.yardName };
   }
 
   async get(actor: ServiceQuoteActorContext, serviceQuoteId: string): Promise<ServiceQuote> {
@@ -165,18 +221,31 @@ export class ServiceQuoteService {
     return quote;
   }
 
-  // PATCH /:id — só `quantity`/`notes` e SÓ enquanto `draft`. O `frozenTotal` é recomputado a partir
-  // do `frozenUnitPrice` JÁ congelado (jamais relê a Tarifa). `approved`/`rejected`/`void` = imutável.
+  // Completa ou corrige o rascunho. A quantidade usa sempre o preço unitário congelado.
   async update(actor: ServiceQuoteActorContext, serviceQuoteId: string, body: RawRecord): Promise<ServiceQuote> {
     const current = await this.get(actor, serviceQuoteId);
-    if (current.status !== "draft") {
-      throw new ServiceQuoteError(
-        422,
-        "SERVICE_QUOTE_UNPROCESSABLE",
-        "quote_not_editable",
-        `A ${current.status} quote can no longer be edited (anti-refaturamento).`,
-      );
-    }
+    if (current.status !== "draft") throw quoteNotEditableError(current.status);
+
+    const expectedVersion = body.expected_version === undefined ? current.version : parseExpectedVersion(body.expected_version);
+    if (expectedVersion !== current.version) throw quoteChangedError();
+
+    const workOrderId = current.workOrderId ?? current.createdWorkOrderId;
+    const derivesYard = workOrderId !== undefined && env.CORE_SAAS_PERSISTENCE === "prisma";
+    const requestedYardId = "yard_id" in body
+      ? parseQuoteYardId(body.yard_id)
+      : derivesYard ? undefined : current.yardId;
+    const yardId = await resolveQuoteYard(actor, workOrderId, requestedYardId);
+    const parsedFields = parseQuoteFields(body, current, current.customerId !== undefined);
+    const fields = {
+      ...parsedFields,
+      ownerName: current.customerId && !current.ownerName
+        ? await resolveOwnerName(actor, current.customerId)
+        : parsedFields.ownerName,
+      yardId,
+    };
+    const missing = missingQuoteFields(fields);
+    if (missing.length > 0) throw quoteIncompleteError(missing);
+    const confirmYard = await quoteYardConfirmation(actor, fields.yardId);
 
     let quantity: number | undefined;
     let frozenTotal: number | undefined;
@@ -203,10 +272,15 @@ export class ServiceQuoteService {
       number,
       issuedAt,
       validUntil,
+      fields,
+      expectedStatus: "draft",
+      expectedVersion,
       updatedBy: actor.userId,
-    });
+    }, confirmYard);
     if (!updated) {
-      throw new ServiceQuoteError(404, "SERVICE_QUOTE_NOT_FOUND", "not_found", "Service quote was not found.");
+      const reread = await this.get(actor, current.id);
+      if (reread.status !== "draft") throw quoteNotEditableError(reread.status);
+      throw quoteChangedError();
     }
     return updated;
   }
@@ -214,6 +288,7 @@ export class ServiceQuoteService {
   async updateStatus(actor: ServiceQuoteActorContext, serviceQuoteId: string, body: RawRecord): Promise<ServiceQuote> {
     const current = await this.get(actor, serviceQuoteId);
     const nextStatus = parseStatus(body.status);
+    if (nextStatus !== "void") throw decisionRouteRequiredError();
     const allowed = SERVICE_QUOTE_STATUS_TRANSITIONS[current.status] ?? [];
     if (nextStatus === current.status || !allowed.includes(nextStatus)) {
       throw new ServiceQuoteError(
@@ -225,18 +300,45 @@ export class ServiceQuoteService {
     }
 
     // `void` é delete lógico: libera a chave natural parcial (is_active=false).
-    const isActive = nextStatus === "void" ? false : undefined;
     const updated = await this.repository.update({
       tenantId: actor.tenantId,
       serviceQuoteId: parseRequiredUuid(serviceQuoteId, "serviceQuoteId"),
       status: nextStatus,
-      isActive,
+      isActive: false,
+      expectedStatus: current.status,
+      expectedVersion: current.version,
       updatedBy: actor.userId,
     });
     if (!updated) {
-      throw new ServiceQuoteError(404, "SERVICE_QUOTE_NOT_FOUND", "not_found", "Service quote was not found.");
+      await this.get(actor, current.id);
+      throw quoteChangedError();
     }
     return updated;
+  }
+
+  async reject(actor: ServiceQuoteActorContext, serviceQuoteId: string, body: RawRecord): Promise<ServiceQuote> {
+    const quote = await this.get(actor, serviceQuoteId);
+    assertQuoteCanBeDecided(quote, true);
+    const reason = optionalString(body.reason);
+    if (!reason) {
+      throw new ServiceQuoteError(400, "SERVICE_QUOTE_INVALID", "rejection_reason_required", "A rejection reason is required.");
+    }
+    if (reason.length > 500) {
+      throw new ServiceQuoteError(400, "SERVICE_QUOTE_INVALID", "invalid_rejection_reason", "The rejection reason must be at most 500 characters.");
+    }
+    const expectedVersion = parseExpectedVersion(body.expected_version);
+    if (expectedVersion !== quote.version) throw quoteChangedError();
+    const rejected = await this.repository.reject({
+      tenantId: actor.tenantId,
+      serviceQuoteId: quote.id,
+      updatedBy: actor.userId,
+      expectedVersion,
+      rejectionReason: reason,
+      rejectedAt: new Date(),
+    });
+    if (rejected) return rejected;
+    assertQuoteCanBeDecided(await this.get(actor, quote.id), true);
+    throw quoteChangedError();
   }
 
   // Ω3F-4b (D-Ω3F-4B) — aprovar orçamento → cria OS. Operação composta IDEMPOTENTE ancorada em
@@ -256,16 +358,10 @@ export class ServiceQuoteService {
   ): Promise<{ readonly quote: ServiceQuote; readonly workOrderId: string }> {
     const quote = await this.get(actor, serviceQuoteId);
 
-    // Replay: um orçamento já aprovado (com OS gerada) não gera outra OS, seja qual for o corpo.
-    if (quote.createdWorkOrderId) throw quoteAlreadyApproved(quote.createdWorkOrderId);
-    if (quote.status !== "draft") {
-      throw new ServiceQuoteError(
-        409,
-        "SERVICE_QUOTE_CONFLICT",
-        "quote_not_approvable",
-        `A ${quote.status} quote cannot be approved.`,
-      );
-    }
+
+    assertQuoteCanBeDecided(quote);
+    const expectedVersion = parseExpectedVersion(body.expected_version);
+    if (expectedVersion !== quote.version) throw quoteChangedError();
     if (quote.validUntil && quote.validUntil.getTime() < Date.now()) {
       throw new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "quote_expired", "This quote is past its valid_until date.");
     }
@@ -273,40 +369,38 @@ export class ServiceQuoteService {
       throw new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "quote_empty", "This quote has no billable total to approve.");
     }
 
-    const activationMode = optionalString(body.activation_mode ?? body.activationMode)?.slice(0, 120);
-    const vehicle = {
-      plate: optionalString(body.vehiclePlate),
-      vehicle: optionalString(body.vehicleModel),
-      color: optionalString(body.vehicleColor),
-    };
-    const title = optionalString(body.title) ?? `OS do orçamento ${quote.number ?? quote.id}`;
+    const missing = missingQuoteFields(quote);
+    if (missing.length > 0) throw quoteIncompleteError(missing);
+    if (quote.workOrderId && env.CORE_SAAS_PERSISTENCE === "prisma") {
+      const { yardId: osYardId } = await resolveServiceQuoteOsYard(actor.tenantId, quote.workOrderId);
+      if (osYardId !== quote.yardId) throw quoteYardOutdatedError();
+    }
+
     const workOrderBody = {
-      title,
+      title: "OS do orçamento " + (quote.number ?? quote.id),
       customer_id: quote.customerId,
       service_catalog_id: quote.serviceCatalogId,
-      yard_id: body.yard_id ?? body.yardId, // OS-PATIO-CRIA:orcamento
-      // Origem (ponto de coleta) — encaminhada junto do destino (condição fid-avaliador J-Ω3F-4B).
-      serviceAddress: body.serviceAddress,
-      serviceCity: body.serviceCity,
-      serviceState: body.serviceState,
-      serviceZipCode: body.serviceZipCode,
-      serviceLatitude: body.serviceLatitude,
-      serviceLongitude: body.serviceLongitude,
-      destinationAddress: body.destinationAddress,
-      destinationCity: body.destinationCity,
-      destinationState: body.destinationState,
-      destinationZipCode: body.destinationZipCode,
-      destinationLatitude: body.destinationLatitude,
-      destinationLongitude: body.destinationLongitude,
-      // O chamado só nasce completo: proprietário (cliente do orçamento ou o informado aqui), placa, modelo e cor.
-      ...(quote.customerId ? {} : { customerName: optionalString(body.customerName) }),
+      yard_id: quote.yardId, // OS-PATIO-CRIA:orcamento
+      serviceAddress: quote.serviceAddress,
+      serviceCity: quote.serviceCity,
+      serviceState: quote.serviceState,
+      serviceZipCode: quote.serviceZipCode,
+      serviceLatitude: quote.serviceLatitude,
+      serviceLongitude: quote.serviceLongitude,
+      destinationAddress: quote.destinationAddress,
+      destinationCity: quote.destinationCity,
+      destinationState: quote.destinationState,
+      destinationZipCode: quote.destinationZipCode,
+      destinationLatitude: quote.destinationLatitude,
+      destinationLongitude: quote.destinationLongitude,
+      ...(quote.customerId ? {} : { customerName: quote.ownerName }),
       service_details: {
-        ...(activationMode ? { activation_mode: activationMode } : {}),
-        ...(vehicle.plate ? { plate: vehicle.plate } : {}),
-        ...(vehicle.vehicle ? { vehicle: vehicle.vehicle } : {}),
-        ...(vehicle.color ? { color: vehicle.color } : {}),
+        plate: quote.vehiclePlate,
+        vehicle: quote.vehicleModel,
+        color: quote.vehicleColor,
+        ...(quote.activationMode ? { activation_mode: quote.activationMode } : {}),
       },
-      priority: optionalString(body.priority) ?? "medium",
+      priority: "medium",
     };
 
     // DYNAMIC import — evita o ciclo (work-orders JÁ importa este módulo estaticamente para o resolver
@@ -322,7 +416,7 @@ export class ServiceQuoteService {
     // CAS reserve-before-create (condição critico J-Ω3F-4B), agora DENTRO da transação: a guarda real contra
     // duplo-faturamento sob concorrência é a reserva; o perdedor espera o vencedor e não cria OS.
     const result = await this.repository.approveWithWorkOrder(
-      { tenantId: actor.tenantId, serviceQuoteId: quote.id, updatedBy: actor.userId },
+      { tenantId: actor.tenantId, serviceQuoteId: quote.id, updatedBy: actor.userId, expectedVersion },
       (scope) => workOrders.persistPreparedCreate(workOrderRepositoryForScope(scope), prepared, actor),
       openMemoryWorkOrderScope,
     );
@@ -330,15 +424,8 @@ export class ServiceQuoteService {
       return { quote: result.quote, workOrderId: result.workOrderId };
     }
 
-    // Sem reserva: outro pedido aprovou (repetição) ou o orçamento saiu de draft sem OS (rota de status).
-    const reread = await this.repository.findById(actor.tenantId, quote.id);
-    if (reread?.createdWorkOrderId) throw quoteAlreadyApproved(reread.createdWorkOrderId);
-    throw new ServiceQuoteError(
-      409,
-      "SERVICE_QUOTE_CONFLICT",
-      "quote_not_approvable",
-      `A ${reread?.status ?? quote.status} quote cannot be approved.`,
-    );
+    assertQuoteCanBeDecided(await this.get(actor, quote.id));
+    throw quoteChangedError();
   }
 
   // Ω3F-4b (D-Ω3F-4B-SHARE) — gera (ou reusa, idempotente) o token de compartilhamento e devolve o link
@@ -350,21 +437,16 @@ export class ServiceQuoteService {
   ): Promise<{ readonly shareToken: string; readonly sharePath: string }> {
     const quote = await this.get(actor, serviceQuoteId);
     if (quote.status === "void") {
-      throw new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "quote_not_shareable", "A void quote cannot be shared.");
+      throw quoteNotShareableError();
     }
 
     let shareToken = quote.shareToken;
     if (!shareToken) {
-      shareToken = randomUUID();
-      const updated = await this.repository.update({
-        tenantId: actor.tenantId,
-        serviceQuoteId: quote.id,
-        shareToken,
-        updatedBy: actor.userId,
-      });
-      if (!updated) {
-        throw new ServiceQuoteError(404, "SERVICE_QUOTE_NOT_FOUND", "not_found", "Service quote was not found.");
-      }
+      const updated = await this.repository.setShareToken(actor.tenantId, quote.id, randomUUID());
+      const current = updated ?? await this.get(actor, quote.id);
+      if (current.status === "void") throw quoteNotShareableError();
+      if (!current.shareToken) throw quoteChangedError();
+      shareToken = current.shareToken;
     }
     return { shareToken, sharePath: `/orcamentos/compartilhado/${shareToken}` };
   }
@@ -375,8 +457,10 @@ export class ServiceQuoteService {
     if (env.CORE_SAAS_PERSISTENCE !== "prisma") return true; // memória: toda a organização
     const scope = await resolveActorYardScope(actor);
     if (scope.organizationWide) return true;
+    if (quote.yardId && !scope.yardIds.has(quote.yardId)) return false; // ORC-COMPLETO:patio-gravado
     const effectiveWorkOrderId = quote.workOrderId ?? quote.createdWorkOrderId;
-    const yardId = effectiveWorkOrderId === undefined ? undefined : await resolveServiceQuoteOsYard(actor.tenantId, effectiveWorkOrderId);
+    if (effectiveWorkOrderId === undefined && quote.yardId) return true; // ORC-COMPLETO:patio-sem-os
+    const yardId = effectiveWorkOrderId === undefined ? undefined : (await resolveServiceQuoteOsYard(actor.tenantId, effectiveWorkOrderId)).yardId;
     if (yardId === undefined) return quote.createdBy === actor.userId; // autor
     return scope.yardIds.has(yardId);
   }
@@ -406,22 +490,137 @@ async function resolveQuoteYardSlice(actor: ServiceQuoteActorContext): Promise<S
 
 // A regra de pátio da OS (JS), espelho do SQL: custódia não anulada vence (um só processo com pátio); custódia sem
 // pátio única ou 2+ processos → nenhum; sem custódia → a unidade da OS (wo.yard_id ?? unit.default_yard_id).
-async function resolveServiceQuoteOsYard(tenantId: string, workOrderId: string): Promise<string | undefined> {
+async function resolveServiceQuoteOsYard(tenantId: string, workOrderId: string): Promise<{
+  found: boolean;
+  yardId?: string;
+  yardName?: string;
+}> {
   const client = await prismaClient();
   return withTenantRls(client, tenantId, async (tx) => {
     const withYard = await tx.impoundProcess.findMany({
       where: { tenant_id: tenantId, service_order_id: workOrderId, voided_at: null, yard_id: { not: null } },
-      select: { yard_id: true },
+      select: { yard_id: true, yard: { select: { name: true } } },
     });
     const anyCustody = await tx.impoundProcess.count({ where: { tenant_id: tenantId, service_order_id: workOrderId, voided_at: null } });
-    if (anyCustody > 0) return withYard.length === 1 ? withYard[0]!.yard_id! : undefined;
+    if (anyCustody > 0) {
+      const custody = withYard.length === 1 ? withYard[0] : undefined;
+      return { found: true, yardId: custody?.yard_id ?? undefined, yardName: custody?.yard?.name };
+    }
     const wo = await tx.workOrder.findFirst({
       where: { tenant_id: tenantId, id: workOrderId },
-      select: { yard_id: true, authority_unit: { select: { default_yard_id: true } } },
+      select: {
+        yard_id: true,
+        yard: { select: { name: true } },
+        authority_unit: { select: { default_yard_id: true, default_yard: { select: { name: true } } } },
+      },
     });
-    if (!wo) return undefined;
-    return wo.yard_id ?? wo.authority_unit?.default_yard_id ?? undefined;
+    if (!wo) return { found: false };
+    return {
+      found: true,
+      yardId: wo.yard_id ?? wo.authority_unit?.default_yard_id ?? undefined,
+      yardName: wo.yard_id ? wo.yard?.name : wo.authority_unit?.default_yard?.name,
+    };
   });
+}
+
+async function resolveQuoteYard(
+  actor: ServiceQuoteActorContext, workOrderId: string | undefined, requestedYardId: string | undefined,
+): Promise<string | undefined> {
+  if (!workOrderId || env.CORE_SAAS_PERSISTENCE !== "prisma") return requestedYardId;
+  const { yardId: osYardId } = await loadReachableWorkOrderYard(actor, workOrderId, false);
+  if (!osYardId) throw workOrderYardMissingError();
+  if (requestedYardId !== undefined && requestedYardId !== osYardId) throw quoteYardMismatchError();
+  return osYardId;
+}
+
+async function loadReachableWorkOrderYard(
+  actor: ServiceQuoteActorContext, workOrderId: string, isOption: boolean,
+) {
+  const scope = await resolveActorYardScope(actor);
+  const order = await resolveServiceQuoteOsYard(actor.tenantId, workOrderId);
+  if (!scope.organizationWide && (!order.yardId || !scope.yardIds.has(order.yardId))) throw workOrderNotFoundError();
+  if (!order.found) {
+    if (isOption) throw workOrderNotFoundError();
+    throw new ServiceQuoteError(400, "SERVICE_QUOTE_INVALID", "invalid_work_order_reference", "The referenced work order does not exist for this tenant.");
+  }
+  return order;
+}
+
+function workOrderYardMissingError(): ServiceQuoteError {
+  return new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "work_order_yard_missing", "The referenced work order has no effective yard.");
+}
+
+function quoteYardMismatchError(): ServiceQuoteError {
+  return new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "quote_yard_mismatch", "The quote must use the work order's effective yard.");
+}
+
+function yardNotAvailableError(): ServiceQuoteError {
+  return new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "yard_not_available", "The yard is not available.");
+}
+
+async function quoteYardConfirmation(actor: ServiceQuoteActorContext, yardId: string | undefined) {
+  if (!yardId || env.CORE_SAAS_PERSISTENCE !== "prisma") return undefined;
+  const [{ createDefaultWorkOrderService }, { confirmYardInTx }] = await Promise.all([
+    import("../work-orders/work-order.service.js"),
+    import("../work-orders/work-order-scope.js"),
+  ]);
+  const workOrders = await createDefaultWorkOrderService();
+  const yards = await workOrders.creatableYards(actor);
+  if (!yards?.some((yard) => yard.id === yardId)) throw yardNotAvailableError();
+  const input: ConfirmCreationYardInput = { tenantId: actor.tenantId, actorUserId: actor.userId, yardId };
+  return async (tx: Prisma.TransactionClient) => {
+    try {
+      await confirmYardInTx(tx, input);
+    } catch (error) {
+      if (error instanceof WorkOrderError && error.reason === "yard_not_available") throw yardNotAvailableError();
+      throw error;
+    }
+  };
+}
+
+function decisionRouteRequiredError(): ServiceQuoteError {
+  return new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "decision_route_required", "Use the decision route to approve or reject a quote.");
+}
+
+function quoteYardOutdatedError(): ServiceQuoteError {
+  return new ServiceQuoteError(409, "SERVICE_QUOTE_CONFLICT", "quote_yard_outdated", "The work order's yard changed. Update the quote before approval.");
+}
+
+function quoteNotShareableError(): ServiceQuoteError {
+  return new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "quote_not_shareable", "A void quote cannot be shared.");
+}
+
+function assertQuoteCanBeDecided(quote: ServiceQuote, rejecting = false): void {
+  if (quote.createdWorkOrderId) throw quoteAlreadyApproved(quote.createdWorkOrderId);
+  if (rejecting && quote.status === "rejected") {
+    throw new ServiceQuoteError(409, "SERVICE_QUOTE_CONFLICT", "quote_already_rejected", "This quote has already been rejected.");
+  }
+  if (quote.status !== "draft") {
+    throw new ServiceQuoteError(409, "SERVICE_QUOTE_CONFLICT", "quote_not_approvable", "This quote is no longer a draft.");
+  }
+}
+
+function quoteChangedError(): ServiceQuoteError {
+  return new ServiceQuoteError(409, "SERVICE_QUOTE_CONFLICT", "quote_changed", "The quote changed. Reload it and try again.");
+}
+
+function quoteNotEditableError(status: string): ServiceQuoteError {
+  return new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "quote_not_editable", "A " + status + " quote can no longer be edited (anti-refaturamento).");
+}
+
+function quoteIncompleteError(missing: readonly QuoteMissingField[]): ServiceQuoteError {
+  return new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "quote_incomplete", "Required quote information is missing.", { missing });
+}
+
+async function resolveOwnerName(actor: ServiceQuoteActorContext, customerId: string): Promise<string> {
+  const { createDefaultCustomerService } = await import("../customers/customer.service.js");
+  const customerService = await createDefaultCustomerService();
+  try {
+    return (await customerService.get(actor, customerId)).name;
+  } catch (error) {
+    if (!(error instanceof CustomerError) || error.statusCode !== 404) throw error;
+    throw new ServiceQuoteError(400, "SERVICE_QUOTE_INVALID", "invalid_customer_reference", "The referenced customer does not exist for this tenant.");
+  }
 }
 
 function quoteNotFoundError(): ServiceQuoteError {

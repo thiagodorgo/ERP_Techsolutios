@@ -23,6 +23,8 @@ export const CEP_LOOKUP_PERMISSIONS = [
   "pois:create",
   "pois:update",
   "service_quotes:approve",
+  "service_quotes:create",
+  "service_quotes:update",
   "work_orders:create",
   "work_orders:update",
 ] as const satisfies readonly Permission[];

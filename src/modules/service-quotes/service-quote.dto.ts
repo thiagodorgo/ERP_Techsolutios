@@ -1,7 +1,9 @@
+import { missingQuoteFields } from "./service-quote-completeness.js";
 import type { ServiceQuote, ListServiceQuoteResult } from "./service-quote.types.js";
 
 export function toServiceQuoteDto(quote: ServiceQuote) {
   return {
+    ...quoteCompletionDto(quote),
     id: quote.id,
     workOrderId: quote.workOrderId ?? null,
     customerId: quote.customerId ?? null,
@@ -36,6 +38,7 @@ export function toServiceQuoteDto(quote: ServiceQuote) {
 export function toServiceQuoteListDto(result: ListServiceQuoteResult) {
   return {
     items: result.items.map((quote) => ({
+      ...quoteCompletionDto(quote),
       id: quote.id,
       workOrderId: quote.workOrderId ?? null,
       customerId: quote.customerId ?? null,
@@ -62,5 +65,32 @@ export function toServiceQuoteListDto(result: ListServiceQuoteResult) {
       offset: result.offset,
       total: result.total,
     },
+  };
+}
+
+function quoteCompletionDto(quote: ServiceQuote) {
+  return {
+    vehiclePlate: quote.vehiclePlate ?? null,
+    vehicleModel: quote.vehicleModel ?? null,
+    vehicleColor: quote.vehicleColor ?? null,
+    ownerName: quote.ownerName ?? null,
+    yardId: quote.yardId ?? null,
+    serviceAddress: quote.serviceAddress ?? null,
+    serviceCity: quote.serviceCity ?? null,
+    serviceState: quote.serviceState ?? null,
+    serviceZipCode: quote.serviceZipCode ?? null,
+    serviceLatitude: quote.serviceLatitude ?? null,
+    serviceLongitude: quote.serviceLongitude ?? null,
+    destinationAddress: quote.destinationAddress ?? null,
+    destinationCity: quote.destinationCity ?? null,
+    destinationState: quote.destinationState ?? null,
+    destinationZipCode: quote.destinationZipCode ?? null,
+    destinationLatitude: quote.destinationLatitude ?? null,
+    destinationLongitude: quote.destinationLongitude ?? null,
+    activationMode: quote.activationMode ?? null,
+    version: quote.version,
+    missingFields: missingQuoteFields(quote),
+    rejectionReason: quote.rejectionReason ?? null,
+    rejectedAt: quote.rejectedAt?.toISOString() ?? null,
   };
 }

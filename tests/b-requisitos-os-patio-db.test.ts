@@ -1,3 +1,4 @@
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -125,8 +126,8 @@ if (!databaseUrl) {
         },
       })
     ).id;
-  const orcamento = async (m: Mundo) =>
-    (await m.h.admin.serviceQuote.create({ data: { tenant_id: m.org, service_catalog_id: m.catalogo, frozen_unit_price: 10, frozen_total: 10 } })).id;
+  const orcamento = async (m: Mundo, yardId: string | null = m.p1) =>
+    (await m.h.admin.serviceQuote.create({ data: { ...completeQuoteFields(), yard_id: yardId, tenant_id: m.org, service_catalog_id: m.catalogo, frozen_unit_price: 10, frozen_total: 10 } })).id;
   const situacaoDoOrcamento = (m: Mundo, id: string) =>
     m.h.admin.serviceQuote.findUniqueOrThrow({ where: { id }, select: { status: true, created_work_order_id: true } });
   const RASCUNHO = { status: "draft", created_work_order_id: null };
@@ -245,19 +246,21 @@ if (!databaseUrl) {
 
   test("T-05 orçamento aprovado só cria OS com pátio", async () => {
     const m = await mundo();
-    const aprovar = (id: string, body: Record<string, unknown> = {}) => chamar(m, m.financeiro, "POST", `/service-quotes/${id}/approve`, body);
-    const quote = await orcamento(m);
+    const aprovar = (id: string, body: Record<string, unknown> = {}) => chamar(m, m.financeiro, "POST", `/service-quotes/${id}/approve`, { expected_version: 1, ...body });
+    const quote = await orcamento(m, null);
     const antes = await contar(m);
-    assert.deepEqual(recusa(await aprovar(quote)), [422, "yard_required"]);
-    assert.deepEqual(recusa(await aprovar(quote, { yard_id: m.inativo })), [422, "yard_not_available"]);
+    assert.deepEqual(recusa(await aprovar(quote)), [422, "quote_incomplete"]);
+    const inativo = await orcamento(m, m.inativo);
+    assert.deepEqual(recusa(await aprovar(inativo)), [422, "yard_not_available"]);
     assert.deepEqual([await situacaoDoOrcamento(m, quote), await contar(m)], [RASCUNHO, antes]);
-    const r = await aprovar(quote, { yard_id: m.p2 });
+    const completo = await orcamento(m, m.p2);
+    const r = await aprovar(completo);
     assert.ok(r.status === 200 || r.status === 201, JSON.stringify(r.body).slice(0, 300));
-    const { status, created_work_order_id } = await situacaoDoOrcamento(m, quote);
+    const { status, created_work_order_id } = await situacaoDoOrcamento(m, completo);
     assert.equal(status, "approved");
     assert.equal(await patioGravado(m, created_work_order_id!), m.p2);
 
-    // Com um pátio ativo só na empresa, ele é preenchido.
+    // O pátio gravado continua sendo usado mesmo quando só há um pátio ativo.
     await m.h.admin.yard.update({ where: { id: m.p2 }, data: { active: false } });
     try {
       const outro = await orcamento(m);
@@ -573,7 +576,7 @@ if (!databaseUrl) {
 
     await alcancar(m, financeiro, "empresa");
     const aprovacao = await comRetiradaNoMeio(m, (tx) => tirarDoP1(m, tx, financeiro.userId), LEITURA_DA_PESSOA, () =>
-      chamar(m, financeiro, "POST", `/service-quotes/${quote}/approve`, { yard_id: m.p1 }));
+      chamar(m, financeiro, "POST", `/service-quotes/${quote}/approve`, { expected_version: 1 }));
     assert.deepEqual([recusa(aprovacao), await situacaoDoOrcamento(m, quote)], [[422, "yard_not_available"], RASCUNHO]);
     await nada("orçamento");
     await alcancar(m, financeiro, "empresa");
