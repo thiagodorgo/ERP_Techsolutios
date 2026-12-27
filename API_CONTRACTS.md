@@ -2273,6 +2273,8 @@ As três chaves são concedidas somente por pessoa e não se implicam. A checage
 
 **Configuração fiscal.** Os POSTs `/api/v1/fiscal/service-classifications`, `/api/v1/fiscal/tax-rules` e `/api/v1/fiscal/issuer-settings` exigem `effectiveFrom` (AAAA-MM-DD, 422 `fiscal_vigency_required` quando ausente). Classificação exige `branchId` ou `allBranches: true` (422 `fiscal_scope_required`). O recorte F03 exige a organização inteira para gravação geral (403 `branch_scope_forbidden` para o ator restrito). A regra exige `source` (422 `fiscal_source_required`). Código duplicado entre DRAFT e ACTIVE retorna 409 `fiscal_service_code_exists` na organização ou `fiscal_tax_rule_ambiguous` no mesmo escopo fiscal. GET /api/v1/fiscal/configuration devolve `allBranches` em classificação, `needsCompletion` nos três cadastros e `ambiguous` em classificação e regra quando houver duplicidade não retirada nas linhas visíveis. A referência de credencial fica fora da resposta.
 
+POST /fiscal/service-classifications relê a concessão do autor na transação de criação; concessão retirada resulta em 403 branch_scope_forbidden sem gravação. A classificação geral exige organização inteira.
+
 ### 3.17.1 Fiscal — abertura e impressão da NFS-e (B-LEG-M07-06a)
 
 As três leituras abaixo exigem `fiscal_documents:read`, organização do ator autenticado e escopo do **pátio atual** do processo. Fora do pátio, sem pátio, de outra organização, processo desconhecido ou ID de caminho malformado recebem o mesmo `404 process_not_found` nas leituras por processo. O gestor de grupo com marca ativa e vínculo vigente pode alcançar os pátios da organização pelo autorizador fiscal existente; a permissão de leitura continua obrigatória.
@@ -2477,6 +2479,9 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   baixa um valor zerado.
 - **Conta do pátio no pagamento on-line.** `PATCH /yards/:yardId` devolve 422 `YARD_INCOMPLETE` (`yard_incomplete`) ao retirar a conta de um pátio que permaneceria ativo ou reativar um pátio sem conta. Pátios legados sem conta podem atualizar os demais campos. A retirada de conta de pátio inativo com intenção de pagamento viva ou valor retido devolve 409 `YARD_ACCOUNT_IN_USE` (`yard_account_in_use`).
 - `POST /impound-processes/:processId/online-payment` exige que a conta financeira vinculada ao pátio do processo exista, esteja ativa e seja em BRL. Caso contrário, devolve 422 `ONLINE_PAYMENT_UNAVAILABLE` (`yard_account_missing`) com a mesma resposta para todos os casos, antes de gravar intenção, referência ou fila. A repetição idempotente que devolve uma intenção existente continua funcionando.
+- **Reembolso parcial.** O Stripe exige chave de idempotência para um valor parcial. O adaptador consulta o histórico da mesma intenção e reconhece a operação pela marca persistida no reembolso, inclusive depois de o provedor descartar a chave do cabeçalho. O cabeçalho continua protegendo as chamadas concorrentes durante a janela do provedor.
+  O Asaas aceita a opção na assinatura. Seu POST de reembolso continua enviando o valor convertido para reais, ou corpo vazio no total, e traduzindo o estado do provedor. A opção não é enviada ao Asaas. A deduplicação de parciais no Asaas permanece sem garantia do adaptador e sem homologação nesta entrega.
+
 - **Meios no Stripe.** A cobrança on-line do pátio aceita Pix, boleto e cartão de crédito. Uma solicitação
   com débito retorna 422 `ONLINE_PAYMENT_UNAVAILABLE` / `payment_methods_insufficient` antes de gravar a intenção.
   A resposta da intenção inclui `boletoLine` e `boletoUrl` sob as mesmas permissões de `payUrl`. Os campos
@@ -2630,6 +2635,8 @@ A fonte financeira `conferencia_evidencia@1`, na tela `yard`, entrega `signals`,
 A chave de tela `screen:finance.fiscalDocuments` identifica `/finance/documentos-fiscais` e depende de `fiscal_documents:read`. Esta fatia provisiona a chave e suas concessões, sem publicar rota fiscal. A fatia 07a deverá vincular, ao montar as rotas, `GET /api/v1/fiscal/documents`, `GET /api/v1/fiscal/documents/:id/print` e `GET /api/v1/fiscal/documents/report` à chave de tela. A organização será resolvida pelo ator autenticado.
 
 ### 4.0 Veículos a apresentar — portões das rotas (B-LEG-M05-08a)
+
+As rotas de apresentações recortam processos pelo pátio ou pela autoridade concedida; listagem, total e resumo consideram somente o alcance. Processo inexistente ou fora do alcance responde 404 presentation_not_found. Sem leitor necessário, 503 scope_reader_unavailable. Varredura de vencidas isola falhas de regra e propaga falha transitória de banco.
 
 O servidor obtém a organização e o autor da sessão e valida o alcance de pátio. As chaves de apresentação são bloqueadas para `super_admin` e `platform_admin`, inclusive com concessão individual. `tenant_admin` recebe as chaves por concessão explícita.
 
