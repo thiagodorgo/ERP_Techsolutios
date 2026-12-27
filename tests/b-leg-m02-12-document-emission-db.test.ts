@@ -8,11 +8,8 @@
 //
 // As provas de atomicidade (T-12A-08/09) passam PELA ROTA HTTP real com o Postgres próprio (§4.2:
 // "erro HTTP → nada mudou"): o roteador é montado com o repositório falho injetado no 5º parâmetro do
-// `createImpoundRouter`, e o ator atravessa os DOIS portões RBAC da rota do jeito de produção — a chave de
-// tela é delegated-only (nenhum papel a herda do catálogo), então o before() vincula `release:process` ao
-// papel e concede `screen:patios:termos:imprimir` por grant individual explícito. Cada teste falho traz um
-// controle positivo 201 na MESMA rota antes do 4xx, para que contadores intactos não possam ser confundidos
-// com um 403 de portão que nunca chegou ao serviço.
+// `createImpoundRouter`. O RBAC persistente resolve release:process do banco. O operador não recebe
+// a chave de tela. Cada teste falho traz um controle positivo 201 na mesma rota antes do 4xx.
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -20,7 +17,6 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
 const connectionString = process.env.DATABASE_URL;
-const PERMISSION_GRANT_TEST_LOCK = 21212;
 
 if (!connectionString) {
   test("B-LEG-M02-12a: emissão de termos no Postgres", {
@@ -54,7 +50,6 @@ if (!connectionString) {
     partyA: "",
     processA: "",
   };
-  let permissionLockClient: import("pg").Client | undefined;
 
   async function query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
     return (await prisma.$queryRawUnsafe(sql, ...params)) as T[];
@@ -125,9 +120,6 @@ if (!connectionString) {
   }
 
   before(async () => {
-    permissionLockClient = new pg.Client({ connectionString });
-    await permissionLockClient.connect();
-    await permissionLockClient.query("SELECT pg_advisory_lock($1)", [PERMISSION_GRANT_TEST_LOCK]);
     const suffix = randomUUID().slice(0, 8);
     const tenantA = await prisma.tenant.create({ data: { name: `M02-12a A ${suffix}`, slug: `m0212a-a-${suffix}` } });
     const tenantB = await prisma.tenant.create({ data: { name: `M02-12a B ${suffix}`, slug: `m0212a-b-${suffix}` } });
@@ -145,12 +137,8 @@ if (!connectionString) {
     fx.processA = await makeProcess(tenantA.id, profileA.id);
     await makeCompletedRelease(tenantA.id, fx.processA, "MARIA SOUZA", "120.50", fx.partyA);
 
-    // RBAC de produção para as provas pela rota (T-12A-08/09): o papel do operador carrega a chave de
-    // domínio `release:process`; a chave de tela é delegated-only (excluída de DEFAULT_ADMIN_PERMISSIONS),
-    // então NENHUM papel a herda do catálogo — só o grant individual explícito abaixo destrava o portão da
-    // tela. É exatamente a semântica que o plano pede para `screen:patios:termos:imprimir`.
+    // O papel sintético carrega apenas release:process para as provas HTTP.
     const permDomain = await ensurePermission(prisma as never, "release:process");
-    const permScreen = await ensurePermission(prisma as never, "screen:patios:termos:imprimir");
     const roleRows = await query<{ id: string }>(
       `INSERT INTO roles (id, tenant_id, key, name, scope)
        VALUES (gen_random_uuid(), $1::uuid, 'tenant_admin', 'tenant_admin', 'tenant') RETURNING id`,
@@ -163,11 +151,6 @@ if (!connectionString) {
       userA.id,
       roleId,
     ]);
-    await query(
-      `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, expires_at, reason, created_by, updated_by)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, 'allow', now() + interval '30 days', 'Concessão sintética de teste', $2::uuid, $2::uuid)`,
-      [tenantA.id, userA.id, permScreen.id],
-    );
   });
 
   after(async () => {
@@ -180,7 +163,6 @@ if (!connectionString) {
           await tx.$executeRawUnsafe("DELETE FROM impound_process_documents WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM party_data_access_logs WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = $1::uuid", tenantId);
-          await tx.$executeRawUnsafe("DELETE FROM user_permission_grants WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM user_role_assignments WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM roles WHERE tenant_id = $1::uuid", tenantId);
@@ -193,10 +175,6 @@ if (!connectionString) {
         await prisma.tenant.deleteMany({ where: { id: tenantId } });
       }
     } finally {
-      if (permissionLockClient?.readyForQuery) {
-        await permissionLockClient.query("SELECT pg_advisory_unlock($1)", [PERMISSION_GRANT_TEST_LOCK]);
-      }
-      await permissionLockClient?.end();
       await prisma.$disconnect();
     }
   });
@@ -260,8 +238,7 @@ if (!connectionString) {
   // ── Rota HTTP real com serviço injetado (T-12A-08/09) ─────────────────────────────────────────────────
   // Monta o `createImpoundRouter` de produção (tenantContext + RBAC persistente + handleAsyncRoute) com o
   // serviço do teste injetado no 5º parâmetro (resolveDocumentService). O ator entra como JWT autenticado;
-  // o middleware RBAC persistente resolve papéis/permissões DO BANCO — o grant individual delegated-only do
-  // before() é o que atravessa o portão da tela, e o binding do papel é o que atravessa o de domínio.
+  // o middleware RBAC persistente resolve release:process pelo vínculo de papel gravado no before().
   async function issueViaRoute(service: ImpoundDocumentService): Promise<{ status: number; body: any }> {
     const app = express();
     app.use(express.json());

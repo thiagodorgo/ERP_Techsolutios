@@ -8,11 +8,9 @@ import test from "node:test";
 import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
-// B-LEG-M02-12a — fundação versionada e autorização (T-12A-01..06). Contrato em memória da nova rota de
-// emissão/reimpressão de termos (`POST .../documents/:documentType/issue-and-print`): a chave de tela é
-// DELEGATED_ONLY (zero grants por papel, nem admins), os gates HTTP (chave de tela + porta de domínio) dão
-// 403 para qualquer papel sem concessão individual, o payload é server-derived (nunca do corpo — allowlist de
-// seletores no controller) e a reimpressão lê a versão congelada pelo id (nunca o estado vivo).
+// B-LEG-M02-12a — emissão versionada de termos. TS-1 exige apenas release:process na rota;
+// a chave de tela segue delegável no catálogo. O servidor deriva o conteúdo da emissão
+// e a reimpressão usa a versão congelada.
 
 const SCREEN_KEY = "screen:patios:termos:imprimir";
 const DEFAULT_PARTY_ID = "00000000-0000-4000-8000-0000000000f1";
@@ -44,33 +42,7 @@ test("T-12A-01: catálogo inclui a chave de impressão de termos, sem grant por 
   assert.deepEqual(fixture.operations[0], { kind: "catalog-only", key: SCREEN_KEY, after: "parties:update_address" });
 });
 
-test("T-12A-02: rota de emissão exige chave de tela e porta de domínio (cada falta dá 403)", async () => {
-  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease }) => {
-    const processId = randomUUID();
-    registerProcess(seed.tenantA.id, processId);
-    registerRelease(seed.tenantA.id, processId);
-
-    const url = `/api/v1/impound-processes/${processId}/documents/RELEASE_RECEIPT/issue-and-print`;
-
-    const semChaveDeTela = await requestJson(baseUrl, url, {
-      method: "POST",
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]),
-      body: {},
-    });
-    assert.equal(semChaveDeTela.status, 403);
-    assert.equal(semChaveDeTela.body.error.reason, "permission_required");
-
-    const semPortaDeDominio = await requestJson(baseUrl, url, {
-      method: "POST",
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", [SCREEN_KEY]),
-      body: {},
-    });
-    assert.equal(semPortaDeDominio.status, 403);
-    assert.equal(semPortaDeDominio.body.error.reason, "permission_required");
-  });
-});
-
-test("T-12A-03: papel sem a chave de tela não emite mesmo com permissão de domínio", async () => {
+test("T-12A-03: release:process permite emitir e imprimir sem a chave de tela", async () => {
   await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, counts }) => {
     const processId = randomUUID();
     registerProcess(seed.tenantA.id, processId);
@@ -80,14 +52,15 @@ test("T-12A-03: papel sem a chave de tela não emite mesmo com permissão de dom
 
     const resposta = await requestJson(baseUrl, url, {
       method: "POST",
-      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process", "impound:read"]),
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]),
       body: {},
     });
-    assert.equal(resposta.status, 403);
-    assert.equal(resposta.body.error.reason, "permission_required");
-    assert.equal(counts.versions(), 0);
-    assert.equal(counts.prints(), 0);
-    assert.equal(counts.logs(), 0);
+    assert.equal(resposta.status, 201);
+    assert.ok(resposta.body.data.document.id);
+    assert.ok(resposta.body.data.print.id);
+    assert.equal(counts.versions(), 1);
+    assert.equal(counts.prints(), 1);
+    assert.equal(counts.logs(), 1);
   });
 });
 

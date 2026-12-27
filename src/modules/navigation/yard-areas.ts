@@ -421,7 +421,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "documentos-do-processo", class: "SEPARA", owner: null,
-    reach: ["impound:notify", "impound:read", "release:process", "screen:patios:termos:imprimir"],
+    reach: ["impound:notify", "impound:read", "release:process", "screen:patios:termos:imprimir", "impound:inspect"],
     evidence: "tests/b-seg-recorte-f06-children-db.test.ts",
   }, [
     "GET /impound-processes/:processId/documents",
@@ -429,12 +429,18 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/documents/:documentId",
     "GET /impound-processes/:processId/documents/:documentId/versions",
     "POST /impound-processes/:processId/documents/:documentId/versions",
-    "POST /impound-processes/:processId/documents/:documentType/issue-and-print",
     "GET /impound-processes/:processId/qr-label",
     "GET /impound-qr/:code",
     "GET /impound-processes/:processId/received-documents",
     "POST /impound-processes/:processId/received-documents",
     "POST /impound-processes/:processId/received-documents/:documentId/void",
+  ]),
+  ...area({
+    area: "documentos-do-processo", class: "SEPARA", owner: null,
+    reach: ["release:process", "screen:patios:termos:imprimir", "impound:inspect"],
+    evidence: "tests/b-seg-recorte-f06-children-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/documents/:documentType/issue-and-print",
   ]),
   ...area({
     area: "pessoas-do-processo", class: "SEPARA", owner: null,

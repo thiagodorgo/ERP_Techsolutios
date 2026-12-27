@@ -72,16 +72,8 @@ test("B-LEG-M02-12a drill DB: uma identidade, zero role_permissions e zero grant
   }
 });
 
-// T-12A-13 (rota) — a chave delegated-only na ROTA HTTP real com o Postgres próprio:
-//  1. tenant_admin COM `release:process` no papel e SEM grant da chave de tela → 403 permission_required
-//     (o portão da tela é o primeiro dos dois; nenhum papel herda a chave do catálogo — se M12A-02 remover
-//     o portão da rota, o pedido atravessa e vira 404 de processo inexistente, e este teste fica vermelho);
-//  2. controle positivo: grant individual explícito (`user_permission_grants`, allow, com validade) faz o
-//     MESMO pedido atravessar os dois portões e morrer só no 404 do processo — prova de que o 403 do
-//     passo 1 era o portão da tela, não um bloqueio anterior qualquer.
-// O resolvedor RBAC persistente roda sobre papel efêmero NOSUPERUSER NOBYPASSRLS (padrão m05-08a):
-// `globalThis.prisma` é trocado ANTES do primeiro import de src/database/prisma.js neste processo.
-test("B-LEG-M02-12a rota: zero vínculos ⇒ 403 na rota real; grant individual explícito atravessa os portões", async () => {
+// T-12A-13 — a rota consulta o RBAC persistente: release:process é a chave do ato (TS-1).
+test("T-12A-13: release:process basta; a chave delegada sozinha recebe 403", async () => {
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) return;
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
@@ -94,9 +86,13 @@ test("B-LEG-M02-12a rota: zero vínculos ⇒ 403 na rota real; grant individual 
   const { ensurePermission } = await import("./helpers/db-permissions.js");
   const admin = createPrismaClient(databaseUrl);
   const ephemeral = await createEphemeralRole(admin, databaseUrl);
+  const { Client } = await import("pg");
+  const lockClient = new Client({ connectionString: databaseUrl });
   const tenantId = randomUUID();
   const userId = randomUUID();
   try {
+    await lockClient.connect();
+    await lockClient.query("SELECT pg_advisory_lock($1)", [PERMISSION_GRANT_TEST_LOCK]);
     const posture = (await ephemeral.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
       `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
     ))[0];
@@ -110,7 +106,7 @@ test("B-LEG-M02-12a rota: zero vínculos ⇒ 403 na rota real; grant individual 
       import("../src/modules/impound/impound.routes.js"),
     ]);
 
-    // Nascimento delegated-only: papel tenant_admin com SÓ a chave de domínio; nenhum vínculo de tela.
+    // O papel sintético começa com apenas release:process.
     const permDomain = await ensurePermission(admin, "release:process");
     const permScreen = await ensurePermission(admin, PERMISSION);
     await admin.$executeRawUnsafe(
@@ -165,12 +161,15 @@ test("B-LEG-M02-12a rota: zero vínculos ⇒ 403 na rota real; grant individual 
     };
 
     try {
-      // (1) sem grant da chave de tela → 403 do portão delegated-only.
-      const denied = await post();
-      assert.equal(denied.status, 403, `sem vínculo de tela a rota responde 403 (veio ${denied.status}: ${JSON.stringify(denied.body)})`);
-      assert.equal(denied.body?.error?.reason, "permission_required", "o 403 é do portão de permissão");
+      const allowed = await post();
+      assert.equal(allowed.status, 404, "release:process chegou à consulta do processo inexistente");
 
-      // (2) controle positivo: grant individual explícito atravessa os dois portões (404 só do processo).
+      await admin.$executeRawUnsafe(
+        `DELETE FROM role_permissions WHERE permission_id = $2::uuid
+         AND role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)`,
+        tenantId,
+        permDomain.id,
+      );
       await admin.$executeRawUnsafe(
         `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, expires_at, reason, created_by, updated_by)
          VALUES ($1::uuid, $2::uuid, $3::uuid, 'allow', now() + interval '30 days', 'Concessão sintética de teste', $2::uuid, $2::uuid)`,
@@ -178,9 +177,9 @@ test("B-LEG-M02-12a rota: zero vínculos ⇒ 403 na rota real; grant individual 
         userId,
         permScreen.id,
       );
-      const allowed = await post();
-      assert.notEqual(allowed.status, 403, `com grant individual a rota atravessa os portões (veio ${allowed.status}: ${JSON.stringify(allowed.body)})`);
-      assert.equal(allowed.status, 404, "o pedido morre só no processo inexistente — os dois portões ficaram para trás");
+      const denied = await post();
+      assert.equal(denied.status, 403);
+      assert.equal(denied.body?.error?.reason, "permission_required");
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
@@ -198,6 +197,7 @@ test("B-LEG-M02-12a rota: zero vínculos ⇒ 403 na rota real; grant individual 
         await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
       });
     } finally {
+      await lockClient.end();
       await ephemeral.drop();
       await admin.$disconnect();
     }

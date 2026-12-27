@@ -103,7 +103,7 @@ export async function listIssuedExitDocuments(
   }
 }
 
-// B-LEG-M02-12 — POST …/documents/:documentType/issue-and-print (screen:patios:termos:imprimir e release:process). Sem
+// B-LEG-M02-12 — POST …/documents/:documentType/issue-and-print (release:process). Sem
 // `documentId`, o servidor guarda um retrato novo e registra a impressão na mesma transação; com ele, registra a
 // reimpressão do retrato que já existe. A folha imprime o que voltou daqui.
 export async function issueAndPrintExitDocument(

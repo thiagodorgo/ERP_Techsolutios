@@ -794,15 +794,17 @@ export function createImpoundRouter(
     }),
   );
 
-  // B-LEG-M02-12a — emissão/impressão do termo com o conteúdo do dia do ato. Dois gates em AND, na ordem fechada:
-  // 1º a chave de TELA (screen:patios:termos:imprimir) — controla quem vê/usa a tela de termos;
-  // 2º a porta de DOMÍNIO (release:process) — o ato de liberação que o termo formaliza.
+  // TS-1: os termos de saída exigem release:process. O termo de vistoria de entrada mantém sua autorização própria.
   router.post(
     "/impound-processes/:processId/documents/:documentType/issue-and-print",
-    requirePermission("screen:patios:termos:imprimir"),
     (request, response, next) => {
-      const permission = request.params.documentType === "ENTRY_INSPECTION_TERM" ? "impound:inspect" : "release:process";
-      void requirePermission(permission)(request, response, next);
+      if (request.params.documentType !== "ENTRY_INSPECTION_TERM") {
+        void requirePermission("release:process")(request, response, next);
+        return;
+      }
+      void requirePermission("screen:patios:termos:imprimir")(request, response, () => {
+        void requirePermission("impound:inspect")(request, response, next);
+      });
     },
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await documentController.issueAndPrintDocument(request));

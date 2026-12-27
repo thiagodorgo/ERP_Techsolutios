@@ -549,21 +549,8 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   assert.equal(timeline.some((entry) => /\/exit-documents\/[a-z-]+(\/prints)?$/.test(entry) && !entry.endsWith("/exit-documents/prints")), false, "nenhum documento pedido");
   await without.unmount();
 
-  // Só com release:process: emite a autorização; os termos pedem também a permissão de imprimir termos.
+  // TS-1: a liberação habilita emissão e reimpressão de todos os documentos de saída.
   seed(["impound:read", "release:process"]);
-  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
-  const semTermos = await mount(panelView());
-  await settle();
-  await openPanel(semTermos);
-  assert.ok(byAria(semTermos.container, emitir[0]), "emite a autorização de transporte");
-  for (const label of emitir.slice(1)) assert.equal(byAria(semTermos.container, label), undefined, `sem a permissão dos termos: sem "${label}"`);
-  assert.match(text(semTermos.container), /peça a permissão de imprimir termos/, "diz o que falta");
-  await press(all(semTermos.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[1], "linha do termo do condutor");
-  assert.equal(buttonByText(semTermos.container, "Imprimir de novo"), undefined, "sem a permissão dos termos: sem reimpressão do termo");
-  await semTermos.unmount();
-
-  // Com as duas: emite, e a folha abre com a carga do servidor.
-  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
   installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
   const withIt = await mount(panelView());
   await settle();
@@ -577,6 +564,9 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   await press(byAria(withIt.container, "Emitir e imprimir termo do condutor"), "Emitir e imprimir termo do condutor");
   assert.ok(timeline.includes(`POST ${DOCUMENTS}/DRIVER_TERM/issue-and-print`), "emitiu e registrou");
   assert.ok(timeline.filter((entry) => entry === `GET ${BASE}/prints`).length > before, "a lista é relida depois do registro");
+  const driverRow = all(withIt.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[1];
+  await press(driverRow, "linha do termo do condutor");
+  assert.ok(buttonByText(withIt.container, "Imprimir de novo"), "release:process habilita a reimpressão do termo");
   await withIt.unmount();
 });
 

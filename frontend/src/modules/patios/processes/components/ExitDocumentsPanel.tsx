@@ -5,7 +5,7 @@ import { DenseExpandableRow } from "../../../../components/dense-list/DenseExpan
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { EXIT_DOCUMENT_LABELS, EXIT_DOCUMENT_TYPES, isVersionedExitDocument } from "../exit-documents.adapter";
+import { EXIT_DOCUMENT_LABELS, EXIT_DOCUMENT_TYPES } from "../exit-documents.adapter";
 import type { ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../exit-documents.types";
 import { formatDateTime } from "../processes.adapter";
 import { useExitDocumentPrints } from "../useExitDocuments";
@@ -18,13 +18,9 @@ import { ExitDocumentPrint } from "./documents/ExitDocumentPrint";
 // altura, sem botão, clique/Enter/Espaço abrem o detalhe logo abaixo, um aberto por vez.
 
 export function ExitDocumentsPanel({ processId, context }: { readonly processId: string; readonly context: ExitDocumentsApiContext | undefined }) {
-  const { can, permissions } = usePermissions();
+  const { can } = usePermissions();
   const { session } = useAuth();
   const canIssue = can("release:process");
-  // Os termos guardados pedem também a permissão de imprimir termos, que nenhum perfil herda (nem o de administrador):
-  // vale só a concessão dada à pessoa, por isso a leitura é direta da lista.
-  const canIssueTerms = canIssue && permissions.includes("screen:patios:termos:imprimir");
-  const canIssueType = (type: ExitDocumentType) => (isVersionedExitDocument(type) ? canIssueTerms : canIssue);
   const [open, setOpen] = useState(false);
   const [printing, setPrinting] = useState<ExitDocumentType | null>(null);
   const [openPrintId, setOpenPrintId] = useState<string | null>(null);
@@ -49,15 +45,12 @@ export function ExitDocumentsPanel({ processId, context }: { readonly processId:
         <div className="page-stack" data-exit-documents-panel="">
           {canIssue ? (
             <div className="work-orders-actions" data-acoes="documentos-de-saida">
-              {EXIT_DOCUMENT_TYPES.filter(canIssueType).map((type) => (
+              {EXIT_DOCUMENT_TYPES.map((type) => (
                 <Button key={type} type="button" variant="secondary" size="sm" onClick={() => setPrinting(type)} aria-label={`Emitir ${EXIT_DOCUMENT_LABELS[type].toLowerCase()}`}>
                   <Printer size={14} aria-hidden /> {EXIT_DOCUMENT_LABELS[type]}
                 </Button>
               ))}
             </div>
-          ) : null}
-          {canIssue && !canIssueTerms ? (
-            <p className="exit-documents-hint">Para emitir os termos do condutor e da oficina, peça a permissão de imprimir termos a quem administra os acessos.</p>
           ) : null}
 
           {load.status === "loading" || load.status === "idle" ? (
@@ -130,7 +123,7 @@ export function ExitDocumentsPanel({ processId, context }: { readonly processId:
                             <dd>{record.withPersonalData ? "Sim" : "Não — os campos de pessoa saem em branco"}</dd>
                           </div>
                         </dl>
-                        {canIssueType(record.documentType) ? (
+                        {canIssue ? (
                           <Button type="button" variant="secondary" size="sm" onClick={() => setPrinting(record.documentType)}>
                             <Printer size={14} aria-hidden /> Imprimir de novo
                           </Button>

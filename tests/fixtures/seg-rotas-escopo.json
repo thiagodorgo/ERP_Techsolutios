@@ -664,7 +664,7 @@
   "POST /api/v1/impound-processes/:processId/checklist-runs": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/documents": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/documents/:documentId/versions": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
-  "POST /api/v1/impound-processes/:processId/documents/:documentType/issue-and-print": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "POST /api/v1/impound-processes/:processId/documents/:documentType/issue-and-print": {"escopo":"PATIO","prova":"src/modules/impound/impound.document.service.ts#canAccessScopedResource"},
   "POST /api/v1/impound-processes/:processId/entry-charges": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/exit-documents/:documentType/prints": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/exits": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
