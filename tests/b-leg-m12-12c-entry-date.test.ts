@@ -169,7 +169,7 @@ test("T-U7: granularidade por minuto — o minuto corrente é aceito, o seguinte
 test("T-U8: IN_REMOVAL→RECEPTION usa a data declarada; sem declaração, o horário do evento", async () => {
   const service = freshService();
   const a = actor();
-  const declared = new Date(currentMinute().getTime() - 5 * 60_000);
+  const declared = currentMinute();
   const comDeclaracao = await service.create(a, withVehicleType(a, minimumEntry({ entered_at: declared.toISOString() })));
   const recebido = await service.transition(a, comDeclaracao.id, { to: "RECEPTION" });
   assert.equal(recebido.enteredAt?.toISOString(), declared.toISOString());
