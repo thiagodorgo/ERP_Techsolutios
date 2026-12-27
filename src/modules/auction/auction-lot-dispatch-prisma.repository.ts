@@ -16,7 +16,7 @@ import {
   type DispatchAuctioneer,
 } from "./auction-lot-dispatch.types.js";
 import { AuctionError } from "./auction.types.js";
-import type { AuctionLotDispatchRepository } from "./auction-lot-dispatch.repository.js";
+import { AuctionLotDispatchPackageOutdatedError, type AuctionLotDispatchRepository } from "./auction-lot-dispatch.repository.js";
 
 function rethrowActiveDispatchConflict(error: unknown): never {
   const failure = error as {
@@ -267,6 +267,16 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
       if (!input.resend && dispatchRows[0].status !== "READY") throw new Error("lot_dispatch_not_ready");
       if (input.resend && !["SENT", "CONFIRMED", "FAILED"].includes(dispatchRows[0].status)) throw new Error("lot_dispatch_not_sent");
       if (input.resend) {
+        const [packageState] = await tx.$queryRaw<Array<{ has_withdrawn_lot: boolean }>>`
+          SELECT EXISTS (
+            SELECT 1 FROM auction_lot_dispatch_items i
+            JOIN auction_lots l ON l.tenant_id=i.tenant_id AND l.id=i.lot_id
+            WHERE i.tenant_id=${input.tenantId}::uuid AND i.dispatch_id=${input.dispatchId}::uuid
+              AND l.withdrawn_at IS NOT NULL
+          ) AS has_withdrawn_lot
+        `;
+        if (packageState?.has_withdrawn_lot) throw new AuctionLotDispatchPackageOutdatedError();
+
         await tx.$executeRaw`
           UPDATE auction_lot_dispatch_tokens SET revoked_at = now()
            WHERE tenant_id=${input.tenantId}::uuid AND dispatch_id=${input.dispatchId}::uuid AND revoked_at IS NULL
