@@ -113,8 +113,8 @@ test("migrações F24a trocam índices e o retorno restaura as definições ante
 
 const url = process.env.DATABASE_URL;
 assert.ok(url, "DATABASE_URL é obrigatório para o drill");
-const commissionMigration = readFileSync(new URL("../prisma/migrations/20261229180000_commission_scope/migration.sql", import.meta.url), "utf8");
-const conditionalIndexes = readFileSync(new URL("../prisma/conditional-indexes/20261229180000_commission_scope.sql", import.meta.url), "utf8");
+const commissionMigration = readFileSync(new URL("../prisma/migrations/20261230150300_commission_scope/migration.sql", import.meta.url), "utf8");
+const conditionalIndexes = readFileSync(new URL("../prisma/conditional-indexes/20261230150300_commission_scope.sql", import.meta.url), "utf8");
 
 test("migração F18 aplica e desfaz colunas e FK em tabelas temporárias", async () => {
   const db = createPrismaClient(url);
