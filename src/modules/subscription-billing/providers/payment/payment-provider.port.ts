@@ -118,7 +118,12 @@ export interface PaymentProviderPort {
   getCharge(chargeId: string): Promise<ChargeLookup>;
   listChargesByExternalReference(ref: string): Promise<readonly ExternalChargeCandidate[]>;
   cancelCharge(chargeId: string): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }>;
-  refund(chargeId: string, amountCents?: number): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }>;
+  /** No Stripe, um valor explícito exige a mesma chave da operação original a cada nova tentativa. */
+  refund(
+    chargeId: string,
+    amountCents?: number,
+    options?: { readonly idempotencyKey: string },
+  ): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }>;
   registerWebhook(input: RegisterWebhookInput): Promise<RegisterWebhookResult>;
   verifyWebhook(input: VerifyWebhookInput): Promise<VerifyWebhookResult>;
   testConnection(): Promise<ConnectionTestResult>;

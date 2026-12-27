@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-stripe-reembolso-repetido-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica a repetição de um reembolso usando a referência Stripe persistida no Postgres e um servidor HTTP local que perde a primeira resposta."
+}

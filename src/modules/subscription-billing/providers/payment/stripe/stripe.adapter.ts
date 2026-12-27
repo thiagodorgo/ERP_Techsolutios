@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 import {
   ProviderNotConfiguredError,
@@ -349,9 +349,20 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     return { chargeId: intent.id, status: stripeStatusToOurs(intent.status ?? "") };
   }
 
-  async refund(chargeId: string, amountCents?: number): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }> {
+  async refund(
+    chargeId: string,
+    amountCents?: number,
+    options?: { readonly idempotencyKey: string },
+  ): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }> {
     if (amountCents !== undefined && !isPositiveCents(amountCents)) {
       throw new ProviderValidationError("Invalid refund amount.");
+    }
+    const requestedKey = options?.idempotencyKey;
+    if (amountCents !== undefined && requestedKey === undefined) {
+      throw new ProviderValidationError("A partial refund requires an idempotency key.");
+    }
+    if (requestedKey !== undefined && (typeof requestedKey !== "string" || !/^[!-~]{1,240}$/.test(requestedKey))) {
+      throw new ProviderValidationError("Invalid refund idempotency key.");
     }
     let intentId = chargeId;
     if (chargeId.startsWith("cs_")) {
@@ -361,20 +372,99 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       }
       intentId = session.payment_intent.id;
     }
-    const remaining = await this.assertRefundable(intentId, amountCents);
-    const refund = await this.call<{ readonly payment_intent?: string; readonly status?: string }>({
+    const { received, refunded, stripeChargeId } = await this.assertRefundable(intentId, amountCents);
+    const key = requestedKey === undefined ? `refund:full:${intentId}` : `refund:request:${requestedKey}`;
+    const keyHash = createHash("sha256").update(key).digest("hex");
+    const refundKind = amountCents === undefined ? "total" : "partial";
+    const headers = await this.authHeaders();
+    type RefundResult = {
+      readonly payment_intent?: string;
+      readonly amount?: number;
+      readonly status?: string;
+    };
+    type ListedRefund = RefundResult & {
+      readonly id?: string;
+      readonly charge?: string;
+      readonly metadata?: Readonly<Record<string, string>>;
+    };
+    const resultOf = (refund: RefundResult, chargeRefunded: number | undefined): {
+      readonly chargeId: string; readonly status: ChargeStatus;
+    } => {
+      if (refund.payment_intent !== intentId) throw new ProviderUnavailableError("Unexpected refund payment.");
+      if (!isPositiveCents(refund.amount) || refund.amount > received ||
+          (amountCents !== undefined && refund.amount !== amountCents)) {
+        throw new ProviderUnavailableError("Unexpected refund amount.");
+      }
+      if (refund.status !== "succeeded") return { chargeId, status: "unknown" };
+      if (!isPositiveCents(chargeRefunded) || chargeRefunded < refund.amount || chargeRefunded > received ||
+          (amountCents === undefined && chargeRefunded !== received)) {
+        throw new ProviderUnavailableError("Unexpected refunded amount on the charge.");
+      }
+      return { chargeId, status: chargeRefunded === received ? "refunded" : "partially_refunded" };
+    };
+
+    // A metadata permanece disponível depois que o Stripe descarta a chave de idempotência.
+    const query = new URLSearchParams({ payment_intent: intentId });
+    const cursors = new Set<string>();
+    while (true) {
+      const page = await this.call<{ data?: readonly ListedRefund[]; has_more?: boolean }>({
+        op: "refund.list",
+        method: "GET",
+        path: `/refunds?${query}`,
+        headers,
+      }).catch((error: unknown) => {
+        if (error instanceof ProviderRateLimitedError) throw error;
+        throw new ProviderUnavailableError("Stripe refunds could not be listed.");
+      });
+      if (!Array.isArray(page?.data) || typeof page.has_more !== "boolean" ||
+          page.data.some((entry) => typeof entry?.id !== "string" || !entry.id)) {
+        throw new ProviderUnavailableError("Unexpected Stripe refund list.");
+      }
+      const match = page.data.find((entry) => entry.metadata?.refund_key_hash === keyHash);
+      if (match) {
+        if (match.charge !== stripeChargeId || match.metadata?.refund_kind !== refundKind) {
+          throw new ProviderUnavailableError("Unexpected charge or kind on the listed refund.");
+        }
+        return resultOf(match, refunded);
+      }
+      if (!page.has_more) break;
+      const cursor = page.data.at(-1)?.id;
+      if (!cursor || cursors.has(cursor)) throw new ProviderUnavailableError("Incomplete Stripe refund list.");
+      cursors.add(cursor);
+      query.set("starting_after", cursor);
+    }
+
+    // O cabeçalho continua protegendo chamadas concorrentes dentro da janela do Stripe.
+    const response = await this.client.request({
       op: "refund",
       method: "POST",
       path: "/refunds",
-      headers: await this.authHeaders(),
+      headers: { ...headers, "Idempotency-Key": key },
       formBody: {
         payment_intent: intentId,
         ...(amountCents === undefined ? {} : { amount: String(amountCents) }),
+        "expand[]": "charge",
+        "metadata[refund_key_hash]": keyHash,
+        "metadata[refund_kind]": refundKind,
       },
     });
-    if (refund.payment_intent !== intentId) throw new ProviderUnavailableError("Unexpected refund payment.");
-    const settled: ChargeStatus = amountCents !== undefined && amountCents < remaining ? "partially_refunded" : "refunded";
-    return { chargeId, status: refund.status === "succeeded" ? settled : "unknown" };
+    if (response.status === 400) {
+      const problem = await response.json<{ readonly error?: { readonly code?: string } }>().catch(() => undefined);
+      if (problem?.error?.code === "amount_too_large" || problem?.error?.code === "charge_already_refunded") {
+        throw new ProviderValidationError("The refund exceeds the remaining amount.");
+      }
+    }
+    if (response.status === 429) throw new ProviderRateLimitedError(response.retryAfterMs ?? 0);
+    if (response.status === 401 || response.status === 403) throw new ProviderNotConfiguredError("Stripe rejected the configured credential.");
+    if (response.status < 200 || response.status >= 300) throw new ProviderUnavailableError("Stripe returned an unavailable response.");
+    const refund = await response.json<RefundResult & {
+      readonly charge?: string | (StripeCharge & { readonly id?: string }) | null;
+    }>();
+    const returnedCharge = refund?.charge;
+    if (typeof returnedCharge !== "object" || returnedCharge === null || returnedCharge.id !== stripeChargeId) {
+      throw new ProviderUnavailableError("Unexpected charge on the Stripe refund response.");
+    }
+    return resultOf(refund, returnedCharge.amount_refunded);
   }
 
   async registerWebhook(_input: RegisterWebhookInput): Promise<RegisterWebhookResult> {
@@ -462,13 +552,13 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     };
   }
 
-  /**
-   * Relê a cobrança antes do reembolso e recusa o que passar do saldo ainda não reembolsado. Os parciais anteriores
-   * vêm de `amount_refunded`. Devolve o saldo restante. Entre esta leitura e o POST o
-   * Stripe continua sendo a autoridade sobre o saldo.
-   */
-  private async assertRefundable(chargeId: string, amountCents: number | undefined): Promise<number> {
-    const intent = await this.call<StripeIntent>({
+  /** Valida a cobrança em BRL e lê sua identidade e os valores usados na conferência. */
+  private async assertRefundable(chargeId: string, amountCents: number | undefined): Promise<{
+    readonly received: number; readonly refunded: number; readonly stripeChargeId: string;
+  }> {
+    const intent = await this.call<StripeIntent & {
+      readonly latest_charge?: string | (StripeCharge & { readonly id?: string }) | null;
+    }>({
       op: "refund.getCharge",
       method: "GET",
       path: `/payment_intents/${pathId(chargeId)}?expand[]=latest_charge`,
@@ -478,15 +568,17 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     const received = intent.amount_received;
     if (!isPositiveCents(received)) throw new ProviderValidationError("The charge has no received amount to refund.");
     const charge = intent.latest_charge;
-    const refunded = typeof charge === "object" && charge !== null ? charge.amount_refunded : undefined;
-    if (refunded === undefined || !Number.isSafeInteger(refunded) || refunded < 0) {
+    if (typeof charge !== "object" || charge === null || typeof charge.id !== "string" || !charge.id) {
+      throw new ProviderValidationError("The identity of the charge to refund is unknown.");
+    }
+    const refunded = charge.amount_refunded;
+    if (refunded === undefined || !Number.isSafeInteger(refunded) || refunded < 0 || refunded > received) {
       throw new ProviderValidationError("The refunded amount of the charge is unknown.");
     }
-    const remaining = received - refunded;
-    if (remaining <= 0 || (amountCents !== undefined && amountCents > remaining)) {
-      throw new ProviderValidationError("The refund exceeds the remaining amount.");
+    if (amountCents !== undefined && amountCents > received) {
+      throw new ProviderValidationError("The refund exceeds the received amount.");
     }
-    return remaining;
+    return { received, refunded, stripeChargeId: charge.id };
   }
 
   private nativeSplitDisabled(): never {

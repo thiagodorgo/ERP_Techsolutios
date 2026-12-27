@@ -263,7 +263,11 @@ export class AsaasPaymentAdapter implements PaymentProviderPort {
     return { chargeId, status: "cancelled" };
   }
 
-  async refund(chargeId: string, amountCents?: number): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }> {
+  async refund(
+    chargeId: string,
+    amountCents?: number,
+    _options?: { readonly idempotencyKey: string },
+  ): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }> {
     const safeId = pathId(chargeId);
     const payment = await this.call<AsaasPayment>({
       op: "refund",
