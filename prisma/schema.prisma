@@ -2634,7 +2634,7 @@ model ServiceQuote {
   version               Int       @default(1)
   yard                  Yard?     @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "service_quotes_tenant_id_yard_id_fkey")
 
-  // service_quotes_client_action_key: índice único parcial definido na migração.
+  // service_quotes_client_action_actor_key: índice único parcial definido na migração.
   @@unique([tenant_id, id])
   @@index([tenant_id, work_order_id])
   @@index([tenant_id, status])

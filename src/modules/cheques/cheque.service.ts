@@ -234,10 +234,10 @@ export class ChequeService {
     // {due_date: null} colapsaria para o alias camel undefined e o "limpar" seria silenciosamente ignorado.
     const dueDateRaw = body.due_date !== undefined ? body.due_date : body.dueDate;
     const sightRaw = body.is_sight !== undefined ? body.is_sight : body.isSight;
-    const settlementChanged = dueDateRaw !== undefined || sightRaw !== undefined;
-    const settlement = settlementChanged
+    // Cheques anteriores ao cadastro obrigatório podem ter os dois campos vazios.
+    const settlement = dueDateRaw !== undefined || sightRaw !== undefined
       ? validateChequeSettlement(dueDateRaw !== undefined ? parseNullableDueDate(dueDateRaw) : current.dueDate, sightRaw !== undefined ? sightRaw : current.isSight, true)
-      : validateChequeSettlement(current.dueDate, current.isSight, true);
+      : undefined;
     const titleIdRaw = body.title_id !== undefined ? body.title_id : body.titleId;
     const parsedTitleId = parseNullableUuid(titleIdRaw, "titleId");
     // O mesmo título que já está lá não é mudança de vínculo (nada a validar nem a privilegiar).
@@ -256,8 +256,8 @@ export class ChequeService {
       chequeNumber: body.cheque_number !== undefined || body.chequeNumber !== undefined ? parseChequeNumber(body.cheque_number ?? body.chequeNumber) : undefined,
       bank: body.bank !== undefined ? parseBank(body.bank) : undefined,
       titleId,
-      dueDate: settlementChanged ? settlement.dueDate ?? null : undefined,
-      isSight: settlementChanged ? settlement.isSight : undefined,
+      dueDate: settlement ? settlement.dueDate ?? null : undefined,
+      isSight: settlement?.isSight,
       notes: parseNullableNotes(body.notes),
       updatedBy: actor.userId,
     };

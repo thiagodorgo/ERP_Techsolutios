@@ -29,9 +29,12 @@ test("lote: preparo grava sequência, preserva número e exclui documento antigo
       },
     });
     const auctioneerId = await addAuctioneer();
+    const auctioneerSnapshot = await repository.findAuctioneer(org.tenantId, auctioneerId);
+    assert.ok(auctioneerSnapshot?.email);
+    const recipientEmail = auctioneerSnapshot.email;
     async function prepare() {
       const dispatch = await repository.createDispatch({
-        tenantId: org.tenantId, actorId: org.userId, branchId: null, eventId, auctioneerId, recipientEmail: "leilao@test.invalid",
+        tenantId: org.tenantId, actorId: org.userId, branchId: null, eventId, auctioneerId, auctioneerSnapshot, recipientEmail,
       });
       let output: Buffer | undefined;
       const handler = createAuctionLotDispatchPrepareJobHandler({

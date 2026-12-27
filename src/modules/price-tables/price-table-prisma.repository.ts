@@ -20,13 +20,13 @@ import type {
 import { PriceTableError } from "./price-table.types.js";
 import type { FindPublishedInBucketInput, PriceTableRepository } from "./price-table.repository.js";
 
-type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
-
+// Escritas usam a transação fornecida pelo chamador. O wrapper RLS abre a transação para o cliente raiz.
 export class PrismaPriceTableRepository implements PriceTableRepository {
-  constructor(private readonly client: PrismaExecutor) {}
+  constructor(private readonly client: Prisma.TransactionClient) {}
 
   async create(input: CreatePriceTableInput): Promise<PriceTable> {
     try {
+      await acquirePricingLock(this.client, input.tenantId, "exclusive");
       const table = await this.client.priceTable.create({
         data: {
           tenant_id: input.tenantId,
@@ -90,6 +90,7 @@ export class PrismaPriceTableRepository implements PriceTableRepository {
 
   async update(input: UpdatePriceTableInput, expectedBranchId: string | null): Promise<PriceTable | undefined> {
     try {
+      await acquirePricingLock(this.client, input.tenantId, "exclusive");
       const updated = await this.client.priceTable.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.priceTableId, branch_id: expectedBranchId },
         data: compactRecord({
@@ -123,8 +124,8 @@ export class RlsPrismaPriceTableRepository implements PriceTableRepository {
   createInBranchScope(actor: BranchResourceActor, input: CreatePriceTableInput): Promise<PriceTable | typeof OUT_OF_BRANCH_SCOPE> {
     if (input.tenantId !== actor.tenantId) return Promise.resolve(OUT_OF_BRANCH_SCOPE);
     return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
-      await acquirePricingLock(tx, actor.tenantId, "exclusive");
       await beforeBranchResourceLockForTests(actor);
+      await acquirePricingLock(tx, actor.tenantId, "exclusive");
       const allowed = await canWriteBranchResourcesInTx(tx, actor, [input.branchId ?? null]);
       if (!allowed) return OUT_OF_BRANCH_SCOPE;
       return new PrismaPriceTableRepository(tx).create(input);
@@ -138,8 +139,8 @@ export class RlsPrismaPriceTableRepository implements PriceTableRepository {
   ): Promise<PriceTable | undefined | typeof OUT_OF_BRANCH_SCOPE> {
     if (input.tenantId !== actor.tenantId) return Promise.resolve(OUT_OF_BRANCH_SCOPE);
     return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
-      await acquirePricingLock(tx, actor.tenantId, "exclusive");
       await beforeBranchResourceLockForTests(actor);
+      await acquirePricingLock(tx, actor.tenantId, "exclusive");
       const [table] = await tx.$queryRaw<Array<{ branch_id: string | null }>>`
         SELECT branch_id FROM price_tables
         WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${input.priceTableId}::uuid

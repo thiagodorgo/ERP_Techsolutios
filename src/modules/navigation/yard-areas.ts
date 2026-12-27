@@ -1107,6 +1107,16 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /provider-connections",
     "PUT /provider-connections/:connectionId/credentials",
   ]),
+  // As mudanças da conexão também exigem autoridade sobre a organização inteira.
+  ...area({
+    area: "provedores-de-pagamento-e-nota", class: "FECHADA", owner: "B-PROV-F2",
+    reach: ["provider_connections:manage"],
+    evidence: null,
+  }, [
+    "POST /provider-connections/:connectionId/activate",
+    "POST /provider-connections/:connectionId/default",
+    "POST /provider-connections/:connectionId/retire",
+  ]),
   ...area({
     area: "criar-e-anular-apresentacao", class: "SEPARA", owner: null,
     reach: ["impound:transition", "presentation:read", "presentation:void", "release:process"],

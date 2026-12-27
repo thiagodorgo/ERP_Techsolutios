@@ -193,6 +193,46 @@ test("C14 — criação intercalada com addMember não fecha vínculo de outra f
   assert.deepEqual(activeNames, ["Filial A Intercalada", "Filial B Intercalada", "Filial Semente"]);
 });
 
+test("C5 — detalhe mantém o grupo quando outro grupo é excluído após a listagem", async () => {
+  const { InMemoryPlatformOrganizationsRepository } = await import("../src/modules/platform/platform-organizations.repository.js");
+  const { PlatformOrganizationsService } = await import("../src/modules/platform/platform-organizations.service.js");
+  const { InMemoryEconomicGroupsRepository } = await import("../src/modules/subscription-billing/economic-groups/economic-groups.repository.js");
+  const { EconomicGroupsService } = await import("../src/modules/subscription-billing/economic-groups/economic-groups.service.js");
+  const { InMemoryBillingProfileRepository } = await import("../src/modules/subscription-billing/billing-profile/billing-profile.js");
+  const { createDefaultSubscriptionsService } = await import("../src/modules/subscription-billing/subscription-billing.service.js");
+
+  let groupToDelete: string | undefined;
+  const actorId = "usr_platform_test";
+  const repository = new InMemoryPlatformOrganizationsRepository();
+  const groupRepository = new class extends InMemoryEconomicGroupsRepository {
+    override async listGroups() {
+      const listed = await super.listGroups();
+      if (groupToDelete) {
+        await this.softDeleteGroup(groupToDelete, actorId, new Date());
+        groupToDelete = undefined;
+      }
+      return listed;
+    }
+  }();
+  const groups = new EconomicGroupsService(groupRepository, {
+    getTenant: async (id) => (await repository.findById(id)) ?? null,
+    listTenantIds: async () => (await repository.list()).map((row) => row.id),
+  });
+  const service = new PlatformOrganizationsService(
+    repository, groups, await createDefaultSubscriptionsService(), new InMemoryBillingProfileRepository(),
+  );
+  const unrelated = await groups.createGroup({ name: "Grupo A temporário", actorId });
+  const { organization } = await service.createTenant(
+    { name: "Filial C5", group: { name: "Grupo Z da filial" } }, actorId,
+  );
+  assert.ok(organization.group);
+
+  groupToDelete = unrelated.id;
+  const detail = await service.getTenant(organization.id);
+  assert.equal((await groupRepository.getGroup(unrelated.id))?.deletedAt instanceof Date, true);
+  assert.deepEqual(detail.group, organization.group);
+});
+
 test("C16 — addMember recusa organização que já está em outro grupo com 422 tenant_in_another_group", async () => {
   const { InMemoryPlatformOrganizationsRepository } = await import("../src/modules/platform/platform-organizations.repository.js");
   const { InMemoryEconomicGroupsRepository } = await import("../src/modules/subscription-billing/economic-groups/economic-groups.repository.js");

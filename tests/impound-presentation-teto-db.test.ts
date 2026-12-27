@@ -82,6 +82,7 @@ if (!connectionString) {
         new Date("2026-11-01T00:00:00.000Z"),
         count,
       );
+      await tx.$executeRawUnsafe("ANALYZE impound_processes");
       await tx.$executeRawUnsafe(
         `INSERT INTO impound_releases (tenant_id, process_id, kind, status, repair_deadline)
          SELECT tenant_id, id, 'FOR_REPAIR', 'AUTHORIZED', $2::timestamptz
@@ -89,6 +90,7 @@ if (!connectionString) {
         escoped.tenantId,
         dueAt,
       );
+      await tx.$executeRawUnsafe("ANALYZE impound_releases");
       await tx.$executeRawUnsafe(
         `INSERT INTO impound_presentations (tenant_id, process_id, release_id, due_at)
          SELECT r.tenant_id, r.process_id, r.id, $2::timestamptz
@@ -96,6 +98,7 @@ if (!connectionString) {
         escoped.tenantId,
         dueAt,
       );
+      await tx.$executeRawUnsafe("ANALYZE impound_presentations");
       await tx.$executeRawUnsafe(
         `INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at, issued_at, channel)
          SELECT p.tenant_id, p.process_id, $2, 'ISSUED', $3::timestamptz, $4::timestamptz, 'POSTAL'
@@ -105,6 +108,7 @@ if (!connectionString) {
         dueAt,
         issuedAt,
       );
+      await tx.$executeRawUnsafe("ANALYZE process_notifications");
       await linkSeedNotices(tx, escoped.tenantId);
     }, { timeout: 120_000, maxWait: 15_000 });
     await db.$executeRawUnsafe("ANALYZE impound_processes, impound_presentations, process_notifications");

@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import {
   CHEQUE_PENDING_STATUSES,
@@ -56,7 +57,7 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
   }
 
   private async assertUniqueNumber(tenantId: string, accountId: string, number: string, exceptId?: string): Promise<void> {
-    await this.client.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${tenantId + ":" + accountId}, 0))`;
+    await acquireScopedTransactionLock(this.client, `${tenantId}:${accountId}`, "exclusive");
     const duplicate = await this.client.cheque.findFirst({ where: { tenant_id: tenantId, account_id: accountId, cheque_number: number, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } });
     if (duplicate) throw chequeNumberExistsError();
   }

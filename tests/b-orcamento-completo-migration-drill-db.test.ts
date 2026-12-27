@@ -104,6 +104,22 @@ test("[CA-10] prefixos falhos preservam linhas e a migração mantém RLS, FK, �
       SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
       WHERE conrelid = 'service_quotes'::regclass AND conname = 'service_quotes_tenant_id_yard_id_fkey'`,
     [{ definition: "FOREIGN KEY (tenant_id, yard_id) REFERENCES yards(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT" }]);
+
+    const actorMigration = new URL("../prisma/migrations/20270105140000_service_quote_action_actor/migration.sql", import.meta.url);
+    const actorStatements = readFileSync(actorMigration, "utf8")
+      .split(/\r?\n/).filter((line) => !line.startsWith("--")).join("\n")
+      .split(";").map((sql) => sql.trim()).filter(Boolean);
+    await client.$transaction(actorStatements.slice(1, -1).map((sql) => client.$executeRawUnsafe(sql)));
+    assert.deepEqual(await oldRows(), original, "preserva orçamentos legados sem autor e sem chave");
+    assert.deepEqual(await client.$queryRaw`
+      SELECT indexdef FROM pg_indexes
+      WHERE schemaname = 'public' AND tablename = 'service_quotes' AND indexname IN ('service_quotes_client_action_key', 'service_quotes_client_action_actor_key')`,
+    [{ indexdef: "CREATE UNIQUE INDEX service_quotes_client_action_actor_key ON public.service_quotes USING btree (tenant_id, created_by, client_action_id) WHERE ((client_action_id IS NOT NULL) AND (created_by IS NOT NULL))" }]);
+    await assert.rejects(
+      client.$executeRaw`UPDATE service_quotes SET client_action_id = 'sem-autor' WHERE tenant_id = ${tenant}::uuid`,
+      /service_quotes_client_action_actor_chk/,
+    );
+    assert.deepEqual(await oldRows(), original, "a recusa preserva as linhas legadas");
   } finally {
     await db?.$disconnect();
     try {

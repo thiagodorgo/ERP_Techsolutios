@@ -1504,6 +1504,62 @@
       "falta": null,
       "motivo": "Gera um relatório de conferência de um lote de importação já existente, a partir dos dados desse lote."
     },
+    "providerConnectionActivation": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [
+        "connectionId",
+        "api_token"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-store.ts",
+        "funcao": "activate"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f2-lifecycle.test.ts",
+      "rotas": [
+        "POST /api/v1/provider-connections/:connectionId/activate"
+      ],
+      "falta": null,
+      "motivo": "Ativa uma conexão existente em rascunho com credencial vigente e legível pela organização."
+    },
+    "providerConnectionDefault": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [
+        "connectionId"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-store.ts",
+        "funcao": "setDefault"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f2-lifecycle.test.ts",
+      "rotas": [
+        "POST /api/v1/provider-connections/:connectionId/default"
+      ],
+      "falta": null,
+      "motivo": "Define a conexão ativa existente como padrão da organização por tipo e ambiente."
+    },
+    "providerConnectionRetirement": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [
+        "connectionId",
+        "reason"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-store.ts",
+        "funcao": "retire"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f2-lifecycle.test.ts",
+      "rotas": [
+        "POST /api/v1/provider-connections/:connectionId/retire"
+      ],
+      "falta": null,
+      "motivo": "Aposenta uma conexão existente com justificativa registrada na auditoria."
+    },
     "providerConnectionCredential": {
       "classe": "INTERNO",
       "exige": ["connectionId", "kind", "value"],
@@ -1557,9 +1613,22 @@
       },
       "tela": null,
       "teste": "tests/n9-notamao1-db.test.ts",
-      "rotas": [],
+      "rotas": ["POST /api/v1/impound-processes/:processId/manual-fiscal-documents"],
       "falta": null,
       "motivo": "Registro fiscal manual criado pelo repositório com processo da organização e pátio obrigatório. Exige tipo, número, data, justificativa, chave de ação e exatamente um entre chave de acesso e URL fiscal."
+    },
+    "fiscalManualDocumentVoid": {
+      "classe": "INTERNO",
+      "exige": ["process_id", "yard_id", "document_id", "client_action_id", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-manual-document.service.ts",
+        "funcao": "void"
+      },
+      "tela": null,
+      "teste": "tests/n9-notamao2.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/void"],
+      "falta": null,
+      "motivo": "Anula nota já vinculada ao processo e ao pátio alcançável. Exige chave de ação e motivo na trilha."
     },
     "fiscal_dps_sequences": {
       "classe": "INTERNO",
