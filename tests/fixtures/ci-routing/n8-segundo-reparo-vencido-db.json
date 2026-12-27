@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-segundo-reparo-vencido-db.test.ts",
+  "destination": "postgres",
+  "reason": "A varredura real grava a saúde da organização quando o segundo reparo conflita com a marca anterior."
+}

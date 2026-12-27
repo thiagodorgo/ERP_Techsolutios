@@ -9,6 +9,7 @@ import {
 import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
 import type { RepairOverdueNotice } from "./impound-exit.notifications.js";
 import type { ImpoundRepository } from "./impound.repository.js";
+import { NotificationError } from "./impound.notifications.types.js";
 import {
   InMemoryPresentationRepository,
   type PresentationRepository,
@@ -250,7 +251,10 @@ export class PresentationService {
             now,
             undefined,
             candidate.id,
-          );
+          ).catch((error: unknown) => {
+            if (error instanceof NotificationError && error.reason === "repair_presentation_notice_conflict") return false;
+            throw error;
+          });
         if (result) marked += 1;
       } catch (error) {
         failed += 1; // isola a obrigação que lança; as demais seguem
