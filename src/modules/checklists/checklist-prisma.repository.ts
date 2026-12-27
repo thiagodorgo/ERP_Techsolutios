@@ -101,6 +101,9 @@ type PrismaChecklistClient = {
   checklistMarker: PrismaModelDelegate;
   checklistAcknowledgement: PrismaModelDelegate;
   auditLog: PrismaModelDelegate;
+  // B-LEG-M02-15c (T-15c-R3) — o mapa do importador de vistorias antigas (`legacy_inspection_maps`), lido
+  // por `isLegacyHistoricalRun`: é a prova de que a run nasceu do sistema antigo e não pode ser reaberta.
+  legacyInspectionMap: PrismaModelDelegate;
   // P0a — INSERT ... ON CONFLICT DO NOTHING RETURNING para a criação idempotente-durável de run (createRun com
   // client_run_key). O tagged-template do Prisma; tipado frouxo (o repo já recebe o `tx` por cast opaco).
   $queryRaw<T = unknown>(query: TemplateStringsArray, ...values: unknown[]): Promise<T>;
@@ -781,6 +784,22 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     return record ? mapRunDetailsRecord(record) : null;
   }
 
+  // B-LEG-M02-15c (T-15c-R3) — leitura tenant-first ao lado das irmãs (`getRun`, `getRunByClientKey`): o
+  // mapa do importador M02 é a prova de que a run é uma vistoria HISTÓRICA (nasceu do sistema antigo).
+  // `run_id` é anulável no mapa (linha só de acervo não tem run); aqui só interessa o mapa que aponta para
+  // ESTA run, nesta organização. `select: { id: true }` — existence check, nenhuma coluna do acervo sai.
+  async isLegacyHistoricalRun(tenantId: string, runId: string): Promise<boolean> {
+    const found = await this.client.legacyInspectionMap.findFirst({
+      where: {
+        tenant_id: tenantId,
+        run_id: runId,
+      },
+      select: { id: true },
+    });
+
+    return found !== null;
+  }
+
   async getCurrentYardExitRun(input: CurrentYardExitRunInput): Promise<RepositoryRunDetails | null> {
     const selector = { role: "custody_exit" as const };
     const rows = await this.client.$queryRaw<Array<{ id: string }>>`
@@ -1459,6 +1478,12 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
     } catch (error) {
       throw sanitizeReopenFailure(error, data.runId);
     }
+  }
+
+  // B-LEG-M02-15c (T-15c-R3) — delega sob `withTenantRls` como as irmãs: a leitura do mapa do importador
+  // corre no contexto RLS da organização (segunda rede sobre o `tenant_id` explícito do where).
+  isLegacyHistoricalRun(tenantId: string, runId: string): Promise<boolean> {
+    return this.withTenant(tenantId, (repository) => repository.isLegacyHistoricalRun(tenantId, runId));
   }
 
   hasActiveRunsForTemplate(tenantId: string, templateId: string): Promise<boolean> {

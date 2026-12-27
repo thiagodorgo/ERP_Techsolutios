@@ -318,6 +318,11 @@ export interface ChecklistRepository {
   // null quando a run não existe no tenant (isolamento: nunca vaza existência); lança 409 quando a run não é
   // reabrível ou já foi reaberta.
   reopenRun(data: ReopenRunData): Promise<ReopenRunResult | null>;
+  // B-LEG-M02-15c (T-15c-R3) — a run é uma VISTORIA HISTÓRICA importada do sistema antigo (o mapa
+  // `legacy_inspection_maps` da organização aponta para ela)? OPCIONAL: o double em memória e os leitores
+  // que não conhecem o mapa não o implementam, e o serviço chama com `?.` — a ausência preserva o
+  // comportamento corrente de reabertura. Só os repositórios Prisma (que enxergam o mapa) implementam.
+  isLegacyHistoricalRun?(tenantId: string, runId: string): Promise<boolean>;
   // CHECKLIST P1 PR-03 (P-CHK-INATIVAR-COM-RUN-ATIVA) — existe vistoria VIVA (in_progress/pending_acknowledgement)
   // deste modelo? É o que permite o `render` continuar servindo o formulário de um modelo INATIVADO para quem
   // já está no meio da vistoria, sem reabrir o modelo para NOVAS ordens.

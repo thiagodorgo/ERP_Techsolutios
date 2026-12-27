@@ -1146,6 +1146,13 @@ export class ChecklistService {
   }> {
     await this.assertRunMutationScope(actor, runId);
 
+    // B-LEG-M02-15c (T-15c-R3, passo 8 do plano) — a vistoria HISTÓRICA importada do sistema antigo é prova
+    // imutável: a reabertura criaria uma versão nova de um registro que o cliente não tem como refazer (o
+    // sistema de origem não existe mais). A guarda fica no SERVIÇO — depois do controle de alcance e ANTES
+    // do primeiro efeito — para valer em todo caminho de reabertura (rota mobile, console e interno). O mapa
+    // do importador (`legacy_inspection_maps`) é quem diz se a run é histórica; run comum segue reabrível.
+    if (await this.repository.isLegacyHistoricalRun?.(actor.tenantId, runId)) throw legacyHistoricalRunReadOnly();
+
     const result = await this.repository.reopenRun({
       tenantId: actor.tenantId,
       runId,
@@ -1514,6 +1521,14 @@ function assertRunTarget(input: Pick<CreateChecklistRunInput, "relatedEntityType
 // vistoria cuja OS não é do papel de campo) lançam ESTE erro, e o alheio não tem como divergir do inexistente.
 function checklistRunNotFoundError(): ChecklistError {
   return new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
+}
+
+// B-LEG-M02-15c (T-15c-R3) — a recusa da reabertura de vistoria histórica, num lugar só: 409 com o código e a
+// razão aprovados no plano. Distinta do 404 do `getRun` (inexistente/alheia) e das recusas de estado
+// (already_reopened, template_archived): aqui a run existe, é alcançável e está concluída, mas é prova do
+// sistema antigo e não pode ser reaberta.
+function legacyHistoricalRunReadOnly(): ChecklistError {
+  return new ChecklistError(409, "CHECKLIST_RUN_HISTORICAL", "legacy_historical_run_read_only", "Vistoria do sistema antigo não pode ser reaberta.");
 }
 
 function toWorkOrderActor(actor: ActorContext): WorkOrderActorContext {
