@@ -8,6 +8,7 @@ import { useProcessPeople } from "../../processes/useProcessPeople";
 import type { ProcessesApiContext } from "../../processes/processes.types";
 import { changedFieldLabels, formatAuthorizationDay, isAutomaticallyManagedReleaseCheck } from "../release.adapter";
 import type { CardSaveResult, InvoiceRecipientRole, RecipientContactInput, RecipientContactKey, RecipientInput, RecipientRelationship, ReleaseCheckDto, ReleaseConflict, ReleaseDto } from "../release.types";
+import { DOCUMENT_TYPE_BY_REQUIREMENT, DocumentoExigido } from "./DocumentoExigido";
 import { MudouNoServidor, shownVersion, type ServerChange } from "./TransporteLiberacao";
 
 // Dossiê da liberação (release:process) — QUEM RETIRA (nome + documento + relação) + CHECKLIST de requisitos (I9,
@@ -52,6 +53,8 @@ export function DossieLiberacao({
   onReread,
   onRecipient,
   onCheck,
+  canAttach = false,
+  onAttached,
 }: {
   readonly processId: string;
   readonly context: ProcessesApiContext;
@@ -70,6 +73,9 @@ export function DossieLiberacao({
   readonly onReread?: () => Promise<ReleaseDto | null | undefined>;
   readonly onRecipient: (input: RecipientInput) => Promise<CardSaveResult>;
   readonly onCheck: (code: string, satisfied: boolean) => void;
+  /** Pode anexar o documento exigido (`impound:create`); quem decide de verdade é o servidor. */
+  readonly canAttach?: boolean;
+  readonly onAttached?: () => Promise<unknown>;
 }) {
   // Rascunhos: null = segue o que está gravado, e a atualização automática não apaga o que a pessoa digitou.
   const [draftParty, setDraftParty] = useState<string | null>(null);
@@ -354,6 +360,8 @@ export function DossieLiberacao({
             {checks.map((check) => {
               const saving = savingCodes?.has(check.code) ?? false;
               const automatic = isAutomaticallyManagedReleaseCheck(check, automaticCodes);
+              const documentType = DOCUMENT_TYPE_BY_REQUIREMENT[check.code];
+              const yardExit = check.code === "YARD_EXIT_INSPECTION";
               return (
               <div key={check.id} style={checkRow} role="listitem" aria-busy={saving || undefined}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -373,8 +381,22 @@ export function DossieLiberacao({
                   )}
                   {automatic ? (
                     <small style={{ fontSize: 11, color: "#475569" }}>
-                      Atualizado automaticamente pelos documentos da custódia. {check.note ?? (check.satisfied ? "Documento válido anexado." : "Documento exigido ainda não anexado.")}
+                      {yardExit
+                        ? check.satisfied ? "Atualizado automaticamente pela vistoria de saída." : "Depende da vistoria de saída."
+                        : <>Atualizado automaticamente pelos documentos da custódia. {check.note ?? (check.satisfied ? (documentType ? null : "Documento válido anexado.") : "Documento exigido ainda não anexado.")}</>}
                     </small>
+                  ) : null}
+                  {documentType ? (
+                    <DocumentoExigido
+                      processId={processId}
+                      context={context}
+                      documentType={documentType}
+                      requirementLabel={check.label}
+                      satisfied={check.satisfied}
+                      canAttach={canAttach}
+                      disabled={busy}
+                      onAttached={onAttached}
+                    />
                   ) : null}
                 </div>
                 {canProcess && !automatic ? (
