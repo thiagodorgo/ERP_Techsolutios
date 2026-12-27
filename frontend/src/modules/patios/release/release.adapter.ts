@@ -197,7 +197,7 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
     case "requirement_automatic":
       return "Este requisito é atualizado automaticamente pelos documentos da custódia. O dossiê foi recarregado.";
     case "release_authority_missing":
-      return "Registre a autorização da autoridade solicitante antes de consumar a liberação.";
+      return "Registre a autorização da saída antes de consumar a liberação.";
     case "release_recipient_missing":
       return "Identifique quem retira o veículo antes de consumar a liberação.";
     case "release_daily_charges_unpostable":
@@ -357,10 +357,13 @@ export function deriveReleaseGate(
     {
       key: "authority_missing",
       section: "autoridade",
-      label: "Autorização da autoridade",
-      detail: authorityRegistered
-        ? "Ato da autoridade solicitante registrado."
-        : "Registre a autorização da autoridade solicitante.",
+      // Como no cartão: só é "da autoridade" o ato que foi dela (no portal).
+      label: authorityRegistered && !release.approvalUndo ? "Autorização da autoridade" : "Autorização da saída",
+      detail: !authorityRegistered
+        ? "Registre a autorização da saída."
+        : release.approvalUndo
+          ? "Autorização registrada."
+          : "Ato da autoridade solicitante registrado.",
       satisfied: authorityRegistered,
     },
     {

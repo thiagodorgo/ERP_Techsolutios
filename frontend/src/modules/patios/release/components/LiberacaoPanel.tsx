@@ -494,11 +494,11 @@ function ProcessReleasePanel({
         ) : null}
 
         {stage === "for_repair_prep" ? (
-          <p style={subtitle}>Saída para reparo em preparação: identifique quem transporta e registre a autorização da autoridade, depois efetive a saída.</p>
+          <p style={subtitle}>Saída para reparo em preparação: identifique quem transporta e registre a autorização da saída, depois efetive a saída.</p>
         ) : null}
 
         {stage === "standard" ? (
-          <p style={subtitle}>Monte o dossiê (quem retira e requisitos), registre a quitação e a autorização da autoridade; então consuma a liberação.</p>
+          <p style={subtitle}>Monte o dossiê (quem retira e requisitos), registre a quitação e a autorização da saída; então consuma a liberação.</p>
         ) : null}
 
         {stage === "completed" ? (

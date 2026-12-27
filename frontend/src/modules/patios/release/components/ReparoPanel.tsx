@@ -74,7 +74,7 @@ export function ReparoPanel({
         canTransition ? (
           <div>
             <p style={{ fontSize: 13, color: "#475569", margin: "0 0 10px" }}>
-              Com o prazo definido, quem transporta identificado e a autorização da autoridade registrada, efetive a saída para reparo.
+              Com o prazo definido, quem transporta identificado e a autorização da saída registrada, efetive a saída para reparo.
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <Button type="button" onClick={onEffect} disabled={busy} aria-label="Efetivar saída para reparo">
