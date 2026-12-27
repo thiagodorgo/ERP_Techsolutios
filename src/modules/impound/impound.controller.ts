@@ -23,6 +23,7 @@ import {
   toOperationalProfileDto,
   toProcessExitDto,
   toYardTransferDto,
+  toYardTransferOptionDto,
   toYardTransferViewDto,
   toVerifyDto,
 } from "./impound.dto.js";
@@ -371,7 +372,8 @@ const showReasons = actor.permissions.includes("release:approve") || actor.permi
 
   async listYardTransferOptions(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    return { data: { yards: await service.listYardTransferOptions(actor, readRouteParam(request.params.processId)) } };
+    const yards = await service.listYardTransferOptions(actor, readRouteParam(request.params.processId));
+    return { data: { yards: yards.map(toYardTransferOptionDto) } };
   }
 
   async receiveYardTransfer(request: Request) {
