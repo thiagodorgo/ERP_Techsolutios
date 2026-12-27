@@ -1,9 +1,10 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type LegacyImportIssue, type PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import type {
   LegacyImportIssueListFilters,
   LegacyImportIssueRepository,
+  LegacyImportIssueScope,
   ResolveLegacyImportIssueInput,
 } from "./legacy-import-issues.repository.js";
 import {
@@ -17,28 +18,23 @@ import type { LegacyImportIssueCode } from "./legacy-import-issues.types.js";
 export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepository {
   constructor(private readonly client: PrismaClient) {}
 
-  list(tenantId: string, filters: LegacyImportIssueListFilters) {
-    return withTenantRls(this.client, tenantId, (tx) => tx.legacyImportIssue.findMany({
-      where: issueWhere(tenantId, filters),
-      orderBy: [{ created_at: "asc" }, { id: "asc" }],
-    }));
+  list(tenantId: string, filters: LegacyImportIssueListFilters, scope?: LegacyImportIssueScope) {
+    return withTenantRls(this.client, tenantId, (tx) => listIssues(tx, tenantId, filters, scope));
   }
 
-  summary(tenantId: string, filters: LegacyImportIssueListFilters) {
+  summary(tenantId: string, filters: LegacyImportIssueListFilters, scope?: LegacyImportIssueScope) {
     return this.client.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
-      return summarize(tx, tenantId, filters);
+      return summarize(tx, tenantId, filters, scope);
     }, { isolationLevel: "RepeatableRead", timeout: 60000 });
   }
 
-  listWithSummary(tenantId: string, filters: LegacyImportIssueListFilters) {
+  listWithSummary(tenantId: string, filters: LegacyImportIssueListFilters, scope?: LegacyImportIssueScope) {
     return this.client.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
-      const data = await tx.legacyImportIssue.findMany({
-        where: issueWhere(tenantId, filters),
-        orderBy: [{ created_at: "asc" }, { id: "asc" }],
-      });
-      const summary = await summarize(tx, tenantId, filters);
+      // segrecorte:F13:list-with-summary predicate
+      const data = await listIssues(tx, tenantId, filters, scope);
+      const summary = await summarize(tx, tenantId, filters, scope);
       return { data, summary };
     }, { isolationLevel: "RepeatableRead", timeout: 60000 });
   }
@@ -49,9 +45,12 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
     }));
   }
 
-  resolveIssue(tenantId: string, issueId: string, input: ResolveLegacyImportIssueInput) {
+  resolveIssue(tenantId: string, issueId: string, input: ResolveLegacyImportIssueInput, scope?: LegacyImportIssueScope) {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const current = await tx.legacyImportIssue.findFirst({ where: { tenant_id: tenantId, id: issueId } });
+      // segrecorte:F13:resolve predicate
+      const current = scope && !scope.access.organizationWide
+        ? (await queryScopedIssues<LegacyImportIssue>(tx, tenantId, {}, scope, Prisma.sql`SELECT * FROM scoped_issues`, issueId))[0]
+        : await tx.legacyImportIssue.findFirst({ where: { tenant_id: tenantId, id: issueId } });
       if (!current) throw new LegacyImportIssueRepositoryError("issue_not_found");
       if (current.state !== "open") throw new LegacyImportIssueRepositoryError("issue_already_decided");
       assertLegacyImportIssueDecision(current.issue_code as LegacyImportIssueCode, input.state);
@@ -89,6 +88,123 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
   }
 }
 
+async function listIssues(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  filters: LegacyImportIssueListFilters,
+  scope?: LegacyImportIssueScope,
+) {
+  // segrecorte:F13:list predicate
+  if (scope && !scope.access.organizationWide) {
+    return queryScopedIssues<LegacyImportIssue>(tx, tenantId, filters, scope,
+      Prisma.sql`SELECT * FROM scoped_issues ORDER BY created_at ASC, id ASC`);
+  }
+  return tx.legacyImportIssue.findMany({
+    where: issueWhere(tenantId, filters),
+    orderBy: [{ created_at: "asc" }, { id: "asc" }],
+  });
+}
+
+function queryScopedIssues<T>(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  filters: LegacyImportIssueListFilters,
+  scope: LegacyImportIssueScope,
+  selection: Prisma.Sql,
+  issueId?: string,
+): Promise<T[]> {
+  const yardIds = [...scope.access.yardIds];
+  const branchIds = [...scope.readableBranchIds];
+  const batchFilter = filters.batchId ? Prisma.sql`AND i.import_batch_id = ${filters.batchId}::uuid` : Prisma.empty;
+  const codeFilter = filters.issueCode ? Prisma.sql`AND i.issue_code = ${filters.issueCode}` : Prisma.empty;
+  const stateFilter = filters.state ? Prisma.sql`AND i.state = ${filters.state}` : Prisma.empty;
+  const idFilter = issueId ? Prisma.sql`AND i.id = ${issueId}::uuid` : Prisma.empty;
+
+  // Uma origem pode ter sido gravada por outra carga. A tabela da pendência
+  // limita os registros antes do hash; o lote da pendência não identifica a origem.
+  return tx.$queryRaw<T[]>`
+    WITH candidate_issues AS MATERIALIZED (
+      SELECT i.* FROM legacy_import_issues i
+      WHERE i.tenant_id = ${tenantId}::uuid ${batchFilter} ${codeFilter} ${stateFilter} ${idFilter}
+    ), source_records AS MATERIALIZED (
+      SELECT r.id, r.tenant_id, r.branch_id, r.source_system, r.source_table, r.source_key, r.payload,
+             encode(sha256(convert_to(r.source_system || chr(10) || r.source_table || chr(10) || r.source_key, 'UTF8')), 'hex') AS key_ref
+      FROM historical_records r
+      WHERE r.tenant_id = ${tenantId}::uuid
+        AND r.source_table IN (SELECT DISTINCT source_table FROM candidate_issues)
+    ), visible_issues AS (
+      SELECT i.id
+      FROM candidate_issues i
+      LEFT JOIN source_records r
+        ON r.tenant_id = i.tenant_id AND r.source_table = i.source_table AND r.key_ref = i.source_key_ref
+        AND NOT (i.issue_code = 'M05_E03' AND i.source_table IN ('patio_split', 'itens_planilha_setor_split'))
+      LEFT JOIN LATERAL (SELECT CASE r.source_table
+        WHEN 'veiculos' THEN r.source_key
+        WHEN 'veiculos_adicional' THEN r.payload->>'vea_id_veic'
+        WHEN 'veiculos_custo' THEN r.payload->>'vc_id_veic'
+        WHEN 'veiculos_documentos' THEN r.payload->>'vd_id_veiculo'
+        WHEN 'veiculos_itens' THEN r.payload->>'vei_id_veic'
+        WHEN 'leilao_veiculos' THEN btrim(r.payload->>'lv_id_veic')
+      END AS source_key) vehicle ON TRUE
+      LEFT JOIN historical_records parent
+        ON parent.tenant_id = r.tenant_id AND parent.source_system = r.source_system
+        AND parent.source_table = 'veiculos' AND parent.source_key = vehicle.source_key
+        AND r.source_table <> 'veiculos'
+      LEFT JOIN LATERAL (
+        SELECT l.target_entity_id AS yard_id, FALSE AS unresolved_or_ambiguous
+        FROM historical_links l
+        WHERE l.tenant_id = r.tenant_id AND l.historical_record_id IN (r.id, parent.id)
+          AND l.target_entity_type = 'Yard' AND l.relation = 'record_yard'
+        UNION ALL
+        SELECT mapped_yard.id, mapped_yard.id IS NULL
+        FROM legacy_record_maps m
+        LEFT JOIN yards mapped_yard ON mapped_yard.tenant_id = m.tenant_id AND mapped_yard.id = m.target_id
+        WHERE m.tenant_id = i.tenant_id AND m.target_model = 'Yard'
+          AND (
+            (m.source_system = r.source_system AND m.source_table = r.source_table AND m.source_key = r.source_key)
+            OR (m.source_system = r.source_system AND m.source_table = 'patios' AND m.source_key = CASE r.source_table
+              WHEN 'patio_split' THEN NULLIF(btrim(r.payload->>'ps_patio'), '0')
+              WHEN 'itens_planilha_setor_split' THEN NULLIF(btrim(r.payload->>'ips_patio'), '0')
+              WHEN 'patios_planilha' THEN r.payload->>'pap_patio'
+              WHEN 'veiculos' THEN r.payload->>'ve_patio'
+              ELSE parent.payload->>'ve_patio'
+            END)
+            -- M05_E03 usa a chave do pátio no hash, não a da linha de split.
+            OR (i.issue_code = 'M05_E03' AND i.source_table IN ('patio_split', 'itens_planilha_setor_split')
+              AND m.source_table = 'patios'
+              AND encode(sha256(convert_to(m.source_system || chr(10) || i.source_table || chr(10) || m.source_key, 'UTF8')), 'hex') = i.source_key_ref)
+          )
+        UNION ALL
+        SELECT p.yard_id, p.yard_id IS NULL OR count(*) OVER () > 1
+        FROM legacy_record_maps m
+        LEFT JOIN impound_processes p ON p.tenant_id = m.tenant_id AND p.id = m.target_id
+        WHERE m.tenant_id = r.tenant_id AND m.source_system = r.source_system
+          AND m.target_model = 'ImpoundProcess' AND m.source_table = 'veiculos'
+          AND m.source_key = vehicle.source_key
+        UNION ALL
+        SELECT w.yard_id, w.yard_id IS NULL OR count(*) OVER () > 1
+        FROM legacy_record_maps m
+        LEFT JOIN work_orders w ON w.tenant_id = m.tenant_id AND w.id = m.target_id
+        WHERE m.tenant_id = r.tenant_id AND m.source_system = r.source_system AND m.source_table = r.source_table
+          AND m.source_key = r.source_key AND m.target_model = 'WorkOrder'
+      ) y ON TRUE
+      GROUP BY i.id, i.issue_code, i.source_table
+      HAVING (count(DISTINCT r.id) = 1
+              OR (i.issue_code = 'M05_E03' AND i.source_table IN ('patio_split', 'itens_planilha_setor_split')))
+        AND CASE count(DISTINCT y.yard_id)
+          WHEN 0 THEN bool_or(r.branch_id = ANY(${branchIds}::uuid[]))
+          WHEN 1 THEN bool_or(y.yard_id = ANY(${yardIds}::uuid[]))
+          ELSE FALSE
+        END
+        -- Sem destino, o LEFT JOIN produz NULL no indicador e permite avaliar a filial.
+        -- Um destino sem pátio conhecido bloqueia mesmo quando outra via aponta para um pátio.
+        AND bool_or(y.unresolved_or_ambiguous) IS NOT TRUE
+    ), scoped_issues AS (
+      SELECT i.* FROM candidate_issues i JOIN visible_issues v ON v.id = i.id
+    )
+    ${selection}`;
+}
+
 function issueWhere(tenantId: string, filters: LegacyImportIssueListFilters): Prisma.LegacyImportIssueWhereInput {
   return {
     tenant_id: tenantId,
@@ -98,11 +214,26 @@ function issueWhere(tenantId: string, filters: LegacyImportIssueListFilters): Pr
   };
 }
 
-async function summarize(tx: Prisma.TransactionClient, tenantId: string, filters: LegacyImportIssueListFilters) {
-  const grouped = await tx.legacyImportIssue.groupBy({
-    by: ["issue_code"], where: issueWhere(tenantId, filters),
-    _count: { _all: true }, orderBy: { issue_code: "asc" },
-  });
+async function summarize(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  filters: LegacyImportIssueListFilters,
+  scope?: LegacyImportIssueScope,
+) {
+  const restricted = scope && !scope.access.organizationWide ? scope : undefined;
+  // segrecorte:F13:summary predicate
+  const byCode = restricted
+    ? await queryScopedIssues<{ issueCode: string; count: number }>(tx, tenantId, filters, restricted, Prisma.sql`
+        SELECT issue_code AS "issueCode", count(*)::int AS count
+        FROM scoped_issues GROUP BY issue_code ORDER BY issue_code ASC`)
+    : (await tx.legacyImportIssue.groupBy({
+        by: ["issue_code"], where: issueWhere(tenantId, filters),
+        _count: { _all: true }, orderBy: { issue_code: "asc" },
+      })).map((group) => ({ issueCode: group.issue_code, count: group._count._all }));
+  // A contagem de veículos é de processos. A filial dos processos é derivada do pátio no alcance canônico.
+  const processScope: Prisma.ImpoundProcessWhereInput = restricted
+    ? { yard_id: { in: [...restricted.access.yardIds] } }
+    : {};
   let after: string | undefined;
   let unidentifiedVehicles = 0;
   for (;;) {
@@ -117,11 +248,10 @@ async function summarize(tx: Prisma.TransactionClient, tenantId: string, filters
     });
     if (maps.length === 0) break;
     unidentifiedVehicles += await tx.impoundProcess.count({
-      where: { tenant_id: tenantId, vehicle_unidentified: true, id: { in: maps.map((map) => map.target_id) } },
+      where: { tenant_id: tenantId, vehicle_unidentified: true, id: { in: maps.map((map) => map.target_id) }, ...processScope },
     });
     after = maps[maps.length - 1]!.target_id;
     if (maps.length < 5000) break;
   }
-  const byCode = grouped.map((group) => ({ issueCode: group.issue_code, count: group._count._all }));
   return { total: byCode.reduce((sum, group) => sum + group.count, 0), byCode, unidentifiedVehicles };
 }

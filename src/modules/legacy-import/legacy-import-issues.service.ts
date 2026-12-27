@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 
 import type { LegacyImportIssue, Prisma } from "@prisma/client";
 
+import { resolveReadableBranchResourceScope, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
+import { resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import type {
   LegacyImportIssueListFilters,
   LegacyImportIssueRepository,
+  LegacyImportIssueScope,
   ResolveLegacyImportIssueInput,
 } from "./legacy-import-issues.repository.js";
 import { LegacyImportIssueRepositoryError } from "./legacy-import-issues.repository.js";
@@ -35,25 +38,32 @@ export type LegacyRowClassification = {
 };
 
 export class LegacyImportIssuesService {
-  constructor(private readonly repository: LegacyImportIssueRepository) {}
+  constructor(
+    private readonly repository: LegacyImportIssueRepository,
+    private readonly accessScopes?: UserAccessScopeReader,
+    private readonly yardBranches?: YardBranchReader,
+  ) {}
 
   async list(actor: AuthenticatedActor, filters: LegacyImportIssueListFilters): Promise<readonly LegacyImportIssueDto[]> {
     requirePermission(actor, "legacy_import:read");
     requirePermission(actor, "legacy_import:read_holds");
-    return (await this.repository.list(actor.tenantId, filters)).map(toLegacyImportIssueDto);
+    const scope = await this.resolveScope(actor);
+    return (await this.repository.list(actor.tenantId, filters, scope)).map(toLegacyImportIssueDto);
   }
 
   async listWithSummary(actor: AuthenticatedActor, filters: LegacyImportIssueListFilters) {
     requirePermission(actor, "legacy_import:read");
     requirePermission(actor, "legacy_import:read_holds");
-    const result = await this.repository.listWithSummary(actor.tenantId, filters);
+    const scope = await this.resolveScope(actor);
+    const result = await this.repository.listWithSummary(actor.tenantId, filters, scope);
     return { data: result.data.map(toLegacyImportIssueDto), summary: result.summary };
   }
 
   async summary(actor: AuthenticatedActor, filters: LegacyImportIssueListFilters) {
     requirePermission(actor, "legacy_import:read");
     requirePermission(actor, "legacy_import:read_holds");
-    return this.repository.summary(actor.tenantId, filters);
+    const scope = await this.resolveScope(actor);
+    return this.repository.summary(actor.tenantId, filters, scope);
   }
 
   async resolve(
@@ -66,13 +76,14 @@ export class LegacyImportIssuesService {
     requirePermission(actor, "legacy_import:hold_resolve");
     if (!isUuid(issueId)) throw new LegacyImportIssueError(400, "issue_id_invalid");
     if (!input.resolutionNote.trim()) throw new LegacyImportIssueError(400, "resolution_note_required");
+    const scope = await this.resolveScope(actor);
     try {
       const resolved = await this.repository.resolveIssue(actor.tenantId, issueId, {
         ...input,
         resolutionNote: input.resolutionNote.trim(),
         actorUserId: actor.userId,
         canReconcilePayouts: actor.permissions.includes(PAYOUTS_RECONCILE_PERMISSION as never),
-      });
+      }, scope);
       return toLegacyImportIssueDto(resolved);
     } catch (error) {
       if (error instanceof LegacyImportIssueRepositoryError) {
@@ -80,6 +91,13 @@ export class LegacyImportIssuesService {
       }
       throw error;
     }
+  }
+
+  private async resolveScope(actor: AuthenticatedActor): Promise<LegacyImportIssueScope> {
+    if (!this.accessScopes || !this.yardBranches) throw new LegacyImportIssueError(503, "scope_reader_unavailable");
+    const access = await resolveEffectiveActorAccessScope(this.accessScopes, actor);
+    const readable = await resolveReadableBranchResourceScope(access, this.yardBranches, actor.tenantId);
+    return { access, readableBranchIds: readable.branchIds };
   }
 
   async assertBatchCanClose(tenantId: string, batchId: string): Promise<void> {
@@ -282,7 +300,6 @@ function toLegacyImportIssueDto(issueRecord: LegacyImportIssue): LegacyImportIss
     id: issueRecord.id,
     importBatchId: issueRecord.import_batch_id,
     sourceTable: issueRecord.source_table,
-    sourceKeyRef: issueRecord.source_key_ref,
     issueCode: issueRecord.issue_code as LegacyImportIssueDto["issueCode"],
     severity: issueRecord.severity as LegacyImportIssueDto["severity"],
     state: issueRecord.state as LegacyImportIssueDto["state"],

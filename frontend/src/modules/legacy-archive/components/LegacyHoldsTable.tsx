@@ -32,7 +32,6 @@ export function LegacyHoldDetail({
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
           <Field label="Motivo">{issue.reason}</Field>
-          <Field label="Referência de origem">{issue.sourceKeyRef}</Field>
         </div>
         <div className="pat-ab-detail-col">
           <Field label="Criada em">{formatErpInstant(issue.createdAt)}</Field>
@@ -72,7 +71,6 @@ export function LegacyHoldsTable({
   const columns: DenseColumn<LegacyImportIssue>[] = [
     { key: "sourceTable", header: "Origem", render: (issue) => <strong>{issue.sourceTable}</strong> },
     { key: "issueCode", header: "Ocorrência", render: (issue) => legacyHoldIssueLabel(issue.issueCode) },
-    { key: "sourceKeyRef", header: "Referência de origem", render: (issue) => issue.sourceKeyRef },
     {
       key: "severity",
       header: "Gravidade",
@@ -101,7 +99,7 @@ export function LegacyHoldsTable({
       onRowClick={onToggle}
       expandedKey={expandedId}
       renderDetail={(issue) => <LegacyHoldDetail issue={issue} canResolve={canResolve} onDecide={onDecide} />}
-      cellTitle={(issue, columnKey) => (columnKey === "sourceKeyRef" ? issue.sourceKeyRef : columnKey === "issueCode" ? issue.reason : undefined)}
+      cellTitle={(issue, columnKey) => (columnKey === "issueCode" ? issue.reason : undefined)}
     />
   );
 }

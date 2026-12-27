@@ -1,5 +1,7 @@
 import type { Request } from "express";
 
+import { RlsYardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { PrismaLegacyImportIssueRepository } from "./legacy-import-issues-prisma.repository.js";
@@ -35,5 +37,9 @@ export class LegacyImportIssuesController {
 
 async function createDefaultLegacyImportIssuesService(): Promise<LegacyImportIssuesService> {
   const { prisma } = await import("../../database/prisma.js");
-  return new LegacyImportIssuesService(new PrismaLegacyImportIssueRepository(prisma));
+  return new LegacyImportIssuesService(
+    new PrismaLegacyImportIssueRepository(prisma),
+    new RlsUserAccessScopeRepository(prisma), // segrecorte:F13 wire
+    new RlsYardBranchReader(prisma),
+  );
 }

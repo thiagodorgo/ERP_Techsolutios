@@ -1,11 +1,18 @@
 import type { LegacyImportIssue } from "@prisma/client";
 
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+
 import type { LegacyImportIssueCode, LegacyImportIssueState } from "./legacy-import-issues.types.js";
 
 export type LegacyImportIssueListFilters = {
   readonly batchId?: string;
   readonly issueCode?: LegacyImportIssueCode;
   readonly state?: LegacyImportIssueState;
+};
+
+export type LegacyImportIssueScope = {
+  readonly access: EffectiveUserAccessScope;
+  readonly readableBranchIds: ReadonlySet<string>;
 };
 
 export type LegacyImportIssueSummary = {
@@ -23,14 +30,15 @@ export type ResolveLegacyImportIssueInput = {
 };
 
 export interface LegacyImportIssueRepository {
-  list(tenantId: string, filters: LegacyImportIssueListFilters): Promise<readonly LegacyImportIssue[]>;
-  listWithSummary(tenantId: string, filters: LegacyImportIssueListFilters): Promise<{ data: readonly LegacyImportIssue[]; summary: LegacyImportIssueSummary }>;
-  summary(tenantId: string, filters: LegacyImportIssueListFilters): Promise<LegacyImportIssueSummary>;
+  list(tenantId: string, filters: LegacyImportIssueListFilters, scope?: LegacyImportIssueScope): Promise<readonly LegacyImportIssue[]>;
+  listWithSummary(tenantId: string, filters: LegacyImportIssueListFilters, scope?: LegacyImportIssueScope): Promise<{ data: readonly LegacyImportIssue[]; summary: LegacyImportIssueSummary }>;
+  summary(tenantId: string, filters: LegacyImportIssueListFilters, scope?: LegacyImportIssueScope): Promise<LegacyImportIssueSummary>;
   countOpenBlockingIssues(tenantId: string, batchId: string): Promise<number>;
   resolveIssue(
     tenantId: string,
     issueId: string,
     input: ResolveLegacyImportIssueInput,
+    scope?: LegacyImportIssueScope,
   ): Promise<LegacyImportIssue>;
 }
 

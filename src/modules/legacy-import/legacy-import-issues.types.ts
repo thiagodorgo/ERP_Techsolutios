@@ -78,7 +78,6 @@ export type LegacyImportIssueDto = {
   readonly id: string;
   readonly importBatchId: string;
   readonly sourceTable: string;
-  readonly sourceKeyRef: string;
   readonly issueCode: LegacyImportIssueCode;
   readonly severity: LegacyImportIssueSeverity;
   readonly state: LegacyImportIssueState;

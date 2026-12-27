@@ -10,7 +10,7 @@ import { useLegacyHolds } from "../useLegacyHolds";
 
 // B-LEG-M14-08 — T6 Área de espera (fila de decisão humana). Lista `GET /legacy-import/issues` e decide por
 // `POST /legacy-import/issues/:id/resolve` (state=accepted|resolved + resolution_note obrigatório). NUNCA mostra
-// payload pessoal: a chave de origem já chega opaca (`source_key_ref`). Um detalhe aberto por vez.
+// payload pessoal: nem a chave de origem. Um detalhe aberto por vez.
 export function LegacyHoldsPage() {
   const { permissions } = usePermissions();
   const canResolve = permissions.includes("legacy_import:hold_resolve");

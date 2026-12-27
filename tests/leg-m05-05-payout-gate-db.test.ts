@@ -337,7 +337,11 @@ async function bootstrap(connection: string): Promise<GateKit> {
   const role = await createEphemeralRole(owner, targetUrl);
   await assertApplicationNamePropagated(owner, applicationName);
   await assertApplicationNamePropagated(role.client, applicationName);
-  const service = new LegacyImportIssuesService(new PrismaLegacyImportIssueRepository(role.client as never));
+  const service = new LegacyImportIssuesService(
+    new PrismaLegacyImportIssueRepository(role.client as never),
+    { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+    { listYardBranches: async () => [] },
+  );
   const one = async (sql: string, ...args: unknown[]) => ((await owner.$queryRawUnsafe(sql, ...args)) as any[])[0];
   const rows = async (sql: string, ...args: unknown[]) => (await owner.$queryRawUnsafe(sql, ...args)) as any[];
   assert.deepEqual(await one(`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1`, role.roleName), {

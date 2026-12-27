@@ -13,6 +13,9 @@ import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 
+const orgScope = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+const yardBranches = { listYardBranches: async () => [] };
+
 test("B-LEG-M14-06 HTTP: lista exige as duas chaves e não expõe payload nem chave original", async () => {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -20,7 +23,7 @@ test("B-LEG-M14-06 HTTP: lista exige as duas chaves e não expõe payload nem ch
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const tenant = core.createTenant({ name: "Organização sintética", modules: [] });
   const user = core.createUser({ tenantId: tenant.id, name: "Usuário sintético", email: "synthetic@example.invalid", roles: ["finance"] });
-  const service = new LegacyImportIssuesService(new RouteIssueRepository(tenant.id));
+  const service = new LegacyImportIssuesService(new RouteIssueRepository(tenant.id), orgScope, yardBranches);
   const app = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyImportIssuesService: async () => service });
   const server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -43,7 +46,7 @@ test("B-LEG-M14-06 HTTP: lista exige as duas chaves e não expõe payload nem ch
     assert.deepEqual(filteredBody.data, []);
     assert.deepEqual(filteredBody.summary, { total: 0, byCode: [], unidentifiedVehicles: 0 });
     const serialized = JSON.stringify(body);
-    assert.match(serialized, /opaque-reference/);
+    assert.doesNotMatch(serialized, /opaque-reference|sourceKeyRef/);
     for (const forbidden of ["payload", "source_key\"", "tenant_id", "base64", "storage_key"]) {
       assert.equal(serialized.includes(forbidden), false, forbidden);
     }
@@ -101,7 +104,7 @@ test("EM-1130 T-22 (f) HTTP: M05_E07 sem payouts:reconcile dá 403 e não grava;
 
 async function startIssueApp(core: CoreSaasRegistry, repository: RouteIssueRepository) {
   const { createApp } = await import("../src/app.js");
-  const service = new LegacyImportIssuesService(repository);
+  const service = new LegacyImportIssuesService(repository, orgScope, yardBranches);
   const app = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyImportIssuesService: async () => service });
   const server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -159,7 +162,7 @@ class RouteIssueRepository implements LegacyImportIssueRepository {
 }
 
 test("F5: a resposta da lista oferece resumo de contagens", async () => {
-  const service = new LegacyImportIssuesService(new RouteIssueRepository("tenant-synthetic"));
+  const service = new LegacyImportIssuesService(new RouteIssueRepository("tenant-synthetic"), orgScope, yardBranches);
   const actor = { tenantId: "tenant-synthetic", userId: "user-synthetic", permissions: ["legacy_import:read", "legacy_import:read_holds"] } as never;
   const controller = new LegacyImportIssuesController(async () => service);
   const result = await controller.list({ tenantContext: actor, query: {} } as never);
