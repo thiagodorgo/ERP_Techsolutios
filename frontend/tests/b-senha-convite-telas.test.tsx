@@ -246,6 +246,7 @@ test("T-19 console avisa quando o convite do administrador nao saiu", async () =
     const inputs = elements(view.container, (el) => el.localName === "input");
     await type(inputs[0], "Ada Admin");
     await type(inputs[1], EMAIL);
+    await act(async () => (propsOf(inputs[2]).onChange as () => void)());
     await click(buttons(view.container, "Criar administrador")[0]);
     assert.equal(done, 0, `${status}: a janela não fecha calada`);
     assert.ok(text(dialog(view.container)).includes(ADMIN_MESSAGE[status]), status);

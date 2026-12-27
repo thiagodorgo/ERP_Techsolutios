@@ -53,9 +53,9 @@ test("FC1 DTOs reais: criação, renomeação e administrador preservam retornos
 
   const admin = captureFetch({ data: { user: { id: "user-a", name: "Administrador A", email: "admin-a@example.invalid" }, temporaryPassword: "temporaria" } });
   try {
-    const result = await createTenantAdminUserFromApi(ORGANIZATION_A.id, { name: "Administrador A", email: "admin-a@example.invalid" });
+    const result = await createTenantAdminUserFromApi(ORGANIZATION_A.id, { name: "Administrador A", email: "admin-a@example.invalid", accessScope: "ORGANIZATION" });
     assert.equal((result as { temporaryPassword?: string }).temporaryPassword, "temporaria");
-    assert.deepEqual(admin.calls[0]?.body, { name: "Administrador A", email: "admin-a@example.invalid" });
+    assert.deepEqual(admin.calls[0]?.body, { name: "Administrador A", email: "admin-a@example.invalid", accessScope: "ORGANIZATION" });
   } finally { admin.restore(); }
 });
 

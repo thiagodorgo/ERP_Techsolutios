@@ -116,6 +116,7 @@ test("AD2 inactive_tenant explica que é preciso reativar", async () => {
   await act(async () => {
     (propsOf(inputs[0] as MiniDomElement).onChange as (event: unknown) => void)({ currentTarget: { value: "Administrador" } });
     (propsOf(inputs[1] as MiniDomElement).onChange as (event: unknown) => void)({ currentTarget: { value: "admin@example.com" } });
+    (propsOf(inputs[2] as MiniDomElement).onChange as () => void)();
   });
   await settle();
   const submit = button(page.container, "Criar administrador");
