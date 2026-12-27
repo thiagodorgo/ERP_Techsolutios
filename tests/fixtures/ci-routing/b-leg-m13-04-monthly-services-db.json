@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m13-04-monthly-services-db.test.ts",
+  "destination": "postgres",
+  "reason": "O alcance efetivo do administrador antigo (sem linha gravada em user_access_scopes) e o contraste do alcance gravado dependem do leitor real sob RLS, com fatos DAILY congelados no banco; só sessão Postgres real prova a paridade entre lista e exportação."
+}

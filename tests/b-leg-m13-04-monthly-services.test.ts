@@ -87,3 +87,80 @@ test("T-04b-08: diária e serviço usam o mesmo total e ordem na página e no CS
     assert.ok(csvLines.at(-1)?.endsWith(`"${report.totals.total}"`));
   }
 });
+
+test("T-04b-07: o alcance efetivo do administrador antigo chega igual à lista, à exportação e ao download", async () => {
+  const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  const { ExportJobStore } = await import("../src/modules/reports/report.export-jobs.js");
+  const yardA = "aaaaaaaa-0000-4000-8000-00000000000a";
+  const yardB = "bbbbbbbb-0000-4000-8000-00000000000b";
+  const yardAntigo = "cccccccc-0000-4000-8000-00000000000c";
+  // Administrador antigo: o alcance CRU (linhas persistidas) é só o pátio velho; o EFETIVO (regra do
+  // administrador sem alcance gravado, user-access-scope.repository.ts:33-34) é a empresa inteira.
+  const scopes = {
+    async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yardAntigo }]; },
+    async readEffectiveReachForTenant() {
+      return { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+    },
+  };
+  const rows = [
+    { processId: "p1", yardId: yardA, amount: "10.00", currency: "BRL", date: "2026-02-01" },
+    { processId: "p2", yardId: yardB, amount: "20.00", currency: "BRL", date: "2026-02-02" },
+  ];
+  const recebidos: { kind: string; organizationWide: boolean; yards: string[] }[] = [];
+  const fonte = (kind: string) => (_tenantId: string, scope: { organizationWide: boolean; yardIds: ReadonlySet<string> }) => {
+    recebidos.push({ kind, organizationWide: scope.organizationWide, yards: [...scope.yardIds].sort() });
+  };
+  const source = {
+    async list(tenantId: string, scope: { organizationWide: boolean; yardIds: ReadonlySet<string> }) {
+      fonte("list")(tenantId, scope);
+      return rows;
+    },
+    async listMonthlySeries(tenantId: string, scope: { organizationWide: boolean; yardIds: ReadonlySet<string> }) {
+      fonte("series")(tenantId, scope);
+      return [];
+    },
+    async recordExport() {},
+  };
+  const scheduled: Promise<void>[] = [];
+  const service = new BillingReportService(source, scopes, new ExportJobStore(), { schedule: (task) => { scheduled.push(task()); } }, 0);
+  const actor = { tenantId: "org", userId: "admin-antigo" };
+  const query = parseBillingReportQuery({ view: "monthly_dailies", competence: "2026-02" });
+
+  // Lista: o alcance efetivo chega à fonte de prova e libera pátios fora do alcance cru.
+  const report = await service.list(actor, query);
+  assert.deepEqual(report.items.map((item) => item.processId), ["p1", "p2"]);
+  assert.equal(report.totals.total, "30.00");
+
+  // Exportação acima do limite vira job; o download confirma porque a chave do job é calculada
+  // com o MESMO alcance efetivo no enfileiramento e na leitura.
+  const requested = await service.requestExport(actor, query, "csv");
+  assert.equal(requested.status, 202);
+  const jobId = (requested as { jobId?: string }).jobId!;
+  await Promise.all(scheduled);
+  const downloaded = await service.getExport(actor, jobId);
+  assert.equal(downloaded.status, 200);
+  const csvLines = (downloaded as { file?: { body: Buffer } }).file!.body.toString("utf8").trim().split("\r\n");
+  assert.deepEqual(csvLines.slice(1, -1).map((line) => line.split(",")[0]), report.items.map((item) => `"${item.processId}"`));
+  assert.ok(csvLines.at(-1)?.endsWith(`"${report.totals.total}"`));
+
+  // Controle: recorte explícito de pátio mantém lista e CSV recortados, com o alcance efetivo.
+  const recorte = parseBillingReportQuery({ view: "monthly_dailies", competence: "2026-02", yard_id: yardA });
+  const reportRecorte = await service.list(actor, recorte);
+  assert.deepEqual(reportRecorte.items.map((item) => item.processId), ["p1"]);
+  assert.equal(reportRecorte.totals.total, "10.00");
+  const exportRecorte = await service.requestExport(actor, recorte, "csv");
+  assert.equal(exportRecorte.status, 202);
+  await Promise.all(scheduled);
+  const downloadRecorte = await service.getExport(actor, (exportRecorte as { jobId?: string }).jobId!);
+  assert.equal(downloadRecorte.status, 200);
+  const csvRecorte = (downloadRecorte as { file?: { body: Buffer } }).file!.body.toString("utf8").trim().split("\r\n");
+  assert.deepEqual(csvRecorte.slice(1, -1).map((line) => line.split(",")[0]), ['"p1"']);
+  assert.ok(csvRecorte.at(-1)?.endsWith('"10.00"'));
+
+  // A fonte de prova recebeu o alcance EFETIVO em toda chamada — nunca o cru (só o pátio antigo).
+  assert.ok(recebidos.length >= 4, `esperava >= 4 leituras de alcance, vieram ${recebidos.length}`);
+  for (const entrada of recebidos) {
+    assert.equal(entrada.organizationWide, true, `a fonte recebeu alcance cru em ${entrada.kind}`);
+    assert.deepEqual(entrada.yards, [], `a fonte recebeu alcance cru em ${entrada.kind}`);
+  }
+});
