@@ -959,6 +959,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/service-order-link/options": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/settlement-receipt/:id": {
   "classe": "LEITURA",
   "n": 1

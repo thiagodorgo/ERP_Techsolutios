@@ -82,6 +82,7 @@
     "GET /api/v1/impound-processes/:processId/release/carrier-check",
     "GET /api/v1/impound-processes/:processId/release/legacy-billed-period",
     "GET /api/v1/impound-processes/:processId/release/term",
+    "GET /api/v1/impound-processes/:processId/service-order-link/options",
     "GET /api/v1/impound-processes/:processId/verify",
     "GET /api/v1/impound-processes/:processId/yard-checklist-comparison",
     "GET /api/v1/impound-processes/:processId/yard-transfer-options",

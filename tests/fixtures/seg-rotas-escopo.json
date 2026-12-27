@@ -202,6 +202,7 @@
   "GET /api/v1/impound-processes/:processId/release/legacy-billed-period": {"escopo":"PATIO","prova":"src/modules/release/release.service.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/:processId/release/legacy-billed-period/review": {"escopo":"PATIO","prova":"src/modules/charging/charge.process-access.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/:processId/release/term": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/impound-processes/:processId/service-order-link/options": {"escopo":"PATIO","prova":"src/modules/impound/impound-prisma.repository.ts#canAccessRequiredYard"},
   "GET /api/v1/impound-processes/:processId/settlement-receipt/:id": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/settlement-receipt/:id/logo": {"escopo":"PATIO","prova":"src/modules/charging/charge.process-access.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/:processId/settlement-receipts": {"escopo":"PATIO","prova":"src/modules/charging/charge.process-access.ts#canAccessScopedResource"},

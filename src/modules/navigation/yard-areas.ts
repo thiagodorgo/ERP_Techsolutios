@@ -390,6 +390,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-leg-m10-03-service-order-link-db.test.ts",
   }, [
     "PUT /impound-processes/:processId/service-order-link",
+    "GET /impound-processes/:processId/service-order-link/options",
   ]),
   ...area({
     area: "entrada", class: "SEPARA", owner: null,
