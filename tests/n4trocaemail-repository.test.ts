@@ -178,7 +178,7 @@ test("administrador fora do pátio não solicita troca", async () => {
   const writes: string[] = [];
   const tx = {
     $executeRaw: async (parts: TemplateStringsArray) => { writes.push(parts.join("?")); return 1; },
-    $queryRaw: async () => [],
+    $queryRaw: async (parts: TemplateStringsArray) => parts.join("?").includes("FROM tenants") ? [{ status: "active" }] : [],
     user: { findFirst: async (args: any) => {
       if (args.select?.role_assignments) return { role_assignments: args.where.id === actorUserId ? [{ role: { key: "tenant_admin", role_permissions: [] } }] : [], permission_grants: [] };
       if (args.select?.email) return { email: "old@example.test" };

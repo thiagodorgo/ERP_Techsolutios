@@ -5,7 +5,7 @@
 // da hierarquia na confirmação (quem pediu ainda pode administrar o alvo; senão o pedido não vale e nada muda).
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
-import { administradorDe, desmontarSessaoReal, montarSessaoReal, novaOrganizacao, novoUsuario, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+import { administradorDe, desmontarSessaoReal, montarSessaoReal, novaOrganizacao, novoUsuario, papelGlobal, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "prisma";
 process.env.LOG_LEVEL = "silent";
@@ -74,6 +74,7 @@ test("S1: convite aberto no e-mail velho não cria senha depois da troca; novo c
 
 test("S1b: criada pela rota com convite aberto no e-mail errado — aceitar o convite velho não vale depois da troca", async () => {
   const velho = `erradob-${S}@example.test`, novo = `certob-${S}@example.test`;
+  await papelGlobal(h, "viewer", "tenant");
   const cr = await post("/users", { name: "Pessoa Convidada", email: velho, cpf: "52998224725", roles: ["viewer"], scopes: [{ scope_type: "ORGANIZATION" }] }, adm.headers);
   const id = cr.b.data?.user?.id ?? cr.b.data?.id ?? cr.b.user?.id;
   assert.ok(id, `criar pela rota: ${cr.status} ${cr.t.slice(0, 300)}`);
