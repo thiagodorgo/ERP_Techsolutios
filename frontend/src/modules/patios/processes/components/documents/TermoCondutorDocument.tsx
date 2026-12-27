@@ -1,21 +1,45 @@
 import { BranchLetterhead, TERMO_TEXT_FILL } from "../../../../registry/branches/components/BranchLetterhead";
 import type { ExitDocumentPayload } from "../../exit-documents.types";
 import { ExitSheet, SheetText } from "./AutorizacaoTransporteDocument";
+import { NBSP, TERMO_STEPS, TermoParagraphText, joinParts, paragraphEnd, placeParagraph, termoDate, type TermoStep } from "./termoTexto";
 
-// B-LEG-M08-06b — a folha do Termo de Responsabilidade do condutor no MOLDE do sistema velho
-// (D-DONO-0512-IMPRESSOS-IGUAL-LEGADO): A4 em pt, y = linha de base, cinza 40, mesma ordem, texto fixo byte a byte.
-// O timbre é o do termo (`BranchLetterhead` variante "termo": razão social, CNPJ, endereço, telefone e e-mail). Sem
-// pessoa (decisão do dono de 12/12): os campos do condutor ficam em BRANCO, para preencher à mão, como no velho — nome,
-// CPF, endereço e a linha do nome do proprietário nunca recebem dado da carga.
+// B-LEG-M08-06b / B-LEG-M02-12 — a folha do Termo de Responsabilidade do condutor. O sistema velho rege o MOLDE
+// (D-DONO-0512-IMPRESSOS-IGUAL-LEGADO: A4 em pt, y = linha de base, cinza 40, mesmos campos e mesma ordem); o português é
+// corrigido e o texto corrido sai justificado (decisão do dono de 16/12). O timbre é o do termo (`BranchLetterhead`
+// variante "termo"). Sem pessoa (decisão do dono de 12/12): os campos do condutor ficam em BRANCO, para preencher à mão,
+// e nunca recebem dado da carga.
 
 const BODY_SIZE = 10;
+/** Limite da assinatura: a linha do RG fica acima da "Observação". */
+const LAST_RG_Y = 680;
+
+function layout(statementText: string, awarenessText: string, spec: TermoStep) {
+  const statement = placeParagraph(statementText, 210, spec);
+  const awareness = placeParagraph(awarenessText, Math.max(310, paragraphEnd(statement) + 2 * spec.step), spec);
+  const dateY = Math.max(420, paragraphEnd(awareness) + 60);
+  const signatureY = Math.max(520, dateY + 70);
+  return { statement, awareness, dateY, signatureY };
+}
 
 export function TermoCondutorDocument({ payload, logoUrl }: { readonly payload: ExitDocumentPayload; readonly logoUrl: string | null }) {
   const { process, print } = payload;
-  const vehicleLine = `veículo (marca/modelo) ${process.vehicleBrand} ${process.vehicleModel} de cor ${process.vehicleColor}, placa ${process.vehiclePlate}.`;
-  const yardLine = `${print.issuer.legalName}, ${print.yard.name}, ${print.yard.street}, ${print.yard.number}, ${print.yard.neighborhood}, `;
-  const yardCityLine = `${print.yard.city}, ${print.yard.state} ___________________________.`;
-  const placeDate = `${print.yard.city}, em ${print.issuedDateLong}.`;
+  const depot = joinParts(print.issuer.legalName, print.yard.name, print.yard.street, print.yard.number, print.yard.neighborhood, print.yard.city, print.yard.state);
+  const statementText =
+    `veículo (marca/modelo) ${process.vehicleBrand} ${process.vehicleModel}, de cor ${process.vehicleColor}, placa ${process.vehiclePlate}, ` +
+    `comprometo-me a apresentar o veículo regularizado PARA FINS ________________, retornando ao depósito da empresa ` +
+    `${depot}${NBSP}___________________________.`;
+  const awarenessText =
+    "Outrossim, fico ciente de que, em caso de não cumprimento do estabelecido acima, sujeito-me à aplicação das medidas " +
+    "administrativas, civis e penais previstas na legislação em vigor.";
+  const fits = TERMO_STEPS.map((spec) => layout(statementText, awarenessText, spec));
+  const { statement, awareness, dateY, signatureY } = fits.find((option) => option.signatureY + 40 <= LAST_RG_Y) ?? fits[fits.length - 1];
+  const observation = placeParagraph(
+    "1) Fica o condutor/proprietário ciente de que o referido veículo está sendo liberado para o fim específico de " +
+      "regularização das irregularidades, que deverão ser sanadas dentro do prazo determinado;",
+    720,
+    TERMO_STEPS[0],
+  );
+  const placeDate = `${print.yard.city}, em ${termoDate(print.issuedDateLong)}.`;
 
   return (
     <ExitSheet kind="termo-condutor">
@@ -40,45 +64,29 @@ export function TermoCondutorDocument({ payload, logoUrl }: { readonly payload: 
       </g>
       <g data-grupo="corpo">
         <SheetText campo="eu_condutor" x={30} y={150} size={BODY_SIZE}>
-          Eu, _______________________________________________, portador do CPF nº_____________________________
+          Eu, ______________________________________________, portador do CPF nº _____________________________,
         </SheetText>
         <SheetText campo="residente" x={30} y={170} size={BODY_SIZE}>
-          residente na rua ______________________________________, nº _______, Bairro ____________________________
+          residente na rua ______________________________________, nº _______, bairro ____________________________,
         </SheetText>
         <SheetText campo="municipio" x={30} y={190} size={BODY_SIZE}>
-          {"município de ___________________________/_____, fone nº ( _____ )__________________________, proprietário do "}
+          município de __________________________/_____, fone nº ( _____ ) __________________________, proprietário do
         </SheetText>
-        <SheetText campo="veiculo" x={30} y={210} size={BODY_SIZE}>
-          {vehicleLine}
-        </SheetText>
-        <SheetText campo="compromisso" x={30} y={230} size={BODY_SIZE}>
-          Comprometo-me a apresentar o veículo regularizado PARA FINS ________________, retornando ao depósito da empresa
-        </SheetText>
-        <SheetText campo="patio" x={30} y={250} size={BODY_SIZE}>
-          {yardLine}
-        </SheetText>
-        <SheetText campo="patio_cidade" x={30} y={270} size={BODY_SIZE}>
-          {yardCityLine}
-        </SheetText>
-        <SheetText campo="outrossim" x={30} y={310} size={BODY_SIZE}>
-          Outrossim, fico ciente de que o não cumprimento do estabelecido acima, sujeita-me a aplicação das medidas
-        </SheetText>
-        <SheetText campo="administrativas" x={30} y={330} size={BODY_SIZE}>
-          administrativas, civis e penais previstas na legislação em vigor.
-        </SheetText>
-        <SheetText campo="local_data" x={130} y={420} size={BODY_SIZE}>
+        <TermoParagraphText campo="compromisso" paragraph={statement} />
+        <TermoParagraphText campo="ciencia" paragraph={awareness} />
+        <SheetText campo="local_data" x={130} y={dateY} size={BODY_SIZE}>
           {placeDate}
         </SheetText>
       </g>
       <g data-grupo="assinatura">
         {/* A linha do nome do condutor/proprietário sai em branco (para assinar e escrever à mão), nunca da carga. */}
-        <text x={130} y={520} fontSize={BODY_SIZE} fontWeight="normal" fill={TERMO_TEXT_FILL} data-campo="nome_pessoa_branco" xmlSpace="preserve">
+        <text x={130} y={signatureY} fontSize={BODY_SIZE} fontWeight="normal" fill={TERMO_TEXT_FILL} data-campo="nome_pessoa_branco" xmlSpace="preserve">
           ________________________________________
         </text>
-        <SheetText campo="nome_proprietario" x={130} y={540} size={BODY_SIZE}>
+        <SheetText campo="nome_proprietario" x={130} y={signatureY + 20} size={BODY_SIZE}>
           Nome do Proprietário:
         </SheetText>
-        <SheetText campo="rg" x={130} y={560} size={BODY_SIZE}>
+        <SheetText campo="rg" x={130} y={signatureY + 40} size={BODY_SIZE}>
           RG:
         </SheetText>
       </g>
@@ -86,12 +94,7 @@ export function TermoCondutorDocument({ payload, logoUrl }: { readonly payload: 
         <SheetText campo="observacao" x={30} y={700} size={BODY_SIZE}>
           Observação:
         </SheetText>
-        <SheetText campo="observacao_1" x={30} y={720} size={BODY_SIZE}>
-          1) Fica o condutor/proprietário ciente que o referido veículo está sendo liberado para o fim específico de regularização
-        </SheetText>
-        <SheetText campo="observacao_1b" x={30} y={740} size={BODY_SIZE}>
-          das irregularidades, que deverão ser sanadas dentro do prazo determinado;
-        </SheetText>
+        <TermoParagraphText campo="observacao_1" paragraph={observation} />
         <SheetText campo="observacao_2" x={30} y={760} size={BODY_SIZE}>
           2) Fica proibida a livre circulação do veículo.
         </SheetText>

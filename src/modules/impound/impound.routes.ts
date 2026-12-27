@@ -800,7 +800,10 @@ export function createImpoundRouter(
   router.post(
     "/impound-processes/:processId/documents/:documentType/issue-and-print",
     requirePermission("screen:patios:termos:imprimir"),
-    requirePermission("release:process"),
+    (request, response, next) => {
+      const permission = request.params.documentType === "ENTRY_INSPECTION_TERM" ? "impound:inspect" : "release:process";
+      void requirePermission(permission)(request, response, next);
+    },
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await documentController.issueAndPrintDocument(request));
     }),

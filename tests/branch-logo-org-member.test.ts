@@ -251,3 +251,72 @@ test("T-logo-08: yardId inválido é 400 antes do leitor, sem papel é 403", asy
     } finally { repo.findYardBranchId = original; }
   });
 });
+
+test("T-logo-09: operador de liberação recebe o SVG guardado após a troca do logo", async () => {
+  await withFixture(async (f) => {
+    const { createMemoryBranchService } = await import("../src/modules/branches/branch.service.js");
+    const { getMemoryAttachmentRepositoryForTests } = await import("../src/modules/attachments/attachment.service.js");
+    const { EXIT_DOCUMENT_LOGO_RETENTION } = await import("../src/modules/attachments/attachment.repository.js");
+    const service = createMemoryBranchService();
+    const branchId = f.branches[0]!;
+    const actor = { tenantId: ORG_A, userId: f.users.get(`${ORG_A}:manager`)!.id, roles: ["manager"], permissions: ROLE_PERMISSIONS.manager } as never;
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>');
+    const old = await service.uploadLogo(actor, branchId, { entityType: "", entityId: "", file: uploadFile(svg, "antigo.svg", "image/svg+xml") });
+    assert.equal(getMemoryAttachmentRepositoryForTests().markRetainedForBranchDocument(ORG_A, branchId, old.attachment.id, EXIT_DOCUMENT_LOGO_RETENTION.DRIVER_TERM), true);
+    const current = await service.uploadLogo(actor, branchId, { entityType: "", entityId: "", file: uploadFile(PNG_BYTES, "atual.png", "image/png") });
+    const h = headers(f, 0, "legacy_release_operator");
+    const path = `/branches/${branchId}/logo`;
+    assert.equal((await image(f, `/attachments/${old.attachment.id}/download`, h)).status, 403);
+    const historical = await image(f, `${path}?attachmentId=${old.attachment.id}`, h);
+    assert.equal(historical.status, 200);
+    assert.match(historical.type, /^image\/svg\+xml(?:;|$)/);
+    assert.deepEqual(historical.bytes, svg);
+    for (const currentPath of [path, `${path}?attachmentId=${current.attachment.id.toUpperCase()}`]) {
+      const logo = await image(f, currentPath, h);
+      assert.equal(logo.status, 200);
+      assert.deepEqual(logo.bytes, PNG_BYTES);
+    }
+    await service.removeLogo(actor, branchId);
+    assert.equal((await image(f, path, h)).status, 404);
+    assert.deepEqual(await image(f, `${path}?attachmentId=${old.attachment.id}`, h), historical);
+  });
+});
+
+test("T-logo-10: logo por ID exige o vínculo com a organização e a filial, e a retenção do histórico", async () => {
+  await withFixture(async (f) => {
+    const { createMemoryBranchService, getMemoryBranchRepositoryForTests } = await import("../src/modules/branches/branch.service.js");
+    const { getMemoryAttachmentRepositoryForTests } = await import("../src/modules/attachments/attachment.service.js");
+    const { EXIT_DOCUMENT_LOGO_RETENTION } = await import("../src/modules/attachments/attachment.repository.js");
+    const service = createMemoryBranchService();
+    const branchId = f.branches[0]!;
+    const retainedLogo = f.logoAttachmentIds[0]!;
+    const actor = { tenantId: ORG_A, userId: f.users.get(`${ORG_A}:manager`)!.id, roles: ["manager"], permissions: ROLE_PERMISSIONS.manager } as never;
+    const otherBranch = await service.create(actor, { ...FILIAL_COMPLETA, name: "Outra filial", code: "OUT" });
+    const { attachment: otherLogo } = await service.uploadLogo(actor, otherBranch.id, {
+      entityType: "", entityId: "", file: uploadFile(PNG_BYTES, "outro.png", "image/png"),
+    });
+    const repo = getMemoryAttachmentRepositoryForTests();
+    assert.equal(repo.markRetainedForBranchDocument(ORG_A, otherBranch.id, otherLogo.id, EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM), true);
+    assert.equal(repo.markRetainedForBranchDocument(ORG_A, branchId, retainedLogo, EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM), true);
+    assert.equal(repo.markRetainedForBranchDocument(ORG_B, f.branches[1]!, f.logoAttachmentIds[1]!, EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM), true);
+    // Deixa um anexo da própria filial no storage, sem vínculo atual e sem retenção.
+    const { attachment: unretained } = await service.uploadLogo(actor, branchId, {
+      entityType: "", entityId: "", file: uploadFile(PNG_BYTES, "sem-retencao.png", "image/png"),
+    });
+    await getMemoryBranchRepositoryForTests().update({ tenantId: ORG_A, branchId, logoAttachmentId: retainedLogo });
+    const h = headers(f, 0, "legacy_release_operator");
+    const path = `/branches/${branchId}/logo`;
+    const missing = await image(f, `${path}?attachmentId=${randomUUID()}`, h);
+    assert.equal(missing.status, 404, "ID inexistente");
+    for (const [label, id] of [["outra filial", otherLogo.id], ["outra organização", f.logoAttachmentIds[1]], ["sem retenção", unretained.id]]) {
+      const response = await image(f, `${path}?attachmentId=${id}`, h);
+      assert.equal(response.status, 404, label);
+      assert.deepEqual(response, missing, label);
+    }
+    for (const query of ["attachmentId=abc", "attachmentId=", `attachmentId=${retainedLogo}&attachmentId=${retainedLogo}`]) {
+      const malformed = await image(f, `${path}?${query}`, h);
+      assert.equal(malformed.status, 400, query);
+      assert.equal(JSON.parse(malformed.bytes.toString("utf8")).error.code, "BRANCH_INVALID");
+    }
+  });
+});

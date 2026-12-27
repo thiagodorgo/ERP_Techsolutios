@@ -164,7 +164,7 @@ if (!adminUrl) {
       const baseUrl = `http://127.0.0.1:${(appServer.address() as AddressInfo).port}`;
       const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email, roles: [papel.key] });
       const authHeaders = { authorization: `Bearer ${token}`, "content-type": "application/json" };
-      const rota = `${baseUrl}/api/v1/impound-processes/${processId}/exit-documents/driver-term/prints`;
+      const rota = `${baseUrl}/api/v1/impound-processes/${processId}/exit-documents/transport-authorization/prints`;
       const countPrints = async (): Promise<number> => {
         const rows = (await admin.$queryRawUnsafe(
           `SELECT count(*)::int AS n FROM process_document_prints WHERE tenant_id = $1::uuid`,

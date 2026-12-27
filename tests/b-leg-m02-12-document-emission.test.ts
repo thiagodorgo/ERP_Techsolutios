@@ -350,6 +350,9 @@ async function withEmissionController(callback: (context: EmissionControllerCont
   const controller = new ImpoundDocumentController(async () => service);
   const tenantId = randomUUID();
   const userId = randomUUID();
+  const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId,
+    scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
 
   try {
     await callback({
@@ -359,7 +362,7 @@ async function withEmissionController(callback: (context: EmissionControllerCont
           body,
           // O ator é a Liberação com a tela de impressão concedida à pessoa: libera, vê o débito e quita. O valor do arremate
           // pede as duas últimas (canReadNonDebtMoney); quem só vê débito recebe vazio: tests/b-operador-ve-debitos.test.ts.
-          tenantContext: { tenantId, userId, roles: [], permissions: ["release:process", "charging:read", "charging:settle"] },
+          tenantContext: { tenantId, userId, roles: [], permissions: ["screen:patios:termos:imprimir", "release:process", "charging:read", "charging:settle"] },
         } as unknown as import("express").Request;
         const result = await controller.issueAndPrintDocument(request);
         return result as { status: number; data: { document: Record<string, any>; print: Record<string, any> } };
