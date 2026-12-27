@@ -357,6 +357,7 @@
  "GET /api/v1/reports/billing/export": "{finance}",
  "GET /api/v1/reports/billing/exports/:exportJobId": "{finance}",
  "GET /api/v1/reports/cash-flow-projection": "{finance}",
+ "GET /api/v1/reports/cash-flow-projection/items": "{finance}",
  "GET /api/v1/reports/exports/:exportJobId": "{finance}",
  "GET /api/v1/reports/financial-titles": "{finance}",
  "GET /api/v1/reports/financial-titles/export": "{finance}",

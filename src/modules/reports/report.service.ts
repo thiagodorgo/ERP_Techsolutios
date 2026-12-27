@@ -2,7 +2,7 @@ import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { buildCashFlowProjection } from "./report.cash-flow.js";
 import { parseCashFlowProjectionFilters } from "./report.validators.js";
-import type { CashFlowProjectionFilters, CashFlowProjectionResult } from "./report.types.js";
+import type { CashFlowProjectionFilters, CashFlowProjectionItemsResult, CashFlowProjectionQuery, CashFlowProjectionResult } from "./report.types.js";
 import { parseStockCapDays, stockCappedDueCents, stockDays, stockIntegralDueCents } from "../charging/charge.stock.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -36,12 +36,24 @@ export class ReportService {
   }
 
   async listCashFlowProjection(actor: ReportActor, filters: CashFlowProjectionFilters, now: Date = new Date(this.clock())): Promise<CashFlowProjectionResult> {
+    const input = await this.projectionQuery(actor, filters, now);
+    return buildCashFlowProjection(input, await this.repository.getCashFlowProjection(input));
+  }
+
+  // B-LEG-M04-06 (06a, corte dos itens) — o detalhe que explica a série: MESMOS filtros, MESMA redução de
+  // acesso e MESMA data-base (o helper privado comum impede divergência, plano §5.2); só acrescenta a
+  // paginação (limit/offset já validados pelo parsePagination). A autoridade continua no ator.
+  async listCashFlowProjectionItems(actor: ReportActor, filters: CashFlowProjectionFilters, pagination: { limit: number; offset: number }, now: Date = new Date(this.clock())): Promise<CashFlowProjectionItemsResult> {
+    const input = await this.projectionQuery(actor, filters, now);
+    return this.repository.listCashFlowProjectionItems({ ...input, limit: pagination.limit, offset: pagination.offset });
+  }
+
+  private async projectionQuery(actor: ReportActor, filters: CashFlowProjectionFilters, now: Date): Promise<CashFlowProjectionQuery> {
     const parsed = parseCashFlowProjectionFilters({ ...filters });
     const today = deriveBusinessDate(now);
     if (parsed.from < today) throw new ReportError(422, "projection_from_in_past", "projection_from_in_past", "A data inicial não pode estar no passado.");
     const scope = await this.scope(actor);
-    const input = { ...parsed, tenantId: actor.tenantId, today, organizationWide: scope.organizationWide, allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds] };
-    return buildCashFlowProjection(input, await this.repository.getCashFlowProjection(input));
+    return { ...parsed, tenantId: actor.tenantId, today, organizationWide: scope.organizationWide, allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds] };
   }
 
   async listFinancialTitles(actor: ReportActor, filters: FinancialReportFilters, pagination: { limit: number; offset: number }) {

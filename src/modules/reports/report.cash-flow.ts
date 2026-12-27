@@ -1,5 +1,5 @@
 import { BUSINESS_TIMEZONE, deriveBusinessDate } from "../../config/business-time.js";
-import { ReportError, type CashFlowProjectionQuery, type CashFlowProjectionRepositoryResult, type CashFlowProjectionResult, type ProjectionAccount, type ProjectionData, type ProjectionYard } from "./report.types.js";
+import { ReportError, type CashFlowProjectionItem, type CashFlowProjectionItemsQuery, type CashFlowProjectionItemsResult, type CashFlowProjectionQuery, type CashFlowProjectionRepositoryResult, type CashFlowProjectionResult, type ProjectionAccount, type ProjectionData, type ProjectionYard } from "./report.types.js";
 
 // Centavos BigInt: nunca há conversão de dinheiro por Number nem soma de ponto flutuante.
 export function projectionCents(value: string): bigint {
@@ -91,4 +91,54 @@ export function buildCashFlowProjection(input: CashFlowProjectionQuery, source: 
     if (date === input.to) break;
   }
   return { period: { from: input.from, to: input.to, timezone: BUSINESS_TIMEZONE }, currency: input.currency, consolidated: source.consolidated, openingConfirmedBalance: source.openingConfirmedBalance, totals: serialize(totals), overdueOpen: { receivable: projectionMoney(receivable), payable: projectionMoney(payable), count }, days };
+}
+
+// ---------------------------------------------------------------------------
+// B-LEG-M04-06 (06a, corte dos itens) — detalhe paginado que explica a série.
+// Recebe as linhas JÁ recortadas pelo predicado canônico da série (mesmo acesso, mesma transação/RLS)
+// e aplica SOMENTE a janela [from, to], a ordenação determinística (date ASC, kind ASC — confirmado
+// antes de previsto —, sourceId ASC) e a paginação, depois dos filtros. `total` e `totalAmount` valem
+// para o conjunto filtrado inteiro, inclusive em página vazia; soma em centavos BigInt, nunca Number.
+// Vencidos anteriores à data-base não viram item: permanecem só no agregado `overdueOpen` da série.
+// ---------------------------------------------------------------------------
+function titleItemDirection(direction: string): "in" | "out" {
+  if (direction === "receivable") return "in";
+  if (direction === "payable") return "out";
+  throw new Error("invalid_title_direction");
+}
+function entryItemDirection(direction: string): "in" | "out" {
+  if (direction === "in" || direction === "out") return direction;
+  throw new Error("invalid_entry_direction");
+}
+function compareItems(left: CashFlowProjectionItem, right: CashFlowProjectionItem): number {
+  if (left.date !== right.date) return left.date < right.date ? -1 : 1;
+  if (left.kind !== right.kind) return left.kind < right.kind ? -1 : 1; // "confirmed" < "forecast"
+  if (left.sourceId !== right.sourceId) return left.sourceId < right.sourceId ? -1 : 1;
+  return 0;
+}
+
+export function projectionItemsFromRows(input: CashFlowProjectionItemsQuery, source: Pick<CashFlowProjectionRepositoryResult, "titles" | "entries">): CashFlowProjectionItemsResult {
+  const items: CashFlowProjectionItem[] = [];
+  let totalAmount = 0n;
+  for (const title of source.titles) {
+    if (title.dueDate < input.from || title.dueDate > input.to) continue;
+    const remaining = projectionCents(title.amount) - projectionCents(title.paidAmount); // âncora M-PROJ-ITENS-01
+    if (remaining <= 0n) continue;
+    items.push({ source: "title", sourceId: title.id, date: title.dueDate, direction: titleItemDirection(title.direction), kind: "forecast", amount: projectionMoney(remaining), currency: title.currency, description: title.description ?? null, partyName: title.partyName ?? null });
+    totalAmount += remaining;
+  }
+  for (const entry of source.entries) {
+    const date = deriveBusinessDate(entry.occurredAt);
+    if (date !== input.today || date < input.from || date > input.to) continue;
+    const amount = projectionCents(entry.amount);
+    items.push({ source: "entry", sourceId: entry.id, date, direction: entryItemDirection(entry.direction), kind: "confirmed", amount: projectionMoney(amount), currency: entry.currency, description: entry.description ?? null, partyName: null });
+    totalAmount += amount;
+  }
+  items.sort(compareItems);
+  return { items: items.slice(input.offset, input.offset + input.limit), total: items.length, totalAmount: projectionMoney(totalAmount), limit: input.limit, offset: input.offset };
+}
+
+export function projectionItemsFromMemory(input: CashFlowProjectionItemsQuery, data: ProjectionData): CashFlowProjectionItemsResult {
+  const { titles, entries } = projectionFromMemory(input, data);
+  return projectionItemsFromRows(input, { titles, entries });
 }

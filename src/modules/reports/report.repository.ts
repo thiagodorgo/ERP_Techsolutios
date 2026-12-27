@@ -1,9 +1,9 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { queryCashFlowProjection } from "./report.cash-flow.repository.js";
-import { projectionFromMemory } from "./report.cash-flow.js";
-import type { CashFlowProjectionQuery, CashFlowProjectionRepositoryResult, ProjectionData } from "./report.types.js";
+import { queryCashFlowProjection, queryCashFlowProjectionItems } from "./report.cash-flow.repository.js";
+import { projectionFromMemory, projectionItemsFromMemory } from "./report.cash-flow.js";
+import type { CashFlowProjectionItemsQuery, CashFlowProjectionItemsResult, CashFlowProjectionQuery, CashFlowProjectionRepositoryResult, ProjectionData } from "./report.types.js";
 import { parseStockSuspensions, STOCK_CAP_DAYS_SETTING_KEY, stockTermNumber } from "../charging/charge.stock.js";
 import { ENTRY_YARD_ID_SQL } from "../impound/impound-yard-transfer.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
@@ -25,6 +25,7 @@ import type {
 
 export interface ReportRepository {
   getCashFlowProjection(input: CashFlowProjectionQuery): Promise<CashFlowProjectionRepositoryResult>;
+  listCashFlowProjectionItems(input: CashFlowProjectionItemsQuery): Promise<CashFlowProjectionItemsResult>;
   listFinancialTitles(input: FinancialReportQuery): Promise<FinancialReportResult>;
   listStock(input: StockReportQuery): Promise<StockRepositoryResult>;
   listScopes(tenantId: string, scope: { organizationWide: boolean; branchIds: readonly string[]; yardIds: readonly string[]; authorityIds: readonly string[] }): Promise<ReportScopeOptions>;
@@ -35,6 +36,8 @@ export class PrismaReportRepository implements ReportRepository {
   constructor(private readonly client: PrismaClient) {}
 
   getCashFlowProjection(input: CashFlowProjectionQuery): Promise<CashFlowProjectionRepositoryResult> { return queryCashFlowProjection(this.client, input); }
+
+  listCashFlowProjectionItems(input: CashFlowProjectionItemsQuery): Promise<CashFlowProjectionItemsResult> { return queryCashFlowProjectionItems(this.client, input); }
 
   listFinancialTitles(input: FinancialReportQuery): Promise<FinancialReportResult> {
     registerQueriedFinancialSpec(input.spec);
@@ -206,10 +209,15 @@ export class PrismaReportRepository implements ReportRepository {
 export class InMemoryReportRepository implements ReportRepository {
   private projectionData = new Map<string, ProjectionData>();
   lastProjectionQuery: CashFlowProjectionQuery | undefined;
+  lastProjectionItemsQuery: CashFlowProjectionItemsQuery | undefined;
   setProjectionData(tenantId: string, data: ProjectionData): void { this.projectionData.set(tenantId, data); }
   async getCashFlowProjection(input: CashFlowProjectionQuery): Promise<CashFlowProjectionRepositoryResult> {
     this.lastProjectionQuery = input;
     return projectionFromMemory(input, this.projectionData.get(input.tenantId) ?? { yards: [], accounts: [], entries: [], titles: [] });
+  }
+  async listCashFlowProjectionItems(input: CashFlowProjectionItemsQuery): Promise<CashFlowProjectionItemsResult> {
+    this.lastProjectionItemsQuery = input;
+    return projectionItemsFromMemory(input, this.projectionData.get(input.tenantId) ?? { yards: [], accounts: [], entries: [], titles: [] });
   }
   private rows: { tenantId: string; row: FinancialReportRow }[] = [];
   readonly audits: { tenantId: string; actorUserId: string; metadata: Prisma.InputJsonObject }[] = [];
@@ -277,7 +285,7 @@ export class InMemoryReportRepository implements ReportRepository {
   }
   async listScopes(_tenantId: string, scope: { organizationWide: boolean }): Promise<ReportScopeOptions> { return { organizationWide: scope.organizationWide, branches: [], yards: [], authorities: [] }; }
   async recordExport(tenantId: string, actorUserId: string, metadata: Prisma.InputJsonObject): Promise<void> { this.audits.push({ tenantId, actorUserId, metadata }); }
-  reset(): void { this.projectionData.clear(); this.lastProjectionQuery = undefined; this.rows = []; this.audits.length = 0; this.lastQuery = undefined; this.financialQueries.length = 0; this.stockProcesses = []; this.stockCharges.clear(); this.stockCapDays.clear(); this.lastStockQuery = undefined; }
+  reset(): void { this.projectionData.clear(); this.lastProjectionQuery = undefined; this.lastProjectionItemsQuery = undefined; this.rows = []; this.audits.length = 0; this.lastQuery = undefined; this.financialQueries.length = 0; this.stockProcesses = []; this.stockCharges.clear(); this.stockCapDays.clear(); this.lastStockQuery = undefined; }
 }
 
 function financialWhere(input: FinancialReportQuery): Prisma.FinancialTitleWhereInput {

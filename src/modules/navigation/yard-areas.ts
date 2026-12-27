@@ -791,13 +791,15 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /reports/stock",
   ]),
-  // Projeção de caixa (B-LEG-M04-06): soma só os pátios e as contas que a pessoa alcança.
+  // Projeção de caixa (B-LEG-M04-06): soma só os pátios e as contas que a pessoa alcança. O detalhe
+  // (/items) tem o mesmo recorte e as mesmas duas chaves da série.
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
     reach: ["reports:money:read", "reports:read"],
     evidence: "tests/b-leg-m04-06-cash-flow-projection.test.ts",
   }, [
     "GET /reports/cash-flow-projection",
+    "GET /reports/cash-flow-projection/items",
   ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
