@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 90,
+  "rotasTotal": 91,
   "telas": {
     "/login": [
       "header-ausente",
@@ -22,6 +22,9 @@
       "desatualizado"
     ],
     "/reset-password": [
+      "desatualizado"
+    ],
+    "/confirm-email-change": [
       "desatualizado"
     ],
     "/select-context": [
