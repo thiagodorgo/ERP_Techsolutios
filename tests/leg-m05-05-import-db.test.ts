@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test, { after, before } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
@@ -9,6 +10,9 @@ import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { toLegacyArchiveRecordDto } from "../src/modules/legacy-archive/legacy-archive.dto.js";
+import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
+import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import type { M05ArchiveInput } from "../src/modules/legacy-import/importers/m05.import.js";
 import { LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES } from "../src/modules/legacy-import/importers/m05.js";
@@ -139,6 +143,60 @@ assert.ok(connectionString, "B-LEG-M05-05 -db exige DATABASE_URL em Postgres pr�
     const after = await admin.historicalRecord.findUnique({ where: { tenant_id_source_table_source_key: { tenant_id: tenantA, source_table: "patios", source_key: "1" } } });
     assert.equal(after!.integrity_sha256, saved!.integrity_sha256);
     assert.equal((after!.payload as Record<string, unknown>).pa_descricao, null);
+  });
+
+  test("T-46 E02 -db: só teste encerra, percentual inválido na mesma linha bloqueia", async () => {
+    const runner = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(role.client as PrismaClient));
+    const columns = compileLegacyColumnPlan(
+      readFileSync("docs/migracao-legado/inventario-esquema-m14.csv", "utf8")
+        .trimEnd().split(/\r?\n/).slice(1).map((line) => {
+          const fields = line.split(";");
+          return { itemId: fields[0]!, description: fields[3]!, usage: fields[5]! };
+        }),
+    );
+    // Manifesto M14 completo e vazio para isolar as ocorrências da projeção M05.
+    const tables = [...new Set(columns.map(({ table }) => table))].map((name) => ({
+      name, keyColumns: [columns.find(({ table }) => table === name)!.column], rows: [],
+    }));
+    const run = (sourceKey: string, percent: string) => runner.run({
+      tenantId: tenantA, sourceSystem, sourceSnapshot: `m05-e02-${sourceKey}`,
+      extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: "archive",
+      columns, tables, manifest: Object.fromEntries(tables.map(({ name }) => [name, 0])),
+      sourceOrganizationMapVersion: "synthetic-v1", sourceOrganizationMap: {},
+      m05Projection: {
+        inventory: inventory(),
+        rows: { patio_split: [row("patio_split", sourceKey, { ps_nome_pessoa: "Teste", ps_perc: percent })] },
+      },
+    });
+    const issuesFor = (id: string) => admin.legacyImportIssue.findMany({
+      where: { tenant_id: tenantA, import_batch_id: id },
+      select: { issue_code: true, severity: true, source_key_ref: true },
+      orderBy: { issue_code: "asc" },
+    });
+
+    const closed = await run("46", "40");
+    assert.equal(closed.state, "done");
+    assert.deepEqual(await issuesFor(closed.id), [{
+      issue_code: "M05_E02", severity: "info", source_key_ref: legacyIssueKeyRef(sourceSystem, "patio_split", "46"),
+    }]);
+    const saved = await admin.historicalRecord.findFirstOrThrow({
+      where: { tenant_id: tenantA, import_batch_id: closed.id, source_table: "patio_split", source_key: "46" },
+    });
+    const dto = toLegacyArchiveRecordDto(saved);
+    assert.equal(dto.recordClass, "test");
+    assert.equal(dto.payload.ps_nome_pessoa, "Teste");
+    assert.equal(dto.payload.ps_perc, "40");
+
+    await assert.rejects(run("47", "101"), /legacy_import_blocking_issues_open/);
+    const blocked = await admin.legacyImportBatch.findFirstOrThrow({
+      where: { tenant_id: tenantA, source_snapshot: "m05-e02-47" },
+    });
+    assert.equal(blocked.state, "failed");
+    const ref = legacyIssueKeyRef(sourceSystem, "patio_split", "47");
+    assert.deepEqual(await issuesFor(blocked.id), [
+      { issue_code: "M05_E02", severity: "info", source_key_ref: ref },
+      { issue_code: "M05_E06", severity: "blocking", source_key_ref: ref },
+    ]);
   });
 
   test("N3 -db: mapa operacional em outra organização não satisfaz o hasMap de A", async () => {

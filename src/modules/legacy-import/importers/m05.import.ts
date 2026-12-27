@@ -100,7 +100,7 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
         recordClass: isTest ? "test" : transformed.record.recordClass,
         recordMaps: [{ sourceTable: table, sourceKey, relationType: "1:1" }, ...transformed.record.recordMaps],
       };
-      if (isTest) issues.push(draft(table, sourceKeyRef, "M05_E02", "blocking", "Linha de teste aguarda decisão D10."));
+      if (isTest) issues.push(draft(table, sourceKeyRef, "M05_E02", "info", "Linha de teste preservada no acervo e fora dos totais financeiros."));
       if (table === "patios") {
         const rate = legacyM05Percent(row.pa_perc);
         const oldSubaccount = nonZero(row.pa_s2p_id);

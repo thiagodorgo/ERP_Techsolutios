@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-05-import-db.test.ts",
+  "destination": "postgres",
+  "reason": "O fechamento do lote de repasses depende da severidade gravada no PostgreSQL. O teste confere o original no acervo, o encerramento com E02 isolada e o bloqueio por percentual inválido na mesma linha."
+}

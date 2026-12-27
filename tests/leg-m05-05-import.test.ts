@@ -16,6 +16,7 @@ import { legacyHoldIssueLabel } from "../frontend/src/modules/legacy-archive/leg
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
+import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
 
 const SOURCES = ["patios", "patio_split", "itens_planilha_setor_split", "pessoas"] as const;
 const COUNTS = { patios: 40, patio_split: 9, itens_planilha_setor_split: 9, pessoas: 40 } as const;
@@ -191,6 +192,43 @@ function m05Inventory() {
     }));
   });
 }
+
+test("T-46 E02: lote só com teste pode encerrar, preserva o original e zera os totais", async () => {
+  const records: LegacyHistoricalRecordInput[] = [];
+  const issues: LegacyImportIssueDraft[] = [];
+  const snapshot = syntheticReconciliationSnapshot();
+  const result = await archiveLegacyM05({
+    sourceSystem: "patio_legacy", importBatchId: snapshot.batchId, inventory: m05Inventory(),
+    rows: { patio_split: [m05Row("patio_split", "46", { ps_nome_pessoa: "Teste", ps_perc: "40" })] },
+  }, {
+    archive: async (record) => { records.push(record); },
+    hold: async (issue) => { issues.push(issue); },
+    hasMap: async () => true,
+    resolveYardId: async () => null,
+    findActiveYardPayoutProfile: async () => null,
+    loadFiscalProfile: async () => { throw new Error("teste não gera regra de repasse"); },
+  });
+  assert.equal(result.archived, 1);
+  assert.deepEqual(result.payoutDecisions, []);
+  assert.equal(records[0]?.sourceKey, "46");
+  assert.equal(records[0]?.recordClass, "test");
+  assert.equal(records[0]?.payload.ps_nome_pessoa, "Teste");
+  assert.equal(records[0]?.payload.ps_perc, "40");
+  assert.deepEqual(issues.map(({ issueCode }) => issueCode), ["M05_E02"]);
+  assert.equal(issues[0]!.severity, "info", "E02 isolada deve permitir o fechamento do lote");
+  assert.match(issues[0]!.reason, /fora dos totais financeiros/);
+
+  const report = reconcileLegacySnapshot({
+    ...snapshot, tables: result.tables,
+    money: [{ ...snapshot.money[0]!, recordClass: records[0]!.recordClass }],
+  });
+  assert.equal(report.status, "ready");
+  assert.equal(report.money.excludedTestRows, 1);
+  assert.deepEqual(report.money.groups, []);
+  for (const total of Object.values(report.money.totals)) {
+    assert.deepEqual(total, { sourceCents: "0", targetCents: "0", differenceCents: "0" });
+  }
+});
 
 test("B-LEG-M05-05 T-01/T-02/T-04/T-05/T-06: importa acervo e E01–E07 sem regra viva", async () => {
   const records: LegacyHistoricalRecordInput[] = [];
