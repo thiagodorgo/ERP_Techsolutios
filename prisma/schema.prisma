@@ -7883,7 +7883,7 @@ model AuctionLotDispatch {
   auctioneer_id   String    @db.Uuid
   recipient_email String
   sender_email    String?
-  status          String    @default("PREPARING") // PREPARING|READY|SENDING|SENT|CONFIRMED|FAILED (CHECK na migração)
+  status          String    @default("PREPARING") // PREPARING|READY|SENDING|SENT|CONFIRMED|FAILED|SUPERSEDED (CHECK na migração)
   version         Int       @default(1)
   subject         String?
   artifact_ref    String?

@@ -17,13 +17,30 @@ export function auctioneerNotFound(): AuctionError {
   return new AuctionError(404, "AUCTIONEER_NOT_FOUND", "auctioneer_not_found", "Official auctioneer was not found.");
 }
 
+export function assertDispatchAuctioneerActive(status: string): void {
+  if (status !== "ACTIVE") {
+    throw new AuctionError(422, "AUCTIONEER_INACTIVE", "auctioneer_inactive", "O leiloeiro está inativo.");
+  }
+}
+
+export function lotDispatchNotReady(): AuctionError {
+  return new AuctionError(409, "LOT_DISPATCH_NOT_READY", "lot_dispatch_not_ready", "O pacote do lote ainda não está pronto para envio.");
+}
+
+export function assertLotDispatchSendStatus(status: string, resend: boolean): void {
+  if (!resend && status !== "READY") throw lotDispatchNotReady();
+  if (resend && !["SENT", "CONFIRMED", "FAILED"].includes(status)) {
+    throw new AuctionError(409, "LOT_DISPATCH_NOT_SENT", "lot_dispatch_not_sent", "O lote só pode ser reenviado após o envio, a confirmação ou uma falha.");
+  }
+}
+
 export type AuctionLotDispatchCreateInput = {
   readonly tenantId: string;
   readonly branchId: string | null; // snapshot da filial do evento
   readonly scope: EffectiveUserAccessScope;
   readonly eventId: string;
   readonly auctioneerId: string;
-  readonly auctioneerSnapshot: Pick<DispatchAuctioneer, "branchId" | "status">;
+  readonly auctioneerSnapshot: Pick<DispatchAuctioneer, "branchId">;
   readonly recipientEmail: string;
   readonly actorId: string; // userId que preparou/envia o dispatch (created_by/updated_by)
 };

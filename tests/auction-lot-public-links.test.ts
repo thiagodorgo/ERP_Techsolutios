@@ -138,10 +138,11 @@ async function createPublicFixture(kind: "DOWNLOAD" | "CONFIRM") {
   const state = { downloadCount: 0, confirmCount: 0, confirmedIp: "", audit: [] as string[] };
   const repository = {
     findToken: async (tid: string, lid: string) => tid === tenantId && lid === tokenId ? row : undefined,
-    countDownload: async () => { state.downloadCount += 1; state.audit.push("downloaded"); },
+    countDownload: async () => { state.downloadCount += 1; state.audit.push("downloaded"); return true; },
     confirm: async (_tid: string, _lid: string, ip: string) => {
-      if (row.used_at) return;
+      if (row.used_at) return true;
       state.confirmCount += 1; state.confirmedIp = ip; row.used_at = new Date(); state.audit.push("confirmed");
+      return true;
     },
   };
   const store = {

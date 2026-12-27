@@ -48,8 +48,9 @@ test("remetente assunto e cópia vêm do servidor", async () => {
   let captured: unknown;
   const dispatchId = randomUUID();
   const eventId = randomUUID();
+  let status = "READY";
   const repository = completeRepository({
-    findDispatch: async () => ({ id: dispatchId, tenantId: ACTOR.tenantId, branchId: BRANCH_ID, eventBranchId: BRANCH_ID, branchName: "Pátio Central", eventId, eventName: "Leilão 42", auctioneerId: randomUUID(), recipientEmail: "auctioneer@test.invalid", status: "READY", artifactRef: "artifact", version: 1, itemCount: 1, vehicleYardIds: [randomUUID()], createdAt: new Date(), updatedAt: new Date() }),
+    findDispatch: async () => ({ id: dispatchId, tenantId: ACTOR.tenantId, branchId: BRANCH_ID, eventBranchId: BRANCH_ID, branchName: "Pátio Central", eventId, eventName: "Leilão 42", auctioneerId: randomUUID(), recipientEmail: "auctioneer@test.invalid", status, artifactRef: "artifact", version: 1, itemCount: 1, vehicleYardIds: [randomUUID()], createdAt: new Date(), updatedAt: new Date() }),
     findAuctioneer: async () => undefined,
     listAuthorizedCopyEmails: async () => ["Manager@Test.Invalid", "group@test.invalid", "manager@test.invalid"],
     createSendAttempt: async (input) => { captured = input; return { attemptId: randomUUID(), attemptNo: 1 }; },
@@ -61,6 +62,7 @@ test("remetente assunto e cópia vêm do servidor", async () => {
   assert.equal(result.mail.subject, "Lote Leilão 42 — Pátio Central");
   assert.match(result.mail.text, /7 dias/);
   assert.doesNotMatch(JSON.stringify(captured), /attacker|evil/);
+  status = "SENT";
   const resent = await service.send(ACTOR, eventId, dispatchId, {}, true);
   assert.equal(resent.mail.to, "auctioneer@test.invalid");
   assert.equal((captured as { resend: boolean }).resend, true);
@@ -84,7 +86,8 @@ test("violação do índice de envio ativo vira 409 e outro erro de escrita é p
     $transaction: (work: (tx: unknown) => Promise<unknown>) => work({
       $executeRaw: async () => 0,
       $queryRaw: async (sql: TemplateStringsArray) => {
-        if (sql.join("?").includes("FROM official_auctioneers")) return [{ id: randomUUID() }];
+        if (sql.join("?").includes("FROM official_auctioneers")) return [{ status: "ACTIVE" }];
+        if (sql.join("?").includes("FOR UPDATE OF d")) return [];
         throw injected;
       },
     }),
@@ -92,7 +95,7 @@ test("violação do índice de envio ativo vira 409 e outro erro de escrita é p
   const create = () => repository.createDispatch({
     scope: scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]),
     tenantId: ACTOR.tenantId, eventId: randomUUID(), auctioneerId: randomUUID(), branchId: BRANCH_ID,
-    auctioneerSnapshot: { branchId: BRANCH_ID, status: "ACTIVE" },
+    auctioneerSnapshot: { branchId: BRANCH_ID },
     actorId: ACTOR.userId, recipientEmail: "leilao@test.invalid",
   });
   await assert.rejects(create, { statusCode: 409, reason: "lot_dispatch_already_exists" });
@@ -106,13 +109,18 @@ test("criação sem lotes ativos devolve 409 sem enfileirar preparo", async () =
   const repository = new PrismaAuctionLotDispatchRepository({
     $transaction: (work: (tx: unknown) => Promise<unknown>) => work({
       $executeRaw: async (sql: TemplateStringsArray) => { writes.push(sql.join("?")); return 0; },
-      $queryRaw: async () => [{ id: randomUUID() }],
+      $queryRaw: async (sql: TemplateStringsArray) => {
+        const statement = sql.join("?");
+        if (statement.includes("FROM official_auctioneers")) return [{ status: "ACTIVE" }];
+        if (statement.includes("FOR UPDATE OF d")) return [];
+        return [{ id: randomUUID() }];
+      },
     }),
   } as never);
   await assert.rejects(() => repository.createDispatch({
     scope: scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]),
     tenantId: ACTOR.tenantId, eventId: randomUUID(), auctioneerId: randomUUID(), branchId: BRANCH_ID,
-    auctioneerSnapshot: { branchId: BRANCH_ID, status: "ACTIVE" },
+    auctioneerSnapshot: { branchId: BRANCH_ID },
     actorId: ACTOR.userId, recipientEmail: "leilao@test.invalid",
   }), { statusCode: 409, reason: "lot_without_vehicles" });
   assert.equal(writes.length, 2);
@@ -122,6 +130,130 @@ test("criação sem lotes ativos devolve 409 sem enfileirar preparo", async () =
 const ACTOR = { tenantId: randomUUID(), userId: randomUUID() };
 const BRANCH_ID = randomUUID();
 const SCOPE_READER = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+
+test("lote: pacote vigente dá 409 e pacote desatualizado revoga links antes de criar", async () => {
+  const { PrismaAuctionLotDispatchRepository } = await import("../src/modules/auction/auction-lot-dispatch-prisma.repository.js");
+  const eventId = randomUUID();
+  const originalId = randomUUID();
+  const replacementId = randomUUID();
+  const auctioneerId = randomUUID();
+  let withdrawn = false;
+  const writes: string[] = [];
+  const tx = {
+    $queryRaw: async (sql: TemplateStringsArray, ...params: unknown[]) => {
+      const statement = sql.join("?");
+      if (statement.includes("FROM official_auctioneers")) return [{ status: "ACTIVE" }];
+      if (statement.includes("FOR UPDATE OF d")) {
+        assert.deepEqual(params.slice(-2), [ACTOR.tenantId, eventId]);
+        return [{ id: originalId, status: "SENT", auctioneer_id: auctioneerId, branch_id: BRANCH_ID, vehicle_yard_ids: [] }];
+      }
+      if (statement.includes("has_withdrawn_lot")) {
+        assert.deepEqual(params, [ACTOR.tenantId, originalId]);
+        return [{ has_withdrawn_lot: /l\.withdrawn_at IS NOT NULL/.test(statement) ? withdrawn : !withdrawn }];
+      }
+      if (statement.includes("INSERT INTO auction_lot_dispatches")) {
+        if (!writes.includes("supera")) {
+          throw Object.assign(new Error("duplicate key"), {
+            code: "P2010", meta: { code: "23505", message: 'violates "auction_lot_dispatches_active_event_key"' },
+          });
+        }
+        writes.push("cria");
+        return [{ id: replacementId }];
+      }
+      if (statement.includes("FOR SHARE OF p, l")) return [{ yard_id: randomUUID() }];
+      throw new Error(`Consulta inesperada: ${statement}`);
+    },
+    $executeRaw: async (sql: TemplateStringsArray, ...params: unknown[]) => {
+      const statement = sql.join("?");
+      if (statement.includes("SET status='SUPERSEDED'")) writes.push("supera");
+      if (statement.includes("SET revoked_at = now()")) {
+        assert.deepEqual(params, [ACTOR.tenantId, originalId]);
+        writes.push("revoga");
+      }
+      return 1;
+    },
+  };
+  const repository = new PrismaAuctionLotDispatchRepository({
+    $transaction: async (work: (executor: typeof tx) => Promise<unknown>) => work(tx),
+  } as unknown as PrismaClient);
+  const create = () => repository.createDispatch({
+    scope: scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]),
+    tenantId: ACTOR.tenantId, branchId: BRANCH_ID, eventId, auctioneerId,
+    auctioneerSnapshot: { branchId: BRANCH_ID },
+    recipientEmail: "auctioneer@test.invalid", actorId: ACTOR.userId,
+  });
+  await assert.rejects(create, { statusCode: 409, reason: "lot_dispatch_already_exists" });
+  assert.deepEqual(writes, []);
+  withdrawn = true;
+  assert.deepEqual(await create(), { id: replacementId });
+  assert.deepEqual(writes, ["supera", "revoga", "cria"]);
+});
+
+test("lote: leiloeiro inativo recebe 422 sem criar", async () => {
+  const { AuctionLotDispatchService } = await import("../src/modules/auction/auction-lot-dispatch.service.js");
+  const eventId = randomUUID();
+  const auctioneerId = randomUUID();
+  const createDispatch = test.mock.fn(async () => ({ id: randomUUID() }));
+  const repository = completeRepository({
+    findEvent: async () => ({ id: eventId, branchId: BRANCH_ID }),
+    findAuctioneer: async () => ({ id: auctioneerId, branchId: BRANCH_ID, status: "INACTIVE", email: "auctioneer@test.invalid" }),
+    createDispatch,
+  });
+  const service = new AuctionLotDispatchService(repository, SCOPE_READER);
+  await assert.rejects(() => service.create(ACTOR, eventId, { auctioneer_id: auctioneerId }), {
+    statusCode: 422, reason: "auctioneer_inactive", message: "O leiloeiro está inativo.",
+  });
+  assert.equal(createDispatch.mock.callCount(), 0);
+});
+
+test("lote: enviar e reenviar na situação errada devolvem 409 sem tentativa", async () => {
+  const { AuctionLotDispatchService } = await import("../src/modules/auction/auction-lot-dispatch.service.js");
+  const eventId = randomUUID();
+  const dispatchId = randomUUID();
+  const createSendAttempt = test.mock.fn(async () => ({ attemptId: randomUUID(), attemptNo: 1 }));
+  const repository = completeRepository({
+    findDispatch: async () => ({
+      id: dispatchId, tenantId: ACTOR.tenantId, branchId: BRANCH_ID, eventBranchId: BRANCH_ID,
+      eventId, auctioneerId: randomUUID(), recipientEmail: "auctioneer@test.invalid", status: "SENDING",
+      artifactRef: "artifact", version: 1, itemCount: 1, vehicleYardIds: [], createdAt: new Date(), updatedAt: new Date(),
+    }),
+    createSendAttempt,
+  });
+  const service = new AuctionLotDispatchService(repository, SCOPE_READER, { providerAvailable: true });
+  await assert.rejects(() => service.send(ACTOR, eventId, dispatchId), {
+    statusCode: 409, reason: "lot_dispatch_not_ready", message: "O pacote do lote ainda não está pronto para envio.",
+  });
+  await assert.rejects(() => service.send(ACTOR, eventId, dispatchId, {}, true), {
+    statusCode: 409, reason: "lot_dispatch_not_sent", message: "O lote só pode ser reenviado após o envio, a confirmação ou uma falha.",
+  });
+  assert.equal(createSendAttempt.mock.callCount(), 0);
+});
+
+test("lote: a situação lida sob a trava também devolve 409", async () => {
+  const { PrismaAuctionLotDispatchRepository } = await import("../src/modules/auction/auction-lot-dispatch-prisma.repository.js");
+  const write = test.mock.fn();
+  const repository = new PrismaAuctionLotDispatchRepository({
+    $transaction: (work: (tx: unknown) => Promise<unknown>) => work({
+      $queryRaw: async (sql: TemplateStringsArray) => {
+        assert.match(sql.join("?"), /FOR UPDATE/);
+        return [{ status: "SENDING" }];
+      },
+      $executeRaw: async (sql: TemplateStringsArray) => {
+        if (!sql[0]?.startsWith("SELECT set_config")) write();
+        return 1;
+      },
+    }),
+  } as unknown as PrismaClient);
+  const token = { id: randomUUID(), hash: "fixture", expiresAt: new Date() };
+  const send = (resend: boolean) => repository.createSendAttempt({
+    tenantId: ACTOR.tenantId, dispatchId: randomUUID(), actorId: ACTOR.userId,
+    senderEmail: "leilao@test.invalid", ccEmails: [], subject: "Leilão",
+    downloadToken: token, confirmToken: token, resend,
+  });
+  await assert.rejects(() => send(false), { statusCode: 409, reason: "lot_dispatch_not_ready" });
+  await assert.rejects(() => send(true), { statusCode: 409, reason: "lot_dispatch_not_sent" });
+  assert.equal(write.mock.callCount(), 0);
+});
 
 test("criação segue o recorte de leitura do leiloeiro e preserva o 404", async () => {
   const { AuctionLotDispatchService } = await import("../src/modules/auction/auction-lot-dispatch.service.js");
@@ -197,7 +329,7 @@ test("gravação recusa o leiloeiro que deixou de corresponder ao cadastro confe
   await assert.rejects(repository.createDispatch({
     scope: scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]),
     tenantId: ACTOR.tenantId, branchId: BRANCH_ID, eventId: randomUUID(), auctioneerId: randomUUID(),
-    auctioneerSnapshot: { branchId: BRANCH_ID, status: "ACTIVE" },
+    auctioneerSnapshot: { branchId: BRANCH_ID },
     recipientEmail: "auctioneer@test.invalid", actorId: ACTOR.userId,
   }), { statusCode: 404, reason: "auctioneer_not_found" });
   assert.equal(write.mock.callCount(), 0);

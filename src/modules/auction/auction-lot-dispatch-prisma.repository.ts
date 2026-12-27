@@ -5,7 +5,10 @@ import { RoleRepository } from "../core-saas/repositories/role.repository.js";
 import { UserPermissionGrantRepository } from "../core-saas/repositories/user-permission-grant.repository.js";
 import { UserRoleRepository } from "../core-saas/repositories/user-role.repository.js";
 import { PersistentAuthorizationService } from "../core-saas/services/persistent-authorization.service.js";
+import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import {
+  assertDispatchAuctioneerActive,
+  assertLotDispatchSendStatus,
   auctioneerNotFound,
   type AuctionLotDispatchCreateInput,
   type AuctionLotDispatchCreateResult,
@@ -17,6 +20,11 @@ import {
 } from "./auction-lot-dispatch.types.js";
 import { AuctionError } from "./auction.types.js";
 import { AuctionLotDispatchPackageOutdatedError, type AuctionLotDispatchRepository } from "./auction-lot-dispatch.repository.js";
+import { canAccessLotVehicles, lotDispatchNotFound } from "./auction-lot-dispatch.scope.js";
+
+function activeDispatchConflict(): AuctionError {
+  return new AuctionError(409, "AUCTION_LOT_DISPATCH_EXISTS", "lot_dispatch_already_exists", "Já existe um lote vigente para este leilão.");
+}
 
 function rethrowActiveDispatchConflict(error: unknown): never {
   const failure = error as {
@@ -33,13 +41,10 @@ function rethrowActiveDispatchConflict(error: unknown): never {
   if (failure?.code === "P2010" && (cause?.originalCode ?? meta?.code) === "23505" &&
       (fields?.length === 2 && fields.includes("tenant_id") && fields.includes("event_id") ||
        (cause?.originalMessage ?? meta?.message)?.includes('"auction_lot_dispatches_active_event_key"'))) {
-    throw new AuctionError(409, "AUCTION_LOT_DISPATCH_EXISTS", "lot_dispatch_already_exists", "An active dispatch already exists for this event.");
+    throw activeDispatchConflict();
   }
   throw error;
 }
-
-import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import { canAccessLotVehicles, lotDispatchNotFound } from "./auction-lot-dispatch.scope.js";
 
 const dispatchVehicleRows = Prisma.sql`
   FROM auction_lot_dispatch_items i
@@ -47,6 +52,18 @@ const dispatchVehicleRows = Prisma.sql`
   LEFT JOIN impound_processes p ON p.tenant_id=l.tenant_id AND p.id=l.process_id
   WHERE i.tenant_id=d.tenant_id AND i.dispatch_id=d.id
 `;
+
+async function hasWithdrawnLots(tx: Prisma.TransactionClient, tenantId: string, dispatchId: string): Promise<boolean> {
+  const [packageState] = await tx.$queryRaw<Array<{ has_withdrawn_lot: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1 FROM auction_lot_dispatch_items i
+      JOIN auction_lots l ON l.tenant_id=i.tenant_id AND l.id=i.lot_id
+      WHERE i.tenant_id=${tenantId}::uuid AND i.dispatch_id=${dispatchId}::uuid
+        AND l.withdrawn_at IS NOT NULL
+    ) AS has_withdrawn_lot
+  `;
+  return packageState?.has_withdrawn_lot === true;
+}
 
 // B-LEG-M06-09 (F1) — implementação Prisma do repositório de dispatch.
 // Todos os acessos rodam dentro de `withTenantRls` (GUC `app.current_tenant_id` setado ANTES de
@@ -83,16 +100,47 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
   async createDispatch(input: AuctionLotDispatchCreateInput): Promise<AuctionLotDispatchCreateResult> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
       // O bloqueio mantém a filial e a situação conferidas até o commit do envio.
-      const [auctioneer] = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT a.id::text AS id
+      const [auctioneer] = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT a.status
         FROM official_auctioneers a
         WHERE a.tenant_id = ${input.tenantId}::uuid
           AND a.id = ${input.auctioneerId}::uuid
           AND a.branch_id IS NOT DISTINCT FROM ${input.auctioneerSnapshot.branchId}::uuid
-          AND a.status = ${input.auctioneerSnapshot.status}
         FOR SHARE
       `;
       if (!auctioneer) throw auctioneerNotFound();
+      assertDispatchAuctioneerActive(auctioneer.status);
+
+      // A mesma linha que o reenvio trava. O índice arbitra inserções quando não há linha vigente.
+      const [active] = await tx.$queryRaw<Array<{
+        id: string; auctioneer_id: string; branch_id: string | null; status: string; vehicle_yard_ids: (string | null)[];
+      }>>`
+        SELECT d.id::text, d.auctioneer_id::text, d.branch_id::text, d.status,
+               ARRAY(SELECT p.yard_id::text ${dispatchVehicleRows}) AS vehicle_yard_ids
+        FROM auction_lot_dispatches d
+        WHERE d.tenant_id = ${input.tenantId}::uuid AND d.event_id = ${input.eventId}::uuid
+          AND d.status NOT IN ('FAILED', 'SUPERSEDED')
+        FOR UPDATE OF d
+      `;
+      if (active) {
+        if (active.auctioneer_id !== input.auctioneerId || !["SENT", "CONFIRMED"].includes(active.status)) {
+          throw activeDispatchConflict();
+        }
+        if (!canAccessScopedResource(input.scope, { branchId: active.branch_id }) ||
+            !canAccessLotVehicles(input.scope, active.vehicle_yard_ids)) {
+          throw lotDispatchNotFound();
+        }
+        if (!(await hasWithdrawnLots(tx, input.tenantId, active.id))) throw activeDispatchConflict();
+        await tx.$executeRaw`
+          UPDATE auction_lot_dispatches SET status='SUPERSEDED', updated_by=${input.actorId}::uuid, updated_at=now()
+           WHERE tenant_id=${input.tenantId}::uuid AND id=${active.id}::uuid
+        `;
+        await tx.$executeRaw`
+          UPDATE auction_lot_dispatch_tokens SET revoked_at = now()
+           WHERE tenant_id=${input.tenantId}::uuid AND dispatch_id=${active.id}::uuid
+             AND revoked_at IS NULL AND expires_at > now()
+        `;
+      }
 
       const inserted = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO auction_lot_dispatches
@@ -263,19 +311,10 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
         SELECT status FROM auction_lot_dispatches
          WHERE tenant_id=${input.tenantId}::uuid AND id=${input.dispatchId}::uuid FOR UPDATE
       `;
-      if (!dispatchRows[0]) throw new Error("lot_dispatch_not_found");
-      if (!input.resend && dispatchRows[0].status !== "READY") throw new Error("lot_dispatch_not_ready");
-      if (input.resend && !["SENT", "CONFIRMED", "FAILED"].includes(dispatchRows[0].status)) throw new Error("lot_dispatch_not_sent");
+      if (!dispatchRows[0]) throw lotDispatchNotFound();
+      assertLotDispatchSendStatus(dispatchRows[0].status, input.resend);
       if (input.resend) {
-        const [packageState] = await tx.$queryRaw<Array<{ has_withdrawn_lot: boolean }>>`
-          SELECT EXISTS (
-            SELECT 1 FROM auction_lot_dispatch_items i
-            JOIN auction_lots l ON l.tenant_id=i.tenant_id AND l.id=i.lot_id
-            WHERE i.tenant_id=${input.tenantId}::uuid AND i.dispatch_id=${input.dispatchId}::uuid
-              AND l.withdrawn_at IS NOT NULL
-          ) AS has_withdrawn_lot
-        `;
-        if (packageState?.has_withdrawn_lot) throw new AuctionLotDispatchPackageOutdatedError();
+        if (await hasWithdrawnLots(tx, input.tenantId, input.dispatchId)) throw new AuctionLotDispatchPackageOutdatedError();
 
         await tx.$executeRaw`
           UPDATE auction_lot_dispatch_tokens SET revoked_at = now()
@@ -313,28 +352,4 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
       return { attemptId, attemptNo };
     }).catch(rethrowActiveDispatchConflict);
   }
-}
-
-export async function confirmAuctionLotToken(
-  client: PrismaClient,
-  tenantId: string,
-  tokenId: string,
-  ipPrefix: string,
-): Promise<void> {
-  await withTenantRls(client, tenantId, async (tx) => {
-    const rows = await tx.$queryRaw<Array<{ dispatch_id: string }>>`
-      UPDATE auction_lot_dispatch_tokens t SET used_at=now()
-       WHERE t.tenant_id=${tenantId}::uuid AND t.id=${tokenId}::uuid AND t.kind='CONFIRM'
-         AND t.revoked_at IS NULL AND t.expires_at > now()
-         AND t.used_at IS NULL
-       RETURNING t.dispatch_id::text
-    `;
-    if (rows[0]) {
-      await tx.$executeRaw`
-        UPDATE auction_lot_dispatches SET status='CONFIRMED',confirmed_at=coalesce(confirmed_at,now()),
-               confirmed_ip_prefix=coalesce(confirmed_ip_prefix,${ipPrefix}),updated_at=now()
-         WHERE tenant_id=${tenantId}::uuid AND id=${rows[0].dispatch_id}::uuid
-      `;
-    }
-  });
 }

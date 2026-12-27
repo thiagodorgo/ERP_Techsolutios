@@ -346,13 +346,16 @@ async function loadRetryLinks(client: PrismaClient, tenantId: string, row: SendR
 
 async function markOutcome(client: PrismaClient, tenantId: string, row: SendRow, outcome: { messageId?: string; errorCode?: string }): Promise<void> {
   await withTenantRls(client, tenantId, async (tx) => {
+    const updated = await tx.$executeRaw`
+      UPDATE auction_lot_dispatches SET status=${outcome.messageId ? "SENT" : "FAILED"},updated_at=now()
+       WHERE tenant_id=${tenantId}::uuid AND id=${row.dispatch_id}::uuid AND status <> 'SUPERSEDED'
+    `;
+    if (updated === 0) return;
     if (outcome.messageId) {
       await tx.$executeRaw`UPDATE auction_lot_dispatch_attempts SET status='SENT',message_id=${outcome.messageId},completed_at=now() WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid AND status='PENDING'`;
-      await tx.$executeRaw`UPDATE auction_lot_dispatches SET status='SENT',updated_at=now() WHERE tenant_id=${tenantId}::uuid AND id=${row.dispatch_id}::uuid`;
     } else {
       await tx.$executeRaw`UPDATE auction_lot_dispatch_attempts SET status='FAILED',error_code=${outcome.errorCode ?? "mail_failed"},completed_at=now() WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid AND status='PENDING'`;
       await tx.$executeRaw`UPDATE auction_lot_dispatch_tokens SET revoked_at=now() WHERE tenant_id=${tenantId}::uuid AND attempt_id=${row.attempt_id}::uuid AND revoked_at IS NULL`;
-      await tx.$executeRaw`UPDATE auction_lot_dispatches SET status='FAILED',updated_at=now() WHERE tenant_id=${tenantId}::uuid AND id=${row.dispatch_id}::uuid`;
     }
     await tx.$executeRaw`
       UPDATE auction_lot_dispatch_outboxes SET payload=payload-'protected_links'
