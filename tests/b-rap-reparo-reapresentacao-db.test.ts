@@ -225,7 +225,7 @@ if (!connectionString) {
           CREATE TRIGGER b_rap_reparo_fail_event BEFORE INSERT ON custody_events
           FOR EACH ROW EXECUTE FUNCTION b_rap_reparo_fail_event()
         `);
-      });
+      }, { timeout: 180_000, maxWait: 30_000 });
       failureTriggerInstalled = true;
       const failed = await request("PATCH", `/api/v1/impound-processes/${processA1}/presentations/${presentationA1}`, tenantA, userA, {
         due_at: "2026-12-21T12:00:00.000Z", reason: "Falha injetada depois da projeção", expected_version: 1,
@@ -256,7 +256,7 @@ if (!connectionString) {
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("DROP TRIGGER b_rap_reparo_fail_event ON custody_events");
         await tx.$executeRawUnsafe("DROP FUNCTION b_rap_reparo_fail_event()");
-      });
+      }, { timeout: 180_000, maxWait: 30_000 });
       failureTriggerInstalled = false;
 
       const target = `/api/v1/impound-processes/${processA1}/presentations/${presentationA1}`;
@@ -346,7 +346,7 @@ if (!connectionString) {
         await admin.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("DROP TRIGGER IF EXISTS b_rap_reparo_fail_event ON custody_events");
           await tx.$executeRawUnsafe("DROP FUNCTION IF EXISTS b_rap_reparo_fail_event()");
-        });
+        }, { timeout: 180_000, maxWait: 30_000 });
       }
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
