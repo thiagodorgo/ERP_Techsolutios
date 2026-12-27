@@ -1,4 +1,4 @@
-import { Printer, Search } from "lucide-react";
+import { Printer, Search, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -12,6 +12,7 @@ import { pastCashDay } from "../cash-page.adapter";
 import { CASH_PAGE_SIZES } from "../cash-page.service";
 import type { CashDayReport, CashFilters, CashMovement } from "../cash-page.types";
 import { CASH_METHOD_ICONS, CASH_METHOD_LABELS, OUTSIDE_DRAWER } from "./CaixaBlocos";
+import { CASH_OUT_LABELS } from "./PendenciasAutorizacao";
 
 const ELSEWHERE = "Veículo hoje em outro pátio";
 
@@ -34,6 +35,8 @@ export type MovimentoDoDiaProps = {
   readonly onExpand: (id: string) => void;
   readonly onRetry: () => void;
   readonly onReceipt: (movement: CashMovement) => void;
+  /** Estornar a despesa ou a retirada desta linha; null = o caixa dela já fechou. Ausente = a pessoa não movimenta saídas. */
+  readonly reverseOf?: (movement: CashMovement) => (() => void) | null;
 };
 
 export function MovimentoDoDia(props: MovimentoDoDiaProps) {
@@ -112,7 +115,7 @@ function columnsFor({ showYard, compact, yardNames }: MovimentoDoDiaProps): read
     { key: "vehicle", header: "Veículo", render: (row) => <Veiculo row={row} /> },
     showYard ? { key: "yard", header: "Pátio", width: compact ? 110 : 140, render: (row) => yardNames.get(row.yardId) ?? "—" } : null,
     { key: "method", header: "Forma", width: compact ? 118 : 130, render: (row) => <Forma row={row} /> },
-    compact ? null : { key: "who", header: "Quem recebeu", width: 170, render: (row) => row.receivedBy ?? "—" },
+    compact ? null : { key: "who", header: "Quem recebeu", width: 170, render: (row) => row.receivedBy ?? row.cashOut?.registeredBy ?? "—" },
     { key: "amount", header: "Valor", width: 124, align: "right", tabular: true, render: (row) => <b className={row.amount.startsWith("-") ? "cx-negativo" : undefined}>{formatMoney(row.amount)}</b> },
   ];
   return columns.filter((column) => column !== null);
@@ -126,6 +129,7 @@ function Forma({ row }: { readonly row: CashMovement }) {
 /** O que a linha é, em uma frase, quando não há placa para mostrar. */
 function rowName(row: CashMovement): string {
   if (row.vehicle) return [row.vehicle.plate, row.vehicle.model].filter(Boolean).join(" ");
+  if (row.cashOut) return `${CASH_OUT_LABELS[row.cashOut.kind]}: ${row.cashOut.destination}`;
   if (row.kind === "other_out") return "Outra saída";
   if (row.kind === "other_in") return "Outra entrada";
   if (row.kind === "reversal") return "Quitação estornada";
@@ -148,7 +152,7 @@ function cellText(row: CashMovement, key: string, yardNames: ReadonlyMap<string,
     case "vehicle": return rowName(row);
     case "yard": return yardNames.get(row.yardId);
     case "method": return row.method === "cash" ? CASH_METHOD_LABELS.cash : `${CASH_METHOD_LABELS[row.method]}: ${OUTSIDE_DRAWER.toLowerCase()}`;
-    case "who": return row.receivedBy ?? undefined;
+    case "who": return row.receivedBy ?? row.cashOut?.registeredBy ?? undefined;
     default: return undefined;
   }
 }
@@ -159,8 +163,33 @@ function drawerText(row: CashMovement): string {
   return row.amount.startsWith("-") ? "Sai da conta da gaveta" : "Entra na conta da gaveta";
 }
 
-function Detalhe({ row, yardNames, canSeeReceipt, canOpenProcess, onReceipt }: MovimentoDoDiaProps & { readonly row: CashMovement }) {
+function Detalhe({ row, yardNames, canSeeReceipt, canOpenProcess, onReceipt, reverseOf }: MovimentoDoDiaProps & { readonly row: CashMovement }) {
   const registered = `${cashDay(row.at)} às ${cashTime(row.at)}`;
+  if (row.cashOut) {
+    const reverse = reverseOf?.(row);
+    return (
+      <div className="pat-ab-detail-content">
+        <div className="pat-ab-detail-grid">
+          <div className="pat-ab-detail-col">
+            <DetailProp label="Tipo">{CASH_OUT_LABELS[row.cashOut.kind]}</DetailProp>
+            <DetailProp label={row.cashOut.kind === "expense" ? "Para quem" : "Para onde"}>{row.cashOut.destination}</DetailProp>
+          </div>
+          <div className="pat-ab-detail-col">
+            <DetailProp label="Registrado">{registered}</DetailProp>
+            <DetailProp label="Quem registrou">{row.cashOut.registeredBy ?? "—"}</DetailProp>
+            <DetailProp label="Pátio">{yardNames.get(row.yardId) ?? "—"}</DetailProp>
+          </div>
+          <div className="pat-ab-detail-col">
+            <DetailProp label="Valor">{formatMoney(row.amount)}</DetailProp>
+            <DetailProp label="Gaveta">{drawerText(row)}</DetailProp>
+          </div>
+        </div>
+        {reverse ? (
+          <div className="pat-ab-detail-actions"><button type="button" className="pat-btn" onClick={reverse}><Undo2 size={14} aria-hidden="true" /> Estornar</button></div>
+        ) : reverse === null ? <p className="cx-falha">O caixa desta saída já fechou. Estorno pelo Financeiro.</p> : null}
+      </div>
+    );
+  }
   if (row.kind === "other_out") {
     return (
       <div className="pat-ab-detail-content">

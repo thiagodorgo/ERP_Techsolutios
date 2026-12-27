@@ -8,7 +8,8 @@
 // Allow-list v1 (D-Ω4C-ANEXOS-ENTITYTYPES): o MESMO componente serve qualquer entidade abaixo.
 // B-LEG-M01-08: + "impound_received_document" (arquivo do ofício recebido pelo processo de custódia).
 // B-SUPERVISOR-AUTORIZA-SAIDA: + "custody_document" (documento do veículo que sustenta a autorização da saída).
-export type AttachmentEntityType = "custody_document" | "damage" | "fine" | "impound_received_document" | "insurance_policy" | "maintenance_order" | "official_authority_seal" | "impound_presentation" | "process_notification";
+// B-CAIXA-SAIDAS F3: + "financial_cash_session" (foto do comprovante de despesa ou retirada do caixa do pátio).
+export type AttachmentEntityType = "custody_document" | "damage" | "financial_cash_session" | "fine" | "impound_received_document" | "insurance_policy" | "maintenance_order" | "official_authority_seal" | "impound_presentation" | "process_notification";
 
 export type AttachmentStatus = "stored" | "pending_review" | "rejected" | "scan_failed";
 

@@ -9890,6 +9890,28 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .cx-veiculo__nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-veiculo .pat-pill { flex-shrink: 0; }
 .cx-negativo { color: var(--color-status-danger); }
+.cx-acoes__porque { flex-basis: 100%; font-size: 12px; text-align: right; color: var(--text-secondary); }
+.cx-espera__titulo { margin: 0; }
+.cx-limite { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-10); font-size: 12px; color: var(--text-secondary); }
+.cx-limite b { color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.cx-janela .quitacao { gap: var(--space-12); }
+.cx-janela textarea.ui-input { min-height: 88px; padding-top: var(--space-10); resize: vertical; }
+.cx-janela__duas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cx-janela__saida { grid-template-columns: minmax(0, 6fr) minmax(0, 4fr) minmax(0, 3fr); }
+.cx-janela__campo { display: grid; gap: var(--space-4); }
+.quitacao.cx-janela .quitacao__fatos { grid-template-columns: minmax(0, 1fr); }
+.quitacao.cx-janela .cx-janela__linha { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.cx-janela__espera { color: var(--color-status-info); }
+.cx-foto { width: 100%; min-height: 44px; cursor: pointer; }
+.cx-foto:has(input:focus-visible) { outline: 2px solid var(--color-core-accent); outline-offset: 2px; }
+.cx-foto[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.cx-foto svg { flex: none; }
+.cx-foto__nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-placa { font-weight: 700; text-transform: uppercase; }
+.cx-achados { display: grid; gap: var(--space-8); max-height: 240px; overflow-y: auto; padding: 2px; }
+.cx-achados .caixa-patio__cartao { width: 100%; font: inherit; text-align: left; }
+.cx-comprovante { display: block; max-width: 100%; max-height: 62vh; margin: 0 auto; object-fit: contain; }
+@media (max-width: 720px) { .cx-janela__duas, .cx-janela__saida { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 1180px) {
   .cx-blocos .pat-kpi { padding: var(--space-10) var(--space-12); }
   .cx-blocos .pat-kpi__value { font-size: 17px; }

@@ -1,8 +1,8 @@
 import { apiRequest } from "../../../services/api/client";
 import type { ReleaseApiContext } from "../release/release.types";
 import { normalizePlate } from "../../stock-custody/stock-custody.service";
-import { adaptCashDay, adaptCashToReview } from "./cash-page.adapter";
-import { CASH_METHODS, type CashDayReport, type CashFilters, type CashToReview } from "./cash-page.types";
+import { adaptCashDay, adaptCashOutAnswer, adaptCashOutLimit, adaptCashToReview, adaptPendingCashOuts } from "./cash-page.adapter";
+import { CASH_METHODS, type CashDayReport, type CashFilters, type CashOutAnswer, type CashOutKind, type CashToReview, type PendingCashOuts } from "./cash-page.types";
 
 export const CASH_PAGE_SIZES = [20, 50, 100] as const;
 
@@ -32,6 +32,45 @@ export async function fetchCashDay(context: ReleaseApiContext, filters: CashFilt
 export async function fetchCashToReview(context: ReleaseApiContext, yardId: string | undefined): Promise<CashToReview> {
   return adaptCashToReview(await apiRequest<unknown>(buildCashReviewPath(yardId), context));
 }
+
+const BASE = "/yard-cash-sessions";
+/** O máximo que o servidor devolve de uma vez, dos mais antigos aos mais novos. */
+const MAX_PENDING = 200;
+
+export function buildPendingCashOutsPath(yardId: string | undefined): string {
+  const query = new URLSearchParams();
+  if (yardId) query.set("yard_id", yardId);
+  query.set("limit", String(MAX_PENDING));
+  return `${BASE}/cash-outs/pending?${query.toString()}`;
+}
+export async function fetchPendingCashOuts(context: ReleaseApiContext, yardId: string | undefined): Promise<PendingCashOuts> {
+  return adaptPendingCashOuts(await apiRequest<unknown>(buildPendingCashOutsPath(yardId), context));
+}
+export async function fetchCashOutLimit(context: ReleaseApiContext): Promise<string> {
+  return adaptCashOutLimit(await apiRequest<unknown>(`${BASE}/cash-out-limit`, context));
+}
+export async function saveCashOutLimit(context: ReleaseApiContext, limitCents: number): Promise<string> {
+  return adaptCashOutLimit(await apiRequest<unknown>(`${BASE}/cash-out-limit`, { ...context, method: "PATCH", body: { limit_cents: limitCents } }));
+}
+
+export type CashOutBody = {
+  readonly kind: CashOutKind;
+  readonly amount: string;
+  readonly destination: string;
+  readonly description?: string;
+  readonly responsible_name?: string;
+  readonly receipt?: string;
+  readonly client_action_id: string;
+};
+export async function registerCashOut(context: ReleaseApiContext, cashSessionId: string, body: CashOutBody): Promise<CashOutAnswer> {
+  return adaptCashOutAnswer(await apiRequest<unknown>(`${BASE}/${encodeURIComponent(cashSessionId)}/cash-outs`, { ...context, method: "POST", body }));
+}
+async function decide(context: ReleaseApiContext, requestId: string, act: "approve" | "reject" | "reverse", body: Record<string, unknown>): Promise<CashOutAnswer> {
+  return adaptCashOutAnswer(await apiRequest<unknown>(`${BASE}/cash-outs/${encodeURIComponent(requestId)}/${act}`, { ...context, method: "POST", body }));
+}
+export const approveCashOut = (context: ReleaseApiContext, requestId: string) => decide(context, requestId, "approve", {});
+export const rejectCashOut = (context: ReleaseApiContext, requestId: string, reason: string) => decide(context, requestId, "reject", { reason });
+export const reverseCashOut = (context: ReleaseApiContext, requestId: string, reason: string) => decide(context, requestId, "reverse", { reason });
 
 /** Os filtros ficam no endereço: voltar da ficha do veículo traz a mesma lista. */
 export function cashFiltersFromSearch(params: URLSearchParams): CashFilters {

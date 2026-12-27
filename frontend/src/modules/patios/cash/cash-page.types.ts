@@ -3,6 +3,27 @@
 export const CASH_METHODS = ["cash", "pix", "card", "transfer", "boleto"] as const;
 export type CashMethod = (typeof CASH_METHODS)[number];
 
+/** Despesa do pátio ou retirada da gaveta. */
+export type CashOutKind = "expense" | "withdrawal";
+export type CashOutStatus = "paid" | "pending" | "rejected" | "cancelled";
+/** O que o servidor decidiu. `entryId` é a linha do movimento, quando o dinheiro saiu. */
+export type CashOutAnswer = { readonly status: CashOutStatus; readonly entryId: string | null };
+
+export type PendingCashOut = {
+  readonly id: string;
+  readonly cashSessionId: string;
+  readonly yardId: string;
+  readonly kind: CashOutKind;
+  readonly amount: string;
+  readonly destination: string;
+  readonly description: string | null;
+  readonly responsibleName: string | null;
+  readonly receiptId: string | null;
+  readonly requestedAt: string;
+  readonly requestedBy: string;
+};
+export type PendingCashOuts = { readonly total: number; readonly items: readonly PendingCashOut[] };
+
 export type CashMovementKind = "settlement" | "reversal" | "other_in" | "other_out";
 
 export type CashMovement = {
@@ -13,7 +34,7 @@ export type CashMovement = {
   readonly method: CashMethod;
   /** Negativo é estorno ou outra saída. */
   readonly amount: string;
-  /** null na outra saída em dinheiro: a tela mostra só a hora e o valor. */
+  /** null na outra saída em dinheiro sem descrição: a tela mostra só a hora e o valor. */
   readonly receivedBy: string | null;
   readonly inDrawer: boolean;
   readonly paidOn: string | null;
@@ -21,6 +42,8 @@ export type CashMovement = {
   readonly processId: string | null;
   readonly receiptId: string | null;
   readonly vehicle: { readonly plate: string; readonly model: string | null } | null;
+  /** Despesa ou retirada paga por esta página; null em qualquer outra linha. */
+  readonly cashOut: { readonly requestId: string; readonly kind: CashOutKind; readonly destination: string; readonly registeredBy: string | null } | null;
 };
 
 export type CashDayTotals = {
@@ -47,7 +70,7 @@ export type CashFilters = {
   readonly offset: number;
 };
 
-/** Uma das três leituras da tela: cada uma carrega, falha e envelhece sozinha. */
+/** Uma das leituras da tela: cada uma carrega, falha e envelhece sozinha. */
 export type CashSource<T> = {
   readonly data: T | null;
   readonly failed: boolean;
