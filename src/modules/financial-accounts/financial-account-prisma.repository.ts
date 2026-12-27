@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { readAccountReachInTx } from "../financial-entries/financial-entry-prisma.repository.js";
 import type {
   FinancialAccount,
   CreateFinancialAccountInput,
@@ -9,7 +10,7 @@ import type {
   UpdateFinancialAccountInput,
 } from "./financial-account.types.js";
 import { FinancialAccountError } from "./financial-account.types.js";
-import { duplicateAccountError, type FinancialAccountRepository } from "./financial-account.repository.js";
+import { duplicateAccountError, type FinancialAccountRepository, type FinancialAccountWriteCheck } from "./financial-account.repository.js";
 import { accountHasMovementsError } from "./financial-account.validators.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -67,7 +68,7 @@ export class PrismaFinancialAccountRepository implements FinancialAccountReposit
     return rows[0]?.found === true;
   }
 
-  async update(input: UpdateFinancialAccountInput): Promise<FinancialAccount | undefined> {
+  async update(input: UpdateFinancialAccountInput, check?: FinancialAccountWriteCheck): Promise<FinancialAccount | undefined> {
     try {
       const locked = await this.client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
         SELECT id FROM financial_accounts
@@ -75,6 +76,7 @@ export class PrismaFinancialAccountRepository implements FinancialAccountReposit
         FOR UPDATE
       `);
       if (!locked[0]) return undefined;
+      await check?.((actor) => readAccountReachInTx(this.client, actor));
       // Re-check SOB o row lock da conta (A1): um create concorrente que reservou a conta antes já commitou
       // quando este SELECT FOR UPDATE destrava, e o lançamento dele é visto aqui.
       const hasMovementsUnderLock = await this.hasAnyEntries(input.tenantId, input.financialAccountId);
@@ -103,13 +105,14 @@ export class PrismaFinancialAccountRepository implements FinancialAccountReposit
     }
   }
 
-  async softDelete(tenantId: string, financialAccountId: string, deletedBy?: string): Promise<FinancialAccount | undefined> {
+  async softDelete(tenantId: string, financialAccountId: string, deletedBy?: string, check?: FinancialAccountWriteCheck): Promise<FinancialAccount | undefined> {
     const locked = await this.client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       SELECT id FROM financial_accounts
       WHERE tenant_id = ${tenantId}::uuid AND id = ${financialAccountId}::uuid AND is_active = true
       FOR UPDATE
     `);
     if (!locked[0]) return undefined;
+    await check?.((actor) => readAccountReachInTx(this.client, actor));
     const activeYard = await this.client.yard.findFirst({
       where: { tenant_id: tenantId, financial_account_id: financialAccountId, active: true },
       select: { id: true },
@@ -145,12 +148,17 @@ export class RlsPrismaFinancialAccountRepository implements FinancialAccountRepo
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialAccountRepository(tx).hasAnyEntries(tenantId, financialAccountId));
   }
 
-  update(input: UpdateFinancialAccountInput): Promise<FinancialAccount | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFinancialAccountRepository(tx).update(input));
+  update(input: UpdateFinancialAccountInput, check?: FinancialAccountWriteCheck): Promise<FinancialAccount | undefined> {
+    // A leitura após a espera pela trava precisa ver o vínculo confirmado pela outra transação.
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFinancialAccountRepository(tx).update(input, check), {
+      isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+    });
   }
 
-  softDelete(tenantId: string, financialAccountId: string, deletedBy?: string): Promise<FinancialAccount | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialAccountRepository(tx).softDelete(tenantId, financialAccountId, deletedBy));
+  softDelete(tenantId: string, financialAccountId: string, deletedBy?: string, check?: FinancialAccountWriteCheck): Promise<FinancialAccount | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialAccountRepository(tx).softDelete(tenantId, financialAccountId, deletedBy, check), {
+      isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+    });
   }
 }
 
