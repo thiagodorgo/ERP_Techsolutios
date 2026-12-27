@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js";
 import { titleNotFoundError } from "../financial-titles/financial-title.repository.js";
+import type { FinancialTitle } from "../financial-titles/financial-title.types.js";
 import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import { parseBusinessDate } from "../../config/business-time.js";
@@ -487,6 +488,14 @@ export class FuelLogService {
       // O período precede a linha do gasto nas alterações que podem afetar a conta.
       const financialChange = input.fueledAt !== undefined || input.totalValue !== undefined || input.supplierId !== undefined || input.stationType !== undefined || input.paymentMode !== undefined || input.paymentDueDate !== undefined || input.isActive !== undefined;
       const scope = unit.finance && financialChange ? await unit.finance.lockActorYardScope(actor.userId) : undefined;
+      const assertTitleAccess = (title: FinancialTitle, log: FuelLog): void => {
+        if (canSeeFinancialRow(scope, title.yardId)) return;
+        // A conta automática sem pátio acompanha a edição do gasto pelo autor comum aos dois registros.
+        // Esta conferência só vale na origem; as rotas financeiras continuam usando o recorte próprio.
+        if (!title.yardId && log.paymentMode && log.paymentMode !== "not_informed" &&
+            title.createdBy === actor.userId && log.createdBy === actor.userId) return;
+        throw titleNotFoundError();
+      };
       const lockedPeriods = new Set<string>();
       if (unit.finance && financialChange) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
@@ -500,14 +509,14 @@ export class FuelLogService {
             lockedPeriods.add(period);
           }
         }
-        if (activeTitle && !canSeeFinancialRow(scope, activeTitle.yardId)) throw titleNotFoundError();
+        if (activeTitle) assertTitleAccess(activeTitle, existing);
       }
       // Trava a linha antes de decidir, sem gravar antes da conferência financeira.
       const locked = await unit.fuelLogs.findByIdForUpdate(actor.tenantId, existing.id);
       if (!locked) return undefined;
       if (unit.finance && financialChange) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
-        if (activeTitle && !canSeeFinancialRow(scope, activeTitle.yardId)) throw titleNotFoundError();
+        if (activeTitle) assertTitleAccess(activeTitle, locked);
       }
       if (unit.finance && lockedPeriods.size > 0) {
         const { deriveCompetencia } = await import("../../config/business-time.js");
@@ -524,7 +533,7 @@ export class FuelLogService {
       if (saved && locked.isActive && !saved.isActive) await unit.reverseExit(existing.id);
       if (saved && unit.finance && financialChange) {
         const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
-        await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(saved, supplier?.name));
+        await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(saved, supplier?.name), (title) => assertTitleAccess(title, locked));
       }
       return saved;
     });

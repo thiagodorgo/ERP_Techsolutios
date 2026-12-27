@@ -1465,6 +1465,32 @@
     }
   },
   "internos": {
+    "fiscalChargeServiceLink": {
+      "classe": "INTERNO",
+      "exige": ["yard_id", "kind", "classification_id"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-charge-link.ts",
+        "funcao": "save"
+      },
+      "tela": null,
+      "teste": "tests/n9-f19-vinculo.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Vínculo entre uma cobrança faturável do pátio autorizado e uma classificação já existente, ativa, vigente, da filial aplicável, não CT-e e com evidência fiscal do mesmo município. O item de catálogo é obrigatório para os tipos vinculados a item."
+    },
+    "impoundPaymentMoneyEvent": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "receipt_id", "kind", "provider_fact_key", "gross_cents", "occurred_at"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound-payments/impound-payment.online-money.ts",
+        "funcao": "registerOnlineIngressInUnit"
+      },
+      "tela": null,
+      "teste": "tests/n9-onlingresso-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Evento observado do provedor, vinculado a recibo travado na mesma organização, intenção e processo. Exige identidade do fato, data válida e valor bruto positivo em centavos. Crédito de disputa exige débito lançado no mesmo recibo; reenvio preserva a identidade existente."
+    },
     "impoundPresentationCorrection": {
       "classe": "INTERNO",
       "exige": ["reason", "expectedVersion"],
