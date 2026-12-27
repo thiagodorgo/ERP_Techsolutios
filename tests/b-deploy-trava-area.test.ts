@@ -176,12 +176,15 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/auth/routes/auth.routes.ts", // convite
     "src/modules/auth/services/identity-link.service.ts", // resets, alcance efetivo na transação
     "src/modules/auth/services/session-admin.service.ts", // sessões, alcance efetivo na transação
+    "src/modules/commissions/commission.service.ts", // liquidar comissão de outra pessoa, alcance efetivo em lote
     "src/modules/core-saas/access-scope/effective-reach.ts", // a conta única e a conferência das escritas
     "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
     "src/modules/core-saas/routes/audit.routes.ts", // auditoria, alcance efetivo em lote
     "src/modules/core-saas/routes/users.routes.ts", // ler e gravar alcance
     "src/modules/core-saas/store/prisma-core-saas.store.ts", // gestor de unidade edita pelo cargo, com a conta única
     "src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts", // tempo real, alcance efetivo em lote
+    "src/modules/operator-profiles/operator-profile.service.ts", // ler e editar o perfil de operador de outra pessoa
+    "src/modules/professional-statements/professional-statement.service.ts", // ler e montar o extrato de outra pessoa
   ]);
   for (const arquivo of ["src/modules/auth/services/identity-link.service.ts", "src/modules/auth/services/session-admin.service.ts"]) {
     assert.match(semComentario(arquivo), /\breadWriterAndTargetReach\(/, `${arquivo} usa alcance efetivo na transação`);

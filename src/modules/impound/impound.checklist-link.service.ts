@@ -12,6 +12,12 @@ import {
   type YardComparisonRun,
   type YardEntryExitDifference,
 } from "../checklists/yard-checklist-comparison.js";
+import {
+  evaluateYardExitProof,
+  proofInputFromRunDetails,
+  readResponsibleSignature,
+  type YardExitProofStatus,
+} from "../checklists/yard-exit-proof.js";
 import type { YardChecklistRole, YardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
 import type { ImpoundActorContext } from "./impound.types.js";
 import { buildYardPhotoRequirements, type YardPhotoRequirement } from "./impound.intake.js";
@@ -20,6 +26,7 @@ import {
   toYardScopeFilter,
   yardProcessInScope,
   type ImpoundChecklistLinkRepository,
+  type YardExitRecipientContext,
   type YardProcessSummary,
 } from "./impound.checklist-link.repository.js";
 import type { ChecklistRunSummary, ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
@@ -71,7 +78,8 @@ export type YardProcessListResult = {
   readonly offset: number;
 };
 
-export type YardChecklistComparisonResult = {
+/** O núcleo 04a da comparação entrada × saída (o contexto de escrita e os testes fabricados usam SÓ isto). */
+export type YardChecklistComparisonBase = {
   readonly entryRunId: string | null;
   readonly exitRunId: string | null;
   readonly entryStatus: string | null;
@@ -84,9 +92,33 @@ export type YardChecklistComparisonResult = {
   readonly acknowledgementStatus: "not_required" | "pending" | "acknowledged";
 };
 
+/**
+ * B-LEG-M02-04b-serv (E2.8): a resposta pública da comparação ganha EXATAMENTE cinco campos — a liberação
+ * ativa, o retrato do retirante SEM documento e o veredito da prova. Nada de testemunhas, anexos ou tenant.
+ */
+export type YardChecklistComparisonResult = YardChecklistComparisonBase & {
+  readonly releaseId: string | null;
+  readonly recipientPartyId: string | null;
+  readonly recipientName: string | null;
+  readonly recipientVersion: number | null;
+  readonly exitProofStatus: YardExitProofStatus;
+};
+
+/** A liberação ativa como o vínculo a enxerga (E2.2/E2.7/E2.10). */
+export type YardExitActiveRelease = {
+  readonly id: string;
+  readonly createdAt: Date;
+  readonly recipientPartyId?: string | null;
+  readonly recipientVersion: number;
+};
+
 export type YardExitWriteContext = {
-  readonly comparison: YardChecklistComparisonResult;
+  readonly comparison: YardChecklistComparisonBase;
   readonly recipientPartyId?: string;
+  /** Status da assinatura `responsible` da saída vigente (E2.4: ciência tem de coerir com ela). */
+  readonly recipientSignatureStatus?: "signed" | "refused";
+  /** Liberação ativa a que a saída está ligada; ausente = sem liberação ativa (E2.4/E2.5). */
+  readonly activeRelease?: YardExitActiveRelease;
 };
 
 /**
@@ -529,6 +561,56 @@ export class ImpoundChecklistLinkService {
     const validProcessId = parseRequiredUuid(processId, "processId");
     await this.assertYardProcessIsReachable(actor, validProcessId);
 
+    const { base, exitDetails } = await this.loadYardExitComparison(actor, validProcessId);
+    // B-LEG-M02-04b-serv (E2.8): a allowlist pública — o núcleo 04a + liberação ativa, retrato do retirante
+    // SEM documento e o veredito da MESMA função pura que o portão do consume e o GET da liberação usam (A5).
+    const exitContext: YardExitRecipientContext = (await this.repository.getYardExitRecipientContext(actor.tenantId, validProcessId)) ?? {};
+    const activeRelease = this.activeReleaseFrom(exitContext);
+    return {
+      ...base,
+      releaseId: activeRelease?.id ?? null,
+      recipientPartyId: activeRelease?.recipientPartyId ?? null,
+      recipientName: exitContext.recipientName ?? null,
+      recipientVersion: activeRelease ? activeRelease.recipientVersion : null,
+      exitProofStatus: this.exitProofStatusOf(exitDetails, activeRelease),
+    };
+  }
+
+  async getYardExitWriteContext(
+    actor: ImpoundActorContext,
+    processId: string,
+    runId: string,
+  ): Promise<YardExitWriteContext> {
+    const validProcessId = parseRequiredUuid(processId, "processId");
+    await this.assertYardProcessIsReachable(actor, validProcessId);
+    const { base, exitDetails } = await this.loadYardExitComparison(actor, validProcessId);
+    if (base.exitRunId !== runId) {
+      throw new ImpoundChecklistLinkError(
+        409,
+        "YARD_EXIT_NOT_CURRENT",
+        "yard_exit_not_current",
+        "Only the current yard exit inspection can receive divergence or acknowledgement data.",
+      );
+    }
+    const exitContext: YardExitRecipientContext = (await this.repository.getYardExitRecipientContext(actor.tenantId, validProcessId)) ?? {};
+    const activeRelease = this.activeReleaseFrom(exitContext);
+    const signature = exitDetails ? readResponsibleSignature(exitDetails) : undefined;
+    return {
+      comparison: base,
+      ...(exitContext.recipientPartyId ? { recipientPartyId: exitContext.recipientPartyId } : {}),
+      ...(signature ? { recipientSignatureStatus: signature.status } : {}),
+      ...(activeRelease ? { activeRelease } : {}),
+    };
+  }
+
+  /** O núcleo 04a da comparação + os detalhes da saída vigente (entrada da prova, E2.7). */
+  private async loadYardExitComparison(
+    actor: ImpoundActorContext,
+    validProcessId: string,
+  ): Promise<{
+    readonly base: YardChecklistComparisonBase;
+    readonly exitDetails: Awaited<ReturnType<ChecklistService["getRun"]>> | undefined;
+  }> {
     const linked = await this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
     const checklists = await this.resolveChecklistService();
     const loadCurrent = async (role: YardChecklistRole) => {
@@ -552,41 +634,46 @@ export class ImpoundChecklistLinkService {
     const acknowledged = (exitDetails?.acknowledgements.length ?? 0) > 0;
 
     return {
-      entryRunId: entryDetails?.run.id ?? null,
-      exitRunId: exitDetails?.run.id ?? null,
-      entryStatus: entryDetails?.run.status ?? null,
-      exitStatus: exitDetails?.run.status ?? null,
-      state: comparison.state,
-      differences: comparison.differences.map(({ componentKey, label, entryValue, exitValue }) => ({
-        componentKey,
-        label,
-        entryValue,
-        exitValue,
-      })),
-      acknowledgementStatus:
-        !hasDivergence ? "not_required" : acknowledged ? "acknowledged" : "pending",
+      base: {
+        entryRunId: entryDetails?.run.id ?? null,
+        exitRunId: exitDetails?.run.id ?? null,
+        entryStatus: entryDetails?.run.status ?? null,
+        exitStatus: exitDetails?.run.status ?? null,
+        state: comparison.state,
+        differences: comparison.differences.map(({ componentKey, label, entryValue, exitValue }) => ({
+          componentKey,
+          label,
+          entryValue,
+          exitValue,
+        })),
+        acknowledgementStatus:
+          !hasDivergence ? "not_required" : acknowledged ? "acknowledged" : "pending",
+      },
+      exitDetails,
     };
   }
 
-  async getYardExitWriteContext(
-    actor: ImpoundActorContext,
-    processId: string,
-    runId: string,
-  ): Promise<YardExitWriteContext> {
-    const comparison = await this.getYardChecklistComparison(actor, processId);
-    if (comparison.exitRunId !== runId) {
-      throw new ImpoundChecklistLinkError(
-        409,
-        "YARD_EXIT_NOT_CURRENT",
-        "yard_exit_not_current",
-        "Only the current yard exit inspection can receive divergence or acknowledgement data.",
-      );
-    }
-    const recipient = await this.repository.getYardExitRecipientContext(actor.tenantId, processId);
+  private activeReleaseFrom(exitContext: YardExitRecipientContext): YardExitActiveRelease | undefined {
+    if (!exitContext.releaseId || !exitContext.releaseCreatedAt) return undefined;
     return {
-      comparison,
-      ...(recipient?.recipientPartyId ? { recipientPartyId: recipient.recipientPartyId } : {}),
+      id: exitContext.releaseId,
+      createdAt: exitContext.releaseCreatedAt,
+      recipientPartyId: exitContext.recipientPartyId ?? null,
+      recipientVersion: exitContext.recipientVersion ?? 0,
     };
+  }
+
+  /**
+   * O veredito da prova para a comparação (E2.7): sem saída → `missing_exit`; saída sem liberação ativa →
+   * `not_bound_to_release`; com as duas, a MESMA função pura das outras portas decide (A5/A-14).
+   */
+  private exitProofStatusOf(
+    exitDetails: Awaited<ReturnType<ChecklistService["getRun"]>> | undefined,
+    activeRelease: YardExitActiveRelease | undefined,
+  ): YardExitProofStatus {
+    if (!exitDetails) return "missing_exit";
+    if (!activeRelease) return "not_bound_to_release";
+    return evaluateYardExitProof(proofInputFromRunDetails(exitDetails, activeRelease)).status;
   }
 
   private async toComparisonRun(

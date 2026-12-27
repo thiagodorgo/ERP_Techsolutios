@@ -69,6 +69,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   SEAL: "Lacre confirmado",
   RELEASE: "Liberação",
   RELEASE_APPROVAL_UNDONE: "Autorização da saída desfeita",
+  RELEASE_RECIPIENT_CHANGED: "Retirante trocado",
   REENTRY_LINKED: "Reentrada vinculada",
   SETTLEMENT: "Quitação",
   SETTLEMENT_REVERSAL: "Estorno de quitação",

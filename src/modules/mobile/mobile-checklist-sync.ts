@@ -773,6 +773,13 @@ async function handleComplete(
     return alreadyAppliedResult(action, current);
   }
 
+  // B-LEG-M02-04b-serv (E2.3, A-11): a saída LIGADA a uma liberação ativa termina SEMPRE em
+  // pending_acknowledgement (a ciência do retirante fecha). Replay do complete nesse estado não refaz nem
+  // rebaixa nada: already_applied — a ciência é ação própria, fora do replay offline da conclusão.
+  if (current.run.status === "pending_acknowledgement" && current.run.role === "custody_exit") {
+    return alreadyAppliedResult(action, current);
+  }
+
   const details = await service.completeRun(actor, runId, {
     hasDivergence: parseOptionalBoolean(action.payload.has_divergence) ?? false,
     observation: parseOptionalString(action.payload.observation) ?? undefined,

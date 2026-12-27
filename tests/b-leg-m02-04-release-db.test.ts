@@ -172,6 +172,15 @@ async function seedRelease(admin: any, exitStatus?: string, reopened = false, ac
       INSERT INTO checklist_templates (tenant_id, name, type, status, version, schema, published_at)
       VALUES (${tenant.id}::uuid, 'Saída', 'custom', 'published', 1, '{}'::jsonb, now()) RETURNING id
     `;
+    // B-LEG-M02-04b-serv: o portão do consume passou a exigir a assinatura `responsible` (com a imagem na
+    // própria run/componente) e a ciência do retirante atual em TODA saída ligada — o seed das saídas finais
+    // ganha o componente de assinatura, o anexo, a resposta assinada e o carimbo {recipientPartyId,
+    // recipientVersion:0} (a liberação do seed nunca trocou de retirante). Preparo do cenário: as asserções
+    // de 409/200 continuam exatamente as mesmas.
+    const [signatureComponent] = await admin.$queryRaw`
+      INSERT INTO checklist_template_components (tenant_id, template_id, component_key, type, label, required, order_index, config, validation_rules, visibility_rules)
+      VALUES (${tenant.id}::uuid, ${template.id}::uuid, 'vi_assinatura_responsavel', 'signature', 'Assinatura de quem retira', false, 0, ${JSON.stringify({ signatureRole: "responsible" })}::jsonb, '{}'::jsonb, '{}'::jsonb) RETURNING id
+    `;
     const [run] = await admin.$queryRaw`
       INSERT INTO checklist_runs (tenant_id, template_id, template_version, related_entity_type, related_entity_id, role, status)
       VALUES (${tenant.id}::uuid, ${template.id}::uuid, 1, 'impound_process', ${process.id}::text, 'custody_exit', ${exitStatus}) RETURNING id
@@ -180,10 +189,24 @@ async function seedRelease(admin: any, exitStatus?: string, reopened = false, ac
       INSERT INTO impound_process_checklist_links (tenant_id, process_id, checklist_run_id, link_source)
       VALUES (${tenant.id}::uuid, ${process.id}::uuid, ${run.id}::uuid, 'AUTO')
     `;
-    if (acknowledged && exitStatus === "completed_with_divergence") {
+    if (exitStatus === "completed" || exitStatus === "completed_with_divergence") {
+      const [attachment] = await admin.$queryRaw`
+        INSERT INTO checklist_attachments (tenant_id, run_id, component_id, file_url, file_name, mime_type, metadata)
+        VALUES (${tenant.id}::uuid, ${run.id}::uuid, ${signatureComponent.id}::uuid, ${`storage://assinatura-${suffix}.png`}, 'assinatura.png', 'image/png', '{}'::jsonb) RETURNING id
+      `;
+      await admin.$executeRaw`
+        INSERT INTO checklist_run_answers (tenant_id, run_id, component_id, value, metadata)
+        VALUES (${tenant.id}::uuid, ${run.id}::uuid, ${signatureComponent.id}::uuid,
+                ${JSON.stringify({ status: "signed", role: "responsible", name: "Retirante", attachmentId: attachment.id })}::jsonb,
+                ${JSON.stringify({ recipientPartyId, recipientVersion: 0 })}::jsonb)
+      `;
+    }
+    // A saída ligada SEMPRE passa pela ciência (E2.4/A-12): o `completed` simples também precisa dela; a
+    // divergência sem ciência continua sendo o caso que o teste cobra em `yard_exit_acknowledgement_pending`.
+    if (exitStatus === "completed" || (acknowledged && exitStatus === "completed_with_divergence")) {
       await admin.$executeRaw`
         INSERT INTO checklist_acknowledgements (tenant_id, run_id, acknowledged_by, message, observation, metadata)
-        VALUES (${tenant.id}::uuid, ${run.id}::uuid, ${randomUUID()}::uuid, 'Ciente', 'Avaria mostrada ao retirante', ${JSON.stringify({ recipientPartyId })}::jsonb)
+        VALUES (${tenant.id}::uuid, ${run.id}::uuid, ${randomUUID()}::uuid, 'Ciente', ${exitStatus === "completed_with_divergence" ? "Avaria mostrada ao retirante" : null}, ${JSON.stringify({ recipientPartyId, recipientVersion: 0 })}::jsonb)
       `;
     }
     if (reopened) {

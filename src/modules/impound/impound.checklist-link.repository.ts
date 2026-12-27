@@ -11,8 +11,18 @@ export type YardChecklistProcessContext = {
   readonly yardId?: string;
 };
 
+/**
+ * B-LEG-M02-04b-serv (E2.7/E2.8/E2.10) — o contexto do retirante vem da liberação STANDARD ativa: além da
+ * pessoa, traz a própria liberação (id + hora de criação, para a ligação da E2.2), o nome (o app da 04b-app
+ * mostra quem assina) e a versão do retirante (E2.10: `seq` do último RELEASE_RECIPIENT_CHANGED, ou 0).
+ * Nunca traz `recipient_document`, testemunhas nem anexos.
+ */
 export type YardExitRecipientContext = {
   readonly recipientPartyId?: string;
+  readonly releaseId?: string;
+  readonly releaseCreatedAt?: Date;
+  readonly recipientName?: string;
+  readonly recipientVersion?: number;
 };
 
 // ── B-LEG-M02-03a · lista estreita de custódias para o app de campo ────────────────────────────────────────
@@ -448,8 +458,28 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
     this.yardTemplates.set(`${tenantId}:${vehicleInspectionType}:${role}`, templateId);
   }
 
-  registerYardExitRecipientForTests(tenantId: string, processId: string, recipientPartyId: string): void {
-    this.exitRecipients.set(`${tenantId}:${processId}`, { recipientPartyId });
+  registerYardExitRecipientForTests(
+    tenantId: string,
+    processId: string,
+    recipientPartyId: string,
+    release?: {
+      readonly releaseId: string;
+      readonly releaseCreatedAt: Date;
+      readonly recipientName?: string;
+      readonly recipientVersion?: number;
+    },
+  ): void {
+    this.exitRecipients.set(`${tenantId}:${processId}`, {
+      recipientPartyId,
+      ...(release
+        ? {
+            releaseId: release.releaseId,
+            releaseCreatedAt: release.releaseCreatedAt,
+            ...(release.recipientName === undefined ? {} : { recipientName: release.recipientName }),
+            recipientVersion: release.recipientVersion ?? 0,
+          }
+        : {}),
+    });
   }
 
   registerBranchNameForTests(tenantId: string, branchId: string, name: string): void {

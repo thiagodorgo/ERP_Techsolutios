@@ -449,11 +449,28 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
         status: { in: ["IN_PROGRESS", "AUTHORIZED"] },
       },
       orderBy: { created_at: "desc" },
-      select: { recipient_party_id: true },
+      // B-LEG-M02-04b-serv (E2.7/E2.8): a comparação e a escrita precisam da liberação ativa (id + abertura)
+      // e do retrato do retirante — NUNCA do documento (recipient_document não é selecionado).
+      select: { id: true, created_at: true, recipient_party_id: true, recipient_name: true },
     });
-    return release
-      ? { ...(release.recipient_party_id ? { recipientPartyId: release.recipient_party_id } : {}) }
-      : undefined;
+    if (!release) return undefined;
+    // E2.10: a versão do retirante mora na cadeia de eventos (sem coluna nova) — seq do último
+    // RELEASE_RECIPIENT_CHANGED desta liberação; 0 quando nunca trocou.
+    const versionRows = await this.client.$queryRaw<Array<{ n: number }>>`
+      SELECT COALESCE(MAX(seq), 0)::int AS n
+      FROM custody_events
+      WHERE tenant_id = ${tenantId}::uuid
+        AND process_id = ${processId}::uuid
+        AND type = 'RELEASE_RECIPIENT_CHANGED'
+        AND payload->>'releaseId' = ${release.id}
+    `;
+    return {
+      releaseId: release.id,
+      releaseCreatedAt: release.created_at,
+      ...(release.recipient_party_id ? { recipientPartyId: release.recipient_party_id } : {}),
+      ...(release.recipient_name ? { recipientName: release.recipient_name } : {}),
+      recipientVersion: versionRows[0]?.n ?? 0,
+    };
   }
 
   async listYardInspectionTypesWithTemplate(

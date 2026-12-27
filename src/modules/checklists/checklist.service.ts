@@ -76,12 +76,13 @@ import type {
   UpdateChecklistRunInput,
   UpdateChecklistTemplateInput,
 } from "./checklist.validator.js";
-import { assertChecklistSignatureAnswer, assertChecklistSignatureUpload } from "./checklist.signature.js";
+import { assertChecklistSignatureAnswer, assertChecklistSignatureUpload, parseChecklistSignatureAnswer } from "./checklist.signature.js";
 import type { ImpoundChecklistLinkService, YardExitWriteContext } from "../impound/impound.checklist-link.service.js";
 import type { PrismaClient } from "@prisma/client";
 import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { ImpoundError } from "../impound/impound.types.js";
+import { readResponsibleSignature } from "./yard-exit-proof.js";
 
 type ActorContext = {
   readonly tenantId: string;
@@ -105,6 +106,17 @@ export type ChecklistRenderSchema = {
   readonly components: readonly ChecklistTemplateComponent[];
 };
 
+function bindToCurrentRecipient(metadata: Record<string, unknown>, activeRelease: NonNullable<YardExitWriteContext["activeRelease"]>): Record<string, unknown> {
+  if (metadata.recipientPartyId === undefined || metadata.recipientVersion === undefined) {
+    throw new ChecklistError(409, "YARD_EXIT_RECIPIENT_CHANGED", "yard_exit_recipient_changed", "recipientPartyId and recipientVersion are missing; send the values of the current release recipient with the proof.");
+  }
+  if (metadata.recipientPartyId !== (activeRelease.recipientPartyId ?? null)
+      || metadata.recipientVersion !== activeRelease.recipientVersion) {
+    throw new ChecklistError(409, "YARD_EXIT_RECIPIENT_CHANGED", "yard_exit_recipient_changed", "The release recipient changed; collect the proof again.");
+  }
+  return { ...metadata, recipientPartyId: activeRelease.recipientPartyId ?? null, recipientVersion: activeRelease.recipientVersion };
+}
+
 export function assertYardExitAcknowledgement(
   context: YardExitWriteContext,
   input: CreateChecklistAcknowledgementInput,
@@ -115,7 +127,25 @@ export function assertYardExitAcknowledgement(
   if (!context.recipientPartyId || recipientPartyId !== context.recipientPartyId) {
     throw new ChecklistError(422, "YARD_EXIT_RECIPIENT_REQUIRED", "yard_exit_recipient_required", "Acknowledgement must identify the current release recipient.");
   }
-  if (!input.observation?.trim()) {
+  // B-LEG-M02-04b-serv (E2.4): a ciência tem de COERIR com a assinatura colhida — `refused` sem recusa
+  // assinada (ou o contrário) é corpo inválido, não prova. Só há o que coerir quando a assinatura foi
+  // colhida (saída ligada: o completeRun a exige antes do pending_ack); sem ela, valem as regras da 04a
+  // (recusa com motivo + duas testemunhas) e o portão comum continua barrando a prova incompleta.
+  if (context.recipientSignatureStatus !== undefined) {
+    const claimsRefused = input.metadata.refused === true;
+    const signatureRefused = context.recipientSignatureStatus === "refused";
+    if (claimsRefused !== signatureRefused) {
+      throw new ChecklistError(422, "YARD_EXIT_REFUSAL_INCONSISTENT", "yard_exit_refusal_inconsistent", "Refusal metadata must match the recipient signature collected in this inspection.");
+    }
+  }
+  // E2.10: carimbo de versão vencido no corpo = o retirante trocou depois de quem age ver a tela → 409.
+  const bodyVersion = typeof input.metadata.recipientVersion === "number" && Number.isInteger(input.metadata.recipientVersion)
+    ? input.metadata.recipientVersion
+    : undefined;
+  if (context.activeRelease && bodyVersion !== undefined && bodyVersion !== context.activeRelease.recipientVersion) {
+    throw new ChecklistError(409, "YARD_EXIT_RECIPIENT_CHANGED", "yard_exit_recipient_changed", "The release recipient changed; collect the acknowledgement again.");
+  }
+  if (context.comparison.state === "comparable" && context.comparison.differences.length > 0 && !input.observation?.trim()) {
     throw new ChecklistError(422, "DIVERGENCE_OBSERVATION_REQUIRED", "divergence_observation_required", "Divergence requires an observation.");
   }
   if (input.metadata.refused !== true) return;
@@ -813,19 +843,34 @@ export class ChecklistService {
     assertChecklistRunFieldWritable(existing.run);
     assertChecklistRunStatusTransition(input.status);
     const template = await this.repository.getTemplateForRun(actor.tenantId, existing.run.templateId);
-    for (const answer of input.answers) {
+    // B-LEG-M02-04b-serv (E2.10): a assinatura `responsible` da saída vigente é CARIMBADA PELO SERVIDOR com o
+    // retirante da liberação ATIVA (id do terceiro + versão). O corpo do cliente não manda no vínculo: trocar o
+    // retirante depois invalida a assinatura pela versão gravada aqui, não pelo que o app disse.
+    const stampsRecipient = existing.run.role === "custody_exit"
+      && input.answers.some((answer) => parseChecklistSignatureAnswer(answer.value)?.role === "responsible");
+    const activeRelease = stampsRecipient
+      ? (await this.assertCurrentYardExit(actor, existing))?.activeRelease
+      : undefined;
+    const answers = input.answers.map((answer) => {
       const component = template?.components.find((item) => item.id === answer.componentId);
       if (!component) {
         throw new ChecklistError(404, "CHECKLIST_COMPONENT_NOT_FOUND", "checklist_component_not_found", "Checklist component not found.");
       }
       assertChecklistSignatureAnswer(component, answer.value);
-    }
+      if (activeRelease && parseChecklistSignatureAnswer(answer.value)?.role === "responsible") {
+        return {
+          ...answer,
+          metadata: bindToCurrentRecipient(answer.metadata, activeRelease),
+        };
+      }
+      return answer;
+    });
 
     const run = await this.repository.updateRun({
       tenantId: actor.tenantId,
       runId,
       status: input.status,
-      answers: input.answers,
+      answers,
     });
 
     if (!run) {
@@ -1012,7 +1057,15 @@ export class ChecklistService {
     // Concluir de novo o que já está concluído (ou cancelado) é mutação de prova assinada → 409.
     assertChecklistRunFieldWritable(existing.run);
 
-    const status = hasDivergence ? "pending_acknowledgement" : "completed";
+    // B-LEG-M02-04b-serv (E2.3/E2.4, A-11/A-12): a saída LIGADA a uma liberação ativa exige a assinatura de
+    // quem retira (ou a recusa documentada) nesta mesma vistoria e SEMPRE passa pela ciência — mesmo sem
+    // divergência. Sem liberação ativa, o comportamento da 04a permanece (E2.5).
+    const requiresRecipientAcknowledgement = yardExit?.activeRelease !== undefined;
+    if (requiresRecipientAcknowledgement) {
+      await this.assertYardExitRecipientSignature(actor, existing);
+    }
+
+    const status = hasDivergence || requiresRecipientAcknowledgement ? "pending_acknowledgement" : "completed";
     // B-O6R-06 / EMENDA E1.2 — ESTE e o unico dos tres chamadores de `repository.completeRun` que
     // FATURA hoje (e o unico que publica `checklist_run.completed`). A unidade e gravada DENTRO da
     // transacao do UPDATE de status, com chave derivada da run — nao mais pelo consumidor do evento.
@@ -1239,9 +1292,36 @@ export class ChecklistService {
       throw new ChecklistError(409, "ACKNOWLEDGEMENT_NOT_REQUIRED", "acknowledgement_not_required", "Checklist run is not pending acknowledgement.");
     }
 
+    // B-LEG-M02-04b-serv (E2.4, A-15): a ciência da saída é a ciência do RETIRANTE DA LIBERAÇÃO — sem
+    // liberação ativa não há o que cientificar (409). Sem resolver de pátio (double de teste sem vínculo),
+    // o comportamento da 04a permanece.
+    if (yardExit && this.resolveYardServiceFn && !yardExit.activeRelease) {
+      throw new ChecklistError(409, "YARD_EXIT_NO_ACTIVE_RELEASE", "yard_exit_no_active_release", "Yard exit acknowledgement requires an active release for this custody.");
+    }
+    const stampedMetadata = yardExit?.activeRelease
+      ? bindToCurrentRecipient(input.metadata, yardExit.activeRelease)
+      : input.metadata;
     if (yardExit) assertYardExitAcknowledgement(yardExit, input);
+    if (yardExit?.activeRelease) {
+      // E2.10 (A-17): se o retirante trocou DEPOIS da assinatura, a ciência não a aproveita — assina de novo.
+      const signature = readResponsibleSignature(existing);
+      if (signature) {
+        const signatureIsCurrent = signature.recipientPartyId === yardExit.activeRelease.recipientPartyId
+          && (signature.recipientVersion ?? 0) === yardExit.activeRelease.recipientVersion;
+        if (!signatureIsCurrent) {
+          throw new ChecklistError(409, "YARD_EXIT_SIGNATURE_RECIPIENT_CHANGED", "yard_exit_signature_recipient_changed", "The release recipient changed after the signature; collect the signature again.");
+        }
+      }
+    }
+    // E2.10: o servidor carimba a ciência com os valores da liberação ativa (o corpo não manda no vínculo).
+    const stampedInput = yardExit?.activeRelease
+      ? {
+          ...input,
+          metadata: stampedMetadata,
+        }
+      : input;
 
-    const acknowledgement = await this.repository.createAcknowledgement(actor.tenantId, runId, actor.userId, input);
+    const acknowledgement = await this.repository.createAcknowledgement(actor.tenantId, runId, actor.userId, stampedInput);
 
     if (!acknowledgement) {
       throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
@@ -1251,7 +1331,14 @@ export class ChecklistService {
     // Quando ela veio de `service.completeRun(hasDivergence=true)`, a unidade JA foi faturada la (e a
     // chave estavel deduplicaria de todo modo); quando veio de `registerDivergence`, a trilha vale 0.
     // Nos dois casos a ciencia NAO fatura — como hoje.
-    const run = await this.repository.completeRun(actor.tenantId, runId, actor.userId, "completed_with_divergence", {
+    // B-LEG-M02-04b-serv (A-12): na saída ligada, o status final SEGUE A DIVERGÊNCIA — sem divergência a
+    // ciência fecha em `completed`; com divergência, em `completed_with_divergence`. As demais runs mantêm
+    // o status fixo de hoje.
+    const exitDivergence = yardExit
+      ? yardExit.comparison.state === "comparable" && yardExit.comparison.differences.length > 0
+      : true;
+    const finalStatus = yardExit?.activeRelease && !exitDivergence ? "completed" : "completed_with_divergence";
+    const run = await this.repository.completeRun(actor.tenantId, runId, actor.userId, finalStatus, {
       meterCompletion: false,
     });
 
@@ -1281,6 +1368,36 @@ export class ChecklistService {
       acknowledgement,
       run,
     };
+  }
+
+  /**
+   * B-LEG-M02-04b-serv (E2.3, A-18/CA-09): na saída LIGADA a uma liberação ativa, concluir exige a resposta
+   * de assinatura `responsible` nesta mesma vistoria — `signed` com a IMAGEM anexada NA PRÓPRIA RUN e NO
+   * PRÓPRIO COMPONENTE (a reabertura copia a resposta com o id velho e NÃO copia o anexo; id de outra
+   * run/componente não é prova), ou `refused` (a recusa documentada se valida na ciência: motivo + duas
+   * testemunhas). Sem a resposta, ou com imagem ausente/estrangeira: 422.
+   */
+  private async assertYardExitRecipientSignature(
+    actor: ActorContext,
+    existing: RepositoryRunDetails,
+  ): Promise<void> {
+    const template = await this.repository.getTemplateForRun(actor.tenantId, existing.run.templateId);
+    for (const answer of existing.answers) {
+      const signature = parseChecklistSignatureAnswer(answer.value);
+      if (!signature || signature.role !== "responsible") continue;
+      if (signature.status === "refused") return;
+      const component = (template?.components ?? []).find((item) => item.id === answer.componentId);
+      if (!component) break;
+      const signatureAttachment = existing.attachments.find((item) => item.id === signature.attachmentId && item.componentId === component.id);
+      if (signatureAttachment) return;
+      break;
+    }
+    throw new ChecklistError(
+      422,
+      "YARD_EXIT_RECIPIENT_SIGNATURE_REQUIRED",
+      "yard_exit_recipient_signature_required",
+      "A saída vinculada à liberação exige a assinatura de quem retira (ou a recusa documentada) nesta vistoria.",
+    );
   }
 
   private async assertCurrentYardExit(
@@ -1455,6 +1572,15 @@ export async function createDefaultChecklistService(): Promise<ChecklistService>
 export function resetChecklistRuntimeForTests(): void {
   memoryRepository.reset();
   defaultServicePromise = undefined;
+}
+
+/**
+ * B-LEG-M02-04b-serv — a MESMA instância em memória que `createMemoryChecklistService` usa: o porto derivado
+ * da liberação em memória (release.service) e os testes de integração em memória lêem as runs por aqui, para
+ * que GET derivado, comparação e consume vejam exatamente o mesmo estado (A-14).
+ */
+export function getMemoryChecklistRepositoryForTests(): InMemoryChecklistRepository {
+  return memoryRepository;
 }
 
 export async function buildPrismaChecklistService(client: PrismaClient): Promise<ChecklistService> {

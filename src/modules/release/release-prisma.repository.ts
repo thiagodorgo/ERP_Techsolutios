@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
+import { evaluateYardExitProof, proofInputFromRunDetails, type YardExitProofStatus } from "../checklists/yard-exit-proof.js";
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
 import { YardTransferReader } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
@@ -78,32 +79,21 @@ const ACTIVE_STATUSES = ["IN_PROGRESS", "AUTHORIZED"];
 // O wrapper RLS espera a transação confirmar o reajuste e SÓ ENTÃO lança release_debts_unsettled.
 const REMOVAL_ADJUSTED = Symbol.for("release.removal_adjusted") as unknown as ReleaseView;
 
-function assertYardExitObservationAndAcknowledgement(exitRun: {
-  readonly status: string;
-  readonly observation: string | null;
-  readonly metadata: unknown;
-  readonly recipient_party_id: string | null;
-}): void {
-  if (exitRun.status !== "completed_with_divergence") return;
-  const metadata = exitRun.metadata && typeof exitRun.metadata === "object" && !Array.isArray(exitRun.metadata)
-    ? exitRun.metadata as Record<string, unknown>
-    : {};
-  if (
-    !exitRun.observation?.trim() ||
-    !exitRun.recipient_party_id ||
-    metadata.recipientPartyId !== exitRun.recipient_party_id
-  ) {
-    throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "yard_exit_acknowledgement_pending", "Yard exit differences require the current recipient acknowledgement and observation.");
-  }
-  if (metadata.refused !== true) return;
-  const reason = typeof metadata.refusalReason === "string" ? metadata.refusalReason.trim() : "";
-  const witnesses = Array.isArray(metadata.witnesses)
-    ? metadata.witnesses.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    : [];
-  if (!reason || new Set(witnesses).size !== 2) {
-    throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "yard_exit_refusal_incomplete", "Yard exit refusal requires a reason and two distinct witnesses.");
-  }
-}
+// B-LEG-M02-04b-serv (E2.6/E2.7): o portão do consume NÃO interpreta mais a saída por conta própria — monta a
+// MESMA entrada que o GET de comparação e o GET derivado da liberação dão a `evaluateYardExitProof` (função
+// pura única, A5) e só traduz o veredito em 409. Reasons estáveis por estado da prova.
+const YARD_EXIT_GATE_REASONS: Partial<Record<YardExitProofStatus, { readonly reason: string; readonly message: string }>> = {
+  missing_exit: { reason: "yard_exit_inspection_pending", message: "The current yard exit inspection must be completed before release." },
+  not_final: { reason: "yard_exit_inspection_pending", message: "The current yard exit inspection must be completed before release." },
+  not_bound_to_release: { reason: "yard_exit_not_bound_to_release", message: "The yard exit inspection must be performed inside this release." },
+  recipient_signature_pending: { reason: "yard_exit_recipient_signature_pending", message: "The release recipient must sign (or refuse with reason and two witnesses) the yard exit inspection." },
+  signature_recipient_changed: { reason: "yard_exit_signature_recipient_changed", message: "The release recipient changed after the signature; collect the signature again." },
+  acknowledgement_pending: { reason: "yard_exit_acknowledgement_pending", message: "The release recipient must acknowledge the yard exit inspection." },
+  recipient_mismatch: { reason: "yard_exit_acknowledgement_pending", message: "Yard exit differences require the current recipient acknowledgement and observation." },
+  observation_missing: { reason: "yard_exit_acknowledgement_pending", message: "Yard exit differences require the current recipient acknowledgement and observation." },
+  acknowledgement_recipient_changed: { reason: "yard_exit_acknowledgement_recipient_changed", message: "The release recipient changed after the acknowledgement; acknowledge again." },
+  refusal_incomplete: { reason: "yard_exit_refusal_incomplete", message: "Yard exit refusal requires a reason and two distinct witnesses." },
+};
 
 // Repositório de baixo nível sobre um executor de tx. startReleaseAtomic/consumeReleaseAtomic rodam FOR UPDATE do
 // processo + INSERT/UPDATE da liberação + append do CustodyEvent (RÉPLICA FIEL de charge-prisma:appendChargeEventTx
@@ -278,7 +268,10 @@ export class PrismaReleaseRepository implements ReleaseRepository {
   async setRecipient(input: SetRecipientInput): Promise<ImpoundRelease> {
     // Impasse com a conclusão: o terceiro toca a linha do processo (FK). Travar o PROCESSO primeiro, depois a liberação.
     const target = { processId: input.processId, releaseId: input.releaseId };
-    await this.lockProcess(input.tenantId, target.processId); // processo antes da liberação
+    const lockedProcess = await this.lockProcess(input.tenantId, target.processId); // processo antes da liberação
+    if (!lockedProcess) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
     const current = await this.lockRelease(input.tenantId, target.releaseId); // recipiente: processo travado antes
     if (!current) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
@@ -306,7 +299,9 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       id: input.actorId,
       readsPersonal: input.readsPersonal === true,
     });
-    if (!plan) return current;
+    if (!plan) {
+      return { ...current, recipientVersion: await this.readRecipientVersion(input.tenantId, input.processId, input.releaseId) };
+    }
     // Terceiro registrado NO PROCESSO dentro da MESMA transação, depois da conferência da versão.
     if (input.recipientRegistration) {
       await new PrismaProcessPartyRoleRepository(this.client).create({
@@ -319,13 +314,23 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         actorId: input.actorId,
       });
     }
+    // B-LEG-M02-04b-serv (E2.10): informar pessoa SEM terceiro desvincula o terceiro anterior (o retrato de
+    // texto nunca herda o vínculo de quem foi trocado); fora do grupo de pessoa, o vínculo não se toca.
+    const informsPerson = input.recipientPartyId !== undefined || input.recipientName !== undefined || input.recipientDocument !== undefined;
+    const recipientPartyIdPatch = informsPerson ? (input.recipientPartyId ?? null) : undefined;
+    const nextPartyId = recipientPartyIdPatch === undefined ? current.recipientPartyId : recipientPartyIdPatch;
+    const recipientChanged = informsPerson && (
+      nextPartyId !== current.recipientPartyId ||
+      (input.recipientName !== undefined && input.recipientName !== current.recipientName) ||
+      (input.recipientDocument !== undefined && input.recipientDocument !== current.recipientDocument)
+    );
     const updated = await this.client.impoundRelease.update({
       where: { id: input.releaseId },
       data: {
         recipient_name: input.recipientName,
         recipient_document: input.recipientDocument,
         recipient_relationship: input.recipientRelationship,
-        recipient_party_id: input.recipientPartyId,
+        recipient_party_id: recipientPartyIdPatch,
         invoice_recipient_role: input.invoiceRecipientRole,
         release_date_informed: input.releaseDateInformed,
         recipient_phone: input.recipientPhone,
@@ -341,7 +346,36 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         updated_by: input.actorId,
       },
     });
-    return mapRelease(updated);
+    // A troca do retirante MARCA a cadeia de custódia na mesma transação (a versão da prova de saída vem daí).
+    if (recipientChanged) await this.appendRecipientChangedEvent(input, lockedProcess);
+    const recipientVersion = await this.readRecipientVersion(input.tenantId, input.processId, input.releaseId);
+    return { ...mapRelease(updated), recipientVersion };
+  }
+
+  /**
+   * B-LEG-M02-04b-serv (E2.10): a troca de retirante entra na cadeia de custódia com payload portando SÓ o id
+   * da liberação — nome/documento nunca vão ao evento, ao hash-chain ou à auditoria (§2.8).
+   */
+  private async appendRecipientChangedEvent(input: SetRecipientInput, head: LockedProcessRow): Promise<void> {
+    await this.appendEventTx(input.tenantId, input.processId, head, {
+      type: "RELEASE_RECIPIENT_CHANGED",
+      payload: { releaseId: input.releaseId },
+      occurredAt: new Date(),
+      actorId: input.actorId,
+    });
+  }
+
+  /** E2.10: versão do retirante = seq do último RELEASE_RECIPIENT_CHANGED da liberação (0 = nunca trocou). */
+  async readRecipientVersion(tenantId: string, processId: string, releaseId: string): Promise<number> {
+    const rows = await this.client.$queryRaw<Array<{ n: number }>>`
+      SELECT COALESCE(MAX(seq), 0)::int AS n
+      FROM custody_events
+      WHERE tenant_id = ${tenantId}::uuid
+        AND process_id = ${processId}::uuid
+        AND type = 'RELEASE_RECIPIENT_CHANGED'
+        AND payload->>'releaseId' = ${releaseId}
+    `;
+    return rows[0]?.n ?? 0;
   }
 
   // B-LEG-M01-06a — POST …/release/transport: sobrescreve modo e placa numa liberação ATIVA.
@@ -822,7 +856,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_unpostable", "Could not post required daily charges due to missing service or active tariff.");
       }
     }
-    await this.assertYardExitInsideTransaction(input, release.recipient_party_id);
+    await this.assertYardExitInsideTransaction(input);
     const unmet = await this.client.$queryRaw<Array<{ n: number }>>`
       SELECT count(*)::int AS n FROM release_requirement_checks
       WHERE tenant_id = ${input.tenantId}::uuid AND release_id = ${input.releaseId}::uuid
@@ -904,7 +938,6 @@ export class PrismaReleaseRepository implements ReleaseRepository {
 
   private async assertYardExitInsideTransaction(
     input: ConsumeReleaseInput,
-    recipientPartyId: string | null,
   ): Promise<void> {
     const required = await this.client.$queryRaw<Array<{ required: boolean }>>`
       SELECT required FROM release_requirement_checks
@@ -915,15 +948,20 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     `;
     if (required[0]?.required !== true) return;
 
+    // B-LEG-M02-04b-serv (E2.1 a E2.4, E2.10): a leitura ÚNICA da prova, sob o MESMO lock da saída
+    // (`FOR UPDATE OF locked_run`) — run vigente (status + abertura), liberação (abertura + retirante),
+    // versão do retirante (cadeia de eventos), assinatura `responsible` com a imagem na própria run e no
+    // próprio componente, e a última ciência. Quem decide é a função pura compartilhada com as outras portas.
     const rows = await this.client.$queryRaw<Array<{
       id: string;
       status: string;
-      observation: string | null;
-      metadata: unknown;
-      recipient_party_id: string | null;
+      started_at: Date;
+      release_created_at: Date;
+      release_recipient_party_id: string | null;
+      recipient_version: number;
     }>>`
       WITH RECURSIVE exit_versions AS (
-        SELECT cr.id, cr.status, cr.created_at, 0 AS depth
+        SELECT cr.id, cr.status, cr.created_at, cr.started_at, 0 AS depth
         FROM impound_process_checklist_links AS pcl
         JOIN checklist_runs AS cr
           ON cr.tenant_id = pcl.tenant_id AND cr.id = pcl.checklist_run_id
@@ -932,12 +970,12 @@ export class PrismaReleaseRepository implements ReleaseRepository {
           AND cr.tenant_id = ${input.tenantId}::uuid
           AND cr.role = 'custody_exit'
         UNION ALL
-        SELECT successor.id, successor.status, successor.created_at, current.depth + 1
+        SELECT successor.id, successor.status, successor.created_at, successor.started_at, current.depth + 1
         FROM checklist_runs AS successor
         JOIN exit_versions AS current ON successor.reopened_from_run_id = current.id
         WHERE successor.tenant_id = ${input.tenantId}::uuid
       ), current_exit AS (
-        SELECT version.id, version.status
+        SELECT version.id, version.status, version.started_at
         FROM exit_versions AS version
         WHERE NOT EXISTS (
           SELECT 1 FROM checklist_runs AS successor
@@ -947,25 +985,48 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         ORDER BY version.depth DESC, version.created_at DESC
         LIMIT 1
       )
-      SELECT current_exit.id, current_exit.status, acknowledgement.observation,
-             acknowledgement.metadata, ${recipientPartyId}::uuid AS recipient_party_id
+      SELECT current_exit.id, current_exit.status, current_exit.started_at,
+             rel.created_at AS release_created_at,
+             rel.recipient_party_id AS release_recipient_party_id,
+             COALESCE((
+               SELECT MAX(event.seq) FROM custody_events AS event
+               WHERE event.tenant_id = ${input.tenantId}::uuid
+                 AND event.process_id = ${input.processId}::uuid
+                 AND event.type = 'RELEASE_RECIPIENT_CHANGED'
+                 AND event.payload->>'releaseId' = rel.id::text
+             ), 0)::int AS recipient_version
       FROM current_exit
       JOIN checklist_runs AS locked_run
         ON locked_run.tenant_id = ${input.tenantId}::uuid AND locked_run.id = current_exit.id
-      LEFT JOIN LATERAL (
-        SELECT observation, metadata
-        FROM checklist_acknowledgements
-        WHERE tenant_id = ${input.tenantId}::uuid AND run_id = current_exit.id
-        ORDER BY acknowledged_at DESC
-        LIMIT 1
-      ) AS acknowledgement ON true
+      JOIN impound_releases AS rel
+        ON rel.tenant_id = ${input.tenantId}::uuid AND rel.id = ${input.releaseId}::uuid
       FOR UPDATE OF locked_run
     `;
     const exitRun = rows[0];
-    if (!exitRun || !(exitRun.status === "completed" || exitRun.status === "completed_with_divergence")) {
+    if (!exitRun) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "yard_exit_inspection_pending", "The current yard exit inspection must be completed before release.");
     }
-    assertYardExitObservationAndAcknowledgement(exitRun);
+    // Respostas, anexos e ciências saem do MESMO leitor que a comparação e a liberação usam (A5): a assinatura
+    // gravada como texto JSON (formato do app) vale como a gravada como objeto; texto inválido é assinatura ausente.
+    const { PrismaChecklistRepository } = await import("../checklists/checklist-prisma.repository.js");
+    const details = await new PrismaChecklistRepository(
+      this.client as unknown as ConstructorParameters<typeof PrismaChecklistRepository>[0],
+    ).getRun(input.tenantId, exitRun.id);
+    if (!details) {
+      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "yard_exit_inspection_pending", "The current yard exit inspection must be completed before release.");
+    }
+    const proof = evaluateYardExitProof(proofInputFromRunDetails(details, {
+      id: input.releaseId,
+      createdAt: exitRun.release_created_at,
+      recipientPartyId: exitRun.release_recipient_party_id,
+      recipientVersion: exitRun.recipient_version,
+    }));
+    if (proof.satisfied) return;
+    const gate = YARD_EXIT_GATE_REASONS[proof.status] ?? {
+      reason: "yard_exit_inspection_pending",
+      message: "The current yard exit inspection must be completed before release.",
+    };
+    throw new ReleaseError(409, "RELEASE_GUARD_FAILED", gate.reason, gate.message);
   }
 
   // Ω5P PR-10b — MONTAR o dossiê FOR_REPAIR (IN_PROGRESS) sob lock do processo (defensivo: só a partir de
@@ -1262,6 +1323,10 @@ export class RlsPrismaReleaseRepository implements ReleaseRepository {
 
   setRecipient(input: SetRecipientInput): Promise<ImpoundRelease> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).setRecipient(input));
+  }
+
+  readRecipientVersion(tenantId: string, processId: string, releaseId: string): Promise<number> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaReleaseRepository(tx).readRecipientVersion(tenantId, processId, releaseId));
   }
 
   setTransport(input: SetTransportInput): Promise<ImpoundRelease> {
