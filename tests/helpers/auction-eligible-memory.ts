@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getMemoryImpoundRepositoryForTests } from "../../src/modules/impound/impound.service.js";
-import { getMemoryNotificationRepositoryForTests } from "../../src/modules/impound/impound.notifications.service.js";
+import { createMemoryNotificationService, getMemoryNotificationRepositoryForTests } from "../../src/modules/impound/impound.notifications.service.js";
 import { getMemoryAuctionRepositoryForTests } from "../../src/modules/auction/auction.service.js";
 import { getMemoryChargeRepositoryForTests } from "../../src/modules/charging/charge.service.js";
 import { getMemoryPriceTableRepositoryForTests } from "../../src/modules/price-tables/price-table.service.js";
@@ -30,10 +30,31 @@ export async function seedEligibleProcess(tenantId: string): Promise<string> {
   await impound.completeInspection({ tenantId, processId: process.id, occurredAt: enteredAt });
   await getMemoryChargeRepositoryForTests().createManualCharge({ tenantId, processId: process.id, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: enteredAt });
   const notifications = getMemoryNotificationRepositoryForTests();
+  const ownerNoticeActor = { tenantId, userId: randomUUID(), roles: [], permissions: [] };
+  const dispatches = createMemoryNotificationService().dispatchService;
+  if (!dispatches) throw new Error("Serviço de envios indisponível");
   for (const kind of ["OWNER_INITIAL", "COMPLEMENTARY_EDICT"] as const) {
     const result = await notifications.markDue({ tenantId, processId: process.id, kind, dueAt: enteredAt, occurredAt: enteredAt });
     if (!result.notification) throw new Error("Notificação não criada");
-    await notifications.issue({ tenantId, processId: process.id, notificationId: result.notification.id, channel: "POSTAL", issuedAt: enteredAt, occurredAt: enteredAt });
+    const ownerNotice = kind === "OWNER_INITIAL";
+    await notifications.issue({
+      tenantId, processId: process.id, notificationId: result.notification.id,
+      channel: "POSTAL", issuedAt: enteredAt, occurredAt: enteredAt,
+      ...(ownerNotice ? {
+        actorId: ownerNoticeActor.userId,
+        firstDispatch: { arNumber: "AR-TESTE", recipientLabel: "Proprietário sintético" },
+      } : {}),
+    });
+    if (ownerNotice) {
+      const [dispatch] = await dispatches.list(ownerNoticeActor, process.id, result.notification.id);
+      if (!dispatch) throw new Error("Envio ao proprietário não criado");
+      // O retorno inicia o prazo de 60 dias, inclusive com a régua sem AR desligada.
+      const returnedAt = new Date(enteredAt.getTime() + 5 * 86_400_000);
+      await dispatches.recordReturn(ownerNoticeActor, process.id, result.notification.id, dispatch.id, {
+        returned_at: returnedAt.toISOString(),
+        result: "DELIVERED",
+      });
+    }
   }
   return process.id;
 }
