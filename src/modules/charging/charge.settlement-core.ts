@@ -72,7 +72,7 @@ type SettlementMoneyInput = {
 export async function postSettlementMoneyInUnit(
   unit: SettlementUnitContext,
   input: SettlementMoneyInput,
-): Promise<{ result: ManualSettlementActResult; lotIds: readonly string[] }> {
+): Promise<{ result: ManualSettlementActResult & { receipt: ManualSettlementReceiptV2 }; lotIds: readonly string[] }> {
   const { tenantId, processId, process, accrual, selection, account, competencia, actorUserId, estornos, suspendedFrom, stoppedAt } = input;
   const online = input.origin === "online" ? await prepareOnlinePayment(unit, input) : undefined;
   // (5) UM título POR ATO de quitação (Emenda P5b) — source_id = id do ato (gerado aqui e gravado em
