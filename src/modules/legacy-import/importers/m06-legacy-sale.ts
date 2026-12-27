@@ -3,7 +3,6 @@ import type { Prisma } from "@prisma/client";
 // B-LEG-M06-08 — a composição injeta o gravador no projetor M01. A trilha usa o mesmo núcleo de
 // custódia do repositório de pátio, dentro da transação da carga.
 import { auctionDailyStop } from "../../auction/auction-daily-stop.js";
-import { dateOnly } from "../../auction/auction-settled-withdrawal-prisma.js";
 import { appendLegacyImportEventOnce } from "../../impound/impound.custody-chain-tx.js";
 import { composeM01SourceInstant, M01_SOURCE_TIME_ZONE, parseM01LegacyDate } from "../contracts/m01-load-contract.js";
 import { decimalToCents } from "../legacy-row.transformer.js";
@@ -60,7 +59,7 @@ export function buildLegacySaleData(draft: SaleDraft, tenantId: string, processI
     sold_amount: draft.soldAmount,
     // Data VERDADEIRA do leilão antigo (dia civil, mesma conversão de auction-prisma.repository.ts:810);
     // nula quando o sistema antigo não informa a data (a trava da virada não é data de leilão).
-    auctioned_on: draft.auctionedOn !== null ? dateOnly(draft.auctionedOn) : null,
+    auctioned_on: draft.auctionedOn !== null ? new Date(`${draft.auctionedOn}T00:00:00.000Z`) : null,
   };
 }
 
