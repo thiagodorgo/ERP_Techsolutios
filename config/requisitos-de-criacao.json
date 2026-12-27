@@ -1491,84 +1491,6 @@
       "falta": null,
       "motivo": "Grava o comprovante do pagamento do provedor associado a uma intenção existente."
     },
-    "impoundPaymentMoneyEvent": {
-      "classe": "INTERNO",
-      "exige": ["tenant_id", "receipt_id", "kind", "provider_fact_key", "occurred_at"],
-      "conferidoEm": {
-        "arquivo": "src/modules/impound-payments/impound-payment.online-money.prisma.ts",
-        "funcao": "insertObservation"
-      },
-      "tela": null,
-      "teste": "tests/n9-onlaviso-db.test.ts",
-      "rotas": [],
-      "falta": null,
-      "motivo": "Registra o fato financeiro observado no provedor sob um comprovante existente."
-    },
-    "fiscalChargeServiceLink": {
-      "classe": "INTERNO",
-      "exige": ["yardId", "key", "classificationId"],
-      "conferidoEm": {
-        "arquivo": "src/modules/fiscal/fiscal-charge-link-prisma.ts",
-        "funcao": "saveLink"
-      },
-      "tela": null,
-      "teste": "tests/n9-f19-vinculo.test.ts",
-      "rotas": [],
-      "falta": null,
-      "motivo": "Associa uma classificação aprovada a uma chave de cobrança de um pátio existente."
-    },
-    "fiscalAtivaClassificacao": {
-      "classe": "INTERNO",
-      "exige": ["classificationId"],
-      "conferidoEm": {
-        "arquivo": "src/modules/fiscal/fiscal.service.ts",
-        "funcao": "activateServiceClassification"
-      },
-      "tela": null,
-      "teste": "tests/n9-f19-vinculo.test.ts",
-      "rotas": ["POST /api/v1/fiscal/service-classifications/:classificationId/activate"],
-      "falta": null,
-      "motivo": "Muda o estado de uma classificação fiscal registrada depois de conferir os dados municipais."
-    },
-    "impoundConfirmaVistoriaLegada": {
-      "classe": "INTERNO",
-      "exige": ["processId", "opened_photo_ids"],
-      "conferidoEm": {
-        "arquivo": "src/modules/impound/impound.legacy-inspection.service.ts",
-        "funcao": "confirm"
-      },
-      "tela": null,
-      "teste": "tests/leilao-vistoria-antiga.test.ts",
-      "rotas": ["POST /api/v1/impound-processes/:processId/legacy-inspection-confirmation"],
-      "falta": null,
-      "motivo": "Registra a conferência das fotos da vistoria antiga em um processo de custódia existente."
-    },
-    "purchaseQuoteShareAccess": {
-      "classe": "INTERNO",
-      "exige": ["tenant_id", "purchase_quote_id", "opened_at", "consumed"],
-      "conferidoEm": {
-        "arquivo": "src/modules/purchase-quotes/purchase-quote-prisma.repository.ts",
-        "funcao": "revokeShare"
-      },
-      "tela": null,
-      "teste": "tests/b-frota-compras-db.test.ts",
-      "rotas": [],
-      "falta": null,
-      "motivo": "Mantém a trilha interna de acesso e revogação do compartilhamento de uma cotação existente."
-    },
-    "purchaseQuoteCompartilhamento": {
-      "classe": "INTERNO",
-      "exige": ["quoteId"],
-      "conferidoEm": {
-        "arquivo": "src/modules/purchase-quotes/purchase-quote.service.ts",
-        "funcao": "share"
-      },
-      "tela": null,
-      "teste": "tests/b-frota-compras-share.test.ts",
-      "rotas": ["POST /api/v1/purchase-quotes/:quoteId/share", "POST /api/v1/purchase-quotes/:quoteId/share/revoke"],
-      "falta": null,
-      "motivo": "Emite ou revoga um link de compartilhamento por prazo para uma cotação existente."
-    },
     "financial_title_classification_actions": {
       "classe": "INTERNO",
       "exige": ["cost_center_id", "origin_category_id", "client_action_id"],
@@ -1594,6 +1516,117 @@
       "rotas": ["POST /api/v1/maintenance-orders/:maintenanceOrderId/workshop"],
       "falta": null,
       "motivo": "Muda a etapa da oficina de uma ordem de manutenção existente e atualiza a disponibilidade da viatura."
+    },
+    "fiscalServiceClassificationActivation": {
+      "classe": "INTERNO",
+      "exige": [
+        "classificationId"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-charge-link.ts",
+        "funcao": "activate"
+      },
+      "tela": null,
+      "teste": "tests/n9-f19-vinculo.test.ts",
+      "rotas": [
+        "POST /api/v1/fiscal/service-classifications/:classificationId/activate"
+      ],
+      "falta": null,
+      "motivo": "Ativa uma classificação já cadastrada e ao alcance de escrita do ator. Exige rascunho não CT-e, evidência municipal completa e válida, vigência válida ainda não encerrada e abrangência coerente com a filial. Recusa outro registro não retirado com o mesmo código de serviço."
+    },
+    "legacyInspectionConfirmation": {
+      "classe": "INTERNO",
+      "exige": [
+        "processId",
+        "opened_photo_ids"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.legacy-inspection.service.ts",
+        "funcao": "confirm"
+      },
+      "tela": null,
+      "teste": "tests/leilao-vistoria-antiga.test.ts",
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/legacy-inspection-confirmation"
+      ],
+      "falta": null,
+      "motivo": "Registra a conferência de vistoria para um processo existente no pátio atual ao alcance do ator. Para uma nova confirmação, exige uma lista não vazia de UUIDs de fotos de entrada disponíveis e que puderam ser abertas para o mesmo processo."
+    },
+    "purchaseQuoteShare": {
+      "classe": "INTERNO",
+      "exige": [
+        "quoteId"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/purchase-quotes/purchase-quote.service.ts",
+        "funcao": "share"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-compras-share.test.ts",
+      "rotas": [
+        "POST /api/v1/purchase-quotes/:quoteId/share"
+      ],
+      "falta": null,
+      "motivo": "Emite um link para cotação existente na organização e no alcance do ator. A rota exige purchase_quotes:share e o serviço recusa a emissão se o ator não puder ver os custos da cotação."
+    },
+    "purchaseQuoteShareRevoke": {
+      "classe": "INTERNO",
+      "exige": [
+        "quoteId"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/purchase-quotes/purchase-quote.service.ts",
+        "funcao": "revokeShare"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-compras-share.test.ts",
+      "rotas": [
+        "POST /api/v1/purchase-quotes/:quoteId/share/revoke"
+      ],
+      "falta": null,
+      "motivo": "Revoga o link de uma cotação existente na organização e no alcance do ator. A rota exige purchase_quotes:share. A operação só registra a revogação quando a cotação tem uma chave de compartilhamento emitida."
+    },
+    "purchaseQuoteShareAccess": {
+      "classe": "INTERNO",
+      "exige": [
+        "tenant_id",
+        "purchase_quote_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/purchase-quotes/purchase-quote-prisma.repository.ts",
+        "funcao": "RlsPrismaPurchaseQuoteRepository.consumeShare"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-compras-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Trilha gerada pelo servidor. A tentativa de abertura só é gravada quando a chave corresponde a uma cotação existente, da qual vêm organização e identificador. Na revogação, PrismaPurchaseQuoteStore.revokeShare também só grava trilha para uma cotação com chave emitida, após conferir organização e pátio. Uma abertura recusada pode ser registrada se a chave ainda corresponde à cotação."
+    },
+    "fiscalChargeServiceLink": {
+      "classe": "INTERNO",
+      "exige": ["yard_id", "kind", "classification_id"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-charge-link.ts",
+        "funcao": "save"
+      },
+      "tela": null,
+      "teste": "tests/n9-f19-vinculo.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Vínculo entre uma cobrança faturável do pátio autorizado e uma classificação já existente, ativa, vigente, da filial aplicável, não CT-e e com evidência fiscal do mesmo município. O item de catálogo é obrigatório para os tipos vinculados a item."
+    },
+    "impoundPaymentMoneyEvent": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "receipt_id", "kind", "provider_fact_key", "gross_cents", "occurred_at"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound-payments/impound-payment.online-money.ts",
+        "funcao": "registerOnlineIngressInUnit"
+      },
+      "tela": null,
+      "teste": "tests/n9-onlingresso-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Evento observado do provedor, vinculado a recibo travado na mesma organização, intenção e processo. Exige identidade do fato, data válida e valor bruto positivo em centavos. Crédito de disputa exige débito lançado no mesmo recibo; reenvio preserva a identidade existente."
     },
     "impoundPresentationCorrection": {
       "classe": "INTERNO",

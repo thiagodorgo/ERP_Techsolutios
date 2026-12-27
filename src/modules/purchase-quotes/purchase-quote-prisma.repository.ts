@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
-import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { setPurchaseQuoteShareHash, setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { PrismaApprovalRepository } from "../work-orders/approval-prisma.repository.js";
 import type { ApprovalStatus, OperationalApproval, RequestOperationalApprovalInput } from "../work-orders/approval.types.js";
 import { makeShareSnapshot, type SharedPurchaseQuote, type PurchaseQuoteRepository, type PurchaseQuoteStore, type PurchaseQuoteTransition } from "./purchase-quote.repository.js";
@@ -181,7 +181,7 @@ export class RlsPrismaPurchaseQuoteRepository implements PurchaseQuoteRepository
 
   async consumeShare(hash: string, at: Date, remoteHash: string | null): Promise<SharedPurchaseQuote | undefined> {
     return this.prismaClient.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.purchase_quote_share_hash', ${hash}, true)`;
+      await setPurchaseQuoteShareHash(tx, hash);
       // O UPDATE é o árbitro da corrida; o predicado é reavaliado após aguardar a trava da linha.
       const consumed = await tx.$queryRaw<{ tenant_id: string; id: string; share_snapshot: SharedPurchaseQuote }[]>`
         UPDATE purchase_quotes SET share_token_used_at = clock_timestamp()

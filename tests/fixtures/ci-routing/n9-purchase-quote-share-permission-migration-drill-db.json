@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-purchase-quote-share-permission-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita a migração de identidade da permissão de compartilhar cotação no PostgreSQL, sem concessões e com reaplicação idempotente."
+}

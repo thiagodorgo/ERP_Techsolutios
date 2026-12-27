@@ -4,6 +4,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import type { Prisma, PrismaClient } from "@prisma/client";
+
 import { FinancialEntryError } from "../src/modules/financial-entries/financial-entry.types.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -31,6 +33,10 @@ const INVENTARIO: Readonly<Record<string, number>> = {
   "modules/financial-entries/financial-settlement-batch.service.ts · baixa": 1,
   // Quitação do pátio: processo → pátio → usuário → título → conta → INSERT.
   "modules/charging/charge.settlement-core.ts · baixa": 1,
+  // Ingresso on-line: período, processo, pátio e intenção já travados pelo chamador. Na porta: recibo FOR UPDATE →
+  // registra ou atualiza o evento do provedor → conta FOR SHARE → reconfere o período → fixa a conta do recibo → INSERT.
+  // PrismaSettlementUnitRunner repete a transação inteira via runLedgerWrite.
+  "modules/impound-payments/impound-payment.online-money.ts · unidade": 1,
   // Compensar e devolver cheque: título → cheque → conta → INSERT.
   "modules/cheques/cheque.service.ts · unidade": 1,
   // Saída de caixa (B-CAIXA-SAIDAS): limite → usuário → período → caixa → pátio → pedido → conta → INSERT. O caixa vem antes do
@@ -78,6 +84,27 @@ test("T-07 censo das portas que gravam em financial_entries", () => {
   ] as const) {
     assert.deepEqual(censo([[chave, texto]]), { [`${chave} · ${forma}`]: 1 });
   }
+});
+
+test("T-11 · unidade de quitação abre nova transação quando o Prisma desfaz a anterior", async () => {
+  const { PrismaSettlementUnitRunner } = await import("../src/modules/charging/charge-prisma.repository.js");
+  const conflito = Object.assign(new Error("Transaction rolled back"), { code: "P2034" });
+  let transacoes = 0;
+  let execucoes = 0;
+  const prisma = {
+    async $transaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+      transacoes += 1;
+      const resultado = await work({ $executeRaw: async () => 1 } as unknown as Prisma.TransactionClient);
+      if (transacoes === 1) throw conflito;
+      return resultado;
+    },
+  } as unknown as PrismaClient;
+
+  const resultado = await new PrismaSettlementUnitRunner(prisma).run("tenant", async () => {
+    execucoes += 1;
+    return "gravado";
+  });
+  assert.deepEqual({ resultado, transacoes, execucoes }, { resultado: "gravado", transacoes: 2, execucoes: 2 });
 });
 
 test("T-11 só o que o banco desfez se repete", async (t) => {

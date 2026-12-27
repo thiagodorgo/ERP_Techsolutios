@@ -42,6 +42,8 @@ const NAO_LEEM_ACCESS_TOKEN = new Set([
   "POST /api/v1/auth/mfa/verify",
   "POST /api/v1/auth/mfa/challenge/enroll",
   "POST /api/v1/auth/mfa/challenge/confirm",
+  // A chave de uso único no link dá acesso apenas ao instantâneo da cotação, sem sessão.
+  "GET /api/v1/purchase-quotes/shared/:token",
 ]);
 const ROTA_ACEITA = "POST /api/v1/auth/password";
 

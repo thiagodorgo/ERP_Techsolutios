@@ -172,6 +172,8 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
 // O prefixo `mobile` e o `tenant` NÃO têm classe por primeiro segmento: cada caminho deles está aqui, e um caminho
 // novo sob eles nasce SEM CLASSE.
 export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
+  // A abertura pública só usa a chave do link. As demais rotas de cotação continuam em Veículos.
+  { method: "GET", pattern: "/purchase-quotes/shared/:token", nucleo: true },
   { pattern: "/mobile/bootstrap", nucleo: true },
   // B-LEG-M14-03 — o arquivo é NÚCLEO; seu pedido de aprovação não pode depender da contratação
   // comercial do módulo geral de aprovações.
