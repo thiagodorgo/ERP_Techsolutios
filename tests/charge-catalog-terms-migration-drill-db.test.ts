@@ -33,8 +33,9 @@ if (!connectionString) {
       SELECT table_name AS "tableName", column_name AS "columnName", data_type AS "dataType",
              numeric_precision AS "precision", numeric_scale AS "scale"
       FROM information_schema.columns
-      WHERE (table_name = 'service_catalog' AND column_name IN ('free_allowance', 'quantity_cap'))
-         OR (table_name = 'tariffs' AND column_name = 'billing_mode')
+      WHERE table_schema = current_schema()
+        AND ((table_name = 'service_catalog' AND column_name IN ('free_allowance', 'quantity_cap'))
+         OR (table_name = 'tariffs' AND column_name = 'billing_mode'))
       ORDER BY table_name, column_name
     `)) as Array<{ tableName: string; columnName: string; dataType: string; precision: number | null; scale: number | null }>;
     assert.deepEqual(columns, [
@@ -46,7 +47,7 @@ if (!connectionString) {
     const checks = (await db.$queryRawUnsafe(`
       SELECT conname AS name
       FROM pg_constraint
-      WHERE conname IN (
+      WHERE connamespace = current_schema()::regnamespace AND conname IN (
         'service_catalog_free_allowance_nonnegative',
         'service_catalog_quantity_cap_nonnegative',
         'tariffs_billing_mode_allowed'
@@ -62,7 +63,7 @@ if (!connectionString) {
     const rls = (await db.$queryRawUnsafe(`
       SELECT relname AS name, relrowsecurity AS enabled, relforcerowsecurity AS forced
       FROM pg_class
-      WHERE relname IN ('service_catalog', 'tariffs')
+      WHERE relnamespace = current_schema()::regnamespace AND relname IN ('service_catalog', 'tariffs')
       ORDER BY relname
     `)) as Array<{ name: string; enabled: boolean; forced: boolean }>;
     assert.deepEqual(rls, [
