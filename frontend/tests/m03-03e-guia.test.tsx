@@ -606,3 +606,24 @@ test("T-45 guarda: a pasta charges não calcula dinheiro", () => {
     assert.ok(hits.some((hit) => hit.includes(rule)), `${rule}: ${hits.join(" | ")}`);
   }
 });
+
+// P-GUIA-VALOR-CORTADO: medido no navegador, "R$ 12.345.678,90" pede 97px de texto + 16px de respiro.
+test("P-GUIA-VALOR-CORTADO: Unitário e Total têm largura para o dinheiro e a lista rola em vez de encolher", async () => {
+  const view = await mount(h(GuiaDebitos, { statement: adaptStatement({ data: fixture() }), loading: false, error: null, denied: false, canCreate: false, onRetry: noop, onLaunch: noop }));
+  try {
+    const wrap = elements(view.container, (el) => el.getAttribute("class") === "m03-guia-debitos__rolagem")[0];
+    assert.ok(wrap, "a lista fica dentro da área que rola");
+    const heads = elements(wrap, (el) => el.localName === "th");
+    const cols = elements(wrap, (el) => el.localName === "col");
+    for (const [index, name] of [[7, "Unitário"], [8, "Total"]] as const) {
+      assert.equal(text(heads[index]!), name, "a regra de CSS conta com esta posição");
+      const width = Number((propsOf(cols[index]!).style as { width?: unknown } | undefined)?.width);
+      assert.ok(width >= 113, `${name}: ${width}`);
+    }
+  } finally {
+    await view.unmount();
+  }
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(css, /\.m03-guia-debitos__rolagem \{[^}]*overflow-x: auto;/);
+  assert.match(css, /\.m03-guia-debitos__rolagem > \.pat-ab-table \{\n  min-width: 1000px;/);
+});

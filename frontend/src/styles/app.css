@@ -9334,6 +9334,23 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
   color: var(--ps-texto);
 }
 /* fim B-LEG-M03-03e */
+.m03-guia-debitos .m03-guia-debitos__rolagem {
+  /* P-GUIA-VALOR-CORTADO — dinheiro nunca some: a lista rola na horizontal e um valor fora do comum quebra a linha */
+  overflow-x: auto;
+}
+.m03-guia-debitos .m03-guia-debitos__rolagem > .pat-ab-table {
+  min-width: 1000px;
+}
+.m03-guia-debitos .m03-guia-debitos__rolagem > .pat-ab-table > thead th,
+.m03-guia-debitos .m03-guia-debitos__rolagem .pat-ab-row > td {
+  padding-inline: 8px;
+}
+.m03-guia-debitos .m03-guia-debitos__rolagem .pat-ab-row > td:nth-child(8),
+.m03-guia-debitos .m03-guia-debitos__rolagem .pat-ab-row > td:nth-child(9) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
 
 /* B-LEG-M08-05b — Notificações e AR (referência `notificacoes-ar-3opcoes.reference.html`): as 3 aparências, o painel
    de envios com AR, o modal da carta e a seção do dossiê. Só classes nt-*, só tokens (nenhum hex novo). */

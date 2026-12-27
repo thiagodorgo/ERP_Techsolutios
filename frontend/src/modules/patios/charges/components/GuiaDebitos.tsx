@@ -233,11 +233,11 @@ function GuideBody({
   const rangeLabel = filtered.length === 0 ? "0 de 0" : `${offset + 1}–${pageEnd} de ${filtered.length}`;
   const alertCharges = new Set(comments.filter((comment) => comment.alert && comment.chargeId).map((comment) => comment.chargeId));
 
+  // Largura em px: Unitário e Total cabem até dezenas de milhões; em tela estreita a lista rola (P-GUIA-VALOR-CORTADO).
   const columns: DenseColumn<ChargeLine>[] = [
     {
       key: "encargo",
       header: "Encargo",
-      width: "22%",
       render: (line) => (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
           <span className="m03-guia-debitos__nome">{getLinePrimaryLabel(line)}</span>
@@ -245,18 +245,18 @@ function GuideBody({
         </span>
       ),
     },
-    { key: "cobranca", header: "Cobrança", width: "14%", render: (line) => (line.kind === "DAILY" ? `Diária · ${getDailyWindowLabel(model)}` : getBillingModeLabel(line)) },
-    { key: "data", header: "Data", width: "11%", tabular: true, render: (line) => (line.kind === "DAILY" ? `ref. ${formatRefDate(line.refDate)}` : formatDate(line.createdAt)) },
-    { key: "informada", header: "Informada", align: "right", tabular: true, render: (line) => line.informedQuantity ?? "—" },
-    { key: "franquia", header: "Franquia", align: "right", tabular: true, render: (line) => line.franchiseApplied ?? "—" },
-    { key: "teto", header: "Teto", align: "right", tabular: true, render: (line) => line.capApplied ?? "—" },
-    { key: "cobrada", header: "Cobrada", align: "right", tabular: true, render: (line) => line.quantity },
-    { key: "unitario", header: "Unitário", align: "right", tabular: true, render: (line) => formatMoney(line.unitAmount, line.currency) },
-    { key: "total", header: "Total", align: "right", tabular: true, render: (line) => formatMoney(line.totalAmount, line.currency) },
+    { key: "cobranca", header: "Cobrança", width: 140, render: (line) => (line.kind === "DAILY" ? `Diária · ${getDailyWindowLabel(model)}` : getBillingModeLabel(line)) },
+    { key: "data", header: "Data", width: 102, tabular: true, render: (line) => (line.kind === "DAILY" ? `ref. ${formatRefDate(line.refDate)}` : formatDate(line.createdAt)) },
+    { key: "informada", header: "Informada", width: 82, align: "right", tabular: true, render: (line) => line.informedQuantity ?? "—" },
+    { key: "franquia", header: "Franquia", width: 74, align: "right", tabular: true, render: (line) => line.franchiseApplied ?? "—" },
+    { key: "teto", header: "Teto", width: 58, align: "right", tabular: true, render: (line) => line.capApplied ?? "—" },
+    { key: "cobrada", header: "Cobrada", width: 72, align: "right", tabular: true, render: (line) => line.quantity },
+    { key: "unitario", header: "Unitário", width: 114, align: "right", tabular: true, render: (line) => formatMoney(line.unitAmount, line.currency) },
+    { key: "total", header: "Total", width: 114, align: "right", tabular: true, render: (line) => formatMoney(line.totalAmount, line.currency) },
     {
       key: "situacao",
       header: "Situação",
-      width: "11%",
+      width: 94,
       render: (line) => (line.settledAt ? <StatusPill sm label="Quitado" {...PILL_OK} /> : <StatusPill sm label="Em aberto" {...PILL_OPEN} />),
     },
   ];
@@ -301,28 +301,30 @@ function GuideBody({
         <StatePanel tone="empty" title="Nenhum encargo neste filtro" detail="Limpe o filtro para ver todos os encargos do processo." actions={<StatePanelAction label="Limpar filtro" variant="secondary" onClick={() => onFilter(null)} />} embedded />
       ) : (
         <>
-          <DenseTable
-            columns={columns}
-            rows={page}
-            keyForRow={(line) => line.id}
-            sort={null}
-            onSort={() => undefined}
-            onRowClick={(line) => onToggle(line.id)}
-            expandedKey={expandedId}
-            cellTitle={(line, key) => (key === "encargo" ? getLinePrimaryLabel(line) : undefined)}
-            renderDetail={(line) => (
-              <ChargeLineDetail
-                line={line}
-                model={model}
-                comments={comments.filter((comment) => comment.chargeId === line.id)}
-                canComment={canComment}
-                commentSaving={commentSaving}
-                onComment={onComment}
-                canCreate={canCreate}
-                onLaunch={onLaunch}
-              />
-            )}
-          />
+          <div className="m03-guia-debitos__rolagem">
+            <DenseTable
+              columns={columns}
+              rows={page}
+              keyForRow={(line) => line.id}
+              sort={null}
+              onSort={() => undefined}
+              onRowClick={(line) => onToggle(line.id)}
+              expandedKey={expandedId}
+              cellTitle={(line, key) => (key === "encargo" ? getLinePrimaryLabel(line) : undefined)}
+              renderDetail={(line) => (
+                <ChargeLineDetail
+                  line={line}
+                  model={model}
+                  comments={comments.filter((comment) => comment.chargeId === line.id)}
+                  canComment={canComment}
+                  commentSaving={commentSaving}
+                  onComment={onComment}
+                  canCreate={canCreate}
+                  onLaunch={onLaunch}
+                />
+              )}
+            />
+          </div>
           <TablePager
             pageSize={pageSize}
             onPageSize={onPageSize}
