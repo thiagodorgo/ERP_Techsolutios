@@ -14,6 +14,8 @@ import type {
   AuctionLotRow,
   AuctionReleasedRow,
 } from "../../auction.types";
+import type { LotDispatch } from "../../lot-dispatch.types";
+import type { LotDispatchesStatus } from "../../useLotDispatches";
 
 // B-LEG-M06-01 (01c) — o MODELO que o contêiner (`LeiloesPage`) monta UMA vez e entrega às três aparências
 // aprovadas (`screen-refs/leiloes-3opcoes.reference.html`: A · Lista padrão com indicadores, B · Lista com painel
@@ -75,6 +77,21 @@ export type OpenEventDetail = {
   readonly loading: boolean;
 };
 
+/** Os envios ao leiloeiro do leilão aberto. `notice` é a recusa da última ação, explicada (some na próxima ação). */
+export type EnvioModel = {
+  readonly status: LotDispatchesStatus;
+  readonly dispatches: readonly LotDispatch[];
+  readonly auctioneers: readonly { readonly id: string; readonly name: string }[] | null;
+  readonly stale: boolean;
+  readonly notice: { readonly title: string; readonly message: string } | null;
+  readonly onRetry: () => void;
+};
+
+/** O gesto pedido no quadro "Envio ao leiloeiro"; quem abre a janela e chama o servidor é o contêiner. */
+export type EnvioRequest =
+  | { readonly kind: "montar"; readonly event: AuctionEventListItem; readonly vehicleCount: number | null }
+  | { readonly kind: "enviar" | "reenviar"; readonly event: AuctionEventListItem; readonly dispatch: LotDispatch };
+
 export type LeiloesViewModel = {
   readonly status: AuctionEventsStatus;
   readonly loading: boolean;
@@ -97,7 +114,8 @@ export type LeiloesViewModel = {
   readonly aptosActive: boolean;
   readonly openId: string | null;
   readonly detail: OpenEventDetail | null;
-  readonly access: { readonly manage: boolean };
+  readonly envio: EnvioModel;
+  readonly access: { readonly manage: boolean; readonly sendLot: boolean };
   /** Filtrar · Exportar · Novo leilão, montados no contêiner. */
   readonly headerActions: ReactNode;
   readonly filterCard: ReactNode;
@@ -112,5 +130,6 @@ export type LeiloesViewModel = {
   readonly onNovo: () => void;
   readonly onCorrigir: (event: AuctionEventListItem) => void;
   readonly onCancelar: (event: AuctionEventListItem) => void;
+  readonly onEnvio: (request: EnvioRequest) => void;
   readonly onRetry: () => void;
 };

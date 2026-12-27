@@ -20,6 +20,7 @@ import {
 } from "../../auction.adapter";
 import type { AuctionClassification, AuctionEventListItem, AuctionFunnelProcessRow, AuctionLotRow, AuctionReleasedRow } from "../../auction.types";
 import { RetiradosPanel } from "../../components/RetiradosPanel";
+import { EnvioLeiloeiro } from "./EnvioLeiloeiro";
 import type { LeiloesTab, LeiloesViewModel } from "./leiloes.view-model";
 
 // B-LEG-M06-01 (01c) — as peças que as três aparências de Leilões dividem (referência aprovada
@@ -104,15 +105,20 @@ function relativeDate(item: AuctionEventListItem, today: string): string | null 
 
 // =============================== Alertas da linha ===============================
 
-export function eventAlerts(item: AuctionEventListItem, today: string): string[] {
+export function eventAlerts(item: AuctionEventListItem, today: string, lotSent = false): string[] {
   if (item.status === "CANCELLED") return [];
   const alerts: string[] = [];
   if (item.classificationPending) alerts.push("Classe do sistema antigo sem correspondência aprovada");
   else if (!item.classification) alerts.push("Sem classificação: defina antes de preparar o lote");
   const d = daysUntil(item.auctionOn, today);
-  if (item.status === "DRAFT" && d !== null && d >= 0 && d <= 45) alerts.push(`Lote ainda não enviado ao leiloeiro e o leilão está a ${d} dia${d === 1 ? "" : "s"}`);
+  if (!lotSent && item.status === "DRAFT" && d !== null && d >= 0 && d <= 45) alerts.push(`Lote ainda não enviado ao leiloeiro e o leilão está a ${d} dia${d === 1 ? "" : "s"}`);
   if (item.status === "DRAFT" && (item.lotCount ?? 0) === 0) alerts.push("Nenhum veículo incluído");
   return alerts;
+}
+
+/** O envio só é conhecido no leilão aberto: ali, o aviso de lote não enviado some quando o servidor diz que foi. */
+function lotAlreadySent(model: LeiloesViewModel, item: AuctionEventListItem): boolean {
+  return model.openId === item.id && model.envio.dispatches.some((dispatch) => dispatch.status === "SENT" || dispatch.status === "CONFIRMED");
 }
 
 // =============================== Selos (Chip por tom; sem hex) ===============================
@@ -268,7 +274,7 @@ export function eventColumns(model: LeiloesViewModel): DenseColumn<AuctionEventL
       header: "",
       width: 30,
       render: (item) => {
-        const alerts = eventAlerts(item, today);
+        const alerts = eventAlerts(item, today, lotAlreadySent(model, item));
         if (alerts.length === 0) return null;
         return (
           <span style={{ color: TOKEN.warning }} title={alerts.join(" · ")} aria-label={`Atenção: ${alerts.join("; ")}`}>
@@ -320,7 +326,9 @@ function classificationLabelFor(classification: AuctionClassification | null, le
 export function EventDetail({ model, item }: { readonly model: LeiloesViewModel; readonly item: AuctionEventListItem }) {
   const detail = model.detail && model.detail.eventId === item.id ? model.detail : null;
   const situation = computeAuctionSituation(item.status, item.auctionOn, model.today);
-  const alerts = eventAlerts(item, model.today);
+  const alerts = eventAlerts(item, model.today, lotAlreadySent(model, item));
+  // Os retirados não entram no lote; antes do detalhe chegar vale a contagem da lista.
+  const vehicleCount = detail && !detail.loading && detail.lots.length > 0 ? detail.lots.filter((lot) => !lot.withdrawnAt).length : item.lotCount;
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid">
@@ -355,6 +363,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
         </div>
       </div>
       <EventLotTable detail={detail} empty={(item.lotCount ?? 0) === 0} />
+      <EnvioLeiloeiro model={model} item={item} vehicleCount={vehicleCount} />
       <EventActions model={model} item={item} situation={situation} />
     </div>
   );

@@ -9663,6 +9663,24 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 .leiloes-checklist li.falta::before { content: "!"; font-weight: 800; }
 /* fim B-LEG-M06-01 (01c) */
 
+/* B-LEG-M06-LOTE-ENVIO (F6) — quadro e janelas "Envio ao leiloeiro" (detalhe do leilão). Só tokens. */
+.leiloes-envio__tabela { overflow-x: auto; }
+.leiloes-envio__tabela .leiloes-lote__table td { white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.leiloes-envio__aviso { margin-bottom: var(--space-8); }
+.leiloes-lote[data-envio-leiloeiro] > .pat-ab-detail-actions { margin-top: var(--space-8); }
+.leiloes-envio__erro { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); font-size: var(--text-sm); color: var(--color-status-danger); }
+.ui-modal--lg:has(> .ui-modal__body > .leiloes-envio-janela) { width: min(860px, 96vw); }
+.leiloes-envio-janela .leiloes-form__cols { gap: var(--space-20); align-items: start; }
+.leiloes-envio-janela .leiloes-form__footer .pat-btn { min-height: 44px; }
+.leiloes-envio__resumo { display: grid; gap: var(--space-8); margin: 0; }
+.leiloes-envio__resumo > div { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: var(--space-8); font-size: var(--text-sm); }
+.leiloes-envio__resumo dt { color: var(--text-secondary); }
+.leiloes-envio__resumo dd { margin: 0; font-weight: 700; color: var(--text-primary); overflow-wrap: anywhere; }
+.leiloes-envio__quadro { display: grid; gap: var(--space-8); padding: var(--space-12) var(--space-16); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); background: var(--surface-panel-muted); font-size: var(--text-sm); color: var(--text-secondary); }
+.leiloes-envio__quadro strong { color: var(--text-primary); }
+.leiloes-envio__quadro ul { display: grid; gap: var(--space-4); margin: 0; padding-left: var(--space-16); }
+/* fim B-LEG-M06-LOTE-ENVIO (F6) */
+
 /* B-FECHA-RECEPCAO-TELA (F1b) — painel e janela "Recepção do veículo" */
 .recepcao__resumo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12); margin-bottom: var(--space-12); }
 .recepcao__resumo-acao { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-10); }

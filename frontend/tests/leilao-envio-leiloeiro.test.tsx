@@ -1,0 +1,362 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import { elements, installMiniDom, MiniDomElement, propsOf, serialize, text, type MiniDomNode } from "./helpers/mini-dom";
+import { AUCTION_EVENTS, AUCTION_FUNNEL, AUCTION_FUNNEL_PROCESSES, AUCTION_SUMMARY, eventDetail, eventLots } from "./helpers/leiloes-aparencias.fixture";
+
+// B-LEG-M06-LOTE-ENVIO (F6) — o quadro "Envio ao leiloeiro" no detalhe do leilão, com a página REAL, os provedores
+// reais e a rede como único dublê (respostas com a forma medida das 4 rotas de /auction-events/:id/lot-dispatches):
+//   EL-01 (T-17) sem auction:send_lot o histórico aparece e nenhuma ação existe;
+//   EL-02 montar: escolhe o leiloeiro, manda só o id dele e não promete envio;
+//   EL-03 enviar: o aceite do pedido (202) NÃO vira "Enviado"; só a situação do servidor vira;
+//   EL-04 reenviar lote desatualizado: explica, relê e não promete pacote novo que o servidor recusaria;
+//   EL-05 cada situação oferece só o que o servidor aceita;
+//   EL-06 carregando, vazio, erro com nova tentativa e sem acesso; falha nunca é lista vazia;
+//   EL-07 trocar de leilão descarta a resposta atrasada do anterior;
+//   EL-08 envio de e-mail desligado e queda de rede explicados, sem "Enviado";
+//   EL-09 leiloeiro recusado se corrige na própria janela.
+process.env.VITE_USE_MOCKS = "false";
+
+const dom = installMiniDom();
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  consoleErrors.push(args.map((arg) => (arg instanceof Error ? arg.stack ?? arg.message : String(arg))).join(" "));
+};
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter, Routes, Route } = await import("react-router-dom");
+const { LeiloesPage } = await import("../src/modules/patios/auction/pages/LeiloesPage");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+
+const h = React.createElement;
+type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
+const reactAct = (React as unknown as { act?: ActFn }).act;
+const act: ActFn = (callback) => {
+  if (typeof reactAct !== "function") throw new Error("React.act ausente");
+  return reactAct(callback);
+};
+const settle = async () => {
+  for (let i = 0; i < 6; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const TENANT_ID = "org-envio-leiloeiro";
+const READ = ["impound:read"];
+const SEND = ["impound:read", "auction:send_lot"];
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const refusal = (status: number, reason: string) => json(status, { error: { code: "X", reason, message: "texto interno do servidor" } });
+
+const AUCTIONEERS = [
+  { id: "leil-1", branchId: null, name: "Leiloeiro Exemplo", registrationNumber: "123", email: "contato@leiloeiro.example", status: "ACTIVE" },
+  { id: "leil-2", branchId: null, name: "Leiloeiro Sem Contato", registrationNumber: null, email: null, status: "ACTIVE" },
+  { id: "leil-3", branchId: null, name: "Leiloeiro Desligado", registrationNumber: null, email: "x@leiloeiro.example", status: "INACTIVE" },
+];
+const dispatch = (status: string, extra: Record<string, unknown> = {}) => ({
+  id: "envio-1", eventId: "evt-draft", auctioneerId: "leil-1", recipientEmail: "contato@leiloeiro.example", status, itemCount: 2,
+  createdAt: "2026-02-20T13:00:00.000Z", updatedAt: "2026-02-20T13:05:00.000Z", ...extra,
+});
+
+type Call = { readonly method: string; readonly url: string; readonly body: unknown };
+let calls: Call[] = [];
+let listDispatches: (eventId: string) => Response | Promise<Response>;
+let auctioneers: () => Response;
+let action: (call: Call) => Response | Promise<Response>;
+
+function installFetch() {
+  calls = [];
+  listDispatches = () => json(200, { items: [] });
+  auctioneers = () => json(200, { data: AUCTIONEERS });
+  action = () => json(202, { attempt_id: "tentativa-1", status: "queued" });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input).replace(/^.*\/api\/v1/, "");
+    const call = { method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(String(init.body)) : undefined };
+    calls.push(call);
+    const id = /^\/auction-events\/([^/?]+)/.exec(url)?.[1];
+    if (id && /\/lot-dispatches/.test(url)) return call.method === "GET" ? listDispatches(id) : action(call);
+    if (url === "/letter-cadastros/auctioneers") return auctioneers();
+    if (url === "/auction-events/summary") return json(200, AUCTION_SUMMARY);
+    if (id && /\/lots(\?|$)/.test(url)) return json(200, eventLots(id));
+    if (id) return json(200, eventDetail(id));
+    if (/^\/auction-events(\?|$)/.test(url)) return json(200, { items: AUCTION_EVENTS, total: AUCTION_EVENTS.length });
+    if (/^\/impound-processes\/auction-funnel/.test(url)) return json(200, AUCTION_FUNNEL);
+    return json(200, AUCTION_FUNNEL_PROCESSES);
+  }) as typeof fetch;
+}
+
+async function mount(permissions: readonly string[]) {
+  dom.storage.clear();
+  // Papel comum: a sessão de exemplo é de administrador da plataforma, que passa por cima de toda permissão.
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Gestor Operacional"], permissions: [...permissions] } });
+  dom.storage.set(
+    "erp-techsolutions.active-context",
+    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["patios"], scope: "tenant" }),
+  );
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(
+      h(MemoryRouter, { initialEntries: ["/patios/leiloes"] },
+        h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null,
+          h(Routes, null, h(Route, { path: "/patios/leiloes", element: h(LeiloesPage) })))))),
+    );
+  });
+  await settle();
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+async function withPage(permissions: readonly string[], run: (container: MiniDomNode) => Promise<void>, prepare?: () => void) {
+  installFetch();
+  prepare?.();
+  const page = await mount(permissions);
+  try {
+    await run(page.container);
+  } finally {
+    await page.unmount();
+  }
+}
+
+const event = (el: MiniDomElement) => ({ preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el });
+async function press(el: MiniDomElement | undefined, label = "") {
+  assert.ok(el, `elemento a acionar não encontrado: ${label}`);
+  await act(async () => (propsOf(el).onClick as (ev: unknown) => void)(event(el)));
+  await settle();
+}
+async function submit(container: MiniDomNode) {
+  const form = elements(dialog(container)!, (el) => el.localName === "form")[0];
+  await act(async () => (propsOf(form).onSubmit as (ev: unknown) => void)(event(form)));
+  await settle();
+}
+const open = (container: MiniDomNode, id = "evt-draft") => press(elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === id)[0], id);
+const panel = (container: MiniDomNode) => {
+  const found = elements(container, (el) => el.hasAttribute("data-envio-leiloeiro"))[0];
+  assert.ok(found, "quadro Envio ao leiloeiro ausente");
+  return found;
+};
+const labels = (container: MiniDomNode) => elements(panel(container), (el) => el.localName === "button").map((el) => text(el).trim());
+const button = (container: MiniDomNode, label: string) => elements(panel(container), (el) => el.localName === "button" && text(el).trim() === label)[0];
+const dialog = (container: MiniDomNode): MiniDomElement | undefined => elements(container, (el) => el.getAttribute("role") === "dialog")[0];
+const situations = (container: MiniDomNode) => elements(panel(container), (el) => el.hasAttribute("data-envio-situacao")).map((el) => el.getAttribute("data-envio-situacao"));
+const posts = () => calls.filter((call) => call.method === "POST");
+const reads = () => calls.filter((call) => call.method === "GET" && /\/lot-dispatches$/.test(call.url)).length;
+
+test("[EL-01] sem permissão de enviar lotes o histórico aparece e nenhuma ação existe", async () => {
+  for (const status of ["READY", "SENT", "FAILED"]) {
+    await withPage(READ, async (container) => {
+      await open(container);
+      assert.match(text(panel(container)), /Leiloeiro Exemplo/);
+      assert.deepEqual(labels(container), [], `${status}: nenhum botão sem auction:send_lot`);
+    }, () => { listDispatches = () => json(200, { items: [dispatch(status)] }); });
+  }
+  await withPage(READ, async (container) => {
+    await open(container);
+    assert.deepEqual(labels(container), [], "vazio: nenhum botão sem auction:send_lot");
+    assert.doesNotMatch(text(panel(container)), /Monte o lote/, "não convida a fazer o que não pode");
+  });
+});
+
+test("[EL-02] montar o lote manda só o leiloeiro escolhido, relê a lista e não promete envio", async () => {
+  await withPage(SEND, async (container) => {
+    await open(container);
+    assert.match(text(panel(container)), /Nada foi enviado ao leiloeiro/);
+    await press(button(container, "Montar lote"), "Montar lote");
+    const janela = dialog(container)!;
+    const options = elements(janela, (el) => el.localName === "option").map((el) => text(el));
+    assert.deepEqual(options, ["Escolha o leiloeiro", "Leiloeiro Exemplo · matrícula 123", "Leiloeiro Sem Contato (sem e-mail)"], "inativo fora; sem e-mail marcado");
+    assert.match(text(janela), /contato@leiloeiro\.example/);
+    assert.match(text(janela), /Veículos no lote2/, "o retirado não conta");
+    assert.match(text(janela), /Nada é enviado ainda/);
+    action = () => {
+      listDispatches = () => json(200, { items: [dispatch("PREPARING")] });
+      return json(201, { id: "envio-1" });
+    };
+    await submit(container);
+    assert.deepEqual(posts(), [{ method: "POST", url: "/auction-events/evt-draft/lot-dispatches", body: { auctioneer_id: "leil-1" } }]);
+    assert.equal(dialog(container), undefined, "a janela fecha");
+    assert.deepEqual(situations(container), ["PREPARING"]);
+    assert.match(text(panel(container)), /Montando o pacote/);
+    assert.deepEqual(labels(container), [], "nada a fazer enquanto o servidor monta");
+  });
+});
+
+test("[EL-03] pedido de envio aceito não vira Enviado; só a situação do servidor vira", async () => {
+  await withPage(SEND, async (container) => {
+    await open(container);
+    assert.match(text(container), /Lote ainda não enviado ao leiloeiro/);
+    await press(button(container, "Enviar ao leiloeiro"), "Enviar");
+    assert.equal(posts().length, 0, "abrir a janela não envia");
+    assert.match(text(dialog(container)!), /contato@leiloeiro\.example/);
+    // O 202 volta, mas a lista ainda diz READY: a tela segue o que o servidor diz.
+    await submit(container);
+    assert.deepEqual(posts().map((call) => call.url), ["/auction-events/evt-draft/lot-dispatches/envio-1/send"]);
+    assert.deepEqual(situations(container), ["READY"]);
+    assert.doesNotMatch(text(panel(container)), /Enviado/);
+    listDispatches = () => json(200, { items: [dispatch("SENDING")] });
+    await open(container);
+    await open(container);
+    assert.deepEqual(situations(container), ["SENDING"]);
+    assert.match(text(panel(container)), /Envio em andamento/);
+    listDispatches = () => json(200, { items: [dispatch("SENT")] });
+    await open(container);
+    await open(container);
+    assert.match(text(elements(panel(container), (el) => el.hasAttribute("data-envio-situacao"))[0]!), /Enviado/);
+    assert.doesNotMatch(text(container), /Lote ainda não enviado ao leiloeiro/, "o aviso não contradiz o envio feito");
+  }, () => { listDispatches = () => json(200, { items: [dispatch("READY")] }); });
+});
+
+test("[EL-04] reenvio de lote desatualizado: explica, relê e não promete o que o servidor recusa", async () => {
+  await withPage(SEND, async (container) => {
+    await open(container);
+    await press(button(container, "Reenviar ao leiloeiro"), "Reenviar");
+    assert.match(text(dialog(container)!), /links do envio anterior deixam de valer/);
+    const before = reads();
+    await submit(container);
+    assert.deepEqual(posts().map((call) => call.url), ["/auction-events/evt-draft/lot-dispatches/envio-1/resend"]);
+    assert.equal(reads(), before + 1, "a lista é relida depois da recusa");
+    assert.equal(dialog(container), undefined);
+    const aviso = text(elements(panel(container), (el) => el.getAttribute("role") === "alert")[0]!);
+    assert.match(aviso, /um veículo saiu dele/);
+    assert.match(aviso, /avise-o do veículo que saiu/);
+    assert.doesNotMatch(aviso, /Monte outro lote/, "com o envio ativo o servidor recusa outro lote");
+    assert.doesNotMatch(serialize(container), /texto interno|lot_dispatch|package/, "sem termo do servidor");
+  }, () => {
+    listDispatches = () => json(200, { items: [dispatch("SENT")] });
+    action = () => refusal(409, "lot_dispatch_package_outdated");
+  });
+  await withPage(SEND, async (container) => {
+    await open(container);
+    await press(button(container, "Reenviar ao leiloeiro"), "Reenviar");
+    await submit(container);
+    assert.match(text(panel(container)), /Monte outro lote com os veículos que restaram/);
+    assert.ok(button(container, "Montar outro lote"), "depois da falha o servidor aceita outro lote");
+  }, () => {
+    listDispatches = () => json(200, { items: [dispatch("FAILED")] });
+    action = () => refusal(409, "lot_dispatch_package_outdated");
+  });
+});
+
+test("[EL-05] cada situação oferece só o que o servidor aceita", async () => {
+  const cases: readonly (readonly [string, readonly Record<string, unknown>[], readonly string[]])[] = [
+    ["montando", [dispatch("PREPARING")], []],
+    ["pronto", [dispatch("READY")], ["Enviar ao leiloeiro"]],
+    ["enviando", [dispatch("SENDING")], []],
+    ["enviado", [dispatch("SENT")], ["Reenviar ao leiloeiro"]],
+    ["confirmado", [dispatch("CONFIRMED")], ["Reenviar ao leiloeiro"]],
+    ["falha no e-mail", [dispatch("FAILED")], ["Reenviar ao leiloeiro", "Montar outro lote"]],
+    ["falha ao montar", [dispatch("FAILED", { prepareError: "lot_prepare_read_failed" })], ["Montar outro lote"]],
+    ["falha mais nova que o ativo", [dispatch("FAILED", { id: "envio-2" }), dispatch("READY")], ["Enviar ao leiloeiro"]],
+    ["situação nova", [dispatch("ARCHIVED")], []],
+  ];
+  for (const [name, items, expected] of cases) {
+    await withPage(SEND, async (container) => {
+      await open(container);
+      assert.deepEqual(labels(container), expected, name);
+      assert.doesNotMatch(text(panel(container)), /ARCHIVED|lot_prepare/, `${name}: sem termo do servidor`);
+    }, () => { listDispatches = () => json(200, { items }); });
+  }
+  await withPage(SEND, async (container) => {
+    await open(container, "evt-sem");
+    assert.deepEqual(labels(container), [], "sem veículo não há lote a montar");
+    assert.match(text(panel(container)), /Inclua veículos no leilão/);
+  });
+});
+
+test("[EL-06] carregando, erro com nova tentativa e sem acesso; falha nunca vira lista vazia", async () => {
+  let release: (value: Response) => void = () => undefined;
+  await withPage(SEND, async (container) => {
+    await open(container);
+    assert.equal(panel(container).getAttribute("data-envio-leiloeiro"), "loading");
+    assert.deepEqual(labels(container), []);
+    release(json(500, {}));
+    await settle();
+    assert.match(text(panel(container)), /Não foi possível carregar os envios/);
+    assert.doesNotMatch(text(panel(container)), /Nada foi enviado/);
+    listDispatches = () => json(200, { items: [dispatch("READY")] });
+    await press(button(container, "Tentar de novo"), "Tentar de novo");
+    assert.deepEqual(situations(container), ["READY"]);
+  }, () => { listDispatches = () => new Promise<Response>((resolve) => { release = resolve; }); });
+
+  await withPage(SEND, async (container) => {
+    await open(container);
+    assert.match(text(panel(container)), /não vê os envios/);
+    assert.deepEqual(labels(container), []);
+  }, () => { listDispatches = () => refusal(403, "permission_denied"); });
+
+  await withPage(SEND, async (container) => {
+    await open(container);
+    assert.equal(panel(container).getAttribute("data-envio-leiloeiro"), "error", "resposta sem a lista é erro");
+  }, () => { listDispatches = () => json(200, {}); });
+
+  await withPage(SEND, async (container) => {
+    await open(container);
+    await press(button(container, "Montar lote"), "Montar lote");
+    assert.match(text(dialog(container)!), /Não foi possível carregar os leiloeiros/);
+    await submit(container);
+    assert.equal(posts().length, 0, "sem leiloeiro nada é pedido");
+  }, () => { auctioneers = () => json(500, {}); });
+});
+
+test("[EL-07] a resposta atrasada de um leilão não aparece em outro", async () => {
+  let release: (value: Response) => void = () => undefined;
+  await withPage(SEND, async (container) => {
+    await open(container, "evt-draft");
+    await open(container, "evt-pub");
+    release(json(200, { items: [dispatch("SENT")] }));
+    await settle();
+    assert.deepEqual(situations(container), [], "o envio é do outro leilão");
+    assert.match(text(panel(container)), /Nada foi enviado ao leiloeiro/);
+  }, () => {
+    listDispatches = (id) => (id === "evt-draft" ? new Promise<Response>((resolve) => { release = resolve; }) : json(200, { items: [] }));
+  });
+});
+
+test("[EL-08] envio desligado no servidor e queda de rede são explicados, sem Enviado", async () => {
+  const cases: readonly (readonly [() => Response, RegExp])[] = [
+    [() => refusal(503, "lot_mail_provider_unavailable"), /ainda não está ligado no sistema\. Nada foi enviado/],
+    [() => { throw new TypeError("fetch failed"); }, /Não foi possível confirmar se o pedido foi concluído/],
+    [() => refusal(500, "internal_error"), /Não foi possível confirmar se o pedido foi concluído/],
+  ];
+  for (const [answer, message] of cases) {
+    await withPage(SEND, async (container) => {
+      await open(container);
+      await press(button(container, "Enviar ao leiloeiro"), "Enviar");
+      await submit(container);
+      assert.match(text(panel(container)), message);
+      assert.deepEqual(situations(container), ["READY"]);
+      assert.equal(posts().length, 1, "a tela não repete o envio sozinha");
+    }, () => {
+      listDispatches = () => json(200, { items: [dispatch("READY")] });
+      action = answer;
+    });
+  }
+});
+
+test("[EL-09] leiloeiro recusado se corrige na própria janela", async () => {
+  await withPage(SEND, async (container) => {
+    await open(container);
+    await press(button(container, "Montar lote"), "Montar lote");
+    await submit(container);
+    assert.match(text(dialog(container)!), /está sem e-mail no cadastro/);
+  }, () => { action = () => refusal(422, "auctioneer_email_missing"); });
+});
