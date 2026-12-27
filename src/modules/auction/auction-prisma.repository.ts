@@ -62,6 +62,7 @@ import {
   type ReclassifyUnrecoverableInput,
   type SetAppraisalInput,
   type WithdrawSettledInput,
+  type WithdrawSettledSnapshot,
   AUCTION_PICKUP_TERM_TEMPLATE_VERSION,
   type AuctionPickupAuthorizationFields,
   type AuctionPickupAuthorizationRecord,
@@ -913,7 +914,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
   }
 
 
-  async withdrawSettledAtomic(input: WithdrawSettledInput): Promise<AuctionStateSnapshot> {
+  async withdrawSettledAtomic(input: WithdrawSettledInput): Promise<WithdrawSettledSnapshot> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -925,14 +926,14 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       throw new AuctionError(409, "AUCTION_CONFLICT", "invalid_transition", "The requested transition is not allowed for the current state.");
     }
     // B-LEI-RETIRADA-QUITADO — a retirada à mão mantém as recusas de hoje e, no mesmo ato, marca o lote.
-    await this.withdrawSettledLotsTx({
+    const { lotIds: withdrawnLotIds } = await this.withdrawSettledLotsTx({
       tenantId: input.tenantId,
       processId: input.processId,
       actorId: input.actorId,
       occurredAt: input.occurredAt,
       strict: true,
     });
-    return { status: "ACTIVE_CUSTODY", attempts: await this.listAttempts(input.tenantId, input.processId), edicts: await this.listEdicts(input.tenantId, input.processId) };
+    return { status: "ACTIVE_CUSTODY", attempts: await this.listAttempts(input.tenantId, input.processId), edicts: await this.listEdicts(input.tenantId, input.processId), withdrawnLotIds };
   }
 
   async thawLegacyFreezeAtomic(tenantId: string, processId: string, onlyFrom?: ImpoundStatus): Promise<boolean> {
@@ -1690,7 +1691,7 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).relotAtomic(input));
   }
 
-  withdrawSettledAtomic(input: WithdrawSettledInput): Promise<AuctionStateSnapshot> {
+  withdrawSettledAtomic(input: WithdrawSettledInput): Promise<WithdrawSettledSnapshot> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).withdrawSettledAtomic(input));
   }
 

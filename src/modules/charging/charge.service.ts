@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { createLogger } from "../../infra/logging/logger.js";
+import { notifySettledLotsAfterCommit, type SettledLotNotifier } from "../auction/auction-settled-notice.js";
 
 import { deriveBusinessDate, deriveCompetencia } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
@@ -207,6 +208,7 @@ export class ChargeService {
     // B-LEG-M03-04b (F2b) — leitor do binário do logo congelado no recibo (anexo da filial, por PK). Fica no FIM
     // para não deslocar nenhum chamador posicional; injetável para teste.
     private readonly resolveReceiptLogoReader: () => Promise<ReceiptLogoReader> = defaultReceiptLogoReader,
+    private readonly notifySettledLots: SettledLotNotifier = notifySettledLotsAfterCommit,
   ) {}
 
   // B-LEG-M03-08a — o motor da varredura deste serviço, entregue à unidade do ato.
@@ -852,7 +854,7 @@ export class ChargeService {
     const competencia = deriveCompetencia(parsed.occurredAt);
     const runner = await this.resolveSettlementUnit(this.postDailies);
     try {
-      return await runLedgerWrite(() => runner.run(actor.tenantId, (unit) =>
+      const { result, lotIds } = await runLedgerWrite(() => runner.run(actor.tenantId, (unit) =>
         runManualSettlementInUnit(unit, {
           today: deriveBusinessDate(now),
           actor,
@@ -867,6 +869,8 @@ export class ChargeService {
           registeredAt: now,
         }),
       ));
+      if (lotIds.length > 0) await this.notifySettledLots({ tenantId: actor.tenantId, lotIds, actorId: actor.userId });
+      return result;
     } catch (error) {
       if (error instanceof ManualSettlementDuplicateActionError) {
         // P2002 abortou a transação (NADA foi gravado): relê o vencedor FORA da tx — mesmo fingerprint ⇒
@@ -1873,7 +1877,10 @@ async function readSettlementPreviewInUnit(
   };
 }
 
-async function runManualSettlementInUnit(unit: SettlementUnitContext, input: ManualSettlementUnitInput): Promise<ManualSettlementResult> {
+async function runManualSettlementInUnit(
+  unit: SettlementUnitContext,
+  input: ManualSettlementUnitInput,
+): Promise<{ result: ManualSettlementResult; lotIds: readonly string[] }> {
   const { tenantId, actorUserId, processId, parsed, fingerprint, account, competencia } = input;
   // (1) Período PRIMEIRO: advisory SHARED antes de qualquer row lock (regra do lar único, DIN-008). O settle
   // não tem fast-fail próprio de período — a autoridade é o guard compartilhado com o payTitle.
@@ -1891,7 +1898,7 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   if (existing) {
     if (existing.requestFingerprint === fingerprint) {
       if (await unit.reversals.findBySettlement(tenantId, existing.id)) throw settlementReversedError(); // SETTLE_REPLAY_REVERSED
-      return { kind: "settlement", replayed: true, receipt: existing.receipt };
+      return { result: { kind: "settlement", replayed: true, receipt: existing.receipt }, lotIds: [] };
     }
     throw duplicateSettlementActionError();
   }
@@ -1943,17 +1950,20 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     if (stoppedAt && moneyAlreadyPaid) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: new Date() });
     // B-LEI-RETIRADA-QUITADO — acerto de valor zero só retira se já entrou dinheiro no processo (mesma condição da diária).
     // AUCTION_WITHDRAW_PAID_IN_FULL (acerto sem dinheiro): a condição exige `moneyAlreadyPaid`.
-    if (moneyAlreadyPaid) {
-      await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt);
-    }
+    const lotIds = moneyAlreadyPaid
+      ? await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt)
+      : [];
     return {
-      kind: "reconciliation",
-      processId,
-      settledTotal: reconciled.settledTotal,
-      settledCount: reconciled.settledCount,
-      estornoCount: reconciled.estornoCount,
-      chargeIds: reconciled.chargeIds,
-      note: parsed.note,
+      result: {
+        kind: "reconciliation",
+        processId,
+        settledTotal: reconciled.settledTotal,
+        settledCount: reconciled.settledCount,
+        estornoCount: reconciled.estornoCount,
+        chargeIds: reconciled.chargeIds,
+        note: parsed.note,
+      },
+      lotIds,
     };
   }
   // (4c) ATO DE DINHEIRO — invariante fail-closed: a conta foi validada no fast-fail de pool ANTES de abrir a

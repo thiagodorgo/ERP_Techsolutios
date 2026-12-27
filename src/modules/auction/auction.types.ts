@@ -243,6 +243,10 @@ export type AuctionStateSnapshot = {
   readonly custodySeqHead?: number;
 };
 
+export type WithdrawSettledSnapshot = AuctionStateSnapshot & {
+  readonly withdrawnLotIds: readonly string[];
+};
+
 // Subconjunto do JurisdictionProfile que o gate de elegibilidade lê (scope + os prazos t0-relativos). Injetado por DI
 // (Prisma lê jurisdiction_profiles; InMemory injeta por teste). auctionEligibleDay é o prazo do perfil — o PISO
 // (>= 60d) é aplicado no auction.eligibility, NUNCA aqui.

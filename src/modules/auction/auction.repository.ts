@@ -33,6 +33,7 @@ import {
   type ReclassifyUnrecoverableInput,
   type SetAppraisalInput,
   type WithdrawSettledInput,
+  type WithdrawSettledSnapshot,
   AUCTION_PICKUP_TERM_TEMPLATE_VERSION,
   type AuctionPickupAuthorizationFields,
   type AuctionPickupAuthorizationRecord,
@@ -732,7 +733,7 @@ export interface AuctionRepository {
   desertAfterLotAtomic(input: DesertAfterLotInput): Promise<AuctionStateSnapshot>;     // LOTTED→ACTIVE_CUSTODY (DESERTED)
   reclaimAtomic(input: ReclaimAuctionInput): Promise<AuctionStateSnapshot>;            // LOTTED→ACTIVE_CUSTODY
   relotAtomic(input: RelotForResaleInput): Promise<AuctionStateSnapshot>;
-  withdrawSettledAtomic(input: WithdrawSettledInput): Promise<AuctionStateSnapshot>;    // AUCTION_ELIGIBLE/AUCTION_PREP→ACTIVE_CUSTODY
+  withdrawSettledAtomic(input: WithdrawSettledInput): Promise<WithdrawSettledSnapshot>;    // AUCTION_ELIGIBLE/AUCTION_PREP→ACTIVE_CUSTODY
   // B-LEI-RETIRADA-QUITADO — porta da quitação: marca o lote ativo na MESMA tx (opcional p/ compat retroativa).
   withdrawAfterFullSettlementAtomic?(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }>;
   // Recusa a reciclagem de veículo com Renajud ANTES de descongelar e de lançar diárias, que gravam em transações próprias.
@@ -1695,7 +1696,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   }
 
 
-  async withdrawSettledAtomic(input: WithdrawSettledInput): Promise<AuctionStateSnapshot> {
+  async withdrawSettledAtomic(input: WithdrawSettledInput): Promise<WithdrawSettledSnapshot> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -1717,8 +1718,8 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "settled_before_auction" }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
     // B-LEI-RETIRADA-QUITADO — a retirada à mão também marca o lote.
-    this.markActiveLotsWithdrawn(input.tenantId, input.processId, input.actorId, input.occurredAt);
-    return { status: "ACTIVE_CUSTODY", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
+    const withdrawnLotIds = this.markActiveLotsWithdrawn(input.tenantId, input.processId, input.actorId, input.occurredAt);
+    return { status: "ACTIVE_CUSTODY", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId), withdrawnLotIds };
   }
 
   // B-LEI-RETIRADA-QUITADO — porta da quitação (memória). Espelha a situação: em AUCTION_ELIGIBLE/AUCTION_PREP

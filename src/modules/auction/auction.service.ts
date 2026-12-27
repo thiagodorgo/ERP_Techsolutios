@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { notifySettledLotsAfterCommit, type SettledLotNotifier } from "./auction-settled-notice.js";
 import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -121,6 +122,7 @@ export class AuctionService {
     private readonly getStatement?: AuctionGetStatementPort,
     private readonly accessScopes?: UserAccessScopeReader,
     private readonly ownerArSummary?: AuctionOwnerArSummaryPort,
+    private readonly notifySettledLots: SettledLotNotifier = notifySettledLotsAfterCommit,
   ) {}
 
   // B-LEG-M06-01c-P2 (P2-1.2) — guarda única de filial/organização antes de qualquer escrita em results/import/withdraw.
@@ -807,6 +809,11 @@ export class AuctionService {
       actorId: actor.userId,
       occurredAt: new Date(),
     });
+    if (actor.userId && snapshot.withdrawnLotIds.length > 0) {
+      await this.notifySettledLots({
+        tenantId: actor.tenantId, lotIds: snapshot.withdrawnLotIds, actorId: actor.userId, skipActingSender: true,
+      });
+    }
     return this.toView(snapshot);
   }
 

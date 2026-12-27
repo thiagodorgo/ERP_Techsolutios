@@ -67,7 +67,7 @@ type SettlementMoneyInput = {
 export async function postSettlementMoneyInUnit(
   unit: SettlementUnitContext,
   input: SettlementMoneyInput,
-): Promise<ManualSettlementActResult> {
+): Promise<{ result: ManualSettlementActResult; lotIds: readonly string[] }> {
   const { tenantId, processId, process, accrual, selection, account, competencia, actorUserId, estornos, suspendedFrom, stoppedAt } = input;
   // (5) UM título POR ATO de quitação (Emenda P5b) — source_id = id do ato (gerado aqui e gravado em
   // impound_manual_settlements no passo (8)); valor = o recebido NESTE ato. O título nasce e é pago na
@@ -141,9 +141,9 @@ export async function postSettlementMoneyInUnit(
   });
   // B-LEI-RETIRADA-QUITADO — quitou tudo: o veículo sai do lote (NA MESMA transação). O recibo é a última escrita.
   // AUCTION_WITHDRAW_PAID_IN_FULL (ato de dinheiro): só a quitação TOTAL retira; a parcial não.
-  if (selection.coversAll) {
-    await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt);
-  }
+  const lotIds = selection.coversAll
+    ? await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt)
+    : [];
   // (8) Ato append-only com o snapshot IMUTÁVEL do recibo — ÚLTIMA escrita da unidade: o P2002 de qualquer
   // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx).
   const receiptLines: ManualSettlementReceiptLineV2[] = [];
@@ -246,7 +246,7 @@ export async function postSettlementMoneyInUnit(
     } : { origin: input.origin }),
   });
   if (stoppedAt) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: issuedAt });
-  return { kind: "settlement", replayed: false, receipt };
+  return { result: { kind: "settlement", replayed: false, receipt }, lotIds };
 }
 
 // ── B-LEG-M03-04b (F2b) — funções PURAS da fotografia do recibo v2 ─────────────────────────────────────────────
@@ -413,7 +413,7 @@ export async function withdrawFromAuctionIfNothingDue(
   suspendedFrom: Date | undefined,
   stoppedAt: Date | undefined,
   registeredAt: Date,
-): Promise<void> {
+): Promise<readonly string[]> {
   // 1 ms depois: o banco guarda microssegundos, que se perdem na leitura.
   const withdrawnAt = suspendedFrom && suspendedFrom >= registeredAt ? new Date(suspendedFrom.getTime() + 1) : registeredAt; // AUCTION_WITHDRAW_NOT_BEFORE_SUSPENSION
   const after: AccrualContext = {
@@ -424,6 +424,7 @@ export async function withdrawFromAuctionIfNothingDue(
   };
   const ledger = await unit.charges.listCharges({ tenantId: input.tenantId, processId: input.processId });
   const state = computeReleaseChargeState(after, ledger, registeredAt);
-  if (!state.debtsSettled || state.dailyShortfall > 0) return; // AUCTION_WITHDRAW_NOTHING_DUE_AFTER_ACT
-  await unit.withdrawFromAuctionAfterFullSettlement({ ...input, occurredAt: withdrawnAt });
+  if (!state.debtsSettled || state.dailyShortfall > 0) return []; // AUCTION_WITHDRAW_NOTHING_DUE_AFTER_ACT
+  const { lotIds } = await unit.withdrawFromAuctionAfterFullSettlement({ ...input, occurredAt: withdrawnAt });
+  return lotIds;
 }
