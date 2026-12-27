@@ -21,6 +21,8 @@ export type NavigationItem = {
   scope: NavigationScope;
   mode: NavigationMode;
   requiredPermissions: string[];
+  /** Além de uma das `requiredPermissions`, exige TODAS estas. Ausente, nada muda. */
+  requiredAllPermissions?: string[];
   allowedRoles?: UserRole[];
   children?: NavigationItem[];
   status?: NavigationItemStatus;
@@ -72,8 +74,9 @@ export function canAccessNavigationItem(context: NavigationAccessContext, item: 
 
   const roleAllowed = !item.allowedRoles?.length || item.allowedRoles.some((role) => context.roles.includes(role));
   const permissionAllowed =
-    item.requiredPermissions.length === 0 ||
-    item.requiredPermissions.some((permission) => context.permissions.includes(permission));
+    (item.requiredPermissions.length === 0 ||
+      item.requiredPermissions.some((permission) => context.permissions.includes(permission))) &&
+    (item.requiredAllPermissions ?? []).every((permission) => context.permissions.includes(permission));
 
   if (isPlatformAdmin(context)) {
     return item.scope === "platform" || context.scope === "tenant";

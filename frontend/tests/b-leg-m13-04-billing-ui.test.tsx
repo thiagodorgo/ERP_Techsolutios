@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test, { after } from "node:test";
 
 import { buildBillingReport } from "../../src/modules/reports/billing/billing.report";
+import { buildMonthlySeries } from "../../src/modules/reports/billing/billing-monthly";
+import { exportBillingCsv } from "../../src/modules/reports/billing/billing.report";
 import type { BillingRow } from "../../src/modules/reports/billing/billing.types";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
@@ -51,7 +53,7 @@ const ROWS: BillingRow[] = [
   { ...common, processId: "p-2", plate: "DEM0X33", brand: "Honda", model: null, amount: "200.00", description: "Remoção", quantity: "1", unitAmount: "200.00", date: "2026-12-09", paymentDate: "2026-12-09", eventKind: "receipt", adjusted: false },
   { ...common, processId: "legacy:v-1", source: "historical", plate: "OLD0A11", brand: null, model: "Gol", amount: "80.00", description: "Guarda", quantity: "2", unitAmount: "40.00", date: "2026-12-10", paymentDate: "2026-12-10", selected: false },
 ];
-const MONTHS = Array.from({ length: 12 }, (_, index) => { const date = new Date(`${TODAY.slice(0, 7)}-01T00:00:00Z`); date.setUTCMonth(date.getUTCMonth() - 11 + index); return { competence: date.toISOString().slice(0, 7), total: index === 0 ? "0.00" : `${index}000.00` }; });
+const MONTHS = Array.from({ length: 12 }, (_, index) => { const date = new Date(`${TODAY.slice(0, 7)}-01T00:00:00Z`); date.setUTCMonth(date.getUTCMonth() - 11 + index); return { competence: date.toISOString().slice(0, 7), total: index === 0 ? "0.00" : `${index}000.00`, currency: index === 0 ? null : "BRL" }; });
 type Overrides = { readonly rows?: readonly BillingRow[]; readonly groupBy?: "vehicle" | "item" | "yard" | "branch"; readonly pending?: number };
 /** Os totais NÃO são a soma das linhas, de propósito: se a tela somasse, apareceria R$ 530,00 no lugar de R$ 987.654,32. */
 function payload({ rows = ROWS, groupBy = "vehicle", pending = 0 }: Overrides = {}) {
@@ -115,7 +117,67 @@ test("T-04c-07 menu, rota e busca de telas exigem as três chaves", async () => 
   const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /path="\/relatorios\/faturamento"\s+element=\{\s+<PermissionGuard permissions=\{\["reports:read"\]\}>\s+<PermissionGuard permissions=\{\["reports:money:read"\]\}>\s+<PermissionGuard permissions=\{\["screen:reports\.billing"\]\}>\s+<BillingReportPage \/>/);
   const found = (permissions: readonly string[]) => buildCommandDestinations(["manager"], (item) => permissions.includes(item)).some((item) => item.path === PATH);
-  assert.deepEqual([found(["reports:read", "reports:money:read"]), found(READ)], [false, true]);
+  assert.equal(found(READ), true);
+  for (const missing of READ) assert.equal(found(READ.filter((item) => item !== missing)), false, `Ctrl+K oferece a tela sem ${missing}`);
+});
+
+test("G1 com o filtro de ajuste, cartão, lista e arquivo dizem o mesmo valor, o do servidor", async () => {
+  const rows: BillingRow[] = [
+    { ...car, amount: "100.00", description: "Diária", quantity: "1", unitAmount: "100.00", date: "2026-12-05", eventKind: "receipt" },
+    { ...common, processId: "p-2", plate: "DEM0X33", brand: "Honda", model: null, amount: "900.00", description: "Remoção", quantity: "1", unitAmount: "900.00", date: "2026-12-09", eventKind: "receipt", adjusted: false },
+  ];
+  const report = (query: URLSearchParams) => {
+    const wanted = query.get("with_adjustment");
+    const kept = rows.filter((row) => wanted === null || String(row.adjusted) === wanted);
+    const facts = kept.map((row) => ({ competence: TODAY.slice(0, 7), amount: row.amount, currency: row.currency }));
+    return { ...buildBillingReport(kept, { limit: 50, offset: 0 }, { groupBy: (query.get("group_by") ?? "vehicle") as "vehicle" }), series12Months: buildMonthlySeries(query.get("to")!.slice(0, 7), facts) };
+  };
+  billing = (query) => json(report(query));
+  for (const [choice, value, count, average, adjusted] of [["sim", "100,00", "1", "100,00", "1"], ["nao", "900,00", "1", "900,00", "0"], [null, "1.000,00", "2", "500,00", "1"]] as const) {
+    for (const period of ["", `de=${MONTHS[9]!.competence}-01&ate=${MONTHS[9]!.competence}-28`]) {
+      const page = await mount({ url: `${PATH}?${[choice ? `ajuste=${choice}` : "", period].filter(Boolean).join("&")}` });
+      const card = (label: RegExp) => plain(button(page.root, label)!);
+      const at = `ajuste=${choice} ${period}`;
+      assert.ok(card(/^Faturado:/).includes(`R$ ${value}`), `cartão Faturado, ${at}: ${card(/^Faturado:/)}`);
+      assert.ok(card(/^Valor médio/).includes(`R$ ${average}`), `valor médio, ${at}`);
+      assert.match(card(/^Veículos:/), new RegExp(`^${count}Veículos`), at);
+      assert.match(card(/^Com ajuste ou estorno/), new RegExp(`^${adjusted}Com`), at);
+      assert.ok(plain(elements(page.root, (el) => el.getAttribute("data-totais") !== null)[0]!).endsWith(`faturado R$ ${value}`), `lista, ${at}`);
+      const chart = all(page.root, "button", (el) => /ui-column-bars__column/.test(el.getAttribute("class") ?? "")).map((el) => (el.getAttribute("aria-label") ?? "").replace(/\u00a0/g, " "));
+      assert.ok(chart.some((label) => label.includes(`R$ ${value} faturados`)), `gráfico, ${at}: ${chart.at(-1)}`);
+      await page.close();
+    }
+    const sent = new URL(buildBillingExportPath(filtersFromSearch(new URLSearchParams(choice ? `ajuste=${choice}` : ""), TODAY), "csv"), "http://x").searchParams;
+    const { limit: _limit, offset: _offset, ...whole } = report(sent);
+    assert.match(exportBillingCsv(whole).trim().split("\r\n").at(-1)!, new RegExp(`"BRL","${value.replace(".", "").replace(",", ".")}"$`), `arquivo, ajuste=${choice}`);
+  }
+});
+
+test("G2 cada mês do gráfico usa a própria moeda; moeda que o servidor não informa nunca vira real", async () => {
+  const dollars: BillingRow[] = [{ ...car, currency: "USD", amount: "250.00", description: "Diária", quantity: "1", unitAmount: "250.00", date: "2026-11-10", eventKind: "receipt" }];
+  const month = MONTHS[10]!.competence;
+  const series = (query: URLSearchParams) => buildMonthlySeries(query.get("to")!.slice(0, 7), [{ competence: month, amount: "250.00", currency: "USD" }]);
+  const answer = (query: URLSearchParams) => ({ ...buildBillingReport(query.get("from")!.startsWith(month) ? dollars : [], { limit: 50, offset: 0 }, { groupBy: "vehicle" }), series12Months: series(query) });
+  const labels = (root: MiniDomNode) => all(root, "button", (el) => /ui-column-bars__column/.test(el.getAttribute("class") ?? "")).map((el) => `${el.getAttribute("aria-label")} ${plain(el)}`.replace(/\u00a0/g, " "));
+  billing = (query) => json(answer(query));
+  let page = await mount({ url: `${PATH}?de=${month}-01&ate=${monthPeriod(month, TODAY).to}` });
+  assert.match(labels(page.root)[10]!, /US\$ 250,00 faturados/);
+  assert.ok(plain(button(page.root, /^Faturado:/)!).includes("US$ 250,00"));
+  assert.equal(/R\$/.test(`${labels(page.root).join(" ")} ${plain(page.root)}`), false, "real onde só há dólar");
+  await page.close();
+
+  // O mês corrente vazio não tem moeda: o número aparece sem símbolo, e o mês em dólar continua em dólar.
+  page = await mount();
+  assert.equal(/R\$/.test(`${labels(page.root).join(" ")} ${plain(page.root)}`), false, "período vazio virou real");
+  assert.match(labels(page.root)[10]!, /US\$ 250,00 faturados/);
+  await page.close();
+
+  // Resposta sem a moeda do mês ou do relatório: número puro, nunca real.
+  billing = (query) => { const body = answer(query); return json({ ...body, currency: null, series12Months: body.series12Months.map(({ competence, total }) => ({ competence, total })) }); };
+  page = await mount({ url: `${PATH}?de=${month}-01&ate=${monthPeriod(month, TODAY).to}` });
+  assert.match(labels(page.root)[10]!, /: 250,00 faturados/);
+  assert.equal(/R\$/.test(`${labels(page.root).join(" ")} ${plain(page.root)}`), false, "moeda desconhecida virou real");
+  await page.close();
 });
 
 test("T-04c-01 estados obrigatórios: carregando, vazio e erro", async () => {
@@ -182,7 +244,7 @@ test("T-04c-02 cartões e gráfico filtram, o filtro aparece e sai num clique", 
 
   await press(button(page.root, /^Com ajuste ou estorno$/), "ajuste");
   assert.equal(page.address().get("ajuste"), "sim");
-  assert.deepEqual(billingCalls().slice(-2).map((call) => queryOf(call).with_adjustment), ["true", undefined], "a lista filtra; os cartões seguem o conjunto todo");
+  assert.deepEqual(billingCalls().slice(1).map((call) => queryOf(call).with_adjustment), ["true"], "um pedido só, já filtrado, alimenta lista, cartões e gráfico");
   assert.deepEqual(pressed(page.root), ["Com ajuste ou estorno"]);
   assert.match(plain(page.root), /Filtro: Só com ajuste ou estorno/);
   await press(button(page.root, /^Limpar filtro$/), "tirar o filtro");
@@ -300,7 +362,7 @@ test("filtros no endereço, gráfico parado e resposta fora do contrato", () => 
   assert.deepEqual(chart("2026-12-01", today), ["2026-12-01", today]);
   assert.deepEqual(chart("2026-02-01", "2026-02-28"), [today, today]);
   assert.deepEqual(chart("2024-02-01", "2024-02-10"), ["2024-02-29", "2024-02-29"]);
-  assert.equal(chartFilters({ ...dirty, withAdjustment: true, groupBy: "item" }, today).withAdjustment, undefined);
+  assert.equal(chartFilters({ ...dirty, withAdjustment: true, groupBy: "item" }, today).withAdjustment, true, "o resumo segue o mesmo filtro da lista");
   assert.deepEqual(monthPeriod("2026-12", today), { from: "2026-12-01", to: today });
   assert.equal(businessToday(new Date("2026-12-28T02:59:00Z")), today, "23h59 na operação ainda é o dia 27");
   assert.match(buildBillingPath(dirty), /^\/reports\/billing\?view=vehicles&from=2026-12-01&to=2026-12-27&group_by=vehicle&order_by=payment&limit=50&offset=0$/);

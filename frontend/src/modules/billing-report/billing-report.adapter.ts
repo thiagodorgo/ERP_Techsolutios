@@ -12,7 +12,7 @@ export function adaptBillingReport(input: unknown): BillingReport {
     total: count(raw.total),
     limit: count(raw.limit),
     offset: count(raw.offset),
-    currency: text(raw.currency) ?? "BRL",
+    currency: text(raw.currency),
     totals: {
       total: money(totals.total),
       average: money(totals.average),
@@ -86,7 +86,7 @@ function adaptMonth(input: unknown): BillingMonth {
   const raw = record(input);
   const competence = text(raw?.competence);
   if (!competence || !/^\d{4}-\d{2}$/.test(competence)) throw outOfContract();
-  return { competence, total: money(raw?.total) };
+  return { competence, total: money(raw?.total), currency: text(raw?.currency) };
 }
 
 function outOfContract(): Error { return new Error("Resposta do faturamento fora do contrato."); }

@@ -76,6 +76,7 @@ test("T-F2-P1 menu, rota, busca de telas e esconde-fino pelo mesmo predicado", a
   const found = (role: string, permissions: readonly string[]) => buildCommandDestinations([role], (key) => permissions.includes(key)).some((item) => item.path === PATH);
   assert.equal(found("operator", ["reports:read"]), false);
   assert.equal(found("manager", ALL), true);
+  for (const missing of ["reports:read", "reports:money:read", "screen:reports.stock"]) assert.equal(found("manager", ALL.filter((key) => key !== missing)), false, `Ctrl+K oferece a tela sem ${missing}`);
 });
 
 test("T-F2-P2 filtros no servidor e dinheiro só do servidor", () => {

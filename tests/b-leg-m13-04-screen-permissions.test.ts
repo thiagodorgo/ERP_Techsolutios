@@ -35,3 +35,14 @@ test("[T-04c-07b] tela, menu, sessão de login e rota concordam sobre quem entra
   assert.deepEqual(ROLES.filter(session).sort(), WHO);
   assert.deepEqual(ROLES.filter((role) => canReadBillingVehiclesView([role])).sort(), WHO);
 });
+
+// O menu do servidor, a busca (Ctrl+K) e a rota da web pedem as mesmas três chaves, no Faturamento e no Estoque em custódia.
+for (const [name, screen, path] of [["Faturamento", SCREEN, PATH], ["Estoque em custódia", "screen:reports.stock", "/relatorios/estoque"]] as const) {
+  test(`[G3] ${name}: o menu do servidor não oferece a tela se faltar qualquer uma das três chaves`, () => {
+    const keys = ["reports:read", "reports:money:read", screen];
+    const offers = (permissions: readonly string[]) =>
+      getMenuForCurrentUser({ userId: "u", tenantId: "t", roles: ["manager"], permissions: [...permissions], enabledModules: ["finance"] }).some((item) => item.path === path);
+    assert.equal(offers(keys), true);
+    for (const missing of keys) assert.equal(offers(keys.filter((key) => key !== missing)), false, `menu sem ${missing}`);
+  });
+}

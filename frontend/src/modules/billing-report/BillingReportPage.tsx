@@ -7,7 +7,7 @@ import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
 import { Skeleton } from "../../components/ui";
 import { usePermissions } from "../../providers/PermissionProvider";
-import { formatMoney } from "../patios/charges/charges.adapter";
+import { formatMoney as formatCurrency } from "../patios/charges/charges.adapter";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
 import { ActionAlerts, ActiveFilterChips, DATE_TYPE_LABELS, ExportButton, FiltersButton, PERIOD_PRESETS, PeriodSelect, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
 import { canExportProcessReport, periodRange } from "../process-reports/process-reports.service";
@@ -42,7 +42,7 @@ export type BillingReportContentProps = {
   readonly status: BillingStatus;
   /** Lista dos filtros de agora; `null` enquanto carrega ou quando falhou. */
   readonly list: BillingReport | null;
-  /** Indicadores: o mesmo recorte, sem o filtro de ajuste. */
+  /** Indicadores: os totais da própria lista, com todos os filtros. */
   readonly summary: BillingReport | null;
   /** Gráfico: os 12 meses com os mesmos filtros, sem o de período. */
   readonly chart: BillingReport | null;
@@ -146,13 +146,13 @@ function BillingMonths({ filters, chart, today, onFilters }: BillingReportConten
       <ColumnBars
         ariaLabel="Filtrar por mês" height={150} barHeight={92} pressedKey={selected}
         onSelect={(competence) => onFilters(competence === selected ? defaultPeriod(today) : monthPeriod(competence, today))}
-        items={chart.months.map(({ competence, total }) => {
+        items={chart.months.map(({ competence, total, currency }) => {
           // O número só dá a altura da barra; o valor escrito é o que veio do servidor.
           const height = Number(total);
           return {
             key: competence,
-            label: `${monthName(competence, "short")}\n${shortMoney(total, chart.currency)}`,
-            ariaLabel: `${monthName(competence, "long")}: ${formatMoney(total, chart.currency)} faturados. Filtrar por este mês`,
+            label: `${monthName(competence, "short")}\n${currency ? shortMoney(total, currency) : decimal(total)}`,
+            ariaLabel: `${monthName(competence, "long")}: ${formatMoney(total, currency)} faturados. Filtrar por este mês`,
             bars: [{ tone: height < 0 ? "age-critical" as const : "age-week" as const, value: height === 0 ? null : height }],
           };
         })}
@@ -357,6 +357,10 @@ function periodOf(filters: BillingFilters, today: string): ReportPeriod {
   return { preset, from: filters.from, to: filters.to, dateType: filters.orderBy };
 }
 
+/** Sem moeda informada, o número sai sem símbolo: moeda desconhecida nunca vira real. */
+function formatMoney(value: string | null | undefined, currency: string | null | undefined): string {
+  return currency || value == null ? formatCurrency(value, currency ?? undefined) : Number(value).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 function vehicleName(row: BillingItem): string { return [row.brand, row.model].filter(Boolean).join(" ") || "—"; }
 function nameOf(options: readonly { readonly id: string; readonly name: string }[], id: string): string { return options.find((option) => option.id === id)?.name ?? "selecionado"; }
 function vehicles(value: number): string { return `${integer(value)} ${value === 1 ? "veículo" : "veículos"}`; }

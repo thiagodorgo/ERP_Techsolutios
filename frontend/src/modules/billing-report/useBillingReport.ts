@@ -8,7 +8,7 @@ import type { ReportActionState } from "../process-reports/process-reports.types
 import { buildBillingPath, chartFilters, downloadBilling, fetchBillingReport, fetchBillingScopes, summaryFilters } from "./billing-report.service";
 import type { BillingFilters, BillingReport, BillingScopes, BillingStatus } from "./billing-report.types";
 
-type Loaded = { readonly key: string; readonly summaryKey: string; readonly chartKey: string; readonly list: BillingReport; readonly summary: BillingReport; readonly chart: BillingReport; readonly at: string };
+type Loaded = { readonly key: string; readonly summaryKey: string; readonly chartKey: string; readonly list: BillingReport; readonly chart: BillingReport; readonly at: string };
 type Failure = { readonly key: string; readonly forbidden: boolean; readonly message: string | null };
 
 const NO_SCOPES: BillingScopes = { yards: [], branches: [] };
@@ -42,12 +42,11 @@ export function useBillingReport(filters: BillingFilters, today: string) {
     const current = ++sequence.current;
     try {
       const list = fetchBillingReport(filters, context);
-      // A lista já traz os totais e os 12 meses: só há outro pedido quando os indicadores ou o gráfico pedem outro recorte.
-      const summary = filters.withAdjustment === undefined ? list : fetchBillingReport(summaryFilters(filters), context);
-      const chart = chartKey === summaryKey ? summary : fetchBillingReport(chartFilters(filters, today), context);
-      const [listData, summaryData, chartData] = await Promise.all([list, summary, chart]);
+      // A lista já traz os totais dos cartões e os 12 meses: só há outro pedido quando o gráfico termina em outro mês.
+      const chart = chartKey === summaryKey ? list : fetchBillingReport(chartFilters(filters, today), context);
+      const [listData, chartData] = await Promise.all([list, chart]);
       if (current !== sequence.current) return;
-      setLoaded({ key, summaryKey, chartKey, list: listData, summary: summaryData, chart: chartData, at: new Date().toISOString() });
+      setLoaded({ key, summaryKey, chartKey, list: listData, chart: chartData, at: new Date().toISOString() });
       setFailure(null);
     } catch (cause) {
       if (current !== sequence.current) return;
@@ -57,7 +56,7 @@ export function useBillingReport(filters: BillingFilters, today: string) {
     }
     // `key` resume os filtros e a organização.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, chartKey, context]);
+  }, [key, summaryKey, chartKey, context]);
   useEffect(() => { void refresh(); return () => { sequence.current += 1; }; }, [refresh]);
 
   useEffect(() => {
@@ -91,7 +90,7 @@ export function useBillingReport(filters: BillingFilters, today: string) {
   const visible = status !== "forbidden";
   return {
     status, list, exportState, runExport, refresh, scopes,
-    summary: visible && loaded?.summaryKey === summaryKey ? loaded.summary : null,
+    summary: visible && loaded?.summaryKey === summaryKey ? loaded.list : null,
     chart: visible && loaded?.chartKey === chartKey ? loaded.chart : null,
     stale: Boolean(list && failed && !failed.forbidden),
     errorDetail: failed?.message ?? null,

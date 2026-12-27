@@ -45,11 +45,11 @@ export function downloadBilling(filters: BillingFilters, format: "csv" | "xlsx",
 }
 
 /**
- * Consulta dos indicadores: os mesmos filtros sem o recorte de ajuste, que é um dos indicadores. Assim escolher "Com ajuste
- * ou estorno" filtra a lista sem mudar os outros cartões. Os totais do servidor não dependem do agrupamento nem da página.
+ * O recorte dos indicadores: TODOS os filtros, para o cartão dizer o mesmo valor da lista e do arquivo. Só o agrupamento e a
+ * página ficam de fora, porque os totais do servidor não dependem deles.
  */
 export function summaryFilters(filters: BillingFilters): BillingFilters {
-  return { ...filters, withAdjustment: undefined, groupBy: "vehicle", limit: 1, offset: 0 };
+  return { ...filters, groupBy: "vehicle", limit: 1, offset: 0 };
 }
 
 /**

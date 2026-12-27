@@ -10,6 +10,10 @@ export type CommandDestination = { label: string; path: string; group: string };
 const PATH_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map(
   tenantNavigation.map((item) => [item.path, item.requiredPermissions ?? []]),
 );
+// Telas que exigem TODAS as chaves, como a rota delas.
+const PATH_ALL_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map(
+  tenantNavigation.flatMap((item) => (item.requiredAllPermissions ? [[item.path, item.requiredAllPermissions] as const] : [])),
+);
 
 // Destinos visíveis para o papel = mesmos itens da sidebar (buildSidebarNav já molda
 // por papel + allowlist MVP) filtrados AINDA pela permissão real (can). Assim a paleta
@@ -28,6 +32,7 @@ export function buildCommandDestinations(
       // Com mapa de permissão: exige ao menos uma concedida (backend é autoridade).
       // Sem mapa: já foi filtrado por papel pela sidebar, então mantém.
       if (required && required.length > 0 && !required.some((permission) => can(permission))) continue;
+      if (!(PATH_ALL_PERMISSIONS.get(item.path) ?? []).every((permission) => can(permission))) continue;
       // Caixa exige todas as chaves, como o menu e a página.
       if (item.path === YARD_CASH_PATH && !YARD_CASH_PERMISSIONS.every((permission) => can(permission))) continue;
       seen.add(item.path);

@@ -60,14 +60,16 @@ export type BillingTotals = {
   readonly yardCount: number;
 };
 
-export type BillingMonth = { readonly competence: string; readonly total: string };
+/** `currency` nula: mês sem movimento, ou moeda que o servidor não informou. */
+export type BillingMonth = { readonly competence: string; readonly total: string; readonly currency: string | null };
 
 export type BillingReport = {
   readonly items: readonly BillingItem[];
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
-  readonly currency: string;
+  /** Nula quando não há valor no período: a tela mostra o número sem símbolo, nunca supõe real. */
+  readonly currency: string | null;
   readonly totals: BillingTotals;
   readonly pendingReviewCount: number;
   readonly notice: string | null;

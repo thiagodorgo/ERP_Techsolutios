@@ -62,9 +62,9 @@ test("T-04b-01/02/03/04/05: diárias congeladas e ajuste no mês da referência"
     assert.equal(march.totals.total, "10.00");
     assert.equal(march.series12Months.length, 12);
     assert.deepEqual(march.series12Months.slice(-3), [
-      { competence: "2026-01", total: "10.00" },
-      { competence: "2026-02", total: "98.00" },
-      { competence: "2026-03", total: "10.00" },
+      { competence: "2026-01", total: "10.00", currency: "BRL" },
+      { competence: "2026-02", total: "98.00", currency: "BRL" },
+      { competence: "2026-03", total: "10.00", currency: "BRL" },
     ]);
   } finally {
     try {

@@ -798,7 +798,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
   },
   // B-LEG-M13-03 F2 — Estoque em custódia (dinheiro). O menu usa ANY em requiredPermissions, por isso só a permissão de
-  // valores entra: com reports:read na lista, o Operador ganharia o item. actionPermissions é a própria chave de tela.
+  // valores entra nela: com reports:read na lista, o Operador ganharia o item. reports:read vai em requiredAllPermissions, como na rota.
+  // actionPermissions é a própria chave de tela.
   {
     id: "reports.stock",
     label: "Estoque em custódia",
@@ -811,6 +812,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["reports:money:read"],
     actionPermissions: ["screen:reports.stock"],
     requiredScreenPermissions: ["screen:reports.stock"],
+    requiredAllPermissions: ["reports:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/reports/stock"],
@@ -828,6 +830,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["reports:money:read"],
     actionPermissions: ["screen:reports.billing"],
     requiredScreenPermissions: ["screen:reports.billing"],
+    requiredAllPermissions: ["reports:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/reports/billing", "GET /api/v1/reports/billing/export", "GET /api/v1/reports/billing/exports/:exportJobId"],
