@@ -88,13 +88,18 @@ async function fixture(t: TestContext, rows: Record<string, unknown>[] = [{}]) {
     ...archive, source_table: "veiculos_adicional", source_key: "adicional",
     payload_schema_version: "veiculos_adicional@2", payload: { vea_id: "adicional", vea_id_veic: "0" },
   } });
-  // De-para do pátio (patios → Yard): a mesma fonte que o yardMap da carga (readLegacyYardBranchLinks). É por
-  // este mapa que o escritor da venda resolve o pátio de destino e o seu fuso (G1).
-  await db.legacyRecordMap.create({ data: {
+  const yardLink = {
     ...where, source_system: archive.source_system, source_table: "patios", source_key: "P1",
-    source_key_normalized: normalizeLegacySourceKey("P1"), target_model: "Yard", target_id: yard.id,
+    source_key_normalized: normalizeLegacySourceKey("P1"), target_model: "Yard",
     relation_type: "1:1", import_batch_id: batch.id, created_by: userId, updated_by: userId,
-  } });
+  };
+  await db.legacyRecordMap.createMany({ data: [
+    { ...yardLink, target_id: randomUUID(), created_at: new Date("2025-01-01T00:00:00Z") },
+    { ...yardLink, target_id: yard.id, created_at: new Date("2025-01-02T00:00:00Z") },
+  ] });
+  const yardLinks = await repo.readLegacyYardBranchLinks(tenantId, archive.source_system);
+  const yardMap = new Map([...yardLinks].map(([key, link]) => [key, link.yardId]));
+  assert.equal(yardMap.get("P1"), yard.id);
   for (const [index, overrides] of rows.entries()) {
     await db.historicalRecord.create({ data: {
       ...archive, source_table: "veiculos", source_key: String(index + 1), payload_schema_version: "veiculos@2",
@@ -106,13 +111,13 @@ async function fixture(t: TestContext, rows: Record<string, unknown>[] = [{}]) {
   }
   const project = () => applyLegacyM01Projection(role.client, tenantId, {
     sourceSystem: archive.source_system, importBatchId: batch.id, actorUserId: userId, cutoverDate, statusMap,
-    yardMap: new Map([["P1", yard.id]]), branchMap: new Map([["E1", branch.id]]),
+    yardMap, branchMap: new Map([["E1", branch.id]]),
     originAuthorityMap: new Map([["O1", "Órgão de teste"]]), profileByYardMap: new Map([["P1", profile.id]]),
     excludedSignals: new Map([["3", []]]), testYardKeys: new Set(),
   }, lease, applyLegacySaleTx);
   const sale = () => db.auctionAttempt.findFirstOrThrow({ where });
   const process = () => db.impoundProcess.findFirstOrThrow({ where });
-  return { where, tenantId, project, sale, process };
+  return { where, tenantId, yardId: yard.id, project, sale, process };
 }
 
 async function financialSnapshot(where: { tenant_id: string }) {
@@ -126,7 +131,7 @@ async function financialSnapshot(where: { tenant_id: string }) {
   };
 }
 
-test("datada perto da mudança de dia: auctioned_on civil e trava no fim do dia do PÁTIO (Manaus), sem diária", async (t) => {
+test("datada com de-para órfão anterior ao válido: corte no pátio gravado (Manaus), sem diária", async (t) => {
   // Leilão em 15/08/2025 no pátio de Manaus (America/Manaus, UTC-4): a trava cai em 16/08 03:59:59.999Z
   // (= 23:59:59.999 do dia 15 no fuso do PÁTIO de destino — G1; o fuso fixo da origem daria 02:59:59.999Z).
   // O dia civil gravado continua 15/08 apesar da virada de dia do UTC.
@@ -136,6 +141,7 @@ test("datada perto da mudança de dia: auctioned_on civil e trava no fim do dia 
   await fx.project();
   const process = await fx.process();
   assert.equal(process.status, "AUCTION_CLOSED");
+  assert.equal(process.yard_id, fx.yardId);
   assert.equal(process.frozen_at?.toISOString(), "2025-08-16T03:59:59.999Z");
   const sale = await fx.sale();
   assert.equal(sale.auctioned_on?.toISOString(), "2025-08-15T00:00:00.000Z");

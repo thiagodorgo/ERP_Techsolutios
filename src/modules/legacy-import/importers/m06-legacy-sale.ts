@@ -46,28 +46,6 @@ export function buildLegacySaleDraft(
   };
 }
 
-// G1 (j1datavendaantiga-2712) — o fuso do PÁTIO DE DESTINO pela mesma fonte da L0: o de-para do legado
-// (patios → Yard, o mesmo que alimenta o yardMap da carga em `readLegacyYardBranchLinks`) acha o pátio do
-// `ve_patio` da linha e `yards.timezone` rege o fim do dia. Sem de-para ou sem pátio, o fuso da origem vale —
-// a mesma reserva da L0 (`COALESCE(entry_y.timezone, 'America/Sao_Paulo')` no contexto de cobrança).
-async function resolveDestinationYardTimeZone(
-  tx: Prisma.TransactionClient,
-  tenantId: string,
-  sourceSystem: string,
-  record: LegacyM01ProjectionRecord,
-): Promise<string> {
-  const yardKey = typeof record.ve_patio === "string" ? record.ve_patio.trim() : "";
-  if (yardKey === "") return M01_SOURCE_TIME_ZONE;
-  const map = await tx.legacyRecordMap.findFirst({
-    where: { tenant_id: tenantId, source_system: sourceSystem, source_table: "patios", source_key: yardKey, target_model: "Yard" },
-    orderBy: { created_at: "asc" }, // o primeiro de-para vence (regra de readLegacyYardBranchLinks)
-    select: { target_id: true },
-  });
-  if (map === null) return M01_SOURCE_TIME_ZONE;
-  const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: map.target_id }, select: { timezone: true } });
-  return yard?.timezone ?? M01_SOURCE_TIME_ZONE;
-}
-
 type SaleDraft = ReturnType<typeof buildLegacySaleDraft>;
 
 export function buildLegacySaleData(draft: SaleDraft, tenantId: string, processId: string, actorUserId: string) {
@@ -92,8 +70,7 @@ export async function applyLegacySaleTx(
   createProcess: Parameters<LegacySaleWriter>[2],
   review: Parameters<LegacySaleWriter>[3],
 ): Promise<string> {
-  const { tenantId, actorUserId, sourceSystem, cutoverDate } = context;
-  const yardTimeZone = await resolveDestinationYardTimeZone(tx, tenantId, sourceSystem, context.record);
+  const { tenantId, actorUserId, sourceSystem, cutoverDate, yardTimeZone } = context;
   const draft = buildLegacySaleDraft(context.record, cutoverDate, yardTimeZone);
   // E2.4 + G1: fim do dia do leilão no fuso do PÁTIO DE DESTINO quando há data antiga válida; sem data, a
   // trava contábil da virada (fuso da origem).
