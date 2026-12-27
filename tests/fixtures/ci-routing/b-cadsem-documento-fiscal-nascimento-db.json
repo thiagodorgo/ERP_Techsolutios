@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-documento-fiscal-nascimento-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica no esquema migrado as colunas obrigatórias do documento fiscal e do lançamento profissional."
+}

@@ -59,7 +59,10 @@ function spiedRepository() {
     memory.createServiceClassification({
       tenantId,
       createdBy: userId,
-      ...parseServiceClassification({ service_code: serviceCode, description: `Serviço ${serviceCode}`, ...(branchId ? { branch_id: branchId } : {}) }),
+      ...parseServiceClassification({
+        service_code: serviceCode, description: `Serviço ${serviceCode}`, effective_from: "2026-01-01",
+        ...(branchId ? { branch_id: branchId } : { all_branches: true }),
+      }),
     });
   return { repository, memory, calls, seedClassification };
 }
@@ -106,7 +109,8 @@ test("T-F03-SVC/sem-leitor: sem leitor de alcance (ou sem leitor de pátio), as 
 const classification = (branchId?: string) => ({
   service_code: `NOVO-${randomUUID().slice(0, 8)}`,
   description: "Classificação F03",
-  ...(branchId ? { branch_id: branchId } : {}),
+  effective_from: "2026-01-01",
+  ...(branchId ? { branch_id: branchId } : { all_branches: true }),
 });
 
 test("T-F03-SVC/create: só-pátio vê mas não cria; filial X cria só em X; a geral exige organização; recusa não grava", async () => {

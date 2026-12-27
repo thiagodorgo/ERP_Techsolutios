@@ -160,3 +160,73 @@ test("migração F18 aplica e desfaz colunas e FK em tabelas temporárias", asyn
     await db.$disconnect();
   }
 });
+
+test("F19 migração fiscal preserva registros antigos e protege os três índices desde DRAFT", async () => {
+  assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório para este teste");
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query(`
+      CREATE TEMP TABLE fiscal_service_classifications (
+        id int, tenant_id int, branch_id int, service_code text, status text, created_at date DEFAULT CURRENT_DATE
+      );
+      CREATE TEMP TABLE fiscal_tax_rules (
+        id int, tenant_id int, tax_code text, scope_type text, economic_group_id int, yard_id int,
+        status text, created_at date DEFAULT CURRENT_DATE
+      );
+      INSERT INTO fiscal_service_classifications (id, tenant_id, branch_id, service_code, status) VALUES
+        (1, 1, NULL, 'A', 'DRAFT'), (2, 1, 10, 'A', 'ACTIVE'), (3, 1, NULL, 'A', 'RETIRED');
+      INSERT INTO fiscal_tax_rules (id, tenant_id, tax_code, scope_type, economic_group_id, yard_id, status) VALUES
+        (1, 1, 'ISS', 'YARD', NULL, 10, 'DRAFT'), (2, 1, 'ISS', 'YARD', NULL, 10, 'ACTIVE'),
+        (3, 1, 'ISS', 'GROUP', 10, NULL, 'DRAFT'), (4, 1, 'ISS', 'GROUP', 10, NULL, 'ACTIVE');
+    `);
+    const sql = readFileSync(new URL("../prisma/migrations/20270101120000_fiscal_uniques/migration.sql", import.meta.url), "utf8");
+    assert.equal(sql.split("COMMIT;").length, 2);
+    await assert.rejects(client.query(sql.replace("COMMIT;", "SELECT 1 / 0; COMMIT;")), { code: "22012" });
+    await client.query("ROLLBACK");
+    await assert.rejects(client.query("SELECT all_branches FROM fiscal_service_classifications"), { code: "42703" });
+    await assert.rejects(client.query("SELECT legacy_duplicate FROM fiscal_tax_rules"), { code: "42703" });
+    await client.query(sql);
+
+    const classifications = await client.query("SELECT id, status, all_branches, legacy_duplicate FROM fiscal_service_classifications ORDER BY id");
+    assert.deepEqual(classifications.rows, [
+      { id: 1, status: "DRAFT", all_branches: true, legacy_duplicate: false },
+      { id: 2, status: "ACTIVE", all_branches: false, legacy_duplicate: true },
+      { id: 3, status: "RETIRED", all_branches: true, legacy_duplicate: false },
+    ]);
+    const rules = await client.query("SELECT id, status, legacy_duplicate FROM fiscal_tax_rules ORDER BY id");
+    assert.deepEqual(rules.rows, [
+      { id: 1, status: "DRAFT", legacy_duplicate: false },
+      { id: 2, status: "ACTIVE", legacy_duplicate: true },
+      { id: 3, status: "DRAFT", legacy_duplicate: false },
+      { id: 4, status: "ACTIVE", legacy_duplicate: true },
+    ]);
+
+    const { rows: indexes } = await client.query<{ indexname: string; indexdef: string }>(`
+      SELECT indexname, indexdef FROM pg_indexes
+      WHERE schemaname = (SELECT nspname FROM pg_namespace WHERE oid = pg_my_temp_schema())
+      ORDER BY indexname
+    `);
+    assert.deepEqual(indexes.map(({ indexname, indexdef }) => [
+      indexname, indexdef.replace(/\bpg_temp(?:_\d+)?\./u, "").replace(/\s+/gu, " "),
+    ]), [
+      ["fiscal_classification_code_open_uidx", "CREATE UNIQUE INDEX fiscal_classification_code_open_uidx ON fiscal_service_classifications USING btree (tenant_id, service_code) WHERE ((status <> 'RETIRED'::text) AND (NOT legacy_duplicate))"],
+      ["fiscal_tax_rule_group_code_open_uidx", "CREATE UNIQUE INDEX fiscal_tax_rule_group_code_open_uidx ON fiscal_tax_rules USING btree (tenant_id, tax_code, economic_group_id) WHERE ((status <> 'RETIRED'::text) AND (NOT legacy_duplicate) AND (scope_type = 'GROUP'::text))"],
+      ["fiscal_tax_rule_yard_code_open_uidx", "CREATE UNIQUE INDEX fiscal_tax_rule_yard_code_open_uidx ON fiscal_tax_rules USING btree (tenant_id, tax_code, yard_id) WHERE ((status <> 'RETIRED'::text) AND (NOT legacy_duplicate) AND (scope_type = 'YARD'::text))"],
+    ]);
+    await assert.rejects(
+      client.query("INSERT INTO fiscal_service_classifications (id, tenant_id, service_code, status) VALUES (4, 1, 'A', 'DRAFT')"),
+      { code: "23505", constraint: "fiscal_classification_code_open_uidx" },
+    );
+    const insertRule = (scope: string, group: number | null, yard: number | null, status: string) => client.query(
+      "INSERT INTO fiscal_tax_rules (id, tenant_id, tax_code, scope_type, economic_group_id, yard_id, status) VALUES (5, 1, 'ISS', $1, $2, $3, $4)",
+      [scope, group, yard, status],
+    );
+    await assert.rejects(insertRule("GROUP", 10, null, "DRAFT"), { code: "23505", constraint: "fiscal_tax_rule_group_code_open_uidx" });
+    await assert.rejects(insertRule("YARD", null, 10, "DRAFT"), { code: "23505", constraint: "fiscal_tax_rule_yard_code_open_uidx" });
+    assert.equal((await insertRule("YARD", null, 10, "RETIRED")).rowCount, 1);
+    assert.equal((await insertRule("YARD", null, 11, "DRAFT")).rowCount, 1);
+  } finally {
+    await client.end();
+  }
+});

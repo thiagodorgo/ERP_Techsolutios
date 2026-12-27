@@ -1,23 +1,29 @@
 import type { FiscalConfiguration, FiscalServiceClassification, FiscalTaxRule, TenantFiscalSetting } from "./fiscal.types.js";
 
 export function toFiscalConfigurationDto(configuration: FiscalConfiguration) {
+  const serviceCounts = new Map<string, number>();
+  const ruleCounts = new Map<string, number>();
+  const serviceKey = (item: FiscalServiceClassification) => JSON.stringify([item.tenantId, item.serviceCode]);
+  const ruleKey = (item: FiscalTaxRule) => JSON.stringify([item.tenantId, item.taxCode, item.scopeType, item.scopeType === "GROUP" ? item.economicGroupId : item.yardId]);
+  for (const item of configuration.serviceClassifications) if (item.status !== "RETIRED") serviceCounts.set(serviceKey(item), (serviceCounts.get(serviceKey(item)) ?? 0) + 1);
+  for (const item of configuration.taxRules) if (item.status !== "RETIRED") ruleCounts.set(ruleKey(item), (ruleCounts.get(ruleKey(item)) ?? 0) + 1);
   return {
-    serviceClassifications: configuration.serviceClassifications.map(toServiceDto),
-    taxRules: configuration.taxRules.map(toTaxRuleDto),
+    serviceClassifications: configuration.serviceClassifications.map((item) => ({ ...toServiceDto(item), ambiguous: item.status !== "RETIRED" && (serviceCounts.get(serviceKey(item)) ?? 0) > 1 })),
+    taxRules: configuration.taxRules.map((item) => ({ ...toTaxRuleDto(item), ambiguous: item.status !== "RETIRED" && (ruleCounts.get(ruleKey(item)) ?? 0) > 1 })),
     issuerSettings: configuration.issuerSettings.map(toIssuerSettingDto),
   };
 }
 
 export function toServiceDto(item: FiscalServiceClassification) {
-  return { id: item.id, branchId: item.branchId, serviceCode: item.serviceCode, nationalServiceCode: item.nationalServiceCode, municipalServiceCode: item.municipalServiceCode, cnaeCode: item.cnaeCode, description: item.description, isWithheld: item.isWithheld, isCte: item.isCte, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, createdBy: item.createdBy, createdAt: item.createdAt.toISOString() };
+  return { id: item.id, branchId: item.branchId, allBranches: item.allBranches ?? !item.branchId, serviceCode: item.serviceCode, nationalServiceCode: item.nationalServiceCode, municipalServiceCode: item.municipalServiceCode, cnaeCode: item.cnaeCode, description: item.description, isWithheld: item.isWithheld, isCte: item.isCte, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, needsCompletion: (item.legacyDuplicate === true && item.status !== "RETIRED") || !item.serviceCode || !item.description || !item.effectiveFrom, createdBy: item.createdBy, createdAt: item.createdAt.toISOString() };
 }
 
 export function toTaxRuleDto(item: FiscalTaxRule) {
-  return { id: item.id, economicGroupId: item.economicGroupId, yardId: item.yardId, supersedesRuleId: item.supersedesRuleId, scopeType: item.scopeType, taxLevel: item.taxLevel, taxCode: item.taxCode, ratePercent: item.ratePercent, regime: item.regime, incidenceMunicipalityCode: item.incidenceMunicipalityCode, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, source: item.source, approvedBy: item.approvedBy, approvedAt: item.approvedAt?.toISOString(), createdBy: item.createdBy, createdAt: item.createdAt.toISOString() };
+  return { id: item.id, economicGroupId: item.economicGroupId, yardId: item.yardId, supersedesRuleId: item.supersedesRuleId, scopeType: item.scopeType, taxLevel: item.taxLevel, taxCode: item.taxCode, ratePercent: item.ratePercent, regime: item.regime, incidenceMunicipalityCode: item.incidenceMunicipalityCode, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, source: item.source, needsCompletion: (item.legacyDuplicate === true && item.status !== "RETIRED") || !item.effectiveFrom || !item.source || !item.taxCode || !item.ratePercent || !item.regime || (item.scopeType === "GROUP" ? !item.economicGroupId : !item.yardId), approvedBy: item.approvedBy, approvedAt: item.approvedAt?.toISOString(), createdBy: item.createdBy, createdAt: item.createdAt.toISOString() };
 }
 
 export function toIssuerSettingDto(item: TenantFiscalSetting) {
-  return { id: item.id, economicGroupId: item.economicGroupId, supersedesSettingId: item.supersedesSettingId, scopeType: item.scopeType, issuerDocument: item.issuerDocument, ...(item.dpsSeries ? { dpsSeries: item.dpsSeries } : {}), issuerMunicipalityCode: item.issuerMunicipalityCode, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, createdBy: item.createdBy, createdAt: item.createdAt.toISOString(), credentialConfigured: true };
+  return { id: item.id, economicGroupId: item.economicGroupId, supersedesSettingId: item.supersedesSettingId, scopeType: item.scopeType, issuerDocument: item.issuerDocument, ...(item.dpsSeries ? { dpsSeries: item.dpsSeries } : {}), issuerMunicipalityCode: item.issuerMunicipalityCode, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, needsCompletion: !item.effectiveFrom || !item.credentialSecretRef, createdBy: item.createdBy, createdAt: item.createdAt.toISOString(), credentialConfigured: true };
 }
 
 // B-LEG-M07-02a — allowlist ESTRITA da resposta pública do documento fiscal (plano §2): id, status, valor e

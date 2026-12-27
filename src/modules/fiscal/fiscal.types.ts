@@ -18,6 +18,8 @@ export type FiscalServiceClassification = {
   readonly id: string;
   readonly tenantId: string;
   readonly branchId?: string;
+  readonly allBranches?: boolean;
+  readonly legacyDuplicate?: boolean;
   readonly serviceCode: string;
   readonly nationalServiceCode?: string;
   readonly municipalServiceCode?: string;
@@ -45,6 +47,7 @@ export type FiscalTaxRule = {
   readonly regime: string;
   readonly incidenceMunicipalityCode?: string;
   readonly status: FiscalStatus;
+  readonly legacyDuplicate?: boolean;
   readonly effectiveFrom?: string;
   readonly effectiveTo?: string;
   readonly source?: string;

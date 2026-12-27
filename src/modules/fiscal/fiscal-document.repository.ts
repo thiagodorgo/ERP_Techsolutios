@@ -375,8 +375,12 @@ export function buildFiscalDocumentRecord(
   input: ReserveFiscalDocumentInput,
   context: LedgerEligibilityContext,
 ): FiscalDocument {
-  const amountCents = parseCanonicalAmountCents(context.charge.totalAmount);
   const businessDate = isoBusinessDateUtc(input.now);
+  const classification = input.classification;
+  if (!classification || classification.status !== "ACTIVE" || (classification.effectiveFrom && classification.effectiveFrom > businessDate) || (classification.effectiveTo && classification.effectiveTo <= businessDate)) {
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "fiscal_classification_missing", "Classificação fiscal vigente não encontrada. Configurar agora.");
+  }
+  const amountCents = parseCanonicalAmountCents(context.charge.totalAmount);
   const issCents = calculateIssCents(amountCents, input.taxRule, businessDate);
   const serviceSnapshot: FiscalDocumentServiceSnapshot = {
     serviceCode: input.classification.serviceCode,

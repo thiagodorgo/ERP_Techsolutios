@@ -330,16 +330,16 @@ const CASOS: Record<string, Caso> = {
     campos: { coverage: ["coverage"] },
   },
   tenantFiscalSetting: {
-    monta: async () => ({ rota: "/fiscal/issuer-settings", corpo: { scopeType: "TENANT", issuerDocument: cnpj(), issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://teste" } }),
-    campos: { scope: ["scopeType"] },
+    monta: async () => ({ rota: "/fiscal/issuer-settings", corpo: { scopeType: "TENANT", issuerDocument: cnpj(), issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://teste", effectiveFrom: "2027-01-01" } }),
+    campos: { scope: ["scopeType"], validity: ["effectiveFrom"], credential_secret_ref: ["credentialSecretRef"] },
   },
   fiscalServiceClassification: {
-    monta: async () => ({ rota: "/fiscal/service-classifications", corpo: { serviceCode: `S${n()}`, description: `Classificação ${n()}` } }),
-    campos: { name: [] },
+    monta: async () => ({ rota: "/fiscal/service-classifications", corpo: { serviceCode: `S${n()}`, description: `Classificação ${n()}`, allBranches: true, effectiveFrom: "2027-01-01" } }),
+    campos: { service_code: ["serviceCode"], description: ["description"], scope: ["allBranches"], validity: ["effectiveFrom"] },
   },
   fiscalTaxRule: {
-    monta: async () => ({ rota: "/fiscal/tax-rules", corpo: { scopeType: "GROUP", economicGroupId: uuid(), taxLevel: "MUNICIPAL", taxCode: `T${n()}`, ratePercent: "5", regime: "normal", effectiveFrom: "2027-01-01", effectiveTo: "2027-12-31" } }),
-    campos: { validity: ["effectiveFrom", "effectiveTo"] },
+    monta: async () => ({ rota: "/fiscal/tax-rules", corpo: { scopeType: "GROUP", economicGroupId: uuid(), taxLevel: "MUNICIPAL", taxCode: `T${n()}`, ratePercent: "5", regime: "normal", source: "Lei", effectiveFrom: "2027-01-01", effectiveTo: "2027-12-31" } }),
+    campos: { scope: ["scopeType"], tax_code: ["taxCode"], rate_percent: ["ratePercent"], regime: ["regime"], source: ["source"], validity: ["effectiveFrom"] },
   },
   cheque: {
     monta: async () => ({ rota: "/cheques", corpo: { accountId: await conta(), direction: "received", chequeNumber: `${n()}`, amount: 10, bank: "001", goodForDate: "2027-01-10" } }),

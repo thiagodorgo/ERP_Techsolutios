@@ -212,6 +212,71 @@ if (!connectionString) {
     await client.$disconnect();
   });
 
+  test("T-83 emissão recusa configuração futura, tomador ausente e valor zero sem persistir", async () => {
+    const ctx = await seed("f19-nascimento");
+    const fiscal = new FiscalService(new RlsPrismaFiscalRepository(client));
+    const parties = new RlsPrismaProcessPartyRoleRepository(client);
+    const service = new FiscalDocumentService(repository, fiscal, parties, {
+      async assertAccess(_actor, yardId) { assert.equal(yardId, ctx.yardId); },
+      async resolveAccessScope() {
+        return { organizationWide: false, branchIds: new Set(), yardIds: new Set([ctx.yardId]), teamIds: new Set(), authorityIds: new Set() };
+      },
+    });
+    const issue = (chargeId: string) => service.issue(
+      actorOf(ctx), { processId: ctx.processId, chargeId },
+      { recipientRole: "OWNER", client_action_id: randomUUID() },
+    );
+    const assertNoDocument = async (reason: string, chargeId = ctx.chargeIds[0]!) => {
+      await assert.rejects(issue(chargeId), { statusCode: 422, reason });
+      assert.equal(await countDocuments(ctx.tenantId), 0);
+    };
+    await assertNoDocument("recipient_missing");
+    await withTenantRls(client, ctx.tenantId, async (tx) => {
+      const person = await tx.party.create({
+        data: {
+          tenant_id: ctx.tenantId, kind: "PERSON", display_name: "Tomador Fiscal",
+          document_type: "CPF", document_key: "39053344705", created_by: ctx.userId,
+        },
+      });
+      const { displayName, documentType, documentKey, street, number, neighborhood, city, state, postalCode, ibgeCode } = recipient();
+      await tx.processPartyRole.create({
+        data: {
+          tenant_id: ctx.tenantId, process_id: ctx.processId, party_id: person.id, role: "OWNER",
+          source: "test", created_by: ctx.userId,
+          snapshot: {
+            displayName, documentType, documentKey,
+            contacts: [{ kind: "ADDRESS", source: "test", street, number, neighborhood, city, state, postalCode, ibgeCode }],
+          },
+        },
+      });
+    });
+    const future = new Date("9999-01-01T00:00:00Z");
+    const classification = { tenant_id_id: { tenant_id: ctx.tenantId, id: ctx.classificationId } };
+    const rule = { tenant_id_id: { tenant_id: ctx.tenantId, id: ctx.taxRuleId } };
+    const issuer = { tenant_id_id: { tenant_id: ctx.tenantId, id: ctx.issuerSettingId } };
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.fiscalServiceClassification.update({
+      where: classification, data: { effective_from: future },
+    }));
+    await assertNoDocument("fiscal_classification_missing");
+    await withTenantRls(client, ctx.tenantId, async (tx) => {
+      await tx.fiscalServiceClassification.update({ where: classification, data: { effective_from: null } });
+      await tx.fiscalTaxRule.update({ where: rule, data: { effective_from: future } });
+    });
+    await assertNoDocument("approved_rule_required");
+    await withTenantRls(client, ctx.tenantId, async (tx) => {
+      await tx.fiscalTaxRule.update({ where: rule, data: { effective_from: null } });
+      await tx.tenantFiscalSetting.update({ where: issuer, data: { effective_from: future } });
+    });
+    await assertNoDocument("issuer_setting_not_active");
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.tenantFiscalSetting.update({
+      where: issuer, data: { effective_from: null },
+    }));
+    await assertNoDocument("non_positive_amount", ctx.zeroChargeId);
+    const result = await issue(ctx.chargeIds[0]!);
+    assert.equal(result.document.status, "DRAFT");
+    assert.equal(await countDocuments(ctx.tenantId), 1);
+  });
+
   test("T-02 db: o CHECK de valor positivo recusa zero DIRETO no banco e o repositorio recusa o encargo zerado", async () => {
     const ctx = await seed("t02");
     // (a) ataque DIRETO ao predicado: nada no repositório valida antes, é o CHECK da migração que segura.

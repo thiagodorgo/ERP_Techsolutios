@@ -50,6 +50,7 @@ function createTenantIssuer(
     issuerDocument: ISSUER_DOCUMENT,
     issuerMunicipalityCode: MUNICIPALITY_CODE,
     credentialSecretRef: `secret://fiscal/${randomUUID()}`,
+    effectiveFrom: "2026-01-01",
     ...overrides,
   });
 }

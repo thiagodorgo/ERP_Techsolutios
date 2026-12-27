@@ -278,13 +278,13 @@ async function cenario(db: PrismaClient, role: EphemeralRole, options: { readonl
 }
 
 function regraDeGrupo(group: string) {
-  return { scopeType: "GROUP", economicGroupId: group, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1" };
+  return { scopeType: "GROUP", economicGroupId: group, taxLevel: "STATE", taxCode: `ICMS-${randomUUID().slice(0, 8)}`, ratePercent: "12", regime: "1", effectiveFrom: "2026-01-01", source: "Lei" };
 }
 
 function emissorDeGrupo(group: string) {
-  return { scopeType: "GROUP", economicGroupId: group, issuerDocument: "12345678000190", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/fuso-grupo" };
+  return { scopeType: "GROUP", economicGroupId: group, issuerDocument: "12345678000190", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/fuso-grupo", effectiveFrom: "2026-01-01" };
 }
 
 function regraDePatio(yardId: string) {
-  return { scopeType: "YARD", yardId, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1" };
+  return { scopeType: "YARD", yardId, taxLevel: "MUNICIPAL", taxCode: `ISS-${randomUUID().slice(0, 8)}`, ratePercent: "5", regime: "1", effectiveFrom: "2026-01-01", source: "Lei" };
 }

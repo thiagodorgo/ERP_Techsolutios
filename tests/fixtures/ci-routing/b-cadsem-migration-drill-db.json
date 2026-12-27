@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Executa a migração em tabelas temporárias com dados legados e confere os índices parciais no catálogo PostgreSQL."
+}

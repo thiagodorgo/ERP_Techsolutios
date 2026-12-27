@@ -55,7 +55,7 @@ test("B-LEG-M07-01: imposto estadual/federal é exclusivo do grupo e exige gesto
   const authorizer: FiscalGroupAuthorizer = { async assertManager(_actor, groupId) { checked.push(groupId); } };
   const service = new FiscalService(new InMemoryFiscalRepository(), authorizer);
   await service.createTaxRule(actor(), {
-    scopeType: "GROUP", economicGroupId: GROUP, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1",
+    scopeType: "GROUP", economicGroupId: GROUP, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1", effectiveFrom: "2026-01-01", source: "Lei",
   });
   assert.deepEqual(checked, [GROUP]);
   await assert.rejects(
@@ -77,11 +77,11 @@ test("A01: manager de Y1 com fiscal_config:manage não cria regra de Y2", async 
   const service = new FiscalService(new InMemoryFiscalRepository(), undefined, yardAuthorizer);
 
   await service.createTaxRule(actor(), {
-    scopeType: "YARD", yardId: YARD, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1",
+    scopeType: "YARD", yardId: YARD, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1", effectiveFrom: "2026-01-01", source: "Lei",
   });
   await assert.rejects(
     service.createTaxRule(actor(), {
-      scopeType: "YARD", yardId: OTHER_YARD, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1",
+      scopeType: "YARD", yardId: OTHER_YARD, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1", effectiveFrom: "2026-01-01", source: "Lei",
     }),
     /yard_scope_forbidden/,
   );
@@ -116,23 +116,23 @@ test("A03: membro herda configuração GROUP sem herdar configuração privada d
   const service = new FiscalService(repository, groupAuthorizer);
 
   await service.createTaxRule(actor(TENANT_A), {
-    scopeType: "GROUP", economicGroupId: GROUP, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1",
+    scopeType: "GROUP", economicGroupId: GROUP, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1", effectiveFrom: "2026-01-01", source: "Lei",
   });
   const groupSetting = await service.createIssuerSetting(actor(TENANT_A), {
     scopeType: "GROUP", economicGroupId: GROUP, issuerDocument: "12345678000190",
-    issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/group",
+    issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/group", effectiveFrom: "2026-01-01",
   });
   await service.createIssuerSetting(actor(TENANT_A), {
     scopeType: "TENANT", issuerDocument: "22345678000190", issuerMunicipalityCode: "3550308",
-    credentialSecretRef: "secret://fiscal/private-a",
+    credentialSecretRef: "secret://fiscal/private-a", effectiveFrom: "2026-01-01",
   });
   await service.createIssuerSetting(actor(TENANT_B), {
     scopeType: "TENANT", issuerDocument: "32345678000190", issuerMunicipalityCode: "3550308",
-    credentialSecretRef: "secret://fiscal/private-b",
+    credentialSecretRef: "secret://fiscal/private-b", effectiveFrom: "2026-01-01",
   });
   const tenantCSetting = await service.createIssuerSetting(actor(TENANT_C), {
     scopeType: "TENANT", issuerDocument: "42345678000190", issuerMunicipalityCode: "3550308",
-    credentialSecretRef: "secret://fiscal/private-c",
+    credentialSecretRef: "secret://fiscal/private-c", effectiveFrom: "2026-01-01",
   });
 
   const tenantB = await service.list(actor(TENANT_B));
@@ -149,7 +149,7 @@ test("B-LEG-M07-01: escopo de grupo falha fechado sem prova de gestor ativo", as
   const service = new FiscalService(new InMemoryFiscalRepository());
   await assert.rejects(
     service.createTaxRule(actor(), {
-      scopeType: "GROUP", economicGroupId: GROUP, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1",
+      scopeType: "GROUP", economicGroupId: GROUP, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1", effectiveFrom: "2026-01-01", source: "Lei",
     }),
     (error: unknown) => hasReason(error, "not_group_manager"),
   );
@@ -159,10 +159,10 @@ test("B-LEG-M07-01: versões são append-only e não cruzam organizações", asy
   const repository = new InMemoryFiscalRepository();
   const service = new FiscalService(repository, undefined, { async assertAccess() {} });
   const first = await service.createTaxRule(actor(), {
-    scopeType: "YARD", yardId: YARD, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1",
+    scopeType: "YARD", yardId: YARD, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1", effectiveFrom: "2026-01-01", source: "Lei",
   });
   const second = await service.createTaxRule(actor(), {
-    scopeType: "YARD", yardId: YARD, supersedesRuleId: first.id, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "4.5", regime: "1",
+    scopeType: "YARD", yardId: YARD, supersedesRuleId: first.id, taxLevel: "MUNICIPAL", taxCode: "ISS-NOVO", ratePercent: "4.5", regime: "1", effectiveFrom: "2026-01-01", source: "Lei",
   });
   const tenantA = await service.list(actor());
   const tenantB = await service.list(actor(TENANT_B));

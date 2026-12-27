@@ -633,7 +633,7 @@ function resolveClassification(classifications: readonly FiscalServiceClassifica
     (item) => item.status === "ACTIVE" && (!item.effectiveFrom || item.effectiveFrom <= businessDate) && (!item.effectiveTo || item.effectiveTo > businessDate),
   );
   if (current.length === 0) {
-    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "service_classification_pending", "No ACTIVE service classification is configured for this organization.");
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "fiscal_classification_missing", "Classificação fiscal vigente não encontrada. Configurar agora.");
   }
   if (current.length > 1) {
     throw new FiscalDocumentError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "ambiguous_service_classification", "More than one ACTIVE service classification is configured; the charge linkage is ambiguous.");

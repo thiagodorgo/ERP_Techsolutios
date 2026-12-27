@@ -3630,6 +3630,8 @@ model FiscalServiceClassification {
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String    @db.Uuid
   branch_id              String?   @db.Uuid
+  all_branches           Boolean   @default(false)
+  legacy_duplicate       Boolean   @default(false)
   service_code           String
   national_service_code  String?
   municipal_service_code String?
@@ -3671,6 +3673,7 @@ model FiscalTaxRule {
   regime                      String
   incidence_municipality_code String?
   status                      String          @default("DRAFT")
+  legacy_duplicate            Boolean         @default(false)
   effective_from              DateTime?       @db.Date
   effective_to                DateTime?       @db.Date
   source                      String?

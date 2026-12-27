@@ -64,7 +64,7 @@ if (!connectionString) {
 
   const call = (token: string, method: string, path: string, body?: Json): Promise<Reply> =>
     requestJson(baseUrl, `/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}` }, ...(body ? { body } : {}) }) as Promise<Reply>;
-  const yardRule = (yardId: string) => ({ scopeType: "YARD", yardId, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1" });
+  const yardRule = (yardId: string) => ({ scopeType: "YARD", yardId, taxLevel: "MUNICIPAL", taxCode: `ISS-${randomUUID().slice(0, 8)}`, ratePercent: "5", regime: "1", effectiveFrom: "2026-01-01", source: "Lei" });
   const yardIdsOf = (configuration: { taxRules: ReadonlyArray<{ scopeType: string; yardId?: string | null }> }) =>
     configuration.taxRules.filter((rule) => rule.scopeType === "YARD").map((rule) => rule.yardId);
 
@@ -209,12 +209,12 @@ if (!connectionString) {
     seed.tokens = { soA: await token(seed.soA), mgrA: await token(seed.mgrA), semChaves: await token(seed.semChaves) };
 
     // Configuração fiscal da organização A: classificação, emissor próprio, regra de GRUPO e as regras YARD de A e de B.
-    seed.classification = (await seeder.createServiceClassification(seed.org, { serviceCode: "REMOCAO", description: "Remoção de veículo" })).id;
+    seed.classification = (await seeder.createServiceClassification(seed.org, { serviceCode: "REMOCAO", description: "Remoção de veículo", allBranches: true, effectiveFrom: "2026-01-01" })).id;
     seed.issuer = (await seeder.createIssuerSetting(seed.org, {
-      scopeType: "TENANT", issuerDocument: "22345678000190", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/seg-rotas-db",
+      scopeType: "TENANT", issuerDocument: "22345678000190", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/seg-rotas-db", effectiveFrom: "2026-01-01",
     })).id;
     seed.ruleGroup = (await seeder.createTaxRule(seed.org, {
-      scopeType: "GROUP", economicGroupId: seed.group, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1",
+      scopeType: "GROUP", economicGroupId: seed.group, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1", effectiveFrom: "2026-01-01", source: "Lei",
     })).id;
     seed.ruleA = (await seeder.createTaxRule(seed.org, yardRule(seed.yardA))).id;
     seed.ruleB = (await seeder.createTaxRule(seed.org, yardRule(seed.yardB))).id;

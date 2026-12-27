@@ -32,6 +32,8 @@
     "city_ibge_code": "Código IBGE do município",
     "company_document": "CNPJ da empresa",
     "contact": "Contato",
+    "credential_secret_ref": "Referência da credencial",
+    "description": "Descrição",
     "cost_center": "Centro de custo",
     "coverage": "Cobertura",
     "cpf": "CPF",
@@ -76,6 +78,8 @@
     "recipient_id": "Recebedor",
     "registration_number": "Número de registro",
     "responsible": "Responsável",
+    "regime": "Regime tributário",
+    "rate_percent": "Alíquota",
     "role_in_team": "Papel na equipe",
     "period_start": "Início do período",
     "period_end": "Fim do período",
@@ -89,10 +93,13 @@
     "roles": "Perfis de acesso",
     "scope": "Abrangência",
     "service_catalog_id": "Serviço",
+    "service_code": "Código do serviço",
+    "source": "Fonte",
     "sheet_id": "Planilha",
     "subject": "Assunto",
     "supplier_id": "Fornecedor",
     "team_id": "Equipe",
+    "tax_code": "Código do tributo",
     "template_id": "Modelo",
     "applicability_role": "Etapa da vistoria",
     "vehicle_inspection_type": "Tipo de vistoria na custódia",
@@ -1057,26 +1064,28 @@
     "tenantFiscalSetting": {
       "classe": "CADASTRO",
       "exige": [
-        "scope"
+        "scope",
+        "validity",
+        "credential_secret_ref"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/fiscal/fiscal.service.ts",
-        "funcao": "configureIssuer"
+        "funcao": "createIssuerSetting"
       },
       "tela": null,
       "teste": null,
       "rotas": [
         "POST /api/v1/fiscal/issuer-settings"
       ],
-      "falta": {
-        "bloco": "proposta-linha-51",
-        "nota": "escopo/pátio + responsável; regra com vigência"
-      }
+      "falta": null
     },
     "fiscalServiceClassification": {
       "classe": "CADASTRO",
       "exige": [
-        "name"
+        "service_code",
+        "description",
+        "scope",
+        "validity"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/fiscal/fiscal.service.ts",
@@ -1087,17 +1096,16 @@
       "rotas": [
         "POST /api/v1/fiscal/service-classifications"
       ],
-      "falta": {
-        "bloco": "proposta-linha-51",
-        "nota": "identificador único + responsável; ainda não cobrados pelo servidor: name (a rota não recebe nome)"
-      },
-      "naoCobrados": [
-        "name"
-      ]
+      "falta": null
     },
     "fiscalTaxRule": {
       "classe": "CADASTRO",
       "exige": [
+        "scope",
+        "tax_code",
+        "rate_percent",
+        "regime",
+        "source",
         "validity"
       ],
       "conferidoEm": {
@@ -1109,13 +1117,7 @@
       "rotas": [
         "POST /api/v1/fiscal/tax-rules"
       ],
-      "falta": {
-        "bloco": "proposta-linha-51",
-        "nota": "regra com vigência; ainda não cobrados pelo servidor: validity"
-      },
-      "naoCobrados": [
-        "validity"
-      ]
+      "falta": null
     },
     "cheque": {
       "classe": "CADASTRO",

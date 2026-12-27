@@ -211,7 +211,37 @@ if (!connectionString) {
   const newClassification = (branchId?: string) => ({
     service_code: `NOVA-${randomUUID().slice(0, 8)}`,
     description: "Classificação F03",
-    ...(branchId ? { branch_id: branchId } : {}),
+    effective_from: "2026-01-01",
+    ...(branchId ? { branch_id: branchId } : { all_branches: true }),
+  });
+
+  test("F19 valida os cinco critérios na rota e mantém cadastros e auditoria intactos", async () => {
+    const classification = newClassification();
+    const rule = {
+      scopeType: "YARD", yardId: seed.yardA, taxLevel: "MUNICIPAL", taxCode: "ISS",
+      ratePercent: "5", regime: "1", source: "Lei municipal", effectiveFrom: "2026-01-01",
+    };
+    const issuer = {
+      scopeType: "TENANT", issuerDocument: "12345678000190", issuerMunicipalityCode: "3550308",
+      credentialSecretRef: "secret://fiscal/test", effectiveFrom: "2026-01-01",
+    };
+    const fiscalRows = async () => ({
+      existing: await snapshot(),
+      rules: await admin.fiscalTaxRule.count({ where: { tenant_id: seed.tenantA } }),
+      issuers: await admin.tenantFiscalSetting.count({ where: { tenant_id: seed.tenantA } }),
+    });
+    const before = await fiscalRows();
+    for (const [path, body, reason] of [
+      ["service-classifications", { ...classification, effective_from: undefined }, "fiscal_vigency_required"],
+      ["service-classifications", { ...classification, all_branches: undefined }, "fiscal_scope_required"],
+      ["tax-rules", { ...rule, effectiveFrom: undefined }, "fiscal_vigency_required"],
+      ["tax-rules", { ...rule, source: undefined }, "fiscal_source_required"],
+      ["issuer-settings", { ...issuer, effectiveFrom: undefined }, "fiscal_vigency_required"],
+    ] as const) {
+      const reply = await call(seed.tokens.org, "POST", `/fiscal/${path}`, body);
+      assert.deepEqual([reply.status, reply.body.error?.reason], [422, reason], path);
+      assert.deepEqual(await fiscalRows(), before, path);
+    }
   });
 
   /** A trava por área (POST ainda FECHADO para quem não vê a empresa inteira): recusa no app, antes do portão. */

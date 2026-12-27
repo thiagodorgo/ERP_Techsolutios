@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { PrismaClient } from "@prisma/client";
 import {
@@ -157,11 +158,12 @@ export class FiscalService {
   }
 
   // Leitura de GET /fiscal/configuration (B-SEG-ROTAS-ESCOPO-PATIO): regra YARD só do pátio que o
-  // ator alcança; quem só gerencia (sem fiscal_documents:read) vê apenas as regras YARD dele.
+  // ator alcança. Sem fiscal_documents:read, a gestão vê a configuração geral quando alcança a organização
+  // inteira, e a configuração de grupo quando é gestora daquele grupo.
   // B-SEG-RECORTE-PATIO (F03): serviceClassifications pelo alcance de filial do helper da F02.
   async listConfigurationForActor(actor: FiscalActor): Promise<FiscalConfiguration> {
     const readsWholeConfiguration = actor.permissions.includes("fiscal_documents:read");
-    const { readable } = await this.resolveBranchReach(actor);
+    const { scope, readable } = await this.resolveBranchReach(actor);
     const configuration = await this.list(actor);
     const yardIds = [...new Set(configuration.taxRules.filter((rule) => rule.scopeType === "YARD").map((rule) => rule.yardId!))];
     const visibleYards = this.yardAuthorizer.accessibleYardIds ? await this.yardAuthorizer.accessibleYardIds(actor, yardIds) : new Set<string>();
@@ -171,7 +173,22 @@ export class FiscalService {
       serviceClassifications: configuration.serviceClassifications.filter((classification) => canReadBranchResource(readable, classification.branchId ?? null)), // segrecorte:F03:config predicate
     };
     if (readsWholeConfiguration) return scoped;
-    return { ...scoped, serviceClassifications: [], issuerSettings: [], taxRules: scoped.taxRules.filter((rule) => rule.scopeType === "YARD") };
+    const groupIds = new Set([...scoped.taxRules.map((rule) => rule.economicGroupId), ...scoped.issuerSettings.map((setting) => setting.economicGroupId)].filter((id): id is string => Boolean(id)));
+    const manageableGroups = new Set<string>();
+    for (const groupId of groupIds) {
+      try {
+        await this.groupAuthorizer.assertManager(actor, groupId);
+        manageableGroups.add(groupId);
+      } catch (error) {
+        if (!(error instanceof FiscalError) || error.statusCode !== 403) throw error;
+      }
+    }
+    return {
+      ...scoped,
+      serviceClassifications: scope.organizationWide ? scoped.serviceClassifications : [],
+      issuerSettings: scoped.issuerSettings.filter((setting) => setting.scopeType === "TENANT" ? scope.organizationWide : Boolean(setting.economicGroupId && manageableGroups.has(setting.economicGroupId))),
+      taxRules: scoped.taxRules.filter((rule) => rule.scopeType === "YARD" || Boolean(rule.economicGroupId && manageableGroups.has(rule.economicGroupId))),
+    };
   }
 
   // Escrita de POST /fiscal/service-classifications (B-SEG-RECORTE-PATIO F03): o portão de alcance roda antes da
@@ -181,6 +198,10 @@ export class FiscalService {
   async createServiceClassification(actor: FiscalActor, body: Raw) {
     const { scope } = await this.resolveBranchReach(actor);
     const parsed = parseServiceClassification(body);
+    assertCreationRequirements("fiscalServiceClassification", {
+      service_code: parsed.serviceCode, description: parsed.description,
+      scope: parsed.branchId ?? (parsed.allBranches ? "organization" : undefined), validity: parsed.effectiveFrom,
+    });
     const branchId = parsed.branchId ?? null;
     const writable = branchId === null
       ? scope.organizationWide // segrecorte:F03:null predicate
@@ -195,6 +216,7 @@ export class FiscalService {
 
   async createTaxRule(actor: FiscalActor, body: Raw) {
     const parsed = parseTaxRule(body);
+    assertCreationRequirements("fiscalTaxRule", { scope: parsed.scopeType, tax_code: parsed.taxCode, rate_percent: parsed.ratePercent, regime: parsed.regime, source: parsed.source, validity: parsed.effectiveFrom });
     if (parsed.scopeType === "GROUP") await this.groupAuthorizer.assertManager(actor, parsed.economicGroupId!);
     if (parsed.scopeType === "YARD") await this.yardAuthorizer.assertAccess(actor, parsed.yardId!);
     return this.repository.createTaxRule({ tenantId: actor.tenantId, createdBy: actor.userId, ...parsed });
@@ -202,6 +224,7 @@ export class FiscalService {
 
   async createIssuerSetting(actor: FiscalActor, body: Raw) {
     const parsed = parseIssuerSetting(body);
+    assertCreationRequirements("tenantFiscalSetting", { scope: parsed.scopeType, validity: parsed.effectiveFrom, credential_secret_ref: parsed.credentialSecretRef });
     if (parsed.scopeType === "GROUP") await this.groupAuthorizer.assertManager(actor, parsed.economicGroupId!);
     if (parsed.scopeType === "TENANT") await this.orgAuthorizer.assertOrganizationWide(actor);
     return this.repository.createIssuerSetting({ tenantId: actor.tenantId, createdBy: actor.userId, ...parsed });

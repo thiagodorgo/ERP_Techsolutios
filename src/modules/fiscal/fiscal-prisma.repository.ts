@@ -62,30 +62,53 @@ export class PrismaFiscalRepository implements FiscalRepository {
   }
 
   async createServiceClassification(input: CreateServiceClassificationInput): Promise<FiscalServiceClassification> {
-    const row = await this.tx.fiscalServiceClassification.create({
-      data: {
-        tenant_id: input.tenantId,
-        branch_id: input.branchId,
-        service_code: input.serviceCode,
-        national_service_code: input.nationalServiceCode,
-        municipal_service_code: input.municipalServiceCode,
-        cnae_code: input.cnaeCode,
-        description: input.description,
-        is_withheld: input.isWithheld,
-        is_cte: input.isCte,
-        status: "DRAFT",
-        effective_from: toDate(input.effectiveFrom),
-        effective_to: toDate(input.effectiveTo),
-        created_by: input.createdBy,
-        updated_by: input.createdBy,
-      },
+    const duplicate = () => new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "fiscal_service_code_exists", "A non-retired service classification already uses this code.");
+    const existing = await this.tx.fiscalServiceClassification.findFirst({
+      where: { tenant_id: input.tenantId, service_code: input.serviceCode, status: { not: "RETIRED" } },
+      select: { id: true },
     });
-    return mapService(row);
+    if (existing) throw duplicate();
+    try {
+      const row = await this.tx.fiscalServiceClassification.create({
+        data: {
+          tenant_id: input.tenantId,
+          branch_id: input.branchId,
+          all_branches: input.allBranches,
+          service_code: input.serviceCode,
+          national_service_code: input.nationalServiceCode,
+          municipal_service_code: input.municipalServiceCode,
+          cnae_code: input.cnaeCode,
+          description: input.description,
+          is_withheld: input.isWithheld,
+          is_cte: input.isCte,
+          status: "DRAFT",
+          effective_from: toDate(input.effectiveFrom),
+          effective_to: toDate(input.effectiveTo),
+          created_by: input.createdBy,
+          updated_by: input.createdBy,
+        },
+      });
+      return mapService(row);
+    } catch (error) {
+      throw translateConstraint(error, duplicate);
+    }
   }
 
   async createTaxRule(input: CreateTaxRuleInput): Promise<FiscalTaxRule> {
     await this.assertPrevious("rule", input.tenantId, input.supersedesRuleId, input.scopeType, input.economicGroupId, input.yardId);
     await this.assertGroupMembership(input.tenantId, input.economicGroupId);
+    const duplicate = () => new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "fiscal_tax_rule_ambiguous", "A non-retired tax rule already uses this code and scope.");
+    const existing = await this.tx.fiscalTaxRule.findFirst({
+      where: {
+        tenant_id: input.tenantId,
+        tax_code: input.taxCode,
+        scope_type: input.scopeType,
+        status: { not: "RETIRED" },
+        ...(input.scopeType === "GROUP" ? { economic_group_id: input.economicGroupId } : { yard_id: input.yardId }),
+      },
+      select: { id: true },
+    });
+    if (existing) throw duplicate();
     try {
       const row = await this.tx.fiscalTaxRule.create({
         data: {
@@ -108,7 +131,7 @@ export class PrismaFiscalRepository implements FiscalRepository {
       });
       return mapTaxRule(row);
     } catch (error) {
-      throw translateConstraint(error);
+      throw translateConstraint(error, duplicate);
     }
   }
 
@@ -333,10 +356,10 @@ export async function createPrismaFiscalRepository(): Promise<RlsPrismaFiscalRep
 }
 
 function mapService(row: ServiceRow): FiscalServiceClassification {
-  return { id: row.id, tenantId: row.tenant_id, branchId: row.branch_id ?? undefined, serviceCode: row.service_code, nationalServiceCode: row.national_service_code ?? undefined, municipalServiceCode: row.municipal_service_code ?? undefined, cnaeCode: row.cnae_code ?? undefined, description: row.description, isWithheld: row.is_withheld, isCte: row.is_cte, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), createdBy: row.created_by, createdAt: row.created_at };
+  return { id: row.id, tenantId: row.tenant_id, branchId: row.branch_id ?? undefined, allBranches: row.branch_id === null, legacyDuplicate: row.legacy_duplicate, serviceCode: row.service_code, nationalServiceCode: row.national_service_code ?? undefined, municipalServiceCode: row.municipal_service_code ?? undefined, cnaeCode: row.cnae_code ?? undefined, description: row.description, isWithheld: row.is_withheld, isCte: row.is_cte, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), createdBy: row.created_by, createdAt: row.created_at };
 }
 function mapTaxRule(row: TaxRuleRow): FiscalTaxRule {
-  return { id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, yardId: row.yard_id ?? undefined, supersedesRuleId: row.supersedes_rule_id ?? undefined, scopeType: taxScope(row.scope_type), taxLevel: taxLevel(row.tax_level), taxCode: row.tax_code, ratePercent: row.rate_percent.toString(), regime: row.regime, incidenceMunicipalityCode: row.incidence_municipality_code ?? undefined, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), source: row.source ?? undefined, approvedBy: row.approved_by ?? undefined, approvedAt: row.approved_at ?? undefined, createdBy: row.created_by, createdAt: row.created_at };
+  return { id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, yardId: row.yard_id ?? undefined, supersedesRuleId: row.supersedes_rule_id ?? undefined, scopeType: taxScope(row.scope_type), taxLevel: taxLevel(row.tax_level), taxCode: row.tax_code, ratePercent: row.rate_percent.toString(), regime: row.regime, incidenceMunicipalityCode: row.incidence_municipality_code ?? undefined, status: fiscalStatus(row.status), legacyDuplicate: row.legacy_duplicate, effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), source: row.source ?? undefined, approvedBy: row.approved_by ?? undefined, approvedAt: row.approved_at ?? undefined, createdBy: row.created_by, createdAt: row.created_at };
 }
 function mapSetting(row: SettingRow): TenantFiscalSetting {
   return { id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, supersedesSettingId: row.supersedes_setting_id ?? undefined, scopeType: issuerScope(row.scope_type), issuerDocument: row.issuer_document, dpsSeries: row.dps_series ?? undefined, issuerMunicipalityCode: row.issuer_municipality_code, credentialSecretRef: row.credential_secret_ref, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), createdBy: row.created_by, createdAt: row.created_at };
@@ -359,8 +382,10 @@ function issuerScope(value: string): TenantFiscalSetting["scopeType"] {
   if (value === "GROUP" || value === "TENANT") return value;
   throw new FiscalError(500, "INVALID_FISCAL_STATE", "invalid_scope", "Stored issuer scope is invalid.");
 }
-function translateConstraint(error: unknown): unknown {
-  if (typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "P2003") return new FiscalError(404, "FISCAL_SCOPE_NOT_FOUND", "not_found", "Fiscal scope was not found.");
+function translateConstraint(error: unknown, duplicate: () => FiscalError): unknown {
+  if (typeof error !== "object" || error === null || !("code" in error)) return error;
+  if (error.code === "P2002") return duplicate();
+  if (error.code === "P2003") return new FiscalError(404, "FISCAL_SCOPE_NOT_FOUND", "not_found", "Fiscal scope was not found.");
   return error;
 }
 

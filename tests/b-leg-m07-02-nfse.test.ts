@@ -350,7 +350,7 @@ test("T-02: amount forjado no body é ignorado e regra DRAFT bloqueia sem reserv
   await seedActiveFiscalConfiguration(draftTenant, draftContext.yardId, { keepDraft: true });
   await seedPartyRole(draftTenant, draftContext.processId, "OWNER");
   const draftService = makeService(stub);
-  await expectReason(draftService.issue(actor(draftTenant), { processId: draftContext.processId, chargeId: draftContext.chargeIds[0]! }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` }), "service_classification_pending");
+  await expectReason(draftService.issue(actor(draftTenant), { processId: draftContext.processId, chargeId: draftContext.chargeIds[0]! }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` }), "fiscal_classification_missing");
   assert.equal(await getMemoryFiscalDocumentRepositoryForTests().findByCharge(draftTenant, draftContext.processId, draftContext.chargeIds[0]!), undefined);
   assert.equal(stub.requests.length, 0);
 });

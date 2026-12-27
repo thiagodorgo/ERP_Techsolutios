@@ -301,7 +301,28 @@ test("A7 rota: resposta e auditoria nunca vazam PII, segredo, chave de storage o
   });
 });
 
-async function withApi(callback: (context: Context) => Promise<void>): Promise<void> {
+test("F19 POST NFSe sem classificação vigente retorna 422 antes de reservar", async (t) => {
+  await withApi(async ({ baseUrl, tenantA, issuer, processA }) => {
+    const { getMemoryFiscalDocumentRepositoryForTests } = await import("../src/modules/fiscal/fiscal-document.service.js");
+    const documents = getMemoryFiscalDocumentRepositoryForTests();
+    const reserve = t.mock.method(documents, "reserve");
+    const result = await call(
+      baseUrl,
+      nfsePath(processA.processId, processA.chargeIds[0]!),
+      "POST",
+      headers(tenantA, issuer, ISSUE_ROLE),
+      { recipientRole: "OWNER", client_action_id: randomUUID() },
+    );
+    assert.equal(reserve.mock.callCount(), 0);
+    assert.deepEqual(await documents.listByProcessIds(tenantA.id, [processA.processId]), []);
+    assert.deepEqual([result.status, result.body.error?.reason], [422, "fiscal_classification_missing"]);
+  }, { classificationStartsInFuture: true });
+});
+
+async function withApi(
+  callback: (context: Context) => Promise<void>,
+  options: { classificationStartsInFuture?: boolean } = {},
+): Promise<void> {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   delete process.env.DATABASE_URL;
@@ -370,7 +391,7 @@ async function withApi(callback: (context: Context) => Promise<void>): Promise<v
 
   const processA = await seedReleasedProcess(deps, tenantA.id, ["150.00", "50.00", "25.00", "30.00", "40.00"]);
   const processB = await seedReleasedProcess(deps, tenantB.id, ["150.00"]);
-  await seedActiveFiscalConfiguration(deps, tenantA.id, processA.yardId);
+  await seedActiveFiscalConfiguration(deps, tenantA.id, processA.yardId, options.classificationStartsInFuture);
   await seedActiveFiscalConfiguration(deps, tenantB.id, processB.yardId);
   await seedPartyRole(deps, tenantA.id, processA.processId, "OWNER", { displayName: "Proprietario A" });
   await seedPartyRole(deps, tenantA.id, processA.processId, "ATTORNEY", { displayName: "Procuradora A", documentType: "CNPJ", documentKey: "11222333000181" });
@@ -466,10 +487,13 @@ async function seedReleasedProcess(deps: Deps, tenantId: string, amounts: readon
 
 // D1: perfil fiscal por patio - classificacao unica ACTIVE (vinculo do P3 sem resposta), regra municipal
 // aprovada do patio e emissor com credencial opaca. Tudo ACTIVE de proposito: o que a main tem e DRAFT.
-async function seedActiveFiscalConfiguration(deps: Deps, tenantId: string, yardId: string): Promise<void> {
+async function seedActiveFiscalConfiguration(
+  deps: Deps, tenantId: string, yardId: string, classificationStartsInFuture = false,
+): Promise<void> {
   const classification = await deps.fiscal.createServiceClassification({
     tenantId, createdBy: randomUUID(), serviceCode: "06.04", description: "Estadia e remocao de veiculos",
     isWithheld: false, isCte: false,
+    effectiveFrom: classificationStartsInFuture ? "9999-01-01" : undefined,
   });
   const taxRule = await deps.fiscal.createTaxRule({
     tenantId, createdBy: randomUUID(), scopeType: "YARD", yardId, taxLevel: "MUNICIPAL",

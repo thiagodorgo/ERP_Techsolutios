@@ -55,19 +55,19 @@ if (!connectionString) {
     try {
       const service = new FiscalService(new RlsPrismaFiscalRepository(role.client), allowGroup);
       await service.createTaxRule(fixture.actorA, {
-        scopeType: "GROUP", economicGroupId: fixture.group, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1",
+        scopeType: "GROUP", economicGroupId: fixture.group, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1", effectiveFrom: "2026-01-01", source: "Lei",
       });
       const groupSetting = await service.createIssuerSetting(fixture.actorA, {
         scopeType: "GROUP", economicGroupId: fixture.group, issuerDocument: "12345678000190",
-        issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/group-db",
+        issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/group-db", effectiveFrom: "2026-01-01",
       });
       await service.createIssuerSetting(fixture.actorA, {
         scopeType: "TENANT", issuerDocument: "22345678000190", issuerMunicipalityCode: "3550308",
-        credentialSecretRef: "secret://fiscal/private-a-db",
+        credentialSecretRef: "secret://fiscal/private-a-db", effectiveFrom: "2026-01-01",
       });
       await service.createIssuerSetting(fixture.actorB, {
         scopeType: "TENANT", issuerDocument: "32345678000190", issuerMunicipalityCode: "3550308",
-        credentialSecretRef: "secret://fiscal/private-b-db",
+        credentialSecretRef: "secret://fiscal/private-b-db", effectiveFrom: "2026-01-01",
       });
 
       const tenantB = await service.list(fixture.actorB);
@@ -139,7 +139,7 @@ function actor(tenantId: string, userId: string, email: string): FiscalActor {
 }
 
 function yardRule(yardId: string) {
-  return { scopeType: "YARD", yardId, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1" };
+  return { scopeType: "YARD", yardId, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1", effectiveFrom: "2026-01-01", source: "Lei" };
 }
 
 function hasReason(error: unknown, reason: string): boolean {

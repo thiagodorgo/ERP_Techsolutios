@@ -45,3 +45,11 @@ CREATE UNIQUE INDEX "faq_items_tenant_topic_active_key"
 | Recebedor de repasse | Pátio, nome único entre recebedores não inativos no pátio e início de vigência. A confirmação exige conta. | Financeiro | Continuam em operação. Os sem vigência devem ser completados na próxima confirmação. |
 | Regra de repasse | Início de vigência desde o rascunho. A ativação exige vigência iniciada e recebedor com conta confirmada. | Financeiro | As regras já ativas seguem em operação. A carga M05 produz rascunhos sem vigência que exigem completação manual para ativar. |
 | Perfil de repasse | Cada cota aponta para recebedor ativo, com conta confirmada, no mesmo pátio. As cotas do perfil de plataforma precisam totalizar 100%. | Financeiro | A validação é aplicada ao publicar uma nova versão do perfil. |
+
+## Fiscal
+
+| Entidade | Critério | Responsável | Dados antigos |
+| --- | --- | --- | --- |
+| Configuração fiscal | Classificação: código, descrição, filial ou toda a organização e início de vigência; regra: código, escopo, alíquota, regime, fonte e início de vigência; emissor: escopo, identificação, município, referência de credencial e início de vigência. Códigos não retirados devem ser únicos por organização e, para regras, também por escopo. | Financeiro | Configurações antigas incompletas seguem preservadas. |
+| Documento fiscal | Emissão com classificação, regra e emissor aplicáveis, valor, destinatário, ator, idempotência e digest. | Financeiro | Documentos existentes são preservados. |
+| Lançamento profissional | Direção, descrição, competência e valor em BRL. | Financeiro | Lançamentos existentes são preservados. |

@@ -8,12 +8,12 @@ import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.type
 test("B-LEG-M07-01: backend exige permissão de escrita e nunca devolve a credencial", async () => {
   await withApi(async ({ baseUrl, tenant, manager, viewer }) => {
     const denied = await request(baseUrl, "/api/v1/fiscal/issuer-settings", "POST", headers(tenant, viewer, "viewer"), {
-      scopeType: "TENANT", issuerDocument: "12345678000190", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/denied",
+      scopeType: "TENANT", issuerDocument: "12345678000190", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/denied", effectiveFrom: "2026-01-01",
     });
     assert.equal(denied.status, 403);
 
     const created = await request(baseUrl, "/api/v1/fiscal/issuer-settings", "POST", headers(tenant, manager, "manager"), {
-      scopeType: "TENANT", issuerDocument: "12345678000190", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/allowed",
+      scopeType: "TENANT", issuerDocument: "12345678000190", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/allowed", effectiveFrom: "2026-01-01",
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.data.status, "DRAFT");
@@ -26,7 +26,7 @@ test("B-LEG-M07-01: backend exige permissão de escrita e nunca devolve a creden
 test("B-LEG-M07-01: tenant do corpo é ignorado e lista permanece isolada", async () => {
   await withApi(async ({ baseUrl, tenant, otherTenant, manager, otherManager }) => {
     const created = await request(baseUrl, "/api/v1/fiscal/service-classifications", "POST", headers(tenant, manager, "manager"), {
-      tenant_id: otherTenant.id, serviceCode: "SERV-ISS", description: "Serviço municipal",
+      tenant_id: otherTenant.id, serviceCode: "SERV-ISS", description: "Serviço municipal", allBranches: true, effectiveFrom: "2026-01-01",
     });
     assert.equal(created.status, 201);
     const listA = await request(baseUrl, "/api/v1/fiscal/configuration", "GET", headers(tenant, manager, "manager"));
@@ -52,6 +52,49 @@ test("A02: rota rejeita dia inexistente antes de persistir", async () => {
     assert.equal(created.body.error.reason, "date_required");
     const list = await request(baseUrl, "/api/v1/fiscal/configuration", "GET", headers(tenant, manager, "manager"));
     assert.equal(list.body.data.taxRules.length, 0);
+  });
+});
+
+const validity = "2026-01-01";
+const classification = { serviceCode: "SERV-ISS", description: "Serviço municipal", allBranches: true, effectiveFrom: validity };
+const rule = {
+  scopeType: "YARD", yardId: "55555555-5555-4555-8555-555555555555", taxLevel: "MUNICIPAL",
+  taxCode: "ISS", ratePercent: "5", regime: "1", source: "Lei municipal", effectiveFrom: validity,
+};
+const issuer = {
+  scopeType: "TENANT", issuerDocument: "12345678000190", issuerMunicipalityCode: "3550308",
+  credentialSecretRef: "secret://fiscal/allowed", effectiveFrom: validity,
+};
+
+for (const [path, body, reason] of [
+  ["service-classifications", { ...classification, effectiveFrom: undefined }, "fiscal_vigency_required"],
+  ["service-classifications", { ...classification, allBranches: undefined }, "fiscal_scope_required"],
+  ["tax-rules", { ...rule, effectiveFrom: undefined }, "fiscal_vigency_required"],
+  ["tax-rules", { ...rule, source: undefined }, "fiscal_source_required"],
+  ["issuer-settings", { ...issuer, effectiveFrom: undefined }, "fiscal_vigency_required"],
+] as const) {
+  test(`F19 POST ${path} recusa ${reason} sem gravar`, async () => {
+    await withApi(async ({ baseUrl, tenant, manager }) => {
+      const auth = headers(tenant, manager, "manager");
+      const result = await request(baseUrl, `/api/v1/fiscal/${path}`, "POST", auth, body);
+      assert.deepEqual([result.status, result.body.error?.reason], [422, reason]);
+      const { getMemoryFiscalRepositoryForTests } = await import("../src/modules/fiscal/fiscal.service.js");
+      const stored = await getMemoryFiscalRepositoryForTests().list(tenant.id);
+      assert.deepEqual(stored, { serviceClassifications: [], taxRules: [], issuerSettings: [] });
+    });
+  });
+}
+
+test("F19 POST classificação DRAFT ocupa o código sem gravar duplicata", async () => {
+  await withApi(async ({ baseUrl, tenant, manager }) => {
+    const auth = headers(tenant, manager, "manager");
+    const path = "/api/v1/fiscal/service-classifications";
+    const first = await request(baseUrl, path, "POST", auth, classification);
+    assert.deepEqual([first.status, first.body.data?.status], [201, "DRAFT"]);
+    const duplicate = await request(baseUrl, path, "POST", auth, classification);
+    assert.deepEqual([duplicate.status, duplicate.body.error?.reason], [409, "fiscal_service_code_exists"]);
+    const list = await request(baseUrl, "/api/v1/fiscal/configuration", "GET", auth);
+    assert.deepEqual(list.body.data.serviceClassifications.map((item: { id: string }) => item.id), [first.body.data.id]);
   });
 });
 
