@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leilao-emenda1-arrematante",
+  "reason": "Registra a tabela da identidade do arrematante, com organização obrigatória e FORCE RLS, no censo vigente.",
+  "decisionRef": "prisma/migrations/20270102111000_auction_sale_winners/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "auction_sale_winners"
+    }
+  ]
+}

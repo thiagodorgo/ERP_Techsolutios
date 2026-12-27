@@ -611,6 +611,7 @@
  "POST /api/v1/financial-periods/:period/reopen": "{finance}",
  "POST /api/v1/financial-title-settlement-batches": "{finance}",
  "POST /api/v1/financial-titles": "{finance}",
+ "POST /api/v1/financial-titles/:financialTitleId/classification": "{finance}",
  "POST /api/v1/financial-titles/:financialTitleId/pay": "{finance}",
  "POST /api/v1/financial-titles/installments": "{finance}",
  "POST /api/v1/financial-titles/installments/preview": "{finance}",

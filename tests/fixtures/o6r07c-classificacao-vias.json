@@ -2595,6 +2595,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/financial-titles/:financialTitleId/classification": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/financial-titles/:financialTitleId/pay": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3088,6 +3092,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/maintenance-orders/:maintenanceOrderId/items": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/maintenance-orders/:maintenanceOrderId/workshop": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
