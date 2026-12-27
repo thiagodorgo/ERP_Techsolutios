@@ -398,6 +398,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
   },
   // F19 — Configurações → Financeiro: só a chave fiscal, sem a de parâmetros gerais.
+  // A leitura GET /fiscal/configuration aceita também fiscal_documents:read: ligada a esta tela, ela recusaria quem lê as notas
+  // sem administrar o cadastro (Auditoria somada a um perfil do sistema antigo). A permissão da rota decide.
   {
     id: "tenant.fiscalConfiguration",
     label: "Configuração fiscal",
@@ -410,7 +412,6 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["fiscal_config:manage"],
     requiredModules: ["finance"],
     tenantOnly: true,
-    relatedEndpoints: ["GET /api/v1/fiscal/configuration"],
   },
   {
     id: "finance.payments",
