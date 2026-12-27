@@ -52,6 +52,9 @@ const STRUCTURAL_BACK_RELATIONS = new Set([
   // schema só a reflete, para o diff do Prisma não ganhar sentença nova (drill K12). O ato é
   // append-only (recibo imutável, sem desfazer do lançamento) — não é dono-de-desfazer.
   "ImpoundManualSettlement.entry",
+  // ONLREGRA: registra o lançamento efetivo do fato financeiro. A FK composta RESTRICT
+  // conserva organização e conta, e o gatilho torna imutável o vínculo já contabilizado.
+  "ImpoundPaymentMoneyEvent.entry",
   // B-LEG-M03-08a — tabela impound_settlement_reversals (estorno da quitação do pátio, só inserção): aponta o
   // recebimento desfeito e o contra-lançamento. Estrutural: quem recusa desfazer os dois é o par de estorno
   // (`reversal_of`), que já vale para eles; provado em b-leg-m03-08a-reversal (memória e -db).
