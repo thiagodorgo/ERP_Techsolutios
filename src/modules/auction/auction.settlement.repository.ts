@@ -243,6 +243,15 @@ export class InMemoryAuctionSettlementRepository implements AuctionSettlementRep
     if (process.status !== input.expectedFrom && !(process.status === "TRANSFERRED_OUT" && (await this.provesWinnerPickupExit(input)))) {
       throw new AuctionSettlementError(409, "SETTLEMENT_CONFLICT", "settlement_wrong_state", "The settlement can only be distributed for an auction-closed process.");
     }
+    // G3 (j1liqaposretirada-2712-voto-c1) — a relida da prova acima é o ÚNICO await entre a leitura de idempotência e
+    // a inserção: dois pedidos sobrepostos sobre o processo já saído liam "sem liquidação" e os DOIS distribuíam (o
+    // dinheiro dobrava). RELÊ a chave de idempotência DEPOIS da espera; daqui até o push é tudo SÍNCRONO (nenhum
+    // await) — o pedido sobreposto devolve a liquidação de quem inseriu primeiro (created:false), espelho em memória
+    // da serialização que o FOR UPDATE dá no Prisma. Prova: T6 (vermelho sem esta relida, verde com ela).
+    const raced = this.settlements.find((s) => s.tenantId === input.tenantId && s.processId === input.processId);
+    if (raced) {
+      return { settlement: raced, allocations: this.allocationsFor(raced.id), created: false };
+    }
     // ASSERT Σ==hammer (I7 belt-and-suspenders — throw→rollback se forjado).
     assertSettlementSum(input);
     const now = new Date();

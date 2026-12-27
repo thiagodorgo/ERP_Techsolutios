@@ -53,6 +53,7 @@ if (!connectionString) {
   const { AuctionSettlementService } = await import("../src/modules/auction/auction.settlement.service.js");
   const { RlsPrismaAuctionSettlementRepository } = await import("../src/modules/auction/auction-settlement-prisma.repository.js");
   const { AuctionSettlementError } = await import("../src/modules/auction/auction.settlement.types.js");
+  const { AuctionError } = await import("../src/modules/auction/auction.types.js");
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
@@ -161,13 +162,30 @@ if (!connectionString) {
     });
   }
 
+  // G1 (j1liqaposretirada-2712-voto-c1) — diária PROVISIONADA (molde de b-correcao-depois-da-saida-db/04a): a
+  // distribuição FECHA as diárias do período (enteredAt→frozenAt) via closeDailies/accrueProcess; sem o serviço de
+  // diária + tarifa publicada, o accrual é fail-closed (errors>0 ⇒ 409 SETTLEMENT_GUARD_FAILED) e a liquidação —
+  // o objeto do teste — nunca é alcançada. A guarda do produto segue INTACTA: a fixture provê o que lhe faltava.
+  async function seedDailyPricing(tenantId: string): Promise<string> {
+    const service = await admin.serviceCatalog.create({ data: { tenant_id: tenantId, name: `Diária ${randomUUID().slice(0, 6)}` } });
+    const table = await admin.priceTable.create({ data: { tenant_id: tenantId, name: `Tabela ${randomUUID().slice(0, 6)}`, currency: "BRL", status: "published", is_active: true } });
+    await admin.tariff.create({
+      data: {
+        tenant_id: tenantId, price_table_id: table.id, service_catalog_id: service.id,
+        name: "Diária", unit_price: "50.00", currency: "BRL", origin: "test", status: "active", is_active: true,
+      },
+    });
+    return service.id;
+  }
+
   async function seed(label: string, status = "AUCTION_CLOSED"): Promise<Ctx> {
     const suffix = `${label}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`.toLowerCase();
     const tenant = await admin.tenant.create({ data: { name: `Liquidação Pós-Retirada ${suffix}`, slug: `liq-pos-retirada-${suffix}` } });
     createdTenants.push(tenant.id);
+    const dailyServiceId = await seedDailyPricing(tenant.id);
     const [profile] = await withTenantRls(admin, tenant.id, (tx) => tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, required_photo_sets)
-      VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', ${JSON.stringify(["FRONT"])}::jsonb) RETURNING id`);
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, daily_service_catalog_id, required_photo_sets)
+      VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', ${dailyServiceId}::uuid, ${JSON.stringify(["FRONT"])}::jsonb) RETURNING id`);
     const userId = await createUser(tenant.id, "operador");
     const ids = await seedProcess(tenant.id, profile.id, status);
     return { tenantId: tenant.id, userId, ...ids, winnerId: await createParty(tenant.id, "Arrematante") };
@@ -229,6 +247,17 @@ if (!connectionString) {
       if (error instanceof AuctionSettlementError && error.statusCode === statusCode && error.reason === reason) return true;
       throw error;
     };
+  }
+
+  // G2 (j1liqaposretirada-2712-voto-c1) — a recusa de ALCANCE é AuctionError 404 process_not_found
+  // (auctionLotProcessNotFound, auction.repository.ts:195): o portão assertSettlementProcessScope roda ANTES de
+  // qualquer tipo de liquidação, e processo inexistente/fora do alcance é indistinguível (não vaza existência).
+  function isAuctionProcessNotFound(error: unknown): boolean {
+    if (
+      error instanceof AuctionError && error.statusCode === 404 &&
+      error.code === "AUCTION_PROCESS_NOT_FOUND" && error.reason === "process_not_found"
+    ) return true;
+    throw error;
   }
 
   // Input DIRETO de repositório (contorna o gate do serviço — mede a relida NA TX, que é a autoridade da prova).
@@ -342,7 +371,7 @@ if (!connectionString) {
     const before = await snapshot(ctx.tenantId);
     await assert.rejects(
       settlement.distribute(actorOf(foreign.tenantId, foreign.userId), ctx.processId, {}),
-      isSettlement(404, "process_not_found"),
+      isAuctionProcessNotFound,
     );
     assert.deepEqual(await snapshot(ctx.tenantId), before, "organização estrangeira não escreve");
     assert.equal(await count("settlements", foreign.tenantId), 0);

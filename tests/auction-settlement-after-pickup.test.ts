@@ -157,3 +157,29 @@ test("T4 · a memória relê a retirada na gravação, mesmo com pré-checagem p
   await assert.rejects(() => service.distribute(ctx.actor, ctx.processId, {}), wrongState);
   assert.equal(await repository.getByProcess(ctx.actor.tenantId, ctx.processId), undefined);
 });
+
+// G3 (j1liqaposretirada-2712-voto-c1) — CORRIDA sobreposta: dois distributeSettlementAtomic concorrentes sobre o
+// processo já saído pela retirada. O await da relida da prova (provesWinnerPickupExit) fica ENTRE a leitura de
+// idempotência e a inserção: sem a relida da chave DEPOIS da espera, os dois pedidos leem "sem liquidação" e os
+// DOIS distribuem (2 liquidações, 2 eventos AUCTION_SETTLEMENT — o dinheiro dobra). Com o conserto, só o primeiro
+// liquida; o sobreposto devolve a MESMA liquidação com created:false (espelho da serialização do FOR UPDATE Prisma).
+test("T6 · pedidos sobrepostos: só um liquida o processo já saído pela retirada (corrida G3)", async () => {
+  const ctx = await setup();
+  await ctx.pickup();
+  const now = new Date();
+  const input = {
+    tenantId: ctx.actor.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_CLOSED" as const, soldRound: 1,
+    hammerCents: 950019, allocations: [], ownerBalanceCents: 950019, shortfallCents: 0,
+    chargeBasis: { expectedDailyCount: 0, enteredAt: null, frozenAt: now },
+    auctionCostCents: 0, removalStorageCents: 0, currency: "BRL",
+    ownerNotifyDueAt: now, ownerClaimExpiresAt: now, occurredAt: now,
+  };
+  const [first, second] = await Promise.all([
+    repository.distributeSettlementAtomic(input),
+    repository.distributeSettlementAtomic(input),
+  ]);
+  assert.deepEqual([first.created, second.created], [true, false], "só um dos pedidos sobrepostos liquida");
+  assert.equal(second.settlement.id, first.settlement.id, "o pedido sobreposto devolve a MESMA liquidação");
+  const events = await impound.listEvents(ctx.actor.tenantId, ctx.processId);
+  assert.equal(events.filter((event) => event.type === "AUCTION_SETTLEMENT").length, 1, "UM único evento de distribuição");
+});
