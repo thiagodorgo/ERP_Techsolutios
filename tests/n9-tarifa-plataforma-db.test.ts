@@ -6,7 +6,7 @@ import express from "express";
 import { env } from "../src/config/env.js";
 import { createProviderReconciliationPlatformRouter } from "../src/modules/subscription-billing/providers/provider-reconciliation.platform.routes.js";
 import { prisma as db } from "../src/database/prisma.js";
-import { withTenantRls } from "../src/database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../src/database/rls.js";
 import { PrismaSettlementUnitRunner } from "../src/modules/charging/charge-prisma.repository.js";
 import { RlsPrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
 import { readStripe05bObligation } from "../src/modules/impound-payments/impound-payment-payout-basis.js";
@@ -14,6 +14,7 @@ import { projectConfirmedStripe05bFee, ProviderReconciliationService } from "../
 import { PrismaProviderReconciliationRepository } from "../src/modules/subscription-billing/providers/provider-reconciliation.prisma.js";
 import type { TrustedImpoundPayment } from "../src/modules/impound-payments/impound-payment.types.js";
 import type { OnlinePaymentInput } from "../src/modules/impound-payments/impound-payment.online-apply.js";
+import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 import { composePatioSettlement } from "../src/modules/subscription-billing/outbox/channel.runtime.js";
 const paidAt = new Date("2027-02-13T15:00:00Z");
 const receivedAt = new Date("2027-03-14T15:00:00Z");
@@ -325,7 +326,8 @@ test("T-2 db · papel da aplicação lê o livro e suas parcelas no contexto da 
   const [line] = await w.report();
   // Papel de leitura limitado à transação de teste, com o contexto normal do produtor.
   const reader = "tarifa_" + randomUUID().replaceAll("-", "");
-  await withTenantRls(db, w.tenantId, async tx => {
+  await withRoleCatalogLock(db, async tx => {
+    await setTenantRlsContext(tx, w.tenantId);
     await tx.$executeRawUnsafe(`CREATE ROLE "${reader}" NOSUPERUSER NOBYPASSRLS`);
     await tx.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO "${reader}"`);
     await tx.$executeRawUnsafe(`GRANT SELECT ON impound_payment_ledgers, impound_payment_ledger_parts TO "${reader}"`);

@@ -330,6 +330,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
           "B-GRV-LEGADO-IDEMPOTENCIA T-09: a única ocorrência é o rótulo literal `GRANT|…` da linha que serializa linhas de role_permissions (SELECT de leitura) na assinatura de convergência L==O — não é SQL de catálogo nem escrita; o drill cria as bases próprias por CREATE DATABASE/TEMPLATE e nunca escreve catálogo de cluster",
       },
     ],
+    [
+      "n9-tarifa-plataforma-db.test.ts",
+      {
+        count: 4,
+        reason:
+          "escritor DENTRO do lock (papel de leitura tarifa_ via withRoleCatalogLock importado do arnês): criado, concedido e removido na MESMA transação, então uma falha desfaz o papel e nada fica no cluster",
+      },
+    ],
   ]);
 
 // Este próprio arquivo carrega os padrões como literais — é o detector, não um escritor. É o
