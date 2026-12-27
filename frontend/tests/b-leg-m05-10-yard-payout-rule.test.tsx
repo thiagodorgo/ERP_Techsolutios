@@ -23,6 +23,9 @@ const YARD = "11111111-1111-4111-8111-111111111111";
 const R1 = "22222222-2222-4222-8222-222222222222";
 const R2 = "33333333-3333-4333-8333-333333333333";
 const RULE = "44444444-4444-4444-8444-444444444444";
+// A regra em vigor nasce com identificador próprio: nunca é a linha do rascunho.
+const DRAFT = "66666666-6666-4666-8666-666666666666";
+const OTHER = "77777777-7777-4777-8777-777777777777";
 const BASE = `/api/v1/payouts/yards/${YARD}`;
 const CONTEXT = { token: "t", tenantId: "org" };
 const TECHNICAL = /tenant|payout|[a-z]+_[a-z]+|http|undefined|null|NaN/i;
@@ -30,6 +33,7 @@ const TECHNICAL = /tenant|payout|[a-z]+_[a-z]+|http|undefined|null|NaN/i;
 const confirmed = { id: R1, yardId: YARD, displayName: "Recebedor Um", status: "ACTIVE", accountConfirmed: true, effectiveFrom: "2026-12-01T03:00:00.000Z" };
 const pending = { id: R2, yardId: YARD, displayName: "Recebedor Dois", status: "PENDING_ACCOUNT", accountConfirmed: false, effectiveFrom: "2026-12-10T03:00:00.000Z" };
 const activeRule = { id: RULE, yardId: YARD, scope: "YARD", recipientId: R1, percentage: "12.500000", status: "ACTIVE", version: 3, effectiveFrom: "2026-12-01T03:00:00.000Z" };
+const draftRule = { ...activeRule, id: DRAFT, status: "DRAFT", version: 0 };
 
 let calls: Call[] = [];
 let recipients: unknown[] = [];
@@ -212,7 +216,7 @@ test("T-F3-02 só manage rules abre e envia percentual, recebedor e motivo", asy
   calls = [];
   write = (call) => {
     if (call.path.endsWith("/activate")) rule = activeRule;
-    return { data: { ...activeRule, status: call.path.endsWith("/activate") ? "ACTIVE" : "DRAFT", version: 0 } };
+    return { data: call.path.endsWith("/activate") ? activeRule : draftRule };
   };
   view = await mount();
   try {
@@ -222,7 +226,7 @@ test("T-F3-02 só manage rules abre e envia percentual, recebedor e motivo", asy
     assert.ok(!options.includes("Recebedor Dois"), "conta por conferir não recebe repasse");
     await fillRule(view.container);
     await submit(view.container);
-    assert.deepEqual(writes(), [["POST", "/rules", RULE_BODY], ["POST", `/rules/${RULE}/activate`, { reason: "Acordo do pátio" }]]);
+    assert.deepEqual(writes(), [["POST", "/rules", RULE_BODY], ["POST", `/rules/${DRAFT}/activate`, { reason: "Acordo do pátio", expectedActiveRuleId: null }]]);
     assert.equal(dialog(view.container), undefined);
     assert.match(text(card(view.container, "Regra em vigor")), /12,5%/);
   } finally {
@@ -293,7 +297,7 @@ test("T-F3-03 janela de regra é paisagem acessível e preserva estado no erro",
 test("T-F3-03 falha na ativação mantém a janela e a nova tentativa ativa o mesmo rascunho", async () => {
   let failures = 2;
   write = (call) => {
-    if (!call.path.endsWith("/activate")) return { status: 201, data: { ...activeRule, status: "DRAFT", version: 0 } };
+    if (!call.path.endsWith("/activate")) return { status: 201, data: draftRule };
     failures -= 1;
     if (failures >= 0) return failures === 1 ? { status: 422, reason: "recipient_not_eligible" } : "sem-rede";
     rule = activeRule;
@@ -312,26 +316,46 @@ test("T-F3-03 falha na ativação mantém a janela e a nova tentativa ativa o me
     assert.ok(dialog(view.container));
     await submit(view.container);
     assert.equal(dialog(view.container), undefined);
-    assert.deepEqual(writes().map(([, path]) => path), ["/rules", `/rules/${RULE}/activate`, `/rules/${RULE}/activate`, `/rules/${RULE}/activate`]);
+    assert.deepEqual(writes().map(([, path]) => path), ["/rules", `/rules/${DRAFT}/activate`, `/rules/${DRAFT}/activate`, `/rules/${DRAFT}/activate`]);
   } finally {
     await view.close();
   }
 });
 
-test("T-F3-03 ativação que valeu mas a resposta se perdeu não é repetida", async () => {
+test("T-F3-03 ativação que valeu mas a resposta se perdeu: o reenvio reconhece a própria regra", async () => {
+  let sent = 0;
   write = (call) => {
-    if (!call.path.endsWith("/activate")) return { status: 201, data: { ...activeRule, status: "DRAFT", version: 0 } };
+    if (!call.path.endsWith("/activate")) return { status: 201, data: draftRule };
     rule = activeRule;
-    return "sem-rede";
+    sent += 1;
+    return sent === 1 ? "sem-rede" : { data: activeRule };
   };
   const view = await mount();
   try {
     await click(button(view.container, "Definir a regra do pátio"));
     await fillRule(view.container);
     await submit(view.container);
+    assert.match(alerts(view.container), /Não deu para confirmar se a regra entrou em vigor/);
+    assert.doesNotMatch(alerts(view.container), /não está em vigor|não entrou em vigor/, "sem resposta, a tela não afirma o que não sabe");
     await submit(view.container);
     assert.equal(dialog(view.container), undefined);
-    assert.equal(writes().length, 2);
+    assert.match(text(view.container), /A regra de repasse está em vigor/);
+    const activation = ["POST", `/rules/${DRAFT}/activate`, { reason: "Acordo do pátio", expectedActiveRuleId: null }];
+    assert.deepEqual(writes().slice(1), [activation, activation], "o mesmo pedido, sem rascunho novo");
+  } finally {
+    await view.close();
+  }
+});
+
+test("T-F3-03 regra que valeu e já foi trocada por outra: a janela diz isso e não insiste", async () => {
+  write = (call) => (call.path.endsWith("/activate") ? { status: 409, reason: "payout_rule_superseded" } : { status: 201, data: draftRule });
+  const view = await mount();
+  try {
+    await click(button(view.container, "Definir a regra do pátio"));
+    await fillRule(view.container);
+    await submit(view.container);
+    assert.match(alerts(view.container), /entrou em vigor e depois foi trocada/);
+    assert.equal(propsOf(button(view.container, "Colocar em vigor")!).disabled, true);
   } finally {
     await view.close();
   }
@@ -350,11 +374,53 @@ test("T-F3-03 regra surgida no meio impede a gravação, e releitura que falha t
     rule = { ...activeRule, percentage: "30.000000" };
     await submit(view.container);
     assert.equal(writes().length, 0);
-    assert.match(alerts(view.container), /já tem uma regra em vigor/);
+    assert.match(alerts(view.container), /já tem uma regra em vigor.*Hoje 30% vai para Recebedor Um/);
     assert.equal(valueOf(view.container, "percentual"), "12,5");
-    assert.equal(propsOf(button(view.container, "Definir a regra")!).disabled, true);
+    assert.equal(propsOf(button(view.container, "Trocar a regra em vigor")!).disabled, true, "sem confirmar, não troca");
+    await submit(view.container);
+    assert.equal(writes().length, 0);
     await escape();
     assert.match(text(card(view.container, "Regra em vigor")), /30%/, "ao fechar, a tela mostra a regra que nasceu");
+  } finally {
+    await view.close();
+  }
+});
+
+test("T-F3-03 regra ativada por outra pessoa depois da releitura: o servidor recusa, a tela mostra e só troca com confirmação", async () => {
+  const theirs = { ...activeRule, id: OTHER, percentage: "30.000000" };
+  const newest = { ...theirs, id: RULE, percentage: "40.000000" };
+  const bodies: unknown[] = [];
+  write = (call) => {
+    if (!call.path.endsWith("/activate")) return { status: 201, data: draftRule };
+    bodies.push(call.body);
+    if (bodies.length < 3) {
+      rule = bodies.length === 1 ? theirs : newest;
+      return { status: 409, reason: "payout_active_rule_changed" };
+    }
+    return { data: activeRule };
+  };
+  const view = await mount();
+  const agree = () => act(async () => (propsOf(field(view.container, "confirmo")!).onChange as (event: unknown) => void)({ target: { checked: true } }));
+  try {
+    await click(button(view.container, "Definir a regra do pátio"));
+    await fillRule(view.container);
+    await submit(view.container);
+    assert.match(alerts(view.container), /Hoje 30% vai para Recebedor Um/);
+    assert.doesNotMatch(alerts(view.container), TECHNICAL);
+    await submit(view.container);
+    assert.equal(bodies.length, 1, "sem a confirmação, nada é enviado");
+
+    await agree();
+    await submit(view.container);
+    assert.match(alerts(view.container), /Hoje 40%/, "mudou de novo: mostra a mais nova");
+    await submit(view.container);
+    assert.equal(bodies.length, 2, "a confirmação anterior não vale para outra regra");
+
+    await agree();
+    await submit(view.container);
+    assert.equal(dialog(view.container), undefined);
+    assert.deepEqual(bodies.map((body) => (body as { expectedActiveRuleId: unknown }).expectedActiveRuleId), [null, OTHER, RULE]);
+    assert.equal(writes().filter(([, path]) => path === "/rules").length, 1, "um rascunho só");
   } finally {
     await view.close();
   }

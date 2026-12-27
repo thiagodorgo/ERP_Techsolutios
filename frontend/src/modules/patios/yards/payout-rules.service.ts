@@ -41,8 +41,12 @@ export async function createPayoutRuleDraft(context: YardsApiContext, yardId: st
   return requiredText(asRecord(await apiRequest<unknown>(`${basePath(yardId)}/rules`, { ...context, method: "POST", body: payload })).id);
 }
 
-export async function activatePayoutRule(context: YardsApiContext, yardId: string, ruleId: string, reason: string): Promise<void> {
-  await apiRequest<unknown>(`${basePath(yardId)}/rules/${encodeURIComponent(ruleId)}/activate`, { ...context, method: "POST", body: { reason } });
+/**
+ * `expectedActiveRuleId` é a regra em vigor que a pessoa viu (`null` = nenhuma): se outra estiver valendo, o servidor
+ * recusa a troca. Reenviar a mesma ativação é seguro: ele devolve a regra que ela já criou.
+ */
+export async function activatePayoutRule(context: YardsApiContext, yardId: string, ruleId: string, reason: string, expectedActiveRuleId: string | null): Promise<void> {
+  await apiRequest<unknown>(`${basePath(yardId)}/rules/${encodeURIComponent(ruleId)}/activate`, { ...context, method: "POST", body: { reason, expectedActiveRuleId } });
 }
 
 function adaptRecipient(input: unknown): PayoutRecipient {
@@ -137,6 +141,8 @@ const REFUSALS: Readonly<Record<string, string>> = {
   payout_recipient_vigency_required: "Informe o início da vigência do recebedor.",
   payout_rule_vigency_required: "Informe o início da vigência da regra.",
   payout_rule_vigency_not_started: "A vigência ainda não começou. Use hoje ou uma data anterior.",
+  payout_active_rule_changed: "A regra em vigor mudou enquanto esta janela estava aberta.",
+  payout_rule_superseded: "A sua regra entrou em vigor e depois foi trocada por outra. Feche a janela para ver a atual.",
   recipient_not_eligible: "O recebedor precisa estar ativo e com a conta conferida.",
   invalid_percentage: "O percentual precisa ficar entre 0 e 100.",
   invalid_displayName: "Informe o nome do recebedor, com até 160 letras.",
@@ -145,6 +151,11 @@ const REFUSALS: Readonly<Record<string, string>> = {
 
 export function payoutRefusalReason(error: unknown): string | undefined {
   return error instanceof ApiError ? error.reason : undefined;
+}
+
+/** O servidor respondeu que não gravou. Sem resposta, ou com falha dele, não dá para saber. */
+export function wasPayoutRefused(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
 }
 
 export function describePayoutError(error: unknown): string {

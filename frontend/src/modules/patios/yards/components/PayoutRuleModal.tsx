@@ -1,20 +1,22 @@
 import { useEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 
-import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
+import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import {
   activatePayoutRule,
   confirmPayoutAccount,
   createPayoutRecipient,
   createPayoutRuleDraft,
   describePayoutError,
+  formatPayoutDay,
   formatPayoutPercentage,
   getYardPayoutRule,
   parsePayoutPercentage,
   payoutDayToIso,
   payoutRefusalReason,
   payoutToday,
+  wasPayoutRefused,
 } from "../payout-rules.service";
-import type { PayoutRecipient } from "../payout-rules.types";
+import type { PayoutRecipient, PayoutRule } from "../payout-rules.types";
 import type { YardsApiContext } from "../yards.types";
 
 // B-LEG-M05-10 (F3, parte 1) — as três janelas do repasse do pátio: novo recebedor, conferir a conta e definir a regra.
@@ -233,9 +235,11 @@ export function PayoutAccountModal({ recipient, yardId, timezone, context, onClo
   );
 }
 
-export function PayoutRuleModal({ recipients, yardId, timezone, context, onClose, onSaved, onStale }: WindowProps & {
+export function PayoutRuleModal({ recipients, everyone, yardId, timezone, context, onClose, onSaved, onStale }: WindowProps & {
   /** Só quem já pode receber: ativo e com a conta conferida. */
   readonly recipients: readonly PayoutRecipient[];
+  /** Todos os recebedores do pátio, para dizer de quem é a regra em vigor. */
+  readonly everyone: readonly PayoutRecipient[];
   /** A lista de fora ficou velha: nasceu uma regra enquanto a janela estava aberta. */
   readonly onStale: () => void;
 }) {
@@ -248,10 +252,20 @@ export function PayoutRuleModal({ recipients, yardId, timezone, context, onClose
   const [problem, setProblem] = useState<{ readonly title: string; readonly text: string } | null>(null);
   const [draftId, setDraftId] = useState<string | null>(null);
   const [blocked, setBlocked] = useState(false);
+  // A regra que nasceu com a janela aberta. Só se troca depois de vista e confirmada, e o servidor confere que é ela.
+  const [replacing, setReplacing] = useState<PayoutRule | null>(null);
+  const [agreed, setAgreed] = useState(false);
   const { saving, run } = useSaving();
   const percentage = parsePayoutPercentage(typed);
   // Com o rascunho criado, os campos travam: o que será ativado é o que já foi gravado, não o que se digitar depois.
   const locked = draftId !== null || blocked;
+
+  function askToReplace(current: PayoutRule | null) {
+    setReplacing(current);
+    setAgreed(false);
+    if (current === null) setProblem({ title: "A regra em vigor mudou", text: "O pátio está sem regra agora. Confira os dados e envie de novo." });
+    onStale();
+  }
 
   function submit() {
     const effectiveFrom = payoutDayToIso(day, timezone);
@@ -270,23 +284,39 @@ export function PayoutRuleModal({ recipients, yardId, timezone, context, onClose
       let id = draftId;
       let creating = false;
       try {
-        // Relê antes de gravar: ativar por cima arquivaria a regra que outra pessoa acabou de definir.
-        const current = await getYardPayoutRule(context, yardId);
-        if (current && current.id !== id) {
+        if (id === null) {
+          // Relê antes de gravar, para não criar rascunho à toa. Quem garante a troca é o servidor, na ativação.
+          const current = await getYardPayoutRule(context, yardId);
+          if ((current?.id ?? null) !== (replacing?.id ?? null)) {
+            askToReplace(current);
+            return;
+          }
+          creating = true;
+          id = await createPayoutRuleDraft(context, yardId, { scope: "YARD", recipientId, percentage, reason: sentReason, effectiveFrom });
+          setDraftId(id);
+        }
+        await activatePayoutRule(context, yardId, id, sentReason, replacing?.id ?? null);
+      } catch (error) {
+        const refusal = payoutRefusalReason(error);
+        if (refusal === "payout_active_rule_changed") {
+          try {
+            askToReplace(await getYardPayoutRule(context, yardId));
+          } catch {
+            setProblem({ title: "A sua regra não entrou em vigor", text: "A regra em vigor mudou e não foi possível mostrar a atual. Tente de novo." });
+          }
+          return;
+        }
+        if (refusal === "payout_rule_superseded") {
           setBlocked(true);
-          setProblem({ title: "Este pátio já tem uma regra em vigor", text: "Ela foi definida enquanto esta janela estava aberta. A sua não entrou em vigor. Feche para ver a regra atual." });
+          setProblem({ title: "Este pátio já tem outra regra em vigor", text: describePayoutError(error) });
           onStale();
           return;
         }
-        if (!current) {
-          if (id === null) {
-            creating = true;
-            id = await createPayoutRuleDraft(context, yardId, { scope: "YARD", recipientId, percentage, reason: sentReason, effectiveFrom });
-            setDraftId(id);
-          }
-          await activatePayoutRule(context, yardId, id, sentReason);
+        if (id !== null && !wasPayoutRefused(error)) {
+          setProblem({ title: "Não deu para confirmar se a regra entrou em vigor", text: "A resposta do servidor não chegou. Tente de novo: se ela já estiver valendo, nada muda." });
+          onStale();
+          return;
         }
-      } catch (error) {
         setErrors(fieldErrorFor(error));
         setProblem(
           id === null
@@ -300,7 +330,15 @@ export function PayoutRuleModal({ recipients, yardId, timezone, context, onClose
   }
 
   return (
-    <PayoutWindow title="Definir a regra do pátio" saving={saving} submitLabel={draftId ? "Colocar em vigor" : "Definir a regra"} submitDisabled={blocked} problem={problem} onSubmit={submit} onClose={onClose}>
+    <PayoutWindow title="Definir a regra do pátio" saving={saving} submitLabel={replacing ? "Trocar a regra em vigor" : draftId ? "Colocar em vigor" : "Definir a regra"} submitDisabled={blocked || (replacing !== null && !agreed)} problem={problem} onSubmit={submit} onClose={onClose}>
+      {replacing && !blocked ? (
+        <div className="rp-janela__largo rp-janela__troca" role="alert">
+          <Alert title="Este pátio já tem uma regra em vigor" tone="warning">
+            {describeRule(replacing, everyone, timezone)} Ela foi definida enquanto esta janela estava aberta. A sua ainda não vale.
+          </Alert>
+          <Checkbox label={`Confirmo a troca${percentage === null ? "" : ` para ${formatPayoutPercentage(percentage)}`}.`} data-campo="confirmo" checked={agreed} disabled={saving} onChange={(event) => setAgreed(event.target.checked)} />
+        </div>
+      ) : null}
       <div>
         <Select label="Recebedor" data-campo="recebedor" data-foco="" value={recipientId} onChange={(event) => setRecipientId(event.target.value)} disabled={locked} required aria-invalid={errors.recebedor ? true : undefined} aria-describedby={errors.recebedor ? "repasse-recebedor-erro" : undefined}>
           <option value="">Escolha</option>
@@ -312,9 +350,16 @@ export function PayoutRuleModal({ recipients, yardId, timezone, context, onClose
         </Select>
         {errors.recebedor ? <small id="repasse-recebedor-erro" className="form-error">{errors.recebedor}</small> : null}
       </div>
-      <Field name="percentual" label="Percentual do repasse" value={typed} onChange={(event) => setTyped(event.target.value)} disabled={locked} inputMode="decimal" autoComplete="off" placeholder="Ex.: 12,5" error={errors.percentual} helper={percentage === null ? "De 0 a 100." : `O recebedor fica com ${formatPayoutPercentage(percentage)}.`} />
+      <Field name="percentual" label="Percentual do repasse" value={typed} onChange={(event) => { setTyped(event.target.value); setAgreed(false); }} disabled={locked} inputMode="decimal" autoComplete="off" placeholder="Ex.: 12,5" error={errors.percentual} helper={percentage === null ? "De 0 a 100." : `O recebedor fica com ${formatPayoutPercentage(percentage)}.`} />
       <Field name="vigencia" label="Início da vigência" type="date" value={day} max={today} onChange={(event) => setDay(event.target.value)} disabled={locked} error={errors.vigencia} />
       <Field name="motivo" label="Motivo" wide value={reason} onChange={(event) => setReason(event.target.value)} disabled={locked} maxLength={500} autoComplete="off" error={errors.motivo} />
     </PayoutWindow>
   );
+}
+
+function describeRule({ share, effectiveFrom }: PayoutRule, everyone: readonly PayoutRecipient[], timezone: string): string {
+  const since = `desde ${formatPayoutDay(effectiveFrom, timezone)}`;
+  if (share.kind === "shared") return `Hoje o repasse é dividido entre os recebedores do pátio, ${since}.`;
+  const name = everyone.find((recipient) => recipient.id === share.recipientId)?.displayName ?? "um recebedor fora da lista";
+  return `Hoje ${formatPayoutPercentage(share.percentage)} vai para ${name}, ${since}.`;
 }

@@ -65,6 +65,7 @@ export function parseRuleQuery(query: unknown) {
 }
 
 export function parseActivationBody(body: unknown) {
-  const value = validatedObject(body, ["reason", "effectiveFrom"]);
-  return { reason: text(value.reason), effectiveFrom: optionalText(value.effectiveFrom) };
+  const value = validatedObject(body, ["reason", "effectiveFrom", "expectedActiveRuleId"]);
+  return { reason: text(value.reason), effectiveFrom: optionalText(value.effectiveFrom),
+    expectedActiveRuleId: value.expectedActiveRuleId === null ? null : optionalText(value.expectedActiveRuleId) };
 }

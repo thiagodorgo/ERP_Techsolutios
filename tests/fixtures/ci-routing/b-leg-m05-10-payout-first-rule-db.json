@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m05-10-payout-first-rule-db.test.ts",
+  "destination": "postgres",
+  "reason": "Prova no PostgreSQL, com transações concorrentes e papel NOSUPERUSER NOBYPASSRLS, que a primeira regra de repasse não arquiva a regra ativada por outra pessoa e que o reenvio não cria outra versão."
+}
