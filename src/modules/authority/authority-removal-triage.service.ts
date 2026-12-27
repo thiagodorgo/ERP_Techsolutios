@@ -11,7 +11,7 @@ import {
   type AuthorityRemovalTriagePatch,
 } from "./authority-removal-queue.types.js";
 import { runRemovalUnit, type LockedRemoval, type RemovalTriageColumns, type RemovalUnit } from "./authority-removal-unit.js";
-import { isActiveRemoval, type JoinedRemovalEntry } from "./authority-removal.types.js";
+import { authorityRemovalReachYards, isActiveRemoval, type JoinedRemovalEntry } from "./authority-removal.types.js";
 import { readRemovalPlate } from "./authority-removal.validators.js";
 
 // Triagem, aceite e junção do pedido do órgão. As três travam pela mesma unidade da entrada (placa → pedidos → processo →
@@ -27,7 +27,7 @@ function conflict(reason: string, message: string, details: AuthorityRemovalErro
 const requestChanged = () => conflict("request_changed", "The removal request changed. Review the current state and try again.");
 const alreadyReceived = () => conflict("call_already_received", "The removal request was already received.");
 
-// Dois pátios dizem quem alcança o pedido: o dele e o do processo da OS. Sem nenhum, só a empresa inteira.
+// Sem pátio no alcance do pedido, só quem vê a empresa inteira.
 function reaches(scope: EffectiveUserAccessScope | undefined, yardIds: readonly string[]): boolean {
   if (!scope) return false;
   return scope.organizationWide || yardIds.some((yardId) => scope.yardIds.has(yardId)); // TRI:m-07
@@ -45,7 +45,7 @@ function assertVersion(row: LockedRemoval, expectedUpdatedAt: Date | undefined):
 async function assertNoOtherActive(unit: RemovalUnit, plate: string, callId: string, scope: EffectiveUserAccessScope | undefined): Promise<void> {
   const other = (await unit.findActiveIdsByPlate(plate)).find((row) => row.id !== callId && isActiveRemoval(row));
   if (!other) return;
-  const visible = reaches(scope, [other.yardId, other.processYardId].filter((id): id is string => id !== null));
+  const visible = reaches(scope, authorityRemovalReachYards(other.status, other.yardId, other.processYardId));
   throw conflict("open_request_same_plate", "There is another open removal request for this plate.", visible ? { openRequestId: other.id } : {});
 }
 

@@ -99,7 +99,7 @@ export interface RemovalUnit {
   findOwnMergedId(credentialId: string, principalId: string): Promise<string | undefined>;
   closeFinished(plate: string): Promise<void>;
   resolveEntryYard(yardId: string | null, authorityUnitId: string | null): Promise<string | null>;
-  lockCallYards(row: Pick<LockedRemoval, "yardId" | "workOrderId">, extraYardIds?: readonly string[]): Promise<{ readonly reachYardIds: readonly string[]; readonly activeYardIds: ReadonlySet<string> }>;
+  lockCallYards(row: Pick<LockedRemoval, "yardId" | "workOrderId" | "status">, extraYardIds?: readonly string[]): Promise<{ readonly reachYardIds: readonly string[]; readonly activeYardIds: ReadonlySet<string> }>;
   lockUserReach(userId: string): Promise<EffectiveUserAccessScope | undefined>;
   isRemovalService(serviceCatalogId: string): Promise<boolean>;
   insert(input: NewRemoval): Promise<string>;
@@ -207,9 +207,9 @@ export async function runRemovalUnit<T>(
           ORDER BY y.id FOR SHARE OF y`; // OS-PATIO-CRIA:portal
         return (rows.find((row) => row.preferred) ?? rows[0])?.id ?? null;
       },
-      // Pátios que dizem quem alcança o pedido (o dele e o do processo da OS), mais os que a escrita vai usar.
+      // Pátios do alcance do pedido, com as travas dos pátios que a escrita vai usar.
       async lockCallYards(row, extraYardIds = []) {
-        const reachYardIds = await resolveCallYardCandidatesInTx(tx, tenantId, row.yardId, row.workOrderId, extraYardIds);
+        const reachYardIds = await resolveCallYardCandidatesInTx(tx, tenantId, row.yardId, row.workOrderId, row.status, extraYardIds);
         const yards = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${[...reachYardIds, ...extraYardIds]}::uuid[]) AND active = true`;
         return { reachYardIds, activeYardIds: new Set(yards.map((yard) => yard.id)) };

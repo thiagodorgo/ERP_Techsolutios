@@ -13,6 +13,12 @@ import type { RemovalRawInput } from "./authority-removal.validators.js";
 export const AUTHORITY_REMOVAL_STATUSES = ["OPEN", "RECEIVED", "DISPATCHED", "CANCELLED"] as const;
 export type AuthorityRemovalStatus = (typeof AUTHORITY_REMOVAL_STATUSES)[number];
 
+/** O pátio explícito do chamado ativo governa o acesso mesmo quando a custódia ainda está em outro pátio. */
+export function authorityRemovalReachYards(status: string, callYardId: string | null, processYardId: string | null): string[] {
+  if (callYardId !== null && (status === "OPEN" || status === "RECEIVED")) return [callYardId];
+  return [callYardId, processYardId].filter((id): id is string => id !== null);
+}
+
 // Contexto de CONSUMO resolvido sob RLS (D-Ω5P-AUTH-07): a credencial da sessão + o catálogo de remoção do tenant.
 // status re-checado ANTES de qualquer escrita (uma credencial revogada com JWE ainda válida NÃO origina remoção).
 // removalServiceCatalogId (D-Ω5P-AUTH-06, fail-closed): o id do ÚNICO service_catalog ATIVO com custody_profile_id

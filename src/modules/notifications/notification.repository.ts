@@ -14,12 +14,18 @@ export type NotificationInboxScope = {
   readonly tenantId: string;
   readonly recipientUserId: string;
   readonly hiddenSourceTypes: readonly string[];
+  readonly hiddenNotificationIds?: readonly string[];
+};
+
+export type NotificationInboxList = NotificationInboxScope & {
+  readonly filters?: ListNotificationFilters;
+  readonly unbounded?: boolean;
 };
 
 export interface NotificationRepository {
   create(input: CreateNotificationInput): Promise<Notification>;
   createMany(inputs: readonly CreateNotificationInput[]): Promise<readonly Notification[]>;
-  listByRecipient(input: NotificationInboxScope & { readonly filters?: ListNotificationFilters }): Promise<readonly Notification[]>;
+  listByRecipient(input: NotificationInboxList): Promise<readonly Notification[]>;
   countUnread(input: NotificationInboxScope): Promise<number>;
   markAsRead(input: NotificationInboxScope & { readonly notificationId: string }): Promise<Notification | null>;
   markAllAsRead(input: NotificationInboxScope): Promise<number>;
@@ -81,14 +87,12 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     return created;
   }
 
-  async listByRecipient(input: InMemoryInboxScope & { readonly filters?: ListNotificationFilters }): Promise<readonly Notification[]> {
-    const limit = input.filters?.limit ?? 50;
-
+  async listByRecipient(input: Omit<NotificationInboxList, "hiddenSourceTypes"> & InMemoryInboxScope): Promise<readonly Notification[]> {
     return [...this.notifications.values()]
       .filter((notification) => isVisibleInInbox(notification, input))
       .filter((notification) => matchesFilters(notification, input.filters))
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-      .slice(0, limit);
+      .slice(0, input.unbounded ? undefined : (input.filters?.limit ?? 50));
   }
 
   async countUnread(input: InMemoryInboxScope): Promise<number> {
@@ -168,6 +172,7 @@ export class InMemoryNotificationRepository implements NotificationRepository {
 
 function isVisibleInInbox(notification: Notification, scope: InMemoryInboxScope): boolean {
   if (notification.tenantId !== scope.tenantId || notification.recipientUserId !== scope.recipientUserId) return false;
+  if (scope.hiddenNotificationIds?.includes(notification.id)) return false;
   return notification.sourceType === undefined || !(scope.hiddenSourceTypes ?? []).includes(notification.sourceType);
 }
 

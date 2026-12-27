@@ -9,13 +9,12 @@ import {
 } from "../core-saas/permissions/catalog.js";
 import type {
   CreateNotificationInput,
-  ListNotificationFilters,
   Notification,
   NotificationRecipientCandidate,
   NotificationSeverity,
   NotificationStatus,
 } from "./notification.types.js";
-import type { NotificationInboxScope, NotificationRepository } from "./notification.repository.js";
+import type { NotificationInboxList, NotificationInboxScope, NotificationRepository } from "./notification.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -38,19 +37,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
     }
 
     const notification = await this.client.notification.create({
-      data: {
-        tenant_id: input.tenantId,
-        recipient_user_id: input.recipientUserId,
-        type: input.type,
-        title: input.title,
-        message: input.message,
-        severity: input.severity ?? "info",
-        source_type: input.sourceType ?? null,
-        source_id: input.sourceId ?? null,
-        action_url: input.actionUrl ?? null,
-        metadata: toJsonObject(input.metadata ?? {}),
-        idempotency_key: input.idempotencyKey ?? null,
-      },
+      data: notificationData(input),
     });
 
     return mapNotificationRecord(notification);
@@ -66,7 +53,16 @@ export class PrismaNotificationRepository implements NotificationRepository {
     return notifications;
   }
 
-  async listByRecipient(input: NotificationInboxScope & { readonly filters?: ListNotificationFilters }): Promise<readonly Notification[]> {
+  async createManyIfAbsent(inputs: readonly CreateNotificationInput[]): Promise<readonly Notification[]> {
+    if (inputs.length === 0) return [];
+    const rows = await this.client.notification.createManyAndReturn({
+      data: inputs.map(notificationData),
+      skipDuplicates: true,
+    });
+    return rows.map(mapNotificationRecord);
+  }
+
+  async listByRecipient(input: NotificationInboxList): Promise<readonly Notification[]> {
     const notifications = await this.client.notification.findMany({
       where: {
         ...inboxWhere(input),
@@ -78,7 +74,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
       orderBy: {
         created_at: "desc",
       },
-      take: input.filters?.limit ?? 50,
+      ...(input.unbounded ? {} : { take: input.filters?.limit ?? 50 }),
     });
 
     return notifications.map(mapNotificationRecord);
@@ -234,7 +230,7 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
     );
   }
 
-  listByRecipient(input: NotificationInboxScope & { readonly filters?: ListNotificationFilters }): Promise<readonly Notification[]> {
+  listByRecipient(input: NotificationInboxList): Promise<readonly Notification[]> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
       new PrismaNotificationRepository(tx).listByRecipient(input),
     );
@@ -285,7 +281,26 @@ function inboxWhere(input: NotificationInboxScope): Prisma.NotificationWhereInpu
   return {
     tenant_id: input.tenantId,
     recipient_user_id: input.recipientUserId,
-    AND: [{ OR: [{ source_type: null }, { source_type: { notIn: [...input.hiddenSourceTypes] } }] }],
+    AND: [
+      { OR: [{ source_type: null }, { source_type: { notIn: [...input.hiddenSourceTypes] } }] },
+      ...(input.hiddenNotificationIds?.length ? [{ id: { notIn: [...input.hiddenNotificationIds] } }] : []),
+    ],
+  };
+}
+
+function notificationData(input: CreateNotificationInput) {
+  return {
+    tenant_id: input.tenantId,
+    recipient_user_id: input.recipientUserId,
+    type: input.type,
+    title: input.title,
+    message: input.message,
+    severity: input.severity ?? "info",
+    source_type: input.sourceType ?? null,
+    source_id: input.sourceId ?? null,
+    action_url: input.actionUrl ?? null,
+    metadata: toJsonObject(input.metadata ?? {}),
+    idempotency_key: input.idempotencyKey ?? null,
   };
 }
 

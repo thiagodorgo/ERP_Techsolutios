@@ -893,8 +893,13 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
   trocar exige `reason` (422 `yard_change_reason_required`, até 500 caracteres) e é recusado em OS concluída ou cancelada
   (409 `yard_change_closed_work_order`). Mesmo pátio → 200 sem evento. Grava na mesma transação a OS, o evento
   `work_order_yard_changed` (de, para, motivo, autor) e a auditoria `work_order.yard_changed` (só os ids, sem o texto do
-  motivo). 503 `work_order_yard_busy`: nada foi gravado. A troca não move o veículo, e o chamado do órgão mantém o pátio da
-  abertura.
+  motivo). Os chamados do órgão em `OPEN` ou `RECEIVED` ligados à OS, na mesma organização, acompanham o novo pátio na mesma transação.
+  A caixa de avisos usa o alcance atual do chamado. Os destinatários do destino recebem o aviso pelo sino na mesma transação,
+  uma vez por chamado e destinatário. Chamados encerrados ou cancelados ficam no histórico e não geram aviso na troca.
+  O evento e a auditoria registram o ID e os pátios de origem e destino de cada chamado. Chamados em `DISPATCHED` ou `CANCELLED`
+  conservam o pátio histórico. Para um chamado ativo com pátio próprio, esse pátio governa o acesso na fila, no detalhe e nas ações
+  do chamado, inclusive quando o processo de custódia continua em outro pátio.
+  Falha ao gravar o chamado desfaz a operação inteira. 503 `work_order_yard_busy`: nada foi gravado. O veículo permanece no pátio em que está.
 - **Lista das OS antigas sem pátio:** `GET /work-orders?yard=none` devolve só as OS antigas sem pátio gravado, com `total`; só quem vê a empresa
   inteira (403 `yard_filter_requires_whole_company`). Outro valor → 400. Nas OS sem pátio gravado, a lista e o detalhe trazem
   `yardPending: true` e, se a unidade do órgão tem pátio padrão, `suggestedYard` (`{ id, name }`), que só informa.

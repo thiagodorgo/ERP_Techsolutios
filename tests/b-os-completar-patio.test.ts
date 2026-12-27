@@ -81,3 +81,23 @@ test("F3 papel de campo com alcance da empresa não filtra; campo com gestão po
   await assert.rejects(inteiro.service.list(ator(["field_technician"]), { yard: "none" }), recusa(403, "yard_filter_requires_whole_company"));
   assert.equal((await inteiro.service.list(ator(["field_technician", "manager"]), { yard: "none" })).total, 1);
 });
+
+test("F3 chamado recebido acompanha a OS e registra os próprios pátios", async () => {
+  const { getMemoryAuthorityRemovalRepository } = await import("../src/modules/authority/authority-removal.repository.js");
+  const { repositorio, service } = await mundo(alcance(true));
+  const removals = getMemoryAuthorityRemovalRepository(repositorio);
+  const { requestId } = await removals.createRemoval({
+    tenantId,
+    credentialId: randomUUID(),
+    plate: "ABC1D23",
+    removalServiceCatalogId: randomUUID(),
+    requestedAt: new Date(),
+  });
+  const workOrderId = await removals.acceptForTests(tenantId, requestId);
+  const result = await service.changeYard(gestor, workOrderId, { yard_id: sul, expected_yard_id: null });
+
+  assert.equal(result.kind, "ok");
+  assert.equal(removals.readForTests().find((row) => row.id === requestId)?.yardId, sul);
+  const event = (await repositorio.listTimeline(tenantId, workOrderId)).find((row) => row.eventType === "work_order_yard_changed");
+  assert.deepEqual(event?.metadata.removalCallYardChanges, [{ id: requestId, fromYardId: null, toYardId: sul }]);
+});
