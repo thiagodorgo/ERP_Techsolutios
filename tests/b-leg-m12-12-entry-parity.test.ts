@@ -44,6 +44,7 @@ function minimumEntry(overrides: Record<string, unknown> = {}): Record<string, u
     origin_authority: "Autoridade Municipal",
     vehicle_plate: "ABC1D23",
     vehicle_brand: "Fiat",
+    owner_name: "Proprietario de teste",
     vehicle_model: "Uno",
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
@@ -91,14 +92,15 @@ test("B-LEG-M12-12: entrada manual recusa NO SERVIDOR cada campo mínimo ausente
   for (const [snake, camel] of campos) {
     const body = minimumEntry();
     delete body[snake];
+    const creationRequirement = snake === "vehicle_model" || snake === "vehicle_color";
     await assert.rejects(
       () => service.create(a, withVehicleType(a, body)),
       (error: unknown) =>
         error instanceof ImpoundError &&
-        error.statusCode === 400 &&
-        error.reason === "required_field" &&
-        error.field === camel &&
-        error.message.includes(camel),
+        error.statusCode === (creationRequirement ? 422 : 400) &&
+        error.reason === (creationRequirement ? "creation_requirement_missing" : "required_field") &&
+        error.field === (creationRequirement ? snake : camel) &&
+        (creationRequirement || error.message.includes(camel)),
       `campo ausente: ${snake}`,
     );
   }
@@ -128,7 +130,7 @@ test("B-LEG-M12-12: bem não identificado com justificativa continua aceito com 
   const service = setup();
   const a = actor();
   const created = await service.create(a, withVehicleType(a, minimumEntry({
-    vehicle_plate: undefined,
+    vehicle_plate: "ABC1D23",
     vehicle_unidentified: true,
     unidentified_reason: "Placa adulterada",
   })));

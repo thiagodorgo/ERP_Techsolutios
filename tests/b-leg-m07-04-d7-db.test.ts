@@ -337,7 +337,7 @@ async function setupEntryCorrection(tenantId: string) {
 
   async function createProcessAt(entry: Date, asOf: Date): Promise<string> {
     const process = await impound.create(creator as never, withSeededVehicleType(creator, {
-      vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata",
+      owner_name: "Proprietario de teste", vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`, vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata",
       removal_document_number: `REM-${randomUUID().slice(0, 8)}`,
       yard_id: yardId, profile_id: profileId, origin_authority: "Autoridade solicitante",
       vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria de recepção",

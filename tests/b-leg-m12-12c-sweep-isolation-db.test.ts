@@ -177,6 +177,7 @@ if (!connectionString) {
       origin_authority: "Autoridade Municipal",
       vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`,
       vehicle_brand: "Fabricante",
+      owner_name: "Proprietario de teste",
       vehicle_model: "Modelo",
       vehicle_color: "Cor",
       removal_document_number: "REM-0001",

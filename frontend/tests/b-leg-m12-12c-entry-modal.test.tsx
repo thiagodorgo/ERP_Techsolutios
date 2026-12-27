@@ -41,6 +41,7 @@ const minimum = {
   originAuthority: "Autoridade Municipal",
   yardId: YARD,
   vehiclePlate: "ABC1D23",
+  ownerName: "Proprietário Sintético",
   vehicleBrand: "Fabricante",
   vehicleModel: "Modelo",
   vehicleTypeId: "55555555-5555-4555-8555-555555555555",

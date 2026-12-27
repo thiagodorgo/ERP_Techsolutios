@@ -73,9 +73,11 @@ if (!connectionString) {
         const processo = await impound.create(actor as never, withSeededVehicleType(actor, {
           profile_id: profile.id,
           origin_authority: "Autoridade solicitante",
+          vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`,
           vehicle_unidentified: true,
           unidentified_reason: "Aguardando vistoria de recepção",
           vehicle_brand: "Fiat",
+          owner_name: "Proprietario de teste",
           vehicle_model: "Uno",
           vehicle_color: "Prata",
           removal_document_number: `REM-E05-${label}`,

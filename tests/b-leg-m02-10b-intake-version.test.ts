@@ -294,6 +294,7 @@ function processoNovo(documento: string): Json {
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST1B23",
     vehicle_brand: "Fiat",
+    owner_name: "Proprietario de teste",
     vehicle_model: "Uno",
     vehicle_color: "Prata",
     removal_document_number: documento,

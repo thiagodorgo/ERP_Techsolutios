@@ -46,6 +46,7 @@ const minimum = {
   uopId: UOP,
   vehiclePlate: "ABC1D23",
   vehicleTypeId: "55555555-5555-4555-8555-555555555555",
+  ownerName: "Proprietário Sintético",
   vehicleBrand: "Fabricante",
   vehicleModel: "Modelo",
   vehicleColor: "Cor",
@@ -69,7 +70,7 @@ test("B-LEG-M12-12b: a tela exige o mínimo da entrada manual e valida hora e km
   const missing = validateProcessCreate({ profileId: "", originAuthority: "" });
   assert.deepEqual(
     new Set(missing.map((item) => item.field)),
-    new Set(["profileId", "originAuthority", "yardId", "vehiclePlate", "vehicleTypeId", "vehicleBrand", "vehicleModel", "vehicleColor", "removalDocumentNumber"]),
+    new Set(["profileId", "originAuthority", "yardId", "vehiclePlate", "ownerName", "vehicleTypeId", "vehicleBrand", "vehicleModel", "vehicleColor", "removalDocumentNumber"]),
   );
   assert.equal(missing.find((item) => item.field === "vehicleModel")?.message, "Informe o modelo.");
   assert.deepEqual(validateProcessCreate({ ...minimum }), []);

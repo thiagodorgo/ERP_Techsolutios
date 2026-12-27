@@ -47,6 +47,7 @@ async function setup() {
     vehicle_plate: "TST1A23",
     // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
     vehicle_brand: "Fiat",
+    owner_name: "Proprietario de teste",
     vehicle_model: "Uno",
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
@@ -235,6 +236,7 @@ async function withApi(callback: (context: { baseUrl: string; seed: Seed }) => P
     vehicle_plate: "TST1A23",
     // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
     vehicle_brand: "Fiat",
+    owner_name: "Proprietario de teste",
     vehicle_model: "Uno",
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",

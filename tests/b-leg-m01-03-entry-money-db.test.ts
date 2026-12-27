@@ -89,6 +89,7 @@ if (!connectionString) {
       });
       const minimumEntry = {
         vehicle_brand: "Fiat",
+        owner_name: "Proprietario de teste",
         vehicle_model: "Uno",
         vehicle_color: "Prata",
         removal_document_number: "REM-2026-0001",
@@ -102,6 +103,7 @@ if (!connectionString) {
       };
       const process = await impound.create(actor, withSeededVehicleType(actor, {
         ...minimumEntry,
+        vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`,
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
         vehicle_unidentified: true,
@@ -188,6 +190,7 @@ if (!connectionString) {
 
       const fallbackProcess = await impound.create(actor, withSeededVehicleType(actor, {
         ...minimumEntry,
+        vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`,
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
         vehicle_unidentified: true,
@@ -297,7 +300,7 @@ if (!connectionString) {
 
       async function createProcessAt(entry: Date, asOf: Date): Promise<string> {
         const process = await impound.create(creator as never, withSeededVehicleType(creator, {
-          vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata", removal_document_number: `REM-AT-${randomUUID().slice(0, 8)}`,
+          owner_name: "Proprietario de teste", vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`, vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata", removal_document_number: `REM-AT-${randomUUID().slice(0, 8)}`,
           yard_id: yard.id, profile_id: profile.id, origin_authority: "Autoridade solicitante", vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria de recepção",
         }));
         await client.impoundProcess.updateMany({ where: { tenant_id: tenant.id, id: process.id }, data: { entered_at: entry, status: "ACTIVE_CUSTODY" } });

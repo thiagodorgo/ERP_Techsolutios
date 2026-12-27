@@ -421,8 +421,10 @@ export function validateProcessCreate(input: ProcessCreatePayload, now: Date = n
     if (!(input.unidentifiedReason ?? "").trim()) {
       errors.push({ field: "unidentifiedReason", message: "Justifique por que o bem não pôde ser identificado (art. 9º)." });
     }
-  } else if (!plate && !(input.vehicleChassis ?? "").trim() && !(input.vehicleRenavam ?? "").trim()) {
-    errors.push({ field: "vehiclePlate", message: "Informe a placa (ou marque 'Bem não identificado' e justifique)." });
+  }
+  // Proprietário, placa, modelo e cor são critério da abertura; sem placa no veículo vale a do registro.
+  if (!plate) {
+    errors.push({ field: "vehiclePlate", message: input.vehicleUnidentified ? "Informe a placa do registro." : "Informe a placa." });
   } else if (plate.length > PLATE_MAX) {
     errors.push({ field: "vehiclePlate", message: `Placa deve ter no máximo ${PLATE_MAX} caracteres.` });
   }
@@ -432,7 +434,7 @@ export function validateProcessCreate(input: ProcessCreatePayload, now: Date = n
   }
 
   // B-LEG-M12-12b — o mínimo da entrada manual (RN-PP-016) que o servidor também exige (B-LEG-M12-12).
-  for (const field of ["vehicleTypeId", "vehicleBrand", "vehicleModel", "vehicleColor", "removalDocumentNumber", "yardId"] as const) {
+  for (const field of ["ownerName", "vehicleTypeId", "vehicleBrand", "vehicleModel", "vehicleColor", "removalDocumentNumber", "yardId"] as const) {
     if (!(input[field] ?? "").trim()) errors.push({ field, message: PROCESS_CREATE_REQUIRED_MESSAGES[field] });
   }
   for (const field of ["removalCalledTime", "removalArrivalTime"] as const) {
@@ -493,6 +495,7 @@ const CLOCK_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DISTANCE_PATTERN = /^(?:0|[1-9]\d{0,8})(?:\.\d{1,3})?$/;
 
 const PROCESS_CREATE_REQUIRED_MESSAGES = {
+  ownerName: "Informe o nome do proprietário.",
   vehicleTypeId: "Informe o tipo de veículo.",
   vehicleBrand: "Informe o fabricante.",
   vehicleModel: "Informe o modelo.",
@@ -506,6 +509,7 @@ const SERVER_FIELD_MESSAGES: Readonly<Record<ProcessCreateField, string>> = {
   profileId: "Falta o perfil normativo.",
   originAuthority: "Falta a autoridade solicitante.",
   vehiclePlate: "Falta a identificação do veículo.",
+  ownerName: "Falta o nome do proprietário.",
   unidentifiedReason: "Falta a justificativa do bem não identificado.",
   vehicleTypeId: "Falta o tipo de veículo.",
   vehicleBrand: "Falta o fabricante do veículo.",
@@ -581,6 +585,7 @@ export function processCreateServerMessage(field: ProcessCreateField): string {
 const STEP_BY_FIELD: Readonly<Record<ProcessCreateField, 0 | 1 | 2>> = {
   vehiclePlate: 0,
   unidentifiedReason: 0,
+  ownerName: 0,
   vehicleTypeId: 0,
   vehicleBrand: 0,
   vehicleModel: 0,
