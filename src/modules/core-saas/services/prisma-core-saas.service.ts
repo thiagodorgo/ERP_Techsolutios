@@ -392,6 +392,28 @@ export class PrismaCoreSaasService {
     return this.store.listUsersByTenant(tenantId);
   }
 
+  async listPendingInvitationUserIds(tenantId: string): Promise<readonly string[]> {
+    assertTenantId(tenantId);
+    const client = await this.identityPrisma();
+    const rows = await withTenantRls(client, tenantId, (tx) => tx.user.findMany({
+      where: {
+        tenant_id: tenantId,
+        status: "active",
+        user_invitations: {
+          some: {
+            used_at: null,
+            revoked_at: null,
+            expires_at: { gt: new Date() },
+          },
+        },
+        // Como no reenvio, a ausência de credencial ou a senha provisória permite o convite.
+        local_auth_credentials: { none: { must_change_password: false } },
+      },
+      select: { id: true },
+    }));
+    return rows.map(({ id }) => id);
+  }
+
   async listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]> {
     assertTenantId(tenantId);
     const client = await this.identityPrisma();

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-usuario-convite-pendente-db.test.ts",
+  "destination": "postgres",
+  "reason": "O indicador depende de convite e credencial gravados e do recorte por organização e pátio, exercitado com o aplicativo e PostgreSQL sob papel sem bypass de RLS."
+}
