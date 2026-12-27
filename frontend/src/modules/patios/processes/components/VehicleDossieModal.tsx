@@ -21,7 +21,7 @@ import { useStatement } from "../../charges/useStatement";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
-import { deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
+import { deriveActiveHold, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import { correctInspection } from "../processes.service";
 import type {
   ChecklistRunSummaryItem,
@@ -558,7 +558,7 @@ function DossieContent({
 
         {effectiveTab === "auction" ? (
           <>
-            <AuctionPanel process={process} context={context} onDone={onReloadAll} />
+            <AuctionPanel process={process} activeHold={deriveActiveHold(events)} context={context} onDone={onReloadAll} />
             <LiquidacaoPanel process={process} context={context} onDone={onReloadAll} />
           </>
         ) : null}

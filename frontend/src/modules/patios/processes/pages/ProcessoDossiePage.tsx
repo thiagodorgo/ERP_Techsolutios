@@ -433,6 +433,7 @@ export function ProcessoDossiePage() {
         <>
           <AuctionPanel
             process={process}
+            activeHold={activeHold}
             context={context}
             onDone={() => {
               void reload();
