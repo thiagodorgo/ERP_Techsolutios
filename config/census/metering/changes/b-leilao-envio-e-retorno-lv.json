@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "b-leilao-envio-e-retorno-lv",
   "reason": "Registra a nova tabela de confirmação de vistoria legada com tenant_id obrigatório e FORCE RLS no censo vigente.",
-  "decisionRef": "prisma/migrations/20270102113000_legacy_inspection_confirmations/migration.sql",
+  "decisionRef": "prisma/migrations/20270105140040_legacy_inspection_confirmations/migration.sql",
   "operations": [
     {
       "kind": "include",
