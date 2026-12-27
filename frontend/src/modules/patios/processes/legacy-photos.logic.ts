@@ -1,6 +1,8 @@
 // B-LEILAO-ENVIO-E-RETORNO FA2 — leitura da resposta e rótulos das fotos do sistema antigo. A resposta é reduzida a
 // identificador, etapa, posição e disponibilidade: nenhum outro campo do servidor chega à tela.
 
+import { vehicleDrawingSide, type VehicleDrawingSide } from "../../../components/vehicle-drawing/vehicle-drawing";
+
 export type LegacyPhotoStage = "ENTRY" | "EXIT" | "REPAIRS";
 
 export type LegacyPhoto = {
@@ -40,6 +42,13 @@ export function legacyPhotoLabel(stage: LegacyPhotoStage, position: string): str
   if (stage === "EXIT" && numbered?.[1] === "PHOTO" && EXIT_LABELS[number - 1]) return EXIT_LABELS[number - 1]!;
   if (stage === "REPAIRS" && numbered?.[1] === "PHOTO") return `Reparo ${number}`;
   return "Foto do veículo";
+}
+
+/** A posição do antigo → o lado do desenho do app (as quatro primeiras da saída são frente, traseira, esquerda e direita). */
+export function legacyPhotoSide(stage: LegacyPhotoStage, position: string): VehicleDrawingSide | null {
+  if (stage === "ENTRY") return vehicleDrawingSide({ code: position });
+  const exit = stage === "EXIT" ? /^PHOTO_0([1-4])$/.exec(position) : null;
+  return exit ? vehicleDrawingSide({ code: VEHICLE_POSITIONS[Number(exit[1]) - 1]! }) : null;
 }
 
 export function legacyPhotoPath(processId: string, photoId: string): string {

@@ -5,13 +5,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Expand,
   ImagePlus,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Chip, EmptyState, Modal } from "../../../../components/ui";
+import { VehicleDrawing, VehiclePositionEmpty, vehicleDrawingSide, type VehicleDrawingSide } from "../../../../components/vehicle-drawing";
 import { useAuth } from "../../../../providers/AuthProvider";
+import { numberRepeatedLabels, shortPositionLabel } from "../inspection-photos.labels";
 import {
   describeBatch,
   invalidateInSequence,
@@ -142,7 +143,14 @@ export function InspectionPhotosPanel({
   }
 
   if (!view || !data) {
-    return <EmptyState title="Fotos ainda indisponíveis" detail="Registre a vistoria de recepção para organizar as fotos por etapa e posição." />;
+    return (
+      <div className="inspection-photos">
+        <EmptyState title="Fotos ainda indisponíveis" detail="Registre a vistoria de recepção para organizar as fotos por etapa e posição." />
+        <div className="inspection-photos__thumbs inspection-photos__thumbs--center">
+          {VEHICLE_SIDES.map((item) => <VehiclePositionEmpty key={item.side} side={item.side} label={item.label} />)}
+        </div>
+      </div>
+    );
   }
 
   const changeStage = (next: InspectionPhotoStage) => {
@@ -353,6 +361,8 @@ export function InspectionPhotosPanel({
         <div className="inspection-photos__list">
           {visibleRows.length === 0 ? <EmptyState title="Nenhum item neste filtro" detail="Retire o filtro para consultar todas as posições desta etapa." /> : visibleRows.map((row) => {
             const open = expanded === row.position.code;
+            const side = vehicleDrawingSide(row.position);
+            const labels = numberRepeatedLabels(row.photos.map(() => shortPositionLabel(row.position.label)));
             return (
               <article key={`${stage}:${row.position.code}`} className={`inspection-photos__row${row.required && row.photos.length === 0 ? " is-missing" : ""}${selectingNow ? " inspection-photos__select-row" : ""}`}>
                 {selectingNow ? (
@@ -370,7 +380,8 @@ export function InspectionPhotosPanel({
                   <span>{row.photos.length > 0 ? <CheckCircle2 size={17} aria-hidden /> : <AlertTriangle size={17} aria-hidden />}</span>
                   <strong title={row.position.label}>{row.position.label}</strong>
                   <small>{row.required ? "Obrigatória" : row.position.recommended ? "Recomendada" : "Opcional"}</small>
-                  <span>{row.photos.length} {row.photos.length === 1 ? "foto" : "fotos"}</span>
+                  {row.photos.length === 0 && side ? <VehicleDrawing side={side} /> : <span />}
+                  <span>{row.photos.length === 0 ? "Sem foto" : `${row.photos.length} ${row.photos.length === 1 ? "foto" : "fotos"}`}</span>
                   <ChevronDown size={16} className={open ? "is-open" : ""} aria-hidden />
                 </button>
                 {open ? (
@@ -378,15 +389,20 @@ export function InspectionPhotosPanel({
                     <p><strong>Como fotografar:</strong> {row.position.howTo}</p>
                     {row.photos.length > 0 ? (
                       <div className="inspection-photos__thumbs">
-                        {row.photos.map((photo) => (
-                          <button key={photo.id} type="button" aria-pressed={selectedPhotoId === photo.id} onClick={() => { setSelectedPhotoId(photo.id); setGalleryIndex(data.gallery.findIndex((item) => item.id === photo.id)); }}>
-                            <PhotoThumb photo={photo} context={context} />
-                            <span>{formatDateTime(photo.createdAt)} · {photo.uploadedByName ?? "Autor não identificado"}</span>
-                            {photo.duplicate ? <b>Imagem repetida</b> : null}
-                          </button>
+                        {row.photos.map((photo, photoIndex) => (
+                          <RowPhoto
+                            key={photo.id}
+                            photo={photo}
+                            label={labels[photoIndex]!}
+                            side={side}
+                            context={context}
+                            selected={selectedPhotoId === photo.id}
+                            onOpen={() => { setSelectedPhotoId(photo.id); setGalleryIndex(data.gallery.findIndex((item) => item.id === photo.id)); }}
+                            onSelect={canInvalidate ? () => setSelectedPhotoId(photo.id) : undefined}
+                          />
                         ))}
                       </div>
-                    ) : <p>Nenhuma foto enviada para esta posição.</p>}
+                    ) : <VehiclePositionEmpty side={side} label={shortPositionLabel(row.position.label)} />}
                     {canUpload ? (
                       <div className="inspection-photos__actions">
                         <label className="ui-field inspection-photos__file">
@@ -410,7 +426,7 @@ export function InspectionPhotosPanel({
                     {row.invalidated.map((photo) => (
                       <div key={photo.id} className="inspection-photos__history">
                         <strong>Foto invalidada</strong>
-                        <PhotoThumb photo={photo} context={context} />
+                        <PhotoThumb path={photo.fileUrl} label={shortPositionLabel(row.position.label)} side={side} context={context} />
                         <span>{photo.invalidatedReason ?? "Motivo não informado"}</span>
                         <span>{photo.invalidatedAt ? formatDateTime(photo.invalidatedAt) : "Data não informada"} · {photo.invalidatedByName ?? "Autor não identificado"}</span>
                       </div>
@@ -443,8 +459,14 @@ export function InspectionPhotosPanel({
           {data.comparisons.length > 0 ? <><h4>Entrada × saída</h4>{data.comparisons.map((item) => (
             <div className="inspection-photos__comparison" key={item.key}>
               <strong>{item.label}</strong>
-              <div><span>Entrada</span>{item.entry ? <PhotoThumb photo={item.entry} context={context} /> : <small>Sem imagem</small>}</div>
-              <div><span>Saída</span>{item.exit ? <PhotoThumb photo={item.exit} context={context} /> : <small>Sem imagem</small>}</div>
+              {([["Entrada", item.entry], ["Saída", item.exit]] as const).map(([when, photo]) => (
+                <div key={when}>
+                  <span>{when}</span>
+                  {photo
+                    ? <PhotoThumb path={photo.fileUrl} label={`${item.label}, ${when.toLowerCase()}`} side={item.side} context={context} />
+                    : <VehiclePositionEmpty side={item.side} label={`${item.label}, ${when.toLowerCase()}`} showLabel={false} size="sm" />}
+                </div>
+              ))}
             </div>
           ))}</> : null}
         </aside>
@@ -467,7 +489,7 @@ export function InspectionPhotosPanel({
       </Modal>
 
       {galleryIndex !== null && data.gallery[galleryIndex] ? (
-        <PhotoGallery photos={data.gallery} index={galleryIndex} context={context} onIndex={setGalleryIndex} onClose={() => setGalleryIndex(null)} />
+        <PhotoGallery key={processId} photos={data.gallery} index={galleryIndex} context={context} onIndex={setGalleryIndex} onClose={() => setGalleryIndex(null)} />
       ) : null}
     </section>
   );
@@ -658,21 +680,73 @@ function Kpi({ label, value, active, danger, onClick }: { readonly label: string
   return <button type="button" aria-pressed={active} className={active ? "is-active" : ""} onClick={onClick}><span>{label}</span><strong className={danger && value > 0 ? "is-danger" : ""}>{value}</strong></button>;
 }
 
-function PhotoThumb({ photo, context }: { readonly photo: GalleryPhoto; readonly context: ProcessesApiContext }) {
-  const { state } = useInspectionPhoto(photo.fileUrl, context);
-  if (state.status === "loading") return <span>Carregando…</span>;
-  if (state.status === "error") return <span>Prévia indisponível</span>;
-  return <img src={state.url} alt="Prévia da foto" loading="lazy" />;
+const VEHICLE_SIDES = [
+  { side: "front", label: "Frente" },
+  { side: "back", label: "Traseira" },
+  { side: "left", label: "Lateral esquerda" },
+  { side: "right", label: "Lateral direita" },
+] as const;
+
+type PhotoImageProps = { readonly path: string; readonly label: string; readonly side: VehicleDrawingSide | null; readonly context: ProcessesApiContext };
+
+/** Miniatura protegida. A que não abre vira o desenho da posição com o motivo, nunca um ícone de imagem quebrada. */
+export function PhotoThumb({ path, label, side, context }: PhotoImageProps) {
+  const { state } = useInspectionPhoto(path, context);
+  const [unreadable, setUnreadable] = useState<string | null>(null);
+  if (state.status === "loading") return <span className="inspection-photos__waiting">Carregando…</span>;
+  if (state.status === "error") return <VehiclePositionEmpty side={side} label={label} showLabel={false} size="sm" status="Foto não disponível" />;
+  if (unreadable === state.url) return <VehiclePositionEmpty side={null} label={label} showLabel={false} size="sm" status="Arquivo sem prévia" />;
+  return <img src={state.url} alt={label} loading="lazy" onError={() => setUnreadable(state.url)} />;
 }
 
-/** A foto que o visualizador mostra. `caption` substitui data e autor (fotos do sistema antigo, que não os têm). */
-export type GalleryPhoto =
-  | (Pick<InspectionPhotoItem, "id" | "fileUrl" | "createdAt" | "uploadedByName"> & { readonly caption?: undefined })
-  | { readonly id: string; readonly fileUrl: string; readonly caption: string };
+/** A foto dentro da linha da posição: abre a galeria. A que não carregou não abre, mas ainda pode ser escolhida para invalidar. */
+function RowPhoto({ photo, label, side, context, selected, onOpen, onSelect }: {
+  readonly photo: InspectionPhotoItem;
+  readonly label: string;
+  readonly side: VehicleDrawingSide | null;
+  readonly context: ProcessesApiContext;
+  readonly selected: boolean;
+  readonly onOpen: () => void;
+  readonly onSelect?: () => void;
+}) {
+  const { state, retry } = useInspectionPhoto(photo.fileUrl, context);
+  const [unreadable, setUnreadable] = useState<string | null>(null);
+  const repeated = photo.duplicate ? <b>Imagem repetida</b> : null;
+  if (state.status === "error") {
+    return (
+      <VehiclePositionEmpty side={side} label={label} status="Foto não disponível">
+        <Button type="button" size="sm" variant="secondary" aria-label={`Tentar de novo: ${label}`} onClick={retry}>Tentar de novo</Button>
+        {onSelect ? <Button type="button" size="sm" variant="ghost" aria-pressed={selected} aria-label={`Selecionar foto: ${label}`} onClick={onSelect}>{selected ? "Selecionada" : "Selecionar foto"}</Button> : null}
+        {repeated}
+      </VehiclePositionEmpty>
+    );
+  }
+  return (
+    <button type="button" aria-pressed={selected} aria-label={`Abrir foto: ${label}${photo.duplicate ? ", imagem repetida" : ""}`} onClick={onOpen}>
+      {state.status === "loading" ? <span className="inspection-photos__waiting">Carregando…</span>
+        : unreadable === state.url ? <VehiclePositionEmpty side={null} label={label} showLabel={false} size="sm" status="Arquivo sem prévia" />
+        : <img src={state.url} alt="" loading="lazy" onError={() => setUnreadable(state.url)} />}
+      <span className="inspection-photos__caption">{label}</span>
+      {repeated}
+    </button>
+  );
+}
+
+/** A foto que o visualizador mostra: a posição é a legenda; `note` (data e autor, ou a origem) só aparece na foto aberta. */
+export type GalleryPhoto = {
+  readonly id: string;
+  readonly fileUrl: string;
+  readonly label: string;
+  readonly stageLabel: string;
+  readonly note: string;
+  readonly side: VehicleDrawingSide | null;
+};
 
 export function PhotoGallery({ photos, index, context, onIndex, onClose }: { readonly photos: readonly GalleryPhoto[]; readonly index: number; readonly context: ProcessesApiContext; readonly onIndex: (index: number) => void; readonly onClose: () => void }) {
   const photo = photos[index]!;
-  const { state } = useInspectionPhoto(photo.fileUrl, context);
+  const { state, retry } = useInspectionPhoto(photo.fileUrl, context);
+  const [unreadable, setUnreadable] = useState<string | null>(null);
+  const thumbsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "ArrowLeft") onIndex((index - 1 + photos.length) % photos.length);
@@ -682,22 +756,37 @@ export function PhotoGallery({ photos, index, context, onIndex, onClose }: { rea
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [index, onClose, onIndex, photos.length]);
+  useEffect(() => {
+    thumbsRef.current?.children?.[index]?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [index]);
+  const name = `${photo.label} · ${photo.stageLabel}`;
   return (
-    <Modal title={`Galeria · ${index + 1} de ${photos.length}`} open size="lg" onClose={onClose}>
+    <Modal title={name} open size="lg" onClose={onClose}>
       <div className="inspection-photos__gallery">
         <Button type="button" variant="secondary" aria-label="Foto anterior" onClick={() => onIndex((index - 1 + photos.length) % photos.length)}><ChevronLeft aria-hidden /></Button>
-        {state.status === "ready" ? <img src={state.url} alt={`Foto ${index + 1} de ${photos.length}`} /> : <p>{state.status === "loading" ? "Carregando foto…" : state.message}</p>}
+        {state.status === "ready" && unreadable !== state.url ? <img src={state.url} alt={name} onError={() => setUnreadable(state.url)} /> : (
+          <div className="inspection-photos__gallery-empty">
+            {state.status === "loading" ? <p role="status">Carregando foto…</p>
+              : state.status === "error" ? (
+                <VehiclePositionEmpty side={photo.side} label={photo.label} status="Foto não disponível" size="fill">
+                  <span className="vehicle-empty__status">{state.message}</span>
+                  <Button type="button" size="sm" variant="secondary" onClick={retry}>Tentar de novo</Button>
+                </VehiclePositionEmpty>
+              ) : <VehiclePositionEmpty side={null} label={photo.label} status="Este arquivo não tem prévia. Use Baixar para abrir." size="fill" />}
+          </div>
+        )}
         <Button type="button" variant="secondary" aria-label="Próxima foto" onClick={() => onIndex((index + 1) % photos.length)}><ChevronRight aria-hidden /></Button>
       </div>
       <div className="inspection-photos__gallery-actions">
-        <span><Expand size={14} aria-hidden /> {photo.caption ?? `${formatDateTime(photo.createdAt)} · ${photo.uploadedByName ?? "Autor não identificado"}`}</span>
-        {state.status === "ready" ? <a className="ui-button ui-button--secondary ui-button--sm" href={state.url} download><Download size={14} aria-hidden /> Baixar</a> : null}
+        <small>{photo.note}</small>
+        <small aria-live="polite">{index + 1} de {photos.length}</small>
+        {state.status === "ready" ? <a className="ui-button ui-button--secondary ui-button--sm" href={state.url} download aria-label={`Baixar foto: ${name}`}><Download size={14} aria-hidden /> Baixar</a> : <span />}
       </div>
-      <div className="inspection-photos__gallery-thumbs" aria-label="Miniaturas da galeria">
+      <div ref={thumbsRef} className="inspection-photos__gallery-thumbs" role="group" aria-label="Miniaturas da galeria">
         {photos.map((item, itemIndex) => (
-          <button key={item.id} type="button" className={itemIndex === index ? "is-active" : ""} aria-label={`Abrir foto ${itemIndex + 1}`} aria-pressed={itemIndex === index} onClick={() => onIndex(itemIndex)}>
-            <PhotoThumb photo={item} context={context} />
-            <span title={item.caption}>{item.caption ?? <>{formatDateTime(item.createdAt)}<br />{item.uploadedByName ?? "Autor não identificado"}</>}</span>
+          <button key={item.id} type="button" className={itemIndex === index ? "is-active" : ""} aria-label={`Abrir foto ${itemIndex + 1}: ${item.label}`} aria-pressed={itemIndex === index} onClick={() => onIndex(itemIndex)}>
+            <PhotoThumb path={item.fileUrl} label={item.label} side={item.side} context={context} />
+            <span className="inspection-photos__caption">{item.label}</span>
           </button>
         ))}
       </div>
@@ -728,18 +817,33 @@ export function buildInspectionPhotoRows(view: NonNullable<InspectionView>, stag
       missing: item.code === "ENTRY" ? stageRows.filter((row) => view.requiredSets.includes(row.position.code) && row.photos.length === 0).length : 0,
     };
   });
-  const compareEntries = new Map<string, { label: string; entry?: InspectionPhotoItem; exit?: InspectionPhotoItem }>();
+  const compareEntries = new Map<string, { label: string; side: VehicleDrawingSide | null; entry?: InspectionPhotoItem; exit?: InspectionPhotoItem }>();
   for (const row of allRows) {
     if (!row.position.compareKey) continue;
-    const current = compareEntries.get(row.position.compareKey) ?? { label: row.position.label.replace(/ na saída$/, "") };
+    const current = compareEntries.get(row.position.compareKey) ?? { label: shortPositionLabel(row.position.label), side: vehicleDrawingSide(row.position) };
     if (row.position.stage === "ENTRY") current.entry = row.photos[0];
     if (row.position.stage === "EXIT") current.exit = row.photos[0];
     compareEntries.set(row.position.compareKey, current);
   }
+  // A galeria segue a ordem das posições; foto de posição que a tela não conhece vai para o fim.
+  const stageLabel = stages.find((item) => item.code === stage)?.label ?? FALLBACK_STAGE_LABELS[stage];
+  const placed = [
+    ...rows.flatMap((row) => row.photos.map((photo) => ({ photo, label: shortPositionLabel(row.position.label), side: vehicleDrawingSide(row.position) }))),
+    ...view.photos.filter((photo) => photo.stage === stage && !positions.some((position) => position.code === photo.position)).map((photo) => ({ photo, label: "Foto do veículo", side: null })),
+  ];
+  const galleryLabels = numberRepeatedLabels(placed.map((item) => item.label));
+  const gallery = placed.map<GalleryPhoto>(({ photo, side }, index) => ({
+    id: photo.id,
+    fileUrl: photo.fileUrl,
+    label: galleryLabels[index]!,
+    stageLabel,
+    note: `${formatDateTime(photo.createdAt)} · ${photo.uploadedByName ?? "Autor não identificado"}`,
+    side,
+  }));
   return {
     rows,
     stages: stageSummaries,
-    gallery: view.photos.filter((photo) => photo.stage === stage),
+    gallery,
     missingRequired,
     totalEntryMissing: stageSummaries.find((item) => item.code === "ENTRY")?.missing ?? 0,
     nextMissing: rows.find((row) => row.required && row.photos.length === 0)?.position,

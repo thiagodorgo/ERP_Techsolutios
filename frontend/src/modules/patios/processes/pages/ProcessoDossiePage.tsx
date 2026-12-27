@@ -5,6 +5,7 @@ import { Link, useLocation, useParams, useSearchParams } from "react-router-dom"
 
 import { PageHeader, StaleDataBanner, StatePanel, StatusPill } from "../../../../components/patterns";
 import { Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
+import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../components/vehicle-drawing";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../../appearance";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
@@ -51,10 +52,10 @@ import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieView
 import { deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
+import { useVehicleType } from "../useVehicleType";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useDossieIndicators, useProcessDossie } from "../useProcessDossie";
 import { useYardTransferReach } from "../useYardTransfers";
-import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
 
 // B-LEG-M01-04 (fatia 04b) — a Ficha do processo sai com as 3 aparências aprovadas
 // (`screen-refs/processo-dossie-3opcoes.reference.html`; D-TELAS-SAEM-COM-TRES, D-APARENCIA-POR-USUARIO). Este arquivo é
@@ -113,7 +114,7 @@ export function ProcessoDossiePage() {
   const [exitModalOpen, setExitModalOpen] = useState(false);
   const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
   const [exitDismissed, setExitDismissed] = useState<string | null>(null);
-  const [vehicleTypeName, setVehicleTypeName] = useState<string | null>(null);
+  const vehicleType = useVehicleType(context, process?.vehicleTypeId);
   // B-FECHA-RECEPCAO-TELA — a janela da recepção guarda o veículo de quando foi aberta e fica FORA da vista: a releitura
   // de fundo que falha (rede, 401, 403) tira a vista da tela, e o que está sendo digitado não pode ir junto.
   const [reception, setReception] = useState<ReceptionWindow | null>(null);
@@ -124,17 +125,6 @@ export function ProcessoDossiePage() {
   const persistedExit = process && exitDismissed !== process.id ? process.exitAct ?? null : null;
   const shownExit = persistedExit ?? exitAct;
 
-  useEffect(() => {
-    if (!process?.vehicleTypeId) {
-      setVehicleTypeName(null);
-      return;
-    }
-    let active = true;
-    void listVehicleTypesFromApi(context, { limit: 100 }).then((data) => {
-      if (active) setVehicleTypeName(data.items.find((item) => item.id === process.vehicleTypeId)?.name ?? null);
-    });
-    return () => { active = false; };
-  }, [context, process?.vehicleTypeId]);
 
   // B-LEG-M01-04 (04b) — as ações do detalhe da lista chegam por `?acao=`: abrem o mesmo modal do cabeçalho, uma vez,
   // depois que a ficha (e a vaga atual) carregaram, e só para quem tem a permissão.
@@ -286,7 +276,7 @@ export function ProcessoDossiePage() {
           {canExternalLookup ? (
             <VehicleLookupPanel appearance={appearance} process={process} context={context} onFichaChanged={() => void reload()} />
           ) : null}
-          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleTypeName} />
+          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleType?.name ?? null} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
           <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance={appearance} financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} />
         </>
@@ -475,7 +465,9 @@ export function ProcessoDossiePage() {
     // A aparência é escolha PESSOAL do usuário; as três mostram os mesmos dados e as mesmas ações.
     view = (
       <InspectionReadingProvider value={inspectionReading}>
-        {appearance === "B" ? <ProcessoDossieViewB {...viewProps} /> : appearance === "C" ? <ProcessoDossieViewC {...viewProps} /> : <ProcessoDossieViewA {...viewProps} />}
+        <VehicleDrawingProvider value={vehicleType === undefined ? null : vehicleDrawingType(vehicleType)}>
+          {appearance === "B" ? <ProcessoDossieViewB {...viewProps} /> : appearance === "C" ? <ProcessoDossieViewC {...viewProps} /> : <ProcessoDossieViewA {...viewProps} />}
+        </VehicleDrawingProvider>
       </InspectionReadingProvider>
     );
   }
