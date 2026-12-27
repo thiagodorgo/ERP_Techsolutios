@@ -3695,6 +3695,18 @@ model FiscalServiceClassification {
 @@map("fiscal_service_classifications")
 }
 
+// Saldo derivado mantido exclusivamente pelos gatilhos da F19.
+model FiscalOpenOccupancy {
+  tenant_id   String @db.Uuid
+  fiscal_code String
+  scope_kind  String
+  scope_id    String @db.Uuid
+  open_count  BigInt
+
+  @@id([tenant_id, fiscal_code, scope_kind, scope_id], map: "fiscal_open_occupancy_pkey")
+  @@map("fiscal_open_occupancy")
+}
+
 // B-LEG-M07-01 — correção de imposto cria NOVA versão apontando para a anterior. Não há
 // delete nem PATCH. GROUP é materializado por organização para preservar RLS tenant-first.
 model FiscalTaxRule {

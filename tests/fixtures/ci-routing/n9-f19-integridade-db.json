@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-f19-integridade-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica o contador de ocupação fiscal no banco migrado, a porta HTTP, as escritas concorrentes e o papel de runtime."
+}

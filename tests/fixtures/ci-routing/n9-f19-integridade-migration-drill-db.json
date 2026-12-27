@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-f19-integridade-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita o backfill, o rollback transacional e as definições do catálogo em um esquema de teste com dados legados."
+}
