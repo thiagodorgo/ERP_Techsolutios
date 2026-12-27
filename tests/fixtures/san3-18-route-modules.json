@@ -206,6 +206,7 @@
  "GET /api/v1/impound-processes/:processId/settlement-receipts": "{patios}",
  "GET /api/v1/impound-processes/:processId/verify": "{patios}",
  "GET /api/v1/impound-processes/:processId/yard-checklist-comparison": "{patios}",
+ "GET /api/v1/impound-processes/:processId/yard-transfer-options": "{patios}",
  "GET /api/v1/impound-processes/auction-funnel": "{patios}",
  "GET /api/v1/impound-processes/branch-options": "{patios}",
  "GET /api/v1/impound-processes/entry-charge-preview": "{patios}",
