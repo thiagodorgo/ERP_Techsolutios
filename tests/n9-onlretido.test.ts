@@ -162,6 +162,38 @@ async function setup(dueCents = 600, captureAt = paidAt, confirmedAt = registere
 const refund400 = { refundId: "re_feb", movementId: "txn_feb", amountCents: 400, refundedAt: "2027-02-15T15:00:00Z" };
 const refund100 = { refundId: "re_mar", movementId: "txn_mar", amountCents: 100, refundedAt: "2027-03-15T15:00:00Z" };
 
+test("pagamento retido usa a data do pagamento quando há diária posterior", async () => {
+  const w = await setup(600, paidAt, new Date("2027-02-03T01:40:00Z"));
+  assert.equal(await w.refund(refund400), "settled");
+  const process = await w.impound.findProcessById(w.tenantId, w.process.id);
+  assert.ok(process);
+  w.impound.seedProcessForTests({ ...process, enteredAt: paidAt });
+  await w.charges.accrueDailyCharge({ tenantId: w.tenantId, processId: w.process.id,
+    refDate: "2027-02-01", unitAmount: "2.00", currency: "BRL", periodSeq: 1,
+    occurredAt: new Date("2027-02-02T01:40:00Z") });
+  const result = await w.apply();
+  assert.equal(result.paidAt, paidAt.toISOString());
+  assert.deepEqual(await w.apply(), result);
+});
+
+test("congelamento posterior ao pagamento continua recusado", async () => {
+  const w = await setup(600, paidAt, new Date("2027-02-03T12:00:00Z"));
+  assert.equal(await w.refund(refund400), "settled");
+  const process = await w.impound.findProcessById(w.tenantId, w.process.id);
+  assert.ok(process);
+  w.impound.seedProcessForTests({ ...process, frozenAt: new Date("2027-02-02T12:00:00Z") });
+  await assert.rejects(w.apply(), { statusCode: 422, reason: "settlement_date_before_freeze" });
+  assert.equal((await w.acts()).length, 0);
+});
+
+test("pagamento retido aplicado no mesmo dia usa a data do ingresso", async () => {
+  const w = await setup(600, paidAt, new Date("2027-02-01T12:00:00Z"));
+  assert.equal(await w.refund(refund400), "settled");
+  const result = await w.apply();
+  assert.equal(result.paidAt, paidAt.toISOString());
+  assert.deepEqual(await w.apply(), result);
+});
+
 for (const januaryClosed of [false, true]) test(
   `T-7 CA-7: aviso com devolução, E8 em A após troca para B e nova devolução${januaryClosed ? " (ON-1)" : ""}`, async () => {
   const w = await setup();
