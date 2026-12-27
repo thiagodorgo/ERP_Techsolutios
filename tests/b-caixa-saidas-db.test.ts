@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import { deriveBusinessDate, parseBusinessDate } from "../src/config/business-time.js";
@@ -341,4 +342,201 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   assert.equal(await admin.financialEntry.count({ where: { tenant_id: org.tenantId, cash_session_id: reopened.id } }), 0);
   assert.deepEqual(await admin.financialCashSession.findUniqueOrThrow({ where: { id: frozen.id } }), frozen);
 
+});
+
+// ============================================================================
+// D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA — a correção é ação EXCLUSIVA do
+// contexto Financeiro: saída paga de gaveta JÁ FECHADA é estornada por rota
+// própria (motivo 3–500 + ator autenticado), o contra-lançamento nasce FORA
+// da gaveta (sem sessão) e o fechamento (totais congelados) não muda. O
+// estorno do balcão na sessão aberta segue intocado.
+// ============================================================================
+
+type HttpReply = { status: number; body: any };
+
+async function fixtureCorrecao(prefix: string) {
+  role ??= await createEphemeralRole(admin, url);
+  const slug = `${prefix}-${randomUUID()}`;
+  const org = await createOrgWithUser(admin, { name: "Operador", slug, email: `${slug}@example.test`, password: "SenhaForte#123", roleKey: "legacy_release_operator" });
+  tenants.push(org.tenantId);
+  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Patio", address: "Endereco" } });
+  await admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
+  const account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa" } });
+  const session = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id, opening_amount: 50, opened_by: org.userId } });
+  // O Financeiro (perfil canônico `finance`) é PESSOA DISTINTA do autor da saída — M-CAIXA-CORRIGE-CARIMBO.
+  // O papel de sistema global `finance` (provisionado no before) traz `financial_entries:reverse` em role_permissions.
+  const financeUser = await admin.user.create({ data: { tenant_id: org.tenantId, name: "Financeiro", email: `fin-${slug}@example.test`, status: "active" } });
+  const financeRole = await admin.role.findFirstOrThrow({ where: { key: "finance", tenant_id: null } });
+  await admin.userRoleAssignment.create({ data: { tenant_id: org.tenantId, user_id: financeUser.id, role_id: financeRole.id } });
+  await admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: financeUser.id, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
+  const balcaoActor = { tenantId: org.tenantId, userId: org.userId, roles: [], permissions: [] } as const;
+  const service = new CashOutPaymentService(new PrismaCashOutPaymentUow(role.client));
+  const register = (amount: string, destination: string) =>
+    service.register(balcaoActor, session.id, { kind: "withdrawal", amount, destination, responsible_name: "Responsavel", client_action_id: randomUUID() });
+  return { org, slug, yard, account, session, financeUser, balcaoActor, service, register };
+}
+
+/** Porta HTTP mínima real: portão de sessão + RBAC persistente + o router do bloco (resolvers padrão). */
+async function startCorrecaoHttp() {
+  role ??= await createEphemeralRole(admin, url);
+  (globalThis as { prisma?: unknown }).prisma = role.client;
+  const [{ default: express }, auth, cashOut] = await Promise.all([
+    import("express"),
+    import("../src/modules/auth/index.js"),
+    import("../src/modules/financial-cash-sessions/cash-out.routes.js"),
+  ]);
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", auth.attachAuthenticatedActor(), cashOut.createCashOutRouter());
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const token = (userId: string, tenantId: string, email: string, roles: readonly string[]) =>
+    auth.signAccessToken({ user_id: userId, tenant_id: tenantId, email, roles: [...roles] });
+  const post = async (path: string, accessToken: string, body: unknown): Promise<HttpReply> => {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const text = await response.text();
+    try { return { status: response.status, body: JSON.parse(text) }; } catch { return { status: response.status, body: text }; }
+  };
+  return { server, token, post };
+}
+
+const fecharGaveta = async (sessionId: string, closedBy: string) => {
+  await admin.financialCashSession.update({ where: { id: sessionId }, data: { status: "closed", expected_amount: 40, counted_amount: 40, difference_amount: 0, closed_by: closedBy, closed_at: new Date() } });
+  return admin.financialCashSession.findUniqueOrThrow({ where: { id: sessionId } });
+};
+
+test("T-CAIXA-CORRIGE-FECHADO: rota financeira estorna saída paga de sessão fechada com motivo, ator e lançamento inverso fora da gaveta", { timeout: 180_000 }, async () => {
+  const fx = await fixtureCorrecao("corrige-fechado");
+  const http = await startCorrecaoHttp();
+  try {
+    const paidA = await fx.register("20.00", "Banco");
+    const paidB = await fx.register("10.00", "Outro destino");
+    assert.deepEqual([paidA.status, paidB.status], ["paid", "paid"]);
+    assert.ok(paidA.entryId && paidB.entryId);
+    const frozen = await fecharGaveta(fx.session.id, fx.org.userId);
+    const finToken = await http.token(fx.financeUser.id, fx.org.tenantId, `fin-${fx.slug}@example.test`, ["finance"]);
+
+    const correction = await http.post(`/api/v1/yard-cash-sessions/cash-outs/${paidA.id}/finance-reverse`, finToken, { reason: "Lançamento duplicado na gaveta" });
+    assert.equal(correction.status, 200, JSON.stringify(correction.body));
+    assert.equal(correction.body.data.status, "cancelled");
+    assert.ok(correction.body.data.counterEntryId);
+
+    // Contra-lançamento: FORA da gaveta, ligado ao original, autor = o financeiro AUTENTICADO (não o autor da saída), motivo gravado.
+    const counter = await admin.financialEntry.findUniqueOrThrow({ where: { id: correction.body.data.counterEntryId } });
+    assert.equal(counter.direction, "in");
+    assert.equal(counter.payment_method, "cash");
+    assert.equal(counter.cash_session_id, null);
+    assert.equal(counter.reversal_of, paidA.entryId);
+    assert.equal(Number(counter.amount), 20);
+    assert.notEqual(fx.financeUser.id, fx.org.userId);
+    assert.equal(counter.created_by, fx.financeUser.id); // M-CAIXA-CORRIGE-CARIMBO morre aqui
+    assert.match(counter.description ?? "", /Motivo: Lançamento duplicado na gaveta/);
+    assert.equal(counter.yard_id, fx.yard.id);
+    assert.equal(counter.account_id, fx.account.id);
+
+    // O original permanece, o pedido fica estornado e o fechamento congelado é idêntico, campo a campo.
+    assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: paidA.entryId } })).deleted_at, null);
+    assert.equal((await admin.cashOutRequest.findUniqueOrThrow({ where: { id: paidA.id } })).status, "cancelled");
+    assert.deepEqual(await admin.financialCashSession.findUniqueOrThrow({ where: { id: fx.session.id } }), frozen);
+    // A gaveta fechada guarda só os lançamentos originais (saída A + saída B); o inverso não entrou nela.
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: fx.org.tenantId, cash_session_id: fx.session.id } }), 2);
+
+    // Atomicidade: falha depois do cancelamento desfaz TUDO — pedido segue pago e nenhum contra-lançamento fica.
+    const realUnit = new PrismaCashOutPaymentUow(role!.client);
+    const failingUnit: CashOutPaymentUow = {
+      run: <T>(tenant: string, work: Parameters<CashOutPaymentUow["run"]>[1]) => realUnit.run(tenant, (tx) => work({
+        ...tx,
+        markCashOutReversed: async (...args) => {
+          await tx.markCashOutReversed(...args);
+          throw new Error("falha após cancelar");
+        },
+      })) as Promise<T>,
+    };
+    const finActor = { tenantId: fx.org.tenantId, userId: fx.financeUser.id, roles: [], permissions: [] } as const;
+    await assert.rejects(new CashOutPaymentService(failingUnit).reverseClosed(finActor, paidB.id, { reason: "Correção atômica" }), /falha após cancelar/);
+    assert.equal((await admin.cashOutRequest.findUniqueOrThrow({ where: { id: paidB.id } })).status, "paid");
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: fx.org.tenantId, reversal_of: paidB.entryId } }), 0);
+    assert.deepEqual(await admin.financialCashSession.findUniqueOrThrow({ where: { id: fx.session.id } }), frozen);
+  } finally {
+    http.server.close();
+  }
+});
+
+test("T-CAIXA-CORRIGE-RECUSA: exige sessão fechada, motivo e autorização; segunda correção recebe o conflito existente", { timeout: 180_000 }, async () => {
+  const fx = await fixtureCorrecao("corrige-recusa");
+  const http = await startCorrecaoHttp();
+  try {
+    const paidA = await fx.register("20.00", "Banco");
+    const paidB = await fx.register("10.00", "Outro destino");
+    assert.ok(paidA.entryId && paidB.entryId);
+    const finToken = await http.token(fx.financeUser.id, fx.org.tenantId, `fin-${fx.slug}@example.test`, ["finance"]);
+    const balcaoToken = await http.token(fx.org.userId, fx.org.tenantId, `${fx.slug}@example.test`, ["legacy_release_operator"]);
+    const pathA = `/api/v1/yard-cash-sessions/cash-outs/${paidA.id}/finance-reverse`;
+    const pathB = `/api/v1/yard-cash-sessions/cash-outs/${paidB.id}/finance-reverse`;
+
+    // Gaveta ABERTA: a ação financeira recusa; nada é gravado.
+    const openRefusal = await http.post(pathA, finToken, { reason: "Ainda aberto" });
+    assert.equal(openRefusal.status, 409);
+    assert.equal(openRefusal.body.error.reason, "cash_session_open");
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: fx.org.tenantId, reversal_of: paidA.entryId } }), 0);
+
+    // Controle: o balcão continua autorizado na sessão aberta, e o inverso dele VOLTA para a gaveta.
+    const balcao = await fx.service.reverse(fx.balcaoActor, paidA.id, { reason: "Correção no balcão" });
+    assert.equal(balcao.status, "cancelled");
+    assert.ok(balcao.counterEntryId);
+    assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: balcao.counterEntryId } })).cash_session_id, fx.session.id);
+
+    // Pedido acima do limite fica pendente; o fechamento o aceita, mas a correção exige saída PAGA.
+    const limit = new CashOutLimitService(new PrismaCashOutLimitUow(role!.client));
+    await limit.write(fx.balcaoActor, { limit_cents: 500 });
+    const pending = await fx.register("10.00", "Terceiro destino");
+    assert.equal(pending.status, "pending");
+    const frozen = await fecharGaveta(fx.session.id, fx.org.userId);
+
+    // Autorização: o perfil do balcão (sem financial_entries:reverse) não entra na ação financeira.
+    assert.equal((await http.post(pathB, balcaoToken, { reason: "Tentativa do balcão" })).status, 403);
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: fx.org.tenantId, reversal_of: paidB.entryId } }), 0);
+
+    // Motivo obrigatório, 3–500 caracteres, sem campos estranhos.
+    assert.equal((await http.post(pathB, finToken, {})).status, 422);
+    assert.equal((await http.post(pathB, finToken, { reason: "ab" })).status, 422);
+    assert.equal((await http.post(pathB, finToken, { reason: "x".repeat(501) })).status, 422);
+    assert.equal((await http.post(pathB, finToken, { reason: "Motivo válido", extra: 1 })).status, 422);
+    assert.equal((await http.post(pathB, finToken, { reason: "   " })).status, 422);
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: fx.org.tenantId, reversal_of: paidB.entryId } }), 0);
+
+    // Saída não paga (pendente na gaveta fechada): 409, nada gravado.
+    const unpaid = await http.post(`/api/v1/yard-cash-sessions/cash-outs/${pending.id}/finance-reverse`, finToken, { reason: "Pedido pendente" });
+    assert.equal(unpaid.status, 409);
+    assert.equal(unpaid.body.error.reason, "cash_out_not_paid");
+
+    // Duas correções AO MESMO TEMPO: uma estorna, a outra recebe o conflito existente, sem lançamento extra.
+    const race = await Promise.all([http.post(pathB, finToken, { reason: "Correção um" }), http.post(pathB, finToken, { reason: "Correção dois" })]);
+    assert.deepEqual(race.map((item) => item.status).sort((x, y) => x - y), [200, 409]);
+    assert.equal(race.find((item) => item.status === 409)?.body.error.reason, "already_reversed");
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: fx.org.tenantId, reversal_of: paidB.entryId } }), 1);
+    assert.equal((await admin.cashOutRequest.findUniqueOrThrow({ where: { id: paidB.id } })).status, "cancelled");
+
+    // Segunda correção da saída já estornada no balcão: o MESMO conflito existente, sem lançamento extra.
+    const repeat = await http.post(pathA, finToken, { reason: "De novo" });
+    assert.equal(repeat.status, 409);
+    assert.equal(repeat.body.error.reason, "already_reversed");
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: fx.org.tenantId, reversal_of: paidA.entryId } }), 1);
+
+    // Alcance de pátio no servidor: o financeiro sem alcance não vê a saída (404, não 409).
+    await admin.userAccessScope.deleteMany({ where: { tenant_id: fx.org.tenantId, user_id: fx.financeUser.id } });
+    const outOfScope = await http.post(`/api/v1/yard-cash-sessions/cash-outs/${pending.id}/finance-reverse`, finToken, { reason: "Sem alcance" });
+    assert.equal(outOfScope.status, 404);
+    assert.equal(outOfScope.body.error.reason, "cash_out_not_found");
+
+    // Em toda a rodada de recusas o fechamento congelado ficou intacto.
+    assert.deepEqual(await admin.financialCashSession.findUniqueOrThrow({ where: { id: fx.session.id } }), frozen);
+  } finally {
+    http.server.close();
+  }
 });

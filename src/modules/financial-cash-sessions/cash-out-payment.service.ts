@@ -36,6 +36,8 @@ export interface CashOutPaymentTransaction {
   lockFinancialPeriod(tenantId: string, period: string): Promise<void>;
   findSessionWithYard(tenantId: string, sessionId: string): Promise<{ readonly session: FinancialCashSession } | undefined>;
   findOpenForUpdate(tenantId: string, sessionId: string): Promise<FinancialCashSession | undefined>;
+  /** Operação explícita da correção do Financeiro: a sessão original FECHADA, presa para atualização. */
+  findClosedSessionForUpdate(tenantId: string, sessionId: string): Promise<FinancialCashSession | undefined>;
   canAccessYard(tenantId: string, userId: string, yardId: string): Promise<boolean>;
   lockYardForCashOut(tenantId: string, yardId: string): Promise<void>;
   resolveScopeYards(tenantId: string, userId: string): Promise<{ readonly organizationWide: boolean; readonly yardIds: readonly string[] }>;
@@ -62,6 +64,8 @@ export interface CashOutPaymentTransaction {
   createCashOutEntry(tenantId: string, session: FinancialCashSession, userId: string, input: CashOutInput, requestId: string, now: Date): Promise<string>;
   markCashOutPaid(tenantId: string, requestId: string, entryId: string): Promise<CashOutResult>;
   reverseCashOutEntry(tenantId: string, session: FinancialCashSession, requestId: string, entryId: string, userId: string, reason: string, at: Date): Promise<string>;
+  /** Correção do Financeiro: contra-lançamento SEM sessão (`withoutCashSession`); o fechamento congelado não muda. */
+  reverseClosedCashOutEntry(tenantId: string, session: FinancialCashSession, requestId: string, entryId: string, userId: string, reason: string, at: Date): Promise<string>;
   markCashOutReversed(tenantId: string, requestId: string, entryId: string): Promise<CashOutResult>;
 }
 
@@ -190,6 +194,49 @@ export class CashOutPaymentService {
       if (locked.status !== "paid" || !locked.entryId) throw new FinancialCashSessionError(409, "cash_out_not_paid", "Saída não paga.");
       const now = cashOutBusinessInstant(period);
       const counterEntryId = await ctx.reverseCashOutEntry(actor.tenantId, session, locked.id, locked.entryId, actor.userId, reason, now);
+      const result = await ctx.markCashOutReversed(actor.tenantId, locked.id, locked.entryId);
+      return { ...result, counterEntryId };
+    });
+  }
+
+  /**
+   * Correção do Financeiro (D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA): saída paga de gaveta JÁ FECHADA.
+   * Ação exclusiva do contexto financeiro — a rota cobra `financial_entries:reverse` (perfil canônico
+   * `finance`); aqui o servidor ainda confere o alcance de pátio e o casamento pedido/lançamento/sessão.
+   * O contra-lançamento nasce SEM sessão (`withoutCashSession`): o fechamento e seus totais congelados
+   * não mudam, e o dinheiro aparece no dia do acerto, com o ator autenticado e o motivo como autoria
+   * durável. O balcão continua estornando a própria saída na sessão aberta (`reverse` acima).
+   */
+  async reverseClosed(actor: FinancialCashSessionActor, requestId: string, body: Record<string, unknown>): Promise<CashOutResult> {
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (Object.keys(body).some((key) => key !== "reason") || reason.length < 3 || reason.length > 500) {
+      throw new FinancialCashSessionError(422, "cash_out_reason_invalid", "Motivo inválido.");
+    }
+    return runCashOutWithPeriod(this.uow, actor.tenantId, async (ctx, period) => {
+      await ctx.lockCashOutLimit(actor.tenantId);
+      await ctx.lockActorScope(actor.tenantId, actor.userId);
+      await ctx.lockFinancialPeriod(actor.tenantId, period);
+      const found = await ctx.findCashOutById(actor.tenantId, requestId);
+      if (!found || !(await ctx.canAccessYard(actor.tenantId, actor.userId, found.yardId))) {
+        throw new FinancialCashSessionError(404, "cash_out_not_found", "Saída não encontrada.");
+      }
+      const session = await ctx.findClosedSessionForUpdate(actor.tenantId, found.cashSessionId); // CASH_OUT_CORRECTION_CLOSED_SESSION
+      if (!session || session.yardId !== found.yardId) {
+        const existing = await ctx.findSessionWithYard(actor.tenantId, found.cashSessionId);
+        if (!existing || existing.session.yardId !== found.yardId) {
+          throw new FinancialCashSessionError(404, "cash_out_not_found", "Saída não encontrada.");
+        }
+        throw new FinancialCashSessionError(409, "cash_session_open", "O caixa está aberto; quem estorna é o balcão.");
+      }
+      await ctx.lockYardForCashOut(actor.tenantId, found.yardId);
+      const locked = await ctx.findCashOutForUpdate(actor.tenantId, requestId);
+      if (!locked || locked.yardId !== found.yardId || locked.cashSessionId !== session.id || locked.requestedBy !== found.requestedBy) {
+        throw new FinancialCashSessionError(404, "cash_out_not_found", "Saída não encontrada.");
+      }
+      if (locked.status === "cancelled") throw new FinancialCashSessionError(409, "already_reversed", "Saída já estornada.");
+      if (locked.status !== "paid" || !locked.entryId) throw new FinancialCashSessionError(409, "cash_out_not_paid", "Saída não paga.");
+      const now = cashOutBusinessInstant(period);
+      const counterEntryId = await ctx.reverseClosedCashOutEntry(actor.tenantId, session, locked.id, locked.entryId, actor.userId, reason, now);
       const result = await ctx.markCashOutReversed(actor.tenantId, locked.id, locked.entryId);
       return { ...result, counterEntryId };
     });
