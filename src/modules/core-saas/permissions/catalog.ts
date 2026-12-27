@@ -1086,6 +1086,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   // administradores recebem a chave de tela (a rota/menu continuam exigindo tow_drivers:read). Ref: a regra
   // geral do dono para telas de cadastro dos administradores (mesma fonte de costCenters/financialClassifications).
   { permission: "screen:registry.guincheiros", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
+  // F19 — Configuração fiscal: tela de cadastro pela mesma regra; ler e gravar seguem em fiscal_config:manage, que os três já têm.
+  { permission: "screen:tenant.fiscalConfiguration", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
   { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },
   { permission: "damages:approve_discount", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2027" },
   { permission: "purchase_orders:approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2193" },

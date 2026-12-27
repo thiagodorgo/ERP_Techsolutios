@@ -28,6 +28,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:finance.charges",
   "screen:finance.invoices",
   "screen:finance.fiscalDocuments",
+  "screen:tenant.fiscalConfiguration",
   "screen:finance.payments",
   "screen:finance.cheques",
   "screen:finance.period_closes",

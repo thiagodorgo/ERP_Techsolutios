@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-fiscal-configuration-screen-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere no PostgreSQL os dez perfis persistidos que recebem a tela Configuração fiscal e a reaplicação sem duplicar concessões."
+}
