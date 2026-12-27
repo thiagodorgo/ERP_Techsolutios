@@ -227,6 +227,12 @@ async function montarCenario(conexao: string) {
     const usuario = (papel: string) =>
       admin.user.create({ data: { tenant_id: tenant.id, name: `${papel} ${nome} ${sufixo}`, email: `b-danoaprov-${papel}-${nome}-${sufixo}@example.com` } });
     const [registrador, motorista, aprovador] = [await usuario("registrador"), await usuario("motorista"), await usuario("aprovador")];
+    await admin.userAccessScope.create({
+      data: {
+        tenant_id: tenant.id, user_id: aprovador.id, scope_type: "ORGANIZATION",
+        created_by: aprovador.id, updated_by: aprovador.id,
+      },
+    });
     const veiculo = await admin.vehicle.create({ data: { tenant_id: tenant.id, plate: `DANO-${nome}-${sufixo}`.slice(0, 20), model: "Fiorino" } });
     const perfil = await admin.operatorProfile.create({ data: { tenant_id: tenant.id, user_id: motorista.id, full_name: `Motorista ${nome} ${sufixo}` } });
     return {

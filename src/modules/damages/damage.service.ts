@@ -15,6 +15,7 @@ import {
   type DamageAttachmentUpload,
 } from "./damage-attachment.storage.js";
 import { InMemoryDamageRepository, type DamageRepository } from "./damage.repository.js";
+import { assertDamageDiscountResponsibleAccess, damageNotFound } from "./damage-discount-access.js";
 import type {
   Damage,
   DamageActorContext,
@@ -407,8 +408,9 @@ export class DamageService {
     const decision = parseDiscountDecision(body.decision);
     const decidedStatus = decision === "charge" ? "approved" : "rejected";
 
-    // 2) 404 uniforme (outra organização ou inexistente).
+    // 2) Confere o alcance antes de expor o estado da decisão ou o extrato em um replay.
     const damage = await this.getEntity(actor, damageId);
+    await assertDamageDiscountResponsibleAccess(actor, this.references, damage.responsibleOperatorProfileId);
 
     // 3) Replay idempotente / conflito de ação (mesmo damageId já decidido).
     if (damage.discountStatus === "approved" || damage.discountStatus === "rejected") {
@@ -442,7 +444,6 @@ export class DamageService {
     }
 
     // 6/7) termos do cobrar ou motivo do não cobrar.
-    let operatorProfileId: string | undefined;
     let amount: number | undefined;
     let installmentTotal: number | undefined;
     let firstDueDate: Date | undefined;
@@ -463,7 +464,6 @@ export class DamageService {
       installmentTotal = parseResponsibleInstallmentTotal(rawInstallments);
       firstDueDate = parseResponsibleFirstDueDate(rawFirstDueDate) as Date;
       this.assertChargeable(damage.custoReal, amount);
-      operatorProfileId = damage.responsibleOperatorProfileId; // pending ⇒ motorista presente (CA-01/CA-02).
     } else {
       reason = parseDiscountReason(body.reason);
       if (reason.length < DAMAGE_DISCOUNT_REASON_MIN) {
@@ -481,7 +481,7 @@ export class DamageService {
       userId: actor.userId,
       actionId,
       decision,
-      operatorProfileId,
+      operatorProfileId: damage.responsibleOperatorProfileId,
       amount,
       installmentTotal,
       firstDueDate,
@@ -609,7 +609,7 @@ export class DamageService {
     const damage = await this.repository.findById(actor.tenantId, parseRequiredUuid(damageId, "damageId"));
 
     if (!damage) {
-      throw new DamageError(404, "DAMAGE_NOT_FOUND", "not_found", "Damage was not found.");
+      throw damageNotFound();
     }
 
     return damage;

@@ -1,8 +1,11 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
+import { PrismaOperatorProfileRepository } from "../operator-profiles/operator-profile-prisma.repository.js";
 import { createProfessionalStatementForSourceInRepository } from "../professional-statements/professional-statement.service.js";
 import { PrismaProfessionalStatementRepository } from "../professional-statements/professional-statement-prisma.repository.js";
+import { assertDamageDiscountResponsibleAccess } from "./damage-discount-access.js";
 import type {
   CreateDamageAttachmentInput,
   CreateDamageInput,
@@ -244,11 +247,24 @@ export class RlsPrismaDamageRepository implements DamageRepository {
   async decideDiscount(input: DecideDamageDiscountInput): Promise<DecideDamageDiscountResult | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       const decidedStatus = input.decision === "charge" ? "approved" : "rejected";
+      const damage = await new PrismaDamageRepository(tx).findById(input.tenantId, input.damageId);
+      if (!damage) return undefined;
+      const profiles = new PrismaOperatorProfileRepository(tx);
+      await assertDamageDiscountResponsibleAccess(
+        input,
+        {
+          responsibleOwners: (tenantId, ids) => profiles.findByIds(tenantId, ids),
+          reachUsers: (reach) => resolveUsersReach(reach, tx),
+        },
+        damage.responsibleOperatorProfileId,
+      );
+      if (damage.responsibleOperatorProfileId !== input.operatorProfileId) return undefined;
 
       const updated = await tx.damage.updateManyAndReturn({
         where: {
           tenant_id: input.tenantId,
           id: input.damageId,
+          responsible_operator_profile_id: input.operatorProfileId ?? null,
           discount_status: "pending", is_active: true,
         },
         data: compactRecord({
@@ -296,7 +312,11 @@ export class RlsPrismaDamageRepository implements DamageRepository {
       });
       if (!record) return undefined;
       const current = mapDamageRecord(record);
-      if (current.discountDecisionActionId === input.actionId && current.discountStatus === decidedStatus) {
+      if (
+        current.responsibleOperatorProfileId === input.operatorProfileId &&
+        current.discountDecisionActionId === input.actionId &&
+        current.discountStatus === decidedStatus
+      ) {
         return { damage: current, replayed: true };
       }
       return undefined;

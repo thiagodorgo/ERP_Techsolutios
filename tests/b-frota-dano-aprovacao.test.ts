@@ -14,6 +14,7 @@ import {
   buildDamageDiscountRejectedAudit,
 } from "../src/modules/damages/damage.controller.js";
 import { toDamageDto, toDamageListDto } from "../src/modules/damages/damage.dto.js";
+import { resolveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import {
   PERMISSION_CATALOG,
   ROLE_PERMISSIONS,
@@ -67,7 +68,7 @@ type Harness = {
   readonly profileId: string;
 };
 
-async function buildHarness(): Promise<Harness> {
+async function buildHarness(reachUsers?: DamageReferenceResolvers["reachUsers"]): Promise<Harness> {
   resetProfessionalStatementRuntimeForTests();
   resetOperatorProfileRuntimeForTests();
   const profile = await createMemoryOperatorProfileService().create(managerActor, {
@@ -76,6 +77,7 @@ async function buildHarness(): Promise<Harness> {
   });
   const statementService = createMemoryProfessionalStatementService();
   const references: DamageReferenceResolvers = {
+    reachUsers,
     resolveVehicle: async (_actor, id) => id === VEHICLE_V,
     responsibleOwners: (tenantId, ids) => getMemoryOperatorProfileRepositoryForTests().findByIds(tenantId, ids),
     resolveResponsibleUser: async (actorCtx, id) => {
@@ -113,6 +115,64 @@ async function buildHarness(): Promise<Harness> {
     profileId: profile.id,
   };
 }
+
+test("T-N9 gestão do responsável na decisão do desconto e no replay", async () => {
+  const a = randomUUID();
+  const b = randomUUID();
+  const scope = (...yards: string[]) => resolveUserAccessScope(yards.map(resourceId => ({ type: "YARD", resourceId })));
+  const scopes = new Map<string, ReturnType<typeof scope>>();
+  const organization = resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]);
+  const { service, statementService, repository } = await buildHarness(async ({ actorUserId }) => ({
+    actorScope: actorUserId === approverActor.userId ? scope(a) : organization,
+    scopeOf: id => scopes.get(id) ?? scope(),
+  }));
+  const charge = { client_action_id: randomUUID(), decision: "charge", amount: 120, installment_total: 1, first_due_date: "2027-06-01" };
+  const waive = { client_action_id: randomUUID(), decision: "waive", reason: "Motivo registrado" };
+  const create = async (...yards: string[]) => {
+    const profile = await createMemoryOperatorProfileService().create(managerActor, {
+      user_id: randomUUID(), full_name: "Profissional",
+    });
+    scopes.set(profile.userId, scope(...yards));
+    return service.create(managerActor, baseBody({ responsible_operator_profile_id: profile.id, custo_real: 300 }));
+  };
+  const entries = (id: string) => statementService.findActiveBySource(managerActor, "damage", id);
+
+  for (const [yards, error] of [
+    [[b], { statusCode: 404, reason: "not_found" }],
+    [[a, b], { statusCode: 403, reason: "target_not_manageable" }],
+  ] as const) {
+    const damage = await create(...yards);
+    for (const action of [charge, waive]) {
+      await assert.rejects(
+        service.decideDiscount(approverActor, damage.id, action),
+        error,
+        `responsável ${yards.length === 1 ? "B" : "A+B"}, decisão ${action.decision}`,
+      );
+      assert.equal((await repository.findById(TENANT, damage.id))?.discountStatus, "pending");
+      assert.equal((await entries(damage.id)).length, 0);
+    }
+  }
+  const local = await create(a);
+  const first = await service.decideDiscount(approverActor, local.id, charge);
+  assert.equal(first.damage.discountStatus, "approved");
+  assert.equal(first.statementDebit?.totalAmount, 120);
+  const saved = await entries(local.id);
+  assert.equal(saved.length, 1);
+  assert.equal((await service.decideDiscount(approverActor, local.id, charge)).damage.discountStatus, "approved");
+  assert.deepEqual(await entries(local.id), saved);
+
+  const shared = await create(a, b);
+  const organizationApprover = { ...approverActor, userId: randomUUID() };
+  assert.equal((await service.decideDiscount(organizationApprover, shared.id, charge)).damage.discountStatus, "approved");
+  const sharedEntries = await entries(shared.id);
+  assert.equal(sharedEntries.length, 1);
+  await assert.rejects(service.decideDiscount(approverActor, shared.id, charge), { statusCode: 403, reason: "target_not_manageable" });
+  assert.deepEqual(await entries(shared.id), sharedEntries);
+
+  const waived = await create(a);
+  assert.equal((await service.decideDiscount(approverActor, waived.id, waive)).damage.discountStatus, "rejected");
+  assert.equal((await entries(waived.id)).length, 0);
+});
 
 // ---------- CA-01 · T-01: o dano declara quem estava com a viatura ----------
 

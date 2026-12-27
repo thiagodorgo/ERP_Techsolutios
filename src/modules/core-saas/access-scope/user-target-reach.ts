@@ -68,7 +68,7 @@ export async function resolveUsersReach(input: {
   readonly userIds: readonly string[];
 }, transaction?: Prisma.TransactionClient): Promise<UsersReach> {
   const nobody = resolveUserAccessScope([]);
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+  if (!transaction && env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return { actorScope: { ...nobody, organizationWide: true }, scopeOf: () => nobody };
   }
   const userIds = [...new Set([input.actorUserId, ...input.userIds].map((id) => id.toLowerCase()))].filter((id) => UUID_RE.test(id));

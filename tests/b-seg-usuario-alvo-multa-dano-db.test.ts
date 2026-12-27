@@ -17,7 +17,7 @@ process.env.JWT_EXPIRES_IN ??= "15m";
 
 const permissions = [
   "fines:create", "fines:update", "fines:read", "screen:fleet.fines",
-  "damages:create", "damages:update", "damages:read", "screen:fleet.damages",
+  "damages:create", "damages:update", "damages:read", "damages:approve_discount", "screen:fleet.damages",
 ];
 type Profile = { id: string; user_id: string };
 let h: SessaoRealHarness;
@@ -28,7 +28,9 @@ let b: Profile;
 let ab: Profile;
 let foreign: Profile;
 let rf: string;
+let restrictedUserId: string;
 let wide: string;
+let organizationApprover: string;
 
 async function account(tenant: string, role: string, yards: string[]) {
   const user = await novoUsuario(h, tenant, randomUUID(), role);
@@ -68,7 +70,7 @@ async function actor(role: string, yards: string[]) {
     });
   }
   const { signAccessToken } = await import("../src/modules/auth/index.js");
-  return signAccessToken({ user_id, tenant_id: tenantId, email: user.email, roles: [role] });
+  return { userId: user_id, token: await signAccessToken({ user_id, tenant_id: tenantId, email: user.email, roles: [role] }) };
 }
 
 before(async () => {
@@ -87,8 +89,9 @@ before(async () => {
   a = await profile(tenantId, [yardA.id]);
   b = await profile(tenantId, [yardB.id]);
   ab = await profile(tenantId, [yardA.id, yardB.id]);
-  rf = await actor("manager", [yardA.id]);
-  wide = await actor("manager", [yardA.id, yardB.id]);
+  ({ token: rf, userId: restrictedUserId } = await actor("manager", [yardA.id]));
+  wide = (await actor("manager", [yardA.id, yardB.id])).token;
+  organizationApprover = (await actor("manager", [])).token;
   vehicleId = (await h.admin.vehicle.create({
     data: { tenant_id: tenantId, plate: "TST" + randomUUID().slice(0, 4).toUpperCase(), model: "Guincho", base_yard_id: yardA.id },
   })).id;
@@ -106,6 +109,72 @@ async function call(token: string, method: string, path: string, body?: unknown)
   });
   return { status: result.status, body: await result.json() };
 }
+
+test("T-N9-db decisão por alcance do responsável persiste um único débito", async () => {
+  const create = async (responsible: Profile) => {
+    const result = await call(wide, "POST", "damages", {
+      vehicle_id: vehicleId, responsible_operator_profile_id: responsible.id,
+      data: "2026-06-01T10:00:00.000Z", gravidade: "moderada", descricao: "Dano lateral",
+      custo_real: 300, responsible_amount: 120, responsible_installment_total: 1,
+      responsible_first_due_date: "2027-06-01",
+    });
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    return result.body.data.id as string;
+  };
+  const charge = { client_action_id: randomUUID(), decision: "charge", amount: 120, installment_total: 1, first_due_date: "2027-06-01" };
+  const waive = { client_action_id: randomUUID(), decision: "waive", reason: "Motivo registrado" };
+  const decide = (token: string, id: string, action: typeof charge | typeof waive) =>
+    call(token, "POST", `damages/${id}/discount-decision`, action);
+  const missing = await decide(rf, randomUUID(), charge);
+  assert.equal(missing.status, 404);
+  const entries = async (id: string) => (await ledger()).filter(row => row.source_id === id);
+
+  for (const [target, status, reason] of [[b, 404, "not_found"], [ab, 403, "target_not_manageable"]] as const) {
+    const id = await create(target);
+    for (const action of [charge, waive]) {
+      const denied = await decide(rf, id, action);
+      assert.equal(denied.status, status, JSON.stringify(denied.body));
+      assert.equal(denied.body.error.reason, reason);
+      if (status === 404) assert.deepEqual(denied.body.error, missing.body.error);
+      const stored = await h.admin.damage.findFirstOrThrow({
+        where: { tenant_id: tenantId, id },
+        select: { discount_status: true, discount_decided_by: true, discount_decision_action_id: true },
+      });
+      assert.deepEqual(stored, { discount_status: "pending", discount_decided_by: null, discount_decision_action_id: null });
+      assert.deepEqual(await entries(id), []);
+    }
+  }
+
+  // Confere a revalidação no repositório, mesmo que a checagem anterior tenha aprovado.
+  const { RlsPrismaDamageRepository } = await import("../src/modules/damages/damage-prisma.repository.js");
+  const repository = new RlsPrismaDamageRepository(h.client);
+  const unmanageable = await create(ab);
+  await assert.rejects(repository.decideDiscount({
+    tenantId, userId: restrictedUserId, damageId: unmanageable, operatorProfileId: ab.id,
+    actionId: randomUUID(), decision: "charge", amount: 120, installmentTotal: 1, firstDueDate: new Date("2027-06-01"),
+  }), { statusCode: 403, reason: "target_not_manageable" });
+  assert.deepEqual(await entries(unmanageable), []);
+  assert.equal((await h.admin.damage.findFirstOrThrow({
+    where: { tenant_id: tenantId, id: unmanageable },
+  })).discount_status, "pending");
+
+  for (const [token, target] of [[rf, a], [organizationApprover, ab]] as const) {
+    const id = await create(target);
+    const reply = await decide(token, id, charge);
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    const saved = await entries(id);
+    assert.deepEqual(saved.map(row => [row.operator_profile_id, row.direction, Number(row.amount)]), [[target.id, "debit", 120]]);
+    const replay = await decide(token, id, charge);
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.deepEqual(await entries(id), saved);
+  }
+  const waived = await create(a);
+  const reply = await decide(rf, waived, waive);
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  const stored = await h.admin.damage.findFirstOrThrow({ where: { tenant_id: tenantId, id: waived } });
+  assert.equal(stored.discount_status, "rejected");
+  assert.deepEqual(await entries(waived), []);
+});
 
 async function ledger() {
   return h.admin.professionalStatementEntry.findMany({
