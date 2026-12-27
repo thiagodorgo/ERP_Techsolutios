@@ -36,6 +36,25 @@ test("teams adapter normaliza envelope de lista com paginacao", async () => {
   assert.equal(data.pagination.limit, 20);
 });
 
+test("B3b distingue líder de outro pátio de equipe sem líder", async () => {
+  const { adaptTeamResponse, adaptTeamsResponse, teamLeaderOutsideScopeLabel, teamMissingFields } =
+    await import("../src/modules/registry/teams/teams.adapter");
+  const item = { id: "team-1", name: "Equipe", leaderUserId: null, branchId: "filial" };
+  const hidden = adaptTeamResponse({ data: { ...item, leaderOutsideScope: true } })!;
+  const absent = adaptTeamResponse({ data: item })!;
+  const listed = adaptTeamsResponse({ items: [{ ...item, leaderOutsideScope: true }] }).items[0];
+  for (const team of [hidden, listed]) {
+    assert.equal(team.leaderUserId, null);
+    assert.equal(team.leaderOutsideScope, true);
+    assert.equal(teamLeaderOutsideScopeLabel(team), "Líder de outro pátio");
+    assert.deepEqual(teamMissingFields(team), []);
+    assert.deepEqual(teamMissingFields({ ...team, branchId: null }), ["filial de atuação"]);
+  }
+  assert.equal(absent.leaderOutsideScope, false);
+  assert.equal(teamLeaderOutsideScopeLabel(absent), undefined);
+  assert.deepEqual(teamMissingFields(absent), ["líder"]);
+});
+
 test("teams adapter normaliza recurso unico com membros e tolera campos ausentes", async () => {
   const { adaptTeamResponse } = await import("../src/modules/registry/teams/teams.adapter");
 

@@ -24,10 +24,14 @@ import { readChecklistStorageConfig } from "../checklists/storage/checklist-stor
 import {
   canAccessRequiredYard,
   canAccessScopedResource,
+  canManageUserTarget,
+  canReadUserTarget,
+  isSamePerson,
   resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evidence/upload-gate.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
 import { parseOptionalVehicleCategory } from "../price-tables/price-table.validators.js";
@@ -567,6 +571,7 @@ export class ImpoundService {
     private readonly closeLegacyDailies: LegacyExitDailiesCloser = closeLegacyDailiesByDefault,
     // B-FECHA-RECEPCAO-TELA F0 — DI opcional (testes); o padrão segue a persistência do processo.
     private readonly entryOptionReaders?: EntryOptionReaders,
+    private readonly resolveLateEntryReach: typeof resolveUsersReach = resolveUsersReach,
   ) {}
 
   // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
@@ -1758,8 +1763,21 @@ export class ImpoundService {
       throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "late_entry_grant_forbidden", "A autorização diária exige permissão específica.");
     }
     const requesterUserId = parseRequiredUuid(body.requester_user_id ?? body.requesterUserId, "requesterUserId");
-    if (requesterUserId === actor.userId) {
+    const sameUser = isSamePerson(requesterUserId, actor.userId);
+    if (sameUser) {
       throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "late_entry_self_approval", "O aprovador deve ser distinto do solicitante.");
+    }
+    const reach = await this.resolveLateEntryReach({
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      userIds: [requesterUserId],
+    });
+    const target = reach.scopeOf(requesterUserId);
+    if (!canReadUserTarget(reach.actorScope, target, sameUser)) { // usuario-alvo=liberacao-fora-hora
+      throw new ImpoundError(404, "NOT_FOUND", "user_not_found", "User was not found for this organization.");
+    }
+    if (!canManageUserTarget(reach.actorScope, target, sameUser)) {
+      throw new ImpoundError(403, "FORBIDDEN", "target_not_manageable", "Esta pessoa está fora do seu alcance.");
     }
     const validOn = deriveBusinessDate(parseOptionalDate(body.valid_on ?? body.validOn, "validOn") ?? new Date());
     if (validOn !== deriveBusinessDate(new Date())) {

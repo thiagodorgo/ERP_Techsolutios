@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 
 import type {
   AddTeamMemberInput,
@@ -12,11 +13,16 @@ import type {
 } from "./team.types.js";
 import { TeamError } from "./team.types.js";
 
+export type PrepareLeaderUpdate = (
+  current: Team,
+  tx?: Prisma.TransactionClient,
+) => Promise<readonly string[] | undefined>;
+
 export interface TeamRepository {
   create(input: CreateTeamInput): Promise<Team>;
   list(input: ListTeamsInput): Promise<ListTeamsResult>;
   findById(tenantId: string, teamId: string): Promise<Team | undefined>;
-  update(input: UpdateTeamInput): Promise<Team | undefined>;
+  update(input: UpdateTeamInput, prepareLeaderUpdate?: PrepareLeaderUpdate): Promise<Team | undefined>;
   addMember(input: AddTeamMemberInput): Promise<TeamMember>;
   removeMember(tenantId: string, teamId: string, userId: string): Promise<boolean>;
   reset?(): void;
@@ -77,7 +83,7 @@ export class InMemoryTeamRepository implements TeamRepository {
       .filter((team) => matchesSearch(team, input.search));
 
     return {
-      items: filtered.slice(input.offset, input.offset + input.limit).map((team) => this.toTeam(team, false)),
+      items: filtered.slice(input.offset, input.offset + input.limit).map((team) => this.toTeam(team, true)),
       total: filtered.length,
       limit: input.limit,
       offset: input.offset,
@@ -90,8 +96,18 @@ export class InMemoryTeamRepository implements TeamRepository {
     return stored?.tenantId === tenantId ? this.toTeam(stored, true) : undefined;
   }
 
-  async update(input: UpdateTeamInput): Promise<Team | undefined> {
-    const current = this.teams.get(input.teamId);
+  async update(input: UpdateTeamInput, prepareLeaderUpdate?: PrepareLeaderUpdate): Promise<Team | undefined> {
+    let current = this.teams.get(input.teamId);
+    let visibleMemberIds = input.visibleMemberIds;
+    if (prepareLeaderUpdate) {
+      // Revalida se outra gravação alterou a equipe enquanto o serviço lia o alcance.
+      while (current?.tenantId === input.tenantId) {
+        visibleMemberIds = await prepareLeaderUpdate(this.toTeam(current, true));
+        const latest = this.teams.get(input.teamId);
+        if (latest === current) break;
+        current = latest;
+      }
+    }
     if (!current || current.tenantId !== input.tenantId) return undefined;
 
     const updated: StoredTeam = {
@@ -110,7 +126,11 @@ export class InMemoryTeamRepository implements TeamRepository {
     };
     this.teams.set(updated.id, updated);
 
-    return this.toTeam(updated, false);
+    const team = this.toTeam(updated, false);
+    if (!visibleMemberIds) return team;
+    const ids = new Set(visibleMemberIds);
+    const memberCount = this.membersOf(input.tenantId, input.teamId).filter(({ userId }) => ids.has(userId)).length;
+    return { ...team, memberCount };
   }
 
   async addMember(input: AddTeamMemberInput): Promise<TeamMember> {

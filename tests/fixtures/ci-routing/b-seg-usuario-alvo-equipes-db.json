@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-usuario-alvo-equipes-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere equipes e liberação fora de hora com sessão real, alcance por pátio e contagem de membros no PostgreSQL."
+}

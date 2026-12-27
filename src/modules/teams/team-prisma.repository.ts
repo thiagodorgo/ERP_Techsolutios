@@ -12,7 +12,7 @@ import type {
   UpdateTeamInput,
 } from "./team.types.js";
 import { TeamError } from "./team.types.js";
-import type { TeamRepository } from "./team.repository.js";
+import type { PrepareLeaderUpdate, TeamRepository } from "./team.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -78,13 +78,13 @@ export class PrismaTeamRepository implements TeamRepository {
         orderBy: [{ created_at: "desc" }],
         take: input.limit,
         skip: input.offset,
-        include: { _count: { select: { members: true } } },
+        include: { members: { where: { tenant_id: input.tenantId } } },
       }),
       this.client.team.count({ where }),
     ]);
 
     return {
-      items: items.map((item) => mapTeamRecord(item, item._count.members)),
+      items: items.map((item) => mapTeamRecord(item, item.members.length, item.members.map(mapMemberRecord))),
       total,
       limit: input.limit,
       offset: input.offset,
@@ -107,15 +107,25 @@ export class PrismaTeamRepository implements TeamRepository {
     return mapTeamRecord(team, team.members.length, team.members.map(mapMemberRecord));
   }
 
-  async update(input: UpdateTeamInput): Promise<Team | undefined> {
+  async update(input: UpdateTeamInput, prepareLeaderUpdate?: PrepareLeaderUpdate): Promise<Team | undefined> {
     try {
       // B-FECHA-CADASTROS-USUARIO — equipe que é escopo de acesso não vira departamento. A trava vem ANTES e numa
       // sentença separada da contagem: assim a contagem enxerga o escopo que acabou de confirmar, e a gravação de
       // escopo concorrente (FOR SHARE em user-access-scope.service.ts) espera e relê o tipo novo.
-      if (input.type === "administrative") {
+      if (input.type === "administrative" || prepareLeaderUpdate) {
         await this.client.$queryRaw`
           SELECT id FROM teams WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.teamId}::uuid FOR UPDATE /* fecha-cadusu team-type-lock */
         `;
+      }
+
+      let visibleMemberIds = input.visibleMemberIds;
+      if (prepareLeaderUpdate) {
+        const current = await this.findById(input.tenantId, input.teamId);
+        if (!current) return undefined;
+        visibleMemberIds = await prepareLeaderUpdate(current, this.client);
+      }
+
+      if (input.type === "administrative") {
         const scopes = await this.client.userAccessScope.count({
           where: { tenant_id: input.tenantId, team_id: input.teamId, scope_type: "TEAM" },
         });
@@ -141,7 +151,11 @@ export class PrismaTeamRepository implements TeamRepository {
       if (!updated[0]) return undefined;
 
       const memberCount = await this.client.teamMember.count({
-        where: { tenant_id: input.tenantId, team_id: input.teamId },
+        where: {
+          tenant_id: input.tenantId,
+          team_id: input.teamId,
+          ...(visibleMemberIds && { user_id: { in: [...visibleMemberIds] } }),
+        },
       });
 
       return mapTeamRecord(updated[0], memberCount);
@@ -193,8 +207,10 @@ export class RlsPrismaTeamRepository implements TeamRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaTeamRepository(tx).findById(tenantId, teamId));
   }
 
-  update(input: UpdateTeamInput): Promise<Team | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaTeamRepository(tx).update(input));
+  update(input: UpdateTeamInput, prepareLeaderUpdate?: PrepareLeaderUpdate): Promise<Team | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
+      new PrismaTeamRepository(tx).update(input, prepareLeaderUpdate),
+    );
   }
 
   addMember(input: AddTeamMemberInput): Promise<TeamMember> {

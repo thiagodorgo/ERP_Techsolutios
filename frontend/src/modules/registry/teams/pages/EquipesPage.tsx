@@ -20,7 +20,7 @@ import {
   getTeamStatusLabel,
   getTeamTypeLabel,
   getTeamStatusTone,
-  isAdministrativeTeam, teamMissingFields } from "../teams.adapter";
+  isAdministrativeTeam, teamLeaderOutsideScopeLabel, teamMissingFields } from "../teams.adapter";
 import { getTeam, listTenantUsers, updateTeam } from "../teams.service";
 import type { Team, TeamsFilters, TeamsStatusFilter, TenantUser } from "../teams.types";
 import { useTeams } from "../useTeams";
@@ -144,7 +144,7 @@ function EquipesContent() {
   }
 
   function resolveLeader(team: Team): string {
-    if (!team.leaderUserId) return "—";
+    if (!team.leaderUserId) return teamLeaderOutsideScopeLabel(team) ?? "—";
     // Distingue "sem líder" de "líder não resolvido" (ex.: lista de usuários indisponível).
     return usersById.get(team.leaderUserId) ?? "Líder indisponível";
   }
