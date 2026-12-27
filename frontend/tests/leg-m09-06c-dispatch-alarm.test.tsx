@@ -229,3 +229,76 @@ test("B-J5 CA-03: erro de receive preserva chamado e sucesso relê", async () =>
   receiveStatus = 200;
   queue = [item(CALL)];
 });
+
+// Uma batida do relógio de 10 s.
+const tick = async () => {
+  await act(async () => {
+    for (const interval of [...dom.intervals]) if (interval.ms === 10_000) interval.fn();
+  });
+  await settle();
+};
+
+test("B-J5 CA-04: alarme toca uma vez só após opt-in e ID novo", async () => {
+  queue = [item(CALL)];
+  alarmPreference = false;
+  beeps = 0;
+  const first = await mount([READ]);
+  await tick();
+  assert.equal(beeps, 0, "a primeira leitura é silenciosa");
+  queue = [item(id(2)), item(CALL)];
+  await tick();
+  assert.equal(beeps, 0, "desligado não toca");
+
+  await fire(button(first.container, /Ligar o som/), "onClick");
+  assert.deepEqual(calls.find((call) => call.method === "PUT")?.body, { alarmSound: true });
+  await tick();
+  assert.equal(beeps, 0, "o que já era conhecido não toca");
+  queue = [item(id(3)), item(id(2)), item(CALL)];
+  await tick();
+  assert.equal(beeps, 1);
+  queue = [item(CALL), item(id(3)), item(id(2))];
+  await tick();
+  listStatus = 500;
+  await tick();
+  assert.match(text(first.container), /desatualizad/i);
+  assert.equal(rows(first.container).length, 3, "a falha de fundo mantém o que está na tela");
+  listStatus = 200;
+  await tick();
+  assert.equal(beeps, 1, "reordenar, falhar e reler não toca de novo");
+
+  await fire(button(first.container, /Som ligado/), "onClick");
+  queue = [item(id(4)), ...queue];
+  await tick();
+  assert.equal(beeps, 1, "desligado de novo não toca");
+  await first.unmount();
+
+  // Preferência ligada no servidor: sem gesto neste navegador, nada toca.
+  alarmPreference = true;
+  queue = [item(CALL)];
+  const second = await mount([READ]);
+  queue = [item(id(5)), item(CALL)];
+  await tick();
+  assert.equal(beeps, 1);
+  await fire(button(second.container, /Ativar o som neste navegador/), "onClick");
+  queue = [item(id(6)), ...queue];
+  await tick();
+  assert.equal(beeps, 2);
+  await second.unmount();
+  queue = [item(CALL)];
+  alarmPreference = false;
+});
+
+test("B-J5 CA-05: polling não sobrepõe e aborta no unmount", async () => {
+  holdList = true;
+  const { unmount } = await mount([READ]);
+  const open = listCalls().length;
+  assert.equal(open, 1);
+  await tick();
+  await tick();
+  assert.equal(listCalls().length, open, "com uma leitura em voo, a batida não pede outra");
+  const pending = listCalls()[0]!;
+  assert.equal(pending.signal?.aborted, false);
+  await unmount();
+  assert.equal(pending.signal?.aborted, true, "sair (ou trocar de organização) cancela a leitura");
+  holdList = false;
+});

@@ -48,3 +48,14 @@ export async function mergeRemoval(
   };
   return adaptDetail(await apiRequest<unknown>(path(id, "/merge"), { ...context, method: "POST", body }));
 }
+
+/** Preferência pessoal do som de chamado novo, guardada no servidor. */
+export async function getAlarmSound(context: RequestsApiContext): Promise<boolean> {
+  if (isMockMode()) return false;
+  const response = await apiRequest<{ data?: { alarmSound?: unknown } }>("/authority-removals/preferences", context);
+  return response.data?.alarmSound === true;
+}
+
+export async function saveAlarmSound(context: RequestsApiContext, alarmSound: boolean): Promise<void> {
+  await apiRequest<unknown>("/authority-removals/preferences", { ...context, method: "PUT", body: { alarmSound } });
+}

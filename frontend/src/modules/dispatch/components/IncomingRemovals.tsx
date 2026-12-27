@@ -1,6 +1,6 @@
 import { CheckCircle2, Inbox, BellRing, ListChecks } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { DenseTable } from "../../../components/dense-list";
@@ -13,7 +13,9 @@ import { RequestDetail } from "../../patios/requests/components/RequestDetail";
 import type { TriageEdits } from "../../patios/requests/components/RequestDetail";
 import { PENDING_LABELS } from "../../patios/requests/requests.adapter";
 import type { RemovalItem } from "../../patios/requests/requests.types";
+import { createAlarmSound } from "../alarm-sound";
 import { useIncomingRemovals } from "../useIncomingRemovals";
+import { AlarmSoundToggle } from "./AlarmSoundToggle";
 
 // Chamados das autoridades dentro do Console: blocos que filtram e linha que abre o detalhe (D-PADRAO-BLOCOS-CLICAVEIS).
 // A triagem e o aceite são os MESMOS de "Pedidos das autoridades" (RequestDetail). O servidor decide a permissão.
@@ -71,7 +73,15 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
 
 export function IncomingRemovals() {
   const { can } = usePermissions();
-  const { items, total, loading, error, denied, stale, lastUpdatedAt, context, refresh } = useIncomingRemovals();
+  const [sound] = useState(createAlarmSound);
+  useEffect(() => () => sound.close(), [sound]);
+  const soundOn = useRef(false);
+  const setSoundOn = useCallback((active: boolean) => {
+    soundOn.current = active;
+  }, []);
+  const { items, total, loading, error, denied, stale, lastUpdatedAt, context, refresh } = useIncomingRemovals((count) => {
+    if (soundOn.current) sound.play(count);
+  });
   const [focus, setFocus] = useState<Focus | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [edits, setEdits] = useState<Readonly<Record<string, TriageEdits>>>({});
@@ -112,7 +122,15 @@ export function IncomingRemovals() {
           })}
         </div>
       )}
-      <Card title="Chamados das autoridades" action={<Link className="pat-link" to="/patios/pedidos">Ver todos os pedidos</Link>}>
+      <Card
+        title="Chamados das autoridades"
+        action={
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 12, flexWrap: "wrap", justifyContent: "flex-end" }}>
+            {denied || !context.ready ? null : <AlarmSoundToggle context={context} sound={sound} onActive={setSoundOn} />}
+            <Link className="pat-link" to="/patios/pedidos">Ver todos os pedidos</Link>
+          </span>
+        }
+      >
         {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
         {focus ? (
           <p style={{ margin: "0 0 8px", display: "flex", gap: 8, alignItems: "center", fontSize: "var(--text-sm)" }}>
