@@ -3050,17 +3050,10 @@ function createDefaultReferenceResolvers(): WorkOrderReferenceResolvers {
         return false;
       }
     },
-    // F2 R2.3 — reuses the maintenance default service singleton so an OS-facing
-    // availability check sees maintenance orders created via the API. Fails open
-    // (available) on any error so maintenance never blocks OS creation spuriously.
+    // F2 R2.3 — disponibilidade vem da manutenção; falha de leitura não autoriza despacho.
     hasActiveMaintenance: async (actor, id) => {
-      try {
-        const service = await createDefaultMaintenanceOrderService();
-
-        return await service.hasActiveMaintenance(actor, id);
-      } catch {
-        return false;
-      }
+      const service = await createDefaultMaintenanceOrderService();
+      return service.hasActiveMaintenance(actor, id);
     },
     resolveCustomerSummary: (actor, id) =>
       resolveEntitySummary(createDefaultCustomerService, actor, id, (customer) => ({

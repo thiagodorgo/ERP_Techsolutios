@@ -1363,6 +1363,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /vehicles/:vehicleId",
   ]),
   ...area({
+    area: "oficina-por-patio", class: "SEPARA", owner: null,
+    reach: ["maintenance_orders:update", "maintenance_orders:workshop", "screen:fleet.maintenance"],
+    evidence: "tests/b-frota-compras-db.test.ts",
+  }, [
+    "POST /maintenance-orders/:maintenanceOrderId/workshop",
+  ]),
+  ...area({
     area: "frota", class: "DA_ORGANIZACAO", owner: null,
     reach: [
       "damages:approve_discount", "damages:create", "damages:read", "damages:update", "fines:create",

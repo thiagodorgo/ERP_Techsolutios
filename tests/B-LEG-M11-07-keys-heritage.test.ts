@@ -69,7 +69,7 @@ const LEGACY_IMPORT_RUN_TENANT_ONLY: readonly string[] = ["legacy_import:run"];
 
 // B-FROTA-COMPRAS fatia (a) — `suppliers:workshop` nasce BLOQUEADA (D-DONO-1312-SEM-PERMISSAO-NAO-APARECE):
 // fora de DEFAULT_ADMIN_PERMISSIONS, então nenhum dos três administradores a deriva; só concessão explícita.
-const SUPPLIERS_WORKSHOP_BORN_BLOCKED: readonly string[] = ["suppliers:workshop"];
+const WORKSHOP_KEYS_BORN_BLOCKED: readonly string[] = ["suppliers:workshop", "maintenance_orders:workshop"];
 
 // B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — `damages:approve_discount` nasce BLOQUEADA para
 // super_admin e platform_admin (fora de DEFAULT_ADMIN_PERMISSIONS), mas tenant_admin a recebe por inserção
@@ -114,7 +114,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...AUCTION_SEND_LOT_BORN_BLOCKED,
         ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
         ...LEGACY_IMPORT_RUN_TENANT_ONLY,
-        ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
+        ...WORKSHOP_KEYS_BORN_BLOCKED,
         ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
         ...PURCHASE_QUOTE_KEYS_BORN_BLOCKED,
         ...PURCHASE_ORDER_KEYS_BORN_BLOCKED,
@@ -138,7 +138,7 @@ const expectedTenantAdmin = withoutFleetScreens(
       !delegatedOnly().has(key) &&
       !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
       !CATALOG_ONLY_NO_ROLE.includes(key) &&
-      !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key) &&
+      !WORKSHOP_KEYS_BORN_BLOCKED.includes(key) &&
       !PURCHASE_QUOTE_KEYS_BORN_BLOCKED.includes(key) &&
       !PURCHASE_ORDER_TENANT_BLOCKED.includes(key) &&
       !AUCTION_PICKUP_REVOKE_INDIVIDUAL.includes(key),

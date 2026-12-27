@@ -1,6 +1,6 @@
 import { Router, type Response } from "express";
 
-import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createPersistentRbacContextMiddleware, type PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
@@ -21,17 +21,19 @@ export const MAINTENANCE_ORDER_PERMISSIONS = {
   read: "maintenance_orders:read",
   create: "maintenance_orders:create",
   update: "maintenance_orders:update",
+  workshop: "maintenance_orders:workshop",
 } as const;
 const MAINTENANCE_SCREEN_PERMISSION = "screen:fleet.maintenance" as const;
 
 export function createMaintenanceOrderRouter(
   resolveService: MaintenanceOrderServiceResolver = createDefaultMaintenanceOrderService,
+  resolveAuthorization?: PersistentAuthorizationResolver,
 ): Router {
   const router = Router();
   const controller = new MaintenanceOrderController(resolveService);
 
   router.use(tenantContextMiddleware);
-  router.use(createPersistentRbacContextMiddleware());
+  router.use(createPersistentRbacContextMiddleware({ resolveAuthorization }));
 
   router.get(
     "/maintenance-orders",
@@ -77,6 +79,16 @@ export function createMaintenanceOrderRouter(
     requirePermission(MAINTENANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
+    }),
+  );
+
+  router.post(
+    "/maintenance-orders/:maintenanceOrderId/workshop",
+    requirePermission(MAINTENANCE_ORDER_PERMISSIONS.update),
+    requirePermission(MAINTENANCE_ORDER_PERMISSIONS.workshop),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.workshop(request));
     }),
   );
 

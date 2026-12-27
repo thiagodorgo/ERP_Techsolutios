@@ -22,10 +22,15 @@ export type MaintenanceOrderActorContext = {
   readonly permissions: readonly Permission[];
 };
 
+export type WorkshopStatus = "scheduled" | "confirmed" | "in_service" | "done" | "canceled";
+
 export type MaintenanceOrder = {
   readonly id: string;
   readonly tenantId: string;
   readonly vehicleId: string;
+  readonly workshopStatus?: WorkshopStatus;
+  readonly vehicleStoppedAt?: Date;
+  readonly vehicleRestoredAt?: Date;
   readonly type: MaintenanceType;
   readonly status: MaintenanceStatus;
   readonly scheduledFor?: Date;

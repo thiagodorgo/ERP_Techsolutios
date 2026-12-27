@@ -2,11 +2,19 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import express from "express";
 import test, { after } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { attachAuthenticatedActor, signAccessToken } from "../src/modules/auth/index.js";
+import { createPersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createMaintenanceOrderRouter } from "../src/modules/maintenance-orders/maintenance-order.routes.js";
+import { createYardAreaGate } from "../src/modules/navigation/yard-area-gate.middleware.js";
+import { RlsPrismaVehicleRepository } from "../src/modules/vehicles/vehicle-prisma.repository.js";
 import { RlsPrismaMaintenanceOrderRepository } from "../src/modules/maintenance-orders/maintenance-order-prisma.repository.js";
 import {
   MaintenanceOrderService,
@@ -519,9 +527,162 @@ if (!connectionString) {
     }
   });
 
+
+  test("[CA-06] T-06-db agendamento para o veículo e restaura ao concluir", async () => {
+    const w = await world();
+    const shop = await w.suppliers.create(w.org, completeSupplier(w.branch, { name: "Oficina", isWorkshop: true }));
+    const reviewer = await w.user([{ type: "ORGANIZATION", resourceId: null }]);
+    const actor = { ...reviewer, permissions: [...reviewer.permissions, "maintenance_orders:workshop"] } as MaintenanceOrderActorContext;
+    const service = new MaintenanceOrderService(w.repository, {
+      resolveVehicle: async (a, id) => a.tenantId === w.tenantId && id === w.vehicleId,
+      resolveSupplier: createSupplierReferenceResolver(async () => w.suppliers),
+      resolveWorkshopVehicle: async (a, id) => a.tenantId === w.tenantId && id === w.vehicleId,
+      resolveWorkshopSupplier: async (a, id) => (await w.suppliers.get(a, id)).isWorkshop,
+    });
+    const body = { vehicle_id: w.vehicleId, supplier_id: shop.id, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" };
+    const one = await service.create(w.org, body);
+    const two = await service.create(w.org, body);
+    const index = await admin.$queryRaw<Array<{ indexdef: string }>>`SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'maintenance_orders_active_workshop_vehicle_key'`;
+    assert.equal(index.length, 1);
+    assert.equal(index[0].indexdef.replace(/\s+/g, " ").trim(), "CREATE UNIQUE INDEX maintenance_orders_active_workshop_vehicle_key ON public.maintenance_orders USING btree (tenant_id, vehicle_id) WHERE (is_active AND (workshop_status = ANY (ARRAY['confirmed'::text, 'in_service'::text])))");
+    const confirmed = await service.workshop(actor, one.id, { status: "confirmed" });
+    assert.equal(confirmed.workshopStatus, "confirmed");
+    assert.ok(confirmed.vehicleStoppedAt);
+    assert.equal(await service.hasActiveMaintenance(actor, w.vehicleId), true);
+    const before = await w.orderRow(two.id);
+    await assert.rejects(() => service.workshop(actor, two.id, { status: "confirmed" }), isMaintErr(409, "workshop_vehicle_conflict"));
+    assert.equal(await w.orderRow(two.id), before);
+    await assert.rejects(() => admin.$executeRaw`UPDATE maintenance_orders SET is_active = false WHERE id = ${one.id}::uuid`);
+    await service.workshop(actor, one.id, { status: "in_service" });
+    const done = await service.workshop(actor, one.id, { status: "done" });
+    assert.ok(done.vehicleRestoredAt);
+    assert.equal(await service.hasActiveMaintenance(actor, w.vehicleId), false);
+    await service.workshop(actor, two.id, { status: "confirmed" });
+    await service.workshop(actor, two.id, { status: "canceled" });
+    assert.equal(await service.hasActiveMaintenance(actor, w.vehicleId), false);
+  });
+
+  test("[CA-08/09] POST oficina usa concessão individual e o pátio da sessão", async () => {
+    const w = await world();
+    const other = await world();
+    assert.ok(role);
+    const allowedYard = await w.yard("permitido");
+    const outsideYard = await w.yard("fora do alcance");
+    const reviewer = await w.user([{ type: "YARD", resourceId: allowedYard }]);
+    await admin.vehicle.update({ where: { id: w.vehicleId }, data: { base_yard_id: allowedYard } });
+    const outsideVehicle = await admin.vehicle.create({ data: {
+      tenant_id: w.tenantId, plate: "CSX1A23", model: "Viatura", base_yard_id: outsideYard,
+    } });
+    const shop = await w.suppliers.create(w.org, completeSupplier(w.branch, {
+      name: "Oficina do pátio", isWorkshop: true, accessScopes: [{ type: "YARD", resourceId: allowedYard }],
+    }));
+    const outsideShop = await w.suppliers.create(w.org, completeSupplier(w.branch, {
+      name: "Oficina fora do alcance", isWorkshop: true, accessScopes: [{ type: "YARD", resourceId: outsideYard }],
+    }));
+    const body = { vehicle_id: w.vehicleId, supplier_id: shop.id, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Agendamento" };
+    const own = await w.maintenance.create(w.org, body);
+    const competing = await w.maintenance.create(w.org, body);
+    const outside = await w.maintenance.create(w.org, { ...body, vehicle_id: outsideVehicle.id });
+    const supplierOutside = await w.maintenance.create(w.org, { ...body, supplier_id: outsideShop.id });
+    const foreignShop = await other.suppliers.create(other.org, completeSupplier(other.branch, {
+      name: "Oficina da outra organização", isWorkshop: true,
+    }));
+    const foreign = await other.maintenance.create(other.org, { ...body, vehicle_id: other.vehicleId, supplier_id: foreignShop.id });
+
+    const workshopPermission = await admin.permission.findUniqueOrThrow({ where: { key: "maintenance_orders:workshop" } });
+    assert.equal(await admin.rolePermission.count({ where: { permission_id: workshopPermission.id } }), 0);
+    const rolePermissions = await Promise.all(["maintenance_orders:update", "screen:fleet.maintenance"].map((key) =>
+      admin.permission.upsert({ where: { key }, update: {}, create: { key, description: key } }),
+    ));
+    const manager = await admin.role.create({ data: {
+      tenant_id: w.tenantId, key: "manager", name: "Gestor da oficina", scope: "tenant",
+      role_permissions: { create: rolePermissions.map(({ id }) => ({ permission_id: id })) },
+    } });
+    await admin.userRoleAssignment.createMany({ data: [reviewer, w.org].map((actor) => ({
+      tenant_id: actor.tenantId, user_id: actor.userId, role_id: manager.id,
+    })) });
+    const grant = (actor: MaintenanceOrderActorContext) => admin.userPermissionGrant.create({ data: {
+      tenant_id: w.tenantId, user_id: actor.userId, permission_id: workshopPermission.id,
+      effect: "allow", reason: "Concessão sintética do teste", created_by: w.org.userId, updated_by: w.org.userId,
+    } });
+    const token = (actor: MaintenanceOrderActorContext) => signAccessToken({
+      tenant_id: actor.tenantId, user_id: actor.userId, email: "oficina@example.test", roles: ["manager"],
+    });
+
+    const vehicles = new RlsPrismaVehicleRepository(role.client);
+    const service = new MaintenanceOrderService(w.repository, {
+      resolveSupplier: createSupplierReferenceResolver(async () => w.suppliers),
+      resolveWorkshopVehicle: async (actor, id) => Boolean(await vehicles.findVisibleById(actor, id)),
+      resolveWorkshopSupplier: async (actor, id) => {
+        try {
+          return (await w.suppliers.get(actor, id)).isWorkshop;
+        } catch (error) {
+          if (error instanceof SupplierError && error.statusCode === 404) return false;
+          throw error;
+        }
+      },
+    });
+    const app = express();
+    app.use(express.json());
+    app.use("/api/v1", attachAuthenticatedActor(), createYardAreaGate(), createMaintenanceOrderRouter(
+      async () => service, createPersistentAuthorizationResolver(role.client),
+    ));
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const call = async (bearer: string, id: string, status = "confirmed") => {
+      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/maintenance-orders/${id}/workshop`, {
+        method: "POST", headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+
+    try {
+      const reviewerToken = await token(reviewer);
+      const readRows = async () => [
+        await w.orderRow(own.id), await w.orderRow(outside.id),
+        await w.orderRow(supplierOutside.id), await other.orderRow(foreign.id),
+      ];
+      const before = await readRows();
+      const denied = await call(reviewerToken, own.id);
+      assert.equal(denied.status, 403, JSON.stringify(denied.body));
+      assert.equal(denied.body.error.reason, "permission_required");
+      await grant(reviewer);
+      await grant(w.org);
+      const self = await call(await token(w.org), own.id);
+      assert.equal(self.status, 403, JSON.stringify(self.body));
+      assert.equal(self.body.error.reason, "self_workshop_confirmation");
+      const absent = await call(reviewerToken, randomUUID());
+      assert.equal(absent.status, 404, JSON.stringify(absent.body));
+      for (const id of [outside.id, supplierOutside.id, foreign.id]) {
+        assert.deepEqual(await call(reviewerToken, id), absent);
+      }
+      assert.deepEqual(await call(reviewerToken, supplierOutside.id, "canceled"), absent);
+      assert.deepEqual(await readRows(), before);
+      const confirmed = await call(reviewerToken, own.id);
+      assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+      assert.equal(confirmed.body.data.workshopStatus, "confirmed");
+      assert.ok(confirmed.body.data.vehicleStoppedAt);
+      const competingBefore = await w.orderRow(competing.id);
+      const conflict = await call(reviewerToken, competing.id);
+      assert.equal(conflict.status, 409, JSON.stringify(conflict.body));
+      assert.equal(conflict.body.error.reason, "workshop_vehicle_conflict");
+      assert.equal(await w.orderRow(competing.id), competingBefore);
+      const canceled = await call(reviewerToken, own.id, "canceled");
+      assert.equal(canceled.status, 200, JSON.stringify(canceled.body));
+      assert.ok(canceled.body.data.vehicleRestoredAt);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
 }
 
 async function cleanup(admin: PrismaClient, tenantIds: readonly string[]): Promise<void> {
+  const scope = { tenant_id: { in: [...tenantIds] } };
+  await admin.userPermissionGrant.deleteMany({ where: scope });
+  await admin.userRoleAssignment.deleteMany({ where: scope });
+  await admin.role.deleteMany({ where: scope });
   await admin.$transaction(async (tx) => {
     await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
     for (const table of [

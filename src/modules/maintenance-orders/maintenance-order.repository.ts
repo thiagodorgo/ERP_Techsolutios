@@ -6,13 +6,16 @@ import type {
   ListMaintenanceOrdersResult,
   MaintenanceOrder,
   UpdateMaintenanceOrderInput,
+  WorkshopStatus,
 } from "./maintenance-order.types.js";
+import { MaintenanceOrderError } from "./maintenance-order.types.js";
 
 export interface MaintenanceOrderRepository {
   create(input: CreateMaintenanceOrderInput): Promise<MaintenanceOrder>;
   list(input: ListMaintenanceOrdersInput): Promise<ListMaintenanceOrdersResult>;
   findById(tenantId: string, maintenanceOrderId: string): Promise<MaintenanceOrder | undefined>;
   update(input: UpdateMaintenanceOrderInput): Promise<MaintenanceOrder | undefined>;
+  transitionWorkshop(tenantId: string, id: string, expected: WorkshopStatus, next: WorkshopStatus, userId: string, expectedSupplierId?: string): Promise<MaintenanceOrder | undefined>;
   /** R1.2 — highest odometer already recorded for a vehicle in maintenance_orders. */
   maxOdometerForVehicle(tenantId: string, vehicleId: string): Promise<number | undefined>;
   /** R2.3 — true when the vehicle has an ACTIVE maintenance order in status `em_execucao`. */
@@ -29,6 +32,7 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
     const now = new Date();
     const order: MaintenanceOrder = {
       ...input,
+      workshopStatus: "scheduled",
       id: randomUUID(),
       isActive: input.isActive ?? true,
       createdAt: now,
@@ -67,6 +71,10 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
   async update(input: UpdateMaintenanceOrderInput): Promise<MaintenanceOrder | undefined> {
     const current = await this.findById(input.tenantId, input.maintenanceOrderId);
     if (!current) return undefined;
+    if ((current.workshopStatus === "confirmed" || current.workshopStatus === "in_service") &&
+      (input.isActive === false || input.supplierId !== undefined)) {
+      throw new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", "workshop_active", "Finish the workshop appointment first.");
+    }
 
     const { supplierId, ...rest } = input;
     const updated: MaintenanceOrder = {
@@ -80,6 +88,23 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
     return updated;
   }
 
+  async transitionWorkshop(tenantId: string, id: string, expected: WorkshopStatus, next: WorkshopStatus, userId: string, expectedSupplierId?: string): Promise<MaintenanceOrder | undefined> {
+    const current = this.orders.get(id);
+    if (!current || current.tenantId !== tenantId || !current.isActive ||
+      (current.workshopStatus ?? "scheduled") !== expected || current.supplierId !== expectedSupplierId) return undefined;
+    if (next === "confirmed" && (!current.supplierId || !current.scheduledFor ||
+      current.status === "concluida" || current.status === "cancelada")) return undefined;
+    if (next === "confirmed" && this.vehicleOrders(tenantId, current.vehicleId).some((o) => o.id !== id && o.isActive && (o.workshopStatus === "confirmed" || o.workshopStatus === "in_service"))) {
+      throw new Error("workshop_vehicle_conflict");
+    }
+    const now = new Date();
+    const updated: MaintenanceOrder = { ...current, workshopStatus: next, updatedBy: userId, updatedAt: now,
+      vehicleStoppedAt: next === "confirmed" ? now : current.vehicleStoppedAt,
+      vehicleRestoredAt: (next === "done" || next === "canceled") && current.vehicleStoppedAt ? now : current.vehicleRestoredAt };
+    this.orders.set(id, updated);
+    return updated;
+  }
+
   async maxOdometerForVehicle(tenantId: string, vehicleId: string): Promise<number | undefined> {
     const odometers = this.vehicleOrders(tenantId, vehicleId)
       .map((order) => order.odometer)
@@ -90,7 +115,7 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
 
   async hasActiveMaintenance(tenantId: string, vehicleId: string): Promise<boolean> {
     return this.vehicleOrders(tenantId, vehicleId).some(
-      (order) => order.isActive && order.status === "em_execucao",
+      (order) => order.isActive && (order.status === "em_execucao" || order.workshopStatus === "confirmed" || order.workshopStatus === "in_service"),
     );
   }
 

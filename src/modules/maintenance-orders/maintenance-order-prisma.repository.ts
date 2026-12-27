@@ -9,8 +9,10 @@ import type {
   MaintenanceStatus,
   MaintenanceType,
   UpdateMaintenanceOrderInput,
+  WorkshopStatus,
 } from "./maintenance-order.types.js";
 import type { MaintenanceOrderRepository } from "./maintenance-order.repository.js";
+import { MaintenanceOrderError } from "./maintenance-order.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -74,6 +76,14 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
   }
 
   async update(input: UpdateMaintenanceOrderInput): Promise<MaintenanceOrder | undefined> {
+    if (input.isActive === false || input.supplierId !== undefined) {
+      const locked = await this.client.$queryRaw<Array<{ workshop_status: string }>>`
+        SELECT workshop_status FROM maintenance_orders WHERE tenant_id = ${input.tenantId}::uuid
+          AND id = ${input.maintenanceOrderId}::uuid FOR UPDATE`;
+      if (locked[0] && (locked[0].workshop_status === "confirmed" || locked[0].workshop_status === "in_service")) {
+        throw new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", "workshop_active", "Finish the workshop appointment first.");
+      }
+    }
     const updated = await this.client.maintenanceOrder.updateManyAndReturn({
       where: {
         tenant_id: input.tenantId,
@@ -99,6 +109,31 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
     return updated[0] ? mapMaintenanceOrderRecord(updated[0]) : undefined;
   }
 
+  async transitionWorkshop(tenantId: string, id: string, expected: WorkshopStatus, next: WorkshopStatus, userId: string, expectedSupplierId?: string): Promise<MaintenanceOrder | undefined> {
+    if (next === "confirmed") {
+      const parent = await this.client.$queryRaw<Array<{ vehicle_id: string }>>`
+        SELECT vehicle_id::text FROM maintenance_orders WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid AND is_active`;
+      if (!parent[0]) return undefined;
+      const vehicleId = parent[0].vehicle_id;
+      await this.client.$queryRaw`SELECT id FROM vehicles WHERE tenant_id = ${tenantId}::uuid AND id = ${vehicleId}::uuid FOR UPDATE`;
+      const active = await this.client.$queryRaw<Array<{ active: boolean }>>`
+        SELECT EXISTS (SELECT 1 FROM field_dispatches WHERE tenant_id = ${tenantId}::uuid AND tow_vehicle_id = ${vehicleId}::uuid
+          AND status IN ('assigned', 'accepted', 'on_route', 'arrived', 'in_service', 'reassigned')) AS active`;
+      if (active[0]?.active) throw new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", "vehicle_dispatched", "Vehicle is assigned to an active dispatch.");
+    }
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>`
+      UPDATE maintenance_orders SET workshop_status = ${next},
+        vehicle_stopped_at = CASE WHEN ${next} = 'confirmed' THEN now() ELSE vehicle_stopped_at END,
+        vehicle_restored_at = CASE WHEN ${next} IN ('done', 'canceled') AND vehicle_stopped_at IS NOT NULL THEN now() ELSE vehicle_restored_at END,
+        updated_by = ${userId}::uuid, updated_at = now()
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid AND is_active AND workshop_status = ${expected}
+        AND supplier_id IS NOT DISTINCT FROM ${expectedSupplierId ?? null}::uuid
+        AND (${next} <> 'confirmed' OR (supplier_id IS NOT NULL AND scheduled_for IS NOT NULL
+          AND status NOT IN ('concluida', 'cancelada')))
+      RETURNING id`;
+    return rows[0] ? this.findById(tenantId, id) : undefined;
+  }
+
   async maxOdometerForVehicle(tenantId: string, vehicleId: string): Promise<number | undefined> {
     const aggregate = await this.client.maintenanceOrder.aggregate({
       where: {
@@ -112,16 +147,10 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
   }
 
   async hasActiveMaintenance(tenantId: string, vehicleId: string): Promise<boolean> {
-    const count = await this.client.maintenanceOrder.count({
-      where: {
-        tenant_id: tenantId,
-        vehicle_id: vehicleId,
-        status: "em_execucao",
-        is_active: true,
-      },
-    });
-
-    return count > 0;
+    const rows = await this.client.$queryRaw<Array<{ active: boolean }>>`
+      SELECT EXISTS (SELECT 1 FROM maintenance_orders WHERE tenant_id = ${tenantId}::uuid AND vehicle_id = ${vehicleId}::uuid
+        AND is_active AND (status = 'em_execucao' OR workshop_status IN ('confirmed', 'in_service'))) AS active`;
+    return rows[0]?.active ?? false;
   }
 
   async listDuePreventive(tenantId: string, now: Date, until: Date): Promise<MaintenanceOrder[]> {
@@ -168,6 +197,10 @@ export class RlsPrismaMaintenanceOrderRepository implements MaintenanceOrderRepo
     return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
       new PrismaMaintenanceOrderRepository(tx).update(input),
     );
+  }
+
+  transitionWorkshop(tenantId: string, id: string, expected: WorkshopStatus, next: WorkshopStatus, userId: string, expectedSupplierId?: string): Promise<MaintenanceOrder | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaMaintenanceOrderRepository(tx).transitionWorkshop(tenantId, id, expected, next, userId, expectedSupplierId));
   }
 
   maxOdometerForVehicle(tenantId: string, vehicleId: string): Promise<number | undefined> {
@@ -232,6 +265,9 @@ function mapMaintenanceOrderRecord(record: {
   readonly odometer: number | null;
   readonly next_due_at: Date | null;
   readonly next_due_odometer: number | null;
+  readonly workshop_status?: string;
+  readonly vehicle_stopped_at?: Date | null;
+  readonly vehicle_restored_at?: Date | null;
   readonly description: string;
   readonly is_active: boolean;
   readonly created_by: string | null;
@@ -243,6 +279,9 @@ function mapMaintenanceOrderRecord(record: {
     id: record.id,
     tenantId: record.tenant_id,
     vehicleId: record.vehicle_id,
+    workshopStatus: (record.workshop_status ?? "scheduled") as WorkshopStatus,
+    vehicleStoppedAt: record.vehicle_stopped_at ?? undefined,
+    vehicleRestoredAt: record.vehicle_restored_at ?? undefined,
     type: record.type as MaintenanceType,
     status: record.status as MaintenanceStatus,
     scheduledFor: record.scheduled_for ?? undefined,

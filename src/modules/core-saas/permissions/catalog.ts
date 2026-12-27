@@ -299,6 +299,7 @@ export const PERMISSION_CATALOG = [
   "maintenance_orders:read",
   "maintenance_orders:create",
   "maintenance_orders:update",
+  "maintenance_orders:workshop",
   "fines:read",
   "fines:create",
   "fines:update",
@@ -599,6 +600,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     key !== "auction:pickup_authorization_revoke" &&
     key !== "users:grant_organization_view" &&
     key !== "suppliers:workshop" &&
+    key !== "maintenance_orders:workshop" &&
     !PURCHASE_QUOTE_BORN_BLOCKED.has(key) &&
     !PURCHASE_ORDER_BORN_BLOCKED.has(key),
 );

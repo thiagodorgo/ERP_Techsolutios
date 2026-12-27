@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-frota-compras-workshop-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Ensaio dos prefixos da migração de oficina, atomicidade dos objetos e permissão sem concessão."
+}

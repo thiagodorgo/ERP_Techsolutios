@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-frota-m00-05d-oficina-rbac",
+  "reason": "B-FROTA-COMPRAS fatia d: identidade de agendamento em oficina no catálogo, sem concessão a qualquer papel.",
+  "decisionRef": "D-DONO-1612-FROTA-COMPRAS",
+  "operations": [
+    { "kind": "catalog-only", "key": "maintenance_orders:workshop", "after": "maintenance_orders:update" }
+  ]
+}

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import { env } from "../../config/env.js";
+import { databaseErrorCodes } from "../../database/transient-db-error.js";
 import { createDefaultFuelLogService } from "../fuel-logs/fuel-log.service.js";
 import { createDefaultScheduledNotificationService } from "../notifications/scheduled-notification.service.js";
 import { createDefaultVehicleService } from "../vehicles/vehicle.service.js";
@@ -42,6 +43,7 @@ import type {
   MaintenanceOrder,
   MaintenanceOrderActorContext,
   UpdateMaintenanceOrderInput,
+  WorkshopStatus,
 } from "./maintenance-order.types.js";
 import { DEFAULT_MAINTENANCE_STATUS, MaintenanceOrderError } from "./maintenance-order.types.js";
 import {
@@ -111,6 +113,8 @@ export type MaintenanceResolvedSupplier = { readonly id: string; readonly name: 
 export type MaintenanceOrderReferenceResolvers = {
   readonly itemUnit?: MaintenanceItemUnitOfWork;
   readonly resolveVehicle?: (actor: MaintenanceOrderActorContext, id: string) => Promise<boolean>;
+  readonly resolveWorkshopVehicle?: (actor: MaintenanceOrderActorContext, id: string) => Promise<boolean>;
+  readonly resolveWorkshopSupplier?: (actor: MaintenanceOrderActorContext, id: string) => Promise<boolean>;
   /**
    * B-FROTA-COMPRAS fatia (a) — resolve o fornecedor TIPADO no tenant do ator, com a mesma visibilidade da rota
    * /suppliers. Outro tenant, fora do alcance ou inexistente → `null` (404 uniforme no serviço).
@@ -255,6 +259,57 @@ export class MaintenanceOrderService {
     return this.getEntity(actor, maintenanceOrderId);
   }
 
+  async workshop(actor: MaintenanceOrderActorContext, maintenanceOrderId: string, body: RawRecord): Promise<MaintenanceOrder> {
+    if (!actor.permissions.includes("maintenance_orders:update") || !actor.permissions.includes("maintenance_orders:workshop")) {
+      throw new MaintenanceOrderError(403, "MAINTENANCE_FORBIDDEN", "permission_required", "Workshop permission is required.");
+    }
+    const current = await this.getEntity(actor, maintenanceOrderId);
+    if (!this.references.resolveWorkshopVehicle || !(await this.references.resolveWorkshopVehicle(actor, current.vehicleId))) {
+      throw new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.");
+    }
+    const next = body.status;
+    const transitions: Record<WorkshopStatus, readonly WorkshopStatus[]> = {
+      scheduled: ["confirmed", "canceled"], confirmed: ["in_service", "canceled"],
+      in_service: ["done", "canceled"], done: [], canceled: [],
+    };
+    const previous = current.workshopStatus ?? "scheduled";
+    if (typeof next !== "string" || !Object.hasOwn(transitions, next)) {
+      throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "invalid_workshop_status", "Invalid workshop status.");
+    }
+    const desired = next as WorkshopStatus;
+    if (!current.isActive || (desired === "confirmed" && (current.status === "concluida" || current.status === "cancelada")) || !transitions[previous].includes(desired)) {
+      throw new MaintenanceOrderError(422, "MAINTENANCE_INVALID", "invalid_workshop_transition", "Invalid workshop transition.");
+    }
+    if (desired === "confirmed") {
+      if (current.createdBy === actor.userId) {
+        throw new MaintenanceOrderError(403, "MAINTENANCE_FORBIDDEN", "self_workshop_confirmation", "The creator cannot confirm their own workshop appointment.");
+      }
+      if (!current.supplierId || !current.scheduledFor) {
+        throw new MaintenanceOrderError(422, "MAINTENANCE_INVALID", "workshop_details_required", "Workshop and appointment time are required.");
+      }
+      if (!this.references.resolveWorkshopSupplier || !(await this.references.resolveWorkshopSupplier(actor, current.supplierId))) {
+        throw new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.");
+      }
+    }
+    if (desired !== "confirmed" && current.supplierId &&
+      !(await this.references.resolveSupplier?.(actor, current.supplierId))) {
+      throw new MaintenanceOrderError(404, "MAINTENANCE_ORDER_NOT_FOUND", "not_found", "Maintenance order was not found.");
+    }
+    try {
+      const updated = await this.repository.transitionWorkshop(
+        actor.tenantId, current.id, previous, desired, actor.userId, current.supplierId,
+      );
+      if (!updated) throw new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", "workshop_changed", "Workshop appointment changed; retry.");
+      return updated;
+    } catch (error) {
+      if ((error instanceof Error && error.message === "workshop_vehicle_conflict") ||
+        databaseErrorCodes(error).some((code) => code === "23505" || code === "P2002")) {
+        throw new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", "workshop_vehicle_conflict", "Vehicle already has a confirmed workshop appointment.");
+      }
+      throw error;
+    }
+  }
+
   // GET detalhe — cabeçalho + itens + totais DERIVADOS.
   async getWithDetail(
     actor: MaintenanceOrderActorContext,
@@ -272,6 +327,10 @@ export class MaintenanceOrderService {
   ): Promise<MaintenanceOrder> {
     const current = await this.getEntity(actor, maintenanceOrderId);
 
+    if ((current.workshopStatus === "confirmed" || current.workshopStatus === "in_service") &&
+      (body.is_active === false || body.isActive === false || body.supplier_id !== undefined || body.supplierId !== undefined)) {
+      throw new MaintenanceOrderError(409, "MAINTENANCE_CONFLICT", "workshop_active", "Finish the workshop appointment first.");
+    }
     const odometer = parseOptionalOdometer(body.odometer);
     if (odometer !== undefined) {
       await this.assertOdometerMonotonic(actor, current.vehicleId, odometer);
@@ -852,6 +911,27 @@ function createDefaultReferenceResolvers(): MaintenanceOrderReferenceResolvers {
         return true;
       } catch {
         return false;
+      }
+    },
+    resolveWorkshopVehicle: async (actor, id) => {
+      try {
+        const service = await createDefaultVehicleService();
+        await service.getVisible(actor, id);
+        return true;
+      } catch (error) {
+        const e = error as { statusCode?: number };
+        if (e.statusCode === 404 || e.statusCode === 400) return false;
+        throw error;
+      }
+    },
+    resolveWorkshopSupplier: async (actor, id) => {
+      try {
+        const { createDefaultSupplierService } = await import("../suppliers/supplier.service.js");
+        return (await (await createDefaultSupplierService()).get(actor, id)).isWorkshop;
+      } catch (error) {
+        const e = error as { statusCode?: number };
+        if (e.statusCode === 404 || e.statusCode === 400) return false;
+        throw error;
       }
     },
     maxFuelLogOdometer: async (actor, vehicleId) => {

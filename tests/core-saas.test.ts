@@ -111,6 +111,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   // B-GRV-MIGRACAO-MIDIA — a chave do envio da virada nasce bloqueada para super_admin e platform_admin.
   "legacy_import:media_upload",
   "suppliers:workshop",
+  "maintenance_orders:workshop",
   // B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — a aprovação do desconto nasce bloqueada para os
   // administradores herdados; só o tenant_admin a recebe por nome.
   "damages:approve_discount",
@@ -157,6 +158,7 @@ test("mantem catalogo de permissoes integro", () => {
     "purchase_orders:receive",
     "purchase_orders:approve",
     "purchase_quotes:share",
+    "maintenance_orders:workshop",
     ...FLEET_SCREEN_PERMISSION_KEYS,
     "charging:reverse_settlement", // B-LEG-M03-08a
     "financial_entries:reverse",

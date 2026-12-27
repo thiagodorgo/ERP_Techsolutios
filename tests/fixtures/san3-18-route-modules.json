@@ -735,6 +735,7 @@
  "POST /api/v1/maintenance-orders": "{vehicles}",
  "POST /api/v1/maintenance-orders/:id/payable": "{finance}",
  "POST /api/v1/maintenance-orders/:maintenanceOrderId/items": "{vehicles}",
+ "POST /api/v1/maintenance-orders/:maintenanceOrderId/workshop": "{vehicles}",
  "POST /api/v1/me/photo": "NUCLEO",
  "POST /api/v1/me/sessions/:id/revoke": "NUCLEO",
  "POST /api/v1/me/sessions/revoke-others": "NUCLEO",

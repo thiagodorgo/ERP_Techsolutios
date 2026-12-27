@@ -1406,6 +1406,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/maintenance-orders/odometer-suggestion",
       "GET /api/v1/maintenance-orders/:maintenanceOrderId",
       "PATCH /api/v1/maintenance-orders/:maintenanceOrderId",
+      "POST /api/v1/maintenance-orders/:maintenanceOrderId/workshop",
       "POST /api/v1/maintenance-orders/:maintenanceOrderId/items",
       "PATCH /api/v1/maintenance-orders/:maintenanceOrderId/items/:itemId",
       "DELETE /api/v1/maintenance-orders/:maintenanceOrderId/items/:itemId",
