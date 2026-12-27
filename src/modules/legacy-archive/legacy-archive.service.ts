@@ -14,13 +14,22 @@ import {
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
 import { legacyArchiveAuditMetadata, legacyArchiveSelectionHash } from "./legacy-archive.audit.js";
-import { toLegacyArchiveRecordDto, toLegacyM02MediaCounterDto, type LegacyArchiveRecordDto } from "./legacy-archive.dto.js";
+import {
+  toLegacyArchiveRecordDto,
+  toLegacyM02InspectionDto,
+  toLegacyM02MediaCounterDto,
+  type LegacyArchiveRecordDto,
+  type LegacyM02InspectionDto,
+} from "./legacy-archive.dto.js";
 import type { LegacyArchivePeopleRepository } from "./legacy-archive-people-prisma.repository.js";
 import { hasM03YardCarrier, M03_YARD_CARRIERS } from "../legacy-import/importers/m03.js";
 import type { LegacyArchiveSummary, LegacyPeopleContext } from "./legacy-archive-people.js";
+import { yardProcessInScope, type YardProcessLocation } from "../impound/impound.checklist-link.repository.js";
+import type { LegacyArchiveRecordScope } from "./legacy-archive.types.js";
 import type {
   LegacyArchiveReadRepository,
   LegacyArchiveReadScope,
+  LegacyM02ProcessReadRepository,
 } from "./legacy-archive-prisma.repository.js";
 import {
   encodeCursor,
@@ -34,6 +43,11 @@ import {
 
 const EXPORT_APPROVAL_HOURS = 24;
 
+// B-LEG-M02-15c — id malformado não chega ao banco: responde o MESMO 404 uniforme do acervo.
+const LEGACY_PROCESS_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type LegacyArchiveProcessScope = LegacyArchiveRecordScope & { readonly authorityIds: readonly string[] };
+
 export class LegacyArchiveService {
   constructor(
     private readonly repository: LegacyArchiveReadRepository,
@@ -41,6 +55,7 @@ export class LegacyArchiveService {
     private readonly getStorageObject: LegacyArchiveStorageReader = readStorageObject,
     private readonly peopleRepository?: LegacyArchivePeopleRepository,
     private readonly accessScopes?: UserAccessScopeReader,
+    private readonly m02Reader?: LegacyM02ProcessReadRepository,
   ) {}
 
   async list(actor: AuthenticatedActor, input: LegacyArchiveListInput) {
@@ -119,6 +134,20 @@ export class LegacyArchiveService {
     const counters = await this.repository.mediaCounters(actor.tenantId, input, scope);
     if (counters.length === 0) throw legacyArchiveNotFound();
     return counters.map(toLegacyM02MediaCounterDto);
+  }
+
+  // B-LEG-M02-15c — vistorias antigas vinculadas ao processo: somente leitura, com o MESMO alcance de
+  // organização e pátio das consultas de processo já publicadas (predicado canônico yardProcessInScope).
+  // Processo alcançável sem mapa histórico retorna lista vazia; fora do alcance, inexistente ou id
+  // malformado respondem o mesmo 404 do acervo.
+  async listProcessInspections(
+    actor: AuthenticatedActor,
+    processId: string,
+  ): Promise<{ readonly inspections: readonly LegacyM02InspectionDto[] }> {
+    this.assertTenantActor(actor);
+    await this.assertLegacyProcessReachable(actor, processId);
+    const rows = await this.requireM02Reader().listInspectionsForProcess(actor.tenantId, processId);
+    return { inspections: rows.map(toLegacyM02InspectionDto) };
   }
 
   async listAttachments(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveFilters) {
@@ -250,6 +279,33 @@ export class LegacyArchiveService {
     return resolveActorAccessScope(this.accessScopes, actor);
   }
 
+  // B-LEG-M02-15c — alcance do processo ANTES de ler o mapa histórico: falha fechada sem leitor (503, sem
+  // chamar o repositório), depois localização + predicado canônico; o que não alcança responde o mesmo 404.
+  private async assertLegacyProcessReachable(actor: AuthenticatedActor, processId: string): Promise<void> {
+    const reader = this.requireM02Reader();
+    const scope = await this.resolveProcessScope(actor);
+    const location = LEGACY_PROCESS_UUID.test(processId) ? await reader.findProcessLocation(actor.tenantId, processId) : null;
+    if (!location || !canReachLegacyProcess(scope, location)) throw legacyArchiveNotFound();
+  }
+
+  private async resolveProcessScope(actor: AuthenticatedActor): Promise<LegacyArchiveProcessScope> {
+    if (!this.accessScopes) throw legacyArchiveScopeUnavailable();
+    const scope = await resolveActorAccessScope(this.accessScopes, actor);
+    return {
+      organizationWide: scope.organizationWide,
+      branchIds: [...scope.branchIds],
+      yardIds: [...scope.yardIds],
+      authorityIds: [...scope.authorityIds],
+    };
+  }
+
+  private requireM02Reader(): LegacyM02ProcessReadRepository {
+    if (!this.m02Reader) {
+      throw new LegacyArchiveError(503, "LEGACY_ARCHIVE_UNAVAILABLE", "m02_reader_unavailable", "Acervo temporariamente indisponível.");
+    }
+    return this.m02Reader;
+  }
+
   private assertFinancialAccess(actor: AuthenticatedActor, filters: LegacyArchiveFilters): void {
     if (FINANCIAL_LEGACY_SOURCES.includes(filters.sourceTable) && !actor.permissions.includes("legacy_archive:read_financial")) {
       throw new LegacyArchiveError(403, "FORBIDDEN", "financial_permission_required", "Acesso não permitido.");
@@ -345,6 +401,20 @@ export function legacyArchiveScopeUnavailable(): LegacyArchiveError {
   return new LegacyArchiveError(503, "LEGACY_ARCHIVE_UNAVAILABLE", "scope_reader_unavailable", "Acervo temporariamente indisponível.");
 }
 
+// B-LEG-M02-15c — o MESMO critério da rota de runs do processo (reuso de `yardProcessInScope`, falha
+// fechada): organização inteira alcança tudo; senão, filial/UOP, pátio ou órgão do processo tem de estar no
+// recorte resolvido do ator. `authorityIds` opcionais só para compatibilidade com o escopo de registro.
+export function canReachLegacyProcess(
+  scope: LegacyArchiveRecordScope & { readonly authorityIds?: readonly string[] },
+  location: YardProcessLocation,
+): boolean {
+  return scope.organizationWide || yardProcessInScope(location, {
+    branchIds: [...scope.branchIds],
+    yardIds: [...scope.yardIds],
+    authorityIds: [...(scope.authorityIds ?? [])],
+  });
+}
+
 function exportApprovalRequired(): LegacyArchiveError {
   return new LegacyArchiveError(403, "LEGACY_ARCHIVE_EXPORT_APPROVAL_REQUIRED", "approval_required", "A exportação precisa de aprovação válida.");
 }
@@ -356,12 +426,15 @@ export async function createLegacyArchiveService(client: PrismaClient): Promise<
     import("./legacy-archive-people-prisma.repository.js"),
     import("../core-saas/repositories/user-access-scope.repository.js"),
   ]);
+  const repository = new PrismaLegacyArchiveReadRepository(client);
   return new LegacyArchiveService(
-    new PrismaLegacyArchiveReadRepository(client),
+    repository,
     createDefaultApprovalService,
     undefined,
     new PrismaLegacyArchivePeopleRepository(client),
     new RlsUserAccessScopeRepository(client),
+    // B-LEG-M02-15c — o repositório Prisma do acervo serve de leitor do histórico do processo (m02Reader).
+    repository,
   );
 }
 

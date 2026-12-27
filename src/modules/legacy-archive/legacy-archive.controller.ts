@@ -46,6 +46,13 @@ export class LegacyArchiveController {
     return { data: await service.mediaCounters(actor, parseLegacyM02MediaCounterQuery(request.query as Record<string, unknown>)) };
   }
 
+  // B-LEG-M02-15c — vistorias antigas vinculadas ao processo: somente leitura, allowlist do acervo.
+  async listProcessInspections(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await this.resolveService();
+    return { data: await service.listProcessInspections(actor, readRouteParam(request.params.processId)) };
+  }
+
   async listAttachments(request: Request) {
     const [service, actor, timeZone] = await this.resolve(request);
     return { data: await service.listAttachments(actor, readRouteParam(request.params.recordId), parseLegacyArchiveFilters(request.query as Record<string, unknown>, timeZone)) };

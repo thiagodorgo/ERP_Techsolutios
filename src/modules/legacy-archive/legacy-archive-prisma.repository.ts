@@ -5,6 +5,7 @@ import { prisma } from "../../database/prisma.js";
 import { hasM03YardCarrier, M03_ARCHIVE_FINANCIAL_SOURCES, M03_YARD_CARRIERS, type M03SourceTable } from "../legacy-import/importers/m03.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import type { YardProcessLocation } from "../impound/impound.checklist-link.repository.js";
 import { sortSourceCounts, type LegacyArchiveSourceCount } from "./legacy-archive-people.js";
 import type { LegacyArchiveRecordScope, LegacyArchiveSourceTable } from "./legacy-archive.types.js";
 import type { LegacyPhotoProcess, LegacyProcessPhotoReader } from "./legacy-process-photos.js";
@@ -35,6 +36,37 @@ export type LegacyM02MediaCounterRow = {
   readonly found_count: number;
 };
 
+// B-LEG-M02-15c — projeção da vistoria antiga ligada a um processo: só o que a allowlist do DTO entrega
+// (sem payload bruto, sem chave interna). `business_date` vem do registro histórico e serve apenas à
+// derivação da época de 2026+ (P-M02-15A-EPOCA-2026); `component_id`/`order_index` sustentam a ordem do
+// modelo e não saem no DTO.
+export type LegacyM02ProcessInspectionItemRow = {
+  readonly component_id: string;
+  readonly label: string;
+  readonly order_index: number;
+  readonly value: string | null;
+};
+
+export type LegacyM02ProcessInspectionRow = {
+  readonly id: string;
+  readonly run_id: string;
+  readonly epoch: string;
+  readonly vehicle_kind: string;
+  readonly direction: string | null;
+  readonly role: string | null;
+  readonly completed_at: Date | null;
+  readonly business_date: Date | null;
+  readonly items: readonly LegacyM02ProcessInspectionItemRow[];
+};
+
+// B-LEG-M02-15c — contrato de leitura do histórico do processo (plano 15c, C3 passo 5): a localização atual
+// para o predicado canônico de alcance e os mapas históricos pelo vínculo da run com o processo. Sempre sob
+// `withTenantRls`, com o filtro de organização no `where`.
+export interface LegacyM02ProcessReadRepository {
+  findProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | null>;
+  listInspectionsForProcess(tenantId: string, processId: string): Promise<readonly LegacyM02ProcessInspectionRow[]>;
+}
+
 export interface LegacyArchiveReadRepository {
   list(tenantId: string, input: LegacyArchiveListInput, scope?: LegacyArchiveReadScope): Promise<LegacyArchivePage>;
   countBySource(tenantId: string, sources: readonly LegacyArchiveSourceTable[], scope?: LegacyArchiveReadScope): Promise<readonly LegacyArchiveSourceCount[]>;
@@ -60,7 +92,7 @@ export type LegacyExportApprovalRecord = {
   readonly decided_at: Date | null;
 };
 
-export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepository, LegacyProcessPhotoReader {
+export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepository, LegacyProcessPhotoReader, LegacyM02ProcessReadRepository {
   constructor(private readonly client: PrismaClient = prisma) {}
 
   list(tenantId: string, input: LegacyArchiveListInput, scope?: LegacyArchiveReadScope): Promise<LegacyArchivePage> {
@@ -189,6 +221,88 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
     return withTenantRls(this.client, tenantId, (tx) => tx.historicalAttachment.findMany({
       where: { tenant_id: tenantId, process_id: processId },
     }));
+  }
+
+  // B-LEG-M02-15c — localização atual do processo: o MESMO select do resolvedor canônico do módulo impound
+  // (impound.checklist-link-prisma.repository.ts, `getYardProcessLocation`), para valer o mesmo critério de
+  // alcance (yardProcessInScope) das consultas de processo já publicadas.
+  findProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | null> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const row = await tx.impoundProcess.findFirst({
+        where: { tenant_id: tenantId, id: processId },
+        select: { branch_id: true, uop_id: true, yard_id: true, profile_id: true },
+      });
+      if (!row) return null;
+      return {
+        profileId: row.profile_id,
+        ...(row.branch_id === null ? {} : { branchId: row.branch_id }),
+        ...(row.uop_id === null ? {} : { uopId: row.uop_id }),
+        ...(row.yard_id === null ? {} : { yardId: row.yard_id }),
+      };
+    });
+  }
+
+  // B-LEG-M02-15c — o mapa histórico pelo vínculo da run com ESTE processo e pela organização: a linha de
+  // junção carrega tenant_id + process_id, e o `where` do mapa carrega o tenant do ator. Run com respostas e
+  // componentes projetados na allowlist; `business_date` do registro histórico para a época derivada. Ordem
+  // estável: instante de conclusão (nulo por último), data de negócio (nula por último), id do mapa.
+  listInspectionsForProcess(tenantId: string, processId: string): Promise<readonly LegacyM02ProcessInspectionRow[]> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const maps = await tx.legacyInspectionMap.findMany({
+        where: {
+          tenant_id: tenantId,
+          run: { impound_process_links: { some: { tenant_id: tenantId, process_id: processId } } },
+        },
+        select: {
+          id: true,
+          run_id: true,
+          epoch: true,
+          vehicle_kind: true,
+          direction: true,
+          historical_record: { select: { business_date: true } },
+          run: {
+            select: {
+              id: true,
+              role: true,
+              completed_at: true,
+              answers: {
+                select: {
+                  value: true,
+                  component: { select: { id: true, label: true, order_index: true } },
+                },
+              },
+            },
+          },
+        },
+      });
+      return maps
+        .flatMap((map): LegacyM02ProcessInspectionRow[] => map.run === null || map.run_id === null ? [] : [{
+          id: map.id,
+          run_id: map.run_id,
+          epoch: map.epoch,
+          vehicle_kind: map.vehicle_kind,
+          direction: map.direction,
+          role: map.run.role,
+          completed_at: map.run.completed_at,
+          business_date: map.historical_record?.business_date ?? null,
+          // Valor não-texto nunca vira payload bruto: a projeção é S/N/A ou texto, senão null.
+          items: map.run.answers
+            .slice()
+            .sort((left, right) =>
+              left.component.order_index - right.component.order_index ||
+              compareInspectionText(left.component.id, right.component.id))
+            .map((answer) => ({
+              component_id: answer.component.id,
+              label: answer.component.label,
+              order_index: answer.component.order_index,
+              value: typeof answer.value === "string" ? answer.value : null,
+            })),
+        }])
+        .sort((left, right) =>
+          compareInspectionInstant(left.completed_at, right.completed_at) ||
+          compareInspectionInstant(left.business_date, right.business_date) ||
+          compareInspectionText(left.id, right.id));
+    });
   }
 
   findApproval(tenantId: string, approvalId: string): Promise<LegacyExportApprovalRecord | null> {
@@ -352,4 +466,16 @@ export function legacyM02CounterScopeWhere(scope: EffectiveUserAccessScope): Pri
       { historical_record: legacyArchiveRecordScopeWhere({ organizationWide: false, branchIds, yardIds }) },
     ],
   };
+}
+
+// B-LEG-M02-15c — ordem estável da projeção das vistorias antigas (texto e instantes, nulos por último).
+function compareInspectionText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function compareInspectionInstant(left: Date | null, right: Date | null): number {
+  if (left === null && right === null) return 0;
+  if (left === null) return 1;
+  if (right === null) return -1;
+  return left.getTime() - right.getTime();
 }
