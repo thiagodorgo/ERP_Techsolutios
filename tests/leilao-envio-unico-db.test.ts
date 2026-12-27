@@ -7,6 +7,7 @@ import test from "node:test";
 import { Client } from "pg";
 
 import { AuctionLotDispatchService } from "../src/modules/auction/auction-lot-dispatch.service.js";
+import { scopeFromPersistedRows } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { withAuctionPackageFixture } from "./helpers/leilao-pacote-fixture.js";
 
 const conflict = { statusCode: 409, reason: "lot_dispatch_already_exists" };
@@ -17,7 +18,9 @@ test("envio: um por leilao e reenvio sem quem saiu", async () => {
     const service = new AuctionLotDispatchService(repository, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] }, { providerAvailable: true });
     const auctioneers = [await addAuctioneer(), await addAuctioneer()];
     const create = (auctioneerId: string) => service.create(actor, eventId, { auctioneer_id: auctioneerId });
-    const dispatches = () => repository.listDispatches(org.tenantId, eventId);
+    // O mesmo alcance que o serviço resolve para este ator: a empresa inteira.
+    const scope = scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]);
+    const dispatches = () => repository.listDispatches(org.tenantId, eventId, scope);
 
     const inactive = await addLot("009");
     await client.auctionLot.update({ where: { id: inactive.id }, data: { status: "CANCELLED" } });

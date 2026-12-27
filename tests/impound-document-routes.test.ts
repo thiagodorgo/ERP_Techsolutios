@@ -217,6 +217,14 @@ async function withImpoundDocumentApi(callback: (context: ImpoundDocumentApiCont
 
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const seed = seedCoreSaas(core);
+  // O alcance em memória é o mesmo cadastro das outras rotas: sem ele, a pessoa não enxerga processo nenhum.
+  const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+  for (const user of [seed.adminA, seed.adminB]) {
+    await getMemoryUserAccessScopeStoreForTests().replace({
+      tenantId: user.tenantId, userId: user.id, actorUserId: user.id,
+      scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+    });
+  }
   const app = createApp(new MemoryCoreSaasAdapter(core));
   const server = app.listen(0);
   const baseUrl = await getBaseUrl(server);

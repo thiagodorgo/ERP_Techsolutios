@@ -220,13 +220,13 @@ test("T-01c0-FX-1 -db: resumo restrito à filial A não expõe evento nem filial
   const service = scopedService();
   const today = deriveBusinessDate(new Date());
 
-  const eventB = await service.create(actorA, {
-    branch_id: branchB,
-    name: "Oculto B",
-    auction_on: today,
-    classification: "CONSERVED",
-    client_action_id: randomUUID(),
-  });
+  const bodyB = { branch_id: branchB, name: "Oculto B", auction_on: today, classification: "CONSERVED" };
+  // Escrever recurso de filial exige a própria filial ou a empresa inteira (PP-SEG-FILIAL-RECURSO): A não cria na filial B.
+  await assert.rejects(service.create(actorA, { ...bodyB, client_action_id: randomUUID() }),
+    { statusCode: 403, reason: "branch_scope_forbidden" });
+  const quemCriaEmB = { ...actorA, userId: await createActorUser(tenantId) };
+  await concederEmpresaInteira(admin, tenantId, quemCriaEmB.userId);
+  const eventB = await service.create(quemCriaEmB, { ...bodyB, client_action_id: randomUUID() });
   const eventA = await service.create(actorA, {
     branch_id: branchA,
     name: "Visível A",
@@ -236,7 +236,9 @@ test("T-01c0-FX-1 -db: resumo restrito à filial A não expõe evento nem filial
   });
 
   const summary = await service.summary(actorA, { month: today.slice(0, 7) });
+  assert.equal((await service.summary(quemCriaEmB, { month: today.slice(0, 7) })).active, 2, "o evento da filial B existe");
   assert.equal(summary.active, 1);
+  assert.notEqual(summary.next_event?.id, eventB.event.id);
   assert.equal(summary.next_event?.id, eventA.event.id);
   assert.deepEqual(summary.branches.map((row) => row.id), [branchA]);
 });

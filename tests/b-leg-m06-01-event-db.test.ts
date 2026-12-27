@@ -277,8 +277,9 @@ test("T-04 -db: route 409 on effective sale leaves event, change, lot and outbox
 });
 
 test("T-01 -db: replay idempotente devolve um ID e uma linha change", async () => {
-  const { service, createTenant } = await fixture();
-  const actor = { tenantId: await createTenant(), userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
+  const { service, createTenant, seedUser } = await fixture();
+  const tenantId = await createTenant();
+  const actor = { tenantId, userId: await seedUser(tenantId), roles: ["tenant_admin"], permissions: [] } as const;
   const body = { name: "Certame", auction_on: "2099-12-20", client_action_id: randomUUID() };
   const first = await service.create(actor, body);
   const second = await service.create(actor, body);
@@ -302,8 +303,9 @@ test("T-01 -db: replay idempotente devolve um ID e uma linha change", async () =
 });
 
 test("T-03 -db: UPDATE com versão concorrente grava só uma emenda (barreira causal)", async () => {
-  const { service, createTenant } = await fixture();
-  const actor = { tenantId: await createTenant(), userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
+  const { service, createTenant, seedUser } = await fixture();
+  const tenantId = await createTenant();
+  const actor = { tenantId, userId: await seedUser(tenantId), roles: ["tenant_admin"], permissions: [] } as const;
   const created = await service.create(actor, { name: "Original", auction_on: "2099-12-20", client_action_id: randomUUID() });
   const { Client } = (await import("pg")) as unknown as { Client: new (options: { connectionString: string }) => {
     connect(): Promise<void>; query(sql: string, values?: unknown[]): Promise<unknown>; end(): Promise<void> } };
@@ -368,9 +370,9 @@ test("T-03/T-04 -db: falha entre evento e trilha desfaz tudo pela rota (PATCH e 
 });
 
 test("T-03 -db: linked published edict publishes event in the same transaction", async () => {
-  const { service, createTenant, seedProcess } = await fixture();
+  const { service, createTenant, seedProcess, seedUser } = await fixture();
   const tenantId = await createTenant();
-  const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
+  const actor = { tenantId, userId: await seedUser(tenantId), roles: ["tenant_admin"], permissions: [] } as const;
   const processId = await seedProcess(tenantId);
   const created = await service.create(actor, { name: "Edital vinculado", auction_on: "2099-12-20", client_action_id: randomUUID() });
   const { RlsPrismaAuctionRepository } = await import("../src/modules/auction/auction-prisma.repository.js");

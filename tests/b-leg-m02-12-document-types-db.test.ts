@@ -18,9 +18,6 @@ assert.ok(databaseUrl, "DATABASE_URL deve apontar para o banco descartável");
 const prisma = createPrismaClient(databaseUrl);
 const runtime = await createEphemeralRole(prisma, databaseUrl);
 (globalThis as { prisma?: unknown }).prisma = runtime.client;
-after(async () => {
-  try { await runtime.drop(); } finally { await prisma.$disconnect(); }
-});
 const [posture] = await runtime.client.$queryRaw<{ rolsuper: boolean; rolbypassrls: boolean }[]>`
   SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
 `;
@@ -35,6 +32,9 @@ const [{ buildPrismaImpoundDocumentService, ImpoundDocumentService },
 const { createImpoundRouter } = await import("../src/modules/impound/impound.routes.js");
 const { signAccessToken } = await import("../src/modules/auth/index.js");
 const { attachAuthenticatedActor } = await import("../src/modules/auth/middleware/authenticated-actor.middleware.js");
+after(async () => {
+  try { await runtime.drop(); } finally { await prisma.$disconnect(); }
+});
 async function tokenFor(f: { tenantId: string; actor: { userId: string } }): Promise<string> {
   return signAccessToken({ user_id: f.actor.userId, tenant_id: f.tenantId, email: "operador@example.invalid", roles: ["tenant_admin"] });
 }

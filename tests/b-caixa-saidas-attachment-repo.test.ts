@@ -19,10 +19,16 @@ function repository(options: { closed?: boolean; linked?: boolean } = {}) {
       if (sql.includes("attachments")) { calls.push("receipt-lock"); return [{ id }]; }
       throw new Error(`unexpected SQL: ${sql}`);
     },
+    // A exclusão lógica é um UPDATE só, que reconfere na própria linha se o anexo ainda pode sair.
+    $executeRaw: async (parts: TemplateStringsArray) => {
+      const sql = parts.join("?");
+      assert.match(sql, /UPDATE attachments SET deleted_at = \?\s+WHERE tenant_id = \?::uuid AND id = \?::uuid AND deleted_at IS NULL/);
+      calls.push("delete");
+      return 1;
+    },
     attachment: {
       create: async () => { calls.push("create"); return record; },
       findFirst: async () => { calls.push("read"); return record; },
-      updateMany: async () => { calls.push("delete"); return { count: 1 }; },
     },
     cashOutRequest: { findFirst: async () => { calls.push("linked"); return options.linked ? { id } : null; } },
   };

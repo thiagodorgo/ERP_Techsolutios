@@ -275,7 +275,18 @@ if (!connectionString) {
     // O trem I chegou a 130. O vagão B4 do trem J passou dez rotas de leitura/configuração e
     // a liquidação de comissões para SEPARA, com provas em n7-alvob4-comissao-leitura-db e
     // b-seg-usuario-alvo-comissao-dinheiro-db.
-    assert.equal(fechadas.length, 119, "quantidade de rotas trancadas registrada para o trem J");
+    // Restavam 119. O recorte do leilão por pátio (87cfbd555) passou quatro rotas para SEPARA, com a sessão real provada em
+    // n9-leilao-um-patio-db: GET /auction-events, GET /auction-events/:eventId, GET /auction-events/:eventId/eligible e
+    // POST /auction-events/:eventId/lots. Criar, editar e cancelar evento seguem trancados.
+    const leilao = (classe: string) => areas.YARD_AREAS
+      .filter((linha) => linha.class === classe && /^\/auction-events(\/:eventId(\/(eligible|lots|cancel))?)?$/.test(linha.pattern))
+      .map((linha) => `${linha.method} ${linha.pattern}`).sort();
+    assert.deepEqual(leilao("SEPARA"), [
+      "GET /auction-events", "GET /auction-events/:eventId", "GET /auction-events/:eventId/eligible",
+      "GET /auction-events/:eventId/lots", "POST /auction-events/:eventId/lots",
+    ]);
+    assert.deepEqual(leilao("FECHADA"), ["PATCH /auction-events/:eventId", "POST /auction-events", "POST /auction-events/:eventId/cancel"]);
+    assert.equal(fechadas.length, 115, "quantidade de rotas trancadas registrada para o trem M");
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();

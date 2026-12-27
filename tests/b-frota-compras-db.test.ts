@@ -683,7 +683,7 @@ async function cleanup(admin: PrismaClient, tenantIds: readonly string[]): Promi
   const scope = { tenant_id: { in: [...tenantIds] } };
   await admin.userPermissionGrant.deleteMany({ where: scope });
   await admin.userRoleAssignment.deleteMany({ where: scope });
-  await admin.role.deleteMany({ where: scope });
+  await admin.role.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
   await admin.$transaction(async (tx) => {
     await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
     for (const table of [
