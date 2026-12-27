@@ -31,7 +31,10 @@ test("frontend do arquivo legado expoe telas, guardas e servicos com contrato de
   // A área de espera só decide para quem tem a chave, com motivo obrigatório e chave opaca.
   assert.match(holds, /legacy_import:hold_resolve/);
   assert.match(holds, /resolutionNote/);
-  assert.match(holdsTable, /sourceKeyRef/);
+  assert.match(holdsTable, /header: "Origem", render: \(issue\) => <strong>\{issue\.sourceTable\}/);
+  assert.match(holdsTable, /legacyHoldIssueLabel\(issue\.issueCode\)/);
+  assert.match(holdsTable, /<Field label="Código da pendência">\{issue\.id\}<\/Field>/);
+  assert.doesNotMatch(holdsTable, /sourceKeyRef/);
   assert.match(holds, /<LegacyHoldsTable/);
   assert.match(holdsTable, /renderDetail=/); // a decisão vive no detalhe aberto embaixo da linha
   assert.match(holds, /Nenhuma pendência/);
