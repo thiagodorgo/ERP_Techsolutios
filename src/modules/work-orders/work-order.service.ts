@@ -45,7 +45,8 @@ import {
   type ChangeWorkOrderYardResult,
 } from "./work-order-yard-change.js";
 import type { AuditRequestContext } from "../core-saas/audit/audit-request-context.js";
-import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
+import { canReadUserTarget, isSamePerson, canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { fieldServiceKindOf, type FieldServiceKind } from "./work-order.field-kind.js";
 import { canonicalTowIntakeHash, parseTowIntakeV1, TOW_INTAKE_VERSION, type TowIntakePayload } from "./work-order.tow-intake.js";
 import type {
@@ -319,6 +320,7 @@ export class WorkOrderService {
     private readonly references: WorkOrderReferenceResolvers = {},
     // Ω1b-2 — geocoder injetável; default no-op (memory/CI nunca toca rede).
     private readonly geocoder: Geocoder = new NoopGeocoder(),
+    private readonly reachUsers: typeof resolveUsersReach = resolveUsersReach,
   ) {}
 
   /**
@@ -2568,6 +2570,14 @@ export class WorkOrderService {
     // `work_order.assign`) passa pela MESMA trava que o despacho, antes de qualquer escrita.
     const operatorId = parseRequiredUuid(body.operatorId ?? body.userId, "operatorId");
     const userId = parseOptionalUuid(body.userId, "userId");
+    // O despacho já validou o alvo antes da transação e entra por assignFromDispatch.
+    const { resolveAssignmentUserId } = await import("../operator-profiles/operator-profile.service.js");
+    const technicianId = await resolveAssignmentUserId(actor.tenantId, operatorId);
+    const userIds = new Set([technicianId, ...(userId ? [userId] : [])]);
+    const reach = await this.reachUsers({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [...userIds] });
+    for (const id of userIds) {
+      if (!canReadUserTarget(reach.actorScope, reach.scopeOf(id), isSamePerson(id, actor.userId))) throw new WorkOrderError(404, "WORK_ORDER_NOT_FOUND", "not_found", "Work order was not found."); // usuario-alvo=os-atribuir
+    }
     await this.assertTechnicianChangeAllowed(actor, current, { userId, operatorId });
 
     // B-SAN3-26 (C1-A1) — a atribuição também é transição: o cliente não escreve a marca da base.
@@ -2983,8 +2993,8 @@ export function openMemoryWorkOrderScope(): MemoryWorkOrderScope {
 export type PreparedWorkOrderCreate = Awaited<ReturnType<WorkOrderService["prepareCreate"]>>;
 let defaultServicePromise: Promise<WorkOrderService> | undefined;
 
-export function createMemoryWorkOrderService(): WorkOrderService {
-  return new WorkOrderService(memoryRepository, createDefaultReferenceResolvers());
+export function createMemoryWorkOrderService(reachUsers = resolveUsersReach): WorkOrderService {
+  return new WorkOrderService(memoryRepository, createDefaultReferenceResolvers(), undefined, reachUsers);
 }
 
 /**

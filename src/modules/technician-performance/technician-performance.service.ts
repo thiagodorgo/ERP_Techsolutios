@@ -1,3 +1,5 @@
+import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { env } from "../../config/env.js";
 import type { WorkOrderListReadScope } from "../work-orders/work-order.types.js";
 import {
@@ -24,6 +26,7 @@ export class TechnicianPerformanceService {
   constructor(
     private readonly repository: TechnicianPerformanceRepository,
     private readonly readScopeFor: TechnicianPerformanceReadScopeResolver,
+    private readonly reachUsers: typeof resolveUsersReach = resolveUsersReach,
   ) {}
 
   async getPerformance(
@@ -43,7 +46,14 @@ export class TechnicianPerformanceService {
       );
     }
 
-    const result = await this.repository.getPerformance({ tenantId: actor.tenantId, operatorUserId, from, to, readScope: await this.readScopeFor(actor) });
+    const readScope = await this.readScopeFor(actor);
+    const result = await this.repository.getPerformance({
+      tenantId: actor.tenantId, operatorUserId, from, to, readScope,
+      readableUsers: async (userIds) => {
+        const reach = await this.reachUsers({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds });
+        return userIds.filter(id => canReadUserTarget(reach.actorScope, reach.scopeOf(id), isSamePerson(id, actor.userId))); // usuario-alvo=desempenho-tecnico
+      },
+    });
 
     // Técnico pedido EXPLICITAMENTE sem OS atribuída na janela → linha zerada com completionRate=null
     // (nunca 0 fabricado, nunca lista vazia enganosa). NÃO se aplica quando operatorUserId não foi pedido

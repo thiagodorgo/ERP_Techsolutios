@@ -12,18 +12,34 @@ import type { TechnicianPerformanceRepository } from "./technician-performance.r
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
-// Carrega as OSs ATRIBUÍDAS do tenant (só assigned_user_id / status / created_at) dentro da RLS e delega
-// ao MESMO compute puro do InMemory → paridade garantida. A janela/operador ficam a cargo do compute
-// (fonte única da semântica). Varredura das atribuídas (data set operacional); otimização por groupBy SQL
-// fica como follow-up (P-JMAPAS7-PERF-SCALE), espelhando a nota de escala do financial-summary.
+function performanceWhere(input: TechnicianPerformanceInput) {
+  return { tenant_id: input.tenantId, ...workOrderReadWhere(input.readScope) }; // OS-PATIO:desempenho
+}
+
+// As duas consultas repetem o recorte da OS. Só os ids agrupados passam à leitura de alcance.
 export class PrismaTechnicianPerformanceRepository implements TechnicianPerformanceRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
+  protected read<T>(_tenantId: string, query: (tx: PrismaExecutor) => Promise<T>): Promise<T> {
+    return query(this.client);
+  }
+
+  private async candidates(input: TechnicianPerformanceInput): Promise<string[]> {
+    if (input.operatorUserId) return [input.operatorUserId];
+    const groups = await this.read(input.tenantId, tx => tx.workOrder.groupBy({
+      by: ["assigned_user_id"],
+      where: { ...performanceWhere(input), assigned_user_id: { not: null } },
+    }));
+    return groups.flatMap(row => row.assigned_user_id ? [row.assigned_user_id] : []);
+  }
+
   async getPerformance(input: TechnicianPerformanceInput): Promise<TechnicianPerformanceResult> {
-    const workOrders = await this.client.workOrder.findMany({
-      where: { tenant_id: input.tenantId, assigned_user_id: { not: null }, ...workOrderReadWhere(input.readScope) }, // OS-PATIO:desempenho
+    // O alcance abre a própria leitura RLS. Não reservar uma conexão enquanto espera outra.
+    const allowed = await input.readableUsers(await this.candidates(input));
+    const workOrders = await this.read(input.tenantId, tx => tx.workOrder.findMany({
+      where: { ...performanceWhere(input), assigned_user_id: { in: [...allowed] } },
       select: { assigned_user_id: true, status: true, created_at: true },
-    });
+    }));
 
     const rows: WorkOrderPerformanceRow[] = workOrders.map((workOrder) => ({
       operatorUserId: workOrder.assigned_user_id as string,
@@ -41,13 +57,13 @@ export class PrismaTechnicianPerformanceRepository implements TechnicianPerforma
   }
 }
 
-export class RlsPrismaTechnicianPerformanceRepository implements TechnicianPerformanceRepository {
-  constructor(private readonly prismaClient: PrismaClient) {}
+export class RlsPrismaTechnicianPerformanceRepository extends PrismaTechnicianPerformanceRepository {
+  constructor(private readonly prismaClient: PrismaClient) {
+    super(prismaClient);
+  }
 
-  getPerformance(input: TechnicianPerformanceInput): Promise<TechnicianPerformanceResult> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
-      new PrismaTechnicianPerformanceRepository(tx).getPerformance(input),
-    );
+  protected override read<T>(tenantId: string, query: (tx: PrismaExecutor) => Promise<T>): Promise<T> {
+    return withTenantRls(this.prismaClient, tenantId, query);
   }
 }
 

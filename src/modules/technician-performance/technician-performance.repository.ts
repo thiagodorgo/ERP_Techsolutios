@@ -21,8 +21,10 @@ export class InMemoryTechnicianPerformanceRepository implements TechnicianPerfor
     const repository = getMemoryWorkOrderRepositoryForTests();
     const result = await repository.list({ ...input.readScope, tenantId: input.tenantId, limit: FULL_SCAN_LIMIT, offset: 0 });
 
+    const candidates = new Set(result.items.flatMap(order => order.assignedUserId ? [order.assignedUserId] : []));
+    const allowed = new Set(await input.readableUsers([...candidates]));
     const rows: WorkOrderPerformanceRow[] = result.items
-      .filter((workOrder) => Boolean(workOrder.assignedUserId))
+      .filter(order => order.assignedUserId && allowed.has(order.assignedUserId))
       .map((workOrder) => ({
         operatorUserId: workOrder.assignedUserId as string,
         status: workOrder.status,

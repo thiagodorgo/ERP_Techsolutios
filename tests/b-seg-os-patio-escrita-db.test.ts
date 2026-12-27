@@ -42,7 +42,7 @@ if (!connectionString) {
     const gestor = await novaPessoa(m, ["manager"], { patios: [m.p1] });
     const daEmpresa = await novaPessoa(m, ["manager"], "empresa");
     const tecnico = await novaPessoa(m, ["field_technician"], { patios: [m.p1] });
-    const outroTecnico = await novaPessoa(m, ["field_technician"], "nenhum");
+    const outroTecnico = await novaPessoa(m, ["field_technician"], { patios: [m.p1] });
     const visao = await novaPessoa(m, ["field_technician", "organization_view"], { patios: [m.p1] });
     const os = {
       p2: await novaOs(m, "Do pátio dois", { authority_unit_id: m.unidade2, status: "open" }),
@@ -152,6 +152,12 @@ if (!connectionString) {
     assert.equal(criado.status, 201, JSON.stringify(criado.body).slice(0, 200));
     const id = criado.body.data.id;
     assert.equal((await chamar(m, m.gestor, `${rota}/${id}/status`, "PATCH", { status: "accepted" })).status, 200);
+    const tecnicoDeOutroPatio = await novaPessoa(m, ["field_technician"], { patios: [m.p2] });
+    const antesDaRecusa = await fotografia(m);
+    const alvoInexistente = await chamar(m, m.gestor, `${rota}/${id}/reassign`, "PATCH", { operatorUserId: randomUUID() });
+    assert.equal(alvoInexistente.status, 404);
+    assert.deepEqual(await chamar(m, m.gestor, `${rota}/${id}/reassign`, "PATCH", { operatorUserId: tecnicoDeOutroPatio.userId }), alvoInexistente);
+    assert.equal(await fotografia(m), antesDaRecusa, "a recusa de reatribuição não grava nada");
     const reatribuido = await chamar(m, m.gestor, `${rota}/${id}/reassign`, "PATCH", { operatorUserId: m.outroTecnico.userId });
     assert.equal(reatribuido.status, 200, JSON.stringify(reatribuido.body).slice(0, 200));
     assert.equal((await chamar(m, m.daEmpresa, `${rota}/${m.despacho.semPatio}/status`, "PATCH", { status: "accepted" })).status, 200);

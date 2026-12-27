@@ -294,6 +294,15 @@ export function resetOperatorProfileRuntimeForTests(): void {
   defaultServicePromise = undefined;
 }
 
+// A OS aceita tanto o perfil de campo quanto o UUID direto da pessoa.
+// A autorização dos dois campos da atribuição é feita em lote pelo serviço de OS.
+export async function resolveAssignmentUserId(tenantId: string, operatorId: string): Promise<string> {
+  const repository = env.CORE_SAAS_PERSISTENCE === "prisma"
+    ? await (await import("./operator-profile-prisma.repository.js")).createPrismaOperatorProfileRepository()
+    : memoryRepository;
+  return (await repository.findById(tenantId, operatorId))?.userId ?? operatorId;
+}
+
 async function createPrismaOperatorProfileService(): Promise<OperatorProfileService> {
   const { createPrismaOperatorProfileRepository } = await import("./operator-profile-prisma.repository.js");
   const repository = await createPrismaOperatorProfileRepository();
