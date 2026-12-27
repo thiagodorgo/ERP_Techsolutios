@@ -326,7 +326,8 @@ export function buildUsersAccessModel(rows: readonly UserAccessRow[], sources: A
     for (const role of roles) {
       const entry = profileMap.get(role) ?? { count: 0, active: 0 };
       entry.count += 1;
-      if (situation === "active") entry.active += 1;
+      // A barra por perfil separa ativos de INATIVOS: quem tem convite a resolver não é inativo.
+      if (user.status === "active") entry.active += 1;
       profileMap.set(role, entry);
     }
     recencyMap.set(row.recency, (recencyMap.get(row.recency) ?? 0) + 1);

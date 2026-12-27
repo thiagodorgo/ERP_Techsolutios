@@ -20,6 +20,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { UsersPage } = await import("../src/modules/users/pages/UsersPage");
+const { buildUsersAccessModel, joinUserAccess } = await import("../src/modules/users/users.appearance");
 const { adaptUsersResponse, computeUserTotals, filterUsers, userSituation } = await import("../src/modules/users/users.adapter");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -127,6 +128,11 @@ test("adapter: ausente ou malformado é falso; vencido vence pendente, que vence
   assert.deepEqual(filterUsers(items, { search: "", isActive: "active" }).map((item) => item.id), ["u-ana", "u-mal"]);
   const totals = computeUserTotals(items);
   assert.deepEqual([totals.ativos, totals.convidados, totals.inativos], [2, 3, 1]);
+  const sources = { accesses: null, sessions: null };
+  const now = new Date("2026-12-27T15:00:00.000Z");
+  const model = buildUsersAccessModel(joinUserAccess(items, sources, now), sources, now);
+  assert.deepEqual([model.active, model.inactive, model.invites, model.invitesExpired], [2, 1, 3, 1]);
+  assert.deepEqual([model.profiles[0].count, model.profiles[0].active], [6, 5], "convite a resolver não é inativo na barra por perfil");
 });
 
 test("nas três aparências: rótulos da lista e o filtro Convites a resolver", async () => {
