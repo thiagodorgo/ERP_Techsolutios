@@ -295,10 +295,10 @@ function Content({ model }: { readonly model: ReturnType<typeof useFiscalConfigu
       {notice ? <div role="status" className="pat-banner fiscal-config-saved"><CheckCircle2 size={14} aria-hidden /> <span>{notice}</span></div> : null}
 
       <div className="pat-kpi-row pat-kpi-row--patios">
-        <KpiStatCard icon={CheckCircle2} iconColor="#15803d" iconBg="#f0fdf4" value={count("linked")} label="Cobranças prontas" hint={yard?.name} pressed={tab === "links" && linkFilter === "linked"} onClick={() => pickFilter("linked")} />
-        <KpiStatCard icon={CircleDashed} iconColor="#b45309" iconBg="#fffbeb" value={count("unlinked")} label="Falta escolher o serviço" hint={yard?.name} pressed={tab === "links" && linkFilter === "unlinked"} onClick={() => pickFilter("unlinked")} />
-        <KpiStatCard icon={TriangleAlert} iconColor="#b91c1c" iconBg="#fef2f2" value={count("invalidated")} label="Precisam de correção" hint={yard?.name} pressed={tab === "links" && linkFilter === "invalidated"} onClick={() => pickFilter("invalidated")} />
-        <KpiStatCard icon={FileCheck2} iconColor="#1d4ed8" iconBg="#eff6ff" value={publishable.length} label="Classificações para publicar" hint="Toda a organização" pressed={tab === "classifications" && onlyPublishable} onClick={() => openTab("classifications", !(tab === "classifications" && onlyPublishable))} />
+        <KpiStatCard icon={CheckCircle2} iconColor="var(--color-status-success)" iconBg="color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))" value={count("linked")} label="Cobranças prontas" hint={yard?.name} pressed={tab === "links" && linkFilter === "linked"} onClick={() => pickFilter("linked")} />
+        <KpiStatCard icon={CircleDashed} iconColor="var(--color-status-warning)" iconBg="color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" value={count("unlinked")} label="Falta escolher o serviço" hint={yard?.name} pressed={tab === "links" && linkFilter === "unlinked"} onClick={() => pickFilter("unlinked")} />
+        <KpiStatCard icon={TriangleAlert} iconColor="var(--color-status-danger)" iconBg="color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))" value={count("invalidated")} label="Precisam de correção" hint={yard?.name} pressed={tab === "links" && linkFilter === "invalidated"} onClick={() => pickFilter("invalidated")} />
+        <KpiStatCard icon={FileCheck2} iconColor="var(--color-status-info)" iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" value={publishable.length} label="Classificações para publicar" hint="Toda a organização" pressed={tab === "classifications" && onlyPublishable} onClick={() => openTab("classifications", !(tab === "classifications" && onlyPublishable))} />
       </div>
 
       <div role="tablist" aria-label="Partes da configuração fiscal" className="fiscal-config-tabs">
