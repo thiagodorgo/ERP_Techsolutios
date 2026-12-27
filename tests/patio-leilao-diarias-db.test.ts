@@ -1889,36 +1889,31 @@ ${thaw.out}`;
     }
   });
 
-  test("S10 · (E11.1-E) script --abrir-periodo-leilao: A abre o período no instante do evento; B e C ficam intocados e listados", async () => {
-    const a = await seed("S10-A", { status: "AUCTION_ELIGIBLE", enteredAt: ago(100) });
-    const prepA = new Date(Date.now() - 20 * MS_PER_DAY);
-    await prepBackdated(a, prepA, new Date(Date.now() - 19 * MS_PER_DAY));
-    await client.$executeRawUnsafe("DELETE FROM impound_daily_suspensions WHERE tenant_id = $1::uuid AND process_id = $2::uuid", a.tenantId, a.processId);
-    await seedDailies(a, 100);
+  test("S10 · script recusa --abrir-periodo-leilao --aplicar e preserva períodos e diárias", async () => {
+    const ctx = await seed("S10", { status: "AUCTION_ELIGIBLE", enteredAt: ago(100) });
+    const prepAt = ago(20);
+    await prepBackdated(ctx, prepAt, new Date(prepAt.getTime() + MS_PER_DAY));
+    await seedDailies(ctx, 2);
 
-    const b = await seed("S10-B", { status: "AUCTION_ELIGIBLE", enteredAt: ago(100) });
-    await prepBackdated(b, prepA, new Date(Date.now() - 19 * MS_PER_DAY));
-    await client.$executeRawUnsafe("DELETE FROM impound_daily_suspensions WHERE tenant_id = $1::uuid AND process_id = $2::uuid", b.tenantId, b.processId);
-    await seedDailies(b, 100);
-    await client.$executeRawUnsafe("UPDATE process_charges SET settled_at = now() WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND kind = 'DAILY' AND period_seq = 85", b.tenantId, b.processId);
+    const where = { tenant_id: ctx.tenantId, process_id: ctx.processId };
+    const snapshot = () => withTenantRls(client, ctx.tenantId, async (tx) => ({
+      periodos: await tx.impoundDailySuspension.findMany({ where, orderBy: { id: "asc" } }),
+      diarias: await tx.processCharge.findMany({ where: { ...where, kind: "DAILY" }, orderBy: { id: "asc" } }),
+    }));
+    const antes = await snapshot();
+    assert.equal(antes.periodos.length, 0);
+    assert.equal(antes.diarias.length, 2);
 
-    const c = await seed("S10-C", { status: "AUCTION_PREP", enteredAt: ago(100) });
-    await seedDailies(c, 100);
+    const result = spawnSync(process.execPath, [
+      "--import", "tsx", "scripts/patio-fechar-diarias-congelados.ts",
+      "--organizacao", ctx.tenantId, "--abrir-periodo-leilao", "--aplicar",
+    ], { env: process.env, encoding: "utf8", timeout: 60_000 });
 
-    const run = (tenantId: string) => spawnSync(process.execPath, ["--import", "tsx", "scripts/patio-fechar-diarias-congelados.ts", "--organizacao", tenantId, "--abrir-periodo-leilao", "--aplicar"], { env: process.env, encoding: "utf8", timeout: 300_000 });
-    run(a.tenantId);
-    const aPeriodos = await suspensionsOfDb(a);
-    const charge = await createDefaultChargeService();
-    const aState = await charge.getReleaseChargeState(a.tenantId, a.processId);
-    await charge.accrueProcess(a.tenantId, a.processId, new Date(), undefined);
-    run(a.tenantId);
-    const aPeriodosDepois = await suspensionsOfDb(a);
-    run(b.tenantId);
-    run(c.tenantId);
-    assert.deepEqual(
-      { aAberto: aPeriodos[0]?.from === prepA.getTime(), aMotor: aState?.nAccrueAtFreeze, aSobre: (await count(a, "DAILY")) - (aState?.nAccrueAtFreeze ?? 0), aIdempotente: aPeriodosDepois.length === 1, bIntocado: (await suspensionsOfDb(b)).length === 0, cIntocado: (await suspensionsOfDb(c)).length === 0 },
-      { aAberto: true, aMotor: 80, aSobre: 20, aIdempotente: true, bIntocado: true, cIntocado: true },
-    );
+    assert.ifError(result.error);
+    assert.deepEqual(await snapshot(), antes);
+    assert.match(result.stderr, /opção aposentada: --abrir-periodo-leilao/);
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
   });
   test("teardown ignora tabela de teste irmã com tenant_id text (não uuid)", async () => {
     const suffix = `txt-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`.toLowerCase();

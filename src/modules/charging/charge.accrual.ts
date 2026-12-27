@@ -1,3 +1,4 @@
+import { localDateStr, localWallClock, type LocalWallClock } from "../../utils/local-calendar.js";
 import type { DailyCap, DailyModel } from "../jurisdiction/jurisdiction.types.js";
 
 // Ω5P PR-07 — MOTOR DE DIÁRIAS (I4), formalização do ESTUDO §5. Função PURA (zero I/O, testável por DI):
@@ -22,15 +23,6 @@ export function effectiveAsOf(frozenAt: Date | null | undefined, now: Date): Dat
 }
 
 const MS_PER_DAY = 86_400_000;
-
-export type LocalWallClock = {
-  readonly year: number;
-  readonly month: number; // 1-based
-  readonly day: number;
-  readonly hour: number;
-  readonly minute: number;
-  readonly second: number;
-};
 
 export type AccrualParams = {
   readonly t0: Date; // entered_at
@@ -78,41 +70,8 @@ export type AccrualSummary = {
   readonly capReached: boolean;
 };
 
-// ── Intl helpers (DST-safe, dependência ZERO) ──────────────────────────────────────────────────────────────
-const partsCache = new Map<string, Intl.DateTimeFormat>();
-
-function formatter(timeZone: string): Intl.DateTimeFormat {
-  let dtf = partsCache.get(timeZone);
-  if (!dtf) {
-    dtf = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23",
-    });
-    partsCache.set(timeZone, dtf);
-  }
-  return dtf;
-}
-
-// Relógio de parede LOCAL de um instante no fuso dado.
-export function localWallClock(instant: Date, timeZone: string): LocalWallClock {
-  const parts = formatter(timeZone).formatToParts(instant);
-  const pick = (type: string): number => Number(parts.find((p) => p.type === type)?.value ?? "0");
-  let hour = pick("hour");
-  if (hour === 24) hour = 0; // normaliza o "24:00" de alguns ICU
-  return { year: pick("year"), month: pick("month"), day: pick("day"), hour, minute: pick("minute"), second: pick("second") };
-}
-
-// Data local "YYYY-MM-DD" de um instante no fuso.
-export function localDateStr(instant: Date, timeZone: string): string {
-  const w = localWallClock(instant, timeZone);
-  return `${pad4(w.year)}-${pad2(w.month)}-${pad2(w.day)}`;
-}
+// ── Calendário local (DST-safe): as funções moram em utils/local-calendar.ts ──
+export { localDateStr, localWallClock, type LocalWallClock };
 
 // Offset do fuso (ms) num instante = (parede-como-UTC) − instante.
 function tzOffsetMs(instant: Date, timeZone: string): number {

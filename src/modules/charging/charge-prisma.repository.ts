@@ -25,7 +25,7 @@ import { assertFiscalRitoInTx } from "../fiscal/fiscal-reversal.guard.js";
 import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
 import { PrismaBranchRepository } from "../branches/branch-prisma.repository.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
-import { readLegacyChargeBasisTx } from "../release/release-legacy-billed-period.js";
+import { readLegacyChargeBasisTx, readLegacyRemovalStateTx } from "../release/release-legacy-billed-period.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
   assertSystemDailyReversalText,
@@ -164,6 +164,22 @@ const legacyHoldPredicate = Prisma.sql`
     ORDER BY lbc.seq DESC
     LIMIT 1
   ), false)`;
+
+export async function assertLegacyRemovalAllowedTx(tx: Prisma.TransactionClient, tenantId: string, processId: string): Promise<void> {
+  const state = await readLegacyRemovalStateTx(tx, tenantId, processId);
+  switch (state) {
+    case "not_applicable":
+      return;
+    case "unconfirmed":
+      throw new ChargeError(409, "CHARGE_CONFLICT", "legacy_billed_period_unconfirmed", "Confira o período cobrado no sistema antigo antes de lançar a remoção.");
+    case "already_charged":
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A remoção já foi lançada para este processo.");
+    case "needs_correction":
+      throw new ChargeError(409, "CHARGE_CONFLICT", "legacy_removal_needs_check_correction", "A conferência informa que nada foi cobrado no sistema antigo e falta o reboque. Corrija a conferência.");
+    case "settled_in_legacy":
+      throw new ChargeError(409, "CHARGE_CONFLICT", "legacy_removal_settled_in_legacy", "O reboque já foi recebido no sistema antigo.");
+  }
+}
 
 // Repositório de baixo nível sobre um executor de tx. As acumulações/lançamentos rodam FOR UPDATE do processo +
 // INSERT do encargo + append do CustodyEvent (REPLICA FIEL de insertEventTx reusando só as PURAS computeEventHash/
@@ -504,7 +520,9 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (!locked) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-item
+    const tx = this.client as Prisma.TransactionClient;
+    if (input.scopeActor) await assertChargeProcessInScopeInTx(tx, input.scopeActor, locked); // recorte-patio-03r tx-item
+    if (input.checkLegacyRemoval && input.kind === "REMOVAL") await assertLegacyRemovalAllowedTx(tx, input.tenantId, input.processId);
     return this.insertChargeWithItemUnderLock(input, locked);
   }
 
@@ -1328,6 +1346,7 @@ export class PrismaRemovalUnitRunner implements RemovalUnitRunner {
       return work({
         charges,
         lockProcessAndAssertScope: (actor, processId) => charges.lockProcessAndAssertScope(actor, processId),
+        assertLegacyRemovalAllowed: (orgId, processId) => assertLegacyRemovalAllowedTx(tx, orgId, processId),
         resolveCatalog: createPrismaRemovalCatalogResolver(txFacade),
         tariffRepo,
         scopedResolver: (input) => resolvePublishedPriceTableIdsScoped(priceRepo, input),
@@ -1464,7 +1483,7 @@ type OnlineAllocationRecord = {
 
 type SettlementRecord = {
   readonly online_allocations?: readonly OnlineAllocationRecord[];
-  readonly online_unlinks?: readonly { readonly settlement_id: string }[];
+  readonly online_unlinks?: readonly Prisma.ImpoundOnlineSettlementUnlinkGetPayload<Record<never, never>>[];
   readonly id: string;
   readonly origin: string;
   readonly payment_intent_id: string | null;
@@ -1486,6 +1505,16 @@ type SettlementRecord = {
   readonly created_at: Date;
 };
 
+function mapOnlineUnlink(row: Prisma.ImpoundOnlineSettlementUnlinkGetPayload<Record<never, never>>): import("./charge.types.js").OnlineSettlementUnlink {
+  const fields = {
+    tenantId: row.tenant_id, receiptId: row.receipt_id, settlementId: row.settlement_id,
+    occurredAt: row.occurred_at, postingDate: dbDateToStr(row.posting_date),
+  };
+  return row.reason === "refund"
+    ? { ...fields, reason: "refund", triggerMoneyEventId: row.trigger_money_event_id! }
+    : { ...fields, reason: "dispute", disputeId: row.dispute_id! };
+}
+
 function mapStoredSettlement(record: SettlementRecord, lines: readonly StoredManualSettlementLine[]): StoredManualSettlement {
   return {
     id: record.id,
@@ -1505,7 +1534,7 @@ function mapStoredSettlement(record: SettlementRecord, lines: readonly StoredMan
     paymentIntentId: record.payment_intent_id,
     receiptId: record.receipt_id,
     actNumber: record.act_n,
-    ...(record.online_unlinks?.length ? { onlineUnlinked: true } : {}),
+    ...(record.online_unlinks?.length ? { onlineUnlinked: true, onlineUnlink: mapOnlineUnlink(record.online_unlinks[0]!) } : {}),
     postingDate: record.posting_date ? dbDateToStr(record.posting_date) : null,
     ...(record.origin === "online" && record.online_allocations?.length ? {
       allocations: record.online_allocations.map(({ money_event_id, service_cents, money_event }) => {
@@ -1581,7 +1610,7 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
       where: { tenant_id: tenantId, actor_user_id: actorUserId, client_action_id: clientActionId },
       include: {
         lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } },
-        online_unlinks: { where: { tenant_id: tenantId }, select: { settlement_id: true }, take: 1 },
+        online_unlinks: { where: { tenant_id: tenantId }, take: 1 },
       },
     });
     if (!record) return undefined;
@@ -1597,7 +1626,7 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
       where: { tenant_id: tenantId, id: settlementId },
       include: {
         lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } },
-        online_unlinks: { where: { tenant_id: tenantId }, select: { settlement_id: true }, take: 1 },
+        online_unlinks: { where: { tenant_id: tenantId }, take: 1 },
       },
     });
     if (!record) return undefined;
@@ -1612,7 +1641,7 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
     const rows = await this.tx.impoundManualSettlement.findMany({
       where: { tenant_id: tenantId, process_id: processId }, // SETTLEMENT_LIST_BY_PROCESS
       orderBy: [{ paid_at: "desc" }, { id: "desc" }],
-      select: { id: true, paid_at: true, amount: true, payment_method: true, receipt_snapshot: true, reversal: { select: { occurred_at: true } } },
+      select: { id: true, paid_at: true, amount: true, payment_method: true, receipt_snapshot: true, online_unlinks: { where: { tenant_id: tenantId }, select: { occurred_at: true } }, reversal: { select: { occurred_at: true } } },
     });
     return rows.map((row) => ({
       id: row.id,
@@ -1620,7 +1649,7 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
       amount: row.amount.toFixed(2),
       currency: (row.receipt_snapshot as unknown as ManualSettlementReceipt).currency,
       paymentMethod: row.payment_method,
-      reversedAt: row.reversal?.occurred_at ?? null,
+      reversedAt: row.online_unlinks[0]?.occurred_at ?? row.reversal?.occurred_at ?? null,
     }));
   }
 }
@@ -1723,8 +1752,25 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
           return { yardFinancialAccountId: rows[0]?.financial_account_id ?? null };
         },
         captureOnlineSettlement: () => undefined,
+        async onlineSavepoint() {
+          await tx.$executeRaw`SAVEPOINT online_reversal`;
+          return async () => { await tx.$executeRaw`ROLLBACK TO SAVEPOINT online_reversal`; };
+        },
+        async unlinkOnlineSettlement(unlink) {
+          if (unlink.tenantId !== tenantId) throw settlementStateChangedError();
+          await tx.impoundOnlineSettlementUnlink.create({ data: {
+            tenant_id: tenantId, receipt_id: unlink.receiptId, settlement_id: unlink.settlementId,
+            occurred_at: unlink.occurredAt, posting_date: new Date(unlink.postingDate + "T00:00:00Z"),
+            reason: unlink.reason,
+            ...(unlink.reason === "refund" ? { trigger_money_event_id: unlink.triggerMoneyEventId } : { dispute_id: unlink.disputeId }),
+          } });
+        },
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
+        async countStuckNfse(tenant, yardId, now) {
+          const { countStuckNfseInTx } = await import("../fiscal/fiscal-document-prisma.repository.js");
+          return countStuckNfseInTx(tx, tenant, yardId, now);
+        },
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),
         ...withReceiptEntryNotice(new PrismaManualSettlementStore(tx), async (tenant, processId, catalogIds) =>
           loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds, await new YardTransferReader(tx).entryTimezone(tenant, processId))),
@@ -1743,7 +1789,7 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const stored = await new PrismaManualSettlementStore(tx).findByAction(tenantId, actorUserId, clientActionId);
       if (!stored) return undefined;
-      return { ...stored, reversed: (await new PrismaSettlementReversalStore(tx).findBySettlement(tenantId, stored.id)) !== undefined };
+      return { ...stored, reversed: !!stored.onlineUnlinked || (await new PrismaSettlementReversalStore(tx).findBySettlement(tenantId, stored.id)) !== undefined };
     });
   }
 

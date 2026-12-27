@@ -37,6 +37,7 @@ export type LegacySaleWriter = (
     readonly actorUserId: string;
     readonly sourceSystem: string;
     readonly cutoverDate: string;
+    readonly yardTimeZone: string;
     readonly record: LegacyM01ProjectionRecord;
   },
   createProcess: (frozenAt: Date, recordSale: (processId: string) => Promise<void>) => Promise<string>,
@@ -140,11 +141,11 @@ export async function applyLegacyM01Projection(
       const yardIds = slice.flatMap(({ step }) => (step.kind === "process" ? [step.yardId] : []));
       const yards = await tx.yard.findMany({
         where: { tenant_id: tenantId, id: { in: [...new Set(yardIds)] } },
-        select: { id: true, branch_id: true },
+        select: { id: true, branch_id: true, timezone: true },
       });
-      const yardBranchById = new Map(yards.map((yard) => [yard.id.toLowerCase(), yard.branch_id?.toLowerCase() ?? null]));
+      const yardsById = new Map(yards.map((yard) => [yard.id.toLowerCase(), yard]));
       return applySlice(
-        tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)), yardBranchById, restrictionsByVehicle, saleWriter);
+        tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)), yardsById, restrictionsByVehicle, saleWriter);
     });
     for (const field of ["total", "projected", "held", "alreadyLoaded", "excluded"] as const) totals[field] += current[field];
     for (const field of ["pendingByReason", "excludedByReason", "noticesByReason"] as const) {
@@ -182,7 +183,7 @@ async function applySlice(
   lease: LegacyImportLeaseIdentity,
   slice: readonly { readonly record: ArchivedM01Vehicle; readonly step: M01ProjectionStep }[],
   promotedRecordIds: ReadonlySet<string>,
-  yardBranchById: ReadonlyMap<string, string | null>,
+  yardsById: ReadonlyMap<string, { readonly branch_id: string | null; readonly timezone: string }>,
   restrictionsByVehicle: ReturnType<typeof planM01Restrictions>,
   saleWriter: LegacySaleWriter | undefined,
 ): Promise<LegacyM01ProjectionCounters> {
@@ -299,7 +300,8 @@ async function applySlice(
       continue;
     }
     // Pátio de outra filial não recebe processo; corrigida a filial do pátio, a retomada do lote o cria.
-    if (yardBranchById.get(step.yardId.toLowerCase()) !== step.branchId.toLowerCase()) {
+    const yard = yardsById.get(step.yardId.toLowerCase());
+    if (!yard || yard.branch_id?.toLowerCase() !== step.branchId.toLowerCase()) {
       await hold(record.sourceKey, "PATIO_FILIAL_DIVERGENTE", "filial_do_patio_divergente");
       await legacyM01ProjectionFailpoint?.(record.sourceKey);
       continue;
@@ -316,6 +318,7 @@ async function applySlice(
         actorUserId: input.actorUserId,
         sourceSystem: input.sourceSystem,
         cutoverDate: input.cutoverDate,
+        yardTimeZone: yard.timezone,
         record,
       }, (frozenAt, recordSale) => createM01ProcessTx(tx, tenantId, input, step, checkedProfile, { frozenAt, recordSale }),
       (reason) => notice(record.sourceKey, reason));

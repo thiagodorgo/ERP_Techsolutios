@@ -1311,7 +1311,7 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
     // Um ato VIGENTE por cobrança (no banco, o gatilho impound_settlement_line_single_active): o estornado não conta.
     const settledLines = new Set<string>();
     for (const row of this.rows) {
-      if (row.tenantId !== input.tenantId || (await this.reversals?.findBySettlement(row.tenantId, row.id))) continue;
+      if (row.tenantId !== input.tenantId || row.onlineUnlinked || (await this.reversals?.findBySettlement(row.tenantId, row.id))) continue;
       for (const line of row.lines) settledLines.add(line.chargeId);
     }
     if (input.lines.some((line) => settledLines.has(line.chargeId))) {
@@ -1365,7 +1365,7 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
         amount: row.amount,
         currency: row.receipt.currency,
         paymentMethod: row.paymentMethod,
-        reversedAt: (await this.reversals?.findBySettlement(tenantId, row.id))?.occurredAt ?? null,
+        reversedAt: row.onlineUnlink?.occurredAt ?? (await this.reversals?.findBySettlement(tenantId, row.id))?.occurredAt ?? null,
       })),
     );
   }
@@ -1378,9 +1378,17 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
 
   appliedToOnlineEvent(tenantId: string, eventId: string): number {
     return this.rows.reduce((total, row) => {
-      if (row.tenantId !== tenantId || row.origin !== "online") return total;
+      if (row.tenantId !== tenantId || row.origin !== "online" || row.onlineUnlinked) return total;
       return total + (row.allocations?.find((item) => item.moneyEventId === eventId)?.serviceCents ?? 0);
     }, 0);
+  }
+
+  async unlinkOnlineSettlement(unlink: import("./charge.types.js").OnlineSettlementUnlink): Promise<void> {
+    const index = this.rows.findIndex(row => row.tenantId === unlink.tenantId && row.receiptId === unlink.receiptId &&
+      row.id === unlink.settlementId && row.origin === "online" && !row.onlineUnlinked);
+    const row = this.rows[index];
+    if (!row) throw settlementStateChangedError();
+    this.rows[index] = { ...row, onlineUnlinked: true, onlineUnlink: unlink };
   }
 
   captureOnlineActs(tenantId: string): () => void {
@@ -1389,6 +1397,9 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
       for (let index = this.rows.length - 1; index >= 0; index -= 1) {
         const row = this.rows[index]!;
         if (row.tenantId === tenantId && row.origin === "online" && !previous.has(row)) this.rows.splice(index, 1);
+      }
+      for (const row of previous) {
+        if (!this.rows.includes(row)) this.rows.push(row);
       }
     };
   }
@@ -1405,7 +1416,7 @@ const memoryManualSettlementStore = new InMemoryManualSettlementStore(memorySett
 function createMemoryOnlineIngressStore(settlements: ManualSettlementStore): InMemoryOnlineIngressStore {
   return new InMemoryOnlineIngressStore(async (tenantId, accountId) => {
     const account = await getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId);
-    return account && { id: account.id, currency: account.currency, isActive: account.isActive };
+    return account && { id: account.id, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
   }, (tenantId, eventId) => {
     if (!(settlements instanceof InMemoryManualSettlementStore)) throw new Error("Online memory settlement requires the local act store.");
     return settlements.appliedToOnlineEvent(tenantId, eventId);
@@ -1518,9 +1529,7 @@ export function createMemorySettlementUnitRunner(
               else paymentReceipts.delete(receipt.id);
             });
             paymentReceipts.set(receipt.id, before ? {
-              ...before, grossCents: receipt.grossCents, paidCents: receipt.paidCents,
-              appliedCents: receipt.appliedCents, heldCents: receipt.heldCents, refundedCents: receipt.refundedCents,
-              heldReason: receipt.heldReason, pendingCode: receipt.pendingCode,
+              ...before, ...receipt, nextActNumber: before.nextActNumber,
               originAccountId: before.originAccountId ?? receipt.originAccountId,
             } : { ...receipt, tenantId });
           },
@@ -1558,6 +1567,24 @@ export function createMemorySettlementUnitRunner(
           onlineMoney,
           onlinePayments,
           lockProcessYard,
+          async unlinkOnlineSettlement(unlink) {
+            if (!(settlements instanceof InMemoryManualSettlementStore) || unlink.tenantId !== tenantId) throw settlementStateChangedError();
+            await settlements.unlinkOnlineSettlement(unlink);
+          },
+          async onlineSavepoint() {
+            const restoreMoney = onlineMoney.snapshot(tenantId);
+            const restoreActs = settlements instanceof InMemoryManualSettlementStore && settlements.captureOnlineActs(tenantId);
+            const restoreStops = charges.snapshotPaidStops(tenantId);
+            const checkpoint = onlineUndo.length;
+            return async () => {
+              for (const undo of onlineUndo.splice(checkpoint).reverse()) undo();
+              if (restoreActs) restoreActs();
+              restoreMoney();
+              restoreStops();
+              onlineProcesses.clear();
+              fin.rollbackOnlineEffects?.();
+            };
+          },
           captureOnlineSettlement(tenant, processId) {
             if (tenant !== tenantId) throw new Error("Online settlement is outside the financial unit.");
             if (onlineProcesses.has(processId)) return;
@@ -1608,6 +1635,10 @@ export function createMemorySettlementUnitRunner(
           // B-LEG-M03-03r — memória: sem recorte de pátio (o impound de memória é organização inteira).
           // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio do processo (null sem pátio ou sem conta).
           assertActorScopeAfterProcessLock: (_actor, process) => lockProcessYard(process),
+          async countStuckNfse(tenant, yardId, now) {
+            const { getMemoryFiscalDocumentRepositoryForTests } = await import("../fiscal/fiscal-document.service.js");
+            return getMemoryFiscalDocumentRepositoryForTests().countStuckNfse(tenant, yardId, now);
+          },
           assertFiscalRitoBeforeReversal: (tenant, process) => assertMemoryFiscalRito(tenant, process),
           ...withReceiptEntryNotice(settlements, (tenant, processId) => loadMemoryReceiptSources(impound, tenant, processId)),
           // F2b — memória: a marca de retenção vai ao repositório de anexos de memória (merge de metadata).
@@ -1635,7 +1666,7 @@ export function createMemorySettlementUnitRunner(
     },
     async peekSettlement(tenantId, actorUserId, clientActionId) {
       const stored = await settlements.findByAction(tenantId, actorUserId, clientActionId);
-      return stored && { ...stored, reversed: Boolean(await reversals.findBySettlement(tenantId, stored.id)) };
+      return stored && { ...stored, reversed: !!stored.onlineUnlinked || Boolean(await reversals.findBySettlement(tenantId, stored.id)) };
     },
     findSettlementById: (tenantId, settlementId) => settlements.findById(tenantId, settlementId),
     peekReversal: (tenantId, actorUserId, clientActionId) => reversals.findByAction(tenantId, actorUserId, clientActionId),

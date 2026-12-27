@@ -163,3 +163,83 @@ export function decideOnlineSettlement(input: OnlineSettlementInput): OnlineSett
   const act = status === "funds_held" ? "M4" : serviceCents - refundedCents > input.dueCents ? "M3" : "M1";
   return replace("settled", input.dueCents, "overpayment", act);
 }
+
+type Adjustment = import("./impound-payment.types.js").TrustedImpoundPayment;
+type MoneyEvent = import("./impound-payment.types.js").OnlinePaymentMoneyEvent;
+type Receipt = import("./impound-payment.online-apply.js").OnlinePaymentReceipt;
+
+export type ReversalFact = Pick<MoneyEvent, "providerFactKey" | "providerMovementId" | "grossCents" | "occurredAt"> & {
+  kind: "refund" | "dispute_debit" | "dispute_credit";
+  stored?: MoneyEvent;
+};
+
+/** A identidade do aviso nunca identifica uma saída. Uma disputa pode repetir o débito de um re_. */
+export function planOnlineReversal(adjustment: Adjustment, previous: Receipt | undefined, events: readonly MoneyEvent[]) {
+  const { refunds = [], disputeId, disputedAt, disputeResult, disputeMovements = [] } = adjustment;
+  const observed = refunds.reduce((total, row) => total + row.amountCents, 0);
+  if (observed !== (adjustment.refundedCents ?? 0) || observed > (adjustment.paidCents ?? 0) ||
+    (!observed && !disputeId) ||
+    (previous?.disputeId && previous.disputeId !== disputeId) ||
+    (previous?.disputeResult && disputeResult && previous.disputeResult !== disputeResult) ||
+    (disputeId && (!disputedAt || !Number.isFinite(Date.parse(disputedAt)))) ||
+    (!disputeId && (adjustment.disputed || disputeMovements.length || disputeResult))) return;
+
+  const facts: ReversalFact[] = [];
+  function add(fact: ReversalFact) {
+    if (!fact.providerMovementId || !Number.isSafeInteger(fact.grossCents) || fact.grossCents <= 0 ||
+      !Number.isFinite(fact.occurredAt.getTime())) return false;
+    const byKey = events.find(row => row.kind === fact.kind && row.providerFactKey === fact.providerFactKey);
+    const byMovement = events.find(row => row.providerMovementId === fact.providerMovementId);
+    if (byKey && byMovement && byKey.id !== byMovement.id) return false;
+    const stored = byKey ?? byMovement;
+    const duplicate = facts.find(row => row.providerMovementId === fact.providerMovementId);
+    const same = stored ?? duplicate;
+    if (same && (same.grossCents !== fact.grossCents || same.providerMovementId !== fact.providerMovementId ||
+      same.occurredAt.getTime() !== fact.occurredAt.getTime() ||
+      (same.kind !== fact.kind && (same.kind === "capture" || same.kind === "dispute_credit" || fact.kind === "dispute_credit")))) return false;
+    if (facts.some(row => row.kind === fact.kind && row.providerFactKey === fact.providerFactKey)) return false;
+    if (!duplicate) facts.push({ ...fact, ...(stored ? { stored } : {}) });
+    return true;
+  }
+  for (const row of refunds) {
+    if (!row.refundId.startsWith("re_") || !add({
+      kind: "refund", providerFactKey: row.refundId, providerMovementId: row.movementId,
+      grossCents: row.amountCents, occurredAt: new Date(row.refundedAt),
+    })) return;
+  }
+  const confirmedDebit = disputeMovements.some(row => row.kind === "debit");
+  for (const row of disputeMovements) {
+    if (!add({
+      kind: row.kind === "debit" ? "dispute_debit" : "dispute_credit",
+      providerFactKey: row.movementId, providerMovementId: row.movementId,
+      grossCents: row.amountCents, occurredAt: new Date(row.occurredAt),
+    })) return;
+  }
+  const pending = facts.filter(row => !row.stored || row.stored.state === "observed");
+  // At the same provider instant, a credit can only restore a debit already applied.
+  pending.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() ||
+    Number(a.kind === "dispute_credit") - Number(b.kind === "dispute_credit") ||
+    a.providerFactKey.localeCompare(b.providerFactKey));
+  const result = previous?.disputeResult ?? disputeResult;
+  const winning = result === "won" && !previous?.disputeResult;
+  const reapply = winning || (result === "won" && pending.some(row => row.kind === "dispute_credit"));
+  const changed = !!disputeId && (!previous?.disputeId || result !== previous.disputeResult);
+  const previousObserved = previous?.refundedObservedCents ?? 0;
+  const replay = !!previous && !previous.pendingCode && !changed && !pending.length && observed <= previousObserved;
+  // A stale snapshot can repeat known facts but cannot replace a newer refund or resume a blocked batch.
+  if (observed < previousObserved && !replay) return;
+  return { confirmedDebit, facts, pending, observed, disputeId, disputedAt: disputedAt ? new Date(disputedAt) : undefined,
+    result, winning, reapply, replay };
+}
+
+export function decideOnlineReversal(
+  receipt: OnlinePaymentReceiptContribution, grossCents: number, dispute: boolean, financialOnly: boolean,
+) {
+  const serviceCents = Math.min(grossCents, receipt.heldCents + receipt.appliedCents);
+  const unlink = !financialOnly && receipt.appliedCents > 0 && (dispute || serviceCents > receipt.heldCents);
+  const appliedCents = unlink ? 0 : Math.min(receipt.appliedCents, receipt.paidCents - receipt.refundedCents - serviceCents);
+  const heldCents = receipt.paidCents - receipt.refundedCents - serviceCents - appliedCents;
+  const heldReason = heldCents === 0 ? undefined : receipt.isDuplicate ? "duplicate_payment" :
+    dispute ? "chargeback_disputed" : unlink || !appliedCents ? "reversal_remainder" : receipt.heldReason;
+  return { serviceCents, unlink, appliedCents, heldCents, heldReason, refundedCents: receipt.refundedCents + serviceCents };
+}

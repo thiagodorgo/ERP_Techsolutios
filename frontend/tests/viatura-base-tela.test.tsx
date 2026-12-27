@@ -93,7 +93,8 @@ async function montar(qual: "pagina" | "modal", cenario: Cenario = {}) {
     await act(async () => { root.unmount(); });
     doc.body.removeChild(container);
   };
-  return { botao, campo, mudar, enviar, clicar, html, fechar, escritas };
+  const linha = (id: string) => elements(container, (el) => el.getAttribute("data-row-key") === id)[0];
+  return { botao, campo, mudar, enviar, clicar, linha, html, fechar, escritas };
 }
 
 test("viatura nova sem pátio de base não salva; com pátio, envia o pátio (modal da Nova OS)", async () => {
@@ -137,7 +138,8 @@ test("lista mostra o pátio; editar exige a base e manda só o que mudou", async
   assert.match(tela.html(), /Pátio de base/);
   assert.match(tela.html(), /Pátio Central/);
 
-  // A primeira linha por placa é a viatura sem base.
+  // A primeira linha por placa é a viatura sem base. O "Editar" fica no detalhe que a linha abre.
+  await tela.clicar(tela.linha("veh-1")!);
   await tela.clicar(tela.botao("Editar")!);
   await tela.mudar(tela.campo("vehicle-field-model")!, "Guincho revisado");
   await tela.enviar();

@@ -552,6 +552,7 @@ export function adaptSettleResult(response: unknown): SettleResult {
     estornoCount: readNumber(record, ["estornoCount", "estorno_count"]) ?? 0,
     chargeIds,
     titleId: readString(settlement, ["titleId", "title_id"]) ?? null,
+    settlementId: readString(settlement, ["id"]) ?? null, // RECEIPT_OF_THIS_ACT
     amount: amount ?? null,
     replayed: record.replayed === true,
   };

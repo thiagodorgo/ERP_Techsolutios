@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "zzzz-n9-yard-payout-rules-screen-rbac",
+  "reason": "Registra no contrato RBAC a seção Repasse do pátio só para o administrador da organização e o financeiro, na mesma lista da migração 20270106131500; super_admin, platform_admin, gestor e auditor ficam sem a chave.",
+  "decisionRef": "decisoes-dono.md:1186",
+  "operations": [
+    { "kind": "catalog-only", "key": "screen:patios.yardPayoutRules", "after": "payouts:manage_rules" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:patios.yardPayoutRules", "after": "payouts:manage_rules" },
+    { "kind": "grant", "role": "finance", "permission": "screen:patios.yardPayoutRules", "after": "payouts:manage_rules" }
+  ]
+}

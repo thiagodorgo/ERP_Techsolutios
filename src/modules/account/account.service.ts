@@ -6,10 +6,9 @@ import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
-import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { resolveKnownRolePermissions } from "../auth/auth-runtime.js";
 import { requiresSecondFactorForAccess } from "../auth/services/second-factor-policy.js";
-import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import {
   AccountError,
   accountPreferencesFrom,
@@ -156,10 +155,7 @@ export class PrismaAccountStore implements AccountStore, AccountSecurityStore {
       const row = rows[0];
       if (!row) return null;
 
-      const accessScope = await resolveActorAccessScope(
-        { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) },
-        scope,
-      );
+      const accessScope = await readEffectiveReachInTx(tx, scope);
       const yards = accessScope.organizationWide || accessScope.yardIds.size === 0
         ? []
         : await tx.yard.findMany({

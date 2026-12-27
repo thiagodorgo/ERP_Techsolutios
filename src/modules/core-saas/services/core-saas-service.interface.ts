@@ -39,6 +39,7 @@ export type ICoreSaasService = {
   // B-USERS-CONCESSAO-PAINEL (§2.3) — concede ou retira SÓ a "Visão da organização" (um vínculo), idempotente e auditado.
   setOrganizationView(input: SetOrganizationViewInput, actor?: AuthenticatedActor): Promise<User>;
   listUsersForTenant(tenantId: string): Promise<User[]>;
+  listPendingInvitationUserIds(tenantId: string): Promise<readonly string[]>;
   listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]>;
   // B-GRAVE-M02-404-ENTRE-ORGS — contrato de resolução do usuário-alvo: 404 UNIFORME. Um id sem
   // cadastro e um usuário de OUTRA organização produzem o MESMO erro (404 NOT_FOUND `user_not_found`,

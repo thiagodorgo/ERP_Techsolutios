@@ -17,6 +17,14 @@ export type FiscalDocumentDispatchState = (typeof FISCAL_DOCUMENT_DISPATCH_STATE
 export const FISCAL_RECIPIENT_ROLES = ["OWNER", "ATTORNEY", "DRIVER"] as const;
 export type FiscalRecipientRole = (typeof FISCAL_RECIPIENT_ROLES)[number];
 
+export type CTeMunicipality = { readonly city: string; readonly uf: string; readonly ibge: string };
+export type CTeIssueInput = {
+  readonly recipientRole: FiscalRecipientRole;
+  readonly clientActionId: string;
+  readonly origin: CTeMunicipality;
+  readonly destination: CTeMunicipality;
+};
+
 export type FiscalDocumentRecipient = {
   readonly role: FiscalRecipientRole;
   readonly partyId: string;

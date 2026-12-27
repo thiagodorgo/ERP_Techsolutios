@@ -17,10 +17,13 @@ assert.ok(connectionString, "T-10 exige DATABASE_URL apontando para o PostgreSQL
 type Json = Record<string, any>;
 
 test("T-10/M8: a trava do processo preserva o predicado tenant_id alem da RLS", () => {
-  const source = readFileSync(new URL("../src/modules/impound/impound-prisma.repository.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../src/modules/impound/impound.custody-chain-tx.ts", import.meta.url), "utf8");
+  const repository = readFileSync(new URL("../src/modules/impound/impound-prisma.repository.ts", import.meta.url), "utf8");
+  // A trava mora num lugar só (o repositório e a carga do sistema antigo usam a mesma função).
+  assert.match(repository, /private lockProcess\([^)]*\)[^{]*\{\s*return lockCustodyProcessTx\(this\.client, tenantId, processId\);/);
   assert.match(
     source,
-    /WHERE tenant_id = \$\{tenantId\}::uuid AND id = \$\{processId\}::uuid\s+FOR UPDATE/,
+    /FROM impound_processes\s+WHERE tenant_id = \$\{tenantId\}::uuid AND id = \$\{processId\}::uuid\s+FOR UPDATE/,
     "a busca travada precisa combinar tenant_id e id; a RLS e uma segunda barreira, nao substitui o predicado",
   );
 });

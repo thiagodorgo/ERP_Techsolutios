@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-yard-payout-rules-screen-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere no PostgreSQL que só o administrador da organização e o financeiro recebem a seção Repasse do pátio e que reaplicar não duplica concessões."
+}

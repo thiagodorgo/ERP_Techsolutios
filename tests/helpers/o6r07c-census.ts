@@ -411,7 +411,7 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
   const NAO_RESOLVIDOS_ACEITOS = new Set([
     "src/config/business-time.ts: part.type === type",
     "src/modules/telemetry/telemetry.dto.ts: part.type === type",
-    "src/modules/charging/charge.accrual.ts: p.type === type",
+    "src/utils/local-calendar.ts: p.type === type",
     "src/modules/suppliers/supplier-access-scope.ts: link.type === expectedType",
     "src/modules/suppliers/supplier-access-scope.ts: actual === expected",
     "src/modules/suppliers/supplier-access-scope.ts: ((expected as { readonly in: readonly string[] }).in).includes(actual)",

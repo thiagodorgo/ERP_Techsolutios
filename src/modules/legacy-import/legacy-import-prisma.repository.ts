@@ -48,6 +48,7 @@ import type { LegacyGeographyCounters } from "./importers/geographic.js";
 import { AUTHORIZATION_GRANT_MODEL_PREFIX, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
 import { applyLegacyM01Projection, type LegacySaleWriter } from "./importers/m01-projection.import.js";
+import { applyLegacySaleTx } from "./importers/m06-legacy-sale.js";
 import {
   decideStoredOutcome,
   lockHistoricalAttachmentByOrigin,
@@ -131,7 +132,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     private readonly clock: () => Date = () => new Date(),
     private readonly m05TaxReader?: LegacyM05TaxReader,
     private readonly geographicTxTimeoutMs = LEGACY_GEOGRAPHIC_TX_TIMEOUT_MS,
-    private readonly legacySaleWriter?: LegacySaleWriter,
+    private readonly legacySaleWriter: LegacySaleWriter = applyLegacySaleTx,
   ) {}
 
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {

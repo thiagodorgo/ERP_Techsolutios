@@ -147,6 +147,7 @@ export function createUsersRouter(service: ICoreSaasService, resolveEmailChangeS
         .filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId))) // USR-PATIO:lista
         .map((user) => ({ ...user, manageable: canManageUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId)) }));
       const visibleIds = new Set(users.map((user) => user.id));
+      const pendingInvitationIds = new Set(await service.listPendingInvitationUserIds(actor.tenantId));
       const canReadLegacyArchive = actor.permissions.includes("legacy_archive:read_people");
       const legacyAccounts = canReadLegacyArchive
         ? await service.listLegacyUserSummariesForTenant(actor.tenantId)
@@ -165,7 +166,10 @@ export function createUsersRouter(service: ICoreSaasService, resolveEmailChangeS
       }));
 
       response.status(200).json({
-        data: users,
+        data: users.map((user) => ({
+          ...user,
+          invitationPending: user.status === "active" && pendingInvitationIds.has(user.id),
+        })),
         viewer: { wholeCompany, assignableRoles: assignableRolesFor(actor.roles) },
         ...(publicLegacyAccounts ? { legacyAccounts: publicLegacyAccounts } : {}),
       });

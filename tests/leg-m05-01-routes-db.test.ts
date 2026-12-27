@@ -11,7 +11,7 @@ process.env.CORE_SAAS_PERSISTENCE = "prisma";
 process.env.LOG_LEVEL = "silent";
 process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
 
-test("T-12/T-19P: sessão real, pátio persistido e rollback de auditoria pela rota", { timeout: 120_000 }, async () => {
+test("T-12/T-19P: sessão real, pátio persistido e rollback de auditoria pela rota", { timeout: 120_000 }, async (t) => {
   const connectionString = process.env.DATABASE_URL;
   assert.ok(connectionString, "DATABASE_URL é obrigatório para T-19P");
   let failure: "none" | "before" | "after" = "none";
@@ -104,6 +104,34 @@ test("T-12/T-19P: sessão real, pátio persistido e rollback de auditoria pela r
     assert.equal(after.recipients.length, initial.recipients.length + 1);
     assert.equal(after.audits.filter((a) => a.action === "payout_recipient.create").length, 1);
     assert.equal(JSON.stringify(after.audits).includes("conta-sintetica"), false);
+
+    await t.test("T-REP-VIG-01: vigência impossível não grava recebedor, rascunho ou auditoria", async () => {
+      const recipient = { displayName: "Recebedor de controle", paymentAccountRef: "conta-sintetica" };
+      const created = await call(finance, "POST", first, "/recipients", { ...recipient, effectiveFrom: "2024-02-29" });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      assert.equal(created.body.effectiveFrom, "2024-02-29T00:00:00.000Z");
+      const recipientId = created.body.id;
+      assert.ok(typeof recipientId === "string");
+      const rule = { scope: "YARD", recipientId, percentage: "10", reason: "Vigência de controle" };
+      const draft = await call(finance, "POST", first, "/rules", { ...rule, effectiveFrom: "2024-02-29T23:30:00-03:00" });
+      assert.equal(draft.status, 201, JSON.stringify(draft.body));
+      assert.equal(draft.body.effectiveFrom, "2024-03-01T02:30:00.000Z");
+
+      const vigencySnapshot = async () => ({
+        ...await snapshot(),
+        rules: await h.admin.payoutRule.count({ where: { tenant_id: tenantId } }),
+      });
+      const before = await vigencySnapshot();
+      for (const effectiveFrom of ["2026-02-30", "2026-02-30T00:00:00Z"]) {
+        const rejectedRecipient = await call(finance, "POST", first, "/recipients", { ...recipient, displayName: `Recebedor recusado ${effectiveFrom}`, effectiveFrom });
+        const rejectedRule = await call(finance, "POST", first, "/rules", { ...rule, effectiveFrom });
+        assert.deepEqual(
+          [rejectedRecipient.status, rejectedRecipient.body.error?.reason, rejectedRule.status, rejectedRule.body.error?.reason, await vigencySnapshot()],
+          [422, "payout_recipient_vigency_required", 422, "payout_rule_vigency_required", before],
+          effectiveFrom,
+        );
+      }
+    });
   } finally {
     failure = "none";
     await desmontarSessaoReal(h);

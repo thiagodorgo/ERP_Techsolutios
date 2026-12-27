@@ -1,5 +1,4 @@
-import { localDateStr } from "../charging/charge.accrual.js";
-import { auctionReferenceInstant } from "./auction.eligibility.js";
+import { auctionReferenceInstant, localDateStr } from "../../utils/local-calendar.js";
 import { AuctionError } from "./auction.types.js";
 
 export type AuctionSaleCalendar = {

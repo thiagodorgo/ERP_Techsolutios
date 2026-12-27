@@ -259,9 +259,11 @@ test("leiloado: data do antigo, valor minimo e ausencia de pagamento", () => {
   }
   assert.equal(draft("0,01").soldAmount, "100.00");
   assert.equal(draft("123.45").soldAmount, "123.45");
-  assert.equal(draft(null).soldAt, null);
+  // E2.4: sem data antiga, o livro fica sem data de leilão (a trava da virada é só contábil).
+  assert.equal(draft(null).auctionedOn, null);
   const dated = buildLegacySaleDraft({ sourceKey: "V1", ve_leilao_data: "2026-03-10" }, context.ceiling);
-  assert.equal(dated.soldAt?.toISOString(), "2026-03-10T03:00:00.000Z");
+  assert.equal(dated.auctionedOn, "2026-03-10");
+  assert.equal(dated.frozenAt.toISOString(), "2026-03-11T02:59:59.999Z"); // fim do dia do leilão em São Paulo
 });
 
 test("carga: cada situacao nasce no estado certo", () => {

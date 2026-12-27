@@ -14,7 +14,7 @@ export type OnlineIngressScope = Readonly<{
   receiptId: string;
 }>;
 
-export type OnlineIngressAccount = Readonly<{ id: string; currency: string; isActive: boolean }>;
+export type OnlineIngressAccount = Readonly<{ id: string; currency: string; isActive: boolean; openingBalance?: number }>;
 export type OnlineMoneyPendingCode = "account_unavailable" | "no_open_day";
 export type OnlineMoneyReceipt = Readonly<{ accountId: string | null; pendingCode: string | null }>;
 export type ObservedOnlineIngress = Extract<OnlinePaymentMoneyEvent, { state: "observed" }> &
@@ -23,18 +23,23 @@ export type EffectiveOnlineIngress = Exclude<OnlinePaymentMoneyEvent, { state: "
 type PostedOnlineIngress = Extract<OnlinePaymentMoneyEvent, { state: "posted" }>;
 export type OnlineMoneyAvailability = Readonly<{ event: PostedOnlineIngress; availableCents: number }>;
 
+export type OnlineMoneyLink = Readonly<{ moneyEventId: string; serviceCents: number }>;
+type Observation = Extract<OnlinePaymentMoneyEvent, { state: "observed" }>;
+
 export interface OnlineIngressStore {
+  linkOutflow(event: PostedOnlineIngress, links: readonly OnlineMoneyLink[]): Promise<void>;
+  readLinks(tenantId: string, outEventId: string): Promise<readonly OnlineMoneyLink[]>;
   /** The caller already holds the period, process, yard and intent locks. */
   lockReceipt(scope: OnlineIngressScope, fromLockedCaller?: boolean): Promise<OnlineMoneyReceipt | undefined>;
   lockAccount(tenantId: string, accountId: string): Promise<OnlineIngressAccount | undefined>;
-  findEvent(input: ObservedOnlineIngress): Promise<OnlinePaymentMoneyEvent | undefined>;
-  insertObservation(event: ObservedOnlineIngress): Promise<void>;
+  findEvent(input: Observation): Promise<OnlinePaymentMoneyEvent | undefined>;
+  insertObservation(event: Observation): Promise<void>;
   attachMovementId(event: OnlinePaymentMoneyEvent, movementId: string): Promise<void>;
   fixOrigin(scope: OnlineIngressScope, accountId: string): Promise<void>;
   markPending(scope: OnlineIngressScope, code: OnlineMoneyPendingCode): Promise<void>;
   clearIngressPending(scope: OnlineIngressScope): Promise<void>;
   makeEffective(event: EffectiveOnlineIngress): Promise<void>;
-  listAvailable(scope: OnlineIngressScope): Promise<readonly OnlineMoneyAvailability[]>;
+  listAvailable(scope: OnlineIngressScope, includeAllocated?: boolean): Promise<readonly OnlineMoneyAvailability[]>;
 }
 
 type RegisterOnlineIngressInput = OnlineIngressScope & Readonly<{
@@ -197,6 +202,18 @@ type MemoryReceipt = OnlineIngressScope & OnlineMoneyReceipt;
 export class InMemoryOnlineIngressStore implements OnlineIngressStore {
   private readonly receipts = new Map<string, MemoryReceipt>();
   private readonly events = new Map<string, OnlinePaymentMoneyEvent>();
+  private readonly links = new Map<string, readonly OnlineMoneyLink[]>();
+
+  async linkOutflow(event: PostedOnlineIngress, links: readonly OnlineMoneyLink[]): Promise<void> {
+    if (this.links.has(event.id) || links.reduce((sum, link) => sum + link.serviceCents, 0) !== event.serviceCents) {
+      throw new Error("Invalid online outflow links.");
+    }
+    this.links.set(event.id, structuredClone(links));
+  }
+
+  async readLinks(tenantId: string, outEventId: string) {
+    return this.events.get(outEventId)?.tenantId === tenantId ? structuredClone(this.links.get(outEventId) ?? []) : [];
+  }
 
   constructor(
     readonly lockAccount: OnlineIngressStore["lockAccount"],
@@ -220,7 +237,7 @@ export class InMemoryOnlineIngressStore implements OnlineIngressStore {
     return receipt;
   }
 
-  async findEvent(input: ObservedOnlineIngress): Promise<OnlinePaymentMoneyEvent | undefined> {
+  async findEvent(input: Observation): Promise<OnlinePaymentMoneyEvent | undefined> {
     const events = [...this.events.values()].filter((event) => event.tenantId === input.tenantId && event.receiptId === input.receiptId);
     const canonical = events.find((event) => event.kind === input.kind && event.providerFactKey === input.providerFactKey);
     const movement = input.providerMovementId && events.find((event) => event.providerMovementId === input.providerMovementId);
@@ -228,7 +245,7 @@ export class InMemoryOnlineIngressStore implements OnlineIngressStore {
     return canonical || movement || undefined;
   }
 
-  async insertObservation(event: ObservedOnlineIngress): Promise<void> {
+  async insertObservation(event: Observation): Promise<void> {
     if (event.disputeDebitEventId !== undefined) {
       const debit = this.events.get(event.disputeDebitEventId);
       if (!debit || debit.tenantId !== event.tenantId || debit.receiptId !== event.receiptId ||
@@ -266,17 +283,28 @@ export class InMemoryOnlineIngressStore implements OnlineIngressStore {
   }
 
   async makeEffective(event: EffectiveOnlineIngress): Promise<void> {
+    if (event.kind === "dispute_credit") {
+      const debit = event.disputeDebitEventId && this.events.get(event.disputeDebitEventId);
+      if (!debit || debit.tenantId !== event.tenantId || debit.receiptId !== event.receiptId ||
+        debit.kind !== "dispute_debit" || debit.state === "observed") throw new Error("Dispute credit requires its effective debit.");
+    }
     if (this.events.get(event.id)?.state !== "observed") throw new Error("Provider money event was already effective.");
     this.events.set(event.id, structuredClone(event));
   }
 
-  async listAvailable(scope: OnlineIngressScope): Promise<readonly OnlineMoneyAvailability[]> {
+  async listAvailable(scope: OnlineIngressScope, includeAllocated = false): Promise<readonly OnlineMoneyAvailability[]> {
+    const spent = new Map<string, number>();
+    for (const [id, links] of this.links) {
+      const out = this.events.get(id);
+      if (out?.tenantId !== scope.tenantId || out.receiptId !== scope.receiptId) continue;
+      for (const link of links) spent.set(link.moneyEventId, (spent.get(link.moneyEventId) ?? 0) + link.serviceCents);
+    }
     return [...this.events.values()].filter((event): event is PostedOnlineIngress =>
       event.tenantId === scope.tenantId && event.receiptId === scope.receiptId && event.state === "posted" &&
       (event.kind === "capture" || event.kind === "dispute_credit"))
       .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || a.id.localeCompare(b.id))
       .map((event) => ({
-        event: structuredClone(event), availableCents: Math.max(0, event.serviceCents - this.appliedToEvent(scope.tenantId, event.id)),
+        event: structuredClone(event), availableCents: Math.max(0, event.serviceCents - (spent.get(event.id) ?? 0) - (includeAllocated ? 0 : this.appliedToEvent(scope.tenantId, event.id))),
       }));
   }
 
@@ -287,6 +315,7 @@ export class InMemoryOnlineIngressStore implements OnlineIngressStore {
   reset(): void {
     this.receipts.clear();
     this.events.clear();
+    this.links.clear();
   }
 
   hasEntry(tenantId: string, entryId: string): boolean {
@@ -297,9 +326,15 @@ export class InMemoryOnlineIngressStore implements OnlineIngressStore {
   snapshot(tenantId: string): () => void {
     const receipts = [...this.receipts].filter(([, receipt]) => receipt.tenantId === tenantId);
     const events = [...this.events].filter(([, event]) => event.tenantId === tenantId);
+    const links = events.map(([id]) => [id, this.links.get(id)] as const);
     return () => {
       for (const [key, row] of this.receipts) if (row.tenantId === tenantId) this.receipts.delete(key);
-      for (const [key, row] of this.events) if (row.tenantId === tenantId) this.events.delete(key);
+      for (const [key, row] of this.events) {
+        if (row.tenantId !== tenantId) continue;
+        this.events.delete(key);
+        this.links.delete(key);
+      }
+      for (const [id, rows] of links) if (rows) this.links.set(id, rows);
       for (const [key, row] of receipts) this.receipts.set(key, row);
       for (const [key, row] of events) this.events.set(key, row);
     };

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m05-11-stripe-catalog-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica a visão de provedores do serviço usando o repositório Prisma e configurações lidas do PostgreSQL."
+}

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { env } from "../src/config/env.js";
 import { AuctionService } from "../src/modules/auction/auction.service.js";
+import { AuctionSettlementService } from "../src/modules/auction/auction.settlement.service.js";
 
 // B-SEG-RECORTE-PATIO F04a corte 2 — o portão de processo das 14 ações de leilão. Reciclagem direta ligada:
 // a trava global (assertDirectRecyclingEnabled, sem dado de processo) vem antes do portão e não vaza alcance.
@@ -218,6 +219,126 @@ for (const { action, status, invoke } of ACTIONS) {
     await assertBusinessReached(invoke(service, actor, processId), calls, action);
   });
 }
+
+// ── Corte 3 (P-F04A-LIQUIDACAO-SEM-RECORTE): as QUATRO portas da liquidação usam a MESMA verificação (M04a-S). ──
+// Portão ANTES de validar destinatário, calcular o saldo, ler a liquidação ou chamar qualquer transição; fora do
+// alcance = o MESMO 404 de id inexistente (corpo idêntico); sem leitor = 503 do molde (auction.service.ts:272).
+// Alcance das portas de saldo: assertAuctionPickupScope — pátio OU autoridade do processo; ORGANIZATION vê tudo.
+
+const makeSettlementService = (calls: string[], process: unknown | null, scopeRows: readonly unknown[] | undefined): AuctionSettlementService => {
+  const impound = { findProcessById: async () => { calls.push("process"); return process; } };
+  const repository = new Proxy({}, {
+    get: (_target, property) => async () => { calls.push(`repo:${String(property)}`); throw new Error("business-reached"); },
+  });
+  const auctionState = { getState: async () => { calls.push("port:auctionState"); return undefined; } };
+  const cascadeClaim = async () => { calls.push("port:cascadeClaim"); return undefined; };
+  const closeDailies = async () => { calls.push("port:closeDailies"); return { examined: 0, accrued: 0, errors: 0 } as never; };
+  const chargeState = async () => { calls.push("port:chargeState"); return undefined; };
+  const reader = scopeRows === undefined ? undefined : { listByUserForTenant: async () => scopeRows };
+  return new AuctionSettlementService(
+    repository as never,
+    impound as never,
+    auctionState as never,
+    cascadeClaim as never,
+    closeDailies as never,
+    chargeState as never,
+    reader as never,
+  );
+};
+
+// claimBalance entra no laço com destinatário INVÁLIDO (>200 chars → 400): no pátio B prova que o portão precede a
+// validação do destinatário (404, nunca 400); no pátio A prova que a validação é alcançada (400).
+const invalidRecipientBody = { claim_recipient_ref: "R".repeat(201) };
+
+const SETTLEMENT_DOORS: readonly ActionCase[] = [
+  { action: "settlement-get", status: "AUCTION_CLOSED", invoke: (s, a, id) => (s as unknown as AuctionSettlementService).get(a, id) },
+  { action: "settlement-distribute", status: "AUCTION_CLOSED", invoke: (s, a, id) => (s as unknown as AuctionSettlementService).distribute(a, id, {}) },
+  { action: "settlement-claimBalance", status: "AUCTION_CLOSED", invoke: (s, a, id) => (s as unknown as AuctionSettlementService).claimBalance(a, id, invalidRecipientBody) },
+  { action: "settlement-revertToFunset", status: "AUCTION_CLOSED", invoke: (s, a, id) => (s as unknown as AuctionSettlementService).revertToFunset(a, id) },
+];
+
+for (const { action, status, invoke } of SETTLEMENT_DOORS) {
+  const call = (calls: string[], process: unknown | null, scopeRows: readonly unknown[] | undefined, act: ActorLike = actor, id: string = processId) =>
+    invoke(makeSettlementService(calls, process, scopeRows) as never, act, id);
+
+  test(`T-F04a-SVC/${action} pátio B: 404 e nenhuma leitura, cálculo de saldo ou transição`, async () => {
+    const calls: string[] = [];
+    const shape = await rejectionShape(call(calls, makeProcess(yardB, status), yardAGrant));
+    assert.equal(shape.statusCode, 404, JSON.stringify(shape));
+    assert.equal(shape.reason, "process_not_found", JSON.stringify(shape));
+    assert.deepEqual(calls, ["process"], "o portão precede repositório, portas de saldo e validação de destinatário");
+  });
+
+  test(`T-F04a-SVC/${action} id inexistente: 404 idêntico ao de fora do alcance`, async () => {
+    const callsB: string[] = [];
+    const shapeB = await rejectionShape(call(callsB, makeProcess(yardB, status), yardAGrant));
+    const callsMissing: string[] = [];
+    const shapeMissing = await rejectionShape(call(callsMissing, null, yardAGrant));
+    assert.deepEqual(callsMissing, ["process"]);
+    assert.deepEqual(shapeMissing, shapeB, "fora do alcance e inexistente produzem o mesmo corpo");
+    assert.equal(shapeMissing.statusCode, 404);
+    assert.equal(shapeMissing.reason, "process_not_found");
+  });
+
+  test(`T-F04a-SVC/${action} sem leitor: 503 antes de qualquer consulta`, async () => {
+    const calls: string[] = [];
+    const shape = await rejectionShape(call(calls, makeProcess(yardA, status), undefined));
+    assert.equal(shape.statusCode, 503, JSON.stringify(shape));
+    assert.equal(shape.reason, "scope_reader_unavailable", JSON.stringify(shape));
+    assert.deepEqual(calls, []);
+  });
+
+  test(`T-F04a-SVC/${action} pátio A: alcança a regra de negócio`, async () => {
+    const calls: string[] = [];
+    await assertBusinessReached(call(calls, makeProcess(yardA, status), yardAGrant), calls, action);
+  });
+
+  test(`T-F04a-SVC/${action} autoridade do processo: alcança a regra (pátio OU autoridade)`, async () => {
+    const calls: string[] = [];
+    await assertBusinessReached(call(calls, makeProcess(yardB, status), authorityGrant), calls, action);
+  });
+
+  test(`T-F04a-SVC/${action} autoridade de outro perfil: 404 do portão`, async () => {
+    const calls: string[] = [];
+    const otherAuthority = [{ scope_type: "AUTHORITY", jurisdiction_profile_id: randomUUID() }];
+    const shape = await rejectionShape(call(calls, makeProcess(yardB, status), otherAuthority));
+    assert.equal(shape.statusCode, 404, JSON.stringify(shape));
+    assert.equal(shape.reason, "process_not_found", JSON.stringify(shape));
+    assert.deepEqual(calls, ["process"]);
+  });
+
+  test(`T-F04a-SVC/${action} ORGANIZATION: alcance da organização inteira não muda`, async () => {
+    const calls: string[] = [];
+    await assertBusinessReached(call(calls, makeProcess(yardB, status), organizationGrant), calls, action);
+  });
+}
+
+// Ordem explícita: no pátio autorizado, o destinatário inválido responde 400 DEPOIS do portão (a decisão de acesso
+// precede a validação); no pátio B, o mesmo corpo inválido responde 404 do portão, nunca 400.
+test("T-F04a-SVC/settlement-claimBalance: a decisão de acesso precede a validação do destinatário", async () => {
+  const callsA: string[] = [];
+  const shapeA = await rejectionShape(makeSettlementService(callsA, makeProcess(yardA, "AUCTION_CLOSED"), yardAGrant).claimBalance(actor, processId, invalidRecipientBody));
+  assert.equal(shapeA.statusCode, 400, JSON.stringify(shapeA));
+  assert.equal(shapeA.reason, "claim_recipient_ref_too_long", JSON.stringify(shapeA));
+  assert.deepEqual(callsA, ["process"], "nenhuma transição: a validação do destinatário vem depois do portão e antes do repositório");
+  const callsB: string[] = [];
+  const shapeB = await rejectionShape(makeSettlementService(callsB, makeProcess(yardB, "AUCTION_CLOSED"), yardAGrant).claimBalance(actor, processId, invalidRecipientBody));
+  assert.equal(shapeB.statusCode, 404, JSON.stringify(shapeB));
+  assert.equal(shapeB.reason, "process_not_found", JSON.stringify(shapeB));
+  assert.deepEqual(callsB, ["process"]);
+});
+
+// Ordem explícita: no pátio B, distribute não chega ao estado do leilão nem ao cálculo do saldo (nenhuma porta de
+// saldo é tocada); no pátio A, chega (port:auctionState tocado ou erro de negócio distinto do portão).
+test("T-F04a-SVC/settlement-distribute: a decisão de acesso precede o cálculo do saldo", async () => {
+  const callsB: string[] = [];
+  const shapeB = await rejectionShape(makeSettlementService(callsB, makeProcess(yardB, "AUCTION_CLOSED"), yardAGrant).distribute(actor, processId, {}));
+  assert.equal(shapeB.statusCode, 404, JSON.stringify(shapeB));
+  assert.deepEqual(callsB, ["process"], "nenhuma porta de saldo (estado, diárias, encargos, item I) é tocada fora do alcance");
+  const callsA: string[] = [];
+  const shapeA = await rejectionShape(makeSettlementService(callsA, makeProcess(yardA, "AUCTION_CLOSED"), yardAGrant).distribute(actor, processId, {}));
+  assert.ok(callsA.includes("port:auctionState"), `pátio A alcança o cálculo do saldo (calls=${JSON.stringify(callsA)}, shape=${JSON.stringify(shapeA)})`);
+});
 
 // Fechamento: qualquer método público de AuctionService que recebe processId tem de passar por um portão de
 // alcance (o portão comum das 14 ações, o portão embutido do markEligible/get ou o portão da retirada).

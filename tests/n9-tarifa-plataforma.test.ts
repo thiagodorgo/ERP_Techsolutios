@@ -348,10 +348,13 @@ test("T-3 · Stripe reconsulta o ch_ original e vincula somente o movimento do i
   assert.equal((await lookup()).providerFeeCents, undefined);
 });
 
-for (const { label, refundCents, laterCaptureCents } of [
-  { label: "sem devolução", refundCents: 0, laterCaptureCents: 0 },
-  { label: "com devolução posterior", refundCents: 350, laterCaptureCents: 0 },
-  { label: "com devolução e acumulado posterior maior", refundCents: 350, laterCaptureCents: 500 },
+for (const { label, refundCents, laterCaptureCents, outcomes, unlinked } of [
+  { label: "sem devolução", refundCents: 0, laterCaptureCents: 0, outcomes: ["settled", "no_op"], unlinked: false },
+  // A devolução comprovada já se aplica: desconstitui o ato, e a tarifa continua no relatório dele.
+  { label: "com devolução posterior", refundCents: 350, laterCaptureCents: 0, outcomes: ["settled", "no_op"], unlinked: true },
+  // O acumulado maior depende do aviso da segunda captura, então o ajuste segue pendente.
+  { label: "com devolução e acumulado posterior maior", refundCents: 350, laterCaptureCents: 500,
+    outcomes: ["pending_reconciliation", "pending_reconciliation"], unlinked: false },
 ]) {
   test(`G-1 · recupera tarifa após falha pós-commit ${label}`, async () => {
     const w = await world();
@@ -427,10 +430,10 @@ for (const { label, refundCents, laterCaptureCents } of [
     const lookup = await stripe.getCharge(providerIntentId, { externalEventId, externalReference: reference });
     assert.equal(lookup.providerFeeCents, 130);
     assert.equal(lookup.paidCents, capturedTotal);
-    assert.equal(await retry(), refundCents ? "pending_reconciliation" : "settled");
-    assert.equal(await retry(), refundCents ? "pending_reconciliation" : "no_op");
-    assert.equal((await events.find("stripe", externalEventId))?.status, refundCents ? "received" : "processed");
-    assert.deepEqual((await w.acts()).map(row => row.id), [act.id]);
+    assert.equal(await retry(), outcomes[0]);
+    assert.equal(await retry(), outcomes[1]);
+    assert.equal((await events.find("stripe", externalEventId))?.status, outcomes[0] === "settled" ? "processed" : "received");
+    assert.deepEqual((await w.acts()).map(row => [row.id, !!row.reversedAt]), [[act.id, unlinked]]);
     const rows = await service.list();
     assert.equal(rows.length, 1, "a tarifa confirmada precisa chegar ao relatório do ato existente");
     const [row] = rows;

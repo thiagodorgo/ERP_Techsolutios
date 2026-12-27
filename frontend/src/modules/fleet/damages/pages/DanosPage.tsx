@@ -751,6 +751,7 @@ function DamageRowDetail({
         <div className="pat-ab-detail-col">
           {fresh ? (
             <DamageDiscountDecisionPanel
+              key={fresh.id}
               damage={fresh}
               responsibleName={responsibleName}
               canApproveDiscount={canApproveDiscount}

@@ -328,3 +328,57 @@ async function call(
   const payload = (await response.json()) as { error?: { reason?: string } };
   return { status: response.status, reason: payload.error?.reason };
 }
+
+test("T-E09/reenvio: pacote retirado não escreve e pacote corrente cria tentativa", async () => {
+  process.env.DATABASE_URL ??= "postgresql://unused:unused@127.0.0.1:1/unused";
+  const { AuctionLotDispatchService } = await import("../src/modules/auction/auction-lot-dispatch.service.js");
+  const { PrismaAuctionLotDispatchRepository } = await import("../src/modules/auction/auction-lot-dispatch-prisma.repository.js");
+  const eventId = randomUUID();
+  const dispatchId = randomUUID();
+  const attemptId = randomUUID();
+  const writes: string[] = [];
+  let withdrawn = true;
+  const repository = new PrismaAuctionLotDispatchRepository({
+    $transaction: (work: (tx: unknown) => Promise<unknown>) => work({
+      $queryRaw: async (sql: TemplateStringsArray, ...params: unknown[]) => {
+        const statement = sql.join("?");
+        if (statement.includes("FOR UPDATE")) return [{ status: "SENT" }];
+        if (statement.includes("withdrawn_at")) {
+          assert.deepEqual(params, [ACTOR.tenantId, dispatchId]);
+          return [{ has_withdrawn_lot: withdrawn }];
+        }
+        if (statement.includes("max(attempt_no)")) return [{ attempt_no: 2 }];
+        if (statement.includes("INSERT INTO auction_lot_dispatch_attempts")) {
+          writes.push("attempt");
+          return [{ id: attemptId }];
+        }
+        throw new Error(`Consulta inesperada no reenvio: ${statement}`);
+      },
+      $executeRaw: async (sql: TemplateStringsArray) => {
+        const statement = sql.join("?").trim();
+        if (!statement.startsWith("SELECT set_config")) writes.push(statement);
+        return 1;
+      },
+    }),
+  } as unknown as PrismaClient);
+  repository.findDispatch = async () => ({
+    id: dispatchId, tenantId: ACTOR.tenantId, eventId, eventBranchId: BRANCH_ID, branchId: BRANCH_ID,
+    auctioneerId: randomUUID(), recipientEmail: "auctioneer@test.invalid", status: "SENT", version: 1,
+    artifactRef: "artifact", itemCount: 2, vehicleYardIds: [], createdAt: new Date(), updatedAt: new Date(),
+  });
+  repository.listAuthorizedCopyEmails = async () => [];
+  const service = new AuctionLotDispatchService(repository, SCOPE_READER, { providerAvailable: true });
+  const resend = () => service.send(ACTOR, eventId, dispatchId, {}, true);
+
+  await assert.rejects(resend, {
+    statusCode: 409, code: "LOT_DISPATCH_PACKAGE_OUTDATED", reason: "lot_dispatch_package_outdated",
+    message: "Prepare um novo pacote com os veículos que restaram antes de reenviar.",
+  });
+  assert.deepEqual(writes, []);
+
+  withdrawn = false;
+  const attempt = await resend();
+  assert.equal(attempt.attemptId, attemptId);
+  assert.equal(attempt.attemptNo, 2);
+  assert.equal(writes.filter((write) => write === "attempt").length, 1);
+});

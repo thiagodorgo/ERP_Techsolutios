@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/patio-leilao-diarias-db.test.ts",
+  "destination": "postgres",
+  "reason": "S10 usa registros descartáveis no PostgreSQL e compara períodos e diárias antes e depois da recusa do comando aposentado."
+}

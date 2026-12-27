@@ -41,6 +41,9 @@ test("T-N9-DB: sessao persistida recorta eventos, aptos, lotes e totais", async 
           await tx.auctionEvent.deleteMany({ where: { tenant_id: tenantId } });
           await tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
           await tx.impoundDailySuspension.deleteMany({ where: { tenant_id: tenantId } });
+          // A varredura de avisos de um teste vizinho, no mesmo banco, pode ter criado aviso para estes processos.
+          await tx.processNotificationDispatch.deleteMany({ where: { tenant_id: tenantId } });
+          await tx.processNotification.deleteMany({ where: { tenant_id: tenantId } });
           await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
           await tx.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
           await tx.yard.deleteMany({ where: { tenant_id: tenantId } });

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m14-10-ordem-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica vínculos e retratos por ficha no destino persistido e a repetição sem duplicatas."
+}

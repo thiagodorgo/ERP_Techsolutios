@@ -5,7 +5,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls, withTenantRlsBudget, type TenantRlsBudget } from "../../database/rls.js";
-import { groupStampItemsByType, stampTimeoutError } from "./financial-yard-stamp.types.js";
+import { batchNotFound, groupStampItemsByType, stampTimeoutError } from "./financial-yard-stamp.types.js";
 import type { StampActor, StampFamily, StampOrigin, StampRecordRef, StampUsedReason, StoredStampBatch, StoredStampItem } from "./financial-yard-stamp.types.js";
 
 const STAMP_BATCH_BUDGET: TenantRlsBudget = { maxWait: 5_000, timeout: 20_000, lockTimeoutMs: 10_000, statementTimeoutMs: 15_000 };
@@ -225,7 +225,8 @@ export class FinancialYardStampPrismaRepository {
    *  `linkedSince` corta o registro NOVO ligado à família: baixa, cheque, estorno, compensação ou devolução. É a criação
    *  do rascunho, não a hora da aplicação: as duas pontas saem do relógio do banco, e o que já existia ao aplicar está
    *  no lote (senão o aplicar teria recusado). A devolução não tem título nem estorno; só o cheque aponta para ela.
-   *  `changedSince` corta o que a aplicação carimba (histórico do título e conciliação).
+   *  `changedSince` corta alterações do título e conciliações. No undo, o histórico do próprio lote tem a
+   *  mesma hora de aplicação e fica fora da comparação estrita.
    *  Sem `tenant_id` de propósito: as três tabelas têm FORCE RLS, e o GUC já fixa a organização da transação. */
   async usedAfter(tx: Prisma.TransactionClient, family: StampFamily, linkedSince: Date, changedSince: Date | null): Promise<StampUsedReason | null> {
     const byType = groupStampItemsByType(family.items);
@@ -281,6 +282,17 @@ export class FinancialYardStampPrismaRepository {
         data: { status },
       });
     }
+  }
+
+  // O lote já está travado. A hora real inclui o tempo gasto esperando as travas e refazendo a prova.
+  async readApplyTime(tx: Prisma.TransactionClient, tenantId: string, batchId: string): Promise<Date> {
+    const [row] = await tx.$queryRaw<Array<{ applied_at: Date }>>`
+      SELECT clock_timestamp() AS applied_at
+      FROM financial_yard_stamp_batches
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${batchId}::uuid
+    `;
+    if (!row) throw batchNotFound();
+    return row.applied_at;
   }
 
   async setBatchApplied(tx: Prisma.TransactionClient, tenantId: string, batchId: string, actorUserId: string, confirmations: unknown, sumCents: number, count: number, appliedAt: Date): Promise<void> {

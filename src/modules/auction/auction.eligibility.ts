@@ -1,6 +1,8 @@
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import type { ProcessNotification } from "../impound/impound.notifications.types.js";
-import { localWallClock } from "../charging/charge.accrual.js";
+import { auctionReferenceInstant, localWallClock } from "../../utils/local-calendar.js";
+
+export { auctionReferenceInstant };
 
 // Ω5P PR-12 — PREDICADOS PUROS do gate de elegibilidade ao leilão (I8/I6), formalização do ESTUDO §6 + §4.3. Zero
 // I/O, testáveis por DI (espelha impound.notifications.ts / charge.accrual.ts). O auction.service os chama para
@@ -63,23 +65,6 @@ export function auctionNoticeTermReason(
 
 // B-LEG-M06-02 — Helper puro: data do leilão na hora-de-parede atual do fuso, com a mesma construção do motor
 // (data + hora/minuto/segundo locais de `now`). DST-safe via iteração do offset (replica zonedWallToUtc privado).
-function tzOffsetMs(instant: Date, timezone: string): number {
-  const w = localWallClock(instant, timezone);
-  const asUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
-  return asUtc - instant.getTime();
-}
-
-export function auctionReferenceInstant(auctionOn: string, reference: Date | { hour: number; minute: number; second: number }, timezone: string): Date {
-  const wall = reference instanceof Date ? localWallClock(reference, timezone) : reference;
-  const [aYear, aMonth, aDay] = auctionOn.split("-").map(Number);
-  const asUtc = Date.UTC(aYear, aMonth - 1, aDay, wall.hour, wall.minute, wall.second);
-  let offset = tzOffsetMs(new Date(asUtc), timezone);
-  let utc = asUtc - offset;
-  offset = tzOffsetMs(new Date(utc), timezone);
-  utc = asUtc - offset;
-  return new Date(utc);
-}
-
 // B-LEG-M06-02 — Filial do evento: evento com branch_id só aceita processos da mesma filial.
 // evento sem branch_id = toda a organização (cadastro legado sem empresa).
 export function matchesEventBranch(eventBranchId: string | null | undefined, processBranchId: string | null | undefined): boolean {

@@ -4,9 +4,36 @@
 // 422 e revisão fiscal, sem emitir.
 import { isValidCnpj, isValidCpf } from "../parties/party.validators.js";
 import type { ProcessPartyRole } from "../parties/process-party.types.js";
-import { FISCAL_RECIPIENT_ROLES, FiscalDocumentError, type FiscalDocumentRecipient, type FiscalRecipientRole } from "./fiscal-document.types.js";
+import { FISCAL_RECIPIENT_ROLES, FiscalDocumentError, type CTeIssueInput, type CTeMunicipality, type FiscalDocumentRecipient, type FiscalRecipientRole } from "./fiscal-document.types.js";
 
 type Raw = Record<string, unknown>;
+
+const CTE_IBGE = /^\d{7}$/;
+const CTE_UFS = new Set(["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"]);
+
+function parseCteMunicipality(value: unknown, field: "origin" | "destination"): CTeMunicipality {
+  const raw = value && typeof value === "object" && !Array.isArray(value) ? value as Raw : {};
+  const city = typeof raw.city === "string" ? raw.city.trim() : "";
+  const uf = typeof raw.uf === "string" ? raw.uf.trim() : "";
+  const ibge = typeof raw.ibge === "string" ? raw.ibge.trim() : "";
+  for (const [name, valid] of [["city", !!city], ["uf", CTE_UFS.has(uf)], ["ibge", CTE_IBGE.test(ibge)]] as const) {
+    if (!valid) throw new FiscalDocumentError(422, "INVALID_CTE_REQUEST", "cte_field_invalid", `${field}.${name} is missing or invalid.`);
+  }
+  return { city, uf, ibge };
+}
+
+export function parseCteIssueBody(body: unknown): CTeIssueInput {
+  const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
+  const role = raw.recipientRole;
+  if (typeof role !== "string" || !(FISCAL_RECIPIENT_ROLES as readonly string[]).includes(role)) {
+    throw new FiscalDocumentError(400, "INVALID_CTE_REQUEST", "invalid_enum", "recipientRole is invalid.");
+  }
+  const action = raw.client_action_id;
+  if (typeof action !== "string" || action.trim().length < 8 || action.trim().length > 128) {
+    throw new FiscalDocumentError(400, "INVALID_CTE_REQUEST", "client_action_id_required", "client_action_id is required (8..128 chars).");
+  }
+  return { recipientRole: role as FiscalRecipientRole, clientActionId: action.trim(), origin: parseCteMunicipality(raw.origin, "origin"), destination: parseCteMunicipality(raw.destination, "destination") };
+}
 
 // B-NFSE-TELA F5 (G-1) — `reissue` é a intenção explícita de emitir OUTRA nota para um serviço cuja última nota foi
 // cancelada. Só o booleano `true` vale; ausente ou `false` é o pedido comum. Texto, número ou nulo: 400, nunca "quase sim".

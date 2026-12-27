@@ -17,9 +17,13 @@ function invalid(): never {
   throw new FinancialCashSessionError(422, "cash_out_invalid", "Invalid cash out request.");
 }
 
-function requiredText(value: unknown, max: number): string {
+function normalizeDestination(destination: string): string {
+  return destination.trim().replace(/\s+/gu, " ");
+}
+
+function requiredText(value: unknown, max: number, normalize: (text: string) => string = (text) => text.trim()): string {
   if (typeof value !== "string") return invalid();
-  const text = value.trim();
+  const text = normalize(value);
   if (text.length < 3 || text.length > max) return invalid();
   return text;
 }
@@ -37,7 +41,7 @@ export function parseCashOut(raw: Record<string, unknown>): CashOutInput {
   const result: CashOutInput = {
     kind: raw.kind,
     amountCents,
-    destination: requiredText(raw.destination, 200).replace(/\s+/gu, " "),
+    destination: requiredText(raw.destination, 200, normalizeDestination),
     clientActionId: id(raw.client_action_id),
   };
   if (raw.kind === "expense") {
@@ -53,7 +57,7 @@ export function parseCashOut(raw: Record<string, unknown>): CashOutInput {
 }
 
 export function normalizeDestinationKey(destination: string): string {
-  return destination.trim().replace(/\s+/g, " ").toLowerCase();
+  return normalizeDestination(destination).toLowerCase();
 }
 
 export function needsCashOutApproval(amountCents: number, sameDestDayCents: number, limitCents: number): boolean {

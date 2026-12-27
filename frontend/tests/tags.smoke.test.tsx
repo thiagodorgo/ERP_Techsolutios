@@ -89,7 +89,7 @@ async function renderTags(permissions: readonly string[]): Promise<string> {
 test("tags renderiza cabecalho, tabs de situacao (feminino), acao de criar e estado vazio (D-007)", async () => {
   const html = await renderTags(["tags:read", "tags:create", "tags:update"]);
 
-  assert.match(html, /Tags/);
+  assert.match(html, /Etiquetas/);
   assert.match(html, /nome, cor, descrição e situação/);
   assert.match(html, /Nova etiqueta/);
   assert.match(html, /Nenhuma etiqueta cadastrada/);
@@ -104,7 +104,7 @@ test("tags renderiza cabecalho, tabs de situacao (feminino), acao de criar e est
 test("tags esconde 'Nova etiqueta' sem permissao de criacao", async () => {
   const html = await renderTags(["tags:read"]);
 
-  assert.match(html, /Tags/);
+  assert.match(html, /Etiquetas/);
   assert.match(html, /Nenhuma etiqueta cadastrada/);
   assert.doesNotMatch(html, /Nova etiqueta/);
 });

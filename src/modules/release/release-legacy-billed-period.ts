@@ -57,6 +57,15 @@ export function decideLegacyBilledPeriod(input: LegacyBilledPeriodDecisionInput)
   };
 }
 
+export type LegacyRemovalState = "not_applicable" | "unconfirmed" | "needs_correction" | "settled_in_legacy";
+
+export function legacyRemovalState(result: LegacyBilledPeriodResult): LegacyRemovalState {
+  if (!result.applies) return "not_applicable";
+  if (result.status !== "confirmed") return "unconfirmed";
+  if (result.legacyBilledThrough === null) return "needs_correction";
+  return "settled_in_legacy";
+}
+
 // O antigo cobrou e recebeu TUDO o que o veículo devia: a liberação pode sair sem cobrança nova no ERP. "Nada cobrado"
 // (sem data) e "há outras cobranças em aberto" continuam exigindo cobrança lançada; diária esperada também.
 export function isLegacyPaidInFull(result: LegacyBilledPeriodResult, expectedDailyCount: number): boolean {
@@ -253,6 +262,19 @@ export async function readLegacyBilledPeriodTx(
     promotedFromArchive: promotedFromArchive > 0,
     latest,
   });
+}
+
+// O chamador de escrita mantém a trava do processo durante a leitura e até o fim do lançamento.
+export async function readLegacyRemovalStateTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  processId: string,
+): Promise<LegacyRemovalState | "already_charged"> {
+  const result = await readLegacyBilledPeriodTx(tx, tenantId, processId);
+  const hasRemovalLine = result.status === "confirmed" && await tx.processCharge.count({
+    where: { tenant_id: tenantId, process_id: processId, kind: "REMOVAL" },
+  }) > 0;
+  return hasRemovalLine ? "already_charged" : legacyRemovalState(result);
 }
 
 export async function assertLegacyBilledPeriodConfirmedTx(

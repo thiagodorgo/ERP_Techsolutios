@@ -504,6 +504,7 @@ export function NfseProcessPanel({
             </p>
           ) : null}
           <NfseIssueForm
+            key={`${dialog.reissue ? "reemissao" : "emissao"}:${dialog.chargeIds.join(",")}`}
             rows={dialog.reissue ? rows.filter((row) => row.chargeId === dialog.chargeIds[0]) : rows.filter((row) => (!row.reissuable || outcomes?.some((outcome) => outcome.chargeId === row.chargeId)) && (dialog.chargeIds.includes(row.chargeId) || (appearance === "B" && row.issuable)))}
             initialSelected={dialog.chargeIds}
             mode={appearance === "B" && !dialog.reissue ? "steps" : "single"}

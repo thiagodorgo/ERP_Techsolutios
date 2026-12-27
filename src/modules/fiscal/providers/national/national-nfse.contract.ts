@@ -4,18 +4,21 @@
 // congelados (chave de acesso de 50 caracteres, identificador DPS composto, corpo máximo) e o mapa
 // interno de erros. Nenhuma rede, nenhum certificado, nenhuma dependência nova.
 //
-// MARKER-DE-ENVELOPE: o namespace e os nomes de elemento das fixtures desta fatia são sintéticos e
-// servem para fixar a CASCATA DE VALIDAÇÃO (versão/namespace/limites/erros) — não o leiaute fiscal
-// oficial. O plano B-NFSE-NACIONAL §3 veda adivinhar nomes de envelope, códigos de cancelamento e
-// canonicalização antes de implementar o adaptador; a reconciliação com o Swagger/XSD oficial v1.02
-// acontece na F2, no mesmo checkpoint de divergência previsto pelo plano ("PARE antes do código").
-// O que F0 entrega e é testado aqui é a REGRA: v1.02 passa, v1.01/desconhecido falha fechado.
+// MARKER-DE-ENVELOPE: os nomes de elemento das fixtures desta fatia são sintéticos e servem para
+// fixar a CASCATA DE VALIDAÇÃO (versão/namespace/limites/erros) — não o leiaute fiscal oficial.
+// O NAMESPACE, porém, é o OFICIAL do leiaute nacional v1.02 (targetNamespace de DPS_v1.02.xsd,
+// medido no pacote público esquemas-xsd-v1.02-20261208.zip) desde o conserto G2 da junta
+// (j1dpsxml-2712): a DPS construída na F2 e as fixtures usam o mesmo namespace validado contra o
+// XSD. O plano B-NFSE-NACIONAL §3 veda adivinhar nomes de envelope, códigos de cancelamento e
+// canonicalização antes de implementar o adaptador; a reconciliação desses nomes com o
+// Swagger/XSD oficial v1.02 acontece no adaptador (F5). O que F0 entrega e é testado aqui é a
+// REGRA: v1.02 passa, v1.01/desconhecido falha fechado.
 
 /** Versão canônica do contrato. Âncora de M-NAC-01: rebaixar/aceitar outra versão mata T-NAC-01. */
 export const CONTRACT_VERSION = "1.02" as const;
 
-/** Namespace único do contrato v1.02 (sintético; reconciliar com o XSD oficial na F2). */
-export const NFS_E_NATIONAL_V102_NAMESPACE = "urn:nfse:nacional:v1.02" as const;
+/** Namespace único do contrato v1.02 — OFICIAL do leiaute nacional (targetNamespace de DPS_v1.02.xsd). */
+export const NFS_E_NATIONAL_V102_NAMESPACE = "http://www.sped.fazenda.gov.br/nfse" as const;
 
 /** Limites congelados do contrato (plano §3 e §4.1). */
 export const NATIONAL_ACCESS_KEY_LENGTH = 50 as const;

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m07-03-cte-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere a preservação do trajeto validado ao transitar por JSON do PostgreSQL; a integração de reserva é de outra fatia."
+}

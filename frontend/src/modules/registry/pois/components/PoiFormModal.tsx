@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { CepField } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
+import { changedFields } from "../../../../services/api/changedFields";
 import { ApiError } from "../../../../services/api/client";
 import { validatePoi } from "../pois.adapter";
 import { createPoi, updatePoi } from "../pois.service";
@@ -84,7 +85,18 @@ export function PoiFormModal({
     setSaving(true);
     try {
       if (isEdit && poi) {
-        const updated = await updatePoi(context, poi.id, { ...payload, isActive });
+        const before = {
+          name: poi.name,
+          latitude: poi.latitude,
+          longitude: poi.longitude,
+          category: poi.category ?? undefined,
+          address: poi.address ?? undefined,
+          isActive: poi.isActive,
+        };
+        const patch = changedFields<Record<string, unknown>>(before, { ...payload, isActive });
+        // O servidor só aceita a coordenada aos pares.
+        if ("latitude" in patch || "longitude" in patch) Object.assign(patch, { latitude: payload.latitude, longitude: payload.longitude });
+        const updated = await updatePoi(context, poi.id, patch);
         onSaved(updated ?? undefined);
       } else {
         const created = await createPoi(context, payload);

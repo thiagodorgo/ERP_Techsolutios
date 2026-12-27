@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-recorte-f04a-auction-db.test.ts",
+  "destination": "postgres",
+  "reason": "O recorte de alcance das portas do leilão e da liquidação depende das concessões gravadas (user_access_scopes) e do processo/pátio no banco; medido com sessão real no app inteiro, sob papel sem superusuário e sem bypass de RLS, com duas organizações, pátios A/B na mesma filial e escrita nula quando o acesso é recusado."
+}

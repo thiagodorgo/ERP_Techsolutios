@@ -141,6 +141,10 @@ export const PERMISSION_CATALOG = [
   "yard:read",
   "payouts:read",
   "payouts:manage_rules",
+  // B-LEG-M05-10 — SEÇÃO "Repasse do pátio" na ficha do pátio, sem menu nem rota próprios: por isso fica fora do registro
+  // de telas e não é derivada. Só tenant_admin (ADMIN_EXPLICIT_GRANTS) e finance (Q14); gestor, auditor e plataforma não.
+  "screen:patios.yardPayoutRules",
+  "payouts:reconcile",
   // Ω5P PR-02 (D-Ω5P-JUR-03) — Perfis normativos (parametrização nacional white-label). Distribuição IDÊNTICA a
   // yard:*/branches:* (read amplo; create/update = gestão+admins). jurisdiction:manage NÃO existe (sem rota/guard).
   "jurisdiction:read",
@@ -1048,7 +1052,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2916|2996))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(1186|1206|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2916|2996))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "impound:notice_edict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
@@ -1057,6 +1061,7 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "charging:entry_items", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2277-2281" },
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:manage_rules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:reconcile", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1217" },
   { permission: "screen:finance.payouts", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "screen:patios.yardPayoutRules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
   { permission: "users:grant_organization_view", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
@@ -1121,6 +1126,10 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   { permission: "payouts:manage_rules", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:read", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:manage_rules", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:patios.yardPayoutRules", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:patios.yardPayoutRules", role: "platform_admin", decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:reconcile", role: "super_admin", decisionRef: "decisoes-dono.md:1217" },
+  { permission: "payouts:reconcile", role: "platform_admin", decisionRef: "decisoes-dono.md:1217" },
   { permission: "screen:reports.stock", role: "super_admin", decisionRef: "decisoes-dono.md:2631" },
   { permission: "screen:reports.stock", role: "platform_admin", decisionRef: "decisoes-dono.md:2631" },
   // B-LEG-M05-07 — o edital mensal é do administrador da organização e do gestor, nunca da plataforma.
@@ -1714,6 +1723,8 @@ export const ROLE_PERMISSIONS = {
     "geographic:read",
     "payouts:read",
     "payouts:manage_rules",
+    "screen:patios.yardPayoutRules", // B-LEG-M05-10 (Q14)
+    "payouts:reconcile",
     "legacy_archive:read",
     "legacy_archive:read_financial",
     "legacy_archive:export",

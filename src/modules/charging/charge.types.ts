@@ -136,6 +136,8 @@ export type RemovalUnitContext = {
    * memória) fornecem; opcional só para dublês de teste antigos que montam o contexto à mão.
    */
   readonly lockProcessAndAssertScope?: (actor: ChargeActorContext, processId: string) => Promise<void>;
+  /** Guarda de remoção sob a mesma trava, fornecida pelo runner Prisma que lê a conferência. */
+  readonly assertLegacyRemovalAllowed?: (tenantId: string, processId: string) => Promise<void>;
 };
 
 export interface RemovalUnitRunner {
@@ -386,10 +388,19 @@ export class ChargeError extends Error {
   }
 }
 
+export class SettlementBlockedByStuckNfseError extends ChargeError {
+  constructor(readonly count: number) {
+    super(422, "CHARGE_FISCAL_NFSE_STUCK", "fiscal_nfse_stuck",
+      "Há NFS-e em processamento há pelo menos dois dias neste pátio.");
+  }
+}
+
 // B-LEG-M03-03b — lançamento COM item do catálogo (POST …/charges com serviceCatalogId). O serviço resolve a
 // tarifa, a modalidade e os termos do catálogo; o REPOSITÓRIO lê a base do teto SOB a trava do processo e aplica
 // R-1 a R-3 por applyItemTerms (charge.item-terms.ts) na MESMA transação em que grava a linha.
 export type CreateChargeWithItemInput = {
+  /** Definido pelo serviço de lançamento avulso. A conferência lança o próprio reboque em aberto. */
+  readonly checkLegacyRemoval?: true;
   readonly tenantId: string;
   readonly processId: string;
   readonly kind: "REMOVAL" | "ADDITIONAL";
@@ -662,6 +673,14 @@ export type StoredManualSettlementLine = {
   readonly amount: string;
 };
 
+export type OnlineSettlementUnlink = {
+  readonly tenantId: string;
+  readonly receiptId: string;
+  readonly settlementId: string;
+  readonly occurredAt: Date;
+  readonly postingDate: string;
+} & ({ reason: "refund"; triggerMoneyEventId: string } | { reason: "dispute"; disputeId: string });
+
 /** O ato como está gravado (impound_manual_settlements + lines). */
 export type StoredManualSettlement = {
   readonly id: string;
@@ -670,6 +689,7 @@ export type StoredManualSettlement = {
   readonly receiptId: string | null;
   readonly actNumber: number | null;
   readonly onlineUnlinked?: boolean;
+  readonly onlineUnlink?: OnlineSettlementUnlink;
   readonly postingDate: string | null;
   readonly allocations?: readonly SettlementOnlineAllocation[];
   readonly tenantId: string;
@@ -804,6 +824,8 @@ export type SettlementUnitContext = {
   lockProcessYard(process: SettlementProcessRef): Promise<ChargeLockedYardScope>;
   readonly onlineMoney: import("../impound-payments/impound-payment.online-money.js").OnlineIngressStore;
   captureOnlineSettlement(tenantId: string, processId: string): void;
+  unlinkOnlineSettlement(unlink: OnlineSettlementUnlink): Promise<void>;
+  onlineSavepoint(): Promise<() => Promise<void>>;
   readonly charges: SettlementChargePort;
   readonly settlements: ManualSettlementStore;
   readonly reversals: SettlementReversalStore; // B-LEG-M03-08a
@@ -813,6 +835,7 @@ export type SettlementUnitContext = {
   /** B-LEG-M03-03r — recorte de pátio do ator decidido NA transação, depois da trava do processo e antes do replay. */
   // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio, lida sob a mesma trava (a baixa só usa essa conta).
   assertActorScopeAfterProcessLock(actor: ChargeActorContext, process: SettlementProcessRef): Promise<ChargeLockedYardScope>;
+  countStuckNfse(tenantId: string, yardId: string, now: Date): Promise<number>;
   /** D7 — rito fiscal obrigatório antes de estornar COM nota fiscal viva (fail-closed 422). */
   assertFiscalRitoBeforeReversal(tenantId: string, processId: string): Promise<void>;
   /** F2b — fotografia do recibo v2: processo, pátio/fuso, filial/timbre, pagador e limites, lidos NESTA transação. */
