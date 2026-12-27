@@ -1,0 +1,213 @@
+import { AlertTriangle, Scale, Wallet, Warehouse } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
+
+import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Skeleton } from "../../../../components/ui";
+import { useAuth } from "../../../../providers/AuthProvider";
+import { usePermissions } from "../../../../providers/PermissionProvider";
+import { useTenantContext } from "../../../../providers/TenantProvider";
+import { CaixaPatioModal } from "../../release/cash/CaixaPatioModal";
+import { cashDay, cashRefusalMessage, isOtherDay } from "../../release/cash/yard-cash-session.adapter";
+import type { YardCashLine, YardCashOther } from "../../release/cash/yard-cash-session.types";
+import { ReciboQuitacao } from "../../release/components/ReciboQuitacao";
+import type { ReleaseApiContext } from "../../release/release.types";
+import { cashFiltersFromSearch, searchFromCashFilters } from "../cash-page.service";
+import type { CashDayReport, CashDayTotals, CashFilters, CashMovement, CashSource, CashToReview } from "../cash-page.types";
+import { CaixaBlocos, FaixaPorForma } from "../components/CaixaBlocos";
+import { MovimentoDoDia } from "../components/MovimentoDoDia";
+import { useCashPage } from "../useCashPage";
+
+// B-PAGINA-DO-CAIXA F2 — "Caixa", no menu Pátios: o dia do caixa do pátio. Telas-modelo: `WorkOrdersPage` (blocos que
+// filtram e linha que abre o detalhe) e `StockCustodyPage` (dados do servidor). Abrir e fechar usam a mesma janela de
+// Liberações (`CaixaPatioModal`); aqui nada é somado.
+
+export function CaixaPage() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const context = useMemo<ReleaseApiContext>(
+    () => ({
+      token: session?.accessToken,
+      tenantId: activeContext?.tenantId,
+      branchId: activeContext?.branchId,
+      role: activeContext?.role,
+      permissions: activeContext?.permissions,
+    }),
+    [activeContext, session?.accessToken],
+  );
+  if (!activeContext) return null;
+  // Outra organização é outro caixa: a tela nasce de novo, sem dado da anterior.
+  return <CaixaViva key={activeContext.tenantId} context={context} />;
+}
+
+function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
+  const { can } = usePermissions();
+  const [params, setParams] = useSearchParams();
+  const filters = useMemo(() => cashFiltersFromSearch(params), [params]);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [opened, setOpened] = useState<YardCashLine | null>(null);
+  const [receipt, setReceipt] = useState<{ readonly processId: string; readonly receiptId: string } | null>(null);
+  const compact = useNarrowScreen();
+  const { board, day, review, totals, refresh } = useCashPage(context, filters);
+
+  const go = useCallback((next: CashFilters) => { setExpandedId(null); setParams(searchFromCashFilters(next), { replace: true }); }, [setParams]);
+  // O pátio do endereço saiu do alcance (link antigo, outra organização): volta a todos.
+  const unknownYard = board.data !== null && filters.yardId !== undefined && !board.data.some((line) => line.yardId === filters.yardId);
+  useEffect(() => { if (unknownYard) go({ ...filters, yardId: undefined, offset: 0 }); }, [unknownYard, filters, go]);
+
+  return (
+    <>
+      <CaixaContent
+        board={board} day={day} review={review} totals={totals} filters={filters} expandedId={expandedId} compact={compact} now={new Date()}
+        canSeeReceipt={can("screen:financial_receipt_detail")} canOpenProcess={can("impound:read")}
+        onFilters={(change) => go({ ...filters, ...change, offset: 0 })} onPage={(offset) => go({ ...filters, offset })}
+        onExpand={(id) => setExpandedId((current) => (current === id ? null : id))} onRetry={() => void refresh()} onOpenCash={setOpened}
+        onReceipt={(row) => { if (row.processId && row.receiptId) setReceipt({ processId: row.processId, receiptId: row.receiptId }); }}
+      />
+      {opened ? <CaixaPatioModal key={`${opened.yardId}:${opened.current?.id ?? ""}`} context={context} line={opened} onChanged={() => void refresh()} onClose={() => setOpened(null)} /> : null}
+      {receipt ? <ReciboQuitacao processId={receipt.processId} receiptId={receipt.receiptId} context={context} onClose={() => setReceipt(null)} /> : null}
+    </>
+  );
+}
+
+const NARROW = "(max-width: 1180px)";
+
+function useNarrowScreen(): boolean {
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(NARROW).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return undefined;
+    const query = window.matchMedia(NARROW);
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return narrow;
+}
+
+export type CaixaContentProps = {
+  readonly board: CashSource<readonly YardCashLine[]>;
+  readonly day: CashSource<CashDayReport>;
+  readonly review: CashSource<CashToReview>;
+  /** Totais do dia do pátio escolhido; continuam na tela enquanto a lista troca de filtro. */
+  readonly totals: CashDayTotals | null;
+  readonly filters: CashFilters;
+  readonly expandedId: string | null;
+  readonly compact?: boolean;
+  readonly now: Date;
+  readonly canSeeReceipt: boolean;
+  readonly canOpenProcess: boolean;
+  readonly onFilters: (change: Partial<Omit<CashFilters, "offset">>) => void;
+  readonly onPage: (offset: number) => void;
+  readonly onExpand: (id: string) => void;
+  readonly onRetry: () => void;
+  readonly onOpenCash: (line: YardCashLine) => void;
+  readonly onReceipt: (movement: CashMovement) => void;
+};
+
+export function CaixaContent(props: CaixaContentProps) {
+  const { board, day, review, totals, filters, now, onFilters, onRetry } = props;
+  const lines = board.data;
+  const line = lines?.length === 1 ? lines[0]! : (lines?.find((item) => item.yardId === filters.yardId) ?? null);
+  const forbidden = board.forbidden || day.forbidden;
+  const noYard = lines?.length === 0;
+  // Sem confirmação do servidor agora, abrir ou fechar esperaria uma resposta que não vem.
+  const offline = board.failed;
+  const canUseCash = line !== null && !offline && (line.current !== null || line.problem === null);
+  const openCash = canUseCash ? () => props.onOpenCash(line) : undefined;
+  const stale = [board, day, review].filter((source) => source.data !== null && source.failed);
+  const yardNames = useMemo(() => new Map((lines ?? []).map((item) => [item.yardId, item.yardName])), [lines]);
+
+  const actions = lines && lines.length > 0 && !forbidden ? (
+    <>
+      {lines.length === 1 ? (
+        <span className="cx-patio"><Warehouse size={15} aria-hidden="true" /> {lines[0]!.yardName}</span>
+      ) : (
+        <label className="cx-patio">
+          <span className="sr-only">Pátio</span>
+          <select className="pat-btn cx-patio__escolha" value={line?.yardId ?? ""} onChange={(event) => onFilters({ yardId: event.target.value || undefined })}>
+            <option value="">Todos os pátios</option>
+            {lines.map((item) => <option key={item.yardId} value={item.yardId}>{item.yardName}</option>)}
+          </select>
+        </label>
+      )}
+      {line ? <CashButton line={line} offline={offline} onOpen={openCash} /> : null}
+    </>
+  ) : undefined;
+
+  return (
+    <section className="page-stack cx-pagina" data-screen="patios-caixa">
+      <PageHeader kicker="PÁTIOS" title="Caixa" subtitle="O que entrou, quem recebeu e quanto deve ter na gaveta." actions={actions} />
+      {forbidden ? (
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="O seu acesso não inclui o caixa do pátio. Peça ao administrador." />
+      ) : noYard ? (
+        <StatePanel tone="empty" title="Nenhum pátio no seu acesso" detail="Peça ao gestor para incluir o seu pátio." />
+      ) : (
+        <>
+          {stale.length > 0 ? <StaleDataBanner lastUpdatedAt={stale.map((source) => source.updatedAt ?? "").sort()[0] || null} onRetry={onRetry} /> : null}
+          {board.failed && !lines ? (
+            <div role="alert" className="pat-banner pat-banner--error">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>Não dá para dizer se há caixa aberto. O servidor não respondeu como esperado.</span>
+              <button type="button" className="pat-link" onClick={onRetry}>Tentar de novo</button>
+            </div>
+          ) : null}
+          <CashWarnings lines={line ? [line] : (lines ?? [])} single={line !== null} offline={offline} now={now} onOpenCash={props.onOpenCash} />
+          {!lines && !board.failed ? (
+            <div className="cx-blocos" aria-busy="true">{[0, 1, 2, 3].map((item) => <div key={item} className="pat-kpi pat-skel"><Skeleton lines={3} /></div>)}</div>
+          ) : (
+            <CaixaBlocos lines={lines} line={line} totals={totals} review={review.data} method={filters.method} now={now} onOpenCash={openCash} onMethod={(method) => onFilters({ method })} />
+          )}
+          {review.failed && !review.data ? (
+            <p className="cx-falha" role="status">Não foi possível carregar as diferenças a conferir. <button type="button" className="pat-link" onClick={onRetry}>Tentar de novo</button></p>
+          ) : null}
+          {totals ? <FaixaPorForma totals={totals} method={filters.method} onMethod={(method) => onFilters({ method })} /> : null}
+          <MovimentoDoDia
+            report={day.data} failed={day.failed} filters={filters} yardNames={yardNames} showYard={line === null && (lines?.length ?? 0) > 1} compact={props.compact} expandedId={props.expandedId}
+            canSeeReceipt={props.canSeeReceipt} canOpenProcess={props.canOpenProcess} onFilters={onFilters} onPage={props.onPage} onExpand={props.onExpand} onRetry={onRetry} onReceipt={props.onReceipt}
+          />
+        </>
+      )}
+    </section>
+  );
+}
+
+function CashButton({ line, offline, onOpen }: { readonly line: YardCashLine; readonly offline: boolean; readonly onOpen?: () => void }) {
+  const why = offline ? "Sem conexão com o servidor agora." : line.current === null && line.problem ? (cashRefusalMessage(line.problem, 422) ?? undefined) : undefined;
+  return line.current ? (
+    <button type="button" className="pat-btn" disabled={!onOpen} title={why} onClick={onOpen}><Scale size={14} aria-hidden="true" /> Conferir e fechar</button>
+  ) : (
+    <button type="button" className="pat-btn pat-btn--primary" disabled={!onOpen} title={why} onClick={onOpen}><Wallet size={14} aria-hidden="true" /> Abrir caixa</button>
+  );
+}
+
+/** O que pede atenção antes de receber: conta com problema, caixa de outro dia e caixa aberto em outra conta. */
+function CashWarnings({ lines, single, offline, now, onOpenCash }: { readonly lines: readonly YardCashLine[]; readonly single: boolean; readonly offline: boolean; readonly now: Date; readonly onOpenCash: (line: YardCashLine) => void }) {
+  return (
+    <>
+      {lines.map((line) => (
+        <div key={line.yardId} className="cx-avisos">
+          {line.problem ? <Warning>{single ? "" : `${line.yardName}: `}{cashRefusalMessage(line.problem, 422)}</Warning> : null}
+          {single && line.current && isOtherDay(line.current.openedAt, now) ? <Warning>{`Caixa aberto desde ${cashDay(line.current.openedAt)}. Conte a gaveta, feche e abra um novo.`}</Warning> : null}
+          {line.others.map((other) => (
+            <Warning key={other.id}>
+              {`${single ? "" : `${line.yardName}: `}Conta anterior${other.accountName ? ` (${other.accountName})` : ""}: caixa aberto por ${other.openedBy} desde ${cashDay(other.openedAt)}.`}{" "}
+              <button type="button" className="pat-link" disabled={offline} onClick={() => onOpenCash(lineOfOther(line, other))}>Conferir e fechar</button>
+            </Warning>
+          ))}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function Warning({ children }: { readonly children: ReactNode }) {
+  return <div role="status" className="pat-banner pat-banner--warning"><AlertTriangle size={14} aria-hidden="true" /><span>{children}</span></div>;
+}
+
+/** A janela lê do servidor o caixa pelo id e não usa estes dois valores; "" nunca vira número na tela. */
+function lineOfOther(line: YardCashLine, other: YardCashOther): YardCashLine {
+  return { ...line, accountName: other.accountName, current: { id: other.id, openedAt: other.openedAt, openedBy: other.openedBy, received: "", expected: "" } };
+}
+
+export default CaixaPage;

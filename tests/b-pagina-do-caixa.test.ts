@@ -110,6 +110,37 @@ async function concederCatalogo(admin: PrismaClient, roleId: string, roleKey: st
 
 type Org = { tenantId: string; email: string; password: string };
 
+/** Organização só com Pátios, um pátio e uma pessoa com as chaves pedidas (papel do sistema ou próprio da organização). */
+async function pessoaCom(h: Harness, roleKey: string, chaves: readonly string[] | "catalogo") {
+  const slug = `pcaixa-${randomUUID().slice(0, 12)}`;
+  const org = await createOrgWithUser(h.admin, { name: "Atendente Página Caixa", slug, email: `${slug}@exemplo.test`, password: "SenhaForte#123", roleKey });
+  h.tenantIds.push(org.tenantId);
+  if (chaves === "catalogo") await concederCatalogo(h.admin, org.roleId, roleKey);
+  else for (const key of chaves) await h.admin.rolePermission.create({ data: { role_id: org.roleId, permission_id: (await ensurePermission(h.admin, key)).id } });
+  await h.admin.tenant.update({ where: { id: org.tenantId }, data: { modules: ["patios"] } });
+  const yard = await h.admin.yard.create({ data: { tenant_id: org.tenantId, name: "Pátio Página", address: "Endereço 1" } });
+  await h.admin.userAccessScope.create({
+    data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId },
+  });
+  return { org, yardId: yard.id };
+}
+
+const CAIXA = "/api/v1/yard-cash-sessions";
+const SEM_CAIXA = "11111111-1111-4111-8111-111111111111";
+/** As quatro rotas do caixa que a quitação usa. Sem o portão, 403; com ele, a resposta é da regra (404, 422…). */
+const rotasDoCaixa = (yardId: string): readonly { readonly path: string; readonly init?: { method: string; body: unknown } }[] => [
+  { path: CAIXA },
+  { path: `${CAIXA}/${SEM_CAIXA}` },
+  { path: `${CAIXA}/open`, init: { method: "POST", body: { yard_id: yardId, opening_amount: "10.00" } } },
+  { path: `${CAIXA}/${SEM_CAIXA}/close`, init: { method: "POST", body: { counted_amount: "10.00" } } },
+];
+
+async function caminhosDoMenu(h: Harness, headers: Record<string, string>): Promise<readonly string[]> {
+  const reply = await requestJson(h.baseUrl, "/api/v1/navigation/menu?scope=tenant", { headers });
+  assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  return [...JSON.stringify(reply.body.data).matchAll(/"path":"([^"]+)"/g)].map((match) => match[1]!);
+}
+
 async function loginAs(h: Harness, org: Org): Promise<Record<string, string>> {
   let reply: { status: number; body: any } = await requestJson(h.baseUrl, "/api/v1/auth/login", {
     method: "POST",
@@ -121,6 +152,30 @@ async function loginAs(h: Harness, org: Org): Promise<Record<string, string>> {
   assert.ok(data?.access_token, `token de sessão ausente: ${JSON.stringify(reply.body)}`);
   return { authorization: `Bearer ${data.access_token}` };
 }
+
+// F2 — sem banco: a tela só nasce para quem já quita, e a chave dela não puxa nenhuma outra.
+test("pagina do caixa: a tela so nasce por concessao e vai so a quem ja quita", async () => {
+  const [{ ROLE_PERMISSIONS }, { deriveScreenPermissions, screensForOperation }, { NAVIGATION_REGISTRY }] = await Promise.all([
+    import("../src/modules/core-saas/permissions/catalog.js"),
+    import("../src/modules/navigation/screen-access.registry.js"),
+    import("../src/modules/navigation/navigation.registry.js"),
+  ]);
+  const comChave = Object.entries(ROLE_PERMISSIONS).filter(([, chaves]) => (chaves as readonly string[]).includes("screen:patios.cash")).map(([papel]) => papel);
+  assert.deepEqual(comChave.sort(), [...ALLOW].sort());
+  // Quem quita não ganha chave nenhuma por derivação: nem a da quitação, nem esta (é o que a mantém fora da plataforma).
+  const doPatio = (chaves: readonly string[], modulos: readonly string[]) => deriveScreenPermissions(chaves, modulos).filter((chave) => chave === "screen:patios.cash" || chave === "screen:impound_settlement");
+  assert.deepEqual(doPatio(["charging:settle"], ["patios"]), []);
+  assert.deepEqual(doPatio(["charging:settle", "screen:patios.cash"], ["patios"]), ["screen:patios.cash"]);
+  assert.deepEqual(doPatio(["charging:settle", "screen:patios.cash"], ["finance"]), [], "sem o módulo Pátios não há tela");
+  const item = NAVIGATION_REGISTRY.find((entry) => entry.id === "patios.cash");
+  assert.deepEqual([item?.path, item?.requiredPermissions, item?.requiredScreenPermissions, item?.requiredModules], ["/patios/caixa", ["charging:settle"], ["screen:patios.cash"], ["patios"]]);
+  const telas = (metodo: string, caminho: string) => screensForOperation(metodo, `${CAIXA}${caminho}`, { routeTemplate: true }).map((tela) => tela.id);
+  assert.deepEqual([telas("GET", "/movements"), telas("GET", "/history")], [["patios.cash"], ["patios.cash"]]);
+  // As quatro do caixa são da quitação: tirar a tela Caixa de alguém não pode fechá-las.
+  for (const [metodo, caminho] of [["GET", ""], ["GET", "/:cashSessionId"], ["POST", "/open"], ["POST", "/:cashSessionId/close"]] as const) {
+    assert.deepEqual(telas(metodo, caminho), ["patios.releases"], `${metodo} ${caminho}`);
+  }
+});
 
 const TESTE = "pagina do caixa: so quem quita ve movimentos e historico";
 
@@ -177,6 +232,54 @@ if (!connectionString) {
       }
     }
   });
+
+  test("pagina do caixa: papel proprio com a permissao de quitar e sem a tela da quitacao nao ganha a quitacao", { timeout: 300_000 }, async () => {
+    const h = await harness();
+    const { org, yardId } = await pessoaCom(h, `balcao_${randomUUID().slice(0, 8)}`, ["charging:settle", "impound:read"]);
+    const headers = await loginAs(h, org);
+    const processo = `/api/v1/impound-processes/${SEM_CAIXA}`;
+    const negadas = [
+      ...rotasDoCaixa(yardId),
+      { path: `${CAIXA}/movements` },
+      { path: `${CAIXA}/history` },
+      { path: `${processo}/charges/settlement-preview` },
+      { path: `${processo}/charges/settle`, init: { method: "POST", body: {} } },
+      { path: `${processo}/settlement-receipt/${SEM_CAIXA}/reverse`, init: { method: "POST", body: { reason: "teste" } } },
+    ];
+    for (const { path, init } of negadas) {
+      const reply = await requestJson(h.baseUrl, path, { headers, ...init });
+      assert.equal(reply.status, 403, `${path}: ${JSON.stringify(reply.body)}`);
+    }
+  });
+
+  // Supervisor de pátio (perfil do sistema antigo, que passa também pela conferência de tela) e Gestor.
+  for (const roleKey of ["legacy_yard_supervisor", "manager"] as const) {
+    test(`pagina do caixa: tirar a tela de uma pessoa (${roleKey}) fecha a pagina e nao mexe no caixa da quitacao`, { timeout: 300_000 }, async () => {
+      const h = await harness();
+      const { org, yardId } = await pessoaCom(h, roleKey, "catalogo");
+      const paginas = [`${CAIXA}/movements`, `${CAIXA}/history`];
+      const antes = await loginAs(h, org);
+      assert.ok((await caminhosDoMenu(h, antes)).includes("/patios/caixa"), "com a chave, o item está no menu");
+      for (const path of paginas) assert.equal((await requestJson(h.baseUrl, path, { headers: antes })).status, 200, path);
+
+      await h.admin.userPermissionGrant.create({
+        data: {
+          tenant_id: org.tenantId, user_id: org.userId, permission_id: (await ensurePermission(h.admin, "screen:patios.cash")).id,
+          effect: "deny", reason: "teste: tela Caixa desligada", created_by: org.userId, updated_by: org.userId,
+        },
+      });
+      const headers = await loginAs(h, org);
+      const menu = await caminhosDoMenu(h, headers);
+      assert.equal(menu.includes("/patios/caixa"), false, "o item some do menu");
+      assert.ok(menu.includes("/patios/liberacoes"), "Liberações continua");
+      for (const path of paginas) assert.equal((await requestJson(h.baseUrl, path, { headers })).status, 403, path);
+      for (const { path, init } of rotasDoCaixa(yardId)) {
+        const reply = await requestJson(h.baseUrl, path, { headers, ...init });
+        assert.notEqual(reply.status, 403, `${path}: ${JSON.stringify(reply.body)}`);
+      }
+      assert.equal((await requestJson(h.baseUrl, CAIXA, { headers })).status, 200, "o quadro abre");
+    });
+  }
 
   after(async () => {
     if (!harnessPromise) return;

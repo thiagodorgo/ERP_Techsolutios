@@ -31,11 +31,13 @@ export function createYardCashSessionRouter(
   router.get(
     "/yard-cash-sessions/movements",
     ...COUNTER_GATE,
+    requirePermission("screen:patios.cash"), // CASH_PAGE_ROUTE_KEY
     handleAsyncRoute(async (request, response) => sendResult(response, await controller.movements(request))),
   );
   router.get(
     "/yard-cash-sessions/history",
     ...COUNTER_GATE,
+    requirePermission("screen:patios.cash"), // CASH_PAGE_ROUTE_KEY
     handleAsyncRoute(async (request, response) => sendResult(response, await controller.history(request))),
   );
   router.get(

@@ -282,6 +282,7 @@ const UNIT_MANAGEMENT = [
   "charging:settle",
   "charging:cash_out",
   "charging:cash_out_approve",
+  "screen:patios.cash", // B-PAGINA-DO-CAIXA F2
   "financial_accounts:read",
   "financial_accounts:create",
   "financial_accounts:update",
@@ -379,6 +380,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "charging:online_payment",
       "charging:settle",
       "charging:cash_out",
+      "screen:patios.cash", // B-PAGINA-DO-CAIXA F2
       "impound_payments:read",
       // Quem quita no balcão entrega o recibo. Fora de YARD_WORK de propósito: o Operador de pátio não o recebe.
       "screen:financial_receipt_detail",
@@ -406,6 +408,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
       "charging:settle",
       "charging:cash_out",
       "charging:cash_out_approve",
+      "screen:patios.cash", // B-PAGINA-DO-CAIXA F2
       "impound_payments:cancel",
       "impound_payments:read",
       "impound_payments:requery",
@@ -438,6 +441,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
         "charging:settle",
         "charging:cash_out",
         "charging:cash_out_approve",
+        "screen:patios.cash",
         "impound_payments:cancel",
         "screen:impound_online_payment",
         "screen:impound_settlement",

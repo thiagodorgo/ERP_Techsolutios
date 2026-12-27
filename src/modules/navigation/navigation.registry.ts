@@ -681,9 +681,6 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/yard-cash-sessions/:cashSessionId",
       "POST /api/v1/yard-cash-sessions/open",
       "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
-      // B-PAGINA-DO-CAIXA F1 — movimento do dia e histórico; na F2 saem daqui e entram só no patios.cash.
-      "GET /api/v1/yard-cash-sessions/movements",
-      "GET /api/v1/yard-cash-sessions/history",
       "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
       "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
       "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
@@ -693,6 +690,30 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse",
       "GET /api/v1/yard-cash-sessions/cash-out-limit",
       "PATCH /api/v1/yard-cash-sessions/cash-out-limit",
+    ],
+  },
+  // B-PAGINA-DO-CAIXA F2 — Caixa: o dia do caixa do pátio. A tela depende da PRÓPRIA chave (como reports.stock), que
+  // só nasce por concessão: derivada de charging:settle, ela chegaria aos administradores de plataforma, de quem foi
+  // retirada. A chave da quitação (screen:impound_settlement) nunca entra aqui. Movimento e histórico são só desta
+  // tela. As quatro rotas do caixa (quadro, detalhe, abrir e fechar) seguem SÓ em Liberações, na regra de
+  // D-DONO-2612-TELA-DESLIGADA: ligadas também aqui, tirar a tela Caixa de alguém fecharia o caixa da quitação.
+  {
+    id: "patios.cash",
+    label: "Caixa",
+    description: "O dia do caixa do pátio: situação, quanto entrou por forma de pagamento e cada recebimento.",
+    path: "/patios/caixa",
+    icon: "Wallet",
+    group: "tenant",
+    order: 268,
+    status: "implemented",
+    requiredPermissions: ["charging:settle"], // CASH_PAGE_GATE
+    actionPermissions: ["screen:patios.cash"],
+    requiredScreenPermissions: ["screen:patios.cash"], // CASH_PAGE_OWN_KEY
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/yard-cash-sessions/movements",
+      "GET /api/v1/yard-cash-sessions/history",
     ],
   },
   // B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. Implementada

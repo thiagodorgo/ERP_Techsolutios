@@ -191,6 +191,8 @@ export const PERMISSION_CATALOG = [
   "charging:settle",
   "charging:cash_out",
   "charging:cash_out_approve",
+  // B-PAGINA-DO-CAIXA F2 — tela Caixa (menu Pátios): só para quem já quita; sozinha não abre dado nenhum.
+  "screen:patios.cash",
   // B-PATIO-REC-01 (plano v3 §6.1; Q-DEVOLVE) — gerar a cobrança ON-LINE da taxa de pátio. MESMA distribuição de
   // charging:settle (gestão + admins): quem dá baixa é quem cobra. Devolver e classificar seguem em charging:settle.
   "charging:online_payment",
@@ -1052,7 +1054,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(1186|1206|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2916|2996))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(1186|1206|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "impound:notice_edict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
@@ -1068,6 +1070,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "financial_entries:reverse", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1206" },
   { permission: "charging:cash_out", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2916" },
   { permission: "charging:cash_out_approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2916" },
+  // B-PAGINA-DO-CAIXA F2 — a tela Caixa é da organização: dos três administradores, só o da organização a recebe.
+  { permission: "screen:patios.cash", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2834" },
   { permission: "presentation:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
   { permission: "presentation:manage", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
   { permission: "presentation:void", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
@@ -1121,6 +1125,8 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   { permission: "charging:cash_out_approve", role: "super_admin", decisionRef: "decisoes-dono.md:2916" },
   { permission: "charging:cash_out", role: "platform_admin", decisionRef: "decisoes-dono.md:2916" },
   { permission: "charging:cash_out_approve", role: "platform_admin", decisionRef: "decisoes-dono.md:2916" },
+  { permission: "screen:patios.cash", role: "super_admin", decisionRef: "decisoes-dono.md:2834" },
+  { permission: "screen:patios.cash", role: "platform_admin", decisionRef: "decisoes-dono.md:2834" },
   // B-LEG-M05-01 — repasse do pátio é da organização: as duas chaves param no tenant_admin (ADMIN_EXPLICIT_GRANTS).
   { permission: "payouts:read", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
   { permission: "payouts:manage_rules", role: "super_admin", decisionRef: "decisoes-dono.md:1186" },
@@ -1300,6 +1306,7 @@ export const ROLE_PERMISSIONS = {
     // Ω5P PR-10a — gestão registra a quitação (dinheiro) e conduz o dossiê/ato de liberação I5.
     "charging:settle",
     "charging:cash_out",
+    "screen:patios.cash", // B-PAGINA-DO-CAIXA F2
     // B-PATIO-REC-01 — gerar a cobrança on-line da taxa de pátio (= charging:settle).
     "charging:online_payment",
     "release:process",

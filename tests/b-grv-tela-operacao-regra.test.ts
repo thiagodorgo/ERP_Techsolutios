@@ -341,6 +341,9 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/provider-vehicles": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "PATCH /api/v1/provider-vehicles/:vehicleId": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "GET /api/v1/inventory-items/consumption-ranking": "inventory.items",
+    // B-PAGINA-DO-CAIXA F2 — movimento e histórico são só da tela Caixa.
+    "GET /api/v1/yard-cash-sessions/movements": "patios.cash",
+    "GET /api/v1/yard-cash-sessions/history": "patios.cash",
     "GET /api/v1/price-tables/yard-sheets": "patios.tariffs,patios.yardDetail,registry.priceTables",
   };
   for (const [operacao, telas] of Object.entries(esperado)) {

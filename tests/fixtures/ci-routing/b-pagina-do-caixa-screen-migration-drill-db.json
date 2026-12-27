@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-pagina-do-caixa-screen-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Fatia F2 (B-PAGINA-DO-CAIXA, T-08): ensaio da migração da chave da tela Caixa em base descartável — cria a chave, concede exatamente aos cinco perfis que já quitam, corte no meio não deixa nada, repetir não muda nada e a volta atrás escrita funciona."
+}

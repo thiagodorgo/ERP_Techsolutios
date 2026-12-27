@@ -101,6 +101,8 @@ const ConferenciaVistoriasPage = lazy(() =>
 const ProcessoDossiePage = lazy(() => import("./modules/patios/processes/pages/ProcessoDossiePage").then((m) => ({ default: m.ProcessoDossiePage })));
 // Ω5P PR-11 — fila de Liberações (governada por impound:read; o dossiê /patios/processos/:id hospeda o painel).
 const LiberacoesPage = lazy(() => import("./modules/patios/release/pages/LiberacoesPage").then((m) => ({ default: m.LiberacoesPage })));
+// B-PAGINA-DO-CAIXA F2 — o dia do caixa do pátio.
+const CaixaPage = lazy(() => import("./modules/patios/cash/pages/CaixaPage").then((m) => ({ default: m.CaixaPage })));
 // B-LEG-M01-08 — Notificações ao proprietário (governada por impound:read; registrar emissão/dispensa: impound:notify).
 const NotificacoesPage = lazy(() => import("./modules/patios/notifications/pages/NotificacoesPage").then((m) => ({ default: m.NotificacoesPage })));
 const ApresentacoesPage = lazy(() => import("./modules/patios/presentations/pages/ApresentacoesPage").then((m) => ({ default: m.ApresentacoesPage })));
@@ -656,6 +658,18 @@ export function App() {
               element={
                 <PermissionGuard permissions={["impound:read"]}>
                   <LiberacoesPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/patios/caixa"
+              element={
+                <PermissionGuard permissions={["charging:settle"]}>
+                  <PermissionGuard permissions={["screen:impound_settlement"]}>
+                    <PermissionGuard permissions={["screen:patios.cash"]}>
+                      <CaixaPage />
+                    </PermissionGuard>
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
