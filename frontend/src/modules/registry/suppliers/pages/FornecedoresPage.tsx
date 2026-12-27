@@ -7,6 +7,7 @@ import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList }
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -67,11 +68,14 @@ function FornecedoresScreen() {
   // Abrir com a linha da lista apagaria os vínculos que já existiam ao salvar.
   const [editError, setEditError] = useState<{ readonly supplier: SupplierItem; readonly message: string } | null>(null);
   // Última leitura boa: se a atualização falhar, a lista continua na tela com a faixa de dados desatualizados.
-  const [lastGood, setLastGood] = useState<{ readonly items: SupplierItem[]; readonly total: number; readonly at: string } | null>(null);
+  // O registro salvo entra nela na hora, para a próxima edição não partir do valor velho.
   const failed = source === "fallback";
-  useEffect(() => {
-    if (!failed) setLastGood({ items: fetched, total: pagination.total, at: new Date().toISOString() });
-  }, [failed, fetched, pagination.total]);
+  const { rows: items, total, kept, applySaved } = useKeptList<SupplierItem>({
+    items: fetched,
+    total: pagination.total,
+    failed,
+    scope: `${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`,
+  });
 
   // O servidor confere a chave literal; a tela usa a mesma lista da sessão.
   const canRead = permissions.includes("suppliers:read");
@@ -90,8 +94,6 @@ function FornecedoresScreen() {
     [activeContext, session?.accessToken],
   );
 
-  const items = failed ? (lastGood?.items ?? []) : fetched;
-  const total = failed ? (lastGood?.total ?? 0) : pagination.total;
   const noData = failed && items.length === 0;
   const truncatedHint = total > items.length ? `nos primeiros ${items.length}` : undefined;
   // Sem dado (erro na leitura) o bloco mostra "—", nunca um zero fingido.
@@ -240,7 +242,7 @@ function FornecedoresScreen() {
     <section className="page-stack work-orders-page">
       {header}
 
-      {failed && !noData ? <StaleDataBanner lastUpdatedAt={lastGood?.at ?? null} onRetry={() => void refresh()} /> : null}
+      {failed && !noData ? <StaleDataBanner lastUpdatedAt={kept?.at ?? null} onRetry={() => void refresh()} /> : null}
 
       {editError ? (
         <Alert title="Não foi possível abrir a edição" tone="warning">
@@ -355,7 +357,8 @@ function FornecedoresScreen() {
           context={context}
           canManageWorkshop={canManageWorkshop}
           onClose={closeModal}
-          onSaved={() => {
+          onSaved={(saved) => {
+            applySaved(saved);
             closeModal();
             void refresh();
           }}

@@ -296,3 +296,69 @@ test("Fornecedores: sem o detalhe completo a edição não abre; o selo fica na 
   assert.ok(elements(dom.doc.body, (el) => el.localName === "form").length > 0, "com o detalhe, abre");
   await page.unmount();
 });
+
+// Gravação confirmada + falha ao recarregar a lista: a ação seguinte parte do registro devolvido ao salvar.
+async function failingAfterSave(seed: Record<string, unknown>, run: (patches: Record<string, unknown>[], persisted: Record<string, unknown>) => Promise<void>) {
+  const listFetch = globalThis.fetch;
+  const persisted: Record<string, unknown> = { ...seed };
+  const patches: Record<string, unknown>[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return listFetch(input, init);
+    const patch = JSON.parse(String(init.body)) as Record<string, unknown>;
+    patches.push(patch);
+    Object.assign(persisted, patch, { updatedAt: `2026-06-0${patches.length}T12:00:00.000Z` });
+    listMode = "fail";
+    detailFails = true;
+    return json(200, { data: persisted });
+  }) as typeof fetch;
+  try {
+    await run(patches, persisted);
+  } finally {
+    globalThis.fetch = listFetch;
+    reset();
+  }
+}
+
+async function editAndSave(page: { container: MiniDomElement }, editLabel: string, field: string, value: string) {
+  await press(byAria(detail(page.container)!, editLabel), editLabel);
+  const input = elements(dom.doc.body, (el) => el.getAttribute("id") === field)[0];
+  await press(input, field, "onChange", { target: { value } });
+  await press(elements(dom.doc.body, (el) => el.localName === "form")[0], "formulário", "onSubmit");
+}
+
+test("Clientes: editar e ativar/desativar preservam o que foi salvo mesmo com a lista falhando ao recarregar", async () => {
+  reset();
+  const page = await mount(ClientesPage);
+  await open(page.container, "c-1");
+  await failingAfterSave(CUSTOMERS[0]!, async (patches, persisted) => {
+    const row = () => rows(page.container).find((item) => item.getAttribute("data-row-key") === "c-1")!;
+    await editAndSave(page, "Editar Cliente Um", "customer-field-name", "Cliente Revisado");
+    assert.ok(state(page.container, "stale"));
+    assert.match(text(row()), /Cliente Revisado/, "a linha mostra o registro salvo");
+    await editAndSave(page, "Editar Cliente Revisado", "customer-field-phone", "11888880000");
+    assert.equal(persisted.name, "Cliente Revisado");
+    assert.deepEqual(patches, [{ name: "Cliente Revisado" }, { phone: "11888880000" }], "o PATCH leva só o que mudou");
+    await press(byAria(detail(page.container)!, "Desativar Cliente Revisado"), "desativar");
+    await press(byAria(detail(page.container)!, "Reativar Cliente Revisado"), "reativar");
+    assert.deepEqual(patches.slice(2), [{ isActive: false }, { isActive: true }]);
+    assert.equal(persisted.name, "Cliente Revisado");
+    assert.equal(persisted.phone, "11888880000");
+  });
+  await page.unmount();
+});
+
+test("Fornecedores: a linha mostra o registro salvo mesmo com a lista falhando ao recarregar", async () => {
+  reset();
+  const page = await mount(FornecedoresPage);
+  await open(page.container, "s-1");
+  await failingAfterSave(SUPPLIERS[0]!, async () => {
+    // A edição relê o detalhe antes de abrir: aqui ele responde; a falha da lista continua.
+    await press(byAria(detail(page.container)!, "Editar fornecedor Fornecedor Um"), "editar");
+    const input = elements(dom.doc.body, (el) => el.getAttribute("id") === "supplier-field-name")[0];
+    await press(input, "nome", "onChange", { target: { value: "Fornecedor Revisado" } });
+    await press(elements(dom.doc.body, (el) => el.localName === "form")[0], "formulário", "onSubmit");
+    assert.ok(state(page.container, "stale"));
+    assert.match(text(rows(page.container).find((item) => item.getAttribute("data-row-key") === "s-1")!), /Fornecedor Revisado/);
+  });
+  await page.unmount();
+});
