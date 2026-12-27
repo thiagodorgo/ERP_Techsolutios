@@ -40,6 +40,7 @@ export type StatementInputs =
       readonly addonPlanVersionId: string | null;
       readonly computation: Omit<StatementComputationInput, "adjustmentsCents" | "creditsAppliedCents">;
       readonly daysMeasured: number;
+      readonly usageFingerprint?: string;
       readonly gaps: readonly string[];
       readonly dueDays: number | null;
     };
@@ -148,6 +149,8 @@ export class StatementService {
     const resolved = await this.inputs.resolve(input.tenantId, input.period, { pin: prePin }); // [CLOSE-RESOLVE-OUT]
 
     const result = await this.repository.transaction(input.tenantId, async (tx) => {
+      const usage = await tx.lockUsagePeriod(input.period);
+      if (!usage.locked) throw new StatementError(409, "statement_busy", "The statement is busy; try again."); // [CLOSE-USAGE-LOCK]
       const { statement: current } = await tx.insertIfAbsentAndLock({ tenantId: input.tenantId, period: input.period });
       if (current.status === "closed" || current.status === "paid" || current.status === "cancelled") {
         return { kind: "already_closed", statement: current, alreadyClosed: true } as const;
@@ -164,6 +167,9 @@ export class StatementService {
         (lockedPin === null || prePin === null || (lockedPin.planVersionIds.join(",") === prePin.planVersionIds.join(",") && lockedPin.addonPlanVersionIds.join(",") === prePin.addonPlanVersionIds.join(",")));
       if (!same) throw new StatementError(409, "statement_busy", "The statement is busy; try again."); // [CLOSE-PIN-CHECK]
       if (resolved.kind === "skip") return { kind: "skipped", reason: resolved.reason, alreadyClosed: false } as const;
+      if (resolved.usageFingerprint !== undefined && usage.fingerprint !== null && resolved.usageFingerprint !== usage.fingerprint) { // [CLOSE-USAGE-CHECK]
+        throw new StatementError(409, "statement_busy", "The statement is busy; try again.");
+      }
 
       const daysInMonth = daysInPeriod(input.period);
       const computationInput: StatementComputationInput = {

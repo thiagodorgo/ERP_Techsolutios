@@ -74,3 +74,10 @@ export async function acquireScopedTransactionLock(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
   }
 }
+
+// Família subscription_usage:<organização>:<AAAA-MM>: o fechamento tenta sem esperar a medição.
+export async function tryAcquireNamedLockExclusive(tx: Prisma.TransactionClient, key: string): Promise<boolean> {
+  const [result] = await tx.$queryRaw<Array<{ locked: boolean }>>`
+    SELECT pg_try_advisory_xact_lock(hashtext(${key})) AS locked`;
+  return result?.locked === true;
+}

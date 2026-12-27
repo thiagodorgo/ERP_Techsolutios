@@ -32,10 +32,12 @@ import type { SubscriptionStatementCharge } from "../charges/charges.types.js";
 import { invoiceLineSqlList, seqOfIdempotencyKey } from "../invoices/invoice-intent-rules.js";
 import { LIVE_SQL } from "../invoices/invoices.prisma.js";
 import { enqueueInTx, listByStatementInTx as listOutboxByStatementInTx, postgresErrorCode } from "../outbox/outbox.prisma.js";
-import { computeStatement, type StatementSnapshot } from "./statement.engine.js";
+import { tryAcquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
+import { usagePeriodLockKey } from "../metering/usage-period-lock.js";
+import { computeStatement, daysInPeriod, type StatementSnapshot } from "./statement.engine.js";
 import type { StatementRuntime } from "./statement.factory.js";
 import { RepositoryStatementInputsProvider, type BindingsSource, type UsageSource } from "./statement.inputs-provider.js";
-import type { UsageDayRow, VehicleBindingWindow } from "./statement.inputs.js";
+import { usageFingerprint, type UsageDayRow, type VehicleBindingWindow } from "./statement.inputs.js";
 import { emptyStatement, INVOICE_SWEEP_LIMIT, type InvoiceBacklogFacts, type LiveInvoiceRef, type StatementRepository, type StatementTx } from "./statement.repository.js";
 import { closingMethodOf } from "./statement-charge-lines.js";
 import { StatementService, type StatementAuditSink, type StatementChannel } from "./statement.service.js";
@@ -238,6 +240,13 @@ function mapCredit(record: CreditRecord): SubscriptionCredit {
 
 function prismaTx(tx: Tx, tenantId: string): StatementTx {
   const self: StatementTx = {
+    async lockUsagePeriod(period) {
+      const locked = await tryAcquireNamedLockExclusive(tx, usagePeriodLockKey(tenantId, period));
+      if (!locked) return { locked, fingerprint: null };
+      const fromDate = `${period}-01`;
+      const toDate = `${period}-${String(daysInPeriod(period)).padStart(2, "0")}`;
+      return { locked, fingerprint: usageFingerprint(await listUsageDaysInTx(tx, tenantId, fromDate, toDate)) };
+    },
     async insertIfAbsentAndLock(input) {
       const draft = emptyStatement(input, new Date());
       const inserted = await tx.subscriptionStatement.createMany({
@@ -622,23 +631,26 @@ export class PrismaBillingProfileRepository implements BillingProfileRepository 
 
 // ------------------------------------------------------------------------------------ medições e vínculos
 
+async function listUsageDaysInTx(tx: Tx, tenantId: string, fromDate: string, toDate: string): Promise<UsageDayRow[]> {
+  const rows = await tx.tenantUsageDaily.findMany({
+    where: { tenant_id: tenantId, date: { gte: dateColumn(fromDate), lte: dateColumn(toDate) } },
+    select: { date: true, active_users: true, db_bytes_estimated: true, files_bytes: true },
+    orderBy: { date: "asc" },
+  });
+  return rows.map((row) => ({
+    date: dateValue(row.date),
+    activeUsers: row.active_users,
+    dbBytesEstimated: row.db_bytes_estimated,
+    filesBytes: row.files_bytes,
+  }));
+}
+
 /** Medições diárias do B-ASS-03 (`tenant_usage_daily`), sob o GUC da organização. */
 export class PrismaUsageSource implements UsageSource {
   constructor(private readonly client: PrismaClient) {}
 
   listUsageDays(tenantId: string, fromDate: string, toDate: string): Promise<readonly UsageDayRow[]> {
-    return withTenantRls(this.client, tenantId, async (tx) => {
-      const rows = await tx.tenantUsageDaily.findMany({
-        where: { tenant_id: tenantId, date: { gte: dateColumn(fromDate), lte: dateColumn(toDate) } },
-        orderBy: { date: "asc" },
-      });
-      return rows.map((row) => ({
-        date: dateValue(row.date),
-        activeUsers: row.active_users,
-        dbBytesEstimated: row.db_bytes_estimated,
-        filesBytes: row.files_bytes,
-      }));
-    });
+    return withTenantRls(this.client, tenantId, (tx) => listUsageDaysInTx(tx, tenantId, fromDate, toDate));
   }
 }
 

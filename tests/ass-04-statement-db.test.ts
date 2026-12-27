@@ -10,6 +10,7 @@ import test, { after } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
 
+import { StatementError } from "../src/modules/subscription-billing/statements/statement.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -175,16 +176,23 @@ if (!connectionString) {
     assert.deepEqual(sums[0], { paid: "112.00", payments: "112.00" });
   });
 
-  test("T-ST-db-2: dois fechamentos concorrentes do mesmo período → uma linha, um closed e um already_closed", async () => {
+  test("T-ST-db-2: fechamentos concorrentes deixam uma linha e a repetição confirma already_closed", async () => {
     const h = await harness();
     const tenantId = await seedTenant(h, "race-close");
     const a = await runtimeFor(h.role.client);
     const b = await runtimeFor(h.role.client);
-    const outcomes = await Promise.all([
-      a.service.close({ tenantId, period: PERIOD, now: NOW, actorId: null, source: "job" }),
-      b.service.close({ tenantId, period: PERIOD, now: NOW, actorId: null, source: "job" }),
-    ]);
-    assert.deepEqual(outcomes.map((outcome) => outcome.kind).sort(), ["already_closed", "closed"]);
+    const input = { tenantId, period: PERIOD, now: NOW, actorId: null, source: "job" } as const;
+    const outcomes = await Promise.allSettled([a.service.close(input), b.service.close(input)]);
+    const kinds = outcomes.map((outcome) => {
+      if (outcome.status === "fulfilled") return outcome.value.kind;
+      assert.ok(outcome.reason instanceof StatementError);
+      assert.equal(outcome.reason.statusCode, 409);
+      assert.equal(outcome.reason.reason, "statement_busy");
+      return "statement_busy";
+    });
+    assert.equal(kinds.filter((kind) => kind === "closed").length, 1);
+    assert.ok(kinds.includes("already_closed") || kinds.includes("statement_busy"));
+    assert.equal((await b.service.close(input)).kind, "already_closed");
     const rows = await h.admin.$queryRawUnsafe<Array<{ n: number }>>(
       `SELECT count(*)::int AS n FROM subscription_statements WHERE tenant_id = $1::uuid AND period = $2`,
       tenantId,

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-fechamed-db.test.ts",
+  "destination": "postgres",
+  "reason": "O fechamento mensal disputa a trava consultiva da medição real e precisa reler a medição confirmada no PostgreSQL."
+}

@@ -9,6 +9,7 @@ import { createLogger } from "../../infra/logging/logger.js";
 
 import { getDefaultJobQueue } from "../../infra/jobs/job.queue.js";
 import type { JobHandler } from "../../infra/jobs/job.registry.js";
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRlsBudget } from "../../database/rls.js";
 import { env } from "../../config/env.js";
 import { CENSORED_TENANT_TABLES } from "./metering/censored-tables.js";
@@ -16,6 +17,7 @@ import { assertMeasureDailyPayload } from "./metering/metering.payload.js";
 import { measureTenantUsageInTx } from "./metering/metering-prisma.repository.js";
 import type { MeteringDay } from "./metering/metering.service.js";
 import type { TenantUsageDaily } from "./metering/metering.types.js";
+import { usagePeriodLockKey } from "./metering/usage-period-lock.js";
 
 export const MEASURE_DAILY_TIME_ZONE = "America/Sao_Paulo";
 
@@ -179,6 +181,14 @@ function failureCode(error: unknown): string {
   return "unknown_error";
 }
 
+class UsageDayChangedError extends Error {
+  readonly code = "usage_day_changed";
+
+  constructor(readonly lockedAt: Date) {
+    super("The usage day changed before the period lock was acquired.");
+  }
+}
+
 /**
  * A volta diária real: enumera as organizações e mede cada uma sob o GUC dela.
  *
@@ -190,14 +200,15 @@ function failureCode(error: unknown): string {
  */
 export async function runSubscriptionMeasureDaily(
   now: Date,
-  options: { readonly tenantIds?: readonly string[] } = {},
+  options: { readonly tenantIds?: readonly string[]; readonly clock?: () => Date } = {},
 ): Promise<MeasureDailyResult> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return { rows: [], failures: [] };
   }
 
   const { prisma } = await import("../../database/prisma.js");
-  const day = measureDailyDay(now);
+  const clock = options.clock ?? (() => now);
+  let attemptedDate: string;
   const tables = CENSORED_TENANT_TABLES;
   const tenants = await prisma.tenant.findMany({
     where: options.tenantIds ? { id: { in: [...options.tenantIds] } } : undefined,
@@ -205,11 +216,23 @@ export async function runSubscriptionMeasureDaily(
     orderBy: { created_at: "asc" },
   });
 
-  return measureTenantsSequentially(tenants, day.date, (tenantId) =>
-    withTenantRlsBudget(prisma, tenantId, MEASURE_DAILY_TENANT_BUDGET, (tx) =>
-      measureTenantUsageInTx(tx, tenantId, day, tables),
-    ),
-  );
+  return measureTenantsSequentially(tenants, () => attemptedDate, async (tenantId) => {
+    let day = measureDailyDay(clock()); // [MEASURE-TENANT-DAY]
+    for (let firstAttempt = true; ; firstAttempt = false) {
+      attemptedDate = day.date;
+      try {
+        return await withTenantRlsBudget(prisma, tenantId, MEASURE_DAILY_TENANT_BUDGET, async (tx) => {
+          await acquireNamedLockExclusive(tx, usagePeriodLockKey(tenantId, day.date.slice(0, 7)));
+          const lockedAt = clock();
+          if (measureDailyDateKey(lockedAt) !== day.date) throw new UsageDayChangedError(lockedAt);
+          return measureTenantUsageInTx(tx, tenantId, day, tables);
+        });
+      } catch (error) {
+        if (!firstAttempt || !(error instanceof UsageDayChangedError)) throw error;
+        day = measureDailyDay(error.lockedAt);
+      }
+    }
+  });
 }
 
 /**
@@ -218,7 +241,7 @@ export async function runSubscriptionMeasureDaily(
  */
 export async function measureTenantsSequentially(
   tenants: readonly { readonly id: string; readonly slug: string | null }[],
-  date: string,
+  date: string | (() => string),
   measureOne: (tenantId: string) => Promise<TenantUsageDaily>,
 ): Promise<MeasureDailyResult> {
   const rows: TenantUsageDaily[] = [];
@@ -232,7 +255,7 @@ export async function measureTenantsSequentially(
       const code = failureCode(error);
       failures.push({ tenantId: tenant.id, code });
       logger.warn(
-        { tenantId: tenant.id, date, code },
+        { tenantId: tenant.id, date: typeof date === "function" ? date() : date, code },
         "subscription.measure-daily: medição da organização falhou; o dia dela fica sem linha e a volta segue",
       );
     }
@@ -245,7 +268,7 @@ export function createSubscriptionMeasureDailyJobHandler(): JobHandler {
   return async (payload) => {
     assertMeasureDailyPayload(payload);
     try {
-      await runSubscriptionMeasureDaily(new Date());
+      await runSubscriptionMeasureDaily(new Date(), { clock: () => new Date() });
     } catch (error) {
       // Falha GERAL (ex.: não listou as organizações). NÃO relança: a retentativa da fila somada ao re-enfileiramento
       // abaixo multiplicaria a cadeia recorrente (achado M-1 do revisor sênior do #505). Registra e segue.
