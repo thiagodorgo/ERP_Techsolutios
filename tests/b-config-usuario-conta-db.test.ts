@@ -88,7 +88,7 @@ if (!url) {
     const where = { tenant_id: { in: [...tenantIds] } };
     await admin.userAccessScope.deleteMany({ where });
     await admin.userRoleAssignment.deleteMany({ where });
-    await admin.role.deleteMany({ where });
+    await admin.role.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
     await admin.auditLog.deleteMany({ where });
     await admin.user.deleteMany({ where });
     await admin.yard.deleteMany({ where });
