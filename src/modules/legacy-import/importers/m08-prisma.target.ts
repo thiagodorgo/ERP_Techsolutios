@@ -366,15 +366,21 @@ export async function createPrismaM08PeopleTarget(
             }
           },
           async hold(issue) {
-            await tx.legacyImportIssue.upsert({
-              where: { tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
-                tenant_id: actor.tenantId, import_batch_id: importBatchId, source_table: issue.sourceTable,
-                source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode,
-              } },
+            const where = { tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+              tenant_id: actor.tenantId, import_batch_id: importBatchId, source_table: issue.sourceTable,
+              source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode,
+            } };
+            const existing = await tx.legacyImportIssue.upsert({
+              where,
               create: { tenant_id: actor.tenantId, import_batch_id: importBatchId, source_table: issue.sourceTable,
                 source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode, severity: issue.severity,
-                reason: issue.reason, created_by: actor.userId, updated_by: actor.userId }, update: {},
+                reason: issue.reason, created_by: actor.userId, updated_by: actor.userId },
+              update: { updated_by: actor.userId },
             });
+            const reasons = existing.reason.split("\n");
+            if (!reasons.includes(issue.reason)) {
+              await tx.legacyImportIssue.update({ where, data: { reason: [...reasons, issue.reason].join("\n"), updated_by: actor.userId } });
+            }
           },
           async recordCounterHold(issue) {
             await tx.legacyImportIssue.upsert({
