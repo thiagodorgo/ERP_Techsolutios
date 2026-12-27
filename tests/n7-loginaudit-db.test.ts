@@ -20,16 +20,16 @@ test("T-N7-DB: as duas portas gravam auditoria de sucesso somente na entrada com
   assert(connectionString);
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
   const [
-    { PrismaPg }, { PrismaClient }, { createApp }, { PrismaCoreSaasService },
+    { createPrismaClient }, { createApp }, { PrismaCoreSaasService },
     { createTotpSecret, encryptTotpSecret, generateTotp, hashOpaqueValue }, { getAccountSecurityRootSecret },
     { AuditLogRepository },
   ] = await Promise.all([
-    import("@prisma/adapter-pg"), import("@prisma/client"), import("../src/app.js"),
+    import("../src/database/pg-connection.js"), import("../src/app.js"),
     import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
     import("../src/modules/auth/services/account-security.crypto.js"), import("../src/config/env.js"),
     import("../src/modules/core-saas/repositories/audit-log.repository.js"),
   ]);
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  const db = createPrismaClient(connectionString);
   const server = createApp(new PrismaCoreSaasService()).listen(0, "127.0.0.1");
   const tenantIds: string[] = [];
   try {
