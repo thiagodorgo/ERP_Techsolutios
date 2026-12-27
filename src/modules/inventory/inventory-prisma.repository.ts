@@ -551,6 +551,11 @@ export class PrismaInventoryRepository implements InventoryRepository {
     );
   }
 
+  /** Serializa a inclusão que referencia a peça antes que o INSERT tome KEY SHARE pela FK. */
+  async lockItemBeforeConsumerInsert(tenantId: string, itemId: string): Promise<void> {
+    await this.lockItemForUpdate(tenantId, itemId);
+  }
+
   /**
    * B-O6R-04a — `SELECT … FOR UPDATE` na linha do item, tagged (nunca `Unsafe` com string montada). `undefined` =
    * inexistente ou de outro tenant (a RLS esconde a linha) → 400/404 como antes. É o ÚNICO produtor do token.

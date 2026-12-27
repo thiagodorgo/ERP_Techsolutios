@@ -143,7 +143,15 @@ export type MaintenanceOrderReferenceResolvers = {
 };
 
 export interface MaintenanceItemUnitOfWork {
-  run<T>(actor: MaintenanceOrderActorContext, work: (items: MaintenanceOrderItemRepository, postExit: (input: MaintenanceStockExitInput) => Promise<void>, reverseExit: (id: string) => Promise<void>) => Promise<T>): Promise<T>;
+  run<T>(
+    actor: MaintenanceOrderActorContext,
+    work: (
+      items: MaintenanceOrderItemRepository,
+      postExit: (input: MaintenanceStockExitInput) => Promise<void>,
+      reverseExit: (id: string) => Promise<void>,
+      lockStockItem: (id: string) => Promise<void>,
+    ) => Promise<T>,
+  ): Promise<T>;
 }
 
 export type MaintenanceOrderDetailResult = {
@@ -371,33 +379,38 @@ export class MaintenanceOrderService {
     const replay = await findReplay();
     if (replay) return { item: replay, replayed: true };
 
-    // Ω4C PR-08b (RN-BAIXA-01) — EXIT-FIRST: pré-gera o id e posta a baixa (guard atômico → 409
-    // insufficient_balance) ANTES de persistir a linha → nunca deixa consumo órfão. A viatura entra só como
-    // vehicle_id ATRIBUÍDO do movimento (custódia continua BASE — não amplifica).
+    // O id é estável entre as novas tentativas e vincula a baixa à linha da OS.
     const itemId = randomUUID();
     const shouldDecrement = itemType === "stock" && stockItemId !== undefined;
     try {
       const create = async (items: MaintenanceOrderItemRepository, postExit: (input: MaintenanceStockExitInput) => Promise<void>) => {
-        // Insert first: the unique action key serializes concurrent requests before either can deduct stock.
+        // A chave única decide o reenvio antes de consumir saldo.
         const item = await items.create({
-        id: itemId,
-        tenantId: actor.tenantId,
-        maintenanceOrderId: order.id,
-        clientActionId,
-        clientActionFingerprint: fingerprint,
-        itemType,
-        description,
-        unitValue,
-        quantity,
-        stockItemId,
-        notes,
-        createdBy: actor.userId,
-        updatedBy: actor.userId,
+          id: itemId,
+          tenantId: actor.tenantId,
+          maintenanceOrderId: order.id,
+          clientActionId,
+          clientActionFingerprint: fingerprint,
+          itemType,
+          description,
+          unitValue,
+          quantity,
+          stockItemId,
+          notes,
+          createdBy: actor.userId,
+          updatedBy: actor.userId,
         });
         if (shouldDecrement) await postExit({ sourceId: itemId, stockItemId, quantity, vehicleId: order.vehicleId });
         return item;
       };
-      if (this.references.itemUnit) return { item: await this.references.itemUnit.run(actor, create), replayed: false };
+      if (this.references.itemUnit) {
+        const item = await this.references.itemUnit.run(actor, async (items, postExit, _reverseExit, lockStockItem) => {
+          // A FK do INSERT pede KEY SHARE. Pegue FOR UPDATE antes para evitar que inclusões se bloqueiem na promoção.
+          if (shouldDecrement) await lockStockItem(stockItemId);
+          return create(items, postExit);
+        });
+        return { item, replayed: false };
+      }
       // The in-memory adapter has no transaction, so retain the existing compensation behavior.
       if (shouldDecrement) await this.postStockExit(actor, { sourceId: itemId, stockItemId, quantity, vehicleId: order.vehicleId });
       return { item: await create(this.itemRepository, async () => {}), replayed: false };
