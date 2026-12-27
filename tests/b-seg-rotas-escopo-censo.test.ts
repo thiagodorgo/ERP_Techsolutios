@@ -100,17 +100,21 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   assert.deepEqual(semSonda(violacoes), [], "forma, prova PATIO, plataforma, catraca");
   const permitidas = new Set(SEM_ATOR_FORA_401_403.map(linhaSemAtor));
   assert.deepEqual(violacoes.filter((v) => !permitidas.has(v) && v.startsWith("sem-ator-fora-401-403 ")), [], "PATIO/ORGANIZACAO sem ator fora de 401/403");
-  const rotasPatioTremF = [
+  const rotasPatioDosTrens = [
     "GET /api/v1/impound-processes/:processId/manual-fiscal-documents",
     "POST /api/v1/impound-processes/:processId/manual-fiscal-documents",
     "POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/void",
     "GET /api/v1/service-quotes/options/work-order-yard",
     "POST /api/v1/service-quotes/:serviceQuoteId/reject",
+    // NOTAMAO3 (H): anexos da nota no mesmo recorte de processo e pátio.
+    "GET /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files",
+    "GET /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files/:attachmentId",
+    "POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files",
   ];
-  for (const rota of rotasPatioTremF) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
+  for (const rota of rotasPatioDosTrens) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");
   const patioAnterior = Object.entries(instantaneo).filter(([rota, valor]) =>
-    valor.escopo === "PATIO" && !rotasPatioTremF.includes(rota),
+    valor.escopo === "PATIO" && !rotasPatioDosTrens.includes(rota),
   );
   // + 2 da abertura do processo (B-FECHA-RECEPCAO-TELA F0): GET /impound-processes/entry-options e GET
   // /impound-processes/entry-charge-suggestion. O recorte é provado em tests/b-fecha-recepcao-acesso-db.test.ts (T-REC-11b e 11c).
