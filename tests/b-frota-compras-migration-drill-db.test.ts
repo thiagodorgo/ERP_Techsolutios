@@ -166,6 +166,7 @@ const quoteSql = readMigration(QUOTE_MIGRATION);
 const entitySql = readMigration(ENTITY_MIGRATION);
 const SHARE_MIGRATION = "20270106100000_add_quote_share_token";
 const shareSql = readMigration(SHARE_MIGRATION);
+const sharePermissionSql = readMigration("20270106100500_add_purchase_quote_share_permission");
 
 function statementsOf(source: string): string[] {
   return source.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n")
@@ -233,6 +234,7 @@ if (connectionString) {
       db.$executeRaw`DROP POLICY purchase_quotes_share_lookup_update ON purchase_quotes`,
       db.$executeRaw`ALTER TABLE purchase_quotes DROP COLUMN share_revoked_at, DROP COLUMN share_snapshot,
         DROP COLUMN share_token_expires_at, DROP COLUMN share_token_hash, DROP COLUMN share_token_used_at`,
+      db.$executeRaw`DELETE FROM permissions WHERE key = 'purchase_quotes:share'`,
     ]);
 
     // Desfaz as duas migrações pelo roteiro de rollback dos cabeçalhos e semeia uma pendência LEGADA.
@@ -283,6 +285,9 @@ if (connectionString) {
     }
     await db.$transaction(shareStatements.map((statement) => db.$executeRawUnsafe(statement)));
     assert.deepEqual(await shareState(db), shareApplied);
+    const sharePermissionStatements = statementsOf(sharePermissionSql);
+    await db.$transaction(sharePermissionStatements.map((statement) => db.$executeRawUnsafe(statement)));
+    assert.deepEqual(await quoteState(db), QUOTE_APPLIED_WITH_SHARE);
 
     // Aplicada: a fila aceita cotação e pedido; tipo desconhecido segue recusado; o legado ficou intacto.
     await approval("purchase_quote");
@@ -298,6 +303,7 @@ if (connectionString) {
     const insertKeys = statementsOf(quoteSql).find((statement) => statement.startsWith("INSERT INTO permissions"));
     assert.ok(insertKeys);
     await db.$executeRawUnsafe(insertKeys);
+    await db.$transaction(sharePermissionStatements.map((statement) => db.$executeRawUnsafe(statement)));
     assert.deepEqual(await quoteState(db), QUOTE_APPLIED_WITH_SHARE);
   });
 }
@@ -328,20 +334,22 @@ type QuoteState = {
   readonly entityCheck: string | null;
   readonly tables: string;
   readonly policies: string;
-  readonly permissions: string;
+  readonly permissions: readonly string[];
+  readonly roleGrants: number;
 };
 
-const QUOTE_EMPTY: QuoteState = { entityCheck: OLD_ENTITY_CHECK, tables: "", policies: "", permissions: "0|0" };
+const QUOTE_EMPTY: QuoteState = { entityCheck: OLD_ENTITY_CHECK, tables: "", policies: "", permissions: [], roleGrants: 0 };
 const QUOTE_APPLIED: QuoteState = {
   entityCheck: NEW_ENTITY_CHECK,
   tables: "purchase_quote_items:t:t,purchase_quotes:t:t",
   policies: "purchase_quote_items_tenant_isolation,purchase_quotes_tenant_isolation",
-  // 3 chaves em permissions e 0 grão em role_permissions (nascem bloqueadas).
-  permissions: "3|0",
+  permissions: ["purchase_quotes:approve", "purchase_quotes:create", "purchase_quotes:read"],
+  roleGrants: 0,
 };
 
 const QUOTE_APPLIED_WITH_SHARE: QuoteState = {
   ...QUOTE_APPLIED,
+  permissions: [...QUOTE_APPLIED.permissions, "purchase_quotes:share"],
   policies: [
     "purchase_quote_items_tenant_isolation",
     "purchase_quotes_share_lookup_select",
@@ -357,9 +365,9 @@ async function quoteState(db: ReturnType<typeof createPrismaClient>): Promise<Qu
        (SELECT coalesce(string_agg(relname || ':' || (CASE WHEN relrowsecurity THEN 't' ELSE 'f' END) || ':' || (CASE WHEN relforcerowsecurity THEN 't' ELSE 'f' END), ',' ORDER BY relname), '')
           FROM pg_class WHERE relkind = 'r' AND relname IN ('purchase_quotes', 'purchase_quote_items')) AS tables,
        (SELECT coalesce(string_agg(policyname, ',' ORDER BY policyname), '') FROM pg_policies WHERE tablename IN ('purchase_quotes', 'purchase_quote_items')) AS policies,
-       (SELECT (SELECT count(*) FROM permissions WHERE key LIKE 'purchase_quotes:%')::text || '|' ||
-               (SELECT count(*) FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id
-                 WHERE p.key LIKE 'purchase_quotes:%')::text) AS permissions`,
+       ARRAY(SELECT key FROM permissions WHERE starts_with(key, 'purchase_quotes:') ORDER BY key) AS permissions,
+       (SELECT count(*)::int FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id
+         WHERE starts_with(p.key, 'purchase_quotes:')) AS "roleGrants"`,
   );
   return row!;
 }
