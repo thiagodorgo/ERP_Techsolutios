@@ -29,6 +29,33 @@ function inventoryRows() {
 if (!connectionString) {
   test("B-LEG-M08-08 F3 exige DATABASE_URL", { skip: "Defina DATABASE_URL para os testes -db." });
 } else {
+  test("T-48 preserva motivos do proprietario e condutor e replay da ficha", async () => {
+    const world = await createWorld("t48");
+    try {
+      const branch = await world.createBranch("EMP1");
+      const fixture = buildLegM0808Fixture({ organizations: ["EMP1"] });
+      const row = { ...fixture.rows.veiculos![0]!, ve_prop_nome: "PROPRIETARIO SINTETICO",
+        ve_prop_cpfcnpj: "", ve_condutor_nome: "CONDUTOR SINTETICO", ve_condutor_cpf: "" };
+      const input = { sourceSystem: "patio_legacy", importBatchId: world.batchId, inventory: inventoryRows(),
+        sourceOrganizationMap: { EMP1: branch }, rows: { veiculos: [row] }, target: await world.peopleTarget() };
+      const read = () => world.admin.legacyImportIssue.findMany({ where: {
+        tenant_id: world.tenantId, import_batch_id: world.batchId, source_table: "veiculos",
+        source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos", String(row.ve_id)), issue_code: "DOCUMENTO_INVALIDO",
+      } });
+      await applyLegacyM08People(input);
+      const first = await read();
+      assert.equal(first.length, 1);
+      assert.match(first[0]!.reason, /ve_prop_cpfcnpj/);
+      assert.match(first[0]!.reason, /ve_condutor_cpf/);
+      await applyLegacyM08People(input);
+      const replay = await read();
+      assert.equal(replay.length, 1);
+      assert.equal(replay[0]!.reason, first[0]!.reason);
+    } finally {
+      await world.close();
+    }
+  });
+
   test("T-C1 soma fecha no Postgres com recontagem independente", async () => {
     const world = await createWorld("c1");
     try {
