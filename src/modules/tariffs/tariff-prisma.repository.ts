@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { acquirePricingLock } from "../price-tables/pricing-lock.js";
 import type {
   Tariff,
   CreateTariffInput,
@@ -12,13 +13,13 @@ import { TariffError } from "./tariff.types.js";
 import type { TariffRepository } from "./tariff.repository.js";
 import { pickApplicableTariff } from "./tariff.repository.js";
 
-type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
-
+// Escritas usam a transação fornecida pelo chamador. O wrapper RLS abre a transação para o cliente raiz.
 export class PrismaTariffRepository implements TariffRepository {
-  constructor(private readonly client: PrismaExecutor) {}
+  constructor(private readonly client: Prisma.TransactionClient) {}
 
   async create(input: CreateTariffInput): Promise<Tariff> {
     try {
+      await acquirePricingLock(this.client, input.tenantId, "exclusive");
       const tariff = await this.client.tariff.create({
         data: {
           tenant_id: input.tenantId,
@@ -89,6 +90,7 @@ export class PrismaTariffRepository implements TariffRepository {
 
   async update(input: UpdateTariffInput): Promise<Tariff | undefined> {
     try {
+      await acquirePricingLock(this.client, input.tenantId, "exclusive");
       const updated = await this.client.tariff.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.tariffId },
         data: compactRecord({

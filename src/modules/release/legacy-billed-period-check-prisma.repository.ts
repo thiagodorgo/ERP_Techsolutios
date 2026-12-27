@@ -15,6 +15,7 @@ import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user
 import { PrismaServiceCatalogRepository } from "../service-catalog/service-catalog-prisma.repository.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
 import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
+import { acquirePricingLock } from "../price-tables/pricing-lock.js";
 import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
 import { resolveTariff } from "../tariffs/tariff-resolution.js";
 import { resolveCheckedItem } from "./legacy-billed-period-check-item.js";
@@ -261,12 +262,7 @@ async function settleOtherCharges(
     }, {
       findService: (tenantId, serviceId) => catalog.findById(tenantId, serviceId),
       resolveTariff: (query) => resolveTariff(tariffs, (bucket) => resolvePublishedPriceTableIdsScoped(priceTables, bucket), query),
-      lockTariff: async (tariff) => {
-        // SHARE também bloqueia publicação/entrada de nova tabela ou tarifa, não só edição da linha já resolvida.
-        // A trava é por tabela (compartilhada entre conferências), global: escritores aguardam o commit.
-        void tariff;
-        await tx.$executeRaw`LOCK TABLE price_tables, tariffs IN SHARE MODE`;
-      },
+      lockTariff: () => acquirePricingLock(tx, input.tenantId, "shared"),
     });
     postedIds.push((await charges.createChargeWithItem({ ...resolved, scopeActor: input.actor })).id);
   }

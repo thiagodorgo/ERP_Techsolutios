@@ -61,3 +61,16 @@ export async function acquireNamedLockExclusive(
 ): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
 }
+
+// Travas de outras famílias usam chave de 64 bits com nome próprio.
+export async function acquireScopedTransactionLock(
+  tx: Prisma.TransactionClient,
+  key: string,
+  mode: "shared" | "exclusive",
+): Promise<void> {
+  if (mode === "shared") {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0))`;
+  } else {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  }
+}

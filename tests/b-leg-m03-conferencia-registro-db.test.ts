@@ -7,6 +7,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import pg from "pg";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRlsBudget } from "../src/database/rls.js";
 import { RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
 import { ChargeService } from "../src/modules/charging/charge.service.js";
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
@@ -18,6 +19,7 @@ import { LegacyBilledPeriodCheckService, type LegacyCheckPorts } from "../src/mo
 import { parseLegacyCheckBody } from "../src/modules/release/legacy-billed-period-check.validators.js";
 import { legacyOtherChargesAnsweredTx } from "../src/modules/release/release-legacy-billed-period.js";
 import { RlsPrismaReleaseRepository } from "../src/modules/release/release-prisma.repository.js";
+import { PrismaTariffRepository } from "../src/modules/tariffs/tariff-prisma.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F2) — registrar e corrigir a conferência no Postgres. Tudo é semeado aqui, em
@@ -499,30 +501,29 @@ if (!url) {
     // O UPDATE fica aberto antes da resolução: a leitura enxerga 45, a trava espera e a releitura enxerga 80.
     const raceProcess = await seedUnpaid(org);
     const raceBefore = await snapshot(raceProcess);
-    const editor = new pg.Client({ connectionString: url });
     const monitor = new pg.Client({ connectionString: url });
-    await Promise.all([editor.connect(), monitor.connect()]);
-    let open = false;
+    await monitor.connect();
+    let operation: ReturnType<typeof api.register> | undefined;
     try {
-      await editor.query("BEGIN");
-      open = true;
-      await editor.query("UPDATE tariffs SET unit_price = 80 WHERE id = $1::uuid", [oldTariff.id]);
-      const operation = api.register(org.actor, raceProcess, confirmed("2026-06-14", posted([item])));
-      operation.catch(() => undefined);
-      let blocked = 0;
-      for (let attempt = 0; attempt < 5000 && blocked === 0; attempt++) {
-        const result = await monitor.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = $1 AND cardinality(pg_blocking_pids(pid)) > 0 AND query LIKE 'LOCK TABLE price_tables%'", [APP]);
-        blocked = Number(result.rows[0].n);
-        await new Promise(setImmediate);
-      }
-      assert.equal(blocked, 1, "lançamento deve esperar a edição da tarifa");
-      await editor.query("COMMIT");
-      open = false;
+      await withTenantRlsBudget(role.client, org.tenantId, { maxWait: 5_000, timeout: 25_000 }, async (writer) => {
+        const edited = await new PrismaTariffRepository(writer).update({ tenantId: org.tenantId, tariffId: oldTariff.id, unitPrice: 80 });
+        assert.equal(edited?.unitPrice, 80);
+        operation = api.register(org.actor, raceProcess, confirmed("2026-06-14", posted([item])));
+        operation.catch(() => undefined);
+        let blocked = 0;
+        for (let attempt = 0; attempt < 5000 && blocked === 0; attempt++) {
+          const result = await monitor.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = $1 AND cardinality(pg_blocking_pids(pid)) > 0 AND query LIKE 'SELECT pg_advisory_xact_lock_shared%'", [APP]);
+          blocked = Number(result.rows[0].n);
+          await new Promise(setImmediate);
+        }
+        assert.equal(blocked, 1, "lançamento deve esperar a edição da tarifa");
+      });
+      assert.ok(operation);
       await assert.rejects(operation, (error: Refusal & { currentUnitPriceCents?: number }) => error.statusCode === 409 && error.reason === "catalog_price_changed" && error.currentUnitPriceCents === 8000);
       assert.equal(await snapshot(raceProcess), raceBefore);
     } finally {
-      if (open) await editor.query("ROLLBACK");
-      await Promise.all([editor.end(), monitor.end()]);
+      await monitor.end();
+      await operation?.catch(() => undefined);
     }
   });
 

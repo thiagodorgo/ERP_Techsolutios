@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { acquirePricingLock } from "./pricing-lock.js";
 import type { ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
 import type {
   PriceTable,
@@ -13,13 +14,13 @@ import type {
 import { PriceTableError } from "./price-table.types.js";
 import type { FindPublishedInBucketInput, PriceTableRepository } from "./price-table.repository.js";
 
-type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
-
+// Escritas usam a transação fornecida pelo chamador. O wrapper RLS abre a transação para o cliente raiz.
 export class PrismaPriceTableRepository implements PriceTableRepository {
-  constructor(private readonly client: PrismaExecutor) {}
+  constructor(private readonly client: Prisma.TransactionClient) {}
 
   async create(input: CreatePriceTableInput): Promise<PriceTable> {
     try {
+      await acquirePricingLock(this.client, input.tenantId, "exclusive");
       const table = await this.client.priceTable.create({
         data: {
           tenant_id: input.tenantId,
@@ -83,6 +84,7 @@ export class PrismaPriceTableRepository implements PriceTableRepository {
 
   async update(input: UpdatePriceTableInput, expectedBranchId: string | null): Promise<PriceTable | undefined> {
     try {
+      await acquirePricingLock(this.client, input.tenantId, "exclusive");
       const updated = await this.client.priceTable.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.priceTableId, branch_id: expectedBranchId },
         data: compactRecord({
