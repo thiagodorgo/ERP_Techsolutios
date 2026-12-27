@@ -106,7 +106,7 @@ async function buildPortalHarness(options: PortalHarnessOptions) {
   const impoundRepository = new InMemoryImpoundRepository();
   const presentationRepository = new InMemoryPresentationRepository(impoundRepository);
   const impound = new ImpoundService(impoundRepository, undefined, undefined, undefined, presentationRepository);
-  const presentations = new PresentationService(presentationRepository);
+  const presentations = new PresentationService(presentationRepository, undefined, impoundRepository, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
   const now = new Date();
   const process: ImpoundProcess = {
     id: randomUUID(), tenantId: options.tenantId, serviceOrderId: randomUUID(), vehiclePlate: "TST1A23",

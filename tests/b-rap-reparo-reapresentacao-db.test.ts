@@ -114,10 +114,6 @@ if (!connectionString) {
         tenantA, userA, yardA1,
       );
       await admin.$executeRawUnsafe(
-        "INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, jurisdiction_profile_id, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'AUTHORITY', $3::uuid, $2::uuid, $2::uuid)",
-        tenantA, userA, profileA,
-      );
-      await admin.$executeRawUnsafe(
         "INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'YARD', $3::uuid, $2::uuid, $2::uuid)",
         tenantB, userB, yardB1,
       );

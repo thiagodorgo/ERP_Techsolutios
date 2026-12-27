@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { presentationAct, storedPresentationProof } from "./helpers/presentation-proof.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -16,7 +17,9 @@ import { InMemoryAuthorityPortalQueueRepository } from "../src/modules/authority
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
 function actor(tenantId = randomUUID()): PresentationActorContext {
-  return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition", "release:process"] };
+  const user: PresentationActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition", "release:process"] };
+  void getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: user.userId, actorUserId: user.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  return user;
 }
 
 function processRow(tenantId: string, status: ImpoundProcess["status"] = "RELEASED_FOR_REPAIR"): ImpoundProcess {

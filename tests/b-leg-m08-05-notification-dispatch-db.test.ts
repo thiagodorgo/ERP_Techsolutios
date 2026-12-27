@@ -25,6 +25,7 @@ import express from "express";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { PrismaNotificationDispatchRepository, RlsPrismaNotificationDispatchRepository } from "../src/modules/impound/impound.notification-dispatch-prisma.repository.js";
 import { matchesDeliveryFilter, summarizeDelivery } from "../src/modules/impound/impound.notification-dispatch.js";
 import { NotificationDispatchService } from "../src/modules/impound/impound.notification-dispatch.service.js";
@@ -1645,8 +1646,18 @@ if (!connectionString) {
     const mismatched = { process: o.process, presentation: await obligation(o.process) };
     const matched = { process: second.id as string, presentation: await obligation(second.id as string) };
 
-    const notifications = prismaService(appRole().client);
-    const service = new PresentationService(new RlsPrismaPresentationRepository(appRole().client), notifications);
+    await db.$executeRawUnsafe(
+      "INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'YARD', $3::uuid, $2::uuid, $2::uuid)",
+      o.tenant, o.user, source.yard,
+    );
+    const client = appRole().client;
+    const notifications = prismaService(client);
+    const service = new PresentationService(
+      new RlsPrismaPresentationRepository(client),
+      notifications,
+      new RlsPrismaImpoundRepository(client),
+      new RlsUserAccessScopeRepository(client),
+    );
     // No processo 1 a notificação de reapresentação vencida é de OUTRO vencimento; no processo 2, do MESMO.
     assert.ok(await notifications.markRepairPresentationOverdue(o.tenant, mismatched.process, otherDue, new Date(otherDue.getTime() + day)));
     assert.ok(await notifications.markRepairPresentationOverdue(o.tenant, matched.process, dueAt, new Date(dueAt.getTime() + day)));

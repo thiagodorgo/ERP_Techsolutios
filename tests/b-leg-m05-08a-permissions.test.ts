@@ -25,6 +25,7 @@ import {
   type Role,
 } from "../src/modules/core-saas/permissions/catalog.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { getMemoryPresentationRepositoryForTests, resetPresentationRuntimeForTests } from "../src/modules/impound/impound.presentation.service.js";
@@ -63,6 +64,7 @@ async function call(method: string, urlPath: string, headers: Record<string, str
 }
 function headersFor(tenantId: string, role: string, permissions?: readonly string[]): Record<string, string> {
   const headers: Record<string, string> = { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": randomUUID(), "x-role": role };
+  void getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: headers["x-user-id"], actorUserId: headers["x-user-id"], scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   if (permissions) headers["x-permissions"] = permissions.join(",");
   return headers;
 }

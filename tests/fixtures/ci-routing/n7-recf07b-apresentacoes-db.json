@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-recf07b-apresentacoes-db.test.ts",
+  "destination": "postgres",
+  "reason": "A listagem e a contagem dependem do alcance de pátio e autoridade aplicado na consulta sob RLS."
+}

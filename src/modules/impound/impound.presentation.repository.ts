@@ -102,7 +102,8 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       const overdue = isPresentationOverdue(row, input.now);
       const process = await this.impound.findProcessById(input.tenantId, row.processId);
       if (!process) continue;
-      if (!canAccessScopedResource(scope, { yardId: process.yardId })) continue;
+      // segrecorte:f07b:lista-memoria predicate
+      if (!canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId })) continue;
       const notification = await this.matchNotification(input.tenantId, row);
       const notified = notification?.status === "ISSUED";
       if (overdue && !notified) overdueWithoutNotice++;
