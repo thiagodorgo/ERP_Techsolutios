@@ -1,3 +1,4 @@
+import "./helpers/forcar-prisma.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -11,7 +12,6 @@ import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const url = process.env.ADMIN_DATABASE_URL ?? process.env.DATABASE_URL;
 assert.ok(url, "DATABASE_URL é obrigatório");
-process.env.CORE_SAAS_PERSISTENCE = "prisma";
 process.env.LOG_LEVEL ||= "silent";
 process.env.JWT_SECRET ||= "dev-only-change-me";
 
