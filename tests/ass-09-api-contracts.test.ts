@@ -10,8 +10,8 @@ import type { Router } from "express";
 
 // -----------------------------------------------------------------------------------------------
 // B-ASS-09 · F8 — R-API-1 do plano v2 (A-06, D-10): o `API_CONTRACTS.md` diz o que o router faz.
-//   (1) o §3.3 lista EXATAMENTE as 11 rotas da visão, do câmbio e dos grupos (incluindo candidatos a gestor), cada uma com a permissão — e as duas coisas
-//       saem do RUNTIME: o caminho, da pilha do `express.Router` dos 3 routers; a permissão, de uma sonda HTTP por rota (o
+//   (1) o §3.3 lista EXATAMENTE as 13 rotas da visão, do câmbio, dos grupos e da gestão, cada uma com a permissão — e as duas coisas
+//       saem do RUNTIME: o caminho, da pilha do `express.Router` dos 4 routers; a permissão, de uma sonda HTTP por rota (o
 //       papel de plataforma passa da guarda só com a permissão certa em `x-permissions`, a via de cabeçalho de dev);
 //   (2) a seção `platform_billing_overview@2026-11.b-ass-09` existe, com a base da assinatura e a lista dos campos que podem
 //       ser `null` (P13);
@@ -27,9 +27,8 @@ const BILLING = "/platform/billing";
 const PERMISSIONS = ["platform:billing:read", "platform:billing:manage", "platform:users:create_admin"] as const;
 const GROUP_ID = "00000000-0000-4000-8000-000000000001";
 /**
- * F20 (CA-F20-2, item 2 do orquestrador de 26/12): criar grupo exige AS DUAS permissões — `platform:billing:manage`
- * (a primária, a que o §3.3 registra) e `platform:users:create_admin` (a da nomeação de gestor). Sozinha, nenhuma
- * passa da porta; o contrato documentado continua sendo a primária.
+ * F20 (CA-F20-2): criar grupo exige `platform:billing:manage` e `platform:users:create_admin`.
+ * Sozinha, nenhuma passa da porta.
  */
 const DUAL_GATE = new Set(["POST /economic-groups"]);
 const CREATE_GROUP_BOTH = "platform:billing:manage,platform:users:create_admin";
@@ -46,8 +45,11 @@ function section33(): string {
 /** As linhas da tabela do §3.3 das rotas do B-ASS-09: `MÉTODO caminho-relativo permissão`. */
 function documented(section: string): string[] {
   const rows: string[] = [];
-  const re = /^\| (GET|POST|PUT|PATCH|DELETE) \| `\/platform\/billing(\/(?:overview|fx-rates|economic-groups)[^`]*)` \| `(platform:(?:billing:[a-z]+|users:create_admin))` \|/gm;
-  for (const match of section.matchAll(re)) rows.push(`${match[1]} ${match[2]} ${match[3]}`);
+  const re = /^\| (GET|POST|PUT|PATCH|DELETE) \| `\/platform\/billing(\/(?:overview|fx-rates|economic-groups)[^`]*)` \| ([^|]+) \|/gm;
+  for (const match of section.matchAll(re)) {
+    const permissions = [...match[3]!.matchAll(/`(platform:[a-z_:]+)`/g)].map((permission) => permission[1]);
+    rows.push(`${match[1]} ${match[2]} ${permissions.join(",")}`);
+  }
   return rows.sort();
 }
 
@@ -70,24 +72,28 @@ function routesOf(router: Router): string[] {
 }
 
 function concrete(route: string): string {
-  return route.replace(":groupId", GROUP_ID).replace(":month", "2026-10");
+  return route.replace(":groupId", GROUP_ID).replace(":managerId", GROUP_ID).replace(":month", "2026-10");
 }
 
-test("T-API-1 · o §3.3 do API_CONTRACTS.md lista as 11 rotas da visão de cobrança e dos grupos, com a permissão, iguais às do runtime", async () => {
-  const [{ createApp }, { createOverviewPlatformRouter }, { createFxRatesPlatformRouter }, { createEconomicGroupsPlatformRouter }, factory] =
+test("T-API-1 · o §3.3 do API_CONTRACTS.md lista as 13 rotas da visão de cobrança e dos grupos, com as permissões do runtime", async () => {
+  const [{ createApp }, { createOverviewPlatformRouter }, { createFxRatesPlatformRouter }, { createEconomicGroupsPlatformRouter },
+    { createEconomicGroupManagersPlatformRouter }, { signAccessToken }, factory] =
     await Promise.all([
       import("../src/app.js"),
       import("../src/modules/subscription-billing/overview/overview.routes.js"),
       import("../src/modules/subscription-billing/fx-rates/fx-rates.routes.js"),
       import("../src/modules/subscription-billing/economic-groups/economic-groups.routes.js"),
+      import("../src/modules/subscription-billing/economic-groups/economic-group-managers.routes.js"),
+      import("../src/modules/auth/index.js"),
       import("../src/modules/subscription-billing/overview/overview.factory.js"),
     ]);
   const mounted = [
     ...routesOf(createOverviewPlatformRouter()),
     ...routesOf(createFxRatesPlatformRouter()),
     ...routesOf(createEconomicGroupsPlatformRouter()),
+    ...routesOf(createEconomicGroupManagersPlatformRouter()),
   ].sort();
-  assert.equal(mounted.length, 11, `os 3 routers montam 11 rotas: ${JSON.stringify(mounted)}`);
+  assert.equal(mounted.length, 13, `os 4 routers montam 13 rotas: ${JSON.stringify(mounted)}`);
 
   factory.resetOverviewRuntimeForTests();
   const server: Server = createApp().listen(0, "127.0.0.1");
@@ -95,8 +101,10 @@ test("T-API-1 · o §3.3 do API_CONTRACTS.md lista as 11 rotas da visão de cobr
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1${BILLING}`;
   const runtime: string[] = [];
   try {
+    const token = await signAccessToken({ user_id: "usr_api09", tenant_id: "platform", email: "api09@example.invalid", roles: ["super_admin"] });
     for (const route of mounted) {
       const [method, routePath] = route.split(" ") as [string, string];
+      const requiresActor = method !== "GET" && routePath.includes("/managers");
       const passes: string[] = [];
       for (const permission of PERMISSIONS) {
         const url = `${baseUrl}${concrete(routePath)}${method === "GET" && routePath === "/overview" ? "?period=2026-10" : ""}`;
@@ -113,7 +121,12 @@ test("T-API-1 · o §3.3 do API_CONTRACTS.md lista as 11 rotas da visão de cobr
         });
         const body = (await response.json()) as { error?: { reason?: string } };
         const blocked = response.status === 403 && body.error?.reason === "platform_permission_required";
-        if (!blocked) passes.push(permission);
+        if (!blocked) {
+          if (requiresActor) {
+            assert.deepEqual([response.status, body.error?.reason], [403, "platform_actor_required"]);
+          }
+          passes.push(permission);
+        }
       }
       if (DUAL_GATE.has(route)) {
         assert.equal(passes.length, 0, `${route}: nenhuma permissão sozinha passa da porta dupla (passaram ${JSON.stringify(passes)})`);
@@ -131,10 +144,19 @@ test("T-API-1 · o §3.3 do API_CONTRACTS.md lista as 11 rotas da visão de cobr
         const body = (await response.json()) as { error?: { reason?: string } };
         const blocked = response.status === 403 && body.error?.reason === "platform_permission_required";
         assert.ok(!blocked, `${route}: as duas permissões juntas passam da porta (recebeu ${response.status})`);
-        runtime.push(`${route} platform:billing:manage`);
+        runtime.push(`${route} ${CREATE_GROUP_BOTH}`);
         continue;
       }
       assert.equal(passes.length, 1, `${route}: exatamente uma permissão passa da guarda (passaram ${JSON.stringify(passes)})`);
+      if (requiresActor) {
+        const response = await fetch(`${baseUrl}${concrete(routePath)}`, {
+          method,
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          ...(method === "DELETE" ? {} : { body: "{}" }),
+        });
+        assert.notEqual(response.status, 403, `${route}: a sessão de plataforma passa das guardas`);
+        await response.text();
+      }
       runtime.push(`${route} ${passes[0]}`);
     }
   } finally {
