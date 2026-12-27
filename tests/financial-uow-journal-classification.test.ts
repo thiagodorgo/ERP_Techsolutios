@@ -517,6 +517,7 @@ const CHEQUE_CALLS: Record<string, Invoke> = {
   attachBounceEntry: (ctx, s) => ctx.cheques.attachBounceEntry(TENANT, s.chequeId, s.entryId, ATOR),
   list: (ctx) => ctx.cheques.list({ tenantId: TENANT, includeDeleted: true, limit: 100, offset: 0 }),
   findById: (ctx, s) => ctx.cheques.findById(TENANT, s.chequeId),
+  findByIdForUpdate: (ctx, s) => ctx.cheques.findByIdForUpdate(TENANT, s.chequeId),
   findActiveByLinkedEntry: (ctx, s) => ctx.cheques.findActiveByLinkedEntry(TENANT, s.entryId),
   // B-SAN3-12a (E1.F2) — leitura do conjunto pendente do título (o re-check da baixa lê por aqui, dentro da unidade).
   findPendingByTitle: (ctx, s) => ctx.cheques.findPendingByTitle(TENANT, s.titleId),
@@ -715,7 +716,8 @@ test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 53 fixture
   // soma 2: 14+9+10+10+3+2 = 48, e o `reset` do histórico é o 6º test_reset.
   // B-LEG-M04-03d — abatimentos acrescentam 1 escrita, 2 leituras e 1 test_reset.
   // B-GRV-ESTORNO-QUITACAO — `entries.hasYardSettlement` (read) soma 1: 51+1 = 52.
-  assert.equal(exercidos, 52, `o harness exerceu ${exercidos} membros write/read (48 existentes + 3 de abatimentos + 1 da quitação do pátio)`);
+  // N8-CHEQUE-AVULSO-TRAVA — `cheques.findByIdForUpdate` (read) soma 1: 52+1 = 53.
+  assert.equal(exercidos, 53, `o harness exerceu ${exercidos} membros write/read (52 existentes + 1 da leitura com trava do cheque)`);
   assert.equal(testReset, 7, `o harness asseverou ${testReset} membros test_reset ausentes do contexto (esperado 7)`);
 });
 
