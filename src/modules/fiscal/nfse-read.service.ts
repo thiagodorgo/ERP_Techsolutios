@@ -67,12 +67,15 @@ export function buildNfseLeadTime(
   month: string,
   confirmations: readonly { releasedAt: Date; confirmedAt: Date }[],
 ) {
-  const buckets = [
+  const buckets: {
+    bucket: "same_day" | "one_day" | "two_days" | "three_plus";
+    count: number;
+  }[] = [
     { bucket: "same_day", count: 0 },
     { bucket: "one_day", count: 0 },
     { bucket: "two_days", count: 0 },
     { bucket: "three_plus", count: 0 },
-  ] as const;
+  ];
 
   for (const confirmation of confirmations) {
     const confirmed = civilDay(confirmation.confirmedAt);
