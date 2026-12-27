@@ -7709,6 +7709,7 @@ model AuctionEdict {
   tenant_id        String         @db.Uuid
   event_id         String?        @db.Uuid
   process_id       String         @db.Uuid
+  conduct          String         @default("INTERNAL") // INTERNAL|AUCTIONEER
   round_number     Int // rodada 1-based (chave de idempotência: 1 edital/rodada)
   classification   String? // CONSERVED|SCRAP|UNRECOVERABLE (app-validado)
   appraisal_amount Decimal?       @db.Decimal(12, 2) // avaliação SIGILOSA art. 28 (13b sob auction:appraise)
