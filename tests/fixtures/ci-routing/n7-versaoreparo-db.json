@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-versaoreparo-db.test.ts",
+  "destination": "postgres",
+  "reason": "A saída de reparo confere sob transação a versão após troca da liberação."
+}

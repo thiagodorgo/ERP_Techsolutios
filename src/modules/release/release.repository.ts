@@ -21,7 +21,7 @@ import {
 } from "./release-legacy-billed-period.js";
 import { authorizationDayOf, isAuthorizationExpired } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import { renajudActiveError } from "./release-renajud-guard.js";
-import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite } from "./release-version.js";
+import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite, releaseReplacedError } from "./release-version.js";
 import type { PartyRoleSnapshot, ProcessPartyRole } from "../parties/process-party.types.js";
 import {
   approvalChanged,
@@ -741,9 +741,16 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   // single-thread + transiciona ACTIVE_CUSTODY→RELEASED_FOR_REPAIR SEM congelar (setFrozenAt=false — D-Ω5P-REL-07:
   // a diária SEGUE correndo) + STATUS_CHANGE + vacate. NÃO exige débitos/reconciliação/checklist (diferidos ao §1º).
   async exitForRepairAtomic(input: ExitForRepairInput): Promise<ReleaseView> {
-    const index = this.requireActiveIndex(input.tenantId, input.releaseId);
+    const index = this.releases.findIndex((item) => item.tenantId === input.tenantId && item.id === input.releaseId);
+    if (index < 0) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
+    }
     const release = this.releases[index];
+    if (input.expectedVersion !== undefined && !ACTIVE_STATUSES.has(release.status)) throw releaseReplacedError();
     assertReleaseFresh(release, input.expectedVersion, ALL_CONTENT); // versão do reparo em memória
+    if (!ACTIVE_STATUSES.has(release.status)) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
+    }
     if (release.kind !== "FOR_REPAIR") {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_kind_mismatch", "This release is not a for-repair release.");
     }

@@ -32,7 +32,7 @@ import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/
 import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import { approvalProcessNotFound, parseApproval, releaseDocumentTypeFor } from "./release-approval.js";
 import { isVehicleInYard, mayUndoApproval, parseUndoApproval } from "./release-approval-undo.js";
-import { ALL_CONTENT, assertReleaseFresh, versionRequiredError } from "./release-version.js";
+import { ALL_CONTENT, assertReleaseFresh, releaseReplacedError, versionRequiredError } from "./release-version.js";
 import { createSamePersonNotice, createUndoNotice, readSamePersonAudience, type SamePersonNotice, type UndoApprovalNotice } from "./release-approval.notifications.js";
 import { renajudActiveError } from "./release-renajud-guard.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
@@ -934,6 +934,7 @@ export class ReleaseService {
 
     // (1) MONTAR: sem liberação em curso ⇒ cria o dossiê FOR_REPAIR (deadline validado ≤60d) SEM transicionar.
     if (!existing) {
+      if (expectedVersion !== undefined) throw releaseReplacedError();
       // Só a partir de ACTIVE_CUSTODY se pode preparar a saída — evita dossiê órfão (reason FSM invalid_transition).
       if (process.status !== "ACTIVE_CUSTODY") {
         throw new ReleaseError(409, "RELEASE_TRANSITION_INVALID", "invalid_transition", `Cannot start a repair release from status ${process.status}.`);
@@ -960,13 +961,13 @@ export class ReleaseService {
       return { view, transitioned: false };
     }
 
-    // Há liberação em curso: só a FOR_REPAIR habilita a SAÍDA. Uma STANDARD em curso ⇒ 409 (fluxo distinto).
+    assertReleaseFresh(existing.release, expectedVersion, ALL_CONTENT);
+    // Há liberação em curso: só a FOR_REPAIR habilita a SAÍDA.
     if (existing.release.kind !== "FOR_REPAIR") {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A standard release is already in progress for this process.");
     }
     // F1 — a SAÍDA exige a versão (na MONTAGEM não há versão).
     if (options.versionRequired && expectedVersion === undefined) throw versionRequiredError();
-    assertReleaseFresh(existing.release, expectedVersion, ALL_CONTENT);
 
     // (2) SAÍDA: gate PURO (deadline presente + autoridade + quem-transporta). resolveTransition barra a dupla-saída
     // (processo já RELEASED_FOR_REPAIR ⇒ from===to ⇒ 409 invalid_transition).

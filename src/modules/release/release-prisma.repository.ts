@@ -17,7 +17,7 @@ import { approvalProcessNotFound as processNotFound, documentRequired, releaseDo
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
 import { assertCarrierAuthorized, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
-import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite } from "./release-version.js";
+import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite, releaseReplacedError } from "./release-version.js";
 import type { FieldVersionStamp, FieldVersions } from "./release.types.js";
 import {
   approvalChanged,
@@ -1083,9 +1083,6 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!locked) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    if (locked.status !== input.expectedFrom) {
-      throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
-    }
     const releaseRows = await this.client.$queryRaw<Array<{ status: string; kind: string; recipient_name: string | null; authority_approved_at: Date | null; repair_deadline: Date | null; transport_mode: string | null; carrier_plate: string | null; contentVersion: number; fieldVersions: FieldVersions }>>`
       SELECT status, kind, recipient_name, authority_approved_at, repair_deadline, transport_mode, carrier_plate,
              content_version AS "contentVersion", field_versions AS "fieldVersions"
@@ -1094,14 +1091,21 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       FOR UPDATE
     `;
     const release = releaseRows[0];
-    if (!release || !ACTIVE_STATUSES.includes(release.status)) {
+    if (!release) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
     }
+    if (input.expectedVersion !== undefined && !ACTIVE_STATUSES.includes(release.status)) throw releaseReplacedError();
     assertReleaseFresh({
       id: input.releaseId,
       contentVersion: release.contentVersion,
       fieldVersions: release.fieldVersions,
     }, input.expectedVersion, ALL_CONTENT); // versão do reparo
+    if (!ACTIVE_STATUSES.includes(release.status)) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
+    }
+    if (locked.status !== input.expectedFrom) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
+    }
     if (release.kind !== "FOR_REPAIR") {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_kind_mismatch", "This release is not a for-repair release.");
     }
