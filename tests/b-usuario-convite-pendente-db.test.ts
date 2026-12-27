@@ -140,6 +140,7 @@ if (!url) {
       user_id: target.id,
       email: target.email,
       token_hash: randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", ""),
+      ...(state === "expired" ? { created_at: new Date(now - 120_000) } : {}),
       expires_at: new Date(now + (state === "expired" ? -60_000 : 86_400_000)),
       used_at: state === "used" ? new Date(now) : null,
       revoked_at: state === "revoked" ? new Date(now) : null,
