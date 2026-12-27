@@ -170,6 +170,7 @@ export function termMatches(term: RepairTerm, item: PresentationItem): boolean {
 
 export const NO_ANSWER = "A resposta do servidor não chegou. O que você preencheu continua aqui: tente de novo. Se o ato já tiver sido registrado, ele não se repete.";
 const REFUSALS: Record<string, string> = {
+  presentation_changed: "A reapresentação mudou. Atualize a lista e confira antes de imprimir.",
   presentation_version_conflict: "Outra pessoa alterou este registro. Atualize a lista e corrija de novo.",
   presentation_closed: "Esta apresentação já foi encerrada. Atualize a lista.",
   presentation_not_found: "Registro não encontrado.",

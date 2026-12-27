@@ -160,6 +160,8 @@ if (!connectionString) {
         await prisma.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
           await tx.$executeRawUnsafe("DELETE FROM process_document_prints WHERE tenant_id = $1::uuid", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM impound_presentation_versions WHERE tenant_id = $1::uuid", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM impound_presentations WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM impound_process_documents WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM party_data_access_logs WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = $1::uuid", tenantId);
@@ -377,5 +379,27 @@ if (!connectionString) {
     assert.equal(await countVersions(fx.tenantA, fx.processA), before.v, "nenhuma versão escrita");
     assert.equal(await countPrints(fx.tenantA, fx.processA), before.p, "nenhuma impressão escrita");
     assert.equal(await countLogs(fx.tenantA), before.l, "nenhum log de PII escrito");
+  });
+
+  test("B-LEG-M02-11-db: o termo de reapresentação recusa presentation_id que não é o escolhido, sem gravar", async () => {
+    const service = await makeService();
+    const processId = await makeProcess(fx.tenantA, fx.profileA);
+    const releaseId = await makeCompletedRelease(fx.tenantA, processId, "MARIA SOUZA", "120.50", fx.partyA);
+    const rows = await query<{ id: string }>(
+      `INSERT INTO impound_presentations (tenant_id, process_id, release_id, due_at)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, now() + interval '5 days') RETURNING id`,
+      [fx.tenantA, processId, releaseId],
+    );
+
+    await assert.rejects(
+      service.issueAndRegisterDocumentPrint(actorA() as any, processId, "REPAIR_PRESENTATION_TERM", { presentationId: randomUUID() }),
+      (error: any) => error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "presentation_changed",
+    );
+    assert.equal(await countVersions(fx.tenantA, processId), 0, "nenhuma versão escrita");
+    assert.equal(await countPrints(fx.tenantA, processId), 0, "nenhuma impressão escrita");
+
+    await service.issueAndRegisterDocumentPrint(actorA() as any, processId, "REPAIR_PRESENTATION_TERM", { presentationId: rows[0]!.id });
+    assert.equal(await countVersions(fx.tenantA, processId), 1);
+    assert.equal(await countPrints(fx.tenantA, processId), 1);
   });
 }

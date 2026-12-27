@@ -247,7 +247,8 @@ export function PresentationActions({ item, context, onDone }: { readonly item: 
   const showNotify = canManage && open && item.overdue && item.notification !== null && item.notification.status === "DUE";
   // Anular tem permissão própria; o termo é documento do processo (release:process), e anulada não tem termo.
   const showVoid = permissions.includes("presentation:void") && open;
-  const showTerm = permissions.includes("release:process") && item.state !== "VOIDED";
+  // A janela do termo consulta os documentos antes de emitir, e essa consulta exige impound:read.
+  const showTerm = permissions.includes("release:process") && permissions.includes("impound:read") && item.state !== "VOIDED";
   if (!showComplete && !showCorrect && !showNotify && !showVoid && !showTerm) return null;
 
   const toggle = (next: Exclude<Mode, null>) => setMode((current) => (current === next ? null : next));

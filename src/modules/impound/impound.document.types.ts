@@ -57,6 +57,7 @@ export type AuctionDocumentSubject = {
 };
 
 export type RepairPresentationDocumentSubject = {
+  readonly id?: string;
   readonly dueAt: Date;
   readonly presentedAt?: Date;
 };
@@ -105,6 +106,8 @@ export type CreateImpoundDocumentVersionInput = {
 // é exata: qualquer outra chave do corpo é ignorada.
 export type DocumentSourceSelectors = {
   readonly documentId?: string;
+  // Só para o termo de reapresentação: a obrigação que a pessoa está vendo. O servidor recusa se escolheria outra.
+  readonly presentationId?: string;
 };
 
 // Registro de impressão do termo, vinculado à versão imutável que prova o conteúdo (§2). Sem tenant_id no DTO;
@@ -161,6 +164,7 @@ export interface ImpoundDocumentTransaction {
   findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined>;
   resolveExitInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<ExitInspectionSnapshot & { issuerDisplayLabel: string }>;
   assertEntryScope(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<void>;
+  findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined>;
   resolveEntryInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<{ version: import("./impound.intake.types.js").IntakeInspectionVersion; issuerDisplayLabel: string; print: Awaited<ReturnType<typeof import("./impound.document-entry-print.js").buildEntryInspectionPrint>> }>;
   resolveExitDocument(actor: import("./impound.types.js").ImpoundActorContext, processId: string, documentType: VersionedExitDocumentType): Promise<{
     fields: import("../parties/process-document.types.js").ExitDocumentPayload;

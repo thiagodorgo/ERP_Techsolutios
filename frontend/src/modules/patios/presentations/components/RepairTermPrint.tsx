@@ -3,9 +3,10 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useState } from "react";
 
 import { Alert, Button, Skeleton } from "../../../../components/ui";
+import { ApiError } from "../../../../services/api/client";
 import { formatBranchAddress } from "../../../registry/branches/branches.adapter";
 import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../../processes/useIssuingLetterhead";
-import { formatInstantDate, formatInstantDateTime, isAccessRefusal, isUnanswered, presentationVehicleLabel, termMatches } from "../presentations.adapter";
+import { formatInstantDate, formatInstantDateTime, isAccessRefusal, isUnanswered, presentationErrorText, presentationVehicleLabel, termMatches } from "../presentations.adapter";
 import { issueAndPrintRepairTerm, listRepairTerms } from "../presentations.service";
 import type { PresentationItem, PresentationsApiContext, RepairTerm } from "../presentations.types";
 
@@ -89,7 +90,7 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
     setBusy(true);
     setError(null);
     try {
-      const issued = await issueAndPrintRepairTerm(context, item.processId, documentId);
+      const issued = await issueAndPrintRepairTerm(context, item.processId, item.id, documentId);
       // O servidor emite para a obrigação mais recente do processo: termo de outra não vai para o papel.
       if (!termMatches(issued, item)) {
         setError("O servidor emitiu o termo de outra reapresentação deste processo. Nada foi impresso.");
@@ -102,7 +103,8 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
       else if (isUnanswered(caught)) {
         setError("A resposta do servidor não chegou. O documento não foi impresso; tente de novo.");
         await read();
-      } else setError("O servidor recusou a emissão deste termo. O documento não foi impresso.");
+      } else if (caught instanceof ApiError && caught.reason === "presentation_changed") setError(presentationErrorText(caught));
+      else setError("O servidor recusou a emissão deste termo. O documento não foi impresso.");
     } finally {
       setBusy(false);
     }

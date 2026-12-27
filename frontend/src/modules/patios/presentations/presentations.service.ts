@@ -61,10 +61,10 @@ export async function listRepairTerms(context: PresentationsApiContext, processI
 }
 
 // Sem `documentId` o servidor guarda um termo novo e registra a impressão; com ele, registra a reimpressão.
-export async function issueAndPrintRepairTerm(context: PresentationsApiContext, processId: string, documentId?: string): Promise<RepairTerm> {
+export async function issueAndPrintRepairTerm(context: PresentationsApiContext, processId: string, presentationId: string, documentId?: string): Promise<RepairTerm> {
   const response = await apiRequest<{ readonly data?: { readonly document?: unknown; readonly print?: unknown } }>(
     `${documentsPath(processId)}/${REPAIR_TERM_TYPE}/issue-and-print`,
-    { ...context, method: "POST", body: documentId ? { documentId } : {} },
+    { ...context, method: "POST", body: { presentation_id: presentationId, ...(documentId ? { documentId } : {}) } },
   );
   const term = adaptRepairTerm(response?.data?.document);
   if (!term || !response.data?.print) throw new Error("repair_term_contract_invalid");

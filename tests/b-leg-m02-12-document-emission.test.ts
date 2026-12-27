@@ -197,6 +197,52 @@ test("T-12A-06: reimpressão lê a versão congelada e não deriva do estado viv
   });
 });
 
+test("B-LEG-M02-11: termo de reapresentação com presentation_id só emite para a reapresentação escolhida pelo servidor", async () => {
+  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerPresentation, counts }) => {
+    const processId = randomUUID();
+    const atual = randomUUID();
+    const deOutraOrganizacao = randomUUID();
+    const dueAt = new Date("2026-12-10T10:00:00.000Z");
+    registerProcess(seed.tenantA.id, processId);
+    registerProcess(seed.tenantB.id, processId);
+    registerPresentation(seed.tenantA.id, processId, { id: atual, dueAt });
+    registerPresentation(seed.tenantB.id, processId, { id: deOutraOrganizacao, dueAt });
+
+    const emitir = (body: Record<string, unknown>, alvo = processId) =>
+      requestJson(baseUrl, `/api/v1/impound-processes/${alvo}/documents/REPAIR_PRESENTATION_TERM/issue-and-print`, {
+        method: "POST",
+        headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]),
+        body,
+      });
+    const nadaGravado = () => assert.deepEqual([counts.versions(), counts.prints()], [0, 0]);
+
+    for (const presentation_id of [randomUUID(), deOutraOrganizacao]) {
+      const recusa = await emitir({ presentation_id });
+      assert.equal(recusa.status, 409, JSON.stringify(recusa.body));
+      assert.equal(recusa.body.error.reason, "presentation_changed");
+      nadaGravado();
+    }
+    for (const presentation_id of ["abc", "", 7, null]) {
+      const invalida = await emitir({ presentation_id });
+      assert.equal(invalida.status, 400, `${String(presentation_id)}: ${JSON.stringify(invalida.body)}`);
+      nadaGravado();
+    }
+    assert.equal((await emitir({ presentation_id: atual }, randomUUID())).status, 404);
+    nadaGravado();
+
+    const emitido = await emitir({ presentation_id: atual });
+    assert.equal(emitido.status, 201, JSON.stringify(emitido.body));
+    assert.equal(emitido.body.data.document.payload.dueAt, dueAt.toISOString());
+    const documentId = emitido.body.data.document.documentId;
+
+    const reimpressaoRecusada = await emitir({ presentation_id: randomUUID(), documentId });
+    assert.equal(reimpressaoRecusada.status, 409, JSON.stringify(reimpressaoRecusada.body));
+    assert.deepEqual([counts.versions(), counts.prints()], [1, 1]);
+    assert.equal((await emitir({ presentation_id: atual, documentId })).status, 201);
+    assert.deepEqual([counts.versions(), counts.prints()], [1, 2]);
+  });
+});
+
 // ── Harness em memória ─────────────────────────────────────────────────────────────────────────────────
 
 type SeedData = {
@@ -219,7 +265,7 @@ type EmissionApiContext = {
 
 type ReleaseSubject = { recipientName: string; releasedAt: Date; settledTotal: string; recipientPartyId?: string };
 type SaleSubject = { winnerRef: string; soldAmount: string; roundNumber: number; saleNoteReference?: string };
-type PresentationSubject = { dueAt: Date; presentedAt?: Date };
+type PresentationSubject = { id?: string; dueAt: Date; presentedAt?: Date };
 type JudicialSubject = {
   yardName?: string;
   courtCaseNumber: string;

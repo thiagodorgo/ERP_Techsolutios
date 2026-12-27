@@ -266,11 +266,11 @@ test("termo: exige release:process; emite pelo documento certo e imprime só dep
     assert.match(text(mounted.container), /Prévia, ainda não emitida/);
     await click(button(mounted.container, "Emitir e imprimir"));
     assert.equal(writes()[0]!.path, "/impound-processes/proc-1/documents/REPAIR_PRESENTATION_TERM/issue-and-print");
-    assert.deepEqual(writes()[0]!.body ?? {}, {});
+    assert.deepEqual(writes()[0]!.body ?? {}, { presentation_id: "apr-1" });
     assert.equal(printed, 1);
     assert.match(text(mounted.container), /Empresa Emissora.*AAA1A11/);
     await click(button(mounted.container, "Imprimir"));
-    assert.deepEqual(writes()[1]!.body, { documentId: "doc-1" }, "a reimpressão repete o termo emitido");
+    assert.deepEqual(writes()[1]!.body, { presentation_id: "apr-1", documentId: "doc-1" }, "a reimpressão repete o termo emitido");
     assert.equal(printed, 2);
   } finally { await mounted.unmount(); }
 });
@@ -284,9 +284,37 @@ test("termo: de outra reapresentação não vai para o papel nem é reaproveitad
     await openRow(mounted.container);
     await click(button(mounted.container, "Imprimir termo de reapresentação"));
     await click(button(mounted.container, "Emitir e imprimir"));
-    assert.deepEqual(writes()[0]!.body ?? {}, {});
     assert.equal(printed, 0);
     assert.match(alerts(mounted.container), /outra reapresentação/);
+  } finally { await mounted.unmount(); }
+});
+
+test("termo: exige também impound:read, porque a janela consulta os documentos antes de emitir", async () => {
+  for (const [permissions, expected] of [
+    [["presentation:read", "release:process"], false],
+    [["presentation:read", "impound:read"], false],
+    [["presentation:read", "release:process", "impound:read"], true],
+  ] as const) {
+    reset();
+    const mounted = await mount(permissions);
+    try {
+      await openRow(mounted.container);
+      assert.equal(Boolean(button(mounted.container, "Imprimir termo de reapresentação")), expected, permissions.join());
+    } finally { await mounted.unmount(); }
+  }
+});
+
+test("termo: a recusa presentation_changed aparece em português e nada é impresso", async () => {
+  reset();
+  write = () => refusal(409, "presentation_changed");
+  const mounted = await mount();
+  try {
+    await openRow(mounted.container);
+    await click(button(mounted.container, "Imprimir termo de reapresentação"));
+    await click(button(mounted.container, "Emitir e imprimir"));
+    assert.deepEqual(writes()[0]!.body, { presentation_id: "apr-1" });
+    assert.match(alerts(mounted.container), /A reapresentação mudou\. Atualize a lista e confira antes de imprimir\./);
+    assert.equal(printed, 0);
   } finally { await mounted.unmount(); }
 });
 

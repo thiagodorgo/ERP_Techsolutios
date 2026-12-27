@@ -98,7 +98,7 @@ test("alvos: readTarget saneia valor estranho e targetFilter mapeia os cinco blo
 
 // A anulação também escreve, só pelo service.
 const VOID_PRESENTATION_POST = /apiRequest<unknown>\(`\$\{presentationPath\(processId, presentationId\)\}\/void`, \{ \.\.\.context, method: "POST", body: evidence \}\)/;
-const TERM_POST = /\{ \.\.\.context, method: "POST", body: documentId \? \{ documentId \} : \{\} \}/;
+const TERM_POST = /\{ \.\.\.context, method: "POST", body: \{ presentation_id: presentationId, \.\.\.\(documentId \? \{ documentId \} : \{\}\) \} \}/;
 const COMPLETE_PRESENTATION_POST = /apiRequest<unknown>\(`\/impound-processes\/\$\{processId\}\/presentations\/\$\{presentationId\}\/complete`, \{ \.\.\.context, method: "POST", body: evidence \}\)/;
 test("guardas: rota sob presentation:read, sem cor literal, sem andaime de dev e sem escrita", () => {
   const root = new URL("../src/modules/patios/presentations/", import.meta.url);
