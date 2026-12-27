@@ -105,6 +105,12 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     // e nos testes da troca de pátio.
     "GET /api/v1/auction-pickups",
     "GET /api/v1/impound-processes/:processId/yard-transfer-options",
+    // Pagamento pela internet retido (S): lista e lançamento só dos processos no alcance da pessoa (n9-onlbaixa).
+    "GET /api/v1/impound-payments/held",
+    "POST /api/v1/impound-processes/:id/online-payments/:intentId/apply-held",
+    // Fotos e documentos da vistoria antiga (S), provadas nos testes b-leg-m02-15c.
+    "GET /api/v1/legacy-archive/processes/:processId/media",
+    "GET /api/v1/legacy-archive/processes/:processId/media/:attachmentId/file",
     // Entrada avulsa do caixa (Q): registro e estorno no pátio da pessoa, provados em tests/b-caixa-entrada-avulsa-db.test.ts.
     "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
     "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",

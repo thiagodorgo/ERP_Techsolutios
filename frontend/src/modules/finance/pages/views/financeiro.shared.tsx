@@ -314,7 +314,7 @@ export function TitleClassification({
 
   return (
     <div className="pat-ab-detail-grid pat-ab-detail-grid--2" role="group" aria-label="Classificação do título" style={{ marginTop: 12 }}>
-      <h4 style={{ gridColumn: "1 / -1", margin: 0, fontSize: 11, fontWeight: 800, color: "#64748B", letterSpacing: ".06em", textTransform: "uppercase" }}>Classificação</h4>
+      <h4 style={{ gridColumn: "1 / -1", margin: 0, fontSize: 11, fontWeight: 800, color: "var(--color-status-draft)", letterSpacing: ".06em", textTransform: "uppercase" }}>Classificação</h4>
       {options.loading ? (
         <span className="pat-skel" aria-busy="true" aria-label="Carregando as classificações" style={{ display: "block", height: 44, gridColumn: "1 / -1" }} />
       ) : options.forbidden ? (
