@@ -267,18 +267,20 @@ if (!connectionString) {
     ] as const) {
       const processId = await lottedProcess(org);
       let winner: Record<string, unknown> | undefined;
-      // A outra venda confirma depois da conferência do serviço e antes do descongelamento e da gravação desta.
+      // A outra venda confirma depois das conferências do serviço e antes da gravação desta (que descongela e grava junto).
+      let injected = 0;
       const racing = Object.create(auction, {
         repository: {
           value: new Proxy(repository, {
             get(target, property) {
               const value = Reflect.get(target, property) as unknown;
               if (typeof value !== "function") return value;
-              if (property !== "thawLegacyFreezeAtomic") return value.bind(target);
-              return async (tenantId: string, id: string, onlyFrom?: "LOTTED") => {
+              if (property !== "recordSaleAtomic") return value.bind(target);
+              return async (...args: Parameters<typeof repository.recordSaleAtomic>) => {
+                injected++;
                 assert.equal((await auction.recordSale(actor(org), processId, sale())).created, true);
                 winner = await snapshot(org, processId);
-                return target.thawLegacyFreezeAtomic(tenantId, id, onlyFrom);
+                return target.recordSaleAtomic(...args);
               };
             },
           }),
@@ -288,6 +290,7 @@ if (!connectionString) {
         ({ created }) => (created ? "nova" : "repetida"),
         (error: { statusCode?: number; reason?: string }) => `${error.statusCode} ${error.reason}`,
       );
+      assert.equal(injected, 1, `${label}: a venda concorrente foi injetada`);
       assert.equal(outcome, expected, label);
       assert.ok(winner?.frozen_at, "a venda que venceu congelou");
       assert.deepEqual(await snapshot(org, processId), winner, `${label}: a que perdeu não mexe em nada`);
