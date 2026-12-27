@@ -20,7 +20,7 @@ import {
   type AuctionLotArtifact,
   type AuctionLotArtifactStore,
 } from "./auction-lot-artifact-store.js";
-import { issueLotLink, LOT_LINK_TTL_MS } from "./auction-lot-link.js";
+import { issueLotLink, openLotLink, protectRetryLinks, unprotectRetryLinks, LOT_LINK_TTL_MS } from "./auction-lot-link.js";
 import { buildLotMail, DisabledAuctionLotMailer } from "./auction-lot-mailer.js";
 import { buildLotPackage, readLegacyLotPhotos, type LotPackageSnapshot } from "./auction-lot-package.js";
 
@@ -308,6 +308,42 @@ async function loadSend(client: PrismaClient, tenantId: string, attemptId: strin
   });
 }
 
+async function loadRetryLinks(client: PrismaClient, tenantId: string, row: SendRow, fallbackBase: string): Promise<{ base: string; download: string; confirm: string }> {
+  return withTenantRls(client, tenantId, async (tx) => {
+    const outboxes = await tx.$queryRaw<Array<{ id: string; protected_links: string | null }>>`
+      SELECT o.id::text, o.payload->>'protected_links' AS protected_links FROM auction_lot_dispatch_outboxes o
+        JOIN auction_lot_dispatch_attempts a ON a.tenant_id=o.tenant_id AND a.dispatch_id=o.dispatch_id
+       WHERE o.tenant_id=${tenantId}::uuid AND o.dispatch_id=${row.dispatch_id}::uuid
+         AND o.event_type='auction.lot_dispatch.send_requested' AND o.payload->>'attempt_id'=${row.attempt_id}
+         AND a.id=${row.attempt_id}::uuid AND a.status='PENDING'
+       FOR UPDATE OF o`;
+    const outbox = outboxes[0];
+    if (!outbox) throw new Error("lot_send_outbox_unavailable");
+    if (outbox.protected_links) {
+      const links = await unprotectRetryLinks(outbox.protected_links, tenantId, row.attempt_id);
+      const [download, confirm] = await Promise.all([
+        openLotLink(links.download, new Date(row.download_expires_at.getTime() - LOT_LINK_TTL_MS)),
+        openLotLink(links.confirm, new Date(row.confirm_expires_at.getTime() - LOT_LINK_TTL_MS)),
+      ]);
+      if (download?.tenantId !== tenantId || download.tokenId !== row.download_id || download.kind !== "DOWNLOAD" || download.nonceHash !== row.download_hash ||
+          confirm?.tenantId !== tenantId || confirm.tokenId !== row.confirm_id || confirm.kind !== "CONFIRM" || confirm.nonceHash !== row.confirm_hash) {
+        throw new Error("lot_link_hash_mismatch");
+      }
+      return links;
+    }
+    const download = await issueLotLink({ tenantId, tokenId: row.download_id, kind: "DOWNLOAD", now: new Date(row.download_expires_at.getTime() - LOT_LINK_TTL_MS) });
+    const confirm = await issueLotLink({ tenantId, tokenId: row.confirm_id, kind: "CONFIRM", now: new Date(row.confirm_expires_at.getTime() - LOT_LINK_TTL_MS) });
+    if (download.nonceHash !== row.download_hash || confirm.nonceHash !== row.confirm_hash) throw new Error("lot_link_hash_mismatch");
+    const links = { base: fallbackBase, download: download.envelope, confirm: confirm.envelope };
+    const protectedLinks = await protectRetryLinks({ tenantId, attemptId: row.attempt_id, ...links });
+    const updated = await tx.$executeRaw`
+      UPDATE auction_lot_dispatch_outboxes SET payload=coalesce(payload,'{}'::jsonb) || jsonb_build_object('protected_links',${protectedLinks}::text)
+       WHERE tenant_id=${tenantId}::uuid AND id=${outbox.id}::uuid`;
+    if (updated !== 1) throw new Error("lot_send_outbox_unavailable");
+    return links;
+  });
+}
+
 async function markOutcome(client: PrismaClient, tenantId: string, row: SendRow, outcome: { messageId?: string; errorCode?: string }): Promise<void> {
   await withTenantRls(client, tenantId, async (tx) => {
     if (outcome.messageId) {
@@ -318,6 +354,10 @@ async function markOutcome(client: PrismaClient, tenantId: string, row: SendRow,
       await tx.$executeRaw`UPDATE auction_lot_dispatch_tokens SET revoked_at=now() WHERE tenant_id=${tenantId}::uuid AND attempt_id=${row.attempt_id}::uuid AND revoked_at IS NULL`;
       await tx.$executeRaw`UPDATE auction_lot_dispatches SET status='FAILED',updated_at=now() WHERE tenant_id=${tenantId}::uuid AND id=${row.dispatch_id}::uuid`;
     }
+    await tx.$executeRaw`
+      UPDATE auction_lot_dispatch_outboxes SET payload=payload-'protected_links'
+       WHERE tenant_id=${tenantId}::uuid AND dispatch_id=${row.dispatch_id}::uuid
+         AND event_type='auction.lot_dispatch.send_requested' AND payload->>'attempt_id'=${row.attempt_id}`;
   });
 }
 
@@ -335,21 +375,22 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
       await markOutcome(prisma, tenantId, row, { errorCode: "lot_changed_before_send" });
       return;
     }
-    const download = await issueLotLink({ tenantId, tokenId: row.download_id, kind: "DOWNLOAD", now: new Date(row.download_expires_at.getTime() - LOT_LINK_TTL_MS) });
-    const confirm = await issueLotLink({ tenantId, tokenId: row.confirm_id, kind: "CONFIRM", now: new Date(row.confirm_expires_at.getTime() - LOT_LINK_TTL_MS) });
-    if (download.nonceHash !== row.download_hash || confirm.nonceHash !== row.confirm_hash) throw new Error("lot_link_hash_mismatch");
-    const base = (env.PORTAL_CORS_ORIGINS[0] ?? "").replace(/\/$/, "");
+    // A retentativa repete o e-mail inteiro: a URL-base usada na primeira emissão viaja com a cópia protegida dos links.
+    const links = await loadRetryLinks(prisma, tenantId, row, (env.PORTAL_CORS_ORIGINS[0] ?? "").replace(/\/$/, ""));
     const message = buildLotMail({
       from: row.sender_email, to: row.recipient_email, cc: row.cc_emails, subject: row.subject,
-      text: `O lote está disponível por 7 dias.\nDownload: ${base}/portal/v1/auctioneer/links/${download.envelope}\nConfirmação: ${base}/portal/v1/auctioneer/links/${confirm.envelope}`,
+      text: `O lote está disponível por 7 dias.\nDownload: ${links.base}/portal/v1/auctioneer/links/${links.download}\nConfirmação: ${links.base}/portal/v1/auctioneer/links/${links.confirm}`,
     });
     const mailer = dependencies?.mailer ?? new DisabledAuctionLotMailer();
+    let accepted: { messageId: string };
     try {
-      const accepted = await mailer.send(message);
-      await markOutcome(prisma, tenantId, row, accepted);
+      accepted = await mailer.send(message);
     } catch (error) {
-      await markOutcome(prisma, tenantId, row, { errorCode: error instanceof Error ? error.message.slice(0, 80) : "mail_failed" });
+      if (job.attempts + 1 >= job.maxAttempts) {
+        await markOutcome(prisma, tenantId, row, { errorCode: error instanceof Error ? error.message.slice(0, 80) : "mail_failed" });
+      }
       throw error;
     }
+    await markOutcome(prisma, tenantId, row, accepted);
   };
 }

@@ -73,9 +73,45 @@ export type AuctionView = {
   readonly closeBlockedReason: string | null;
   // A reciclagem direta só aparece com `true`; ausente é desligada.
   readonly directRecyclingEnabled?: boolean;
+  // Só o gestor do grupo que registrou o arremate pode agir sozinho, e com motivo. O servidor decide.
+  readonly samePersonExceptionAvailable?: boolean;
   readonly attempts: readonly AuctionAttemptDto[];
   readonly edicts: readonly AuctionEdictDto[];
+  readonly pickupAuthorization?: AuctionPickupAuthorization | null;
+  readonly pickup?: AuctionPickup | null;
 };
+
+// ── B-LEG-M06-05 (F2) — retirada pelo arrematante. Espelha toAuctionPickupProjectionDto: a placa do transporte já vem
+// mascarada, e o documento e a transportadora vêm só como "há/não há". Nomes não vêm aqui (ficam nas pessoas do processo).
+export type AuctionPickupModality = "DRIVEN" | "TOWED" | "CARRIER";
+
+export type AuctionPickupAuthorization = {
+  readonly id: string;
+  readonly soldRound: number;
+  readonly version: number;
+  readonly collectorIsWinner: boolean;
+  readonly collectorRelationship: string | null;
+  readonly hasAuthorizationDocument: boolean;
+  readonly transport: { readonly modality: AuctionPickupModality | null; readonly plate: string | null; readonly hasCarrier: boolean };
+  readonly restrictionLabels: readonly string[];
+  readonly authorizedAt: string;
+};
+
+export type AuctionPickup = { readonly id: string; readonly authorizationId: string; readonly pickedUpAt: string };
+
+export type AuctionPickupAuthorizationInput = {
+  readonly winnerPartyId: string;
+  readonly collectorPartyId: string;
+  readonly collectorRelationship?: string;
+  readonly authorizationDocumentReference?: string;
+  readonly transportModality?: AuctionPickupModality;
+  readonly transportPlate?: string;
+  readonly transportCarrierName?: string;
+  readonly observation?: string;
+  readonly samePersonReason?: string;
+};
+
+export type AuctionPickupReplacementInput = AuctionPickupAuthorizationInput & { readonly reason: string };
 
 // ── Inputs das ações (corpo REST em snake_case — contrato do auction.service.ts) ──────────────────────────────
 // Registro do edital da rodada (impound:transition). edictReference OBRIGATÓRIA (piso de designação REAL).

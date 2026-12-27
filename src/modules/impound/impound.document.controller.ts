@@ -72,9 +72,13 @@ export class ImpoundDocumentController {
 
     // Allowlist exata (§12a): o corpo só pode selecionar a fonte da reimpressão; todo o mais é ignorado pelo servidor.
     const body = (request.body ?? {}) as Record<string, unknown>;
-    const selectors: DocumentSourceSelectors = typeof body.documentId === "string" && body.documentId.length > 0
-      ? { documentId: body.documentId }
-      : {};
+    const selectors: DocumentSourceSelectors = {
+      ...(typeof body.documentId === "string" && body.documentId.length > 0 ? { documentId: body.documentId } : {}),
+      // A forma do valor é conferida no serviço (400); para os outros tipos o campo é ignorado.
+      ...(documentType === "REPAIR_PRESENTATION_TERM" && body.presentation_id !== undefined
+        ? { presentationId: body.presentation_id as string }
+        : {}),
+    };
 
     const result = await service.issueAndRegisterDocumentPrint(actor, readRouteParam(request.params.processId), documentType, selectors);
     await recordRequestAuditBestEffort(request, {

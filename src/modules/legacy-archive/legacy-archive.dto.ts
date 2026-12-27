@@ -7,7 +7,8 @@ import {
   type LegacyArchiveSourceTable,
   payloadSchemaVersion,
 } from "./legacy-archive.types.js";
-import type { LegacyM02MediaCounterRow } from "./legacy-archive-prisma.repository.js";
+import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
+import type { LegacyM02MediaCounterRow, LegacyM02ProcessInspectionRow } from "./legacy-archive-prisma.repository.js";
 
 export const LEGACY_CREDENTIAL_REMOVED = "credencial removida" as const;
 
@@ -96,6 +97,50 @@ export function toLegacyM02MediaCounterDto(source: LegacyM02MediaCounterRow): Le
     declared: source.declared_count,
     found: source.found_count,
     difference: source.declared_count - source.found_count,
+  };
+}
+
+// B-LEG-M02-15c — allowlist da rota de vistorias antigas do processo (plano :1429): época, tipo, sentido,
+// papel, instante de conclusão e itens do modelo (rótulo + valor gravado, S/N/A ou texto), na ordem do
+// modelo. Nunca payload bruto, `manifest_ref`, `source_key`, hash, `storage_key`, provedor, caminho, URL
+// antiga ou tenant.
+export type LegacyM02InspectionItemDto = {
+  readonly label: string;
+  readonly value: string | null;
+};
+
+export type LegacyM02InspectionDto = {
+  readonly id: string;
+  readonly run_id: string;
+  readonly epoch: string;
+  readonly vehicle_kind: string;
+  readonly direction: string | null;
+  readonly role: string | null;
+  readonly completed_at: string | null;
+  readonly items: readonly LegacyM02InspectionItemDto[];
+};
+
+// P-M02-15A-EPOCA-2026 — o CHECK do mapa vai até `y2025`: vistoria de 2026 em diante fica `undetermined` com
+// a data válida gravada. A leitura deriva a época da data civil no fuso de origem (o critério do importador),
+// sem perder nada: a data segue no acervo.
+export function legacyM02Epoch(epoch: string, businessDate: Date | null): string {
+  const businessYear = businessDate === null
+    ? null
+    : Number(new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TIMEZONE, year: "numeric" }).format(businessDate));
+  if (epoch === "undetermined" && businessYear !== null && businessYear >= 2026) return "y" + String(businessYear);
+  return epoch;
+}
+
+export function toLegacyM02InspectionDto(source: LegacyM02ProcessInspectionRow): LegacyM02InspectionDto {
+  return {
+    id: source.id,
+    run_id: source.run_id,
+    epoch: legacyM02Epoch(source.epoch, source.business_date),
+    vehicle_kind: source.vehicle_kind,
+    direction: source.direction,
+    role: source.role,
+    completed_at: source.completed_at === null ? null : source.completed_at.toISOString(),
+    items: source.items.map((item) => ({ label: item.label, value: item.value })),
   };
 }
 

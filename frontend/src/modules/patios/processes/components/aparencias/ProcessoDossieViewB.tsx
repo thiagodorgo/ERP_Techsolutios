@@ -117,7 +117,7 @@ export function ProcessoDossieViewB(props: ProcessoDossieViewProps) {
         {tab === "docs" ? sections.documents : null}
         {tab === "liberacao" ? (
           <>
-            <ReleaseChecksCard release={release} failed={releaseFailed} />
+            <ReleaseChecksCard release={release} failed={releaseFailed} status={process.status} />
             {sections.debts}
             {sections.release}
             {sections.auction}

@@ -1,5 +1,5 @@
 import type { VerifyChainResult } from "./impound.hashchain.js";
-import type { YardTransfer, YardTransferView } from "./impound-yard-transfer.js";
+import type { YardTransfer, YardTransferOption, YardTransferView } from "./impound-yard-transfer.js";
 import type { EntryBranchOptions, EntryChargePreview } from "./impound.service.js";
 import { maskName } from "../parties/party.dto.js";
 import type {
@@ -517,6 +517,15 @@ export function toYardTransferViewDto(transfer: YardTransferView) {
     toSpotCode: transfer.toSpotCode,
     authorizedByName: transfer.authorizedByName ?? null,
     startedAt: transfer.startedAt.toISOString(),
+  };
+}
+
+/** Só o que a escolha do destino usa: pátio e vagas livres, campo a campo. */
+export function toYardTransferOptionDto(option: YardTransferOption) {
+  return {
+    id: option.id,
+    name: option.name,
+    spots: option.spots.map((spot) => ({ id: spot.id, code: spot.code, vehicleClass: spot.vehicleClass, covered: spot.covered })),
   };
 }
 

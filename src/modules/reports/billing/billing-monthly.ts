@@ -41,8 +41,9 @@ export function buildMonthlySeries(competence: string, facts: readonly { compete
   }
   const accepted = facts.filter((fact) => months.includes(fact.competence));
   sumCanonicalMoney(accepted.map((fact) => ({ ...fact, processId: "series" })));
-  return months.map((month) => ({
-    competence: month,
-    total: sumCanonicalMoney(accepted.filter((fact) => fact.competence === month).map((fact) => ({ ...fact, processId: "series" }))).total,
-  }));
+  // Cada mês leva a própria moeda; mês sem movimento não tem moeda (null), e a tela não inventa uma.
+  return months.map((month) => {
+    const { total, currency } = sumCanonicalMoney(accepted.filter((fact) => fact.competence === month).map((fact) => ({ ...fact, processId: "series" })));
+    return { competence: month, total, currency };
+  });
 }

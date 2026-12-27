@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  LEGACY_ACCESS_ROLE_KEYS,
+  LEGACY_ACCESS_ROLE_PERMISSIONS,
+} from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import * as Mapping from "../src/modules/legacy-import/legacy-permission-mapping.js";
+
+import {
   LEGACY_USER_COLUMNS,
   reconcileLegacyUser,
   type LegacyUserContext,
@@ -85,4 +91,200 @@ test("B-LEG-M11-09 T-12: autoridade recente continua sujeita ao mapa de permiss�
   });
   assert.equal(result.status, "permission_pending");
   assert.equal(result.reason, "permission_mapping_unresolved");
+});
+
+const validEntry = {
+  legacyProfileKey: "perfil-sintetico",
+  userKind: "company",
+  categories: "CONS",
+  capabilities: [],
+  undetermined: [],
+} satisfies Mapping.LegacyProfileMapInput["entries"][number];
+
+function profileMap(...entries: Mapping.LegacyProfileMapInput["entries"]): Mapping.LegacyProfileMapInput {
+  return { version: " mapa-d1-v1 ", approvedByRole: "group_admin", entries };
+}
+
+const invalidMaps = [
+  ["versão em branco", { ...profileMap(validEntry), version: " " }, "unapproved"],
+  ["aprovador fora do grupo", { ...profileMap(validEntry), approvedByRole: "tenant_admin" }, "unapproved"],
+  ["tipo antes da chave", profileMap({ ...validEntry, userKind: "other", legacyProfileKey: null }), "user_kind_invalid"],
+  ...[null, -1, 0.5, Infinity, NaN, "  "].map((legacyProfileKey) =>
+    [`chave ${String(legacyProfileKey)}`, profileMap({ ...validEntry, legacyProfileKey }), "profile_key_invalid"] as const),
+  ["par normalizado repetido", profileMap(
+    { ...validEntry, legacyProfileKey: 12 },
+    { ...validEntry, legacyProfileKey: " 12 ", categories: "ADM" },
+  ), "duplicate_entry"],
+  ...["OUTRO", "constructor", "CONS+", [], ["CONS", 1], null].map((categories) =>
+    [`categoria ${JSON.stringify(categories)}`, profileMap({ ...validEntry, categories }), "code_unknown"] as const),
+  ["ADM antes das letras", profileMap({ ...validEntry, categories: "CONS+ADM", capabilities: ["f10"] }),
+    "admin_not_inferred"],
+  ...[
+    { capabilities: ["f10"] },
+    { capabilities: ["K01V"] },
+    { capabilities: "P08" },
+    { undetermined: ["P8"] },
+    { capabilities: ["F10"], undetermined: ["F10"] },
+  ].map((overrides) => [JSON.stringify(overrides), profileMap({ ...validEntry, ...overrides }),
+    "capability_invalid"] as const),
+  ["GESTA em empresa", profileMap({ ...validEntry, categories: "GESTA", capabilities: [
+    "F10", "K02v", "K02m", "P05", "P08", "P13", "P14", "T02", "U02", "U04", "U05",
+  ] }), "authority_variant_for_company"],
+  ["complemento sem principal", profileMap({ ...validEntry, categories: "NOT" }), "complement_without_principal"],
+  ["PAGAR sem principal", profileMap({ ...validEntry, categories: "PAGAR", capabilities: ["F06", "F07"] }),
+    "complement_without_principal"],
+] as const;
+
+test("B-LEG-M11-09 T-01: mapa inválido lança e não emite resultado", async (t) => {
+  for (const [label, input, reason] of invalidMaps) {
+    await t.test(label, () => {
+      assert.throws(
+        () => Mapping.parseLegacyProfileMap({
+          ...input,
+          entries: [{ ...validEntry, legacyProfileKey: "primeiro-perfil" }, ...input.entries],
+        }),
+        { name: "Error", message: `legacy_profile_map_${reason}` },
+      );
+    });
+  }
+});
+
+test("B-LEG-M11-09 T-01: aceita duas principais e congela uma cópia do mapa inteiro", () => {
+  const categories = ["CONS", "OPER"];
+  const capabilities = ["P08"];
+  const undetermined = ["F10", "F11"];
+  const map = Mapping.parseLegacyProfileMap(profileMap(
+    { ...validEntry, legacyProfileKey: 0, categories, capabilities, undetermined },
+    { ...validEntry, legacyProfileKey: " 0 ", userKind: "authority", categories: " AUT " },
+  ));
+  const company = map.entries.get("company:0");
+  const authority = map.entries.get("authority:0");
+  assert.ok(company);
+  assert.ok(authority);
+  assert.equal(map.version, "mapa-d1-v1");
+  assert.equal(map.approvedByRole, "group_admin");
+  assert.equal(map.entries.size, 2);
+  assert.equal(Object.isFrozen(map), true);
+  assert.equal(Object.isFrozen(map.entries), true);
+  assert.equal(Object.isFrozen(company), true);
+  assert.equal(Object.isFrozen(company.categories), true);
+  assert.equal(Object.isFrozen(company.capabilities), true);
+  assert.equal(Object.isFrozen(company.undetermined), true);
+  categories.push("ADM");
+  capabilities.length = 0;
+  undetermined.length = 0;
+  assert.deepEqual(company.categories, ["CONS", "OPER"]);
+  assert.deepEqual(company.capabilities, ["P08"]);
+  assert.deepEqual(company.undetermined, ["F10", "F11"]);
+  assert.deepEqual(authority.categories, ["AUT"]);
+});
+
+test("B-LEG-M11-09 T-03: tabela de códigos cobre os 18 papéis legados e nenhum privilegiado", () => {
+  const roles = Object.values(Mapping.LEGACY_PROFILE_CATEGORY_ROLES).filter((role) => role !== null);
+  assert.equal(roles.length, 18);
+  assert.deepEqual([...roles].sort(), [...LEGACY_ACCESS_ROLE_KEYS].sort());
+  assert.equal(Object.hasOwn(Mapping.LEGACY_PROFILE_CATEGORY_ROLES, "ADM"), false);
+  assert.equal(Mapping.LEGACY_PROFILE_CATEGORY_ROLES.AUT, null);
+  assert.equal(Mapping.LEGACY_PROFILE_CATEGORY_ROLES.PAGAR, null);
+  assert.deepEqual(Mapping.LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR, [
+    "financial_payables:read", "financial_payables:create", "financial_payables:update",
+    "suppliers:read", "suppliers:create", "suppliers:update",
+  ]);
+});
+
+const financeLetters = [
+  "F01", "F02", "F03", "F04", "F05", "F06", "F07", "F08", "K02v", "K02m", "K03v", "K03m", "K04m",
+];
+const supervisorLetters = ["P05", "P08", "P09", "P14"];
+const authorityManagerLetters = [
+  "F10", "K02v", "K02m", "P05", "P08", "P13", "P14", "T02", "U02", "U04", "U05",
+];
+
+test("B-LEG-M11-09 T-10: permissão guardada sem letra certa recusa o mapa", async (t) => {
+  const cases = [
+    ["CONS+FISCV", ["F04"], ["F10"], "fiscal_documents:read"],
+    ["CONS+FISCV", ["F04", "F11"], [], "fiscal_documents:read"],
+    ["CONS+TIT", ["F06", "F07"], [], "financial_titles:read"],
+    ["CONS+TIT", ["F01", "F06", "F07"], [], "financial_titles:create"],
+    ["FIN", financeLetters.filter((letter) => letter !== "F08"), ["F08"], "financial_entries:create"],
+    ["CONS+PAGAR", ["F06"], ["F07"], "financial_payables:create"],
+    ["GESTA", authorityManagerLetters.filter((letter) => letter !== "P08"), [], "charging:read"],
+  ] as const;
+
+  for (const [categories, capabilities, undetermined, permission] of cases) {
+    await t.test(`${categories} · ${permission} · ${capabilities.join("+")}`, () => {
+      const input = profileMap({
+        ...validEntry, userKind: "authority", categories, capabilities, undetermined,
+      });
+      assert.throws(() => Mapping.parseLegacyProfileMap(input),
+        { name: "Error", message: `legacy_profile_map_permission_unbacked:${permission}` });
+    });
+  }
+});
+
+test("B-LEG-M11-09 T-10: cada categoria aceita as próprias letras certas", () => {
+  const categoriesWithEvidence = {
+    CONS: [],
+    CGER: [],
+    OPER: ["P08"],
+    LIB: ["P08", "P09"],
+    SUP: supervisorLetters,
+    GEST: [...authorityManagerLetters, "P09", "P15"],
+    GESTA: authorityManagerLetters,
+    FIN: financeLetters,
+    "CONS+ANUL": ["P15"],
+    "CONS+EST": ["P14"],
+    "CONS+NFE": ["P13"],
+    "CONS+FISC": ["F10", "F11"],
+    "CONS+FISCV": ["F10"],
+    "CONS+TIT": ["F01", "F02", "F06", "F07"],
+    "CONS+USR": ["U02", "U04"],
+    "CONS+NOT": [],
+    "CONS+VEIC": [],
+    "CONS+REL": [],
+    "CONS+PAGAR": ["F09", "F07"],
+    AUT: [],
+    "FIN+TIT": ["F02", "F03", "F04", "F05", "F07", "F08", "F09", "K02v", "K02m", "K04m", "K05v", "K05m"],
+  };
+
+  const entries = Object.entries(categoriesWithEvidence).map(([categories, capabilities]) => ({
+    ...validEntry,
+    legacyProfileKey: categories,
+    userKind: categories === "GESTA" || categories === "AUT" ? "authority" : "company",
+    categories,
+    capabilities,
+  }));
+  const map = Mapping.parseLegacyProfileMap(profileMap(...entries));
+  assert.equal(map.entries.size, entries.length);
+  for (const entry of entries) {
+    assert.deepEqual(map.entries.get(`${entry.userKind}:${entry.legacyProfileKey}`)?.categories, entry.categories.split("+"));
+  }
+});
+
+test("B-LEG-M11-09 T-10: catálogo usa letras de origem ou a lista fechada do sistema novo", () => {
+  const withoutLegacyOrigin = {
+    "charging:entry_items": ["OPER", "LIB", "SUP", "GEST", "GESTA"],
+    "charging:cash_out": ["LIB", "SUP", "GEST"],
+    "charging:cash_out_approve": ["SUP", "GEST"],
+  };
+  const guarded = new Set<string>(Mapping.LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR.filter(Mapping.isGuardedLegacyPermission));
+
+  for (const [code, role] of Object.entries(Mapping.LEGACY_PROFILE_CATEGORY_ROLES)) {
+    if (!role) continue;
+    const permissions = LEGACY_ACCESS_ROLE_PERMISSIONS[role];
+    for (const permission of permissions.filter(Mapping.isGuardedLegacyPermission)) guarded.add(permission);
+    for (const [permission, codes] of Object.entries(withoutLegacyOrigin)) {
+      assert.equal(permissions.includes(permission), codes.includes(code), `${code}: ${permission}`);
+    }
+    assert.equal(permissions.includes("fiscal_documents:cancel"), false, code);
+  }
+
+  assert.deepEqual(Mapping.LEGACY_PERMISSIONS_WITHOUT_LEGACY_ORIGIN, withoutLegacyOrigin);
+  for (const permission of guarded) {
+    assert.notEqual(
+      Object.hasOwn(Mapping.LEGACY_PERMISSION_BACKING, permission),
+      Object.hasOwn(withoutLegacyOrigin, permission),
+      permission,
+    );
+  }
 });

@@ -55,6 +55,15 @@ export type YardTransferDestination = {
   readonly destinationSpotId: string;
 };
 
+/** Pátios da organização para onde o veículo pode ir, só com as vagas livres. Sem endereço, contagem, veículo ou valor. */
+export type YardTransferOption = {
+  readonly id: string;
+  readonly name: string;
+  readonly spots: ReadonlyArray<{ readonly id: string; readonly code: string; readonly vehicleClass: string; readonly covered: boolean }>;
+};
+
+export type YardTransferOptionsQuery = { readonly tenantId: string; readonly processId: string; readonly fromYardId: string };
+
 export type StartYardTransferInput = YardTransferDestination & {
   readonly reason: string;
   readonly authorization: ExitAuthorization;

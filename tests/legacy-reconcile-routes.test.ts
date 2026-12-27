@@ -19,7 +19,8 @@ test("B-LEG-M14-09 HTTP: relatório exige módulo+tela, recusa plataforma e devo
   const tenant = core.createTenant({ name: "Organização sintética", modules: [] });
   const user = core.createUser({ tenantId: tenant.id, name: "Usuário sintético", email: "synthetic@example.invalid", roles: ["finance"] });
   const report = reconcileLegacySnapshot(syntheticReconciliationSnapshot());
-  const service = new LegacyReconciliationService(new RouteReconciliationRepository(tenant.id, report), {
+  const repository = new RouteReconciliationRepository(tenant.id, report);
+  const service = new LegacyReconciliationService(repository, {
     listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
   });
   const app = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyReconciliationService: async () => service });
@@ -40,6 +41,29 @@ test("B-LEG-M14-09 HTTP: relatório exige módulo+tela, recusa plataforma e devo
     assert.equal(body.data.integritySha256, report.integritySha256);
     assert.equal(body.data.status, "ready");
     assert.deepEqual(Object.keys(body.data.dimensions).sort(), ["counts", "fiscal", "media", "money", "parity"]);
+    const original = body.data;
+    assert.equal(Object.hasOwn(original, "m05PayoutSummary"), false);
+    const summary = { version: 1, rowsRead: 8, rowsArchived: 7, draftsCreated: 3, issuesByCode: { M05_E01: 1, M05_E02: 2, M05_E03: 3, M05_E04: 4, M05_E05: 5, M05_E06: 6 } };
+    repository.checkpoint = { ...summary, privateField: "private-marker", issuesByCode: { ...summary.issuesByCode, privateField: "private-marker" } };
+    const withSummary = await (await fetch(`${base}${path}`, { headers })).json() as { data: typeof original & { m05PayoutSummary: unknown } };
+    assert.deepEqual(withSummary.data.m05PayoutSummary, summary);
+    assert.equal(JSON.stringify(withSummary).includes("private-marker"), false);
+    repository.secondVersion = true;
+    const selected = await (await fetch(`${base}${path}?version=legacy_reconciliation%402`, { headers })).json() as { data: { version: string; m05PayoutSummary: unknown; reports?: unknown } };
+    assert.equal(selected.data.version, "legacy_reconciliation@2");
+    assert.deepEqual(selected.data.m05PayoutSummary, summary);
+    assert.equal(selected.data.reports, undefined);
+    repository.secondVersion = false;
+    for (const invalidSummary of [
+      { ...summary, version: 2 }, { ...summary, rowsRead: -1 }, { ...summary, rowsArchived: 1.5 },
+      { ...summary, draftsCreated: "3" }, { ...summary, issuesByCode: { M05_E01: 1 } },
+      { ...summary, issuesByCode: { ...summary.issuesByCode, M05_E06: -1 } }, null, [],
+    ]) {
+      repository.checkpoint = invalidSummary;
+      const invalid = await (await fetch(`${base}${path}`, { headers })).json() as { data: typeof original };
+      assert.deepEqual(invalid.data, original);
+    }
+    repository.checkpoint = undefined;
     const serialized = JSON.stringify(body);
     for (const forbidden of ["row-1", "row-2", "settlement-1", "tenant_id", "storage_key", "base64", "payload"]) {
       assert.equal(serialized.includes(forbidden), false, forbidden);
@@ -64,15 +88,24 @@ test("B-LEG-M14-09 HTTP: relatório exige módulo+tela, recusa plataforma e devo
 });
 
 class RouteReconciliationRepository implements LegacyReconciliationRepository {
+  checkpoint: unknown;
+  secondVersion = false;
+  private readonly now = new Date();
   constructor(private readonly tenantId: string, private readonly report: ReturnType<typeof reconcileLegacySnapshot>) {}
 
   async save(): Promise<void> {}
 
+  async payoutSummary(tenantId: string, batchId: string) {
+    assert.equal(tenantId, this.tenantId);
+    assert.equal(batchId, this.report.batchId);
+    return this.checkpoint;
+  }
+
   async list(tenantId: string, batchId: string) {
     assert.equal(tenantId, this.tenantId);
     if (batchId !== this.report.batchId) return [];
-    const now = new Date();
-    return (["counts", "money", "fiscal", "media", "parity"] as const).map((dimension) => ({
+    const now = this.now;
+    const rows = (["counts", "money", "fiscal", "media", "parity"] as const).map((dimension) => ({
       id: randomUUID(),
       tenant_id: tenantId,
       import_batch_id: this.report.batchId,
@@ -84,7 +117,8 @@ class RouteReconciliationRepository implements LegacyReconciliationRepository {
       generated_by: null,
       created_at: now,
       updated_at: now,
-    })) as never;
+    }));
+    return (this.secondVersion ? [...rows, ...[...rows, { ...rows[0]!, dimension: "geography", result: { data: {}, blockers: [] } }].map((row) => ({ ...row, report_version: "legacy_reconciliation@2" }))] : rows) as never;
   }
 }
 

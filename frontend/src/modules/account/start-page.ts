@@ -1,6 +1,8 @@
 // B-CONFIGURACOES-USUARIO — a "Tela inicial": a lista é o próprio menu da pessoa (mesmo cálculo do shell), e a escolha só
 // vale enquanto a tela continuar nele. O servidor continua sendo a autoridade de acesso.
 import { buildSidebarNav, computeHiddenNavPaths } from "../../layouts/appSidebarNav";
+import { adaptBackendNavigationMenu } from "../navigation/navigation.adapter";
+import { getNavigationMenu } from "../navigation/navigation.service";
 import { getAccountPreferences, type AccountContext } from "./account.service";
 
 export type StartPageGroup = { readonly label: string; readonly items: readonly { readonly label: string; readonly path: string }[] };
@@ -32,15 +34,29 @@ export function startPageGroups(user: StartPageUser, menu: Menu = NO_MENU): read
   );
 }
 
+/** O mesmo menu do servidor que o shell usa: a tela fora dele abriria em "acesso não autorizado". */
+async function readMenu(context: AccountContext): Promise<Menu> {
+  const response = await getNavigationMenu(undefined, context);
+  return { items: adaptBackendNavigationMenu(response), governedPaths: response.metadata?.governedPaths ?? [] };
+}
+
+/** O menu só é pedido a quem escolheu uma tela inicial. */
+async function readChoice(context: AccountContext) {
+  const path = (await getAccountPreferences(context))?.startPage;
+  return path ? { path, menu: await readMenu(context) } : undefined;
+}
+
+/** A preferência só vale para tela que a pessoa pode abrir; sem preferência, sem acesso ou sem resposta, a do perfil. */
 export async function resolveStartRoute(context: AccountContext, user: StartPageUser, fallback: string): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const preferred = await Promise.race([
-    getAccountPreferences(context).then((preferences) => preferences?.startPage, () => undefined),
+  const chosen = await Promise.race([
+    readChoice(context).catch(() => undefined),
     new Promise<undefined>((resolve) => {
       timer = setTimeout(() => resolve(undefined), PREFERENCE_TIMEOUT_MS);
     }),
   ]);
   clearTimeout(timer);
-  const allowed = startPageGroups(user).some((group) => group.items.some((item) => item.path === preferred));
-  return preferred && allowed ? preferred : fallback;
+  if (!chosen) return fallback;
+  const allowed = startPageGroups(user, chosen.menu).some((group) => group.items.some((item) => item.path === chosen.path));
+  return allowed ? chosen.path : fallback;
 }

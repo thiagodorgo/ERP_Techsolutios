@@ -153,6 +153,15 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /yard-cash-sessions/cash-out-limit",
   ]),
 
+  // Correção, pelo Financeiro, de saída de caixa já fechado: o serviço recusa a saída de pátio fora do alcance.
+  ...area({
+    area: "caixa-do-patio", class: "SEPARA", owner: null,
+    reach: ["financial_entries:reverse"],
+    evidence: "tests/b-caixa-saidas-db.test.ts",
+  }, [
+    "POST /yard-cash-sessions/cash-outs/:cashOutId/finance-reverse",
+  ]),
+
   // Qual vistoria vale para qual veículo (F21): a regra de outro pátio não aparece e responde como a inexistente.
   ...area({
     area: "aplicabilidade-de-vistoria", class: "SEPARA", owner: null,
@@ -371,6 +380,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "DELETE /impound-processes/:processId/spot",
     "POST /impound-processes/:processId/spot/move",
     "GET /impound-processes/yard-transfers",
+    "GET /impound-processes/:processId/yard-transfer-options",
     "POST /impound-processes/:processId/yard-transfers/:transferId/receive",
     "POST /impound-processes/:processId/yard-transfers/:transferId/cancel",
   ]),
@@ -633,6 +643,13 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["impound:read", "screen:patios.auctions"],
+    evidence: "tests/b-leg-m06-06-pickup-report-db.test.ts",
+  }, [
+    "GET /auction-pickups",
+  ]),
+  ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
     reach: ["auction:send_lot", "impound:read"],
     evidence: "tests/auction-lot-dispatch-db.test.ts",
   }, [
@@ -840,6 +857,13 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores por origem. Recorta de fato por pátio (where no serviço),
   // então nasce SEPARA; o portão real (`read` + `read_yard`) continua no requirePermission da rota.
+  ...area({
+    area: "acervo-antigo", class: "SEPARA", owner: null,
+    reach: ["impound:read", "legacy_archive:read", "legacy_archive:read_yard"],
+    evidence: "tests/b-leg-m02-15c-process-inspections-db.test.ts",
+  }, [
+    "GET /legacy-archive/processes/:processId/inspections",
+  ]),
   ...area({
     area: "acervo-antigo", class: "SEPARA", owner: null,
     reach: ["legacy_archive:read", "legacy_archive:read_yard"],

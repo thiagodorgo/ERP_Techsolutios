@@ -798,7 +798,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
   },
   // B-LEG-M13-03 F2 — Estoque em custódia (dinheiro). O menu usa ANY em requiredPermissions, por isso só a permissão de
-  // valores entra: com reports:read na lista, o Operador ganharia o item. actionPermissions é a própria chave de tela.
+  // valores entra nela: com reports:read na lista, o Operador ganharia o item. reports:read vai em requiredAllPermissions, como na rota.
+  // actionPermissions é a própria chave de tela.
   {
     id: "reports.stock",
     label: "Estoque em custódia",
@@ -811,9 +812,28 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["reports:money:read"],
     actionPermissions: ["screen:reports.stock"],
     requiredScreenPermissions: ["screen:reports.stock"],
+    requiredAllPermissions: ["reports:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/reports/stock"],
+  },
+  // B-LEG-M13-04 04c — Faturamento por veículo (dinheiro): a mesma régua do Estoque em custódia, com a chave própria.
+  {
+    id: "reports.billing",
+    label: "Faturamento",
+    description: "Faturamento dos pátios por veículo, com os itens de cada valor.",
+    path: "/relatorios/faturamento",
+    icon: "ReceiptText",
+    group: "tenant",
+    order: 276,
+    status: "implemented",
+    requiredPermissions: ["reports:money:read"],
+    actionPermissions: ["screen:reports.billing"],
+    requiredScreenPermissions: ["screen:reports.billing"],
+    requiredAllPermissions: ["reports:read"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/reports/billing", "GET /api/v1/reports/billing/export", "GET /api/v1/reports/billing/exports/:exportJobId"],
   },
   // Ω5P PR-15a + B-LEG-M06-01 01c-R — Leilões: a VISIBILIDADE do menu volta a impound:read puro (paridade byte a byte
   // com a main — D-DONO-1512-GESTOR-VE-LEILOES: nenhum dos 17 papéis perde a tela). Papéis ERP entram por
@@ -1091,6 +1111,24 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/authority-credentials/:credentialId/revoke",
       "POST /api/v1/authority-credentials/:credentialId/photo-upload",
     ],
+  },
+  // B-LEG-M09-02 (02b) — Órgãos e unidades e Jurisdições na mesma tela: basta uma das duas leituras (o menu usa ANY em
+  // requiredPermissions) E a chave própria. actionPermissions é a própria chave, para a derivação não ampliar quem vê. Sem
+  // relatedEndpoints: as rotas são divididas com outras telas e seguem só com a permissão de cada uma.
+  {
+    id: "registry.authorityUnits",
+    label: "Órgãos e unidades",
+    description: "Órgãos, unidades e subunidades das autoridades, e as jurisdições.",
+    path: "/cadastros/orgaos-unidades",
+    icon: "Landmark",
+    group: "tenant",
+    order: 511,
+    status: "implemented",
+    requiredPermissions: ["authority_units:read", "jurisdiction:read"],
+    actionPermissions: ["screen:registry.authorityUnits"],
+    requiredScreenPermissions: ["screen:registry.authorityUnits"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
   },
   {
     id: "registry.vehicles",

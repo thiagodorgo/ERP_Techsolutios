@@ -6,6 +6,7 @@ import { ApiError } from "../../../../services/api/client";
 import { getYardOccupancy, listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem, YardSpotItem } from "../../yards/yards.types";
 import { allocateSpot, moveSpot } from "../processes.service";
+import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "../yard-transfer.messages";
 import type { ProcessesApiContext } from "../processes.types";
 
 // Movimentação de vaga (impound:allocate) a partir do DOSSIÊ (process-centric): escolhe pátio + vaga LIVRE.
@@ -27,9 +28,9 @@ export function SpotPickerSelectors({
   onRetryYards,
   onRetrySpots,
 }: {
-  readonly yards: readonly YardItem[];
+  readonly yards: readonly Pick<YardItem, "id" | "name">[];
   readonly yardId: string;
-  readonly spots: readonly YardSpotItem[];
+  readonly spots: readonly Pick<YardSpotItem, "id" | "code" | "vehicleClassLabel" | "covered">[];
   readonly spotId: string;
   readonly loadingYards: boolean;
   readonly loadingSpots: boolean;
@@ -264,7 +265,8 @@ export function messageFor(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.reason === "exit_blocked_by_renajud") return "Veículo com Renajud ativo não pode mudar de pátio. Escolha uma vaga neste mesmo pátio.";
     if (err.reason === "spot_process_mismatch") return "Esta vaga está ocupada por outro veículo. Atualize a tela e tente de novo.";
-    if (err.reason === "yard_transfer_unavailable") return "O veículo continua neste pátio. Para mudar de pátio, chame o Gestor de unidade.";
+    if (err.reason === "yard_transfer_unavailable") return "O veículo continua neste pátio. Para mudar de pátio, use Registrar saída, Outro pátio da empresa.";
+    if (err.reason === "yard_transfer_in_transit") return YARD_TRANSFER_IN_TRANSIT_MESSAGE;
     if (err.reason === "process_left_yard") return "O veículo já saiu do pátio e não ocupa vaga. Atualize a tela.";
     if (err.status === 409) return "A vaga não está mais livre ou o processo já está estacionado. Recarregue e tente novamente.";
     if (err.status === 422) return "Movimentação não permitida para o estado atual do processo.";

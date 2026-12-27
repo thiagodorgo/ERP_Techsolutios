@@ -4,6 +4,7 @@ import type { LegacyReconciliationResult, Prisma } from "@prisma/client";
 import type { LegacyReconciliationReport } from "./reconciliation.types.js";
 
 export interface LegacyReconciliationRepository {
+  payoutSummary?(tenantId: string, batchId: string): Promise<unknown>;
   geographicComparisons?(tenantId: string, batchId: string, projection?: import("./importers/geographic.js").LegacyGeographyProjection): Promise<NonNullable<import("./reconciliation.types.js").LegacyReconciliationSnapshot["geography"]>>;
   save(tenantId: string, actorUserId: string | null, report: LegacyReconciliationReport): Promise<void>;
   list(tenantId: string, batchId: string): Promise<readonly LegacyReconciliationResult[]>;

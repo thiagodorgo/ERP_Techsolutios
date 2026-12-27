@@ -19,6 +19,7 @@ import {
   type ImpoundDocumentTransaction,
   type ImpoundDocumentType,
   type ImpoundProcessDocument,
+  type RepairPresentationDocumentSubject,
   type IssuedDocumentPrint,
   type JudicialReleaseDocumentSubject,
 } from "./impound.document.types.js";
@@ -168,6 +169,9 @@ export class ImpoundDocumentService {
   ): Promise<IssuedDocumentPrint> {
     const validProcessId = await this.requireProcess(actor, processId);
     this.assertInspectionDocumentAccess(actor, documentType);
+    const expectedPresentationId = documentType === "REPAIR_PRESENTATION_TERM" && selectors.presentationId !== undefined
+      ? parseRequiredUuid(selectors.presentationId, "presentation_id").toLowerCase()
+      : undefined;
 
     if (selectors.documentId !== undefined) {
       const validDocumentId = parseRequiredUuid(selectors.documentId, "documentId");
@@ -188,6 +192,12 @@ export class ImpoundDocumentService {
       const people = await this.resolvePrintPersonalData(actor, validProcessId, documentType);
       return this.repository.runInTransaction(actor.tenantId, async (tx) => {
         if (documentType === "ENTRY_INSPECTION_TERM") await tx.assertEntryScope(actor, validProcessId);
+        if (expectedPresentationId !== undefined) {
+          const subject = await this.requireSamePresentation(tx, actor.tenantId, validProcessId, expectedPresentationId);
+          // O pedido certo não basta: o documento guardado também tem de ser desta obrigação, na versão atual dela.
+          const origin = frozen.payload.sourceAct as { readonly id?: unknown; readonly version?: unknown } | undefined;
+          if (origin?.id !== subject.id || origin?.version !== subject.version) throw presentationChanged();
+        }
         return this.registerPrint(tx, actor, validProcessId, documentType, frozen, people.partyId, people.withPersonalData);
       });
     }
@@ -225,6 +235,9 @@ export class ImpoundDocumentService {
           sourceAct: { kind: "CUSTODY_PROCESS", id: validProcessId, version: source.sourceVersion },
           documentFields: source.fields,
         });
+      } else if (expectedPresentationId !== undefined) {
+        // A comparação e o retrato saem da mesma leitura, antes de qualquer escrita.
+        payload = repairTermPayload(await this.requireSamePresentation(tx, actor.tenantId, validProcessId, expectedPresentationId));
       } else {
         if (!legacyPayload) throw new Error("missing document payload");
         payload = legacyPayload;
@@ -239,6 +252,19 @@ export class ImpoundDocumentService {
       });
       return this.registerPrint(tx, actor, validProcessId, documentType, document, people.partyId, people.withPersonalData);
     });
+  }
+
+  private async requireSamePresentation(
+    tx: ImpoundDocumentTransaction,
+    tenantId: string,
+    processId: string,
+    expectedId: string,
+  ): Promise<RepairPresentationDocumentSubject> {
+    const subject = await tx.findRepairPresentationSubject(tenantId, processId);
+    if (subject?.id?.toLowerCase() !== expectedId) {
+      throw presentationChanged();
+    }
+    return subject;
   }
 
   // ── Etiqueta QR assinada e opaca ───────────────────────────────────────────────────────────────────────────
@@ -293,10 +319,7 @@ export class ImpoundDocumentService {
         if (!presentation) {
           throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "repair_presentation_not_found", "Repair presentation term requires a for-repair presentation obligation.");
         }
-        return assertSafeDocumentPayload({
-          dueAt: presentation.dueAt.toISOString(),
-          presentedAt: presentation.presentedAt?.toISOString() ?? null,
-        });
+        return repairTermPayload(presentation);
       }
       // Estes termos só nascem pela emissão transacional, nunca pelo POST genérico de documentos.
       case "DRIVER_TERM":
@@ -401,6 +424,19 @@ export class ImpoundDocumentService {
     }
     return process.id;
   }
+}
+
+function presentationChanged(): ImpoundDocumentError {
+  return new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "presentation_changed", "The repair presentation changed. Reload before printing.");
+}
+
+function repairTermPayload(presentation: RepairPresentationDocumentSubject): DocumentPayload {
+  return assertSafeDocumentPayload({
+    dueAt: presentation.dueAt.toISOString(),
+    presentedAt: presentation.presentedAt?.toISOString() ?? null,
+    // De qual obrigação, e de qual versão dela, este retrato saiu. Não vai para o papel.
+    ...(presentation.id ? { sourceAct: { kind: "REPAIR_PRESENTATION", id: presentation.id, version: presentation.version } } : {}),
+  });
 }
 
 async function resolveDefaultResponsibleAgentIdentity(

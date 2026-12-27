@@ -2304,6 +2304,15 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     return this.withSamePersonException({ id: randomUUID(), tenantId: input.tenantId, processId: input.processId, soldRound, act: "PICKUP_AUTHORIZATION_REPLACEMENT", authorizationId: replacementId, reason: exceptionReason, actorId: input.actorId, occurredAt: input.occurredAt }, work);
   }
 
+  findRecordedPickup(tenantId: string, processId: string) {
+    const pickup = this.pickups.find((row) => row.tenantId === tenantId && row.processId === processId);
+    if (!pickup) return undefined;
+    const authorization = this.pickupAuthorizations.find((row) =>
+      row.tenantId === tenantId && row.processId === processId && row.id === pickup.authorizationId);
+    if (!authorization) throw new Error("auction_pickup_authorization_missing");
+    return { pickup, authorization };
+  }
+
   async getPickupState(tenantId: string, processId: string): Promise<AuctionPickupState> {
     return {
       authorization: this.currentPickupAuthorization(tenantId, processId),

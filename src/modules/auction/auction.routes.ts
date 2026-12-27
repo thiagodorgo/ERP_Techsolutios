@@ -5,6 +5,7 @@ import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { AuctionPickupReportController, type AuctionPickupReportServiceResolver } from "./auction-pickup-report.controller.js";
 import { AuctionController, AuctionEventController, type AuctionServiceResolver } from "./auction.controller.js";
 import type { AuctionEventService } from "./auction.service.js";
 import { createDefaultAuctionEventService } from "./auction.service.js";
@@ -49,6 +50,7 @@ export function createAuctionRouter(
   resolveEventService: () => Promise<AuctionEventService> = createDefaultAuctionEventService,
   // B-LEG-M06-09 (F1): default preserva `createAuctionRouter()` sem argumentos (src/app.ts) intocado.
   resolveDispatchService: AuctionLotDispatchServiceResolver = createDefaultAuctionLotDispatchService,
+  resolvePickupReportService?: AuctionPickupReportServiceResolver,
 ): Router {
   const router = Router();
   const controller = new AuctionController(resolveService);
@@ -56,6 +58,7 @@ export function createAuctionRouter(
   const eventController = new AuctionEventController(resolveEventService, resolveService);
   const settlementController = new AuctionSettlementController(resolveSettlementService);
   const dispatchController = new AuctionLotDispatchController(resolveDispatchService);
+  const pickupReportController = new AuctionPickupReportController(resolvePickupReportService);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -68,6 +71,10 @@ export function createAuctionRouter(
   const eventRead = requirePermission(AUCTION_PERMISSIONS.read);
   const eventManage = requirePermission(AUCTION_PERMISSIONS.manage);
   const sendLot = requirePermission(AUCTION_PERMISSIONS.sendLot);
+  // A relação aplica reports:money:read na própria projeção e preserva sold_amount: null sem a chave.
+  router.get("/auction-pickups", legacyEventScreen, eventRead, handleAsyncRoute(async (request, response) => {
+    sendResult(response, await pickupReportController.list(request));
+  }));
   router.post("/auction-events", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.create(request))));
   router.get("/auction-events", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>

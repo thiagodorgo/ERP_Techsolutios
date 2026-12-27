@@ -322,6 +322,8 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
       list: async () => ({ items: [processo], total: 1, limit: 20, offset: 0 }),
       getDetail: async () => ({ process: processo, legalRestrictions: [], operationalProfile: perfilOperacional }),
       updateOperationalProfile: async () => perfilOperacional,
+      // Lista de pátios de destino, com valores plantados que a resposta tem de descartar.
+      listYardTransferOptions: async () => [{ ...uniaoRica(), id: randomUUID(), name: "Pátio 2", spots: [{ ...uniaoRica(), code: "A1" }] }],
       // Forma real: contagem de processos por etapa, não dinheiro (registrada na quarentena por causa do nome "total").
       auctionFunnel: async () => ({
         stages: [{ status: "AUCTION_ELIGIBLE", count: 3 }], total: 3,

@@ -77,10 +77,12 @@ const FiliaisPage = lazy(() => import("./modules/registry/branches/pages/Filiais
 const FinancialInstitutionsPage = lazy(() => import("./modules/registry/financial-institutions/pages/FinancialInstitutionsPage").then((m) => ({ default: m.FinancialInstitutionsPage })));
 const AuthorityCredentialsPage = lazy(() => import("./modules/registry/authority-credentials/pages/AuthorityCredentialsPage").then((m) => ({ default: m.AuthorityCredentialsPage })));
 const FornecedoresPage = lazy(() => import("./modules/registry/suppliers/pages/FornecedoresPage").then((m) => ({ default: m.FornecedoresPage })));
+const AuthorityUnitsPage = lazy(() => import("./modules/registry/authority-units/pages/AuthorityUnitsPage").then((m) => ({ default: m.AuthorityUnitsPage })));
 const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").then((m) => ({ default: m.TagsPage })));
 const FinancialClassificationsPage = lazy(() => import("./modules/registry/financial-classifications/pages/FinancialClassificationsPage").then((m) => ({ default: m.FinancialClassificationsPage })));
 const ProcessMovementsPage = lazy(() => import("./modules/process-reports/pages/ProcessMovementsPage").then((m) => ({ default: m.ProcessMovementsPage })));
 const StockCustodyPage = lazy(() => import("./modules/stock-custody/pages/StockCustodyPage").then((m) => ({ default: m.StockCustodyPage })));
+const BillingReportPage = lazy(() => import("./modules/billing-report/BillingReportPage").then((m) => ({ default: m.BillingReportPage })));
 const RemovalsPage = lazy(() => import("./modules/process-reports/pages/RemovalsPage").then((m) => ({ default: m.RemovalsPage })));
 const VehicleTypesPage = lazy(() => import("./modules/registry/vehicle-types/pages/VehicleTypesPage").then((m) => ({ default: m.VehicleTypesPage })));
 const CitiesPage = lazy(() => import("./modules/registry/cities/pages/CitiesPage").then((m) => ({ default: m.CitiesPage })));
@@ -573,6 +575,28 @@ export function App() {
                     <PermissionGuard permissions={["screen:reports.stock"]}>
                       <StockCustodyPage />
                     </PermissionGuard>
+                  </PermissionGuard>
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/relatorios/faturamento"
+              element={
+                <PermissionGuard permissions={["reports:read"]}>
+                  <PermissionGuard permissions={["reports:money:read"]}>
+                    <PermissionGuard permissions={["screen:reports.billing"]}>
+                      <BillingReportPage />
+                    </PermissionGuard>
+                  </PermissionGuard>
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/cadastros/orgaos-unidades"
+              element={
+                <PermissionGuard permissions={["authority_units:read", "jurisdiction:read"]}>
+                  <PermissionGuard permissions={["screen:registry.authorityUnits"]}>
+                    <AuthorityUnitsPage />
                   </PermissionGuard>
                 </PermissionGuard>
               }

@@ -311,11 +311,19 @@ export type LegacySplitText = {
   readonly value: string;
 };
 
+/** CA-46 — caso só contado no relatório por organização e motivo: não vira espera nem pendência gravada. */
+export type PlannedReport = {
+  readonly reason: string;
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+};
+
 export type LegacyPeoplePlan = {
   readonly parties: readonly PlannedParty[];
   readonly holds: readonly PlannedHold[];
   readonly bankAccountHolds: readonly PlannedBankAccountHold[];
   readonly splitTexts: readonly LegacySplitText[];
+  readonly reports: readonly PlannedReport[];
 };
 export type LegacyEntryPartiesPlan = LegacyPeoplePlan;
 export type LegacyDocumentPartiesPlan = LegacyPeoplePlan;
@@ -598,8 +606,8 @@ function deduplicateCandidates(candidates: readonly RoleCandidate[]): readonly P
   return parties;
 }
 
-function emptyPlan(): { parties: PlannedParty[]; holds: PlannedHold[]; bankAccountHolds: PlannedBankAccountHold[]; splitTexts: LegacySplitText[] } {
-  return { parties: [], holds: [], bankAccountHolds: [], splitTexts: [] };
+function emptyPlan(): { parties: PlannedParty[]; holds: PlannedHold[]; bankAccountHolds: PlannedBankAccountHold[]; splitTexts: LegacySplitText[]; reports: PlannedReport[] } {
+  return { parties: [], holds: [], bankAccountHolds: [], splitTexts: [], reports: [] };
 }
 
 // §3.6 — veiculos: OWNER (ve_prop), DRIVER (ve_condutor, rótulo D4), ATTORNEY (ve_tem_procurador S + nome).
@@ -642,14 +650,82 @@ export function planLegacyEntryParties(rows: readonly LegacyM08Row[]): LegacyEnt
   return plan;
 }
 
+// F10-ORDEM/CA-46 — índice dos veículos da entrada já sanitizada, por código de empresa + ve_id.
+// No sistema antigo ve_id é a chave da tabela de veículos, única no banco inteiro: o índice separa por
+// empresa para que a ficha adicional resolva o veículo DENTRO da mesma empresa e nunca em outra.
+export type LegacyM08VehicleIndex = ReadonlyMap<string, ReadonlyMap<string, LegacyM08Row>>;
+
+export function indexLegacyM08Vehicles(vehicleRows: readonly LegacyM08Row[]): Map<string, Map<string, LegacyM08Row>> {
+  const index = new Map<string, Map<string, LegacyM08Row>>();
+  for (const row of vehicleRows) {
+    const vehicleId = text(row.ve_id);
+    if (vehicleId.trim().length === 0) continue;
+    const organizationCode = text(row.ve_empresa);
+    const byVehicle = index.get(organizationCode);
+    if (byVehicle === undefined) index.set(organizationCode, new Map([[vehicleId, row]]));
+    else if (!byVehicle.has(vehicleId)) byVehicle.set(vehicleId, row);
+  }
+  return index;
+}
+
+export function resolveLegacyM08Vehicle(index: LegacyM08VehicleIndex | undefined, organizationCode: string, vehicleId: string): LegacyM08Row | undefined {
+  if (index === undefined) return undefined;
+  const id = text(vehicleId);
+  if (id.trim().length === 0) return undefined;
+  return index.get(text(organizationCode))?.get(id);
+}
+
+// Papel INTEIRAMENTE em branco (nenhum campo vea_comprador_* preenchido) não passa por legacyDocument,
+// que hoje trata vazio como inválido (plano, C-46).
+const LEGACY_M08_BUYER_COLUMNS = [
+  "vea_comprador_nome", "vea_comprador_cpfcnpj", "vea_comprador_end", "vea_comprador_end_num",
+  "vea_comprador_end_compl", "vea_comprador_bairro", "vea_comprador_cidade", "vea_comprador_uf",
+  "vea_comprador_cep", "vea_comprador_rg", "vea_comprador_email", "vea_comprador_fone",
+] as const;
+
+export function isBlankBuyer(row: LegacyM08Row): boolean {
+  return LEGACY_M08_BUYER_COLUMNS.every((column) => !hasText(row[column]));
+}
+
+// "Foi a leilão" = situação 7, 8, 11, 20 ou 21, ou número de leilão preenchido, lido da ficha do veículo.
+const LEGACY_M08_AUCTION_SITUATIONS: ReadonlySet<string> = new Set(["7", "8", "11", "20", "21"]);
+export function wentToAuction(vehicle: LegacyM08Row | undefined): boolean {
+  if (vehicle === undefined) return false;
+  return LEGACY_M08_AUCTION_SITUATIONS.has(text(vehicle.ve_status).trim()) || hasText(vehicle.ve_leilao_num);
+}
+
+// A saída só vem de ve_data_saida pelo leitor vigente de datas; NUNCA se deduz saída de valor ou de
+// número de leilão. Data vazia ou inválida para o leitor → sem saída (a ficha fica a conferir).
+export function hasLegacyVehicleExit(vehicle: LegacyM08Row | undefined): boolean {
+  return vehicle !== undefined && parseLegacyEntryDate(vehicle.ve_data_saida) !== null;
+}
+
+/** Chave do relatório por organização: comprador em branco que foi a leilão e já saiu — só contado, sem espera. */
+export const LEGACY_M08_BUYER_AUCTION_EXITED_REPORT = "COMPRADOR_LEILAO_COM_SAIDA";
+
 // §3.6 — veiculos_adicional: BUYER (vea_comprador_*). O e-mail do comprador é de outro módulo (M01,
 // fora da §3.6 regra 5) e este planner não o projeta como contato.
-export function planLegacyBuyers(rows: readonly LegacyM08Row[]): LegacyBuyersPlan {
+// CA-46 — comprador em branco classifica pelo veículo da MESMA empresa: sem veículo resolvido fica a
+// evidência do vínculo não resolvido (a conferir); sem leilão não há pendência; com leilão e saída
+// conta só no relatório; com leilão e sem saída a ficha fica a conferir. Dado preenchido sem nome
+// preserva o caso já existente (PESSOA_SEM_NOME).
+export function planLegacyBuyers(rows: readonly LegacyM08Row[], vehicles?: LegacyM08VehicleIndex): LegacyBuyersPlan {
   const plan = emptyPlan();
   const candidates: RoleCandidate[] = [];
   for (const row of rows) {
     const organizationCode = text(row.vea_empresa);
     const sourceKey = text(row.vea_id);
+    const vehicle = resolveLegacyM08Vehicle(vehicles, organizationCode, text(row.vea_id_veic));
+    if (isBlankBuyer(row) && vehicle === undefined) {
+      plan.holds.push({ code: "ORPHAN_PARENT", severity: "review", reason: "ficha_adicional_sem_veiculo_no_legado", column: "vea_id_veic", sourceTable: "veiculos_adicional", sourceKey });
+      continue;
+    }
+    if (isBlankBuyer(row) && !wentToAuction(vehicle)) continue;
+    if (isBlankBuyer(row)) {
+      if (hasLegacyVehicleExit(vehicle)) plan.reports.push({ reason: LEGACY_M08_BUYER_AUCTION_EXITED_REPORT, sourceTable: "veiculos_adicional", sourceKey });
+      else plan.holds.push({ code: "NO_EXIT_DATE", severity: "review", reason: "comprador_em_branco_leilao_sem_saida_no_legado", column: "ve_data_saida", sourceTable: "veiculos_adicional", sourceKey });
+      continue;
+    }
     const buyer = personFromPrefix(row, "vea_comprador", "vea_comprador_cpfcnpj", organizationCode, "veiculos_adicional", sourceKey, null, "BUYER", undefined, "ve_data_entrada", { readEmail: false });
     if (hasText(row.vea_comprador_nome)) candidates.push(buyer.candidate);
     plan.holds.push(...buyer.holds);

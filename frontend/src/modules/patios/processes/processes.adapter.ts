@@ -60,7 +60,11 @@ import type {
   VehicleLookupRestriction,
   VehicleLookupStatus,
   VehicleLookupVehicle,
+  YardTransferOption,
+  YardTransferStarted,
+  YardTransferView,
 } from "./processes.types";
+import { getVehicleClassLabel } from "../yards/yards.adapter";
 
 type ChipTone = "default" | "success" | "warning" | "danger" | "info" | "pending" | "audit";
 
@@ -921,13 +925,65 @@ function adaptExitView(item: Record<string, unknown>, processId: string): Pick<P
   };
 }
 
+function adaptYardTransferView(input: unknown): YardTransferView | null {
+  const item = readRecord(input);
+  const [id, processId, fromYardId, toYardId, startedAt] = ["id", "processId", "fromYardId", "toYardId", "startedAt"].map((key) => readString(item, [key]));
+  if (!item || !id || !processId || !fromYardId || !toYardId || !startedAt) return null;
+  return {
+    id,
+    processId,
+    vehiclePlate: readString(item, ["vehiclePlate"]) ?? null,
+    vehicleBrand: readString(item, ["vehicleBrand"]) ?? null,
+    vehicleModel: readString(item, ["vehicleModel"]) ?? null,
+    fromYardId,
+    fromYardName: readString(item, ["fromYardName"]) ?? "Não informado",
+    toYardId,
+    toYardName: readString(item, ["toYardName"]) ?? "Não informado",
+    toSpotCode: readString(item, ["toSpotCode"]) ?? "Não informada",
+    authorizedByName: readString(item, ["authorizedByName"]) ?? null,
+    startedAt,
+  };
+}
+
+/** null = resposta fora do contrato (nunca "nenhuma troca"). */
+export function adaptYardTransfersResponse(response: unknown): YardTransferView[] | null {
+  const rows = readArray(readRecord(response)?.data);
+  return rows ? rows.map(adaptYardTransferView).filter((item): item is YardTransferView => item !== null) : null;
+}
+
+/** null = resposta fora do contrato (nunca "nenhum pátio"). */
+export function adaptYardTransferOptions(response: unknown): YardTransferOption[] | null {
+  const rows = readArray(readRecord(readRecord(response)?.data)?.yards);
+  if (!rows) return null;
+  return rows.flatMap((row): YardTransferOption[] => {
+    const yard = readRecord(row);
+    const [id, name] = [readString(yard, ["id"]), readString(yard, ["name"])];
+    if (!id || !name) return [];
+    const spots = (readArray(yard?.spots) ?? []).flatMap((item) => {
+      const spot = readRecord(item);
+      const [spotId, code] = [readString(spot, ["id"]), readString(spot, ["code"])];
+      return spotId && code ? [{ id: spotId, code, vehicleClassLabel: getVehicleClassLabel(readString(spot, ["vehicleClass"])), covered: spot?.covered === true }] : [];
+    });
+    return [{ id, name, spots }];
+  });
+}
+
+export function adaptYardTransferStarted(response: unknown): YardTransferStarted | null {
+  const data = readRecord(readRecord(response)?.data);
+  const id = readString(data, ["id"]);
+  const processId = readString(data, ["processId"]);
+  return id && processId && readString(data, ["status"]) === "IN_TRANSIT" ? { id, processId } : null;
+}
+
 function adaptDetail(input: unknown): ProcessDetail | null {
   const base = adaptListItem(input);
   const item = readRecord(input);
   if (!base || !item) return null;
+  const yardTransfer = adaptYardTransferView(item.yardTransfer);
   return {
     ...base,
     ...adaptExitView(item, base.id),
+    ...(yardTransfer ? { yardTransfer } : {}),
     vehicleChassis: readString(item, ["vehicleChassis", "vehicle_chassis"]) ?? null,
     vehicleRenavam: readString(item, ["vehicleRenavam", "vehicle_renavam"]) ?? null,
     vehicleBrand: readString(item, ["vehicleBrand", "vehicle_brand"]) ?? null,

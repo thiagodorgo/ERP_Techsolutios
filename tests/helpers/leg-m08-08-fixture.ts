@@ -91,8 +91,10 @@ export function buildLegM0808Fixture(options: { readonly organizations: readonly
     partiesReused: 0,
     autoMerges: 0,
     suggestions: 1,
-    held: 13,
-    byReason: { TABELA_SEM_USO_NO_CODIGO: 1, DOCUMENTO_INVALIDO: 7, PESSOA_SEM_NOME: 5 },
+    // CA-46: a linha adicional em branco da fixture (vea_id_veic vazio) não passa mais por
+    // legacyDocument/PESSOA_SEM_NOME (2 blocking); vira 1 espera review de vínculo não resolvido.
+    held: 12,
+    byReason: { TABELA_SEM_USO_NO_CODIGO: 1, DOCUMENTO_INVALIDO: 6, ORPHAN_PARENT: 1, PESSOA_SEM_NOME: 4 },
   }]));
   byOrganization["(sem empresa)"] = {
     entries: 6,

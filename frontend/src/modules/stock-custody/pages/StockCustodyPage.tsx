@@ -42,7 +42,7 @@ export function StockCustodyPage() {
 
 const NARROW = "(max-width: 1180px)";
 
-function useNarrowScreen(): boolean {
+export function useNarrowScreen(): boolean {
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(NARROW).matches);
   useEffect(() => {
     const query = window.matchMedia(NARROW);
@@ -206,7 +206,7 @@ function StockFilterCard({ filters, yards, vehicleTypes, onFilters }: StockCusto
   );
 }
 
-function FilterSelect(props: { readonly id: string; readonly label: string; readonly all: string; readonly value?: string; readonly options: readonly StockOption[]; readonly onChange: (value: string | undefined) => void }) {
+export function FilterSelect(props: { readonly id: string; readonly label: string; readonly all: string; readonly value?: string; readonly options: readonly StockOption[]; readonly onChange: (value: string | undefined) => void }) {
   return (
     <div className="pat-filter-field">
       <label htmlFor={props.id}>{props.label}</label>
@@ -413,7 +413,7 @@ function nameOf(options: readonly StockOption[], id: string): string { return op
 function vehicles(value: number): string { return `${integer(value)} ${value === 1 ? "veículo" : "veículos"}`; }
 function integer(value: number): string { return value.toLocaleString("pt-BR"); }
 /** Forma curta do valor do servidor, só para caber embaixo da barra; o valor inteiro vai no texto acessível. */
-function shortMoney(value: string, currency: string): string {
+export function shortMoney(value: string, currency: string): string {
   const amount = Number(value);
   if (!Number.isFinite(amount)) return "—";
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency, notation: "compact", maximumFractionDigits: 1 }).format(amount);

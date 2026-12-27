@@ -93,6 +93,18 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
       const ctx: CashOutPaymentTransaction = {
         lockCashOutLimit: (tenant) => acquireNamedLockExclusive(tx, `cash_out_limit:${tenant}`),
         findOpenForUpdate: cash.findOpenForUpdate,
+        // Correção do Financeiro (D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA): espelho do `findOpenForUpdate`
+        // para a sessão original FECHADA — mesma trava FOR UPDATE, outra exigência de estado.
+        findClosedSessionForUpdate: async (tenant, sessionId) => {
+          const rows = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM financial_cash_sessions
+             WHERE tenant_id = ${tenant}::uuid AND id = ${sessionId}::uuid AND status = 'closed'
+             FOR UPDATE
+          `;
+          if (rows.length !== 1) return undefined;
+          const row = await tx.financialCashSession.findUnique({ where: { tenant_id_id: { tenant_id: tenant, id: sessionId } } });
+          return row ? map(row) : undefined;
+        },
         findSessionWithYard: cash.findSessionWithYard,
         lockActorScope: async (_tenant, user) => { await fin.lockActorYardScope(user); },
         canAccessYard: cash.canAccessYard,
@@ -224,6 +236,30 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
           reverseDrawerEntry(tenant, session, requestId, entryId, user, reason, now, "out"),
         reverseCashInEntry: (tenant, session, requestId, entryId, user, reason, now) =>
           reverseDrawerEntry(tenant, session, requestId, entryId, user, reason, now, "in"),
+        /**
+         * Correção do Financeiro sobre gaveta JÁ FECHADA: as mesmas conferências do estorno de balcão
+         * (pedido × lançamento × sessão, sob FOR UPDATE), mas a sessão original tem de estar FECHADA e o
+         * contra-lançamento nasce SEM sessão (`withoutCashSession: true`, opção existente do
+         * `reverseEntryInUnit`) — o fechamento e seus totais congelados não são tocados, e o valor cai no
+         * dia do acerto, com o ator autenticado e o motivo gravados no lançamento inverso.
+         */
+        reverseClosedCashOutEntry: async (tenant, session, requestId, entryId, user, reason, now) => {
+          const period = deriveCompetencia(now);
+          await fin.assertPeriodOpenShared(period, periodClosedError);
+          const entry = await fin.entries.findByIdForUpdate(tenant, entryId);
+          if (!entry || entry.cashOutRequestId !== requestId || entry.accountId !== session.accountId ||
+              entry.yardId !== session.yardId || entry.cashSessionId !== session.id ||
+              entry.direction !== "out" || entry.paymentMethod !== "cash" || entry.deletedAt != null) {
+            throw new FinancialCashSessionError(409, "cash_out_entry_mismatch", "O lançamento não pertence à saída.");
+          }
+          if (session.status !== "closed") throw new FinancialCashSessionError(409, "cash_session_open", "O caixa original não está fechado."); // CASH_OUT_CORRECTION_CLOSED_SESSION
+          const { counter } = await reverseEntryInUnit(fin, {
+            tenantId: tenant, userId: user, entryId, occurredAt: now, competencia: period,
+            description: `Estorno de ${entryId}. Motivo: ${reason}`,
+            undo: { reason }, withoutCashSession: true,
+          });
+          return counter.id;
+        },
         markCashOutReversed: async (tenant, requestId, entryId) => {
           const updated = await tx.cashOutRequest.updateMany({
             where: { tenant_id: tenant, id: requestId, entry_id: entryId, status: "paid", deleted_at: null },

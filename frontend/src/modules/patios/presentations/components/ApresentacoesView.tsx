@@ -22,10 +22,10 @@ const BLOCKS: readonly { readonly target: PresentationTarget; readonly label: st
 ];
 
 const columns = (): readonly DenseColumn<PresentationItem>[] => [
-  { key: "placa", header: "PLACA", width: "12%", render: (item) => <strong>{item.vehicle.plate ?? "sem placa"}</strong> },
-  { key: "veiculo", header: "VEÍCULO", width: "26%", render: (item) => presentationVehicleLabel(item.vehicle) },
+  { key: "placa", header: "PLACA", width: "16%", render: (item) => <strong>{item.vehicle.plate ?? "sem placa"}</strong> },
+  { key: "veiculo", header: "VEÍCULO", width: "20%", render: (item) => presentationVehicleLabel(item.vehicle) },
   { key: "prazo", header: "PRAZO", width: "24%", tabular: true, render: (item) => `${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, new Date())}` },
-  { key: "situacao", header: "SITUAÇÃO", width: "14%", render: (item) => {
+  { key: "situacao", header: "SITUAÇÃO", width: "16%", render: (item) => {
     const tone = presentationStateTone(item);
     return <StatusPill sm label={STATE_LABELS[item.state]} bg={tone.bg} fg={tone.fg} dot={tone.fg} />;
   } },

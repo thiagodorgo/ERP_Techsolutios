@@ -96,6 +96,9 @@ test("alvos: readTarget saneia valor estranho e targetFilter mapeia os cinco blo
   assert.deepEqual(targetFilter("anuladas"), { state: "VOIDED" });
 });
 
+// A anulação também escreve, só pelo service.
+const VOID_PRESENTATION_POST = /apiRequest<unknown>\(`\$\{presentationPath\(processId, presentationId\)\}\/void`, \{ \.\.\.context, method: "POST", body: evidence \}\)/;
+const TERM_POST = /\{ \.\.\.context, method: "POST", body: \{ presentation_id: presentationId, \.\.\.\(documentId \? \{ documentId \} : \{\}\) \} \}/;
 const COMPLETE_PRESENTATION_POST = /apiRequest<unknown>\(`\/impound-processes\/\$\{processId\}\/presentations\/\$\{presentationId\}\/complete`, \{ \.\.\.context, method: "POST", body: evidence \}\)/;
 test("guardas: rota sob presentation:read, sem cor literal, sem andaime de dev e sem escrita", () => {
   const root = new URL("../src/modules/patios/presentations/", import.meta.url);
@@ -106,7 +109,7 @@ test("guardas: rota sob presentation:read, sem cor literal, sem andaime de dev e
     assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b|rgba?\(/);
     // B-RAP-REPARO-REAPRESENTACAO (F2): a única escrita POST permitida é o completePresentation do service; qualquer
     // outro POST, neste ou nos demais arquivos, continua vermelho.
-    const checked = file === "presentations.service.ts" ? source.replace(COMPLETE_PRESENTATION_POST, "") : source;
+    const checked = file === "presentations.service.ts" ? source.replace(COMPLETE_PRESENTATION_POST, "").replace(VOID_PRESENTATION_POST, "").replace(TERM_POST, "") : source;
     if (file === "presentations.service.ts") assert.match(source, COMPLETE_PRESENTATION_POST);
     assert.doesNotMatch(checked, /\b(?:TODO|PLANNED|WIP)\b|method:\s*["']POST["']/);
   }

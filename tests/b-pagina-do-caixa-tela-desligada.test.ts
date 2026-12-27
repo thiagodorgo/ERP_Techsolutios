@@ -30,7 +30,10 @@ function rotasDe(router: Router): Rota[] {
   });
 }
 
-const ROTAS = [...rotasDe(createYardCashSessionRouter(naoUsado)), ...rotasDe(createCashOutRouter(naoUsado))];
+// Correção do Financeiro em saída de gaveta fechada: não é do balcão, abre pela chave do estorno financeiro e pelo perfil.
+const DO_FINANCEIRO = ["POST /yard-cash-sessions/cash-outs/:cashOutId/finance-reverse"];
+const TODAS = [...rotasDe(createYardCashSessionRouter(naoUsado)), ...rotasDe(createCashOutRouter(naoUsado))];
+const ROTAS = TODAS.filter((rota) => !DO_FINANCEIRO.includes(rota.operacao));
 const SO_DO_CAIXA = ["GET /yard-cash-sessions/movements", "GET /yard-cash-sessions/history"];
 const DIVIDIDAS = [
   "GET /yard-cash-sessions",
@@ -101,6 +104,7 @@ const abertas = async (quem: Quem) => {
 
 test("tela desligada no caixa: a lista cobre toda rota do caixa e os três perfis que quitam", async () => {
   assert.deepEqual(ROTAS.map((rota) => rota.operacao).sort(), [...SO_DO_CAIXA, ...DIVIDIDAS].sort());
+  assert.deepEqual(TODAS.filter((rota) => !ROTAS.includes(rota)).map((rota) => rota.operacao), DO_FINANCEIRO, "a do Financeiro existe e fica fora do balcão");
   assert.ok(ROTAS.every((rota) => rota.portoes.length >= 2), "toda rota tem os portões");
   assert.deepEqual(PERFIS.map((perfil) => perfil.key).sort(), ["legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor"]);
   const exercidas = new Set<string>();

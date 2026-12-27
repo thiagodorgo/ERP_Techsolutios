@@ -198,6 +198,32 @@ export type OtherDestinationExitInput = {
   readonly confirmedDebtAmount?: string;
 };
 
+/** Troca de pátio em andamento (GET …/yard-transfers e `yardTransfer` da ficha). O servidor não manda dívida nela. */
+export type YardTransferView = {
+  readonly id: string;
+  readonly processId: string;
+  readonly vehiclePlate: string | null;
+  readonly vehicleBrand: string | null;
+  readonly vehicleModel: string | null;
+  readonly fromYardId: string;
+  readonly fromYardName: string;
+  readonly toYardId: string;
+  readonly toYardName: string;
+  readonly toSpotCode: string;
+  readonly authorizedByName: string | null;
+  readonly startedAt: string;
+};
+
+/** Um pátio para onde o servidor aceita levar o veículo, só com as vagas livres. */
+export type YardTransferOption = {
+  readonly id: string;
+  readonly name: string;
+  readonly spots: readonly { readonly id: string; readonly code: string; readonly vehicleClassLabel: string; readonly covered: boolean }[];
+};
+
+/** O que a rota de saída devolve quando o destino é outro pátio da empresa: a troca, sem ato de saída. */
+export type YardTransferStarted = { readonly id: string; readonly processId: string };
+
 export type JudicialExitInput = {
   readonly courtCaseNumber: string;
   readonly courtName: string;
@@ -218,6 +244,8 @@ export type ProcessDetail = ProcessListItem & {
   readonly exitDocuments?: readonly CustodyDocumentOption[];
   /** Ato de saída gravado, só para quem já o vê. */
   readonly exitAct?: ProcessExitAct;
+  /** Só existe com uma troca de pátio aberta. */
+  readonly yardTransfer?: YardTransferView;
   readonly vehicleChassis: string | null;
   readonly vehicleRenavam: string | null;
   readonly vehicleBrand: string | null;

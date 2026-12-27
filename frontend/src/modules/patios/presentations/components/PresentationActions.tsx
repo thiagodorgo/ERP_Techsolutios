@@ -1,34 +1,52 @@
-import { CalendarClock, Check, CheckCircle2 } from "lucide-react";
+import { Ban, CalendarClock, Check, CheckCircle2, Printer } from "lucide-react";
+import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { Alert, Input } from "../../../../components/ui";
+import { Alert, Button, Input, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { NotificationActions } from "../../notifications/components/NotificationActions";
-import { dueAtFromBusinessDay, formatInstantDate } from "../presentations.adapter";
+import { dueAtFromBusinessDay, formatInstantDate, isUnanswered, presentationErrorText, presentationVehicleLabel } from "../presentations.adapter";
 import { PresentationProofField } from "./PresentationProofField";
-import { completePresentation, correctPresentation } from "../presentations.service";
+import { completePresentation, correctPresentation, fetchPresentationHistory, voidPresentation } from "../presentations.service";
+import { RepairTermPrint } from "./RepairTermPrint";
 import type { PresentationItem, PresentationsApiContext } from "../presentations.types";
 
 // B-RAP-REPARO-REAPRESENTACAO (F2) — as ações do detalhe de "Veículos a apresentar": marcar como apresentado,
-// corrigir o prazo e notificar a reapresentação vencida. O gate é a inclusão estrita da permissão da sessão (o mesmo
+// corrigir o prazo, anular, imprimir o termo e notificar a reapresentação vencida. O gate é a inclusão estrita da permissão da sessão (o mesmo
 // predicado do servidor); sem a chave, a ação não existe no DOM. O "apresentado" encerra a obrigação e pede confirmação.
 // A correção leva a versão lida quando o formulário abriu: a página se atualiza sozinha, e reler a versão no envio
 // sobrescreveria em silêncio a correção de outra pessoa.
 
-type Mode = "complete" | "correct" | null;
+type Mode = "complete" | "correct" | "void" | "term" | null;
 
 const REASON_MIN = 5;
 const REASON_MAX = 500;
 
-function presentationErrorText(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.status === 409 && error.reason === "presentation_version_conflict") return "Outra pessoa alterou este registro. Atualize a lista e corrija de novo.";
-    if (error.status === 409 && error.reason === "presentation_closed") return "Esta apresentação já foi encerrada. Atualize a lista.";
-    if (error.status === 403) return "O seu perfil não pode registrar esta ação.";
-    if (error.status === 404) return "Registro não encontrado.";
-    if (error.status === 400) return error.safeMessage;
+// O servidor não tem chave de repetição nestas rotas: quem impede o ato dobrado é o estado. Se o reenvio é recusado
+// como já feito, o histórico diz se foi este mesmo pedido (mesmo comprovante, ou mesmo prazo e motivo).
+type Evidence = { readonly occurredAt: string; readonly reason: string; readonly proofId: string };
+
+async function sendAct(
+  send: typeof completePresentation, kind: "PRESENTED" | "VOIDED", context: PresentationsApiContext, item: PresentationItem, evidence: Evidence,
+): Promise<void> {
+  try {
+    await send(context, item.processId, item.id, evidence);
+  } catch (error) {
+    if (!(error instanceof ApiError && error.reason === "presentation_closed")) throw error;
+    const events = await fetchPresentationHistory(context, item.processId, item.id).catch(() => []);
+    if (!events.some((event) => event.kind === kind && event.proofId === evidence.proofId)) throw error;
   }
-  return "Não foi possível registrar agora. Tente de novo.";
+}
+
+// A hora do ato é a do primeiro envio: o reenvio de um pedido sem resposta leva o mesmo corpo.
+function useActInstant() {
+  const instant = useRef<string | null>(null);
+  return {
+    read: () => (instant.current ??= new Date().toISOString()),
+    release: (error: unknown) => {
+      if (!isUnanswered(error)) instant.current = null;
+    },
+  };
 }
 
 function useMounted() {
@@ -66,16 +84,16 @@ function CompleteConfirm({ item, context, onCancel, onDone, onBusy }: { readonly
   const [reason, setReason] = useState("");
   const [proofId, setProofId] = useState<string>();
   const canSubmit = Boolean(context.token && reason.trim() && proofId && !busy);
+  const instant = useActInstant();
   const confirm = async () => {
     if (!canSubmit || !proofId) return;
     setBusy(true);
     setError(null);
     try {
-      await completePresentation(context, item.processId, item.id, {
-        occurredAt: new Date().toISOString(), reason: reason.trim(), proofId,
-      });
+      await sendAct(completePresentation, "PRESENTED", context, item, { occurredAt: instant.read(), reason: reason.trim(), proofId });
       if (mounted.current) onDone();
     } catch (caught) {
+      instant.release(caught);
       if (mounted.current) setError(presentationErrorText(caught));
     } finally {
       if (mounted.current) setBusy(false);
@@ -130,7 +148,13 @@ function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly 
       await correctPresentation(context, item.processId, item.id, { dueAt, reason: trimmed, expectedVersion });
       if (mounted.current) onDone();
     } catch (caught) {
-      if (mounted.current) setError(presentationErrorText(caught));
+      // Reenvio depois de resposta perdida: a versão já andou. Se a correção gravada é esta, está feito.
+      const done = caught instanceof ApiError && caught.reason === "presentation_version_conflict"
+        && (await fetchPresentationHistory(context, item.processId, item.id).catch(() => []))
+          .some((event) => event.kind === "CORRECTED" && event.version === expectedVersion + 1 && event.dueAt === dueAt && event.reason === trimmed);
+      if (!mounted.current) return;
+      if (done) onDone();
+      else setError(presentationErrorText(caught));
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -165,6 +189,53 @@ function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly 
   );
 }
 
+// Anular: o servidor exige motivo e comprovante armazenado. Janela no molde de "Revogar a saída".
+function VoidDialog({ item, context, onCancel, onDone, onBusy }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onCancel: () => void; readonly onDone: () => void; readonly onBusy: (busy: boolean) => void }) {
+  const mounted = useMounted();
+  const instant = useActInstant();
+  const [busy, setBusy] = useState(false);
+  useReportBusy(busy, onBusy);
+  const [error, setError] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [proofId, setProofId] = useState<string>();
+  const canSubmit = Boolean(context.token && reason.trim() && proofId && !busy);
+  const close = () => (busy ? undefined : onCancel());
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!canSubmit || !proofId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await sendAct(voidPresentation, "VOIDED", context, item, { occurredAt: instant.read(), reason: reason.trim(), proofId });
+      if (mounted.current) onDone();
+    } catch (caught) {
+      instant.release(caught);
+      if (mounted.current) setError(presentationErrorText(caught));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="Anular reapresentação" open onClose={close} size="lg">
+      <form noValidate data-anular-reapresentacao="" className="pat-ab-detail-content" onSubmit={(event) => void submit(event)} onKeyDown={(event) => (event.key === "Escape" ? close() : undefined)}>
+        <p className="pat-ab-detail-note">{`A obrigação de ${item.vehicle.plate ?? "sem placa"} (${presentationVehicleLabel(item.vehicle)}) deixa de valer e não volta. O motivo e o comprovante ficam no histórico.`}</p>
+        <label className="ui-field">
+          <span>Por que a reapresentação está sendo anulada? *</span>
+          <textarea className="ui-input" rows={3} maxLength={REASON_MAX} value={reason} onChange={(event) => setReason(event.target.value)} required autoFocus />
+        </label>
+        <PresentationProofField context={context} entityType="impound_presentation" entityId={item.id} disabled={busy || !context.token} onProof={setProofId} />
+        <ErrorNotice message={error} />
+        <div className="pat-ab-detail-actions">
+          <Button type="button" variant="ghost" onClick={close} disabled={busy} style={{ minHeight: 44 }}>Voltar</Button>
+          <Button type="submit" variant="danger" disabled={!canSubmit} style={{ minHeight: 44 }}>{busy ? "Anulando…" : "Confirmar e anular"}</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 export function PresentationActions({ item, context, onDone }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onDone: () => void }) {
   const permissions = context.permissions ?? [];
   const canManage = permissions.includes("presentation:manage");
@@ -174,7 +245,11 @@ export function PresentationActions({ item, context, onDone }: { readonly item: 
   const showComplete = canManage && open;
   const showCorrect = canManage && open && item.version !== null;
   const showNotify = canManage && open && item.overdue && item.notification !== null && item.notification.status === "DUE";
-  if (!showComplete && !showCorrect && !showNotify) return null;
+  // Anular tem permissão própria; o termo é documento do processo (release:process), e anulada não tem termo.
+  const showVoid = permissions.includes("presentation:void") && open;
+  // A janela do termo consulta os documentos antes de emitir, e essa consulta exige impound:read.
+  const showTerm = permissions.includes("release:process") && permissions.includes("impound:read") && item.state !== "VOIDED";
+  if (!showComplete && !showCorrect && !showNotify && !showVoid && !showTerm) return null;
 
   const toggle = (next: Exclude<Mode, null>) => setMode((current) => (current === next ? null : next));
   const finish = () => {
@@ -184,7 +259,7 @@ export function PresentationActions({ item, context, onDone }: { readonly item: 
 
   return (
     <div className="pat-ab-detail-content">
-      {showComplete || showCorrect ? (
+      {showComplete || showCorrect || showVoid || showTerm ? (
         <div className="pat-ab-detail-actions">
           {showComplete ? (
             <button type="button" className={mode === "complete" ? "pat-btn pat-btn--engaged" : "pat-btn pat-btn--primary"} aria-expanded={mode === "complete"} disabled={busy} onClick={() => toggle("complete")}>
@@ -198,10 +273,24 @@ export function PresentationActions({ item, context, onDone }: { readonly item: 
               Corrigir prazo
             </button>
           ) : null}
+          {showVoid ? (
+            <button type="button" className="pat-btn" aria-haspopup="dialog" disabled={busy} onClick={() => toggle("void")}>
+              <Ban size={14} aria-hidden="true" />
+              Anular reapresentação
+            </button>
+          ) : null}
+          {showTerm ? (
+            <button type="button" className="pat-btn" aria-haspopup="dialog" disabled={busy} onClick={() => toggle("term")}>
+              <Printer size={14} aria-hidden="true" />
+              Imprimir termo de reapresentação
+            </button>
+          ) : null}
         </div>
       ) : null}
       {mode === "complete" && showComplete ? <CompleteConfirm key={`${context.tenantId}:${item.id}`} item={item} context={context} onCancel={() => setMode(null)} onDone={finish} onBusy={setBusy} /> : null}
       {mode === "correct" && showCorrect ? <CorrectionForm item={item} context={context} onCancel={() => setMode(null)} onDone={finish} onBusy={setBusy} /> : null}
+      {mode === "void" && showVoid ? <VoidDialog key={`${context.tenantId}:${item.id}`} item={item} context={context} onCancel={() => setMode(null)} onDone={finish} onBusy={setBusy} /> : null}
+      {mode === "term" && showTerm ? <RepairTermPrint item={item} context={context} onClose={() => setMode(null)} /> : null}
       {showNotify && item.notification !== null ? (
         <NotificationActions context={context} processId={item.processId} notificationId={item.notification.id} presentationId={item.id} kind="REPAIR_PRESENTATION_OVERDUE" onDone={onDone} />
       ) : null}

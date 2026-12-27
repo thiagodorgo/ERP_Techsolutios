@@ -414,6 +414,39 @@ export class PrismaCoreSaasService {
     return rows.map(({ id }) => id);
   }
 
+  async listExpiredInvitationUserIds(tenantId: string, userIds: readonly string[]): Promise<readonly string[]> {
+    assertTenantId(tenantId);
+    if (userIds.length === 0) return [];
+    // B-USUARIO-CONVITE-EMAIL F5/Q6 (D-DONO-2712-CONVITE-VENCIDO-NA-LISTA) — um único instante para a fronteira:
+    // vencido é `expires_at <= agora` (lte inclui o instante da expiração) e nenhum convite utilizável restante
+    // (`expires_at > agora`) vale para o MESMO agora. Consulta em lote: só o tenant e só os ids já visíveis.
+    const now = new Date();
+    const client = await this.identityPrisma();
+    const rows = await withTenantRls(client, tenantId, (tx) => tx.user.findMany({
+      where: {
+        tenant_id: tenantId,
+        id: { in: [...userIds] },
+        status: "active",
+        user_invitations: {
+          some: {
+            used_at: null,
+            revoked_at: null,
+            expires_at: { lte: now },
+          },
+          none: {
+            used_at: null,
+            revoked_at: null,
+            expires_at: { gt: now },
+          },
+        },
+        // Como no pendente e no reenvio, a ausência de credencial ou a senha provisória é "senha ainda não criada".
+        local_auth_credentials: { none: { must_change_password: false } },
+      },
+      select: { id: true },
+    }));
+    return rows.map(({ id }) => id);
+  }
+
   async listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]> {
     assertTenantId(tenantId);
     const client = await this.identityPrisma();

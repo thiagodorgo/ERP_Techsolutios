@@ -85,68 +85,74 @@ export function parseFiscalArchiveBody(body: unknown): { clientActionId: string 
   return { clientActionId: clientActionId.trim() };
 }
 
-export function buildRecipientFromRole(role: ProcessPartyRole): FiscalDocumentRecipient {
-  const snapshot = role.snapshot;
-  const missing: string[] = [];
+function readRecipientAddress(snapshot: ProcessPartyRole["snapshot"]) {
+  const address = snapshot.contacts.find((contact) => contact.kind === "ADDRESS");
+  if (!address) return undefined;
 
-  const displayName = typeof snapshot.displayName === "string" ? snapshot.displayName.trim() : "";
-  if (!displayName) missing.push("displayName");
+  const complement = address.complement?.trim() ?? "";
+  return {
+    street: address.street?.trim() ?? "",
+    // Número vazio ⇒ S/N (paridade com o velho, plano §2).
+    number: address.number?.trim() || "S/N",
+    ...(complement ? { complement } : {}),
+    neighborhood: address.neighborhood?.trim() ?? "",
+    city: address.city?.trim() ?? "",
+    state: address.state?.trim() ?? "",
+    postalCode: (address.postalCode ?? "").replace(/\D/g, ""),
+    ibgeCode: (address.ibgeCode ?? "").replace(/\D/g, ""),
+  };
+}
 
-  let documentType: "CPF" | "CNPJ" | undefined;
-  let documentKey = "";
+export function collectRecipientGaps(role: ProcessPartyRole): { foreign: boolean; missing: string[] } {
+  const { snapshot } = role;
   if (snapshot.documentType === "FOREIGN") {
+    return { foreign: true, missing: [] };
+  }
+
+  const missing: string[] = [];
+  if (typeof snapshot.displayName !== "string" || !snapshot.displayName.trim()) missing.push("displayName");
+
+  const { documentType } = snapshot;
+  const documentKey = snapshot.documentKey ?? "";
+  const validDocument = (documentType === "CPF" && isValidCpf(documentKey))
+    || (documentType === "CNPJ" && isValidCnpj(documentKey));
+  if (!validDocument) missing.push("document");
+
+  const address = readRecipientAddress(snapshot);
+  if (!address) {
+    missing.push("address");
+  } else {
+    if (!address.street) missing.push("street");
+    if (!address.neighborhood) missing.push("neighborhood");
+    if (!address.city) missing.push("city");
+    if (!/^[A-Z]{2}$/.test(address.state)) missing.push("state");
+    if (!/^\d{8}$/.test(address.postalCode)) missing.push("postalCode");
+    if (!/^\d{7}$/.test(address.ibgeCode)) missing.push("ibgeCode");
+  }
+
+  return { foreign: false, missing };
+}
+
+export function buildRecipientFromRole(role: ProcessPartyRole): FiscalDocumentRecipient {
+  const { foreign, missing } = collectRecipientGaps(role);
+  if (foreign) {
     // P1 sem resposta: estrangeiro NÃO emite; vai para revisão fiscal.
     throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_PENDING_REVIEW", "foreign_recipient_fiscal_review", "Foreign recipients require fiscal review before issuing an NFS-e.");
   }
-  if (snapshot.documentType === "CPF" && isValidCpf(snapshot.documentKey ?? "")) {
-    documentType = "CPF";
-    documentKey = snapshot.documentKey ?? "";
-  } else if (snapshot.documentType === "CNPJ" && isValidCnpj(snapshot.documentKey ?? "")) {
-    documentType = "CNPJ";
-    documentKey = snapshot.documentKey ?? "";
-  } else {
-    missing.push("document");
-  }
 
-  const address = snapshot.contacts.find((contact) => contact.kind === "ADDRESS");
-  if (!address) {
-    missing.push("address");
-  }
-  const street = address?.street?.trim() ?? "";
-  const neighborhood = address?.neighborhood?.trim() ?? "";
-  const city = address?.city?.trim() ?? "";
-  const state = address?.state?.trim() ?? "";
-  const postalCode = (address?.postalCode ?? "").replace(/\D/g, "");
-  const ibgeCode = (address?.ibgeCode ?? "").replace(/\D/g, "");
-  const number = address?.number?.trim() ?? "";
-  const complement = address?.complement?.trim() ?? "";
-  if (address) {
-    if (!street) missing.push("street");
-    if (!neighborhood) missing.push("neighborhood");
-    if (!city) missing.push("city");
-    if (!/^[A-Z]{2}$/.test(state)) missing.push("state");
-    if (!/^\d{8}$/.test(postalCode)) missing.push("postalCode");
-    if (!/^\d{7}$/.test(ibgeCode)) missing.push("ibgeCode");
-  }
-
-  if (missing.length > 0 || !documentType) {
-    throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_INCOMPLETE", "recipient_fields_missing", `Recipient fiscal data is missing or invalid: ${[...new Set(missing)].join(", ")}.`);
+  const { snapshot } = role;
+  const { documentType } = snapshot;
+  const address = readRecipientAddress(snapshot);
+  if (missing.length > 0 || !address || (documentType !== "CPF" && documentType !== "CNPJ")) {
+    throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_INCOMPLETE", "recipient_fields_missing", `Recipient fiscal data is missing or invalid: ${missing.join(", ")}.`);
   }
 
   return {
     role: role.role as FiscalRecipientRole,
     partyId: role.partyId,
-    displayName,
+    displayName: snapshot.displayName.trim(),
     documentType,
-    documentKey,
-    street,
-    // Número vazio ⇒ S/N (paridade com o velho, plano §2).
-    number: number === "" ? "S/N" : number,
-    ...(complement ? { complement } : {}),
-    neighborhood,
-    city,
-    state,
-    postalCode,
-    ibgeCode,
+    documentKey: snapshot.documentKey ?? "",
+    ...address,
   };
 }

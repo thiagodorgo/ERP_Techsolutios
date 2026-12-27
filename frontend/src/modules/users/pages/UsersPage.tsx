@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -33,7 +33,7 @@ import {
   UsersKpiSkeleton,
   UsersMatrixC,
 } from "../components/UsersAccessPanels";
-import { getUserStatusLabel, hasOrganizationView, interpretCreationInvitation, interpretUserSubmitError, profileRoles, userRoleLabel } from "../users.adapter";
+import { getUserStatusLabel, hasOrganizationView, interpretCreationInvitation, interpretUserSubmitError, profileRoles, userRoleLabel, userSituation } from "../users.adapter";
 import {
   attentionSignals,
   buildRoleModuleMatrix,
@@ -55,7 +55,7 @@ import {
   type UserAccessRow,
 } from "../users.appearance";
 import { updateUser } from "../users.service";
-import type { InvitationStatus, RoleDefinition, User, UsersFilters, UserStatus } from "../users.types";
+import type { InvitationStatus, RoleDefinition, User, UsersFilters, UserSituation } from "../users.types";
 import { useRoleDefinitions } from "../useRoleDefinitions";
 import { useUsers } from "../useUsers";
 
@@ -68,9 +68,10 @@ import { useUsers } from "../useUsers";
 
 const STABLE_FILTERS: UsersFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
-const STATUS_TONE: Record<UserStatus, { bg: string; fg: string; dot: string }> = {
+const STATUS_TONE: Record<UserSituation, { bg: string; fg: string; dot: string }> = {
   active: { bg: "#DCFCE7", fg: "#15803D", dot: "#22C55E" },
   invited: { bg: "#FEF3C7", fg: "#B45309", dot: "#F59E0B" },
+  expired: { bg: "#FEF3C7", fg: "#B45309", dot: "#F59E0B" },
   inactive: { bg: "#F1F5F9", fg: "#64748B", dot: "#94A3B8" },
 };
 
@@ -87,7 +88,7 @@ const GROUPS_C: Record<Recency, { label: string; fg: string; bg: string; note: s
   dormente: { label: "Sem acesso há mais de 30 dias", fg: "#B91C1C", bg: "#FEE2E2", note: "revisar: o acesso ainda é necessário?" },
   nunca: { label: "Nunca acessaram", fg: "#7E22CE", bg: "#F3E8FF", note: "cobrar o primeiro acesso" },
   inativo: { label: "Inativos", fg: "#475569", bg: "#F1F5F9", note: "sem acesso até serem reativados" },
-  desconhecido: { label: "Ativos", fg: "#475569", bg: "#F1F5F9", note: "último acesso indisponível para o seu perfil" },
+  desconhecido: { label: "Último acesso indisponível", fg: "#475569", bg: "#F1F5F9", note: "o seu perfil não consulta os acessos" },
 };
 
 function ProfileCell({ row }: { readonly row: UserAccessRow }) {
@@ -272,6 +273,8 @@ export function UsersPage() {
   const [grantDraft, setGrantDraft] = useState<{ readonly opening: number; readonly email: string; readonly name: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [viewTargetId, setViewTargetId] = useState<string | null>(null);
+  // F5 — "Reenviar convite" direto do detalhe; vale só na organização em que foi aberto.
+  const [resendTarget, setResendTarget] = useState<{ readonly tenantId?: string; readonly user: User } | null>(null);
   const [workOrderTargetId, setWorkOrderTargetId] = useState<{ id: string; tenantId: string } | null>(null);
   const workOrderTarget = workOrderTargetId && workOrderTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === workOrderTargetId.id) ?? null : null;
   const viewTarget = viewTargetId ? items.find((user) => user.id === viewTargetId) ?? null : null;
@@ -401,7 +404,7 @@ export function UsersPage() {
   const colSpan = columns.length + 1;
 
   function cells(row: UserAccessRow) {
-    const tone = STATUS_TONE[row.user.status] ?? STATUS_TONE.inactive;
+    const tone = STATUS_TONE[userSituation(row.user)] ?? STATUS_TONE.inactive;
     const userCell = (
       <td key="usuario" title={`${row.user.name}${row.user.email ? ` — ${row.user.email}` : ""}`}>
         <span className="users-row-name">
@@ -418,7 +421,7 @@ export function UsersPage() {
     );
     const situation = (
       <td key="situacao">
-        <StatusPill label={getUserStatusLabel(row.user.status)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
+        <StatusPill label={getUserStatusLabel(userSituation(row.user))} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
       </td>
     );
     const last = (
@@ -464,7 +467,8 @@ export function UsersPage() {
     const departmentText = (user.teams ?? []).filter((team) => isAdministrativeTeam(team)).map((team) => team.name).join(", ") || "Sem departamento";
     const teamText = (user.teams ?? []).filter((team) => !isAdministrativeTeam(team)).map((team) => team.name).join(", ") || "Sem equipe";
     const signals = attentionSignals(row, now);
-    const tone = STATUS_TONE[user.status] ?? STATUS_TONE.inactive;
+    const situation = userSituation(user);
+    const tone = STATUS_TONE[situation] ?? STATUS_TONE.inactive;
     return (
       <tr className="pat-ab-detail-row">
         <td colSpan={colSpan} className="pat-ab-detail-cell">
@@ -500,7 +504,7 @@ export function UsersPage() {
                 <DetailField label="Perfis">{profileRoles(user.roles).map(userRoleLabel).join(", ") || "Sem perfil"}</DetailField>
                 {hasOrganizationView(user.roles) ? <DetailField label="Visão da organização">Ligada, só leitura</DetailField> : null}
                 <DetailField label="Situação">
-                  <StatusPill label={getUserStatusLabel(user.status)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
+                  <StatusPill label={getUserStatusLabel(situation)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
                 </DetailField>
                 <DetailField label="Último acesso">
                   {row.lastAccessAt
@@ -547,6 +551,12 @@ export function UsersPage() {
                   Editar usuário
                 </button>
               ) : null}
+              {canManage && user.manageable !== false && (situation === "invited" || situation === "expired") ? (
+                <button type="button" className="pat-btn" onClick={() => setResendTarget({ tenantId: activeContext?.tenantId, user })}>
+                  <Mail size={14} aria-hidden="true" />
+                  Reenviar convite
+                </button>
+              ) : null}
               {canManage && user.manageable !== false ? (
                 <button type="button" className="pat-btn" disabled={busyId === user.id} onClick={() => setPendingToggle(user)}>
                   {user.status === "active" ? <Ban size={14} aria-hidden="true" /> : <RotateCcw size={14} aria-hidden="true" />}
@@ -582,7 +592,7 @@ export function UsersPage() {
           className="pat-ab-row"
           tabIndex={0}
           aria-expanded={expanded}
-          aria-label={`${row.user.name} · ${profileRoles(row.user.roles).map(userRoleLabel).join(", ") || "sem perfil"}${hasOrganizationView(row.user.roles) ? " · com a Visão da organização" : ""} · ${getUserStatusLabel(row.user.status)}`}
+          aria-label={`${row.user.name} · ${profileRoles(row.user.roles).map(userRoleLabel).join(", ") || "sem perfil"}${hasOrganizationView(row.user.roles) ? " · com a Visão da organização" : ""} · ${getUserStatusLabel(userSituation(row.user))}`}
           onClick={toggle}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
@@ -845,7 +855,11 @@ export function UsersPage() {
           onClose={() => setInvited(null)}
         />
       ) : null}
-      {invitation?.resending ? <ResendInvitationFlow user={invitation.user} context={context} onClose={() => setInvited(null)} /> : null}
+      {invitation?.resending ? <ResendInvitationFlow key={invitation.user.id} user={invitation.user} context={context} onClose={() => setInvited(null)} /> : null}
+
+      {resendTarget && resendTarget.tenantId === activeContext?.tenantId ? (
+        <ResendInvitationFlow key={`${resendTarget.tenantId}:${resendTarget.user.id}`} user={resendTarget.user} context={context} onClose={() => setResendTarget(null)} onSent={() => void refresh(true)} />
+      ) : null}
 
       {revealed ? <TemporaryPasswordDialog key={revealed.opening} userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
 

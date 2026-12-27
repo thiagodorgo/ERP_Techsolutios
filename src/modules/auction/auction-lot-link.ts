@@ -66,3 +66,25 @@ export async function openLotLink(
     return null;
   }
 }
+
+
+// The outbox holds only a separately encrypted copy of the bearer links.
+export async function protectRetryLinks(input: { tenantId: string; attemptId: string; base: string; download: string; confirm: string }): Promise<string> {
+  const key = createHmac("sha256", deriveKey()).update("auction-lot-retry-links-v1").digest();
+  return new CompactEncrypt(Buffer.from(JSON.stringify(input), "utf8"))
+    .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
+    .encrypt(key);
+}
+
+export async function unprotectRetryLinks(envelope: string, tenantId: string, attemptId: string): Promise<{ base: string; download: string; confirm: string }> {
+  const key = createHmac("sha256", deriveKey()).update("auction-lot-retry-links-v1").digest();
+  const { plaintext, protectedHeader } = await compactDecrypt(envelope, key);
+  if (protectedHeader.alg !== "dir" || protectedHeader.enc !== "A256GCM") throw new Error("lot_retry_links_invalid");
+  const value: unknown = JSON.parse(Buffer.from(plaintext).toString("utf8"));
+  if (!value || typeof value !== "object") throw new Error("lot_retry_links_invalid");
+  const data = value as Record<string, unknown>;
+  if (data.tenantId !== tenantId || data.attemptId !== attemptId || typeof data.base !== "string" || typeof data.download !== "string" || typeof data.confirm !== "string") {
+    throw new Error("lot_retry_links_invalid");
+  }
+  return { base: data.base, download: data.download, confirm: data.confirm };
+}

@@ -75,15 +75,20 @@ export type ReportFile = { readonly blob: Blob; readonly fileName: string };
  * Exportar pelo servidor (`…/export?format=csv|xlsx` com os mesmos filtros da lista). 200 traz o arquivo; 202 põe na fila e a
  * tela consulta `…/exports/<id>` a cada 3 s, no máximo 20 vezes (U3). A planilha nunca é montada no cliente.
  */
-export async function downloadExport(report: ProcessReportKind, filters: ProcessMovementFilters | RemovalFilters, format: "csv" | "xlsx", wait: (ms: number) => Promise<void> = sleep): Promise<ReportFile> {
+export function downloadExport(report: ProcessReportKind, filters: ProcessMovementFilters | RemovalFilters, format: "csv" | "xlsx", wait: (ms: number) => Promise<void> = sleep): Promise<ReportFile> {
   const fallbackName = `${report === "movements" ? "entradas-e-saidas" : "remocoes-e-guarda"}.${format}`;
-  let response = await apiBlobRequest(buildExportPath(report, filters, format));
+  return downloadReportFile(buildExportPath(report, filters, format), (jobId) => buildExportJobPath(report, jobId), fallbackName, wait);
+}
+
+/** O caminho de arquivo de qualquer relatório do servidor: baixa na hora ou acompanha a fila até o arquivo ficar pronto. */
+export async function downloadReportFile(path: string, jobPath: (jobId: string) => string, fallbackName: string, wait: (ms: number) => Promise<void> = sleep): Promise<ReportFile> {
+  let response = await apiBlobRequest(path);
   if (!response.contentType?.includes("application/json")) return { blob: response.blob, fileName: response.fileName ?? fallbackName };
   const jobId = readExportJobId(JSON.parse(await response.blob.text()));
   if (!jobId) throw new Error("O servidor não devolveu o arquivo nem a fila de preparo.");
   for (let attempt = 0; attempt < 20; attempt += 1) {
     await wait(3000);
-    response = await apiBlobRequest(buildExportJobPath(report, jobId));
+    response = await apiBlobRequest(jobPath(jobId));
     if (!response.contentType?.includes("application/json")) return { blob: response.blob, fileName: response.fileName ?? fallbackName };
   }
   throw new Error("O arquivo ainda está sendo preparado; tente de novo em instantes.");

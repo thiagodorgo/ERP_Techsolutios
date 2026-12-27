@@ -50,6 +50,7 @@ export type UseAuctionEventsResult = AuctionEventsState & {
   readonly stale: boolean;
   readonly lastUpdatedAt: string | null;
   readonly canManage: boolean;
+  readonly canSendLot: boolean;
   readonly context: AuctionApiContext;
   readonly refresh: (background?: boolean) => Promise<void>;
 };
@@ -62,6 +63,7 @@ export function useAuctionEvents(filters: AuctionEventFilters, funnel: FunnelQue
   const { can } = usePermissions();
   const canRead = can("impound:read");
   const canManage = can("auction:manage");
+  const canSendLot = can("auction:send_lot");
 
   const context = useMemo<AuctionApiContext>(
     () => ({
@@ -129,7 +131,7 @@ export function useAuctionEvents(filters: AuctionEventFilters, funnel: FunnelQue
 
   useAutoRefresh(reload, { enabled: Boolean(activeContext && canRead) });
 
-  return { ...state, loading, stale, lastUpdatedAt, canManage, context, refresh: reload };
+  return { ...state, loading, stale, lastUpdatedAt, canManage, canSendLot, context, refresh: reload };
 }
 
 // Classificação do erro de carga: 403 → "acesso não permitido"; qualquer outro → erro. (Âncora da mutação M-01c-05.)

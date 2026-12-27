@@ -46,6 +46,7 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.ok(
     TENANT_SCREEN_PERMISSION_KEYS.filter(
       (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission) && permission !== "screen:reports.stock"
+        && permission !== "screen:reports.billing"
         && permission !== "screen:patios.cash",
     ).every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)),
   );
@@ -57,6 +58,13 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
     Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) => (permissions as readonly string[]).includes("screen:reports.stock")).map(([role]) => role).sort(),
     ["auditor", "finance", "manager", "tenant_admin"],
   );
+  // B-LEG-M13-04 (D-DONO-2712-FATURAMENTO-QUEM-VE) — Faturamento: os mesmos quatro perfis.
+  const billing = SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "reports.billing");
+  assert.deepEqual([billing?.path, billing?.actionPermissions], ["/relatorios/faturamento", ["screen:reports.billing"]]);
+  assert.deepEqual(
+    Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) => (permissions as readonly string[]).includes("screen:reports.billing")).map(([role]) => role).sort(),
+    ["auditor", "finance", "manager", "tenant_admin"],
+  );
   // B-PAGINA-DO-CAIXA F2 — a tela Caixa vai só a quem já quita: os mesmos cinco perfis de charging:settle, e a Consulta não.
   const rolesWith = (key: string) =>
     Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) => (permissions as readonly string[]).includes(key)).map(([role]) => role).sort();
@@ -64,6 +72,13 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.deepEqual(rolesWith("screen:patios.cash"), [
     "legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "tenant_admin",
   ]);
+  // B-LEG-M09-02 (02b) — Órgãos e unidades: exatamente quem já lê unidades ou jurisdições, menos os dois da plataforma.
+  assert.equal(SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "registry.authorityUnits")?.path, "/cadastros/orgaos-unidades");
+  assert.deepEqual(
+    rolesWith("screen:registry.authorityUnits"),
+    [...new Set([...rolesWith("authority_units:read"), ...rolesWith("jurisdiction:read")])]
+      .filter((role) => role !== "super_admin" && role !== "platform_admin").sort(),
+  );
   assert.ok(ROLE_PERMISSIONS.legacy_complement_void_impound.every((permission) => !permission.startsWith("screen:")));
 
   const migrationsDir = new URL("../prisma/migrations/", import.meta.url);

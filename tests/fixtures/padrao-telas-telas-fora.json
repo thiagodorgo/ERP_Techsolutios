@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 109,
+  "rotasTotal": 111,
   "telas": {
     "/login": [
       "header-ausente",
@@ -208,7 +208,6 @@
     ],
     "/patios/processos": [
       "acoes-na-linha",
-      "vazio",
       "erro"
     ],
     "/patios/liberacoes": [

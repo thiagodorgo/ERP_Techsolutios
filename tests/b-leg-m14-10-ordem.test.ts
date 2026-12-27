@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import type { M01StatusEntry } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
+import { planM01Projection } from "../src/modules/legacy-import/importers/m01-projection.js";
+import { planProcessPartyLinks } from "../src/modules/legacy-import/importers/m08-process-links.js";
+
+// B-LEG-M14-10 · F10-ORDEM · classificador puro planProcessPartyLinks.
+// T-42-PLANO e T-47-PLANO: os passos vêm do projetor real (planM01Projection) sobre
+// fixture sintética; os vínculos chegam já particionados pelo chamador.
+
+const status = (entry: Partial<M01StatusEntry> & Pick<M01StatusEntry, "code" | "modeA">): M01StatusEntry => ({
+  label: entry.code,
+  classWithExit: entry.modeA ? "trabalho" : "historico",
+  classWithoutExit: entry.modeA ? "trabalho" : "espera",
+  holdReason: entry.modeA ? null : "sem_data_saida_fisica",
+  physicalPresence: entry.modeA ? "presente" : "encerrado",
+  impoundStatus: entry.modeA ? "ACTIVE_CUSTODY" : null,
+  dependency: null,
+  ...entry,
+});
+
+const context = {
+  actorTenantId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+  statusMap: new Map([
+    ["1", status({ code: "1", modeA: true })],
+    ["2", status({ code: "2", modeA: false })],
+  ]),
+  yardMap: new Map([
+    ["P1", "11111111-1111-1111-1111-111111111111"],
+    ["P3", "55555555-5555-5555-5555-555555555555"],
+  ]),
+  testYardKeys: new Set<string>(),
+  branchMap: new Map([["E1", "22222222-2222-2222-2222-222222222222"]]),
+  // P3 está no mapa de pátios mas NÃO tem perfil: pátio sem perfil vai para a espera.
+  profileByYardMap: new Map([["P1", "33333333-3333-3333-3333-333333333333"]]),
+  originAuthorityMap: new Map([["O1", "Órgão de origem"]]),
+  cutoverDate: "2026-11-18",
+};
+
+const records = [
+  { sourceKey: "V-AB-1", ve_apagado: "N", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2019-06-10", ve_hora_entrada: "14:30", ve_data_saida: null },
+  { sourceKey: "V-HI-1", ve_apagado: "N", ve_status: "2", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2018-05-01", ve_data_saida: "2019-01-01" },
+  { sourceKey: "V-EX-1", ve_apagado: "S", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2019-06-10" },
+  { sourceKey: "V-PER-1", ve_apagado: "N", ve_status: "1", ve_patio: "P3", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2019-06-10" },
+  { sourceKey: "V-ORI-1", ve_apagado: "N", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "OUTRA", ve_data_entrada: "2019-06-10" },
+  { sourceKey: "V-FAL-1", ve_apagado: "N", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2019-07-10" },
+  { sourceKey: "V-PEN-1", ve_apagado: "N", ve_status: "1", ve_patio: "P1", ve_empresa: "E1", ve_origem: "O1", ve_data_entrada: "2019-08-10" },
+];
+
+// Passos REAIS do projetor sobre a fixture sintética (âncora do plano M01).
+const steps = planM01Projection(records, context);
+
+const PROC_AB = "90000000-0000-4000-8000-0000000000a1";
+const PROC_HI = "90000000-0000-4000-8000-0000000000b1";
+
+// IDs de processo resolvidos pelo de-para no contexto da passada.
+const processIds = new Map<string, string>([
+  ["V-AB-1", PROC_AB],
+  ["V-HI-1", PROC_HI],
+]);
+
+// Pendências abertas do lote, por veículo (chave do veículo → motivo classificado).
+const openIssues = new Map<string, string>([["V-PEN-1", "sem_saida"]]);
+
+// Vínculo real do chamador traz tabela, papel e retrato; o classificador usa só a chave.
+const SENTINEL_NAME = "SENTINELA-NOME-PESSOAL";
+const SENTINEL_DOC = "999.888.777-66";
+type FichaLink = { readonly vehicleKey: string | null; readonly tabela: string; readonly papel: string; readonly retrato: { readonly nome: string; readonly documento: string } };
+const ficha = (vehicleKey: string | null, tabela: string, papel: string): FichaLink => ({
+  vehicleKey,
+  tabela,
+  papel,
+  retrato: { nome: SENTINEL_NAME, documento: SENTINEL_DOC },
+});
+
+test("ordem: T-42-PLANO a fixture produz os passos reais esperados no projetor", () => {
+  const byKey = new Map(steps.map((step) => [step.sourceKey, step]));
+  assert.equal(byKey.get("V-AB-1")?.kind, "process");
+  assert.equal(byKey.get("V-HI-1")?.kind, "process");
+  assert.equal(byKey.get("V-EX-1")?.kind, "excluded");
+  const perfil = byKey.get("V-PER-1");
+  assert.equal(perfil?.kind === "hold" && perfil.reason, "perfil_nao_mapeado");
+  const origem = byKey.get("V-ORI-1");
+  assert.equal(origem?.kind === "hold" && origem.reason, "origem_nao_mapeada");
+  assert.equal(byKey.get("V-FAL-1")?.kind, "process");
+  assert.equal(byKey.get("V-PEN-1")?.kind, "process");
+});
+
+test("ordem: T-42-PLANO cada vinculo recebe um destino, na ordem de entrada", () => {
+  const links: readonly FichaLink[] = [
+    ficha("V-AB-1", "veiculos", "dono"),
+    ficha(null, "veiculos_apresentar", "apresentado"),
+    ficha("V-EX-1", "veiculos", "dono"),
+    ficha("V-PER-1", "veiculos_adicional", "condutor"),
+    ficha("V-ORI-1", "veiculos_documentos", "procurador"),
+    ficha("V-HI-1", "veiculos", "comprador"),
+    ficha("V-PEN-1", "veiculos", "dono"),
+    ficha("V-NAO-EXISTE", "veiculos_adicional", "condutor"),
+    ficha("V-AB-1", "veiculos_documentos", "pagador"),
+  ];
+  const destinies = planProcessPartyLinks(links, steps, openIssues, processIds);
+  // Uma saída por vínculo, ordem de entrada preservada, destinos separados.
+  assert.deepEqual(destinies, [
+    { kind: "linked", processId: PROC_AB },
+    { kind: "counted", reason: "sem_veiculo" },
+    { kind: "counted", reason: "excluido" },
+    { kind: "counted", reason: "perfil_nao_mapeado" },
+    { kind: "counted", reason: "origem_nao_mapeada" },
+    { kind: "linked", processId: PROC_HI },
+    { kind: "counted", reason: "sem_saida" },
+    { kind: "counted", reason: "veiculo_inexistente" },
+    { kind: "linked", processId: PROC_AB },
+  ]);
+});
+
+test("ordem: T-42-PLANO processo esperado sem mapa nem pendência interrompe; pendência de outro veículo não fecha a falta", () => {
+  // V-FAL-1: o projetor pediu processo, o de-para não tem o ID e NÃO há pendência do
+  // lote para ESTE veículo. openIssues não está vazio (tem V-PEN-1): controle de que
+  // pendência de outro veículo não fecha a falta.
+  const links: readonly FichaLink[] = [ficha("V-FAL-1", "veiculos", "dono")];
+  assert.throws(
+    () => planProcessPartyLinks(links, steps, openIssues, processIds),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      // CA-47: só o código; nenhuma chave antiga nem dado pessoal na mensagem.
+      assert.equal(err.message, "legacy_m08_process_missing");
+      assert.ok(!err.message.includes("V-FAL-1"));
+      assert.ok(!err.message.includes(SENTINEL_NAME));
+      assert.ok(!err.message.includes(SENTINEL_DOC));
+      return true;
+    },
+  );
+  // Controle distinto: a pendência do PRÓPRIO veículo explica a falta e a carga segue.
+  const explained = planProcessPartyLinks([ficha("V-PEN-1", "veiculos", "dono")], steps, openIssues, processIds);
+  assert.deepEqual(explained, [{ kind: "counted", reason: "sem_saida" }]);
+});
+
+test("ordem: T-47-PLANO excluído não ganha vínculo nem com processo no mapa, e nada pessoal aparece na saída", () => {
+  // Mapa adversarial: há ID de processo para o veículo excluído; o excluído vence.
+  const adversarial = new Map(processIds).set("V-EX-1", "90000000-0000-4000-8000-0000000000e1");
+  const links: readonly FichaLink[] = [
+    ficha("V-EX-1", "veiculos", "dono"),
+    ficha("V-PER-1", "veiculos", "dono"),
+    ficha(null, "veiculos_autorizados", "autorizado"),
+    ficha("V-NAO-EXISTE", "veiculos", "dono"),
+  ];
+  const destinies = planProcessPartyLinks(links, steps, openIssues, adversarial);
+  assert.deepEqual(destinies, [
+    { kind: "counted", reason: "excluido" },
+    { kind: "counted", reason: "perfil_nao_mapeado" },
+    { kind: "counted", reason: "sem_veiculo" },
+    { kind: "counted", reason: "veiculo_inexistente" },
+  ]);
+  // CA-47: nenhuma sentinela de nome/documento, nenhuma chave antiga nos destinos contados.
+  const serialized = JSON.stringify(destinies);
+  assert.ok(!serialized.includes(SENTINEL_NAME));
+  assert.ok(!serialized.includes(SENTINEL_DOC));
+  assert.ok(!serialized.includes("V-EX-1"));
+  assert.ok(!serialized.includes("V-PER-1"));
+  assert.ok(!serialized.includes("V-NAO-EXISTE"));
+  assert.ok(destinies.every((destiny) => destiny.kind === "counted"));
+});

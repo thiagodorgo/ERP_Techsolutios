@@ -1,5 +1,6 @@
 import { formatMoney } from "../charges/charges.adapter";
 import type { ImpoundStatus, ProcessListItem } from "../processes/processes.types";
+import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "../processes/yard-transfer.messages";
 import type {
   AuctionAttemptDto,
   AuctionClassification,
@@ -15,6 +16,9 @@ import type {
   AuctionFunnelSummary,
   AuctionLotRow,
   AuctionOutcome,
+  AuctionPickup,
+  AuctionPickupAuthorization,
+  AuctionPickupModality,
   AuctionStage,
   AuctionView,
   ScrapGatePrecondition,
@@ -80,6 +84,8 @@ export function getEdictStatusTone(status: AuctionEdictStatus): ChipTone {
 // inválidos). NUNCA vaza corpo cru nem cai no genérico para um reason conhecido.
 export function auctionActionErrorMessage(reason: string | null | undefined, status?: number): string {
   switch (reason) {
+    case "yard_transfer_in_transit":
+      return YARD_TRANSFER_IN_TRANSIT_MESSAGE;
     // Elegibilidade ao leilão (ACTIVE_CUSTODY→AUCTION_ELIGIBLE) — 6 reasons DISTINTOS.
     case "auction_scope_not_public":
       return "Somente pátios sob convênio público conduzem o leilão administrativo (art. 328).";
@@ -145,6 +151,71 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "Você registrou este arremate. A retirada do veículo precisa ser registrada por outra pessoa com acesso ao leilão.";
     case "sale_author_unknown":
       return "Este arremate não tem registro de quem o fez, por isso o pagamento não pode ser confirmado. Registre a inadimplência e venda o veículo em uma nova rodada.";
+    // Retirada pelo arrematante (B-LEG-M06-05).
+    case "pickup_authorization_conflict":
+      return "A retirada já foi autorizada com outros dados. Para mudar, use a correção da autorização.";
+    case "pickup_requires_auction_closed":
+      return "A retirada só pode ser autorizada depois que a venda for consumada.";
+    case "pickup_sale_missing":
+      return "Não há arremate registrado para este veículo.";
+    case "pickup_payment_unconfirmed":
+      return "O pagamento do arremate ainda não foi confirmado.";
+    case "pickup_winner_mismatch":
+      return "A pessoa informada não é o arrematante registrado neste processo.";
+    case "pickup_party_inactive":
+      return "O cadastro desta pessoa está inativo. Reative o cadastro ou escolha outra pessoa.";
+    case "pickup_authorization_missing":
+      return "A retirada ainda não foi autorizada.";
+    case "pickup_role_inconsistent":
+      return "As pessoas da autorização não conferem com as do processo. Corrija a autorização antes de registrar a retirada.";
+    case "pickup_judicial_order_active":
+      return "Há uma ordem judicial ativa. A retirada só pode seguir depois do levantamento da ordem.";
+    case "pickup_already_recorded":
+    case "pickup_already_departed":
+      return "A saída deste veículo já foi registrada. Nada foi alterado.";
+    case "pickup_authorization_superseded":
+      return "Esta autorização já foi corrigida por outra pessoa. Confira a versão atual.";
+    case "pickup_revoke_grant_required":
+      return "Você não tem permissão para corrigir a autorização da retirada.";
+    case "self_revocation_forbidden":
+      return "Você fez esta autorização. A correção precisa ser feita por outra pessoa autorizada.";
+    case "same_person_reason_required":
+      return "Você registrou este arremate. Escreva o motivo de agir sozinho.";
+    case "replacement_reason_required":
+      return "Informe o motivo da correção.";
+    case "replacement_reason_too_long":
+      return "O motivo da correção aceita no máximo 500 caracteres.";
+    case "winner_party_required":
+    case "winner_party_invalid":
+      return "Escolha o arrematante.";
+    case "collector_party_required":
+    case "collector_party_invalid":
+      return "Escolha quem vai retirar o veículo.";
+    case "collector_relationship_required":
+      return "Informe a relação de quem retira com o arrematante.";
+    case "collector_relationship_too_long":
+      return "A relação com o arrematante aceita no máximo 120 caracteres.";
+    case "authorization_document_required":
+      return "Informe o documento em que o arrematante autoriza a retirada.";
+    case "authorization_document_reference_too_long":
+      return "A referência do documento aceita no máximo 120 caracteres.";
+    case "collector_document_required":
+      return "Quem vai retirar não tem documento no cadastro. Complete o cadastro da pessoa antes de autorizar.";
+    case "transport_invalid":
+    case "transport_modality_invalid":
+      return "Escolha como o veículo sai do pátio.";
+    case "transport_plate_too_long":
+      return "A placa do transporte aceita no máximo 10 caracteres.";
+    case "transport_carrier_name_too_long":
+      return "O nome da transportadora aceita no máximo 120 caracteres.";
+    case "observation_too_long":
+      return "A observação aceita no máximo 500 caracteres.";
+    case "party_not_found":
+      return "A pessoa escolhida não foi encontrada no cadastro. Busque novamente.";
+    case "exit_blocked_by_renajud":
+      return "Veículo com Renajud ativo não pode sair do pátio. Encerre a restrição em Restrições legais, na ficha do veículo.";
+    case "permission_required":
+      return "Você não tem permissão para esta ação.";
     case "default_sale_missing":
       return "A reintegração por inadimplência exige um arremate registrado para inadimplir (art. 42).";
     case "reason_required":
@@ -371,7 +442,46 @@ export function adaptAuctionView(response: unknown): AuctionView | null {
     custodySeq: readNumber(dataRecord, ["custodySeq", "custody_seq"]) ?? 0,
     closeBlockedReason: readString(dataRecord, ["closeBlockedReason", "close_blocked_reason"]) ?? null,
     directRecyclingEnabled: dataRecord.directRecyclingEnabled === true,
+    samePersonExceptionAvailable: dataRecord.samePersonExceptionAvailable === true,
+    pickupAuthorization: adaptPickupAuthorization(payload.pickupAuthorization),
+    pickup: adaptPickup(payload.pickup),
   };
+}
+
+const PICKUP_MODALITIES: readonly AuctionPickupModality[] = ["DRIVEN", "TOWED", "CARRIER"];
+
+function adaptPickupAuthorization(input: unknown): AuctionPickupAuthorization | null {
+  const item = readRecord(input);
+  const id = item && readString(item, ["id"]);
+  const authorizedAt = item && readString(item, ["authorizedAt"]);
+  if (!item || !id || !authorizedAt) return null;
+  const transport = readRecord(item.transport) ?? {};
+  const modality = readString(transport, ["modality"]) as AuctionPickupModality | undefined;
+  return {
+    id,
+    soldRound: readNumber(item, ["soldRound"]) ?? 0,
+    version: readNumber(item, ["version"]) ?? 1,
+    collectorIsWinner: item.collectorIsWinner === true,
+    collectorRelationship: readString(item, ["collectorRelationship"]) ?? null,
+    hasAuthorizationDocument: item.hasAuthorizationDocument === true,
+    transport: {
+      modality: modality && PICKUP_MODALITIES.includes(modality) ? modality : null,
+      plate: readString(transport, ["plate"]) ?? null,
+      hasCarrier: transport.hasCarrier === true,
+    },
+    restrictionLabels: (readArray(item.restrictionAlerts) ?? [])
+      .map((alert) => readString(readRecord(alert) ?? {}, ["label"]))
+      .filter((label): label is string => Boolean(label)),
+    authorizedAt,
+  };
+}
+
+function adaptPickup(input: unknown): AuctionPickup | null {
+  const item = readRecord(input);
+  const id = item && readString(item, ["id"]);
+  const pickedUpAt = item && readString(item, ["pickedUpAt"]);
+  if (!item || !id || !pickedUpAt) return null;
+  return { id, authorizationId: readString(item, ["authorizationId"]) ?? "", pickedUpAt };
 }
 
 function adaptEdict(input: unknown): AuctionEdictDto | null {

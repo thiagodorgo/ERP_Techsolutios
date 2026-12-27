@@ -22,6 +22,8 @@ import type {
   AuctionReleasedRow,
   AuctionFunnelSummary,
   AuctionLotRow,
+  AuctionPickupAuthorizationInput,
+  AuctionPickupReplacementInput,
   AuctionView,
   CancelAuctionEventInput,
   CreateAuctionEventInput,
@@ -247,6 +249,60 @@ export async function withdrawSettled(context: AuctionApiContext, processId: str
   try {
     const response = await apiRequest<unknown>(auctionPath(processId, "/withdraw-settled"), { ...context, method: "POST", body: {} });
     return adaptAuctionView(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// ── B-LEG-M06-05 (F2) — retirada pelo arrematante ─────────────────────────────────────────────────────────────
+// Só os campos do contrato: organização, autor e hora são do servidor e nunca saem daqui.
+function buildPickupAuthorizationBody(input: AuctionPickupAuthorizationInput): Record<string, unknown> {
+  const body: Record<string, unknown> = { winner_party_id: input.winnerPartyId, collector_party_id: input.collectorPartyId };
+  if (input.collectorRelationship?.trim()) body.collector_relationship = input.collectorRelationship.trim();
+  if (input.authorizationDocumentReference?.trim()) body.authorization_document_reference = input.authorizationDocumentReference.trim();
+  const transport: Record<string, string> = {};
+  if (input.transportModality) transport.modality = input.transportModality;
+  if (input.transportPlate?.trim()) transport.plate = input.transportPlate.trim();
+  if (input.transportCarrierName?.trim()) transport.carrier_name = input.transportCarrierName.trim();
+  if (Object.keys(transport).length > 0) body.transport = transport;
+  if (input.observation?.trim()) body.observation = input.observation.trim();
+  if (input.samePersonReason?.trim()) body.same_person_reason = input.samePersonReason.trim();
+  return body;
+}
+
+// POST .../auction/pickup-authorization (auction:pickup + impound:transition). Reenvio idêntico devolve a mesma autorização.
+export async function authorizeAuctionPickup(context: AuctionApiContext, processId: string, input: AuctionPickupAuthorizationInput): Promise<void> {
+  try {
+    await apiRequest<unknown>(auctionPath(processId, "/pickup-authorization"), { ...context, method: "POST", body: buildPickupAuthorizationBody(input) });
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// POST .../auction/pickup-authorizations/:id/replace (+ auction:pickup_authorization_revoke). Cria a versão seguinte.
+export async function replaceAuctionPickupAuthorization(
+  context: AuctionApiContext,
+  processId: string,
+  authorizationId: string,
+  input: AuctionPickupReplacementInput,
+): Promise<void> {
+  try {
+    await apiRequest<unknown>(auctionPath(processId, `/pickup-authorizations/${encodeURIComponent(authorizationId)}/replace`), {
+      ...context,
+      method: "POST",
+      body: { ...buildPickupAuthorizationBody(input), reason: input.reason.trim() },
+    });
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// POST .../auction/pickup — a saída usa a autorização vigente; o único texto possível é o motivo de agir sozinho.
+export async function recordAuctionPickup(context: AuctionApiContext, processId: string, samePersonReason?: string): Promise<void> {
+  const reason = samePersonReason?.trim();
+  try {
+    if (reason) await apiRequest<unknown>(auctionPath(processId, "/pickup"), { ...context, method: "POST", body: { same_person_reason: reason } });
+    else await apiRequest<unknown>(auctionPath(processId, "/pickup"), { ...context, method: "POST", body: {} });
   } catch (error) {
     rethrow(error);
   }

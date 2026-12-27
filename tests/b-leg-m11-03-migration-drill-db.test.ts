@@ -236,8 +236,8 @@ test("B-LEG-M11-03/M03-01 migration drill: catálogo runtime e migrações seque
     assert.deepEqual(
       [
         ...LEGACY_ACCESS_ROLE_PERMISSIONS[role],
-        // Triagem é suplemento M09 no catálogo final, não na base dos perfis fixos.
-        ...ROLE_PERMISSIONS[role].filter((key) => key === "authority_removals:read" || key === "authority_removals:receive"),
+        // Triagem e a tela Órgãos e unidades são suplemento M09 no catálogo final, não na base dos perfis fixos.
+        ...ROLE_PERMISSIONS[role].filter((key) => ["authority_removals:read", "authority_removals:receive", "screen:registry.authorityUnits"].includes(key)),
       ].sort(),
       [...(migrated.get(role) ?? [])].sort(),
       `perfil divergente: ${role}`,

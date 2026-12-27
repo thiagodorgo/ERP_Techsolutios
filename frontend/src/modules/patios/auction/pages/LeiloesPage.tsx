@@ -8,7 +8,15 @@ import { useScreenAppearance } from "../../../appearance";
 import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionLots, updateAuctionEvent } from "../auction.service";
 import type { FunnelQuery } from "../useAuctionEvents";
 import { useAuctionEvents } from "../useAuctionEvents";
+import { NO_PICKUP_FILTERS, readPickupQuery, samePickupFilters, writePickupQuery } from "../auction-pickups.adapter";
+import { AUCTION_PICKUPS_PAGE_SIZE } from "../auction-pickups.service";
+import type { AuctionPickupQuery } from "../auction-pickups.types";
+import { RetiradosFilterCard } from "../components/RetiradosPanel";
+import { useAuctionPickups } from "../useAuctionPickups";
 import { useAuctionReleased } from "../useAuctionReleased";
+import { isAuctioneerChoiceRefusal, lotDispatchErrorMessage } from "../lot-dispatch.adapter";
+import { createLotDispatch, LotDispatchActionError, resendLotDispatch, sendLotDispatch } from "../lot-dispatch.service";
+import { useLotDispatches } from "../useLotDispatches";
 import { AUCTION_RELEASED_PAGE_SIZE } from "../auction.service";
 import type {
   AuctionEventFilters,
@@ -17,9 +25,10 @@ import type {
   CreateAuctionEventInput,
   UpdateAuctionEventInput,
 } from "../auction.types";
+import { EnviarLoteModal, MontarLoteModal } from "./EnvioLeiloeiroModais";
 import { LeilaoCadastroModal, LeilaoCancelarModal, LeilaoCorrigirModal } from "./LeilaoModais";
 import { formatDateBr, todayInSaoPaulo } from "./views/leiloes.shared";
-import type { ActiveFilter, LeiloesTab, LeiloesViewModel, OpenEventDetail } from "./views/leiloes.view-model";
+import type { ActiveFilter, EnvioRequest, LeiloesTab, LeiloesViewModel, OpenEventDetail } from "./views/leiloes.view-model";
 import { LeiloesViewA } from "./views/LeiloesViewA";
 import { LeiloesViewB } from "./views/LeiloesViewB";
 import { LeiloesViewC } from "./views/LeiloesViewC";
@@ -37,10 +46,11 @@ const LEILOES_APPEARANCE_KEY = "leiloes";
 type ModalState =
   | { readonly kind: "novo"; readonly seq: number }
   | { readonly kind: "corrigir" | "cancelar"; readonly event: AuctionEventListItem; readonly seq: number }
+  | { readonly kind: "envio"; readonly request: EnvioRequest; readonly seq: number }
   | null;
 
 function readTab(raw: string | null): LeiloesTab {
-  return raw === "cancelados" || raw === "veiculos" || raw === "liberados" ? raw : "ativos";
+  return raw === "cancelados" || raw === "veiculos" || raw === "liberados" || raw === "retirados" ? raw : "ativos";
 }
 
 export function LeiloesPage() {
@@ -76,7 +86,7 @@ export function LeiloesPage() {
   const funnelQuery = useMemo<FunnelQuery>(() => ({ stage: aptosActive ? "AUCTION_ELIGIBLE" : funnelStage ?? undefined, withoutLot: aptosActive || undefined }), [funnelStage, aptosActive]);
 
   const result = useAuctionEvents(apiFilters, funnelQuery);
-  const { summary, events, eventsTotal, funnel, funnelProcesses, funnelProcessesTotal, status, loading, stale, lastUpdatedAt, canManage, context, refresh } = result;
+  const { summary, events, eventsTotal, funnel, funnelProcesses, funnelProcessesTotal, status, loading, stale, lastUpdatedAt, canManage, canSendLot, context, refresh } = result;
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
 
   // A aba "Liberados por leilão" só consulta quando está ativa; a paginação é do servidor (20 por página).
@@ -86,13 +96,23 @@ export function LeiloesPage() {
     if (tab === "liberados" && releasedPage > 1 && !releasedResult.loading && releasedResult.status === "ready" && releasedResult.rows.length === 0 && releasedResult.total > 0) setReleasedPage(1);
   }, [tab, releasedPage, releasedResult.loading, releasedResult.status, releasedResult.rows.length, releasedResult.total]);
 
+  // Os envios ao leiloeiro acompanham o leilão aberto; a recusa explicada pertence ao leilão em que aconteceu.
+  const envio = useLotDispatches(context, tab === "ativos" || tab === "cancelados" ? openId : null);
+  const [envioNotice, setEnvioNotice] = useState<{ readonly eventId: string; readonly title: string; readonly message: string } | null>(null);
+
   const now = new Date();
   const today = summary?.today || todayInSaoPaulo(now);
+
+  // A aba "Retirados" guarda filtro, ordem e página no endereço: voltar do dossiê devolve a mesma lista.
+  const params = searchParams.toString();
+  const pickupQuery = useMemo(() => readPickupQuery(new URLSearchParams(params)), [params]);
+  const pickupsToday = todayInSaoPaulo(now);
+  const pickupsResult = useAuctionPickups(tab === "retirados", pickupQuery, pickupsToday);
 
   // O detalhe do leilão (trilha + lote) é buscado ao abrir a linha de UM leilão (não na aba do funil, cuja linha
   // mostra o processo). Troca de aba ou de leilão aberto refaz; a falha deixa o detalhe vazio, sem derrubar a tela.
   useEffect(() => {
-    if (!openId || tab === "veiculos" || tab === "liberados") {
+    if (!openId || tab === "veiculos" || tab === "liberados" || tab === "retirados") {
       setDetail(null);
       return;
     }
@@ -135,6 +155,7 @@ export function LeiloesPage() {
       writeParams((params) => {
         if (next === "ativos") params.delete("aba");
         else params.set("aba", next);
+        writePickupQuery(params, null);
         params.delete("etapa");
         params.delete("aptos");
       });
@@ -183,6 +204,19 @@ export function LeiloesPage() {
     });
   }, [writeParams, aptosActive]);
 
+  const onPickupQuery = useCallback(
+    (next: AuctionPickupQuery) => {
+      setOpenId(null);
+      writeParams((current) => writePickupQuery(current, next));
+    },
+    [writeParams],
+  );
+  const pickupsEmptyPage = tab === "retirados" && pickupQuery.page > 1 && !pickupsResult.loading && pickupsResult.status === "ready" && pickupsResult.rows.length === 0;
+  useEffect(() => {
+    // A lista encolheu e a página pedida ficou além do fim: volta à primeira.
+    if (pickupsEmptyPage) onPickupQuery({ ...pickupQuery, page: 1 });
+  }, [pickupsEmptyPage, onPickupQuery, pickupQuery]);
+
   const onToggleRow = useCallback((id: string) => {
     setOpenId((current) => (current === id ? null : id)); // M-01c-04
   }, []);
@@ -210,17 +244,49 @@ export function LeiloesPage() {
     [refresh, closeModal],
   );
 
+  const onEnvio = useCallback((request: EnvioRequest) => {
+    setEnvioNotice(null);
+    setModalError(null);
+    setModal({ kind: "envio", request, seq: Date.now() });
+  }, []);
+
+  // Pedido aceito não é "enviado": a situação só muda pela releitura. Recusa também relê, e aparece explicada.
+  const runEnvio = async (request: EnvioRequest, auctioneerId?: string) => {
+    if (modalBusy) return;
+    setModalBusy(true);
+    setModalError(null);
+    try {
+      if (request.kind === "montar") await createLotDispatch(context, request.event.id, auctioneerId ?? "");
+      else if (request.kind === "enviar") await sendLotDispatch(context, request.event.id, request.dispatch.id);
+      else await resendLotDispatch(context, request.event.id, request.dispatch.id);
+      closeModal();
+    } catch (error) {
+      const refusal = error instanceof LotDispatchActionError ? error : new LotDispatchActionError(null, null);
+      const message = lotDispatchErrorMessage(refusal.reason, refusal.status, request.kind === "montar" ? null : request.dispatch);
+      if (request.kind === "montar" && isAuctioneerChoiceRefusal(refusal.reason)) {
+        setModalError(message);
+      } else {
+        closeModal();
+        setEnvioNotice({ eventId: request.event.id, title: request.kind === "montar" ? "O lote não foi montado" : request.kind === "enviar" ? "Envio não registrado" : "Reenvio não registrado", message });
+      }
+    } finally {
+      setModalBusy(false);
+      await envio.refresh(true);
+    }
+  };
+
   const exportEnabled = status === "ready" && !loading && events.length > 0;
   const exportHint = exportEnabled ? "Exportar os leilões da lista para uma planilha (CSV)" : status !== "ready" ? "Exportar fica disponível quando a lista carregar" : "Nenhum leilão para exportar";
 
   const headerActions = (
     <>
-      <button type="button" className={q ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={filtersOpen} aria-controls={filtersOpen ? "leiloes-filtros" : undefined} onClick={() => setFiltersOpen((open) => !open)}>
-        <Filter size={15} aria-hidden="true" /> Filtrar
-      </button>
-      <button type="button" className="pat-btn" disabled={!exportEnabled} style={exportEnabled ? undefined : { opacity: 0.55, cursor: "not-allowed" }} title={exportHint} onClick={() => exportAuctionsCsv(events, today)}>
+      {/* Sem acesso à aba não há o que filtrar. */}
+      {tab === "retirados" && pickupsResult.status === "forbidden" ? null : <button type="button" className={(tab === "retirados" ? !samePickupFilters(pickupQuery.filters, NO_PICKUP_FILTERS) : q) ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={filtersOpen} aria-controls={filtersOpen ? "leiloes-filtros" : undefined} onClick={() => setFiltersOpen((open) => !open)}>
+          <Filter size={15} aria-hidden="true" /> Filtrar
+        </button>}
+      {tab === "retirados" ? null : <button type="button" className="pat-btn" disabled={!exportEnabled} style={exportEnabled ? undefined : { opacity: 0.55, cursor: "not-allowed" }} title={exportHint} onClick={() => exportAuctionsCsv(events, today)}>
         <Download size={15} aria-hidden="true" /> Exportar
-      </button>
+      </button>}
       {canManage ? (
         <button type="button" className="pat-btn pat-btn--primary" onClick={() => setModal({ kind: "novo", seq: Date.now() })}>
           <Plus size={15} aria-hidden="true" /> Novo leilão
@@ -229,11 +295,33 @@ export function LeiloesPage() {
     </>
   );
 
-  const filterCard = filtersOpen ? (
+  const pickups: LeiloesViewModel["pickups"] = {
+    canRead: pickupsResult.canRead,
+    rows: pickupsResult.rows,
+    total: pickupsResult.total,
+    counts: pickupsResult.counts,
+    today: pickupsToday,
+    query: pickupQuery,
+    pageSize: AUCTION_PICKUPS_PAGE_SIZE,
+    yards: pickupsResult.yards,
+    branches: (summary?.branches ?? []).flatMap((branch) => (branch.id && branch.name ? [{ id: branch.id, name: branch.name }] : [])),
+    status: pickupsResult.status,
+    loading: pickupsResult.loading,
+    stale: pickupsResult.stale,
+    lastUpdatedAt: pickupsResult.lastUpdatedAt,
+    onFilters: (filters) => onPickupQuery({ ...pickupQuery, filters, page: 1 }),
+    onSort: (sort, dir) => onPickupQuery({ ...pickupQuery, sort, dir, page: 1 }),
+    onPage: (page) => onPickupQuery({ ...pickupQuery, page: Math.max(1, page) }),
+    onRetry: () => void pickupsResult.refresh(),
+  };
+
+  const filterCard = !filtersOpen ? null : tab === "retirados" ? (
+    pickups.status === "forbidden" ? null : <RetiradosFilterCard key={JSON.stringify(pickupQuery.filters)} id="leiloes-filtros" pickups={pickups} />
+  ) : (
     <div id="leiloes-filtros" className="leiloes-filtro-card">
       <SearchBar value={q} onChange={(value) => writeParams((params) => (value ? params.set("q", value) : params.delete("q")))} placeholder="Buscar pelo nome do leilão…" />
     </div>
-  ) : null;
+  );
 
   const model: LeiloesViewModel = {
     status,
@@ -261,6 +349,7 @@ export function LeiloesPage() {
       },
       onRetry: () => void releasedResult.refresh(),
     },
+    pickups,
     today,
     now,
     tab,
@@ -269,7 +358,15 @@ export function LeiloesPage() {
     aptosActive,
     openId,
     detail,
-    access: { manage: canManage },
+    envio: {
+      status: envio.status,
+      dispatches: envio.dispatches,
+      auctioneers: envio.auctioneers,
+      stale: envio.stale,
+      notice: envioNotice && envioNotice.eventId === openId ? envioNotice : null,
+      onRetry: () => void envio.refresh(envio.status === "ready"),
+    },
+    access: { manage: canManage, sendLot: canSendLot },
     headerActions,
     filterCard,
     exportEnabled,
@@ -283,6 +380,7 @@ export function LeiloesPage() {
     onNovo: () => setModal({ kind: "novo", seq: Date.now() }),
     onCorrigir: (event) => setModal({ kind: "corrigir", event, seq: Date.now() }),
     onCancelar: (event) => setModal({ kind: "cancelar", event, seq: Date.now() }),
+    onEnvio,
     onRetry: () => void refresh(),
   };
 
@@ -290,7 +388,8 @@ export function LeiloesPage() {
 
   return (
     <>
-      {appearance === "B" ? <LeiloesViewB model={model} /> : appearance === "C" ? <LeiloesViewC model={model} /> : <LeiloesViewA model={model} />}
+      {/* "Retirados" tem uma aparência só: a lista padrão, com os blocos dela. */}
+      {tab === "retirados" ? <LeiloesViewA model={model} /> : appearance === "B" ? <LeiloesViewB model={model} /> : appearance === "C" ? <LeiloesViewC model={model} /> : <LeiloesViewA model={model} />}
 
       {modal?.kind === "novo" ? (
         <LeilaoCadastroModal
@@ -329,8 +428,39 @@ export function LeiloesPage() {
         />
       ) : null}
 
+      {modal?.kind === "envio" && modal.request.kind === "montar" ? (
+        <MontarLoteModal
+          key={modal.seq}
+          event={modal.request.event}
+          vehicleCount={modal.request.vehicleCount}
+          auctioneers={envio.auctioneers}
+          busy={modalBusy}
+          error={modalError}
+          onClose={modalBusy ? () => undefined : closeModal}
+          onReload={() => void envio.refresh(true)}
+          onSubmit={(auctioneerId) => void runEnvio(modal.request, auctioneerId)}
+        />
+      ) : null}
+
+      {modal?.kind === "envio" && modal.request.kind !== "montar" ? (
+        <EnviarLoteModal
+          key={modal.seq}
+          resend={modal.request.kind === "reenviar"}
+          event={modal.request.event}
+          dispatch={modal.request.dispatch}
+          auctioneerName={auctioneerNameOf(envio.auctioneers, modal.request.dispatch.auctioneerId)}
+          busy={modalBusy}
+          error={modalError}
+          onClose={modalBusy ? () => undefined : closeModal}
+          onSubmit={() => void runEnvio(modal.request)}
+        />
+      ) : null}
     </>
   );
+}
+
+function auctioneerNameOf(auctioneers: readonly { readonly id: string; readonly name: string }[] | null, id: string): string | null {
+  return auctioneers?.find((item) => item.id === id)?.name ?? null;
 }
 
 // CSV dos leilões da lista (o botão "Exportar" do cabeçalho). Só o que está à vista; sem id de filial nem token (§2.8).

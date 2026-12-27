@@ -4,6 +4,7 @@
 // `m04_<motivo>`, sanitizado — nunca valor pessoal, chave crua ou caminho.
 import { createHash } from "node:crypto";
 
+import { planFinancialInstitutionImport } from "../../financial-institutions/financial-institution.importer.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import type { LegacyHistoricalRecordInput, LegacyHistoricalRecordMapInput } from "../legacy-import.types.js";
@@ -73,6 +74,34 @@ export type M04SourceRow = {
   readonly sourceKey: string;
   readonly row: Readonly<Record<string, unknown>>;
 };
+
+type M04FinancialInstitutionRow = {
+  readonly fn_id: string | number;
+  readonly fn_nome?: string | null;
+};
+
+/** Planeja o cadastro por nome e mantém uma decisão por chave antiga para o mapa ou a espera. */
+export function planM04FinancialInstitutions(rows: readonly M04FinancialInstitutionRow[]) {
+  const named: { sourceKey: string; name: string }[] = [];
+  const missing: { sourceKey: string; motive: "par_incompleto" }[] = [];
+
+  for (const row of rows) {
+    const sourceKey = String(row.fn_id);
+    const name = row.fn_nome;
+    if (!name?.trim()) {
+      missing.push({ sourceKey, motive: "par_incompleto" });
+      continue;
+    }
+    named.push({ sourceKey, name });
+  }
+
+  const plan = planFinancialInstitutionImport(named);
+  const create = plan.create.map(({ name, sourceKeys }) => ({ name, sourceKey: sourceKeys[0]! }));
+  const ambiguous = plan.hold.flatMap(({ sourceKeys }) =>
+    sourceKeys.map((sourceKey) => ({ sourceKey, motive: "conflito_de_cadastro" as const })),
+  );
+  return { create, hold: [...ambiguous, ...missing] };
+}
 
 export type M04HoldTarget = {
   /** Grava a espera M04 com o colapso por código (E-R4-1); `reused` = reaproveitou espera aberta de outro lote. */

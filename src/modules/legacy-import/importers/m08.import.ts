@@ -10,11 +10,11 @@ import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transfor
 import { isLegacyRowDeleted } from "../contracts/legacy-deletion-marks.js";
 import {
   LEGACY_M08_ARCHIVED_TABLES, LEGACY_M08_KEY_COLUMNS, LEGACY_M08_TABLES,
-  compileLegacyM08ArchivePlan, compileLegacyM08ColumnPlan, planLegacyAuthorityContacts, planLegacyBuyers,
+  compileLegacyM08ArchivePlan, compileLegacyM08ColumnPlan, indexLegacyM08Vehicles, planLegacyAuthorityContacts, planLegacyBuyers,
   planLegacyDocumentParties, planLegacyDriverNames, planLegacyEntryParties,
   planLegacyPresentationOwners, planLegacyRegistryPeople, planLegacySplitPersonTypes,
   planLegacyTransporters, planLegacyYardParties, summarizePartyDeduplication,
-  type LegacyDeduplicationMetrics, type LegacyM08Row, type LegacyM08Table,
+  type LegacyDeduplicationMetrics, type LegacyM08Row, type LegacyM08Table, type LegacyM08VehicleIndex,
   type LegacyPeoplePlan, type PlannedContact, type PlannedParty,
 } from "./m08.js";
 
@@ -152,10 +152,10 @@ export function tableCountersFromLedger(
   return { rowsRead: BigInt(rows.length), rowsWritten, rowsHeld, rowsSkippedStructureOnly };
 }
 
-function planFor(table: LegacyM08Table, rows: readonly LegacyM08Row[]): LegacyPeoplePlan {
+function planFor(table: LegacyM08Table, rows: readonly LegacyM08Row[], vehicles?: LegacyM08VehicleIndex): LegacyPeoplePlan {
   switch (table) {
     case "veiculos": return planLegacyEntryParties(rows);
-    case "veiculos_adicional": return planLegacyBuyers(rows);
+    case "veiculos_adicional": return planLegacyBuyers(rows, vehicles);
     case "veiculos_apresentar": return planLegacyPresentationOwners(rows);
     case "veiculos_autorizados": return planLegacyTransporters(rows);
     case "veiculos_documentos": return planLegacyDocumentParties(rows);
@@ -164,7 +164,7 @@ function planFor(table: LegacyM08Table, rows: readonly LegacyM08Row[]): LegacyPe
     case "autoridades": return planLegacyAuthorityContacts(rows);
     case "motoristas": case "atendimento": return planLegacyDriverNames(rows);
     case "conta_corrente": case "itens_planilha_setor_split": case "patio_split": case "plataforma_pessoa": return planLegacySplitPersonTypes(rows);
-    default: return { parties: [], holds: [], bankAccountHolds: [], splitTexts: [] };
+    default: return { parties: [], holds: [], bankAccountHolds: [], splitTexts: [], reports: [] };
   }
 }
 
@@ -291,6 +291,11 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
   const deletedVehicleKeys = new Set(
     (safeRows.get("veiculos") ?? []).filter((row) => isLegacyRowDeleted("veiculos", row)).map((row) => sourceKey("veiculos", row)),
   );
+  // CA-46 — índice dos veículos da entrada já sanitizada, por empresa + ve_id, sem os excluídos:
+  // a ficha adicional só resolve o veículo dentro da mesma empresa.
+  const vehicleIndex = indexLegacyM08Vehicles(
+    (safeRows.get("veiculos") ?? []).filter((row) => !isLegacyRowDeleted("veiculos", row)),
+  );
   let reconciliationWritten = 0;
   let reconciliationHeld = 0;
   let reconciliationSkippedStructureOnly = 0;
@@ -316,7 +321,7 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       if (projectedRows.length < partitionRows.length) {
         deletedInSource[table] = (deletedInSource[table] ?? 0) + partitionRows.length - projectedRows.length;
       }
-      const plan = planFor(table, projectedRows.filter((row) => !isClosedEntry(table, row)));
+      const plan = planFor(table, projectedRows.filter((row) => !isClosedEntry(table, row)), vehicleIndex);
       organization.plannedParties.push(...plan.parties);
       organization.suggestions = summarizePartyDeduplication(organization.plannedParties).suggestions;
       const mappedBranchId = branchCode ? organizationMap[branchCode] ?? null : null;
@@ -375,6 +380,9 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
         }
       }
       for (const hold of plan.holds) await writeRowHold(ctx, { sourceTable: hold.sourceTable, sourceKey: hold.sourceKey, issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.column ? `${hold.reason} (${hold.column})` : hold.reason });
+      // CA-46 — caso só contado no relatório por organização e motivo (comprador em branco que foi a
+      // leilão e já saiu): não gera espera, não toca o total de fichas nem o arquivamento.
+      for (const report of plan.reports) organization.byReason[report.reason] = (organization.byReason[report.reason] ?? 0) + 1;
       for (const hold of plan.bankAccountHolds) {
         await writeRowHold(ctx, { sourceTable: hold.sourceTable, sourceKey: hold.sourceKey, issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.reason });
         result.bankAccountHolds += 1;

@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { env } from "../../../config/env.js";
-import { canAccessRequiredYard, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../../core-saas/repositories/user-access-scope.repository.js";
 import { ExportJobStore, ImmediateExportExecutor, type ExportExecutor } from "../report.export-jobs.js";
 import { SYNC_EXPORT_LIMIT } from "../report.service.js";
@@ -46,7 +46,7 @@ export class BillingReportService {
   ) {}
 
   async list(actor: BillingActor, query: BillingReportQuery, pagination?: { limit: number; offset: number }) {
-    return this.readReport(actor, query, await resolveActorAccessScope(this.scopes, actor), pagination);
+    return this.readReport(actor, query, await resolveEffectiveActorAccessScope(this.scopes, actor), pagination);
   }
 
   private async readReport(
@@ -89,7 +89,7 @@ export class BillingReportService {
   }
 
   async requestExport(actor: BillingActor, query: BillingReportQuery, format: ReportExportFormat) {
-    const scope = await resolveActorAccessScope(this.scopes, actor);
+    const scope = await resolveEffectiveActorAccessScope(this.scopes, actor);
     const report = await this.readReport(actor, query, scope);
     const build = async () => {
       const file = buildBillingExport(format, report);
@@ -124,7 +124,7 @@ export class BillingReportService {
 
   async getExport(actor: BillingActor, jobId: string) {
     const job = this.jobs.get(jobId, actor, "billing");
-    if (!job || job.scopeKey !== billingScopeKey(await resolveActorAccessScope(this.scopes, actor))) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
+    if (!job || job.scopeKey !== billingScopeKey(await resolveEffectiveActorAccessScope(this.scopes, actor))) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
     // B-LEG-M13-04 — a elegibilidade da visão Faturamento vale também no download, decidida pela visão
     // PERSISTIDA no job (jamais por parâmetro do pedido). Job de faturamento sem visão gravada devolve o 404
     // uniforme da exportação para o autor regenerá-lo.

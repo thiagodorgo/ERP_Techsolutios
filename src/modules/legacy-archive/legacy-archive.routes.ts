@@ -40,6 +40,11 @@ export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceR
   router.get("/legacy-archive/records/:recordId", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.get(request))));
   router.get("/legacy-archive/records/:recordId/attachments", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.listAttachments(request))));
   router.get("/legacy-archive/records/:recordId/attachments/:attachmentId/file", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.downloadAttachment(request))));
+  // B-LEG-M02-15c — vistorias antigas vinculadas ao processo: as chaves do acervo + a do processo, somente
+  // leitura. O alcance de organização e pátio é resolvido no serviço, antes de ler o mapa histórico.
+  const m02ProcessGates = [requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read), requirePermission(LEGACY_ARCHIVE_PERMISSIONS.yard), requirePermission("impound:read")];
+  router.get("/legacy-archive/processes/:processId/inspections", ...m02ProcessGates,
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.listProcessInspections(request))));
   router.get(
     "/legacy-archive/export",
     requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read),

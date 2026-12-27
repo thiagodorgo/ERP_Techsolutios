@@ -1,11 +1,12 @@
-import { Boxes, Gavel, PackageCheck, Undo2, XCircle } from "lucide-react";
+import { Boxes, PackageCheck, Undo2, XCircle } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useMemo, useState } from "react";
 
+import { StaleDataBanner } from "../../../../components/patterns";
 import { Alert, Button, Card, EmptyState, Modal, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
-import type { ProcessDetail } from "../../processes/processes.types";
+import type { ActiveHold, ProcessDetail } from "../../processes/processes.types";
 import { auctionActionErrorMessage, defaultRoundForStage, deriveScrapGate, isNewAuctionRound, resolveAuctionStage } from "../auction.adapter";
 import {
   AuctionActionError,
@@ -28,6 +29,7 @@ import {
 import type { AppraisalInput, AuctionApiContext, AuctionView, DesertedAttemptInput, EdictInput, SaleInput, UnrecoverableInput } from "../auction.types";
 import { useAuction } from "../useAuction";
 import { AppraisalForm } from "./AppraisalForm";
+import { AuctionPickupPanel } from "./AuctionPickupPanel";
 import { AuctionStatePanel } from "./AuctionStatePanel";
 import { DesertedAttemptForm } from "./DesertedAttemptForm";
 import { EditalModal } from "./EditalModal";
@@ -62,15 +64,18 @@ function StalledAfterDesertedRounds({ auction, canManage, canReclaim }: { readon
 
 export function AuctionPanel({
   process,
+  activeHold = null,
   context,
   onDone,
 }: {
   readonly process: ProcessDetail;
+  /** Ordem judicial ativa (dos eventos da custódia): com a venda encerrada, impede a retirada. */
+  readonly activeHold?: ActiveHold | null;
   readonly context: AuctionApiContext;
   readonly onDone: () => void;
 }) {
   const { can } = usePermissions();
-  const { auction, loading, error, denied, loaded, reload } = useAuction(process.id);
+  const { auction, loading, error, denied, loaded, stale, lastUpdatedAt, reload } = useAuction(process.id);
 
   const canTransition = can("impound:transition");
   const canManage = can("auction:manage") && canTransition;
@@ -232,6 +237,7 @@ export function AuctionPanel({
 
   return (
     <>
+      {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void reload(true)} /> : null}
       {showRenajudWarning ? (
         <Alert title="Veículo com Renajud ativo" tone="warning">
           {stage === "closed" ? "" : "Pode ir a leilão. "}Confirme com o jurídico a baixa da restrição.
@@ -438,10 +444,23 @@ export function AuctionPanel({
       {stage === "closed" ? (
         <Card title="Leilão encerrado">
           <p style={introStyle}>
-            <Gavel size={14} aria-hidden style={{ verticalAlign: "-2px", marginRight: 4 }} /> Venda consumada. A
-            liquidação do valor arrematado em cascata (§6º) é conduzida na seção de liquidação, logo abaixo.
+            Venda consumada. A liquidação do valor arrematado em cascata (§6º) é conduzida na seção de liquidação, logo abaixo.
           </p>
         </Card>
+      ) : null}
+
+      {stage === "closed" || auction.pickup ? (
+        <AuctionPickupPanel
+          key={`${context.tenantId ?? ""}:${process.id}`}
+          process={process}
+          auction={auction}
+          activeHold={activeHold}
+          context={context}
+          onChanged={async () => {
+            await reload(true);
+            onDone();
+          }}
+        />
       ) : null}
 
       {stage === "recycling" ? (
@@ -450,7 +469,7 @@ export function AuctionPanel({
         </Card>
       ) : null}
 
-      {stage === "unavailable" ? (
+      {stage === "unavailable" && !auction.pickup ? (
         <Card title="Leilão">
           <EmptyState title="Leilão indisponível" detail="Não há ato de leilão disponível a partir do estado atual do processo." />
         </Card>

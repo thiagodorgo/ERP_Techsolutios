@@ -129,6 +129,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "jurisdiction-defaults": ["patios"],
   "impound-processes": ["patios"],
   "auction-events": ["patios"],
+  "auction-pickups": ["patios"],
   "impound-presentations": ["patios"],
   "impound-late-entry-grants": ["patios"],
   "impound-qr": ["patios"],
@@ -206,6 +207,10 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/insurance-policies/:id/payable", modules: ["finance"] },
   // N1 do plano — o disparo dos alertas de Frota é Frota, embora more sob /notifications.
   { pattern: "/notifications/fleet-alerts/run", modules: ["vehicles"] },
+  // D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA — a correção de saída de gaveta JÁ FECHADA é ação exclusiva do
+  // contexto Financeiro (perfil canônico `finance`, chave `financial_entries:reverse`), classe {finance},
+  // embora more sob /yard-cash-sessions; o estorno do balcão na sessão aberta segue {patios} pelo prefixo.
+  { method: "POST", pattern: "/yard-cash-sessions/cash-outs/:cashOutId/finance-reverse", modules: ["finance"] },
   { pattern: "/tenant/checklists", modules: ["tenant_checklist"] },
   { pattern: "/tenant/checklist-components", modules: ["tenant_checklist"] },
   { pattern: "/mobile/checklists", modules: ["tenant_checklist"] },

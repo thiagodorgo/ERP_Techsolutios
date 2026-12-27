@@ -1,5 +1,5 @@
 import type { AccessView, SessionView } from "../sessions/sessions.types";
-import { profileRoles, userRoleLabel, USER_ROLE_OPTIONS } from "./users.adapter";
+import { profileRoles, userRoleLabel, userSituation, USER_ROLE_OPTIONS } from "./users.adapter";
 import type { RoleDefinition, User } from "./users.types";
 
 /**
@@ -183,6 +183,10 @@ export function joinUserAccess(users: readonly User[], sources: AccessSources, n
 // ── Filtros: todo indicador, barra, coluna, cartão e célula filtra a mesma lista ─
 export type UserFilter = { readonly key: string; readonly label: string; readonly test: (row: UserAccessRow) => boolean };
 
+const hasOpenInvitation = (user: User) => {
+  const situation = userSituation(user);
+  return situation === "invited" || situation === "expired";
+};
 const daysSinceCreated = (row: UserAccessRow, now: Date) => (row.createdAt ? calendarDaysAgo(row.createdAt, now) : 0);
 // A "Visão da organização" é concessão, não perfil: fora da conta de perfis e dos gráficos por perfil.
 const distinctRoles = (user: User) => new Set(profileRoles(user.roles).map((role) => role.trim()).filter(Boolean));
@@ -190,7 +194,9 @@ const distinctRoles = (user: User) => new Set(profileRoles(user.roles).map((role
 function simpleFilter(key: string, now: Date): Omit<UserFilter, "key"> | null {
   switch (key) {
     case "ativos":
-      return { label: "Situação: Ativos", test: (row) => row.user.status === "active" };
+      return { label: "Situação: Ativos", test: (row) => userSituation(row.user) === "active" };
+    case "convites":
+      return { label: "Convites a resolver", test: (row) => hasOpenInvitation(row.user) };
     case "inativos":
       return { label: "Situação: Inativos", test: (row) => row.user.status === "inactive" };
     case "admins":
@@ -232,7 +238,7 @@ function matchesFilter(key: string, row: UserAccessRow, now: Date): boolean {
 }
 
 // ── Contagens das três aparências ─────────────────────────────────────────────
-export type ProfileCount = { readonly key: string; readonly label: string; readonly count: number; readonly active: number; readonly color: string };
+export type ProfileCount = { readonly key: string; readonly label: string; readonly count: number; readonly active: number; readonly invites: number; readonly color: string };
 export type RecencyCount = { readonly key: Recency; readonly label: string; readonly count: number; readonly color: string };
 export type MonthCount = { readonly key: string; readonly label: string; readonly count: number; readonly cumulative: number };
 
@@ -242,6 +248,9 @@ export type UsersAccessModel = {
   readonly total: number;
   readonly active: number;
   readonly inactive: number;
+  /** Convite pendente ou vencido (sem senha criada); `invitesExpired` é a parte vencida. */
+  readonly invites: number;
+  readonly invitesExpired: number;
   readonly admins: number;
   readonly createdLast30Days: number;
   readonly multipleProfiles: number;
@@ -283,6 +292,8 @@ export function buildUsersAccessModel(rows: readonly UserAccessRow[], sources: A
   const sessionsKnown = sources.sessions !== null;
   let active = 0;
   let inactive = 0;
+  let invites = 0;
+  let invitesExpired = 0;
   let admins = 0;
   let createdLast30Days = 0;
   let multipleProfiles = 0;
@@ -295,7 +306,7 @@ export function buildUsersAccessModel(rows: readonly UserAccessRow[], sources: A
   let openSessions = 0;
   let usersWithSession = 0;
   let inactiveWithSession = 0;
-  const profileMap = new Map<string, { count: number; active: number }>();
+  const profileMap = new Map<string, { count: number; active: number; invites: number }>();
   const recencyMap = new Map<Recency, number>();
   const monthMap = new Map<string, number>();
   const months = lastTwelveMonths(now);
@@ -303,16 +314,21 @@ export function buildUsersAccessModel(rows: readonly UserAccessRow[], sources: A
 
   for (const row of rows) {
     const { user } = row;
-    if (user.status === "active") active += 1;
-    else inactive += 1;
+    const situation = userSituation(user);
+    if (situation === "active") active += 1;
+    else if (situation === "inactive") inactive += 1;
+    if (hasOpenInvitation(user)) invites += 1;
+    if (situation === "expired") invitesExpired += 1;
     if (row.isAdmin) admins += 1;
     if (matchesFilter("novos", row, now)) createdLast30Days += 1;
     const roles = distinctRoles(user);
     if (roles.size > 1) multipleProfiles += 1;
     for (const role of roles) {
-      const entry = profileMap.get(role) ?? { count: 0, active: 0 };
+      const entry = profileMap.get(role) ?? { count: 0, active: 0, invites: 0 };
       entry.count += 1;
-      if (user.status === "active") entry.active += 1;
+      // Quem tem convite a resolver não é ativo nem inativo: tem o próprio trecho na barra por perfil.
+      if (situation === "active") entry.active += 1;
+      else if (hasOpenInvitation(user)) entry.invites += 1;
       profileMap.set(role, entry);
     }
     recencyMap.set(row.recency, (recencyMap.get(row.recency) ?? 0) + 1);
@@ -341,6 +357,8 @@ export function buildUsersAccessModel(rows: readonly UserAccessRow[], sources: A
     total: rows.length,
     active,
     inactive,
+    invites,
+    invitesExpired,
     admins,
     createdLast30Days,
     multipleProfiles,
@@ -354,7 +372,7 @@ export function buildUsersAccessModel(rows: readonly UserAccessRow[], sources: A
     usersWithSession: sessionsKnown ? usersWithSession : null,
     inactiveWithSession: sessionsKnown ? inactiveWithSession : null,
     profiles: [...profileMap.entries()]
-      .map(([key, value]) => ({ key, label: userRoleLabel(key), count: value.count, active: value.active, color: profileTone(key).color }))
+      .map(([key, value]) => ({ key, label: userRoleLabel(key), count: value.count, active: value.active, invites: value.invites, color: profileTone(key).color }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "pt-BR")),
     recency: (accessKnown ? RECENCY_ORDER : (["inativo", "desconhecido"] as const)).map((key) => ({
       key,

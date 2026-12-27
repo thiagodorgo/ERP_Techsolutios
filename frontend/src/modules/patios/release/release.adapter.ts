@@ -3,6 +3,7 @@ import { isAutomaticallyManagedReleaseRequirement } from "../../../../../src/mod
 import type { ChargeStatementView } from "../charges/charges.types";
 import type { LegacyGate } from "../legacy-billing/legacy-billing.types";
 import type { ImpoundStatus, ProcessListItem } from "../processes/processes.types";
+import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "../processes/yard-transfer.messages";
 import type {
   CarrierCheckDto,
   CarrierDenial,
@@ -173,6 +174,8 @@ export function releaseStaleMessage(changedFields: readonly string[]): string {
 // saída para reparo (repair_deadline_invalid / release_for_repair_not_active). NUNCA vaza corpo cru.
 export function releaseActionErrorMessage(reason: string | null | undefined, status?: number): string {
   switch (reason) {
+    case "yard_transfer_in_transit":
+      return YARD_TRANSFER_IN_TRANSIT_MESSAGE;
     // Perfil do pátio: o servidor também confere se a operação está liberada na tela de onde ela foi pedida.
     case "screen_permission_required":
       return SCREEN_OPERATION_DENIED_MESSAGE;

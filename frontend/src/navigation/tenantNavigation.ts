@@ -424,15 +424,40 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
-    // B-LEG-M13-03 F2 — Estoque em custódia (dinheiro). A busca de telas aceita QUALQUER permissão da lista, por isso só a
-    // chave da tela entra: com reports:read aqui, quem não vê valores acharia o item. A rota exige as três.
+    // B-LEG-M13-03 F2 — Estoque em custódia (dinheiro). A rota exige as três chaves, e a busca de telas também: a da tela
+    // mais as duas de `requiredAllPermissions` (`requiredPermissions` sozinha aceita QUALQUER uma da lista).
     id: "tenant-reports-stock",
     label: "Estoque em custódia",
     path: "/relatorios/estoque",
     scope: "finance",
     mode: "operation",
     requiredPermissions: ["screen:reports.stock"],
+    requiredAllPermissions: ["reports:read", "reports:money:read"],
     icon: "CarFront",
+    status: "implemented",
+  },
+  {
+    // B-LEG-M13-04 04c — Faturamento (dinheiro): as três chaves, como o Estoque em custódia.
+    id: "tenant-reports-billing",
+    label: "Faturamento",
+    path: "/relatorios/faturamento",
+    scope: "finance",
+    mode: "operation",
+    requiredPermissions: ["screen:reports.billing"],
+    requiredAllPermissions: ["reports:read", "reports:money:read"],
+    icon: "ReceiptText",
+    status: "implemented",
+  },
+  {
+    // B-LEG-M09-02 (02b) — a chave da tela mais UMA das duas leituras, como o menu e a rota.
+    id: "tenant-authority-units",
+    label: "Órgãos e unidades",
+    path: "/cadastros/orgaos-unidades",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["authority_units:read", "jurisdiction:read"],
+    requiredAllPermissions: ["screen:registry.authorityUnits"],
+    icon: "Landmark",
     status: "implemented",
   },
   {

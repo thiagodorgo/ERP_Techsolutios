@@ -1,0 +1,157 @@
+import { FilePlus2, Printer, X } from "lucide-react";
+import type { CSSProperties } from "react";
+import { useCallback, useEffect, useState } from "react";
+
+import { Alert, Button, Skeleton } from "../../../../components/ui";
+import { ApiError } from "../../../../services/api/client";
+import { formatBranchAddress } from "../../../registry/branches/branches.adapter";
+import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../../processes/useIssuingLetterhead";
+import { formatInstantDate, formatInstantDateTime, isAccessRefusal, isUnanswered, presentationErrorText, presentationVehicleLabel, termMatches } from "../presentations.adapter";
+import { issueAndPrintRepairTerm, listRepairTerms } from "../presentations.service";
+import type { PresentationItem, PresentationsApiContext, RepairTerm } from "../presentations.types";
+
+// Termo de reapresentação (REPAIR_PRESENTATION_TERM): o mesmo caminho dos outros documentos do processo
+// (casca de `ExitDocumentPrint`). O papel só sai DEPOIS de o servidor guardar ou registrar a impressão, com o que ele
+// devolveu. Prazo e apresentação vêm do termo guardado; o veículo, da obrigação.
+const overlay: CSSProperties = { position: "fixed", inset: 0, background: "rgba(15,23,42,.5)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 24, overflow: "auto", zIndex: 60 };
+const sheet: CSSProperties = { background: "var(--surface-panel)", borderRadius: 12, width: "min(760px, 100%)" };
+const header: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "16px 20px", borderBottom: "1px solid var(--border-subtle)" };
+const body: CSSProperties = { padding: "20px 24px", display: "flex", flexDirection: "column", gap: 14 };
+const paper: CSSProperties = { border: "1px solid var(--border-subtle)", padding: 32, display: "flex", flexDirection: "column", gap: 16, fontSize: 13, color: "var(--text-strong)" };
+const signature: CSSProperties = { borderTop: "1px solid currentColor", paddingTop: 4, marginTop: 48, textAlign: "center" };
+
+const PRINT_STYLE = `@page { size: A4; margin: 0; }
+@media print {
+  body * { visibility: hidden !important; }
+  [data-repair-term-sheet], [data-repair-term-sheet] * { visibility: visible !important; }
+  [data-repair-term-sheet] { position: fixed; left: 0; top: 0; width: 210mm; margin: 0; padding: 18mm !important; border: 0 !important; background: var(--color-neutral-0); }
+  .repair-term-noprint { display: none !important; }
+}`;
+
+export function RepairTermSheet({ item, term, letterhead }: { readonly item: PresentationItem; readonly term: RepairTerm | null; readonly letterhead: IssuingLetterheadState }) {
+  const issuer = letterhead.status === "ready" ? letterhead.letterhead : null;
+  const dueAt = term ? term.dueAt : item.dueAt;
+  const presentedAt = term ? term.presentedAt : item.presentedAt;
+  return (
+    <div data-repair-term-sheet="" style={paper}>
+      {issuer ? (
+        <div style={{ textAlign: "center" }}>
+          <strong>{issuer.displayName}</strong>
+          <div>{[issuer.cnpj ? `CNPJ ${issuer.cnpj}` : null, formatBranchAddress(issuer.address), issuer.phone].filter(Boolean).join(" · ")}</div>
+        </div>
+      ) : null}
+      <h2 style={{ fontSize: 17, textAlign: "center", margin: 0 }}>Termo de reapresentação após reparo</h2>
+      <div>
+        <div><strong>Placa:</strong> {item.vehicle.plate ?? "sem placa"}</div>
+        <div><strong>Veículo:</strong> {presentationVehicleLabel(item.vehicle)}</div>
+        <div><strong>Prazo de apresentação:</strong> {formatInstantDate(dueAt)}</div>
+        <div><strong>Apresentado em:</strong> {presentedAt ? formatInstantDateTime(presentedAt) : "ainda não apresentado"}</div>
+        {term ? <div><strong>Termo emitido em:</strong> {formatInstantDateTime(term.issuedAt)}</div> : null}
+      </div>
+      <div style={signature}>Responsável pelo veículo</div>
+    </div>
+  );
+}
+
+type Load = { readonly status: "loading" } | { readonly status: "forbidden" } | { readonly status: "error" } | { readonly status: "ready"; readonly term: RepairTerm | null };
+
+export function RepairTermPrint({ item, context, onClose }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onClose: () => void }) {
+  const letterhead = useIssuingLetterhead(context, item.processId);
+  const [load, setLoad] = useState<Load>({ status: "loading" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pendingPrint, setPendingPrint] = useState(false);
+
+  // Sem resposta, o termo pode ter sido guardado: a releitura acha o já emitido antes de oferecer outro.
+  const read = useCallback(async () => {
+    setLoad({ status: "loading" });
+    try {
+      const terms = await listRepairTerms(context, item.processId);
+      setLoad({ status: "ready", term: terms.find((term) => termMatches(term, item)) ?? null });
+    } catch (caught) {
+      setLoad({ status: isAccessRefusal(caught) ? "forbidden" : "error" });
+    }
+    // Só o processo, a obrigação, a versão dela e a baixa escolhem o termo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [context, item.processId, item.id, item.version, item.presentedAt]);
+  useEffect(() => { void read(); }, [read]);
+
+  const settled = isIssuingLetterheadSettled(letterhead);
+  const term = load.status === "ready" ? load.term : null;
+  const ready = load.status === "ready" && settled && !busy && !pendingPrint;
+
+  useEffect(() => {
+    if (!pendingPrint || !settled) return;
+    setPendingPrint(false);
+    window.print();
+  }, [pendingPrint, settled]);
+
+  const print = async (documentId?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const issued = await issueAndPrintRepairTerm(context, item.processId, item.id, documentId);
+      // O servidor emite para a obrigação mais recente do processo: termo de outra não vai para o papel.
+      if (!termMatches(issued, item)) {
+        setError("O servidor emitiu o termo de outra reapresentação deste processo. Nada foi impresso.");
+        return;
+      }
+      setLoad({ status: "ready", term: issued });
+      setPendingPrint(true);
+    } catch (caught) {
+      if (isAccessRefusal(caught)) setError("O seu perfil não pode emitir este termo. O documento não foi impresso.");
+      else if (isUnanswered(caught)) {
+        setError("A resposta do servidor não chegou. O documento não foi impresso; tente de novo.");
+        await read();
+      } else if (caught instanceof ApiError && caught.reason === "presentation_changed") setError(presentationErrorText(caught));
+      else setError("O servidor recusou a emissão deste termo. O documento não foi impresso.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const action = term ? "Imprimir" : "Emitir e imprimir";
+
+  return (
+    <div style={overlay} role="presentation">
+      <style>{PRINT_STYLE}</style>
+      <section style={sheet} role="dialog" aria-modal="true" aria-label="Termo de reapresentação após reparo" onKeyDown={(event) => (event.key === "Escape" ? onClose() : undefined)}>
+        <header style={header} className="repair-term-noprint">
+          <strong>Termo de reapresentação após reparo</strong>
+          <div style={{ display: "flex", gap: 8 }}>
+            {term ? (
+              <Button type="button" variant="ghost" size="sm" disabled={!ready} onClick={() => void print()}>
+                <FilePlus2 size={14} aria-hidden /> Emitir de novo
+              </Button>
+            ) : null}
+            <Button type="button" variant="secondary" size="sm" disabled={!ready} onClick={() => void print(term?.documentId)}>
+              <Printer size={14} aria-hidden /> {busy ? "Registrando…" : action}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Fechar documento">
+              <X size={14} aria-hidden />
+            </Button>
+          </div>
+        </header>
+        <div style={body}>
+          <div className="repair-term-noprint">
+            {load.status === "loading" ? <div role="status" aria-label="Carregando o documento"><Skeleton lines={6} /></div> : null}
+            {load.status === "forbidden" ? <Alert title="Acesso não permitido" tone="warning">O seu perfil não pode ver os documentos deste processo.</Alert> : null}
+            {load.status === "error" ? (
+              <Alert title="Não foi possível carregar o documento" tone="danger">
+                <button type="button" className="pat-btn" onClick={() => void read()}>Tentar de novo</button>
+              </Alert>
+            ) : null}
+            {error ? <div role="alert"><Alert title="A impressão não foi registrada" tone="danger">{error}</Alert></div> : null}
+            {load.status === "ready" ? (
+              <Alert title={term ? `Emitido em ${formatInstantDateTime(term.issuedAt)}` : "Prévia, ainda não emitida"}>
+                {term ? "A folha repete o prazo guardado nessa emissão." : "Ao emitir, o prazo e a apresentação ficam guardados no termo."}
+              </Alert>
+            ) : null}
+            {letterhead.status === "unavailable" ? <Alert title="Cabeçalho da empresa indisponível" tone="warning">O termo sai sem o cabeçalho.</Alert> : null}
+          </div>
+          {load.status === "ready" ? <RepairTermSheet item={item} term={term} letterhead={letterhead} /> : null}
+        </div>
+      </section>
+    </div>
+  );
+}

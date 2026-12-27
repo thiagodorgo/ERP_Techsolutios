@@ -19,9 +19,9 @@ test("série consulta doze meses em lote com organização e pátio restrito", a
   assert.deepEqual(captured[0].where.process.yard_id, { in: ["y"] });
   assert.equal(captured[0].where.ref_date.gte.toISOString(), "2025-03-01T00:00:00.000Z");
   assert.equal(series.length, 12);
-  assert.deepEqual(series[0], { competence: "2025-03", total: "3.00" });
-  assert.deepEqual(series[10], { competence: "2026-01", total: "0.00" });
-  assert.deepEqual(series[11], { competence: "2026-02", total: "8.00" });
+  assert.deepEqual(series[0], { competence: "2025-03", total: "3.00", currency: "BRL" });
+  assert.deepEqual(series[10], { competence: "2026-01", total: "0.00", currency: null });
+  assert.deepEqual(series[11], { competence: "2026-02", total: "8.00", currency: "BRL" });
 });
 
 test("ajuste usa diária original fora da janela sem somar a diária novamente", async () => {

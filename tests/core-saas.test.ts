@@ -128,9 +128,11 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "users:grant_organization_view",
   // B-LEG-M13-03 F2 (decisoes-dono.md:2631) — a mesma regra na tela Estoque em custódia.
   "screen:reports.stock",
+  "screen:reports.billing", // B-LEG-M13-04 (D-DONO-2712-FATURAMENTO-QUEM-VE)
   "screen:patios.cash", // B-PAGINA-DO-CAIXA F2 (decisoes-dono.md:2834): a tela Caixa é da organização
   "authority_removals:read", // triagem: só o administrador da organização
   "authority_removals:receive",
+  "screen:registry.authorityUnits", // B-LEG-M09-02 (02b): a tela Órgãos e unidades é da organização
   "payouts:read", // B-LEG-M05-01: repasse do pátio é da organização; a plataforma não recebe
   "payouts:manage_rules",
   "payouts:reconcile", // B-LEG-M05-05 (decisoes-dono.md:1217): só administrador da organização e financeiro
@@ -185,8 +187,10 @@ test("mantem catalogo de permissoes integro", () => {
     "authority_removals:read",
     "authority_removals:receive",
     "impound:notice_edict", // B-LEG-M05-07
+    "screen:reports.billing", // B-LEG-M13-04
     "screen:patios.yardPayoutRules", // B-LEG-M05-10
     "payouts:reconcile", // B-LEG-M05-05
+    "screen:registry.authorityUnits", // B-LEG-M09-02 (02b)
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(

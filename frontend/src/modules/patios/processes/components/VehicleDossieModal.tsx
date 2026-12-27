@@ -13,6 +13,7 @@ import { useScreenAppearance } from "../../../appearance/useScreenAppearance";
 import { describeChecklistReopen, reopenChecklistRun } from "../../../checklists/checklist-runtime.service";
 import type { ChecklistApiContext } from "../../../checklists/types";
 import { isIssuingLogoSettled, useIssuingLogo, type IssuingLogoState } from "../../../registry/branches/useIssuingBranch";
+import { ManualNotesPanel } from "../../../finance/fiscal-documents/components/ManualNotesPanel";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
@@ -21,7 +22,7 @@ import { useStatement } from "../../charges/useStatement";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
-import { deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
+import { deriveActiveHold, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import { correctInspection } from "../processes.service";
 import type {
   ChecklistRunSummaryItem,
@@ -46,6 +47,7 @@ import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
 import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, InspectionVersionsTab, type CorrectionSubmitResult } from "./InspectionSection";
 import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
+import { LegacyPhotosSection } from "./LegacyPhotosSection";
 import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
 import { ProcessStatusChip } from "./ProcessStatusChip";
@@ -237,6 +239,8 @@ export type VehicleDossieViewProps = {
   readonly onPrint: () => void;
   readonly printReady: boolean;
   readonly notificationsSection?: ReactNode;
+  /** B-LEG-M07-05 (05c) — as notas lançadas à mão, na aba Liberação (o mesmo lugar delas na página do processo). */
+  readonly manualNotesSection?: ReactNode;
   /** B-LEG-M02-10 fatia 10d — sem ele, as abas de vistoria ficam como antes (somente leitura). */
   readonly correction?: DossieCorrectionProps;
   /** B-FECHA-RECEPCAO-TELA — abre a janela da recepção (que vive fora desta vista). Sem ele, o painel não aparece. */
@@ -310,6 +314,7 @@ function DossieContent({
   onPrint,
   printReady,
   notificationsSection,
+  manualNotesSection,
   correction,
   canInspect = false,
   inspectionReading,
@@ -500,6 +505,8 @@ function DossieContent({
           </Card>
         ) : null}
 
+        {effectiveTab === "photos" ? <LegacyPhotosSection processId={process.id} context={context} /> : null}
+
         {/* Ω-VID PR-08 — aba "Checklist do Guincho": só é ALCANÇÁVEL para quem tem checklist_runs:read (a aba nem
             aparece sem a permissão — dossieTabsFor); o painel ainda defende com o estado "denied" (backend é a
             autoridade do gate duplo). Somente leitura: o guincheiro preenche no mobile. */}
@@ -554,11 +561,16 @@ function DossieContent({
           />
         ) : null}
 
-        {effectiveTab === "release" ? <LiberacaoPanel process={process} statement={statement} context={context} onDone={onReloadAll} returnProcessId={deriveReturnProcess(events, process.id)} /> : null}
+        {effectiveTab === "release" ? (
+          <>
+            <LiberacaoPanel process={process} statement={statement} context={context} onDone={onReloadAll} returnProcessId={deriveReturnProcess(events, process.id)} />
+            {manualNotesSection}
+          </>
+        ) : null}
 
         {effectiveTab === "auction" ? (
           <>
-            <AuctionPanel process={process} context={context} onDone={onReloadAll} />
+            <AuctionPanel process={process} activeHold={deriveActiveHold(events)} context={context} onDone={onReloadAll} />
             <LiquidacaoPanel process={process} context={context} onDone={onReloadAll} />
           </>
         ) : null}
@@ -596,6 +608,7 @@ export function VehicleDossieModal({
 
   const [tab, setTab] = useState<DossieTabId>("overview");
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
+  const [manualNoteWindowOpen, setManualNoteWindowOpen] = useState(false);
 
   const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
   const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
@@ -685,6 +698,7 @@ export function VehicleDossieModal({
   const windowOpen =
     reception !== null ||
     (chargeModalOpen && process !== null) ||
+    manualNoteWindowOpen ||
     (dialog?.kind === "reopen" && canReopenChecklist) ||
     (dialog?.kind === "correct" && canCorrectInspection && currentInspectionVersion !== null);
   const noticeOpen = notice !== null;
@@ -783,6 +797,7 @@ export function VehicleDossieModal({
         onPrint={handlePrint}
         printReady={printReady}
         notificationsSection={process ? <NotificationsDossierSection processId={process.id} vehiclePlate={process.vehiclePlate} context={context} /> : null}
+        manualNotesSection={process ? <ManualNotesPanel key={process.id} processId={process.id} onWindowChange={setManualNoteWindowOpen} /> : null}
         canInspect={canCorrectInspection}
         inspectionReading={inspectionReading}
         onOpenReception={(target) => {
