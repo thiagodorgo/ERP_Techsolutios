@@ -151,16 +151,6 @@
       "erro",
       "lista-sem-detalhe"
     ],
-    "/cadastros/viaturas": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/cadastros/equipes": [
       "header-ausente",
       "header-proprio",
@@ -228,16 +218,6 @@
       "desatualizado",
       "vazio",
       "erro"
-    ],
-    "/cadastros/profissionais": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
     ],
     "/patios/patios": [
       "sem-acesso",
