@@ -61,6 +61,18 @@ test("sessão com pátio prepara lote para leiloeiro visível e mantém o histó
       tenant_id: tenantId, branch_id: branchA.id, name: "Leilão", auction_on: new Date(),
       status: "DRAFT", version: 1, client_action_id: randomUUID(), created_by: org.userId, updated_by: org.userId,
     } });
+    const profile = await db.jurisdictionProfile.create({ data: {
+      tenant_id: tenantId, name: "Perfil do leilão", scope: "PUBLIC_AGREEMENT",
+    } });
+    const process = await db.impoundProcess.create({ data: {
+      tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, origin_authority: "Autoridade",
+      status: "ACTIVE_CUSTODY", entered_at: new Date(), vehicle_plate: "ABC1D23",
+      vehicle_model: "Modelo", vehicle_color: "Cinza", owner_name: "Proprietário do teste",
+    } });
+    await db.auctionLot.create({ data: {
+      tenant_id: tenantId, event_id: event.id, process_id: process.id,
+      created_by: org.userId, updated_by: org.userId,
+    } });
     const makeAuctioneer = (branchId: string | null, email: string) => db.officialAuctioneer.create({ data: {
       tenant_id: org.tenantId, branch_id: branchId, name: "Leiloeiro", email, created_by: org.userId, updated_by: org.userId,
     } });
@@ -103,6 +115,11 @@ test("sessão com pátio prepara lote para leiloeiro visível e mantém o histó
 
     const first = await create(local.id);
     assert.equal(first.status, 201, JSON.stringify(first.body.error));
+    // Um envio encerrado por falha segue no histórico e permite outro envio.
+    await db.auctionLotDispatch.updateMany({
+      where: { tenant_id: tenantId, event_id: event.id, auctioneer_id: local.id },
+      data: { status: "FAILED" },
+    });
     assert.equal((await create(general.id)).status, 201);
     await db.officialAuctioneer.update({ where: { id: local.id }, data: { branch_id: branchB.id } });
     assert.deepEqual(await create(local.id), missing);
@@ -131,10 +148,14 @@ test("sessão com pátio prepara lote para leiloeiro visível e mantém o histó
       await closeServer(server);
       if (tenantId) {
         await db.auctionLotDispatchOutbox.deleteMany({ where: { tenant_id: tenantId } });
+        await db.auctionLotDispatchItem.deleteMany({ where: { tenant_id: tenantId } });
         await db.auctionLotDispatch.deleteMany({ where: { tenant_id: tenantId } });
+        await db.auctionLot.deleteMany({ where: { tenant_id: tenantId } });
         await db.auctionEvent.deleteMany({ where: { tenant_id: tenantId } });
         await db.officialAuctioneer.deleteMany({ where: { tenant_id: tenantId } });
         await db.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
+        await db.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
+        await db.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
         await db.yard.deleteMany({ where: { tenant_id: tenantId } });
         await db.branch.deleteMany({ where: { tenant_id: tenantId } });
         await db.rolePermission.deleteMany({ where: { role: { tenant_id: tenantId } } });
