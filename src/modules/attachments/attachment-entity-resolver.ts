@@ -1,5 +1,7 @@
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
+import { canManageUserTarget, canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import type { UsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import {
   AttachmentError,
   CUSTODY_DOCUMENT_ENTITY_TYPE,
@@ -89,12 +91,26 @@ export function createDefaultAttachmentEntityResolver(): AttachmentEntityResolve
   return defaultResolver;
 }
 
+// B-SEG-ANEXO-GENERICO A2 — leitor do alcance ator × pessoa do descriptor `user_term_identity`. Em produção é
+// o `resolveUsersReach` (uma leitura só, em lote: user-target-reach.ts). No servidor em memória ele responde
+// organização inteira para o ator, então a prova da regra sem banco injeta o alcance por esta factory (DI;
+// não toca o cache do singleton padrão).
+export type AttachmentUserReachReader = (input: {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly userIds: readonly string[];
+}) => Promise<UsersReach>;
+
+export function createAttachmentEntityResolverWithUserReach(userReach: AttachmentUserReachReader): AttachmentEntityResolver {
+  return buildDefaultResolver(userReach);
+}
+
 export function resetAttachmentEntityResolverForTests(): void {
   defaultResolver = undefined;
   coreServicePromise = undefined;
 }
 
-function buildDefaultResolver(): AttachmentEntityResolver {
+function buildDefaultResolver(userReach?: AttachmentUserReachReader): AttachmentEntityResolver {
   const registry = new Map<string, AttachmentEntityDescriptor>();
 
   // Os 4 tipos da Frota (dano, multa, seguro, manutenção) pedem também a TELA da Frota, liberada por pessoa: sem ela o
@@ -248,18 +264,60 @@ function buildDefaultResolver(): AttachmentEntityResolver {
       }),
   });
 
+  // B-SEG-ANEXO-GENERICO A2 (CA-10/CA-11/CA-13) — a assinatura/carteira segue o alcance da pessoa da ficha:
+  // o MESMO predicado da ficha do usuário (users.routes.ts — canReadUserTarget/canManageUserTarget/isSamePerson),
+  // com uma leitura em lote por porta (D-M02-6, P-SEG-USUARIO-ALVO-LEITURA/ALCANCE). Erro na leitura do alcance
+  // sobe (está fora do resolveVia): nunca vira "pode".
+  const readUserReach: AttachmentUserReachReader =
+    userReach ??
+    (async (input) => {
+      const { resolveUsersReach } = await import("../core-saas/access-scope/user-target-reach.js");
+      return resolveUsersReach(input);
+    });
+  // Uma leitura só decide as duas portas: visível (leitura) e gerenciável (escrita). Depois da existência vale
+  // o id GRAVADO — o do caminho pode vir em maiúsculas (a mesma régua da ficha do usuário).
+  const userIdentityTargetOf = async (actor: AttachmentActorContext, entityId: string) => {
+    const visible = await resolveVia(async () => {
+      const coreService = await getCoreService();
+      return coreService.getUserForTenant(entityId, actor.tenantId);
+    });
+    if (!visible) return undefined;
+    const reach = await readUserReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [visible.id] });
+    const sameUser = isSamePerson(visible.id, actor.userId);
+    const targetScope = reach.scopeOf(visible.id);
+    return {
+      id: visible.id,
+      canRead: canReadUserTarget(reach.actorScope, targetScope, sameUser),
+      canManage: canManageUserTarget(reach.actorScope, targetScope, sameUser),
+    };
+  };
+
   // B-LEG-M02-02 — imagem de assinatura/carteira usada na emissão de termos. Ler exige o mesmo ato
   // que emite o termo; escrever continua reservado à gestão de usuários.
   // getUserForTenant mascara usuário alheio/inexistente com 404.
+  // B-SEG-ANEXO-GENERICO A2 — e o fora do alcance é o mesmo 404 do anexo ausente (sem oráculo de existência);
+  // a própria pessoa sempre lê a própria imagem (isSamePerson), então a emissão de termos não muda; quem grava
+  // é quem gere a pessoa — a própria pessoa restrita recebe 403 ao gravar (D-M02-6: acesso restrito).
   registry.set(USER_TERM_IDENTITY_ENTITY_TYPE, {
     permRead: "release:process",
     permCreate: "users.manage",
     permUpdate: "users.manage",
-    get: (actor, entityId) =>
-      resolveVia(async () => {
-        const coreService = await getCoreService();
-        return coreService.getUserForTenant(entityId, actor.tenantId);
-      }),
+    get: async (actor, entityId) => {
+      const target = await userIdentityTargetOf(actor, entityId);
+      if (!target?.canRead) return undefined; // usuario-alvo=anexo-identidade-le
+      return { id: target.id };
+    },
+    assertWritable: async (actor, entityId) => {
+      const target = await userIdentityTargetOf(actor, entityId);
+      // Fora do alcance é sempre o 404 da entidade ausente; 403 é só para quem já vê a ficha (ordem: posse,
+      // chave, gerenciabilidade — a mesma do DELETE por id).
+      if (!target?.canRead) {
+        throw new AttachmentError(404, "ATTACHMENT_ENTITY_NOT_FOUND", "entity_not_found", "The target entity was not found.");
+      }
+      if (!target.canManage) {
+        throw new AttachmentError(403, "ATTACHMENT_FORBIDDEN", "target_not_manageable", "The target user is outside the actor's access scope."); // usuario-alvo=anexo-identidade-gere
+      }
+    },
   });
 
   registry.set(OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE, {
