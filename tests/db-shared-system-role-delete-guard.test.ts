@@ -110,6 +110,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["helpers/entry-inspection-migration-drill.ts", { count: 1, reason: "drill da migração real sobre TEMP TABLE roles própria da sessão (pg_temp precede public), descartada com a conexão; nunca escreve no roles compartilhado" }],
   ["legacy-import-issues-migration-drill-db.test.ts", { count: 2, reason: DRILL_EM_BASE_PROPRIA }],
   ["legacy-reconcile-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
+  ["n9-purchase-quote-share-permission-migration-drill-db.test.ts", { count: 1, reason: "drill da migração real sobre TEMP TABLE roles própria da sessão (pg_temp), descartada com a conexão; nunca escreve no roles compartilhado" }],
   ["plat-perm-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["provider-vehicles-screen-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["rec-01-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { Client } from "pg";
 
-const MIGRATION = "20270105120000_group_manager_grant_origin";
+const MIGRATION = "20270105140050_group_manager_grant_origin";
 const INDEX = "user_creation_log_tenant_id_group_manager_grant_id_idx";
 const sql = readFileSync(new URL(`../prisma/migrations/${MIGRATION}/migration.sql`, import.meta.url), "utf8");
 const statements = sql.split(";").map((statement) => statement.trim()).filter(Boolean);

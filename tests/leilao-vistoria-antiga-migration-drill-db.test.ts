@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import pg from "pg";
 
 const connectionString = process.env.DATABASE_URL;
-const migration = "20270102113000_legacy_inspection_confirmations";
+const migration = "20270105140040_legacy_inspection_confirmations";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const source = path.join(root, "prisma", "migrations");
 const require = createRequire(import.meta.url);
