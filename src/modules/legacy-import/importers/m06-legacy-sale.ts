@@ -1,8 +1,8 @@
 import type { Prisma } from "@prisma/client";
 
-// B-LEG-M06-08 — gravação da venda que já existia no sistema antigo. Fica FORA do grafo do importador: a carga só conhece a
-// porta `LegacySaleWriter` (B-LEG-M14-05 C2/C4) e quem compõe passa `applyLegacySaleTx`.
-import { PrismaImpoundRepository } from "../../impound/impound-prisma.repository.js";
+// B-LEG-M06-08 — a composição injeta o gravador no projetor M01. A trilha usa o mesmo núcleo de
+// custódia do repositório de pátio, dentro da transação da carga.
+import { appendLegacyImportEventOnce } from "../../impound/impound.custody-chain-tx.js";
 import { composeM01SourceInstant, parseM01LegacyDate } from "../contracts/m01-load-contract.js";
 import { decimalToCents } from "../legacy-row.transformer.js";
 import type { LegacySaleWriter } from "./m01-projection.import.js";
@@ -59,7 +59,7 @@ export async function applyLegacySaleTx(
   const processId = await createProcess(frozenAt, async (id) => {
     await tx.auctionAttempt.create({ data: buildLegacySaleData(draft, tenantId, id, actorUserId) });
   });
-  const { outcome } = await new PrismaImpoundRepository(tx).appendLegacyImportEventOnce({
+  const { outcome } = await appendLegacyImportEventOnce(tx, {
     tenantId,
     processId,
     sourceSystem,

@@ -13,6 +13,7 @@ import { compileM01StatusMap, M01_STATUS_CSV_HEADER, parseM01Delimited } from ".
 import { applyLegacyM01Projection } from "../src/modules/legacy-import/importers/m01-projection.import.js";
 import { applyLegacySaleTx } from "../src/modules/legacy-import/importers/m06-legacy-sale.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import type { ProjectLegacyM01ProcessesInput } from "../src/modules/legacy-import/legacy-import.types.js";
 import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { readChain } from "./helpers/grv-custodia-fixture.js";
@@ -99,12 +100,14 @@ async function fixture(t: TestContext, rows: Record<string, unknown>[] = [{}]) {
       } as never,
     } });
   }
-  const project = (client = role.client) => applyLegacyM01Projection(client, tenantId, {
+  const projectionInput: ProjectLegacyM01ProcessesInput = {
     sourceSystem: archive.source_system, importBatchId: batch.id, actorUserId: userId, cutoverDate, statusMap,
     yardMap: new Map([["P1", yard.id]]), branchMap: new Map([["E1", branch.id]]),
     originAuthorityMap: new Map([["O1", "Órgão de teste"]]), profileByYardMap: new Map([["P1", profile.id]]),
     excludedSignals: new Map([["3", []]]), testYardKeys: new Set(),
-  }, lease, applyLegacySaleTx);
+  };
+  const project = (client = role.client) => applyLegacyM01Projection(client, tenantId, projectionInput, lease, applyLegacySaleTx);
+  const load = () => repo.projectM01Processes(tenantId, projectionInput, lease);
   const process = () => db.impoundProcess.findFirstOrThrow({ where });
   const token = async () => {
     const { signAccessToken } = await import("../src/modules/auth/index.js");
@@ -117,7 +120,7 @@ async function fixture(t: TestContext, rows: Record<string, unknown>[] = [{}]) {
     });
     return { status: response.status, body: await response.json() };
   };
-  return { where, tenantId, userId, branch, yard, profile, project, process, request };
+  return { where, tenantId, userId, branch, yard, profile, project, load, process, request };
 }
 
 async function snapshot(where: { tenant_id: string }) {
@@ -137,6 +140,39 @@ async function snapshot(where: { tenant_id: string }) {
     edicts: await db.auctionEdict.count({ where }),
   };
 }
+
+test("carga M01 grava a venda antiga uma vez e o replay não gera efeito financeiro", async (t) => {
+  const fx = await fixture(t, [{ ve_leilao_data: "2025-08-15", ve_valor_pago: "75.55" }]);
+  const before = await snapshot(fx.where);
+  assert.deepEqual([before.charges, before.settlements, before.allocations], [0, 0, 0]);
+
+  const first = await fx.load();
+  assert.equal(first.projected, 1);
+  assert.equal(first.noticesByReason.venda_importada_conferir, 1);
+  const afterFirstLoad = await snapshot(fx.where);
+  assert.deepEqual(afterFirstLoad, {
+    ...before, processes: 1, sales: 1, maps: 1, events: 1, reviews: 1,
+  });
+
+  const replay = await fx.load();
+  assert.equal(replay.projected, 0);
+  assert.equal(replay.alreadyLoaded, 1);
+  assert.deepEqual(await snapshot(fx.where), afterFirstLoad);
+
+  const process = await fx.process();
+  assert.equal(process.status, "AUCTION_CLOSED");
+  const sale = await db.auctionAttempt.findFirstOrThrow({ where: fx.where });
+  assert.deepEqual([sale.process_id, sale.origin, sale.outcome, sale.sold_amount?.toFixed(2)],
+    [process.id, "LEGACY_IMPORT", "SOLD", "100.00"]);
+  const map = await db.legacyRecordMap.findFirstOrThrow({ where: fx.where });
+  assert.deepEqual([map.source_table, map.source_key, map.target_model, map.target_id],
+    ["veiculos", "1", "ImpoundProcess", process.id]);
+  const chain = await readChain(db, fx.tenantId, process.id);
+  assert.equal(chain.valid, true);
+  assert.equal(chain.events[0]?.type, "LEGACY_IMPORT");
+  assert.equal((chain.events[0]?.payload as Record<string, unknown>).legacy_event_type, "SALE");
+  assert.deepEqual(chain.anchors, [{ seq: chain.events[0]?.seq, hash: chain.events[0]?.hash }]);
+});
 
 test("leiloado: processo, venda e vinculo num ato so", async (t) => {
   const fx = await fixture(t, [{ ve_leilao_data: "2025-08-15", ve_valor_pago: "125.55" }]);
