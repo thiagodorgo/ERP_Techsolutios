@@ -231,11 +231,14 @@ test("worker persiste retentativa e revogação no esgotamento", async () => {
     const org = await organization(admin, "retry");
     orgs.push(org);
     const branchId = await branch(admin, org.tenantId, "retry");
-    const eventId = await event(admin, org, branchId);
     const auctioneerId = await auctioneer(admin, org);
     const repository = new PrismaAuctionLotDispatchRepository(role.client);
     async function prepare() {
-      const dispatchId = await dispatch(admin, org, branchId, eventId, auctioneerId);
+      // Evento novo por cenário: o índice auction_lot_dispatches_active_event_key (status <> 'FAILED')
+      // recusa um segundo despacho ativo no mesmo evento, e o primeiro cenário termina SENT — ainda
+      // ativo para o índice. Sem evento próprio, o esgotamento morreria em 23505 antes de provar nada.
+      const scenarioEventId = await event(admin, org, branchId);
+      const dispatchId = await dispatch(admin, org, branchId, scenarioEventId, auctioneerId);
       const now = new Date();
       const downloadId = randomUUID();
       const confirmId = randomUUID();

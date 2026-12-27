@@ -361,7 +361,7 @@ test("B-LEG-M06-09 T-10 · pátio alheio e organização alheia respondem 404 se
   }
 });
 
-test("SENT só depois do aceite e erro deixa FAILED", async () => {
+test("SENT só depois do aceite; erro com orçamento segue PENDING e esgotamento deixa FAILED", async () => {
   const admin = createPrismaClient(connectionString!);
   const role = await createEphemeralRole(admin, connectionString!);
   const orgs: OrgFixture[] = [];
@@ -395,6 +395,18 @@ test("SENT só depois do aceite e erro deixa FAILED", async () => {
     await assert.rejects(
       () => createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: failureMailer })(
         { attempt_id: second.attemptId }, job(org.tenantId, second.attemptId),
+      ),
+      /smtp_rejected_550/,
+    );
+    // Momento 1 — job(attempts=1, maxAttempts=3): ainda há orçamento de retentativa, então o erro
+    // transitório NÃO finaliza: tentativa PENDING, despacho SENDING e os 2 links seguem válidos
+    // (tokens não revogados) para a próxima execução do worker.
+    assert.deepEqual(await attemptState(role.client, org.tenantId, dispatchId), { dispatch: "SENDING", attempt: "PENDING", activeTokens: 2 });
+    // Momento 2 — última tentativa (attempts=2, maxAttempts=3): orçamento esgotado, o mesmo erro
+    // transitório agora finaliza em FAILED com os links revogados.
+    await assert.rejects(
+      () => createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: failureMailer })(
+        { attempt_id: second.attemptId }, { ...job(org.tenantId, second.attemptId), attempts: 2 },
       ),
       /smtp_rejected_550/,
     );
