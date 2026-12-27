@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-recf04b-retirada-lote-db.test.ts",
+  "destination": "postgres",
+  "reason": "A releitura da concessão após o portão de serviço depende da execução da transação real no PostgreSQL."
+}

@@ -22,7 +22,7 @@ import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/use
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
 import { AUCTION_ELIGIBILITY_REASONS, activeLotEligibilityReason, auctionDateIsPast, auctionNoticeTermReason, auctionReferenceInstant, auctionRestrictionReasons, hasRegisteredOwnerNotice, isOwnerInitialSatisfied, matchesEventBranch, type AuctionNoticeTermCandidate } from "./auction.eligibility.js";
-import { assertAuctionPickupScope, pickupError, pickupReplacementError } from "./auction.repository.js";
+import { assertAuctionPickupScope, auctionLotNotFound, pickupError, pickupReplacementError } from "./auction.repository.js";
 import { buildPartySnapshot, getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
 import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
 import { ImpoundError } from "../impound/impound.types.js";
@@ -706,7 +706,10 @@ export class AuctionService {
   // reason (fundamento) obrigatório; reabre a liberação (PR-10). O reason livre vai ao audit; a cadeia leva o CODIFICADO.
   async reclaim(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.assertAuctionProcessScope(actor, normalizedId);
+    const process = await this.assertAuctionProcessScope(actor, normalizedId); // segrecorte:F04a:reclaim predicate
+    if (!actor.userId) {
+      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
     const reason = parseNotes(body.reason);
     const reclaimExpectedSeq = parseCustodySeq(body.custody_seq ?? body.custodySeq);
     const reclaimReadingFresh = process.custodySeqHead === reclaimExpectedSeq;
@@ -1217,21 +1220,22 @@ export class AuctionService {
   async withdrawLot(actor: AuctionActorContext, eventId: string, lotId: string, body: RawRecord): Promise<unknown> {
     const normalizedEventId = parseRequiredUuid(eventId, "eventId");
     const normalizedLotId = parseRequiredUuid(lotId, "lotId");
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
     await this.requireEventInScope(actor, normalizedEventId);
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (!reason) {
       throw new AuctionError(422, "AUCTION_INVALID", "withdraw_reason_missing", "O motivo da retirada é obrigatório.");
     }
     const lot = await this.repository.getLotById?.(actor.tenantId, normalizedEventId, normalizedLotId);
-    if (!lot) {
-      throw new AuctionError(404, "AUCTION_LOT_NOT_FOUND", "lot_not_found", "Auction lot was not found.");
-    }
+    if (!lot || lot.eventId !== normalizedEventId || !actor.userId) throw auctionLotNotFound();
+    const process = await this.assertAuctionProcessScope(actor, lot.processId).catch((error: unknown) => { // segrecorte:F04a:withdrawLot predicate
+      if (error instanceof AuctionError && error.reason === "process_not_found") throw auctionLotNotFound();
+      throw error;
+    });
     if (lot.withdrawnAt) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_withdrawn", "This lot was already withdrawn.");
-    }
-    const process = await this.impound.findProcessById(actor.tenantId, lot.processId);
-    if (!process) {
-      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     // Venda efetiva: SOLD sem NO_PAYMENT superador → 409
     const state = await this.repository.getState(actor.tenantId, lot.processId);
@@ -1240,35 +1244,29 @@ export class AuctionService {
       throw new AuctionError(409, "AUCTION_CONFLICT", "effective_sale", "Cannot withdraw a lot with an effective sale; use the default/reclaim flow.");
     }
     // LOTTED: dirige reclaim (LOTTED→ACTIVE_CUSTODY)
-    const occurredAt = new Date();
+    let reclaimExpectedCustodySeq: number | undefined;
     if (process.status === "LOTTED") {
       // R2-1886 §1 (A-R1.3): o reclaim tem rota dedicada que exige auction:reclaim — reusar o ato por esta rota
       // exige a MESMA autoridade no backend (escalonamento de permissão = GRAVE). Sem a chave → 403, ZERO escrita.
       if (!(actor.permissions ?? []).includes("auction:reclaim")) {
         throw new AuctionError(403, "AUCTION_PERMISSION_DENIED", "AUC_PERMISSAO_INSUFICIENTE", "A retirada de um lote LOTTED dirige o reclaim e exige a permissão auction:reclaim.");
       }
-      const custodySeq = typeof body.custody_seq === "number" ? body.custody_seq : (state?.custodySeqHead ?? 0);
-      await this.repository.reclaimAtomic({
-        tenantId: actor.tenantId,
-        processId: lot.processId,
-        expectedFrom: "LOTTED",
-        expectedCustodySeq: custodySeq,
-        actorId: actor.userId,
-        occurredAt,
-      });
+      reclaimExpectedCustodySeq = typeof body.custody_seq === "number" ? body.custody_seq : (state?.custodySeqHead ?? 0);
     } else if (!["AUCTION_ELIGIBLE", "AUCTION_PREP", "ACTIVE_CUSTODY"].includes(process.status)) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "invalid_transition", `Cannot withdraw lot for process in status ${process.status}.`);
     }
-    // Marca lote WITHDRAWN
-    const updatedLot = await this.repository.withdrawLotAtomic?.({
+    const updatedLot = await this.repository.withdrawLotAtomic({
       tenantId: actor.tenantId,
       eventId: normalizedEventId,
       lotId: normalizedLotId,
+      processId: lot.processId,
+      expectedProcessStatus: process.status,
+      reclaimExpectedCustodySeq,
       reason,
       actorId: actor.userId,
-      occurredAt,
+      occurredAt: new Date(),
     });
-    return { lot: updatedLot ?? lot, processStatus: process.status };
+    return { lot: updatedLot, processStatus: process.status };
   }
 
   private async freezeChargeBasis(
@@ -1321,6 +1319,7 @@ const memoryAuctionRepository = new InMemoryAuctionRepository(
   getMemoryImpoundRepositoryForTests(),
   (tenantId, processId) => getMemoryReleaseRepositoryForTests().hasActiveRelease(tenantId, processId),
   (tenantId, processId, now) => memoryChargeService.getReleaseChargeState(tenantId, processId, now),
+  getMemoryUserAccessScopeStoreForTests(),
 );
 const memoryChargeService = createMemoryChargeService();
 let defaultAuctionServicePromise: Promise<AuctionService> | undefined;

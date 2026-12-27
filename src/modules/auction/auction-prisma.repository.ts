@@ -81,10 +81,12 @@ import {
   assertPickupCollectorDocument,
   assertPickupParty,
   assertPickupRoleBinding,
+  auctionLotNotFound,
   buildPickupRestrictionAlerts,
   pickupError,
   pickupReplacementError,
   samePickupAuthorizationFields,
+  type WithdrawAuctionLotInput,
 } from "./auction.repository.js";
 import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveTransition } from "../impound/impound.transitions.js";
@@ -837,6 +839,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (!locked) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    if (input.actorId) await this.assertReclaimYardScope(input.tenantId, input.actorId, locked);
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
@@ -848,7 +851,10 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     await this.convertLegacyFreezeTx(input.tenantId, input.processId, locked.status, locked.frozen_at);
     const reclaimSuspensionClosed = await this.closeDailySuspensionTx(input.tenantId, input.processId, input.occurredAt);
     void reclaimSuspensionClosed;
-    await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "ACTIVE_CUSTODY", frozen_at: null } });
+    await this.client.impoundProcess.update({
+      where: { id: input.processId, tenant_id: input.tenantId },
+      data: { status: "ACTIVE_CUSTODY", frozen_at: null },
+    });
     await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "STATUS_CHANGE",
       payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "reclaimed_before_sale" },
@@ -856,6 +862,17 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       actorId: input.actorId,
     });
     return { status: "ACTIVE_CUSTODY", attempts: await this.listAttempts(input.tenantId, input.processId), edicts: await this.listEdicts(input.tenantId, input.processId) };
+  }
+
+  private async assertReclaimYardScope(tenantId: string, actorId: string, locked: LockedProcessRow): Promise<void> {
+    const { resolveCanonicalUserAccessScopes } = await import("../core-saas/repositories/user-access-scope.repository.js");
+    const tx = this.client as Prisma.TransactionClient;
+    const scope = await resolveActorAccessScope(
+      { listByUserForTenant: (userId, tenant) => resolveCanonicalUserAccessScopes(tx, userId, tenant) },
+      { userId: actorId, tenantId },
+    );
+    // Este ato de custódia exige o pátio, como o portão externo de reclaim.
+    assertAuctionPickupScope(scope, { yardId: locked.yard_id });
   }
 
   async desertAfterLotAtomic(input: DesertAfterLotInput): Promise<AuctionStateSnapshot> {
@@ -971,14 +988,43 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
   }
 
   // B-LEG-M06-04 §2.5 — withdrawLotAtomic: marca o lote WITHDRAWN (withdrawn_at+reason+by). Append-only.
-  async withdrawLotAtomic(input: { tenantId: string; eventId: string; lotId: string; reason: string; actorId?: string; occurredAt: Date }): Promise<import("./auction.types.js").AuctionLotRecord> {
+  async withdrawLotAtomic(input: WithdrawAuctionLotInput): Promise<import("./auction.types.js").AuctionLotRecord> {
+    if (!input.actorId) throw auctionLotNotFound();
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) throw auctionLotNotFound();
+    await this.assertReclaimYardScope(input.tenantId, input.actorId, locked).catch((error: unknown) => {
+      if (error instanceof AuctionError && error.reason === "process_not_found") throw auctionLotNotFound();
+      throw error;
+    });
+    const lot = await this.getLotById(input.tenantId, input.eventId, input.lotId);
+    if (!lot || lot.processId !== input.processId) throw auctionLotNotFound();
+    if (lot.withdrawnAt) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_withdrawn", "This lot was already withdrawn.");
+    }
+    if (locked.status !== input.expectedProcessStatus) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
+    }
+    if (input.reclaimExpectedCustodySeq !== undefined) {
+      // A instância aqui é a da transação RLS da retirada, inclusive para todas as escritas de reclaim.
+      await this.reclaimAtomic({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        expectedFrom: "LOTTED",
+        expectedCustodySeq: input.reclaimExpectedCustodySeq,
+        actorId: input.actorId,
+        occurredAt: input.occurredAt,
+      }).catch((error: unknown) => {
+        if (error instanceof AuctionError && error.reason === "process_not_found") throw auctionLotNotFound();
+        throw error;
+      });
+    }
     const updated = await this.client.auctionLot.update({
-      where: { id: input.lotId },
+      where: { id: input.lotId, tenant_id: input.tenantId, event_id: input.eventId, process_id: input.processId, withdrawn_at: null },
       data: {
         withdrawn_at: input.occurredAt,
         withdraw_reason: input.reason,
-        withdrawn_by: input.actorId ?? null,
-        updated_by: input.actorId ?? "system",
+        withdrawn_by: input.actorId,
+        updated_by: input.actorId,
       },
     });
     return mapLot(updated);
@@ -1664,7 +1710,7 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).getLotById(tenantId, eventId, lotId));
   }
 
-  withdrawLotAtomic(input: { tenantId: string; eventId: string; lotId: string; reason: string; actorId?: string; occurredAt: Date }): Promise<import("./auction.types.js").AuctionLotRecord> {
+  withdrawLotAtomic(input: WithdrawAuctionLotInput): Promise<import("./auction.types.js").AuctionLotRecord> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).withdrawLotAtomic(input));
   }
 
