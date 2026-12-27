@@ -9834,3 +9834,22 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .nfse-aviso { margin: 4px 0; padding: 8px 12px; }
 .nfse-atalho { text-decoration: none; min-height: 32px; }
 [data-emissao] .pat-btn:disabled { opacity: .55; cursor: not-allowed; }
+
+/* B-LEG-M05-10 — "Repasse do pátio" na ficha do pátio e as janelas dele */
+.rp-acoes { display: flex; gap: var(--space-8); flex-wrap: wrap; }
+.rp-corpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-12); }
+.rp-cartoes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12); }
+.rp-cartoes > .pat-kpi { display: flex; flex-direction: column; align-items: flex-start; }
+.rp-nota, .rp-aviso { margin: 0; font-size: var(--text-sm); color: var(--text-secondary); }
+.rp-aviso { color: var(--color-status-success); font-weight: 700; }
+.rp-lista { overflow-x: auto; }
+.rp-lista > .pat-ab-table { min-width: 540px; }
+.rp-lista .pat-ab-row .ui-chip { line-height: 1.2; vertical-align: middle; }
+.ui-modal--lg:has(> .ui-modal__body > .rp-janela) { width: min(900px, 96vw); }
+.rp-janela { display: grid; gap: var(--space-12); padding-top: var(--space-12); }
+.rp-janela__campos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12) var(--space-16); align-items: start; }
+.rp-janela__largo { grid-column: 1 / -1; }
+.rp-janela [aria-invalid="true"] { border-color: var(--border-critical); }
+.rp-janela__rodape { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: var(--space-8); padding-top: var(--space-8); background: var(--surface-panel); }
+.rp-janela__rodape .ui-button { min-height: 44px; }
+@media (max-width: 720px) { .rp-cartoes, .rp-janela__campos { grid-template-columns: minmax(0, 1fr); } }
