@@ -401,7 +401,7 @@ export class InMemoryCloudCostAllocationRepository implements CloudCostAllocatio
     const storageByTenant = new Map<string, number>();
     for (const attachment of this.attachments) {
       if (!allowed.has(attachment.tenantId)) continue;
-      if (attachment.createdAt > periodEnd || attachment.deletedAt) continue;
+      if (attachment.createdAt > periodEnd || (attachment.deletedAt && attachment.deletedAt <= periodEnd)) continue;
       if (attachment.sizeBytes === undefined) continue;
       const current = storageByTenant.get(attachment.tenantId);
       storageByTenant.set(attachment.tenantId, current === undefined ? attachment.sizeBytes : current + attachment.sizeBytes);

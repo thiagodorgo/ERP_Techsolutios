@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-rateiofim-db.test.ts",
+  "destination": "postgres",
+  "reason": "A recomposição do rateio exige o predicado de estoque dos três modelos no PostgreSQL, incluindo exclusão exatamente no fim do período."
+}
