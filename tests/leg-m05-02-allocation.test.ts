@@ -3,6 +3,9 @@ import test from "node:test";
 
 import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
 import type { PayoutCalculationInput, PayoutPlan, PayoutProfileShare } from "../src/modules/payouts/payout-allocation.types.js";
+import { resolvePayoutTaxSnapshot } from "../src/modules/payouts/payout-tax-setting.service.js";
+import { ZERO_PAYOUT_TAX_SNAPSHOT, type TenantPayoutTaxSetting, type YardPayoutTaxSetting } from "../src/modules/payouts/payout-tax-setting.types.js";
+import { PayoutError } from "../src/modules/payouts/payout.types.js";
 
 const active = { status: "ACTIVE" as const, accountConfirmed: true, paymentAccountRef: "account-synthetic" };
 const pending = { status: "PENDING_ACCOUNT" as const, accountConfirmed: false, paymentAccountRef: "account-synthetic-pending" };
@@ -84,6 +87,72 @@ test("T-03 · tarifa e impostos aparecem uma vez e impostos permanecem no residu
   assert.equal(kind(plan, "RULE")[0].amountCents, 7360n);
   assert.equal(kind(plan, "RESIDUAL")[0].amountCents, 2540n);
   balanced(plan);
+});
+
+const tenantSetting = (id: string, invoiceTaxRate: string, municipalTaxRate: string, validFrom: string, validTo: string | null): TenantPayoutTaxSetting => ({ id, invoiceTaxRate, municipalTaxRate, validFrom: new Date(validFrom), validTo: validTo === null ? null : new Date(validTo) });
+const yardSetting = (id: string, municipalTaxRate: string, validFrom: string, validTo: string | null): YardPayoutTaxSetting => ({ id, municipalTaxRate, validFrom: new Date(validFrom), validTo: validTo === null ? null : new Date(validTo) });
+function assertAmbiguous(fn: () => unknown): void {
+  assert.throws(fn, (err: unknown) => err instanceof PayoutError && err.statusCode === 409 && err.reason === "payout_tax_setting_ambiguous");
+}
+
+test("T-05 · tributo zero/vigência: ausência, zero explícito, limites, override só municipal, empate e passagem ao motor", () => {
+  const business = new Date("2026-06-15T00:00:00Z");
+
+  // Ausência total e ausência eficaz (vigência expirada ou futura) devolvem o mesmo snapshot ZERO, sem exceção.
+  assert.equal(resolvePayoutTaxSnapshot([], [], business), ZERO_PAYOUT_TAX_SNAPSHOT);
+  const expired = tenantSetting("t-expired", "5", "2", "2026-01-01T00:00:00Z", "2026-06-01T00:00:00Z");
+  const future = tenantSetting("t-future", "5", "2", "2026-07-01T00:00:00Z", null);
+  const futureYard = yardSetting("y-future", "3.5", "2026-07-01T00:00:00Z", null);
+  assert.equal(resolvePayoutTaxSnapshot([expired, future], [futureYard], business), ZERO_PAYOUT_TAX_SNAPSHOT);
+  assert.deepEqual(ZERO_PAYOUT_TAX_SNAPSHOT, { invoiceRate: "0.000000", municipalRate: "0.000000", invoiceSettingId: null, municipalSettingId: null });
+
+  // Zero explícito: vigência 0/0 é configuração e preserva a procedência; não se confunde com ausência.
+  const zeroSetting = tenantSetting("t-zero", "0", "0", "2026-01-01T00:00:00Z", null);
+  assert.deepEqual(resolvePayoutTaxSnapshot([zeroSetting], [], business), { invoiceRate: "0.000000", municipalRate: "0.000000", invoiceSettingId: "t-zero", municipalSettingId: "t-zero" });
+
+  // Limites de vigência [validFrom, validTo): início inclusivo, fim exclusivo; passagem entre vigências seguidas sem ambiguidade; antes do início = ausência.
+  const first = tenantSetting("t-first", "4", "2", "2026-01-01T00:00:00Z", "2026-07-01T00:00:00Z");
+  const second = tenantSetting("t-second", "6", "3", "2026-07-01T00:00:00Z", null);
+  assert.equal(resolvePayoutTaxSnapshot([first, second], [], new Date("2025-12-31T23:59:59Z")), ZERO_PAYOUT_TAX_SNAPSHOT);
+  assert.deepEqual(resolvePayoutTaxSnapshot([first, second], [], new Date("2026-01-01T00:00:00Z")), { invoiceRate: "4.000000", municipalRate: "2.000000", invoiceSettingId: "t-first", municipalSettingId: "t-first" });
+  assert.equal(resolvePayoutTaxSnapshot([first, second], [], new Date("2026-06-30T23:59:59Z")).invoiceSettingId, "t-first");
+  assert.deepEqual(resolvePayoutTaxSnapshot([first, second], [], new Date("2026-07-01T00:00:00Z")), { invoiceRate: "6.000000", municipalRate: "3.000000", invoiceSettingId: "t-second", municipalSettingId: "t-second" });
+
+  // Override só municipal: mantém o invoice da organização e troca apenas o municipal pela vigência do pátio.
+  const org = tenantSetting("t-org", "5", "2", "2026-01-01T00:00:00Z", null);
+  const yardOverride = yardSetting("y-override", "3.5", "2026-03-01T00:00:00Z", null);
+  const overridden = resolvePayoutTaxSnapshot([org], [yardOverride], business);
+  assert.deepEqual(overridden, { invoiceRate: "5.000000", municipalRate: "3.500000", invoiceSettingId: "t-org", municipalSettingId: "y-override" });
+  // Override do pátio expirado na data: o municipal volta para a organização.
+  const lapsedYard = yardSetting("y-lapsed", "3.5", "2026-03-01T00:00:00Z", "2026-06-01T00:00:00Z");
+  assert.deepEqual(resolvePayoutTaxSnapshot([org], [lapsedYard], business), { invoiceRate: "5.000000", municipalRate: "2.000000", invoiceSettingId: "t-org", municipalSettingId: "t-org" });
+  // Só vigência do pátio (municipal pode ser cadastrado pelo pátio, EM-M05): invoice zero por ausência, municipal do pátio.
+  assert.deepEqual(resolvePayoutTaxSnapshot([], [yardOverride], business), { invoiceRate: "0.000000", municipalRate: "3.500000", invoiceSettingId: null, municipalSettingId: "y-override" });
+
+  // Empate: mais de uma candidata eficaz no nível vencedor é recusa payout_tax_setting_ambiguous antes de qualquer escrita.
+  const overlapA = tenantSetting("t-a", "4", "2", "2026-01-01T00:00:00Z", "2026-08-01T00:00:00Z");
+  const overlapB = tenantSetting("t-b", "5", "2", "2026-06-01T00:00:00Z", null);
+  assertAmbiguous(() => resolvePayoutTaxSnapshot([overlapA, overlapB], [], business));
+  const yardA = yardSetting("y-a", "3", "2026-01-01T00:00:00Z", "2026-08-01T00:00:00Z");
+  const yardB = yardSetting("y-b", "4", "2026-06-01T00:00:00Z", null);
+  assertAmbiguous(() => resolvePayoutTaxSnapshot([org], [yardA, yardB], business));
+  assertAmbiguous(() => resolvePayoutTaxSnapshot([], [yardA, yardB], business));
+
+  // Passagem das taxas ao motor real: o snapshot alimenta invoiceRate/municipalRate de PayoutCalculationInput (engine.ts:18-19).
+  const plan = calculatePayoutPlan({ ...base, invoiceRate: overridden.invoiceRate, municipalRate: overridden.municipalRate });
+  assert.equal(plan.invoiceTaxCents, 500n);
+  assert.equal(plan.municipalTaxCents, 350n);
+  assert.equal(plan.distributableBaseCents, 9050n);
+  assert.equal(kind(plan, "RULE")[0].amountCents, 7240n);
+  assert.equal(kind(plan, "RESIDUAL")[0].amountCents, 2660n);
+  balanced(plan);
+  const zeroPlan = calculatePayoutPlan({ ...base, invoiceRate: ZERO_PAYOUT_TAX_SNAPSHOT.invoiceRate, municipalRate: ZERO_PAYOUT_TAX_SNAPSHOT.municipalRate });
+  assert.equal(zeroPlan.invoiceTaxCents, 0n);
+  assert.equal(zeroPlan.municipalTaxCents, 0n);
+  assert.equal(zeroPlan.distributableBaseCents, 9900n);
+  assert.equal(kind(zeroPlan, "RULE")[0].amountCents, 7920n);
+  assert.equal(kind(zeroPlan, "RESIDUAL")[0].amountCents, 1980n);
+  balanced(zeroPlan);
 });
 
 test("T-31 · margem não muda dinheiro de terceiros nem base tributária", () => {
