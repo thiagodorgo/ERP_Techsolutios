@@ -68,6 +68,10 @@ test("sessão com pátio prepara lote para leiloeiro visível e mantém o histó
       tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, origin_authority: "Autoridade",
       status: "ACTIVE_CUSTODY", entered_at: new Date(), vehicle_plate: "ABC1D23",
       vehicle_model: "Modelo", vehicle_color: "Cinza", owner_name: "Proprietário do teste",
+      regime_scope: profile.scope, regime_owner_notif_days: profile.owner_notif_days,
+      regime_notice_edict_day: profile.notice_edict_day, regime_auction_eligible_day: profile.auction_eligible_day,
+      regime_auction_edict_business_days: profile.auction_edict_business_days,
+      regime_daily_model: profile.daily_model, regime_daily_cap: profile.daily_cap, regime_release_requirements: [],
     } });
     await db.auctionLot.create({ data: {
       tenant_id: tenantId, event_id: event.id, process_id: process.id,
