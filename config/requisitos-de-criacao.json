@@ -1512,6 +1512,20 @@
       "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
       "motivo": "Fluxo interno de organização permanece controlado pela plataforma e não abre nova porta pública."
     },
+    "fiscal_dps_sequences": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "issuer_document", "issuer_municipality_code", "series", "last_number"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-document-prisma.repository.ts",
+        "funcao": "reserve"
+      },
+      "tela": null,
+      "teste": "tests/b-nfse-nacional-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Contador técnico criado na reserva da DPS, depois da validação fiscal. Cada organização, documento e município do emissor e série configurada começa em 1 e incrementa na transação que grava a nota."
+    },
     "legacy_import_tenant_branch_bindings": {
       "classe": "INTERNO",
       "exige": [

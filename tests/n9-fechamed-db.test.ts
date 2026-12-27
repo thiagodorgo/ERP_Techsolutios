@@ -7,8 +7,8 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import type { PrismaClient } from "@prisma/client";
 import express from "express";
 
 import { acquireNamedLockExclusive } from "../src/database/financial-period-lock.js";
@@ -38,7 +38,7 @@ test("T-N9-db-1 · POST close dá 409 sem gravar na disputa e fecha com a mediç
   skip: !connectionString && "Requer DATABASE_URL de PostgreSQL migrado",
   timeout: 60_000,
 }, async (t) => {
-  const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+  const admin = createPrismaClient(connectionString!);
   let role: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
   let tenantId: string | undefined;
   let planId: string | undefined;
