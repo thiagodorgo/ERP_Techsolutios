@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-lacunas-senha-db.test.ts",
+  "destination": "postgres",
+  "reason": "A espera das três entradas na trava da família depende de transações concorrentes no PostgreSQL."
+}

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-lacunas-caixa-db.test.ts",
+  "destination": "postgres",
+  "reason": "Histórico do caixa por pátio com sessão real e alcance persistido exige Postgres."
+}
