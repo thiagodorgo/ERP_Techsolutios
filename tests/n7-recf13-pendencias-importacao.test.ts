@@ -202,6 +202,8 @@ function scopedRepository(queryResult: readonly unknown[] = []) {
       queries.push(Prisma.sql(strings, ...values));
       return queryResult;
     },
+    // O resumo seleciona a última carga concluída (state "done"); este fake não tem nenhuma.
+    legacyImportBatch: { findFirst: async () => null },
     legacyImportIssue: {
       findMany: async () => [{ id: "unrestricted" }],
       findFirst: async () => ({ state: "resolved" }),

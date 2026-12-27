@@ -35,8 +35,10 @@ function memoryPrisma() {
   const tx = {
     $executeRaw: async () => 1,
     $queryRaw: async () => [],
-    legacyImportBatch: { findFirst: async ({ where }: { where: { tenant_id: string; id?: string } }) =>
-      where.tenant_id === "a" && (!where.id || where.id === "b1")
+    // O banco só guarda os estados do CHECK legacy_import_batches_state_chk; o finalizador grava "done".
+    // O mock reproduce isso: consulta com estado que o lote não tem (p.ex. "completed") não encontra nada.
+    legacyImportBatch: { findFirst: async ({ where }: { where: { tenant_id: string; id?: string; state?: string } }) =>
+      where.tenant_id === "a" && where.state === "done" && (!where.id || where.id === "b1")
         ? { id: "b1", checkpoint: { m01: { projected: 2, alreadyLoaded: 5, held: 3, excluded: 1 } } } : null },
     legacyImportIssue: {
       findMany: async ({ where }: { where: Record<string, unknown> }) => issues.filter((issue) => matches(issue, where)),

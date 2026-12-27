@@ -25,7 +25,7 @@ if (!connectionString) {
           const user = await tx.user.create({ data: { tenant_id: tenant.id, name: `Operador ${tag}`, email: `f5-${randomUUID()}@example.invalid` } });
           const batch = await tx.legacyImportBatch.create({ data: {
             tenant_id: tenant.id, source_snapshot: `f5-${tag}`, extractor_version: "v1",
-            transformer_version: "v1", dictionary_version: "v1", scope: "archive", state: "completed", finished_at: new Date(), checkpoint: { m01: { projected: 2, held: 1, excluded: 0 } },
+            transformer_version: "v1", dictionary_version: "v1", scope: "archive", state: "done", started_at: new Date(Date.now() - 60000), finished_at: new Date(), checkpoint: { m01: { projected: 2, held: 1, excluded: 0 } },
           } });
           const service = await tx.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Serviço ${tag}` } });
           const profile = await tx.jurisdictionProfile.create({ data: {

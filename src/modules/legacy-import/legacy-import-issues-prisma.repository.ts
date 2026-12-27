@@ -231,9 +231,12 @@ async function summarize(
   scope?: LegacyImportIssueScope,
 ) {
   const restricted = scope && !scope.access.organizationWide ? scope : undefined;
-  // CA-13: os números da última carga são da organização inteira; quem tem recorte de pátio não os recebe.
-  const batch = restricted ? null : await tx.legacyImportBatch.findFirst({
-    where: { tenant_id: tenantId, ...(filters.batchId ? { id: filters.batchId } : {}), state: "completed" },
+  // O finalizador grava state "done" (import-batch.runner.ts) e o CHECK legacy_import_batches_state_chk
+  // só aceita planned|running|paused|done|failed|rolled_back — qualquer outro estado deixa o resumo vazio.
+  // A seleção vale também para o ator restrito: ela amarra a contagem de não identificados à última
+  // carga, sem misturar lotes; o que o recorte omite são os NÚMEROS da organização (lastLoad, CA-13).
+  const batch = await tx.legacyImportBatch.findFirst({
+    where: { tenant_id: tenantId, ...(filters.batchId ? { id: filters.batchId } : {}), state: "done" },
     orderBy: [{ finished_at: "desc" }, { id: "desc" }],
     select: { id: true, checkpoint: true },
   });
@@ -243,7 +246,9 @@ async function summarize(
   const number = (value: Prisma.JsonValue | undefined) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
   // Conservação da carga (legacy-import.types.ts): total = projected + held + alreadyLoaded + excluded;
   // alreadyLoaded é processo que o MESMO lote já tinha criado (retomada), então entra em "processos".
-  const lastLoad = batch && counters ? { batchId: batch.id, processes: number(counters.projected) + number(counters.alreadyLoaded), waiting: number(counters.held), excluded: number(counters.excluded) } : null;
+  // CA-13: os números da organização inteira não vão para quem tem recorte de pátio; o lote continua
+  // selecionado para o ator restrito só para amarrar a contagem de não identificados à última carga.
+  const lastLoad = !restricted && batch && counters ? { batchId: batch.id, processes: number(counters.projected) + number(counters.alreadyLoaded), waiting: number(counters.held), excluded: number(counters.excluded) } : null;
   // segrecorte:F13:summary predicate
   const byCode = restricted
     ? await queryScopedIssues<{ issueCode: string; count: number }>(tx, tenantId, filters, restricted, Prisma.sql`

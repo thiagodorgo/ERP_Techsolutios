@@ -81,8 +81,11 @@ test("T-F13-DB: recorte do acervo importado", { skip: !connectionString && "Exec
       transformer_version: "v1", dictionary_version: "v1", scope: "archive", ...extra,
     } });
     // CA-14/F5: a última carga concluída alimenta summary.lastLoad; processos = projected + alreadyLoaded.
+    // Estado real do finalizador ("done") e started_at junto de finished_at: o CHECK
+    // legacy_import_batches_finished_chk exige started_at NOT NULL e finished_at >= started_at.
+    const startedAt = new Date(Date.now() - 60_000);
     const batch = await makeBatch("principal", {
-      state: "completed", finished_at: new Date(),
+      state: "done", started_at: startedAt, finished_at: new Date(),
       checkpoint: { m01: { projected: 2, alreadyLoaded: 1, held: 1, excluded: 0 } },
     });
     const second = await makeBatch("secundário");
