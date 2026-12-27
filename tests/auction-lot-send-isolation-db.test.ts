@@ -6,6 +6,7 @@ import test from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
 
+import { env } from "../src/config/env.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { createAuctionLotDispatchSendJobHandler } from "../src/modules/auction/auction-lot-send.job.js";
@@ -180,7 +181,13 @@ test("worker repete falha temporária com a mesma tentativa e links válidos", a
     messages.push(message);
     return { messageId: "accepted" };
   } } });
-  await restarted({ attempt_id: attemptId }, { ...job, attempts: 1 });
+  const previousOrigins = [...env.PORTAL_CORS_ORIGINS];
+  try {
+    env.PORTAL_CORS_ORIGINS.splice(0, env.PORTAL_CORS_ORIGINS.length, "https://changed.test.invalid");
+    await restarted({ attempt_id: attemptId }, { ...job, attempts: 1 });
+  } finally {
+    env.PORTAL_CORS_ORIGINS.splice(0, env.PORTAL_CORS_ORIGINS.length, ...previousOrigins);
+  }
   assert.equal(attemptStatus, "SENT");
   assert.equal(dispatchStatus, "SENT");
   assert.equal(protectedLinks, null, "a outbox descarta a cópia após o envio");
@@ -250,7 +257,13 @@ test("worker persiste retentativa e revogação no esgotamento", async () => {
         const tokens = await tx.$queryRaw<Array<{ id: string; revoked_at: Date | null }>>`
           SELECT id::text, revoked_at FROM auction_lot_dispatch_tokens
           WHERE tenant_id=${org.tenantId}::uuid AND attempt_id=${attemptId}::uuid ORDER BY kind`;
-        return { attempt: attempts[0], tokens };
+        const outboxes = await tx.$queryRaw<Array<{ protected_links: string | null }>>`
+          SELECT o.payload->>'protected_links' AS protected_links FROM auction_lot_dispatch_outboxes o
+          JOIN auction_lot_dispatch_attempts a ON a.tenant_id=o.tenant_id AND a.dispatch_id=o.dispatch_id
+          WHERE a.tenant_id=${org.tenantId}::uuid AND a.id=${attemptId}::uuid
+            AND o.event_type='auction.lot_dispatch.send_requested' AND o.payload->>'attempt_id'=${attemptId}`;
+        assert.equal(outboxes.length, 1);
+        return { attempt: attempts[0], tokens, protectedLinks: outboxes[0].protected_links };
       });
     }
     const first = await prepare();
@@ -266,6 +279,10 @@ test("worker persiste retentativa e revogação no esgotamento", async () => {
     assert.deepEqual(pending.attempt, { status: "PENDING", dispatch_status: "SENDING" });
     assert.equal(pending.tokens.length, 2);
     assert.ok(pending.tokens.every((token) => token.revoked_at === null));
+    assert.ok(pending.protectedLinks);
+    for (const match of messages[0].text.matchAll(/\/links\/([^\s]+)/g)) {
+      assert.ok(!pending.protectedLinks.includes(match[1]));
+    }
     const restarted = createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: { send: async (message) => {
       messages.push(message);
       return { messageId: "accepted" };
@@ -274,6 +291,7 @@ test("worker persiste retentativa e revogação no esgotamento", async () => {
     const sent = await state(first.attemptId);
     assert.deepEqual(sent.attempt, { status: "SENT", dispatch_status: "SENT" });
     assert.deepEqual(sent.tokens, pending.tokens);
+    assert.equal(sent.protectedLinks, null);
     assert.equal(messages[0].to, messages[1].to);
     assert.equal(createHash("sha256").update(messages[0].text).digest("hex"), createHash("sha256").update(messages[1].text).digest("hex"));
     for (const message of messages) {
@@ -290,6 +308,7 @@ test("worker persiste retentativa e revogação no esgotamento", async () => {
     assert.deepEqual(exhausted.attempt, { status: "FAILED", dispatch_status: "FAILED" });
     assert.equal(exhausted.tokens.length, 2);
     assert.ok(exhausted.tokens.every((token) => token.revoked_at !== null));
+    assert.equal(exhausted.protectedLinks, null);
   } finally {
     await role.drop();
     await cleanupDomain(admin, orgs.map((org) => org.tenantId));

@@ -308,7 +308,7 @@ async function loadSend(client: PrismaClient, tenantId: string, attemptId: strin
   });
 }
 
-async function loadRetryLinks(client: PrismaClient, tenantId: string, row: SendRow): Promise<{ download: string; confirm: string }> {
+async function loadRetryLinks(client: PrismaClient, tenantId: string, row: SendRow, fallbackBase: string): Promise<{ base: string; download: string; confirm: string }> {
   return withTenantRls(client, tenantId, async (tx) => {
     const outboxes = await tx.$queryRaw<Array<{ id: string; protected_links: string | null }>>`
       SELECT o.id::text, o.payload->>'protected_links' AS protected_links FROM auction_lot_dispatch_outboxes o
@@ -334,7 +334,7 @@ async function loadRetryLinks(client: PrismaClient, tenantId: string, row: SendR
     const download = await issueLotLink({ tenantId, tokenId: row.download_id, kind: "DOWNLOAD", now: new Date(row.download_expires_at.getTime() - LOT_LINK_TTL_MS) });
     const confirm = await issueLotLink({ tenantId, tokenId: row.confirm_id, kind: "CONFIRM", now: new Date(row.confirm_expires_at.getTime() - LOT_LINK_TTL_MS) });
     if (download.nonceHash !== row.download_hash || confirm.nonceHash !== row.confirm_hash) throw new Error("lot_link_hash_mismatch");
-    const links = { download: download.envelope, confirm: confirm.envelope };
+    const links = { base: fallbackBase, download: download.envelope, confirm: confirm.envelope };
     const protectedLinks = await protectRetryLinks({ tenantId, attemptId: row.attempt_id, ...links });
     const updated = await tx.$executeRaw`
       UPDATE auction_lot_dispatch_outboxes SET payload=coalesce(payload,'{}'::jsonb) || jsonb_build_object('protected_links',${protectedLinks}::text)
@@ -375,11 +375,11 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
       await markOutcome(prisma, tenantId, row, { errorCode: "lot_changed_before_send" });
       return;
     }
-    const links = await loadRetryLinks(prisma, tenantId, row);
-    const base = (env.PORTAL_CORS_ORIGINS[0] ?? "").replace(/\/$/, "");
+    // A retentativa repete o e-mail inteiro: a URL-base usada na primeira emissão viaja com a cópia protegida dos links.
+    const links = await loadRetryLinks(prisma, tenantId, row, (env.PORTAL_CORS_ORIGINS[0] ?? "").replace(/\/$/, ""));
     const message = buildLotMail({
       from: row.sender_email, to: row.recipient_email, cc: row.cc_emails, subject: row.subject,
-      text: `O lote está disponível por 7 dias.\nDownload: ${base}/portal/v1/auctioneer/links/${links.download}\nConfirmação: ${base}/portal/v1/auctioneer/links/${links.confirm}`,
+      text: `O lote está disponível por 7 dias.\nDownload: ${links.base}/portal/v1/auctioneer/links/${links.download}\nConfirmação: ${links.base}/portal/v1/auctioneer/links/${links.confirm}`,
     });
     const mailer = dependencies?.mailer ?? new DisabledAuctionLotMailer();
     let accepted: { messageId: string };
