@@ -39,6 +39,7 @@ import {
 } from "../../subscription-billing/economic-groups/membership.rules.js";
 import { hashPassword, verifyPassword } from "./password.service.js";
 import type { AuthenticatedActor, LocalAuthLoginInput, LocalAuthLoginResult } from "../types/auth.types.js";
+import type { RevalidatedRequester } from "../repositories/revalidated-requester.js";
 
 // A régua de hierarquia mora em `core-saas/permissions/role-hierarchy.ts` (B-GRAVE-HIERARQUIA-ACESSO B2): a
 // atribuição de perfil usa a MESMA régua. Reexportada aqui para quem já importava deste serviço.
@@ -214,7 +215,7 @@ export class IdentityLinkService {
     private readonly options: IdentityLinkServiceOptions = {},
   ) {}
 
-  private async assertUserTargetReachable(tx: Prisma.TransactionClient, actor: Pick<AuthenticatedActor, "tenantId" | "userId">, targetUserId: string, _operation: "reset-password" | "reset-second-factor"): Promise<void> {
+  private async assertUserTargetReachable(tx: Prisma.TransactionClient, actor: AuthenticatedActor | RevalidatedRequester, targetUserId: string, _operation: "reset-password" | "reset-second-factor"): Promise<void> {
     const reach = await readWriterAndTargetReach(tx, { tenantId: actor.tenantId, actorUserId: actor.userId, targetUserId });
     if (!reach || !canReadUserTarget(reach.writer, reach.target, reach.sameUser)) {
       throw identityLinkError(404, "NOT_FOUND", "user_not_found", "User not found.");
@@ -966,7 +967,7 @@ export class IdentityLinkService {
   // reset. Não substitui `resetPasswordByAdmin`, que continua revalidando a família a cada volta de escrita.
   async assertActorMayResetTargetPassword(
     tx: Prisma.TransactionClient,
-    actor: Pick<AuthenticatedActor, "tenantId" | "userId" | "roles">,
+    actor: AuthenticatedActor | RevalidatedRequester,
     target: { readonly id: string; readonly status: string; readonly roleKeys: readonly string[] },
     deadline: number,
   ): Promise<void> {
@@ -1202,7 +1203,7 @@ export class IdentityLinkService {
   // para os dois resets o compararem com a identidade da linha travada.
   private async assertOwnPairManageable(
     tx: Prisma.TransactionClient,
-    actor: Pick<AuthenticatedActor, "tenantId" | "userId" | "roles">,
+    actor: AuthenticatedActor | RevalidatedRequester,
     targetUserId: string,
     targetRoleKeys: readonly string[],
     deadline: number,
@@ -1230,7 +1231,7 @@ export class IdentityLinkService {
   // identidade. Marca viva → `GroupManagerResetForbiddenError`; senão a hierarquia segue.
   private async assertTargetIsNotGroupManager(
     tx: Prisma.TransactionClient,
-    actor: Pick<AuthenticatedActor, "tenantId" | "userId" | "roles">,
+    actor: AuthenticatedActor | RevalidatedRequester,
     targetUserId: string,
     deadline: number,
   ): Promise<GroupManagerCheck | undefined> {
@@ -1249,7 +1250,7 @@ export class IdentityLinkService {
     `;
     if (liveGroup.length === 0) return;
 
-    const decision = await withTargetIdentityRlsContext(tx, { tenantId: actor.tenantId }, targetUserId, async (identityId) => {
+    const decision = await withTargetIdentityRlsContext(tx, actor, targetUserId, async (identityId) => {
       if (identityId === null) return { checkedIdentityId: null, marked: false };
 
       const marks = await tx.$queryRaw<Array<{ identityId: string }>>`
@@ -1334,7 +1335,7 @@ export class IdentityLinkService {
   // `revokePairSecondFactor` e a reposição antes da auditoria final já o fazem).
   private async assertFamilyPairsManageable(
     tx: Prisma.TransactionClient,
-    actor: Pick<AuthenticatedActor, "tenantId" | "userId" | "roles">,
+    actor: AuthenticatedActor | RevalidatedRequester,
     pairs: readonly ResetPair[],
     deadline: number,
   ): Promise<void> {
