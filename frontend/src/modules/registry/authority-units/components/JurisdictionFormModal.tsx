@@ -17,7 +17,7 @@ const MODELS: readonly DailyModel[] = ["ROLLING_24H", "CALENDAR", "DATE_BASED"];
 const CAPS: readonly DailyCap[] = ["SIX_MONTHS", "THIRTY_DAYS_LEGACY", "UNLIMITED"];
 
 const columns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-16)", alignItems: "start" };
-const column: CSSProperties = { display: "grid", gap: "var(--space-10)", alignContent: "start", minWidth: 0 };
+const column: CSSProperties = { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "var(--space-10)", alignContent: "start", minWidth: 0 };
 const pair: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-10)", alignItems: "end" };
 const list: CSSProperties = { display: "grid", gridAutoRows: "max-content", gap: "var(--space-6)", maxHeight: 184, overflowY: "auto", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-6)", padding: "var(--space-6) var(--space-10)" };
 const line: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minHeight: 32, fontSize: "var(--text-sm)" };
@@ -195,7 +195,7 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
                 ))}
               </div>
             ) : (
-              <Button type="button" size="sm" variant="secondary" onClick={() => change({ requirements: [...FEDERAL_RELEASE_REQUIREMENTS] })}>
+              <Button type="button" size="sm" variant="secondary" style={{ whiteSpace: "normal", padding: "var(--space-4) var(--space-10)" }} onClick={() => change({ requirements: [...FEDERAL_RELEASE_REQUIREMENTS] })}>
                 Usar os documentos da norma federal
               </Button>
             )}
