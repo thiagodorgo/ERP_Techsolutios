@@ -1,10 +1,8 @@
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
-import { listYardsFromApi } from "../yards/yards.service";
-import type { YardItem } from "../yards/yards.types";
-import { adaptYardTransfersResponse, adaptYardTransferStarted } from "./processes.adapter";
+import { adaptYardTransferOptions, adaptYardTransfersResponse, adaptYardTransferStarted } from "./processes.adapter";
 import { ProcessExitError, otherDestinationExitBody, toProcessExitError } from "./processes.service";
-import type { OtherDestinationExitInput, ProcessesApiContext, YardTransferStarted, YardTransferView } from "./processes.types";
+import type { OtherDestinationExitInput, ProcessesApiContext, YardTransferOption, YardTransferStarted, YardTransferView } from "./processes.types";
 
 // Troca de pátio da mesma empresa. Iniciar usa a rota da saída, mas a resposta é a TROCA (sem ato de saída): o veículo segue
 // sob a guarda da empresa até a chegada. Alcance de pátio, dívida, vaga e Renajud são do servidor; a tela traduz a recusa.
@@ -21,19 +19,16 @@ export async function listYardTransfers(context: ProcessesApiContext): Promise<r
   }
 }
 
-const YARD_PAGE = 100;
-const YARD_MAX_PAGES = 20;
-
-/** Os pátios ativos que a pessoa alcança, todas as páginas. Leitura que falha é erro, nunca "nenhum pátio". */
-export async function listTransferDestinationYards(context: ProcessesApiContext, currentYardId: string | null): Promise<readonly YardItem[]> {
-  const yards = new Map<string, YardItem>();
-  for (let page = 0; page < YARD_MAX_PAGES; page += 1) {
-    const data = await listYardsFromApi(context, { limit: YARD_PAGE, offset: page * YARD_PAGE });
-    if (data.source === "fallback") throw new ProcessExitError(0, "yards_unavailable");
-    for (const yard of data.items) yards.set(yard.id, yard);
-    if (data.items.length < YARD_PAGE || (page + 1) * YARD_PAGE >= data.pagination.total) break;
+/** Para onde o veículo pode ir, com as vagas livres. Quem pode, e quais pátios, é o servidor que decide, como no registro. */
+export async function listYardTransferOptions(context: ProcessesApiContext, processId: string): Promise<readonly YardTransferOption[]> {
+  if (isMockMode()) return [];
+  try {
+    const options = adaptYardTransferOptions(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/yard-transfer-options`, context));
+    if (!options) throw new ProcessExitError(502, "yard_transfer_contract_invalid");
+    return options;
+  } catch (error) {
+    throw toProcessExitError(error);
   }
-  return [...yards.values()].filter((yard) => yard.active && yard.id !== currentYardId);
 }
 
 /** POST /impound-processes/:id/exits com destino "outro pátio da empresa". Uma transação no servidor; recusa = nada muda. */

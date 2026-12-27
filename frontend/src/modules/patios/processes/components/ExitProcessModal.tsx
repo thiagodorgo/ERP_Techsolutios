@@ -16,9 +16,7 @@ import {
   registerOtherDestinationExit,
   ProcessExitError,
 } from "../processes.service";
-import { getYardOccupancy } from "../../yards/yards.service";
-import type { YardItem, YardSpotItem } from "../../yards/yards.types";
-import { listTransferDestinationYards, startYardTransfer } from "../yard-transfers.service";
+import { listYardTransferOptions, startYardTransfer } from "../yard-transfers.service";
 import { SpotPickerSelectors } from "./SpotPickerModal";
 import type {
   CustodyDocumentOption,
@@ -26,6 +24,7 @@ import type {
   ProcessDetail,
   ProcessExitAct,
   ProcessesApiContext,
+  YardTransferOption,
 } from "../processes.types";
 
 // B-LEG-M01-01 (fatia 01c) — "Registrar saída" da ficha do processo (referência aprovada
@@ -153,7 +152,7 @@ export function ExitProcessModal({
   readonly appearance?: Appearance;
   readonly onClose: () => void;
   readonly onDone: (act: ProcessExitAct) => void;
-  /** A troca de pátio começou. Sem ele (quem não lê o cadastro de pátios), "Outro pátio da empresa" não é oferecido. */
+  /** A troca de pátio começou: a passagem continua aberta e não há ato de saída. */
   readonly onTransferStarted?: () => void;
 }) {
   const [kind, setKind] = useState<ExitKindChoice>(!canJudicial ? "other" : canOther ? initialKind : "judicial");
@@ -194,16 +193,13 @@ export function ExitProcessModal({
   const [isDebtRefusal, setIsDebtRefusal] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
   // Outro pátio da empresa — pátio de destino e vaga livre, lidos só quando esse destino é escolhido.
-  const [yards, setYards] = useState<readonly YardItem[]>([]);
+  const [transferOptions, setTransferOptions] = useState<readonly YardTransferOption[]>([]);
   const [yardId, setYardId] = useState("");
-  const [spots, setSpots] = useState<readonly YardSpotItem[]>([]);
   const [spotId, setSpotId] = useState("");
-  const [loadingYards, setLoadingYards] = useState(false);
-  const [loadingSpots, setLoadingSpots] = useState(false);
-  const [yardsError, setYardsError] = useState<string | null>(null);
-  const [spotsError, setSpotsError] = useState<string | null>(null);
-  const [yardsRead, setYardsRead] = useState(0);
-  const [spotsRead, setSpotsRead] = useState(0);
+  const [loadingOptions, setLoadingOptions] = useState(false);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [optionsRead, setOptionsRead] = useState(0);
+  const spots = transferOptions.find((yard) => yard.id === yardId)?.spots ?? [];
 
   const visibleBalance = refusedDebt === null ? debtBalance : typeof refusedDebt === "object" ? refusedDebt.balance : null;
   const visibleCurrency = refusedDebt !== null && typeof refusedDebt === "object" ? refusedDebt.currency : currency;
@@ -261,49 +257,29 @@ export function ExitProcessModal({
   useEffect(() => {
     if (!isTransfer) return undefined;
     let active = true;
-    setLoadingYards(true);
-    setYardsError(null);
-    listTransferDestinationYards(context, process.yardId).then(
-      (items) => {
-        if (active) setYards(items);
+    setLoadingOptions(true);
+    setOptionsError(null);
+    listYardTransferOptions(context, process.id).then(
+      (options) => {
+        if (active) setTransferOptions(options);
       },
-      () => {
-        if (active) setYardsError("Tente novamente para consultar os pátios disponíveis.");
+      (error: unknown) => {
+        if (!active) return;
+        setTransferOptions([]);
+        const refused = error instanceof ProcessExitError && error.status >= 400 && error.status < 500;
+        setOptionsError(refused ? error.message : "Tente novamente para consultar os pátios e as vagas livres.");
       },
     ).finally(() => {
-      if (active) setLoadingYards(false);
+      if (active) setLoadingOptions(false);
     });
     return () => {
       active = false;
     };
-  }, [context, isTransfer, process.yardId, yardsRead]);
-
-  useEffect(() => {
-    if (!isTransfer || !yardId) return undefined;
-    let active = true;
-    setLoadingSpots(true);
-    setSpotsError(null);
-    getYardOccupancy(context, yardId).then(
-      (occupancy) => {
-        if (active) setSpots(occupancy.items.filter((spot) => spot.status === "FREE"));
-      },
-      () => {
-        if (active) setSpotsError("Tente novamente para consultar as vagas livres.");
-      },
-    ).finally(() => {
-      if (active) setLoadingSpots(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, [context, isTransfer, yardId, spotsRead]);
+  }, [context, isTransfer, process.id, optionsRead]);
 
   function chooseYard(next: string) {
     setYardId(next);
     setSpotId("");
-    setSpots([]);
-    setSpotsError(null);
-    setLoadingSpots(Boolean(next));
   }
 
   const attachmentsContext = useMemo<AttachmentsApiContext>(
@@ -428,8 +404,7 @@ export function ExitProcessModal({
       } catch (error) {
         if (error instanceof ProcessExitError && error.reason && SPOT_REFUSALS.includes(error.reason)) {
           setSpotId("");
-          setSpots([]);
-          setSpotsRead((value) => value + 1);
+          setOptionsRead((value) => value + 1);
         }
         setTransferRefused(error instanceof ProcessExitError && error.status >= 400 && error.status < 500);
         // A recusa por segunda pessoa é o servidor PEDINDO o motivo: revela o campo e devolve o foco a ele.
@@ -601,8 +576,8 @@ export function ExitProcessModal({
   }
 
   const transferProblems = [
-    !loadingYards && !yardsError && yards.length === 0 ? "Você não alcança nenhum outro pátio ativo da empresa." : null,
-    yardId && !loadingSpots && !spotsError && spots.length === 0 ? "Nenhuma vaga livre neste pátio. Escolha outro pátio." : null,
+    !loadingOptions && !optionsError && transferOptions.length === 0 ? "A empresa não tem outro pátio ativo." : null,
+    yardId && !loadingOptions && !optionsError && spots.length === 0 ? "Nenhuma vaga livre neste pátio. Escolha outro pátio." : null,
     yardId ? null : fieldErrors.destinationYardId,
     spotId ? null : fieldErrors.destinationSpotId,
   ].filter((problem): problem is string => Boolean(problem));
@@ -618,18 +593,18 @@ export function ExitProcessModal({
       {isTransfer ? (
         <>
           <SpotPickerSelectors
-            yards={yards}
+            yards={transferOptions}
             yardId={yardId}
             spots={spots}
             spotId={spotId}
-            loadingYards={loadingYards}
-            loadingSpots={loadingSpots}
-            yardsError={yardsError}
-            spotsError={spotsError}
+            loadingYards={loadingOptions}
+            loadingSpots={loadingOptions}
+            yardsError={optionsError}
+            spotsError={null}
             onYardChange={chooseYard}
             onSpotChange={setSpotId}
-            onRetryYards={() => setYardsRead((value) => value + 1)}
-            onRetrySpots={() => setSpotsRead((value) => value + 1)}
+            onRetryYards={() => setOptionsRead((value) => value + 1)}
+            onRetrySpots={() => setOptionsRead((value) => value + 1)}
           />
           {transferProblems.map((problem) => (
             <small key={problem} role="alert" className="exit-field-full" style={{ color: "var(--color-status-danger)" }}>{problem}</small>
@@ -824,7 +799,7 @@ export function ExitProcessModal({
       {isTransfer ? (
         <>
           <dt>Pátio e vaga</dt>
-          <dd>{yards.find((yard) => yard.id === yardId)?.name} · {spots.find((spot) => spot.id === spotId)?.code}</dd>
+          <dd>{transferOptions.find((yard) => yard.id === yardId)?.name} · {spots.find((spot) => spot.id === spotId)?.code}</dd>
         </>
       ) : null}
       <dt>Documento</dt>

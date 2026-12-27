@@ -42,6 +42,8 @@ import {
   type YardTransfer,
   type YardTransferDestination,
   type YardTransferInTransitQuery,
+  type YardTransferOption,
+  type YardTransferOptionsQuery,
   type YardTransferView,
 } from "./impound-yard-transfer.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
@@ -491,6 +493,8 @@ export interface ImpoundRepository {
   performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult>;
   // Troca de pátio: a passagem não fecha; `yard_id` só muda na chegada. Cada método é uma transação.
   checkYardTransferDestination(input: YardTransferDestination): Promise<void>;
+  /** O que `checkYardTransferDestination` aceita: pátio ativo da organização, diferente do atual, e vaga livre dele. */
+  listYardTransferOptions(query: YardTransferOptionsQuery): Promise<readonly YardTransferOption[]>;
   startYardTransfer(input: StartYardTransferInput): Promise<YardTransfer>;
   receiveYardTransfer(input: ReceiveYardTransferInput): Promise<ReceivedYardTransfer>;
   cancelYardTransfer(input: CancelYardTransferInput): Promise<YardTransfer>;
@@ -1681,6 +1685,21 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const events = getMemoryAuctionEventRepositoryForTests();
     const lot = await events.findActiveLotForProcess(input.tenantId, input.processId);
     if (lot && (await events.get(input.tenantId, lot.eventId))?.status !== "CANCELLED") throw yardTransferLotActive();
+  }
+
+  async listYardTransferOptions(query: YardTransferOptionsQuery): Promise<readonly YardTransferOption[]> {
+    this.assertNoOpenYardTransfer(query.tenantId, query.processId);
+    const yards = this.requireYardRepository();
+    const { items } = await yards.listYards({ tenantId: query.tenantId, active: true, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
+    const others = items.filter((yard) => yard.id !== query.fromYardId).sort((left, right) => left.name.localeCompare(right.name));
+    return Promise.all(others.map(async (yard) => ({
+      id: yard.id,
+      name: yard.name,
+      spots: (await yards.listSpotsByYard({ tenantId: query.tenantId, yardId: yard.id }))
+        .filter((spot) => spot.status === "FREE" && !spot.currentProcessId)
+        .sort((left, right) => left.code.localeCompare(right.code))
+        .map((spot) => ({ id: spot.id, code: spot.code, vehicleClass: spot.vehicleClass, covered: spot.covered })),
+    })));
   }
 
   async startYardTransfer(input: StartYardTransferInput): Promise<YardTransfer> {

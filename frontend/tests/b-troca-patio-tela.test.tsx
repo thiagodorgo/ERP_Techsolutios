@@ -58,6 +58,8 @@ let balance = "150.00";
 let freeSpots = [{ id: "vaga-1", code: "S-01" }, { id: "vaga-2", code: "S-02" }];
 let write: (call: Call) => Response = () => json(500, {});
 let transfersRead: () => Response = () => json(200, { data: openTransfer ? [openTransfer] : [] });
+let optionsAnswer: () => Response;
+const offered = () => json(200, { data: { yards: [{ id: TO, name: "Pátio Sul", spots: freeSpots.map((spot) => ({ ...spot, vehicleClass: "CAR", covered: false })) }] } });
 const yardRow = (yard: { id: string; name: string; active: boolean }) => ({ ...yard, code: yard.id, address: null, capacity: 10 });
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -72,6 +74,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!reach.includes(FROM)) return refuse(404, "not_found");
     return json(200, { data: { id: PROCESS, vehiclePlate: "TRC1A23", vehicleBrand: "Fiat", vehicleModel: "Strada", originAuthority: "Autoridade", status: "ACTIVE_CUSTODY", statusLabel: "Em custódia", enteredAt: "2026-12-10T11:00:00.000Z", yardId: FROM, exitDocuments: [{ id: "doc-1", documentType: "oficio", fileName: "oficio.pdf", uploadedAt: "2026-12-18T10:00:00.000Z", uploadedByName: null }], ...(openTransfer ? { yardTransfer: openTransfer } : {}) } });
   }
+  if (call.path === `/impound-processes/${PROCESS}/yard-transfer-options`) return optionsAnswer();
   const occupancy = /^\/yards\/([^/?]+)\/occupancy/.exec(call.path)?.[1];
   if (occupancy) return json(200, { data: { summary: { total: 3, free: freeSpots.length, occupied: 1, blocked: 0 }, items: occupancy === TO ? [...freeSpots.map((spot) => ({ ...spot, status: "FREE", vehicleClass: "LIGHT", covered: false })), { id: "vaga-9", code: "S-09", status: "OCCUPIED", vehicleClass: "LIGHT", covered: false }] : [] } });
   if (/^\/yards(\?|$)/.test(call.path)) return json(200, { data: yards.map(yardRow), pagination: { limit: 100, offset: 0, total: yards.length } });
@@ -153,6 +156,7 @@ const reset = () => {
   reach = [FROM, TO];
   balance = "150.00";
   freeSpots = [{ id: "vaga-1", code: "S-01" }, { id: "vaga-2", code: "S-02" }];
+  optionsAnswer = offered;
   write = () => json(500, {});
 };
 
@@ -183,6 +187,55 @@ test("iniciar a troca envia pátio, vaga, documento e o valor conferido, e a fic
     assert.equal(action(page, "abrir-saida"), undefined, "com a troca aberta não se registra outra saída");
     assert.doesNotMatch(seen(page), /Mover vaga|Alocar vaga/);
   });
+});
+
+// Supervisor de pátio e gestor de unidade autorizam a saída e não leem o cadastro de pátios.
+test("quem autoriza sem ler o cadastro de pátios inicia a troca, e a tela não consulta o cadastro", async () => {
+  reset();
+  await withApp(FICHA, APPROVER.filter((key) => key !== "yard:read"), async (page) => {
+    await until(page, "TRC1A23");
+    await settle();
+    calls = [];
+    const window = await fillTransfer(page);
+    assert.match(text(labelled(window, "select", /^Vaga livre/)!), /S-01 · Automóvel/);
+    assert.deepEqual(calls.filter((call) => /^\/yards/.test(call.path)).map((call) => call.path), [], "o cadastro de pátios não é lido");
+    write = () => json(201, { data: startedDto });
+    await submit(window);
+    assert.deepEqual(posts().map((call) => [call.body.destination_yard_id, call.body.destination_spot_id]), [[TO, "vaga-1"]]);
+  });
+});
+
+test("opções: recusa do servidor em português, falha com nova tentativa e pátio sem vaga", async () => {
+  reset();
+  await withApp(FICHA, APPROVER, async (page) => {
+    await until(page, "TRC1A23");
+    await settle();
+    await press(page, "abrir-saida");
+    const window = dialog(page)!;
+    optionsAnswer = () => refuse(409, "yard_transfer_in_transit");
+    await change(campo(window, "destinationType"), { value: "SAME_TENANT_YARD" });
+    assert.match(seen(window), /O veículo está a caminho de outro pátio\. Confirme a chegada ou cancele a troca\./);
+    assert.doesNotMatch(seen(window), /não tem outro pátio/, "leitura recusada não vira lista vazia");
+    const retry = async () => {
+      const button = elements(window, (el) => el.localName === "button" && /Tentar de novo/.test(text(el)))[0]!;
+      await act(async () => (propsOf(button).onClick as (event: unknown) => void)({ preventDefault() {} }));
+      await settle();
+    };
+    optionsAnswer = () => json(500, {});
+    await retry();
+    assert.match(seen(window), /Tente novamente para consultar os pátios e as vagas livres\./);
+    freeSpots = [];
+    optionsAnswer = offered;
+    await retry();
+    await change(labelled(window, "select", /^Pátio de destino/), { value: TO });
+    assert.match(seen(window), /Nenhuma vaga livre neste pátio\. Escolha outro pátio\./);
+  });
+});
+
+test("liberação e leilão dizem que o veículo está a caminho de outro pátio", async () => {
+  const [{ releaseActionErrorMessage }, { auctionActionErrorMessage }] = await Promise.all([import("../src/modules/patios/release/release.adapter"), import("../src/modules/patios/auction/auction.adapter")]);
+  const phrase = "O veículo está a caminho de outro pátio. Confirme a chegada ou cancele a troca.";
+  assert.deepEqual([releaseActionErrorMessage("yard_transfer_in_transit", 409), auctionActionErrorMessage("yard_transfer_in_transit", 409)], [phrase, phrase]);
 });
 
 test("faltando pátio ou vaga, nada é enviado", async () => {

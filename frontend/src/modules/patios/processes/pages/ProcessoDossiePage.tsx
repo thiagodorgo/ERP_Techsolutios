@@ -516,12 +516,11 @@ export function ProcessoDossiePage() {
           currency={statement?.currency ?? "BRL"}
           appearance={appearance}
           onClose={() => setExitModalOpen(false)}
-          // Escolher o pátio e a vaga de destino lê o cadastro de pátios: sem essa leitura a opção não aparece.
-          onTransferStarted={can("yard:read") ? async () => {
+          onTransferStarted={async () => {
             setExitModalOpen(false);
             await reload();
             await reloadStatement();
-          } : undefined}
+          }}
           onDone={async (act) => {
             setExitModalOpen(false);
             setExitAct(act);

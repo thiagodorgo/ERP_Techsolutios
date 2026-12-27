@@ -111,6 +111,7 @@ import {
   parseReceiveYardTransferBody,
   type ReceivedYardTransfer,
   type YardTransfer,
+  type YardTransferOption,
   type YardTransferStarted,
   type YardTransferView,
 } from "./impound-yard-transfer.js";
@@ -1967,13 +1968,7 @@ export class ImpoundService {
   // grava o ato final, libera a vaga e congela as diárias. Pátio da mesma organização não é saída: a passagem continua
   // aberta e a resposta é a troca, que o destino confirma ao receber.
   async exitToOtherDestination(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcessExitResult | YardTransferStarted> {
-    this.assertPermission(actor, "impound:transition", "exit_forbidden", "A saida para outro destino exige permissao de transicao.");
-    const { process, scope } = await this.getWithScope(actor, processId);
-    if (!canAccessRequiredYard(scope, process.yardId)) {
-      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
-    }
-    if (!actor.permissions.includes("release:approve")) throw exitAuthorizationRequired(); // EXIT_NEEDS_APPROVER
-    await this.repository.assertNoActiveExitHold(actor.tenantId, process.id);
+    const process = await this.processForAuthorizedExit(actor, processId);
     const draft = parseOtherDestinationExitBody(body);
     const closedDestination = CLOSED_DESTINATIONS[draft.destinationType]; // REPAIR_AND_YARD_CLOSED
     if (closedDestination) throw closedDestination();
@@ -2047,6 +2042,27 @@ export class ImpoundService {
       if (isExitDebtsUnsettled(error) || isExitDebtChanged(error)) await this.postRefusedExitDebt(refused); // REFUSED_DEBT_BECOMES_PAYABLE
       throw error;
     }
+  }
+
+  // Permissão, alcance e bloqueio de quem autoriza a saída: a gravação e a leitura das opções passam por aqui.
+  private async processForAuthorizedExit(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcess> {
+    this.assertPermission(actor, "impound:transition", "exit_forbidden", "A saida para outro destino exige permissao de transicao.");
+    const { process, scope } = await this.getWithScope(actor, processId);
+    if (!canAccessRequiredYard(scope, process.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    if (!actor.permissions.includes("release:approve")) throw exitAuthorizationRequired(); // EXIT_NEEDS_APPROVER
+    await this.repository.assertNoActiveExitHold(actor.tenantId, process.id);
+    return process;
+  }
+
+  // Quem autoriza a saída escolhe o pátio e a vaga sem precisar ler o cadastro de pátios. O destino não depende do alcance da
+  // pessoa, como na gravação.
+  async listYardTransferOptions(actor: ImpoundActorContext, processId: string): Promise<readonly YardTransferOption[]> {
+    const process = await this.processForAuthorizedExit(actor, processId);
+    assertYardTransferOrigin(process.status);
+    if (!process.yardId) throw exitNotFound();
+    return this.repository.listYardTransferOptions({ tenantId: actor.tenantId, processId: process.id, fromYardId: process.yardId });
   }
 
   // Quem alcança o pátio de DESTINO confere a placa e recebe; não precisa alcançar o de saída.

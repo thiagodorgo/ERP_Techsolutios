@@ -66,6 +66,7 @@ import type {
   VehicleLookupItem,
   VehicleLookupQuota,
 } from "./processes.types";
+import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "./yard-transfer.messages";
 import type { IssuingLetterhead } from "../../registry/branches/branches.types";
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
@@ -627,8 +628,6 @@ export class ProcessExitError extends Error {
     this.name = "ProcessExitError";
   }
 }
-
-export const YARD_TRANSFER_IN_TRANSIT_MESSAGE = "O veículo está a caminho de outro pátio. Confirme a chegada ou cancele a troca.";
 
 const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   charges_missing: "As diárias ainda não foram calculadas. Calcule o débito na ficha e tente de novo.",

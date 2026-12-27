@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-troca-patio-opcoes-db.test.ts",
+  "destination": "postgres",
+  "reason": "Opções da troca de pátio: isolamento entre organizações, permissão, alcance e vaga livre, em banco descartável."
+}

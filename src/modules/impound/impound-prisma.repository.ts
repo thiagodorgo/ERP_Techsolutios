@@ -52,6 +52,8 @@ import {
   type YardTransfer,
   type YardTransferDestination,
   type YardTransferInTransitQuery,
+  type YardTransferOption,
+  type YardTransferOptionsQuery,
   type YardTransferView,
 } from "./impound-yard-transfer.js";
 import type { CrossAnchor } from "./impound.hashchain.js";
@@ -2512,6 +2514,35 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     await this.confirmTransferDestination(input, process?.yard_id ?? null);
   }
 
+  // As mesmas regras de `confirmTransferDestination`, na consulta: o que sai daqui o registro da troca aceita.
+  async listYardTransferOptions(query: YardTransferOptionsQuery): Promise<readonly YardTransferOption[]> {
+    await this.transfers.assertNoOpen(query.tenantId, query.processId);
+    const yards = await this.client.yard.findMany({
+      where: { tenant_id: query.tenantId, active: true, id: { not: query.fromYardId } },
+      select: {
+        id: true,
+        name: true,
+        areas: {
+          select: {
+            spots: {
+              where: { tenant_id: query.tenantId, status: "FREE", current_process_id: null },
+              select: { id: true, code: true, vehicle_class: true, covered: true },
+            },
+          },
+        },
+      },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+    });
+    return yards.map((yard) => ({
+      id: yard.id,
+      name: yard.name,
+      spots: yard.areas
+        .flatMap((area) => area.spots)
+        .sort((left, right) => left.code.localeCompare(right.code) || left.id.localeCompare(right.id))
+        .map((spot) => ({ id: spot.id, code: spot.code, vehicleClass: spot.vehicle_class, covered: spot.covered })),
+    }));
+  }
+
   async startYardTransfer(input: StartYardTransferInput): Promise<YardTransfer> {
     const where = { tenant_id: input.tenantId, process_id: input.processId };
     const spots = await this.client.$queryRaw<Array<{ id: string; current_process_id: string | null }>>`
@@ -3221,6 +3252,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
       },
       { timeout: ENTRY_CORRECTION_TX_TIMEOUT_MS },
     );
+  }
+
+  listYardTransferOptions(query: YardTransferOptionsQuery): Promise<readonly YardTransferOption[]> {
+    return withTenantRls(this.prismaClient, query.tenantId, (tx) => new PrismaImpoundRepository(tx).listYardTransferOptions(query));
   }
 
   receiveYardTransfer(input: ReceiveYardTransferInput): Promise<ReceivedYardTransfer> {

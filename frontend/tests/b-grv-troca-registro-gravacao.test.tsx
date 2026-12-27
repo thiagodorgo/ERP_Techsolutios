@@ -398,10 +398,8 @@ test("T-05b outro destino com documento aberto no A fecha ao trocar para o B e n
 
 // Troca de pátio (ED-6): autorização, documento, pátio e vaga escolhidos no A não atravessam para o B. No A o mesmo gesto grava.
 test("T-05d outro pátio da empresa: documento, autorização, pátio e vaga escolhidos no A não se gravam no B", async () => {
-  const yards = [{ id: "patio-destino", name: "Pátio Destino", active: true }];
   const answerTransfer = (call: Call): Response | undefined => {
-    if (call.method === "GET" && /^\/yards(\?|$)/.test(call.path)) return json(200, { data: yards, pagination: { limit: 100, offset: 0, total: 1 } });
-    if (call.method === "GET" && call.path.startsWith("/yards/patio-destino/occupancy")) return json(200, { data: { summary: { total: 1, free: 1, occupied: 0, blocked: 0 }, items: [{ id: "vaga-destino", code: "D-01", status: "FREE", vehicleClass: "CAR", covered: false }] } });
+    if (call.method === "GET" && /^\/impound-processes\/[^/?]+\/yard-transfer-options$/.test(call.path)) return json(200, { data: { yards: [{ id: "patio-destino", name: "Pátio Destino", spots: [{ id: "vaga-destino", code: "D-01", vehicleClass: "CAR", covered: false }] }] } });
     const exit = call.method === "POST" ? /^\/impound-processes\/([^/?]+)\/exits$/.exec(call.path) : null;
     if (exit) return json(201, { data: { id: "troca-a", processId: exit[1], status: "IN_TRANSIT" } });
     return answerOtherExit(call);

@@ -2946,6 +2946,10 @@ situação, entrada e cobranças.
     `destination_spot_yard_mismatch`; 422 `destination_yard_invalid` (é o pátio atual) e `exit_document_kind_mismatch` (boletim);
   - 409 `spot_not_free`, `yard_transfer_lot_active` (lote de leilão planejado), `exit_origin_not_allowed` (só em custódia ou com
     bloqueio judicial), `yard_transfer_in_transit` (já há uma em trajeto), além das recusas de documento, alcance e restrição da saída.
+- `GET /api/v1/impound-processes/:processId/yard-transfer-options` (`impound:transition` **e** `release:approve`, no pátio atual; não
+  pede `yard:read`) — para onde o veículo pode ir: `{ data: { yards: [{ id, name, spots: [{ id, code, vehicleClass, covered }] }] } }`,
+  só pátios ativos da organização, diferentes do atual, e só vagas livres. Sem permissão, alcance ou origem, a recusa é a do registro
+  da troca (403, 404, 409).
 - `POST /api/v1/impound-processes/:processId/yard-transfers/:transferId/receive` (`impound:transition`, no pátio de **destino**) —
   corpo `{ plate_confirmed: true, divergence_note? }`. O processo passa ao pátio de destino e leva o chamado do órgão que ainda está
   aberto. 200 com a troca. 422 `plate_confirmation_required`; 404 `not_found` (inexistente, outra organização ou destino fora do

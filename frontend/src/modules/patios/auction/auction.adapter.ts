@@ -1,5 +1,6 @@
 import { formatMoney } from "../charges/charges.adapter";
 import type { ImpoundStatus, ProcessListItem } from "../processes/processes.types";
+import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "../processes/yard-transfer.messages";
 import type {
   AuctionAttemptDto,
   AuctionClassification,
@@ -80,6 +81,8 @@ export function getEdictStatusTone(status: AuctionEdictStatus): ChipTone {
 // inválidos). NUNCA vaza corpo cru nem cai no genérico para um reason conhecido.
 export function auctionActionErrorMessage(reason: string | null | undefined, status?: number): string {
   switch (reason) {
+    case "yard_transfer_in_transit":
+      return YARD_TRANSFER_IN_TRANSIT_MESSAGE;
     // Elegibilidade ao leilão (ACTIVE_CUSTODY→AUCTION_ELIGIBLE) — 6 reasons DISTINTOS.
     case "auction_scope_not_public":
       return "Somente pátios sob convênio público conduzem o leilão administrativo (art. 328).";

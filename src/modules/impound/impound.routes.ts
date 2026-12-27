@@ -389,6 +389,13 @@ export function createImpoundRouter(
       sendResult(response, await controller.exitToOtherDestination(request));
     }),
   );
+  router.get(
+    "/impound-processes/:processId/yard-transfer-options",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listYardTransferOptions(request));
+    }),
+  );
   router.post(
     "/impound-processes/:processId/yard-transfers/:transferId/receive",
     requirePermission(IMPOUND_PERMISSIONS.transition),

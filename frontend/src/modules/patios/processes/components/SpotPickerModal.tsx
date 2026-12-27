@@ -5,7 +5,8 @@ import { Alert, Button, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { getYardOccupancy, listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem, YardSpotItem } from "../../yards/yards.types";
-import { allocateSpot, moveSpot, YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "../processes.service";
+import { allocateSpot, moveSpot } from "../processes.service";
+import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "../yard-transfer.messages";
 import type { ProcessesApiContext } from "../processes.types";
 
 // Movimentação de vaga (impound:allocate) a partir do DOSSIÊ (process-centric): escolhe pátio + vaga LIVRE.
@@ -27,9 +28,9 @@ export function SpotPickerSelectors({
   onRetryYards,
   onRetrySpots,
 }: {
-  readonly yards: readonly YardItem[];
+  readonly yards: readonly Pick<YardItem, "id" | "name">[];
   readonly yardId: string;
-  readonly spots: readonly YardSpotItem[];
+  readonly spots: readonly Pick<YardSpotItem, "id" | "code" | "vehicleClassLabel" | "covered">[];
   readonly spotId: string;
   readonly loadingYards: boolean;
   readonly loadingSpots: boolean;

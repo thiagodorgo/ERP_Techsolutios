@@ -214,6 +214,13 @@ export type YardTransferView = {
   readonly startedAt: string;
 };
 
+/** Um pátio para onde o servidor aceita levar o veículo, só com as vagas livres. */
+export type YardTransferOption = {
+  readonly id: string;
+  readonly name: string;
+  readonly spots: readonly { readonly id: string; readonly code: string; readonly vehicleClassLabel: string; readonly covered: boolean }[];
+};
+
 /** O que a rota de saída devolve quando o destino é outro pátio da empresa: a troca, sem ato de saída. */
 export type YardTransferStarted = { readonly id: string; readonly processId: string };
 

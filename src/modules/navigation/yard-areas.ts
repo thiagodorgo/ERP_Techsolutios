@@ -371,6 +371,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "DELETE /impound-processes/:processId/spot",
     "POST /impound-processes/:processId/spot/move",
     "GET /impound-processes/yard-transfers",
+    "GET /impound-processes/:processId/yard-transfer-options",
     "POST /impound-processes/:processId/yard-transfers/:transferId/receive",
     "POST /impound-processes/:processId/yard-transfers/:transferId/cancel",
   ]),

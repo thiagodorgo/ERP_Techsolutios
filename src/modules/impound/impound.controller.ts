@@ -369,6 +369,11 @@ const showReasons = actor.permissions.includes("release:approve") || actor.permi
     return { data: (await service.listYardTransfersInTransit(actor, request.query)).map(toYardTransferViewDto) };
   }
 
+  async listYardTransferOptions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: { yards: await service.listYardTransferOptions(actor, readRouteParam(request.params.processId)) } };
+  }
+
   async receiveYardTransfer(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const { transfer, removalCallIds } = await service.receiveYardTransfer(
