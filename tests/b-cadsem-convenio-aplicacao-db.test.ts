@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { createPrismaJurisdictionRepository } from "../src/modules/jurisdiction/jurisdiction-prisma.repository.js";
-import { JurisdictionService } from "../src/modules/jurisdiction/jurisdiction.service.js";
+process.env.CORE_SAAS_PERSISTENCE = "prisma";
 
 test("T-64: falha ao vincular pátio desfaz o perfil inteiro", async () => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório");
+  const [{ createPrismaJurisdictionRepository }, { JurisdictionService }] = await Promise.all([
+    import("../src/modules/jurisdiction/jurisdiction-prisma.repository.js"),
+    import("../src/modules/jurisdiction/jurisdiction.service.js"),
+  ]);
   const db = createPrismaClient(process.env.DATABASE_URL);
   try {
     const tag = randomUUID();
