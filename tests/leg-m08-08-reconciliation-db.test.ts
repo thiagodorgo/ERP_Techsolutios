@@ -52,6 +52,7 @@ if (!connectionString) {
       const replay = await read();
       assert.equal(replay.length, 1);
       assert.equal(replay[0]!.reason, first[0]!.reason);
+      assert.equal(replay[0]!.id, first[0]!.id);
     } finally {
       await world.close();
     }
