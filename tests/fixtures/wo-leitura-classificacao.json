@@ -384,6 +384,9 @@
   "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/eligibility": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/pdf": {
     "classe": "NAO-ALCANCADA"
   },
