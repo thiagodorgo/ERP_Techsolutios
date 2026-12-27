@@ -1,7 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
@@ -144,10 +144,15 @@ test("worker repete falha temporária com a mesma tentativa e links válidos", a
     download_id: downloadId, download_hash: download.nonceHash, download_expires_at: download.expiresAt,
     confirm_id: confirmId, confirm_hash: confirm.nonceHash, confirm_expires_at: confirm.expiresAt, has_withdrawn_lot: false,
   };
+  let protectedLinks: string | null = null;
+  const outboxId = randomUUID();
   const tx = {
-    $queryRaw: async () => attemptStatus === "PENDING" ? [row] : [],
-    $executeRaw: async (strings: TemplateStringsArray) => {
+    $queryRaw: async (strings: TemplateStringsArray) => strings.join("?").includes("FROM auction_lot_dispatch_outboxes")
+      ? [{ id: outboxId, protected_links: protectedLinks }]
+      : attemptStatus === "PENDING" ? [row] : [],
+    $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join("?");
+      if (sql.includes("UPDATE auction_lot_dispatch_outboxes")) protectedLinks = sql.includes("payload-'") ? null : String(values[0]);
       if (sql.includes("UPDATE auction_lot_dispatch_attempts")) attemptStatus = sql.includes("'SENT'") ? "SENT" : "FAILED";
       if (sql.includes("UPDATE auction_lot_dispatch_tokens")) revoked = true;
       if (sql.includes("UPDATE auction_lot_dispatches")) dispatchStatus = sql.includes("'SENT'") ? "SENT" : "FAILED";
@@ -166,10 +171,21 @@ test("worker repete falha temporária com a mesma tentativa e links válidos", a
   assert.equal(attemptStatus, "PENDING");
   assert.equal(dispatchStatus, "SENDING");
   assert.equal(revoked, false);
-  await handler({ attempt_id: attemptId }, { ...job, attempts: 1 });
+  assert.ok(protectedLinks);
+  assert.ok(!protectedLinks.includes(messages[0].text), "a outbox não armazena o texto do e-mail");
+  for (const match of messages[0].text.matchAll(/\/links\/([^\s]+)/g)) {
+    assert.ok(!protectedLinks.includes(match[1]), "a outbox não armazena links utilizáveis");
+  }
+  const restarted = createAuctionLotDispatchSendJobHandler({ client, mailer: { send: async (message) => {
+    messages.push(message);
+    return { messageId: "accepted" };
+  } } });
+  await restarted({ attempt_id: attemptId }, { ...job, attempts: 1 });
   assert.equal(attemptStatus, "SENT");
   assert.equal(dispatchStatus, "SENT");
+  assert.equal(protectedLinks, null, "a outbox descarta a cópia após o envio");
   assert.equal(messages[0].to, messages[1].to);
+  assert.equal(createHash("sha256").update(messages[0].text).digest("hex"), createHash("sha256").update(messages[1].text).digest("hex"), "a retentativa preserva os mesmos links");
   for (const message of messages) {
     const envelopes = [...message.text.matchAll(/\/links\/([^\s]+)/g)].map((match) => match[1]);
     assert.equal(envelopes.length, 2);
@@ -180,6 +196,7 @@ test("worker repete falha temporária com a mesma tentativa e links válidos", a
   attemptStatus = "PENDING";
   dispatchStatus = "SENDING";
   revoked = false;
+  protectedLinks = null;
   const failed = createAuctionLotDispatchSendJobHandler({ client, mailer: { send: async () => { throw new Error("temporary"); } } });
   await assert.rejects(() => failed({ attempt_id: attemptId }, { ...job, attempts: 1 }), /temporary/);
   assert.equal(attemptStatus, "FAILED");
@@ -249,11 +266,16 @@ test("worker persiste retentativa e revogação no esgotamento", async () => {
     assert.deepEqual(pending.attempt, { status: "PENDING", dispatch_status: "SENDING" });
     assert.equal(pending.tokens.length, 2);
     assert.ok(pending.tokens.every((token) => token.revoked_at === null));
-    await handler({ attempt_id: first.attemptId }, { ...job, attempts: 1 });
+    const restarted = createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: { send: async (message) => {
+      messages.push(message);
+      return { messageId: "accepted" };
+    } } });
+    await restarted({ attempt_id: first.attemptId }, { ...job, attempts: 1 });
     const sent = await state(first.attemptId);
     assert.deepEqual(sent.attempt, { status: "SENT", dispatch_status: "SENT" });
     assert.deepEqual(sent.tokens, pending.tokens);
     assert.equal(messages[0].to, messages[1].to);
+    assert.equal(createHash("sha256").update(messages[0].text).digest("hex"), createHash("sha256").update(messages[1].text).digest("hex"));
     for (const message of messages) {
       const envelopes = [...message.text.matchAll(/\/links\/([^\s]+)/g)].map((match) => match[1]);
       assert.equal(envelopes.length, 2);
