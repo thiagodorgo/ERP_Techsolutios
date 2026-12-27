@@ -125,7 +125,7 @@ test("T-11 DB: prévia e quitação aplicam 48 h inclusive no pátio e preservam
 
   for (const update of [
     { issued_at: new Date(at48h.getTime() + 60_000) },
-    { issued_at: at48h, archived_at: now },
+    { issued_at: at48h, status: "REJECTED", archived_at: now },
     { archived_at: null, status: "CONFIRMED", confirmed_at: now },
   ]) {
     await db.fiscalDocument.update({ where: { id: note.id }, data: update });
