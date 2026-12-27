@@ -629,7 +629,7 @@ export function NotificationDispatchPanel({ context, processId, notificationId, 
         />
       ) : null}
       {printFor ? (
-        <CartaEnvioPrint context={context} processId={processId} notificationId={notificationId} dispatches={withRecipient} initialDispatchId={printFor} onClose={() => setPrintFor(null)} />
+        <CartaEnvioPrint key={printFor} context={context} processId={processId} notificationId={notificationId} dispatches={withRecipient} initialDispatchId={printFor} onClose={() => setPrintFor(null)} />
       ) : null}
     </div>
   );

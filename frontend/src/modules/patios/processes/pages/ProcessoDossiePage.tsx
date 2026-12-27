@@ -519,6 +519,7 @@ export function ProcessoDossiePage() {
 
       {reception ? (
         <RecepcaoDialog
+          key={reception.processId}
           processId={reception.processId}
           vehicleLabel={reception.label}
           vehicleDetail={reception.detail}
@@ -549,6 +550,7 @@ export function ProcessoDossiePage() {
 
       {moveState && process && moveState.kind !== "vacate" ? (
         <SpotPickerModal
+          key={[process.id, moveState.kind, moveState.kind === "move" ? moveState.fromSpotId : ""].join(":")}
           processId={process.id}
           mode={moveState.kind}
           fromSpotId={moveState.kind === "move" ? moveState.fromSpotId : null}
@@ -564,6 +566,7 @@ export function ProcessoDossiePage() {
 
       {moveState && process && moveState.kind === "vacate" ? (
         <VacateSpotModal
+          key={[process.id, moveState.spotId].join(":")}
           processId={process.id}
           spotId={moveState.spotId}
           spotCode={moveState.spotCode}
