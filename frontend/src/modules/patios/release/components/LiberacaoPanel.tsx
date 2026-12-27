@@ -597,6 +597,8 @@ function ProcessReleasePanel({
                 onReread={reread}
                 onRecipient={handleRecipient}
                 onCheck={handleCheck}
+                canAttach={permissions.includes("impound:create")}
+                onAttached={reread}
               />
             </div>
             <div data-liberacao-secao="transporte">
