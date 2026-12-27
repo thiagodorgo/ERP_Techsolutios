@@ -13,6 +13,10 @@ import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/le
 import { toLegacyArchiveRecordDto } from "../src/modules/legacy-archive/legacy-archive.dto.js";
 import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
+import { legacyM05TaxReader } from "../src/modules/legacy-import/legacy-import-m05-tax-reader.js";
+import { RlsPrismaPayoutRepository } from "../src/modules/payouts/payout-prisma.repository.js";
+import { PayoutService } from "../src/modules/payouts/payout.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import type { M05ArchiveInput } from "../src/modules/legacy-import/importers/m05.import.js";
 import { LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES } from "../src/modules/legacy-import/importers/m05.js";
@@ -73,7 +77,7 @@ assert.ok(connectionString, "B-LEG-M05-05 -db exige DATABASE_URL em Postgres pr�
     sourceSystem, importBatchId: batchId, inventory: inventory(), paidYardSourceKeys: ["1"],
     rows: {
       patios: [row("patios", "1", { pa_perc: "0", pa_s2p_id: "old-id" }), row("patios", "2", { pa_perc: "101" })],
-      patio_split: [row("patio_split", "3", { ps_patio: "1", ps_nome_pessoa: "Teste", ps_perc: "40" })],
+      patio_split: [row("patio_split", "3", { ps_patio: "1", ps_id_pessoa: "7", ps_nome_pessoa: "Teste", ps_perc: "40" })],
       itens_planilha_setor_split: [row("itens_planilha_setor_split", "4", { ips_patio: "1", ips_perc: "80" })],
       pessoas: [row("pessoas", "5", { pe_percentual: "25" })],
     },
@@ -82,7 +86,105 @@ assert.ok(connectionString, "B-LEG-M05-05 -db exige DATABASE_URL em Postgres pr�
     records: await admin.historicalRecord.count({ where: { tenant_id: tenantA } }),
     maps: await admin.legacyRecordMap.count({ where: { tenant_id: tenantA } }),
     issues: await admin.legacyImportIssue.count({ where: { tenant_id: tenantA } }),
-    batch: await admin.legacyImportBatch.findUnique({ where: { id: batchId }, select: { rows_read: true, rows_written: true, rows_held: true } }),
+    batch: await admin.legacyImportBatch.findUnique({ where: { id: batchId }, select: { rows_read: true, rows_written: true, rows_held: true, checkpoint: true } }),
+  });
+
+  const clock = () => new Date("2026-12-18T15:00:00.000Z");
+  const organizationScope = { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } };
+  const payouts = () => new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), clock, organizationScope);
+async function organization(label: string, options: { readonly profile: "platform" | "card" | "none"; readonly confirmed?: boolean }) {
+  const suffix = randomUUID().slice(0, 8);
+  const group = randomUUID();
+  const source = randomUUID();
+  const tenant = randomUUID();
+  const user = randomUUID();
+  const yard = randomUUID();
+  await admin.$executeRawUnsafe("INSERT INTO economic_groups (id,name) VALUES ($1::uuid,$2)", group, `Grupo m0505 ${label} ${suffix}`);
+  await admin.$executeRawUnsafe("INSERT INTO tenants (id,name,slug) VALUES ($1::uuid,$2,$3),($4::uuid,$5,$6)",
+    source, `Fonte m0505 ${label}`, `m0505f-${label}-${suffix}`, tenant, `Organização m0505 ${label}`, `m0505-${label}-${suffix}`);
+  await admin.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,$3,$4)", user, tenant, `Usuária ${label}`, `m0505-${label}-${suffix}@example.test`);
+  await admin.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by,updated_at) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid,now())", tenant, user);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: tenant, userId: user, actorUserId: user, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  await admin.$executeRawUnsafe("INSERT INTO economic_group_members (tenant_id,group_id,valid_from) VALUES ($1::uuid,$3::uuid,'2026-01-01'),($2::uuid,$3::uuid,'2026-01-01')", source, tenant, group);
+  await admin.$executeRawUnsafe("INSERT INTO economic_group_fiscal_sources (group_id,source_tenant_id) VALUES ($1::uuid,$2::uuid)", group, source);
+  await admin.$executeRawUnsafe("INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,'Endereço sintético')", yard, tenant, `Pátio ${label}`);
+  const approver = randomUUID();
+  await admin.$executeRawUnsafe(
+    `INSERT INTO fiscal_tax_rules (tenant_id,economic_group_id,yard_id,scope_type,tax_level,tax_code,rate_percent,regime,status,effective_from,approved_by,approved_at,created_by)
+     VALUES ($1::uuid,NULL,$2::uuid,'YARD','MUNICIPAL','ISS',5,'1','ACTIVE','2026-01-01',$5::uuid,now(),$5::uuid),
+            ($3::uuid,$4::uuid,NULL,'GROUP','STATE','ICMS',12,'1','ACTIVE','2026-01-01',$5::uuid,now(),$5::uuid)`,
+    tenant, yard, source, group, approver,
+  );
+  const batch = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+    `INSERT INTO legacy_import_batches (tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
+     VALUES ($1::uuid, 'synthetic', '1', '1', '1', 'finance') RETURNING id`, tenant,
+  ))[0]!.id;
+  const sourceSystem = `m05-draft-${label}-${suffix}`;
+  for (const key of ["1", "3"]) {
+    await admin.legacyRecordMap.create({ data: {
+      tenant_id: tenant, source_system: sourceSystem, source_table: "patios", source_key: key, source_key_normalized: key,
+      target_model: "Yard", target_id: yard, relation_type: "1:1", import_batch_id: batch,
+    } });
+  }
+  const actor = { tenantId: tenant, userId: user };
+  const recipient = await payouts().createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yard, displayName: `Recebedor ${label}`, paymentAccountRef: `conta-opaca-${label}` });
+  if (options.confirmed) await payouts().confirmRecipientAccount(actor, recipient.id);
+  const profile = options.profile === "none"
+    ? null
+    : options.profile === "platform" && !options.confirmed
+    ? await new RlsPrismaPayoutRepository(role.client as PrismaClient).publishYardPayoutProfile({
+        tenantId: tenant, yardId: yard, actorId: user, occurredAt: new Date(), receiptMode: "PLATFORM_ACCOUNT",
+        shares: [{ recipientId: recipient.id, percentage: "100" }],
+      }) // Perfil histórico anterior à validação de publicação.
+    : await payouts().publishYardPayoutProfile(actor, options.profile === "platform"
+      ? { yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }] }
+      : { yardId: yard, receiptMode: "CARD_MACHINE_MANUAL", shares: [] });
+  return { tenant, user, yard, batch, sourceSystem, actor, recipient, profile };
+}
+
+function draftInput(org: Awaited<ReturnType<typeof organization>>, rows: Array<Record<string, unknown>>): M05ArchiveInput {
+  const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.patios;
+  return {
+    sourceSystem: org.sourceSystem, importBatchId: org.batch, actorUserId: org.user,
+    inventory: LEGACY_M05_TABLES.flatMap((source) => {
+      const s = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
+      return [...s.payloadFields, ...s.redactedFields].map((column) => ({ itemId: `${source}.${column}`, description: "historico → HistoricalRecord", usage: "" }));
+    }),
+    rows: { patios: rows.map((row) => ({ ...Object.fromEntries([...schema.payloadFields, ...schema.redactedFields].map((field) => [field, null])), ...row })) },
+  };
+}
+
+  test("T-REP-RESUMO: conta DRAFT criada, sem contar decisão repetida", async () => {
+    const org = await organization("summary", { profile: "platform", confirmed: false });
+    const repository = new PrismaLegacyImportRepository(role.client as PrismaClient, clock, legacyM05TaxReader);
+    const projection = draftInput(org, [{ pa_id: "1", pa_perc: "75,25" }, { pa_id: "3", pa_perc: "75,25" }]);
+    await repository.projectM05Archive(org.tenant, projection);
+    const checkpoint = (await admin.legacyImportBatch.findUniqueOrThrow({ where: { id: org.batch } })).checkpoint as { m05PayoutSummary: { draftsCreated: number } };
+    assert.equal(checkpoint.m05PayoutSummary.draftsCreated, 1);
+    assert.equal(await admin.payoutRule.count({ where: { tenant_id: org.tenant, status: "DRAFT" } }), 1);
+    await repository.projectM05Archive(org.tenant, projection);
+    assert.deepEqual((await admin.legacyImportBatch.findUniqueOrThrow({ where: { id: org.batch } })).checkpoint, checkpoint);
+  });
+
+  test("T-REP-RESUMO e T-REP-RESUMO-REPLAY: resumo atômico, sem origem e preservado", async () => {
+    await admin.legacyImportBatch.update({ where: { id: batchId }, data: { checkpoint: { marker: 42 } } });
+    const repository = new PrismaLegacyImportRepository(role.client as PrismaClient);
+    await repository.projectM05Archive(tenantA, input());
+    const checkpoint = (await admin.legacyImportBatch.findUniqueOrThrow({ where: { id: batchId } })).checkpoint;
+    assert.deepEqual(checkpoint, {
+      marker: 42,
+      m05PayoutSummary: {
+        version: 1, rowsRead: 5, rowsArchived: 5, draftsCreated: 0,
+        issuesByCode: { M05_E01: 1, M05_E02: 1, M05_E03: 1, M05_E04: 5, M05_E05: 1, M05_E06: 1 },
+      },
+    });
+    const before = await snapshot();
+    await repository.projectM05Archive(tenantA, input());
+    assert.deepEqual(await snapshot(), before);
+    await assert.rejects(repository.projectM05Archive(tenantA, {
+      ...input(), rows: { patios: [row("patios", "101"), row("patios", "102", { pa_empresa: "unmapped" })] },
+    }), /unmapped_empresa/);
+    assert.deepEqual(await snapshot(), before);
   });
 
   test("T-01/T-04/T-05/T-06 -db: repositório grava acervo, mapas e sete esperas sob papel RLS", async () => {

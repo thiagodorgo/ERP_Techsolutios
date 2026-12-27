@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
+import type { LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 
 import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS, assertLegacyArchiveProjection } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { toLegacyArchiveRecordDto } from "../src/modules/legacy-archive/legacy-archive.dto.js";
@@ -353,4 +356,36 @@ test("B-LEG-M05-05 T-22: sem perfil, dois recebedores soltos não viram DRAFT; r
   const later = await run();
   assert.deepEqual(later.result.payoutDecisions, [{ kind: "draft", sourceKey: "1", yardId, profileId: profile.id }]);
   assert.deepEqual(later.issues, []);
+});
+
+
+test("T-REP-RESUMO-REPLAY: finalização conserva resumo e outras chaves", async () => {
+  const tenantId = randomUUID();
+  const batchId = randomUUID();
+  const summary = { version: 1, rowsRead: 1, rowsArchived: 1, draftsCreated: 0,
+    issuesByCode: { M05_E01: 0, M05_E02: 0, M05_E03: 0, M05_E04: 1, M05_E05: 0, M05_E06: 0 } };
+  let batch: { id: string; source_organization_map_version: null; checkpoint: Record<string, unknown>;
+    rows_read: bigint; rows_written: bigint; rows_held: bigint; rows_skipped_structure_only: bigint } = {
+    id: batchId, source_organization_map_version: null, checkpoint: { nextTableIndex: 27, marker: 42 },
+    rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n };
+  const repository = {
+    findBatch: async () => ({ ...batch }),
+    projectM05Archive: async () => { batch = { ...batch, checkpoint: { ...batch.checkpoint, m05PayoutSummary: summary } }; },
+    countOpenBlockingIssues: async () => 0,
+    resumeBatch: async (_tenant: string, _batch: string, input: { checkpoint: typeof batch.checkpoint }) => {
+      batch = { ...batch, checkpoint: input.checkpoint }; return batch;
+    },
+  } as unknown as LegacyImportRepository;
+  const tables = Array.from({ length: 27 }, (_, i) => ({ name: `table_${i}`, keyColumns: ["id"], rows: [] }));
+  const columns = tables.map(({ name }) => ({ itemId: `${name}.id`, description: "historico", usage: "", table: name,
+    column: "id", destination: "historical_record" as const }));
+  const input = { tenantId, existingBatchId: batchId, sourceSystem: "synthetic", sourceSnapshot: "snapshot",
+    extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: "archive" as const,
+    tables, columns, manifest: Object.fromEntries(tables.map(({ name }) => [name, 0])),
+    m05Projection: { inventory: [], rows: {} } };
+  const runner = new LegacyImportBatchRunner(repository);
+  const finished = await runner.run(input);
+  assert.deepEqual(finished.checkpoint, { nextTableIndex: 27, marker: 42, m05PayoutSummary: summary, complete: true });
+  const replay = await runner.run(input);
+  assert.deepEqual(replay.checkpoint, finished.checkpoint);
 });

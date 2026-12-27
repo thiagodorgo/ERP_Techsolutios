@@ -1275,8 +1275,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       await setTenantRlsContext(tx, tenantId);
       await assertLegacyM05LeaseBeforeProjection(tx, tenantId, lease);
       let fiscalProfile: Promise<M05FiscalProfile> | undefined;
-      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true, checkpoint: true } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      const issueKeys = new Map<string, Set<string>>();
       const actor = input.actorUserId ?? null;
       const claimedBranches = new Set<string>();
       const ensureBranchClaim = async (branchId: string): Promise<void> => {
@@ -1370,6 +1371,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           }
         },
         hold: async (issue) => {
+          const keys = issueKeys.get(issue.issueCode) ?? new Set<string>();
+          keys.add(JSON.stringify([issue.sourceTable, issue.sourceKeyRef]));
+          issueKeys.set(issue.issueCode, keys);
           await tx.legacyImportIssue.upsert({
             where: { tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
               tenant_id: tenantId, import_batch_id: input.importBatchId, source_table: issue.sourceTable,
@@ -1384,6 +1388,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         },
       };
       const result = await archiveLegacyM05(input, target);
+      let draftsCreated = 0;
       for (const decision of result.payoutDecisions) {
         if (decision.kind !== "draft") continue;
         if (!actor) {
@@ -1407,6 +1412,31 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           reason: "Importação legada: repasse do pátio aguarda confirmação.",
           actorId: actor,
           occurredAt: this.clock(),
+        });
+        draftsCreated += 1;
+      }
+      const checkpoint = batch.checkpoint && typeof batch.checkpoint === "object" && !Array.isArray(batch.checkpoint)
+        ? batch.checkpoint : {};
+      if (!("m05PayoutSummary" in checkpoint)) {
+        await tx.legacyImportBatch.updateMany({
+          where: { id: input.importBatchId, tenant_id: tenantId },
+          data: { checkpoint: {
+            ...checkpoint,
+            m05PayoutSummary: {
+              version: 1,
+              rowsRead: result.tables.reduce((total, table) => total + table.sourceKeys.length, 0),
+              rowsArchived: result.archived,
+              draftsCreated,
+              issuesByCode: {
+                M05_E01: issueKeys.get("M05_E01")?.size ?? 0,
+                M05_E02: issueKeys.get("M05_E02")?.size ?? 0,
+                M05_E03: issueKeys.get("M05_E03")?.size ?? 0,
+                M05_E04: issueKeys.get("M05_E04")?.size ?? 0,
+                M05_E05: issueKeys.get("M05_E05")?.size ?? 0,
+                M05_E06: issueKeys.get("M05_E06")?.size ?? 0,
+              },
+            },
+          } as Prisma.InputJsonValue },
         });
       }
       return result;
