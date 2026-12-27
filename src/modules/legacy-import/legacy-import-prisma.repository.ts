@@ -1118,6 +1118,10 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey,
             target_model: { not: LEGACY_HISTORICAL_RECORD_TARGET_MODEL } }, select: { id: true },
         })),
+        hasRecord: async (sourceTable, sourceKey) => Boolean(await tx.historicalRecord.findFirst({
+          where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey },
+          select: { id: true },
+        })),
         archive: async (record) => {
           await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
           const previous = await tx.historicalRecord.findUnique({ where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } }, select: { id: true, source_system: true, branch_id: true } });
