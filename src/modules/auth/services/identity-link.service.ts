@@ -677,6 +677,11 @@ export class IdentityLinkService {
     const own = { tenantId: actor.tenantId, userId: actor.userId };
     const credentials = new LocalAuthCredentialRepository(tx);
     const checked = new Map<string, boolean>();
+    // A credencial pode mudar entre a prova inicial e a trava de escrita da família.
+    const ownCredential = await credentials.findByUserForTenant(own.userId, own.tenantId);
+    if (!await siblingAcceptsPassword(this.verifyPasswordFn, currentPassword, ownCredential?.password_hash ?? null, checked)) {
+      throw identityLinkError(401, "UNAUTHORIZED", "invalid_credentials", "Invalid credentials.");
+    }
     const seen: ResetPair[] = [];
     const written: ResetPair[] = [];
     let pending: ResetPair[];
