@@ -589,6 +589,7 @@ const READ_RETURN_NONEMPTY: Record<string, (result: unknown) => boolean> = {
   "abatements.findActiveByTitle": isFound,
   "cheques.list": hasItems,
   "cheques.findById": isFound,
+  "cheques.findByIdForUpdate": isFound,
   "cheques.findActiveByLinkedEntry": isFound,
   "cheques.findPendingByTitle": hasRows,
   "workOrderItems.listByWorkOrder": hasRows,
@@ -705,7 +706,7 @@ for (const repositorio of REPOSITORIES) {
   }
 }
 
-test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 52 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 7 test_reset", () => {
+test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 53 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 7 test_reset", () => {
   // B-SAN3-02 (D4) — o 4º repositório (itens de OS) somou 10 membros write/read + 1 test_reset.
   // B-SAN3-12a (E1.F2) — o `findPendingByTitle` (read) somou 1 ao contrato dos cheques: 11+9+10+10 = 40.
   // B-LEG-M04-02b — as 3 leituras novas de título somam 3 (14) e o 5º repositório (lançamentos: 1 write
