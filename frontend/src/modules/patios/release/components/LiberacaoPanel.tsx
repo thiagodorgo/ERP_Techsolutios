@@ -46,6 +46,7 @@ import { RecibosQuitacaoPanel } from "./RecibosQuitacaoPanel";
 import { ReparoPanel } from "./ReparoPanel";
 import { ResumoLiberacao } from "./ResumoLiberacao";
 import { RetiradorModal, type RetiradorFailure } from "./RetiradorModal";
+import { RevogarSaida } from "./RevogarSaida";
 import { TransporteLiberacao, useCarrierCheck } from "./TransporteLiberacao";
 
 // Ω5P PR-11 — painel de Liberação I5 (inserido no dossiê após a Guia de débitos, aditivo/merge-safe). Orquestra
@@ -100,6 +101,8 @@ type LiberacaoPanelProps = {
   readonly onDone: () => void;
   /** B-NFSE-TELA (F3) — o gatilho das notas de serviço, mostrado na liberação CONCLUÍDA (a ficha monta e passa). */
   readonly fiscalTrigger?: ReactNode;
+  /** O processo em que o veículo voltou depois desta saída (a ficha lê da linha do tempo e passa). */
+  readonly returnProcessId?: string | null;
 };
 
 /** Um painel por processo: ao trocar de processo ou de organização, rascunho, recusa e consulta do anterior acabam. */
@@ -113,6 +116,7 @@ function ProcessReleasePanel({
   context,
   onDone,
   fiscalTrigger,
+  returnProcessId = null,
 }: LiberacaoPanelProps) {
   const { can, permissions } = usePermissions();
   const { session } = useAuth();
@@ -148,6 +152,8 @@ function ProcessReleasePanel({
   // `release:revert` é lida LITERAL da sessão, sem o atalho de admin do `can`: o backend a bloqueia para os admins
   // (born-block M01 + revogação 20261217020000), então mostrar o cartão a eles seria um botão que sempre dá 403.
   const canRevert = permissions.includes("release:revert") && can("impound:transition");
+  // Depois da saída a revogação abre um processo: o servidor pede também `impound:create`, lida literal como lá.
+  const canRevokeExit = canRevert && permissions.includes("impound:create");
 
   const [busy, setBusy] = useState(false);
   const runningRef = useRef(false);
@@ -508,6 +514,14 @@ function ProcessReleasePanel({
               <p style={{ fontSize: 13, color: "#166534", margin: 0 }}>Total quitado: {formatMoney(release.settledTotal, statement?.currency ?? "BRL")}.</p>
             ) : null}
             {fiscalTrigger ?? null}
+            <RevogarSaida
+              processId={process.id}
+              context={context}
+              vehicle={[process.vehiclePlate ?? "Sem placa", process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · ")}
+              canRevoke={canRevokeExit}
+              returnProcessId={returnProcessId}
+              onChanged={onDone}
+            />
           </div>
         ) : null}
 

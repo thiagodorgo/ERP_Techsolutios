@@ -105,6 +105,8 @@ export type ReenterProcessInput = {
   readonly requestHash: string;
   readonly reason: ReentryReason;
   readonly occurredAt: Date;
+  /** Retorno por revogação da saída: ninguém sabe quando o veículo volta, então a entrada é a hora da recepção. */
+  readonly entryOnArrival?: boolean;
 };
 
 export type ImpoundReentryResult = { readonly process: ImpoundProcess; readonly reentry: ImpoundReentry };

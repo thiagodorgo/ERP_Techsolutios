@@ -1281,6 +1281,91 @@ if (!connectionString) {
     assert.equal(charges.length, r.act.chargeIds.length);
     assert.ok(charges.every((charge) => charge.settled_at === null));
   });
+  async function releasedForReversal(tag: string) {
+    const w = await seedWorld(tag);
+    const { processId, act } = await readyToLeave(w);
+    assert.equal((await release.consume(releaseActor(w), processId)).release.status, "COMPLETED");
+    const area = await one(`INSERT INTO yard_areas (tenant_id, yard_id, kind, name) VALUES ($1::uuid, $2::uuid, 'BLOCK', 'Quadra') RETURNING id`, w.tenantId, w.yardX);
+    const spot = await one(`INSERT INTO yard_spots (tenant_id, area_id, code) VALUES ($1::uuid, $2::uuid, 'A1') RETURNING id`, w.tenantId, area);
+    const request = reverseBody();
+    const reverse = () => undo(w.org, processId, act.id, { ...request, vehicle_location: "IN_YARD", spot_id: spot });
+    const reenter = async (): Promise<{ status: number; reason?: string }> => {
+      try {
+        await services.impound!.reenterProcess({
+          ...w.org2, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create", "impound:transition"],
+        }, processId, { client_action_id: randomUUID(), reason: "NEW_REMOVAL" });
+        return { status: 201 };
+      } catch (error) {
+        if (!(error instanceof Error) || !("statusCode" in error) || !("reason" in error)) throw error;
+        return { status: Number(error.statusCode), reason: String(error.reason) };
+      }
+    };
+    const passages = () => rows(`SELECT status FROM impound_processes WHERE tenant_id = $1::uuid AND (id = $2::uuid OR origin_process_id = $2::uuid) ORDER BY origin_process_id NULLS FIRST`, w.tenantId, processId);
+    return { w, processId, act, spot, request, reverse, reenter, passages };
+  }
+
+  for (const kind of ["reentrada", "revogação pós-saída"] as const) {
+    test(`N9 banco: retorno por ${kind} recusa o estorno inteiro; OUTSIDE continua permitido`, async () => {
+      const { w, processId, act, spot, request, reverse, reenter, passages } = await releasedForReversal("n9-return");
+      if (kind === "reentrada") {
+        assert.deepEqual(await reenter(), { status: 201 });
+      } else {
+        const credential = await one(`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
+          VALUES ($1::uuid, 'Órgão de teste', $2, 'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id`, w.tenantId, randomUUID());
+        await exec(`INSERT INTO release_authority_decisions (tenant_id, release_id, credential_id, decision, decided_at)
+          SELECT tenant_id, id, $3::uuid, 'APPROVED', now() FROM impound_releases
+          WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, w.tenantId, processId, credential);
+        const view = await release.revert({
+          ...releaseActor(w), ...w.org2, permissions: ["impound:read", "impound:transition", "impound:create", "release:revert"],
+        }, processId, { client_action_id: randomUUID(), reason: "Reanálise", reference: "OF" });
+        assert.ok(view.returnProcessId);
+      }
+      const before = await picture(w.tenantId);
+      const beforeSpot = await rows(`SELECT * FROM yard_spots WHERE id = $1::uuid`, spot);
+      const outcome = await reverse();
+      assert.deepEqual([said(outcome), ...(await passages()).map(({ status }) => status)], ["409 reversal_return_in_progress", "RELEASED", "IN_REMOVAL"]);
+      assert.deepEqual(await picture(w.tenantId), before);
+      assert.deepEqual(await rows(`SELECT * FROM yard_spots WHERE id = $1::uuid`, spot), beforeSpot);
+      assert.equal(said(await undo(w.org, processId, act.id, { ...request, vehicle_location: "OUTSIDE" })), "201 ok");
+      assert.deepEqual(await passages(), [{ status: "RELEASED" }, { status: "IN_REMOVAL" }]);
+    });
+  }
+
+  for (const status of ["CLOSED", "CANCELLED"] as const) {
+    test(`N9 banco: retorno ${status} permite estornar no pátio`, async () => {
+      const { w, processId, reverse, reenter, passages } = await releasedForReversal("n9-terminal");
+      assert.deepEqual(await reenter(), { status: 201 });
+      await exec(`UPDATE impound_processes SET status = $3 WHERE tenant_id = $1::uuid AND origin_process_id = $2::uuid`, w.tenantId, processId, status);
+      assert.equal(said(await reverse()), "201 ok");
+      assert.deepEqual(await passages(), [{ status: "ACTIVE_CUSTODY" }, { status }]);
+    });
+  }
+
+  for (const first of ["reentrada", "estorno"] as const) {
+    test(`N9 banco: corrida com ${first} na frente da trava do processo`, async () => {
+      const { w, processId, reverse, reenter, passages } = await releasedForReversal("n9-race");
+      const gate = await holdProcess(w, processId);
+      const reverseFirst = first === "estorno";
+      type RaceReply = Reply | Awaited<ReturnType<typeof reenter>>;
+      const lead = captureSettled<RaceReply>((reverseFirst ? reverse : reenter)());
+      let follow: typeof lead | undefined;
+      try {
+        await untilBlocked(1, first);
+        follow = captureSettled<RaceReply>((reverseFirst ? reenter : reverse)());
+        await untilBlocked(2, first);
+      } finally {
+        await gate.release();
+      }
+      const [reversed, reentered] = reverseFirst ? [await lead, await follow] : [await follow, await lead];
+      assert.ok(reversed?.status === "fulfilled" && "body" in reversed.value, JSON.stringify(reversed));
+      assert.ok(reentered?.status === "fulfilled" && !("body" in reentered.value), JSON.stringify(reentered));
+      assert.equal(said(reversed.value), reverseFirst ? "201 ok" : "409 reversal_return_in_progress");
+      assert.deepEqual(reentered.value, reverseFirst ? { status: 409, reason: "reentry_origin_not_exited" } : { status: 201 });
+      assert.deepEqual(await passages(), reverseFirst ? [{ status: "ACTIVE_CUSTODY" }] : [{ status: "RELEASED" }, { status: "IN_REMOVAL" }]);
+      assert.equal((await money(w, processId)).reversals, reverseFirst ? 1 : 0);
+    });
+  }
+
   async function purge(tenantId: string): Promise<void> {
     await admin.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
@@ -1288,7 +1373,7 @@ if (!connectionString) {
       for (const table of [
         "impound_settlement_reversals", "impound_manual_settlement_lines", "impound_manual_settlements", "fiscal_documents",
         "financial_title_changes", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "release_requirement_checks",
-        "auction_lots", "auction_events", "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "attachments",
+        "auction_lots", "auction_events", "release_authority_reversals", "release_authority_decisions", "authority_credentials", "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_reentries", "impound_processes", "attachments",
         "yard_spots", "yard_areas", "yards", "branches", "financial_accounts", "tariffs", "price_tables", "jurisdiction_profiles", "service_catalog", "user_permission_grants", "user_role_assignments", "roles", "user_access_scopes", "users", "audit_logs",
       ]) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);

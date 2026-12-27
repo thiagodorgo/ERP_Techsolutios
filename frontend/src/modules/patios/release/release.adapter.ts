@@ -303,6 +303,47 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
   }
 }
 
+// B-LEG-M09-05 (P-M09-05-TELA-POS-SAIDA) — as recusas de revogar DEPOIS da saída. As de texto e as que valem igual antes da
+// saída seguem a tabela acima; aqui ficam as que ali falam de liberação em andamento, e as da abertura do retorno.
+export function exitRevocationErrorMessage(reason: string | null | undefined, status?: number): string {
+  switch (reason) {
+    case "return_process_forbidden":
+      return "Revogar a saída abre um processo de retorno, e o seu perfil não pode abrir processos. Peça a quem pode.";
+    case "process_not_found":
+    case "not_found":
+      return "Este processo não foi encontrado nos pátios em que você trabalha.";
+    case "release_not_found":
+      return "Não há saída autorizada registrada neste processo para revogar.";
+    case "release_authority_missing":
+    case "release_authority_decision_missing":
+      return "Esta saída não tem uma autorização registrada para revogar.";
+    case "release_authority_self_revert":
+      return "Quem autorizou a saída não pode revogá-la. Peça a outra pessoa com essa permissão.";
+    case "release_already_revoked":
+      return "A autorização desta saída já foi revogada.";
+    case "reentry_origin_already_reentered":
+      return "Este veículo já tem um processo de retorno aberto. Nada foi mudado.";
+    case "reentry_origin_not_exited":
+    case "reentry_origin_exit_missing":
+      return "Não foi possível confirmar a data da saída deste veículo. Nada foi mudado.";
+    case "reentry_yard_timezone_missing":
+      return "O pátio deste veículo está sem fuso horário no cadastro. Peça ao administrador para completar e tente de novo.";
+    case "invalid_client_action_id":
+      return "Não foi possível identificar este envio. Recarregue a página e tente de novo.";
+    case "revert_client_action_payload_mismatch":
+    case "reentry_client_action_payload_mismatch":
+      return "Este pedido já foi registrado com outro texto. Recarregue a página para ver o que vale.";
+    case "actor_required":
+      return "A sua sessão terminou. Entre de novo para revogar a saída.";
+    case "screen_permission_required":
+      return SCREEN_OPERATION_DENIED_MESSAGE;
+    default:
+      if (status === 401) return "A sua sessão terminou. Entre de novo para revogar a saída.";
+      if (status === 403) return "Você não tem permissão para revogar a saída deste veículo.";
+      return releaseActionErrorMessage(reason, status);
+  }
+}
+
 // ── Gate I5 (ESPELHO client-side de guardReleaseGate) ────────────────────────────────────────────────────────
 // As pré-condições, na MESMA ordem do backend (reconciliar valor → quitar → checklist → autoridade → quem retira →
 // reboque, só no transporte por terceiro → contato de quem retira). A situação do reboque não vem na liberação: quem

@@ -219,6 +219,10 @@ const UUID_VALUE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 const REASON_CODE_LABELS: Record<string, string> = {
   process_opened: "Processo aberto",
   removal_reconciled: "Remoção reconciliada",
+  reentry: "Retorno do veículo",
+  ERROR_CORRECTION: "Correção de erro",
+  CUSTODY_EXTENSION: "Prorrogação da custódia",
+  NEW_REMOVAL: "Nova remoção",
 };
 
 const STATUS_VALUE_SET = new Set<string>(STATUSES);
@@ -1186,6 +1190,15 @@ export function deriveDuplicateOf(events: readonly CustodyEventItem[]): string |
   for (const item of events) {
     const original = item.payload?.duplicateOfProcessId;
     if (item.payload?.to === "CANCELLED" && typeof original === "string" && original) return original;
+  }
+  return null;
+}
+
+/** B-LEG-M09-05 — em qual processo este veículo voltou depois da saída, lido do evento que liga os dois. */
+export function deriveReturnProcess(events: readonly CustodyEventItem[], processId: string): string | null {
+  for (const item of events) {
+    const returned = item.payload?.newProcessId;
+    if (typeof returned === "string" && returned && returned !== processId) return returned;
   }
   return null;
 }

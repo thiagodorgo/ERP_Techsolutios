@@ -44,7 +44,7 @@ import { ProcessoDossieViewA } from "../components/aparencias/ProcessoDossieView
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/ProcessoDossieViewA";
 import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
-import { deriveActiveHold, deriveDuplicateOf, getVehicleLabel } from "../processes.adapter";
+import { deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
@@ -191,6 +191,14 @@ export function ProcessoDossiePage() {
                 {" · Repetido de outro processo. "}
                 <Link to={`/patios/processos/${encodeURIComponent(duplicateOf)}`} style={{ color: "var(--color-status-info)", textDecoration: "underline" }} data-acao="abrir-processo-que-ficou">
                   Abrir o processo que ficou
+                </Link>
+              </>
+            ) : null}
+            {process.originProcessId ? (
+              <>
+                {" · Retorno do veículo depois de uma saída. "}
+                <Link to={`/patios/processos/${encodeURIComponent(process.originProcessId)}`} style={{ color: "var(--color-status-info)", textDecoration: "underline" }} data-acao="abrir-processo-de-origem">
+                  Abrir o processo de origem
                 </Link>
               </>
             ) : null}
@@ -385,6 +393,7 @@ export function ProcessoDossiePage() {
               void reload();
               void reloadStatement();
             }}
+            returnProcessId={deriveReturnProcess(events, process.id)}
             fiscalTrigger={process.status === "RELEASED" ? <NfseReleaseTrigger processId={process.id} lines={statement?.lines ?? null} /> : null}
           />
           {/* B-NFSE-TELA (F3) — as notas fiscais de serviço do processo, logo depois da Liberação (referência

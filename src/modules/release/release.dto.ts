@@ -131,6 +131,7 @@ export function toReleaseViewDto(view: ReleaseView, personalDataRead = false, ch
     checks: view.checks.map(toReleaseRequirementCheckDto),
     approval: view.approval ? toReleaseApprovalDto(view.approval) : null,
     approvalUndo: view.approvalUndo ?? null,
+    ...(view.returnProcessId ? { returnProcessId: view.returnProcessId } : {}),
   };
 }
 

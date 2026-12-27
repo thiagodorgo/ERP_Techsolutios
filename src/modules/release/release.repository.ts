@@ -53,6 +53,7 @@ import {
   type ReleaseAuthorityReversal,
   type ReleaseInternalApprovalUndo,
   type ReturnFromRepairInput,
+  type RevertAfterExitInput,
   type RevertReleaseInput,
   type SetRecipientInput,
   type SetRequirementCheckInput,
@@ -64,7 +65,7 @@ import {
 } from "./release.types.js";
 
 // Deps compostas (release DEPENDE de impound+yard; jamais o contrário). Só os métodos usados — sem acoplar o resto.
-export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent">
+export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent" | "reenterProcessAtomic">
   & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>
   & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer">>;
 // B-LEG-M01-06a (E3 espelho): findYardById entra no dep para RE-LER o fuso do pátio na rechecagem do consume.
@@ -106,6 +107,9 @@ export interface ReleaseRepository {
   // B-LEG-M09-05 — revogação PRÉ-SAÍDA atômica: lock do processo/release + decisão vigente + INSERT da linha
   // REVOKED + projeção→REVOKED + STATUS_CHANGE de volta à custódia, tudo numa tx.
   revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView>;
+  // B-LEG-M09-05 (05b) — revogação PÓS-SAÍDA atômica: a linha REVOKED e o processo de retorno nascem juntos; a liberação
+  // continua COMPLETED e nada de dinheiro, nota ou saída é tocado.
+  revertAfterExitAtomic(input: RevertAfterExitInput): Promise<ReleaseView>;
   // B-AUTORIZACAO-INTERNA-DESFAZER — copia a autorização dada por dentro para a história e reabre a liberação.
   undoInternalApproval(input: UndoApprovalInput): Promise<UndoApprovalResult>;
   // Ω5P PR-10b — SAÍDA p/ reparo (art. 271 §2º). Cria o dossiê FOR_REPAIR (IN_PROGRESS) SEM transicionar (montar).
@@ -892,6 +896,75 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     const updated: ImpoundRelease = { ...release, status: "REVOKED", updatedBy: input.actorUserId ?? release.updatedBy, updatedAt: now };
     this.releases[index] = updated;
     return { release: updated, checks: this.checksFor(input.tenantId, release.id) };
+  }
+
+  // As mesmas recusas do Prisma, na mesma ordem. A reentrada roda antes do `push`: se ela recusar, não sobra reversão.
+  async revertAfterExitAtomic(input: RevertAfterExitInput): Promise<ReleaseView> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const reentryInput = {
+      tenantId: input.tenantId,
+      originProcessId: input.processId,
+      actorId: input.actorUserId,
+      yardId: input.yardId,
+      clientActionId: input.clientActionId,
+      requestHash: input.requestHash,
+      reason: "ERROR_CORRECTION",
+      occurredAt: input.occurredAt,
+      entryOnArrival: true,
+    } as const;
+    const existing = this.reversals.find((item) => item.tenantId === input.tenantId
+      && item.actorUserId === input.actorUserId && item.clientActionId === input.clientActionId);
+    if (existing) {
+      const revoked = this.releases.find((item) => item.tenantId === input.tenantId && item.id === existing.releaseId);
+      if (existing.requestHash !== input.requestHash || revoked?.processId !== input.processId) {
+        throw new ReleaseError(409, "RELEASE_CONFLICT", "revert_client_action_payload_mismatch", "The client action was already used with different data.");
+      }
+      const view = { release: revoked, checks: this.checksFor(input.tenantId, revoked.id) };
+      if (revoked.status !== "COMPLETED") return view;
+      // Repetição: a reentrada com a mesma chave só devolve o processo que já nasceu.
+      return { ...view, returnProcessId: (await this.impound.reenterProcessAtomic(reentryInput)).process.id };
+    }
+    if (process.status !== "RELEASED") {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
+    }
+    const completed = this.releases
+      .filter((item) => item.tenantId === input.tenantId && item.processId === input.processId && item.status === "COMPLETED")
+      .sort((left, right) => (right.releasedAt?.getTime() ?? 0) - (left.releasedAt?.getTime() ?? 0))[0];
+    if (!completed) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
+    }
+    if (!completed.authorityApprovedAt) {
+      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_authority_missing", "The authority release must be registered before it can be revoked.");
+    }
+    if (completed.authorityApprovedBy === input.actorUserId) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_authority_self_revert", "The same authority that approved cannot revoke its own act.");
+    }
+    const decisionId = this.authorityDecisionsByRelease.get(`${input.tenantId}:${completed.id}`);
+    if (!decisionId) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_authority_decision_missing", "No registerable authority decision exists for this release.");
+    }
+    if (this.reversals.some((item) => item.tenantId === input.tenantId && item.reversesDecisionId === decisionId)) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_revoked", "This authority decision has already been revoked.");
+    }
+    const returned = await this.impound.reenterProcessAtomic(reentryInput);
+    this.reversals.push({
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      releaseId: completed.id,
+      reversesDecisionId: decisionId,
+      decision: "REVOKED",
+      actorUserId: input.actorUserId,
+      clientActionId: input.clientActionId,
+      requestHash: input.requestHash,
+      reason: input.reason,
+      reference: input.reference,
+      decidedAt: input.occurredAt,
+      createdAt: new Date(),
+    });
+    return { release: completed, checks: this.checksFor(input.tenantId, completed.id), returnProcessId: returned.process.id };
   }
 
   async findReversalByClientAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<ReleaseAuthorityReversal | undefined> {

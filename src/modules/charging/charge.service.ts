@@ -966,6 +966,7 @@ export class ChargeService {
           now: new Date(),
           duePeriods: (accrual, now) => computeDuePeriods(buildAccrualParams(accrual, accrual.frozenAt && accrual.frozenAt < now ? accrual.frozenAt : now)),
         }),
+        parsed.vehicleLocation === "IN_YARD" ? normalizedProcessId : undefined,
       ));
     } catch (error) {
       if (!(error instanceof SettlementReversalDuplicateError)) throw error;

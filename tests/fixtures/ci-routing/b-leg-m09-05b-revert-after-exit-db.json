@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m09-05b-revert-after-exit-db.test.ts",
+  "destination": "postgres",
+  "reason": "Revogação depois da saída (B-LEG-M09-05, 05b): atomicidade da reversão com o processo de retorno, data de entrada na chegada e alcance por organização e pátio, pela rota real sob papel sem superusuário."
+}

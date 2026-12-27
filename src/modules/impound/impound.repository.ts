@@ -618,6 +618,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly holds = new Map<string, ImpoundHold>();
   private readonly voidActions = new Map<string, ImpoundVoidAction>();
   private readonly reentries = new Map<string, ImpoundReentry>();
+  private readonly reentryOriginQueue = new Map<string, Promise<void>>();
   private readonly voidFinancialFacts = new Map<string, { hasIssuedCharge: boolean; hasSentNotification: boolean; hasExit: boolean }>();
   private readonly entryCorrectionQueue = new Map<string, Promise<void>>();
   // B-LEG-M12-12C — test-only: o retrato de cobrança do perfil (escopo + catálogo da diária) e o vínculo
@@ -1249,6 +1250,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if ((await this.listLegalRestrictions(process.tenantId, process.id)).some((item) => isActiveRenajud(item, now))) throw physicalExitBlockedError(to.status);
   }
 
+  /** Espelho do Prisma: no retorno a entrada nunca é antes do dia seguinte à saída. */
+  private arrivalEnteredAt(process: ImpoundProcess, arrivalAt: Date): Date {
+    const entryFloor = [...this.reentries.values()]
+      .find((item) => item.tenantId === process.tenantId && item.newProcessId === process.id)?.declaredEnteredAt;
+    return entryFloor && entryFloor > arrivalAt ? entryFloor : arrivalAt;
+  }
+
   async applyTransition(input: ApplyTransitionInput): Promise<ImpoundProcess> {
     const process = await this.findProcessById(input.tenantId, input.processId);
     if (!process) {
@@ -1263,7 +1271,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const patched: ImpoundProcess = {
       ...process,
       status: input.to,
-      enteredAt: input.setEnteredAt ? process.enteredAt ?? process.declaredEnteredAt ?? input.event.occurredAt : process.enteredAt,
+      enteredAt: input.setEnteredAt ? process.enteredAt ?? process.declaredEnteredAt ?? this.arrivalEnteredAt(process, input.event.occurredAt) : process.enteredAt,
       frozenAt: input.setFrozenAt ? input.event.occurredAt : process.frozenAt,
       sealNumber: input.sealNumber ?? process.sealNumber,
     };
@@ -1438,7 +1446,30 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { process: appended.process, voidAction: action };
   }
 
-  async reenterProcessAtomic(input: ReenterProcessInput): Promise<ImpoundReentryResult> {
+  async withReentryOriginLock<T>(tenantId: string, originProcessId: string, work: () => Promise<T>): Promise<T> {
+    const key = `${tenantId}:${originProcessId}`;
+    const run = (this.reentryOriginQueue.get(key) ?? Promise.resolve()).then(work);
+    const settled = run.then(() => undefined, () => undefined);
+    this.reentryOriginQueue.set(key, settled);
+    try {
+      return await run;
+    } finally {
+      if (this.reentryOriginQueue.get(key) === settled) this.reentryOriginQueue.delete(key);
+    }
+  }
+
+  hasOpenReturn(tenantId: string, originProcessId: string): boolean {
+    return [...this.processes.values()].some((process) =>
+      process.tenantId === tenantId && process.originProcessId === originProcessId
+      && !process.voidedAt && OPEN_PROCESS_STATUSES.has(process.status),
+    );
+  }
+
+  reenterProcessAtomic(input: ReenterProcessInput): Promise<ImpoundReentryResult> {
+    return this.withReentryOriginLock(input.tenantId, input.originProcessId, () => this.reenterWithOriginLocked(input));
+  }
+
+  private async reenterWithOriginLocked(input: ReenterProcessInput): Promise<ImpoundReentryResult> {
     const origin = await this.findProcessById(input.tenantId, input.originProcessId);
     if (!origin || origin.yardId !== input.yardId) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
@@ -1476,7 +1507,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       vehicleUnidentified: origin.vehicleUnidentified, unidentifiedReason: origin.unidentifiedReason,
       yardId: origin.yardId, profileId: origin.profileId, branchId: origin.branchId, uopId: origin.uopId,
       originAuthority: origin.originAuthority, identityId: origin.identityId, originProcessId: origin.id,
-      declaredEnteredAt, createdBy: input.actorId, updatedBy: input.actorId,
+      declaredEnteredAt: input.entryOnArrival ? undefined : declaredEnteredAt,
+      createdBy: input.actorId, updatedBy: input.actorId,
       openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: "reentry" }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
     const reentry: ImpoundReentry = {

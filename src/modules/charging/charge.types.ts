@@ -821,7 +821,8 @@ export type SettlementUnitContext = {
 
 /** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */
 export interface SettlementUnitRunner {
-  run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>): Promise<T>;
+  /** Ao reabrir custódia, a unidade de memória mantém a trava da origem até concluir ou desfazer o ato. */
+  run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>, reopenProcessId?: string): Promise<T>;
   /** Leitura do vencedor FORA da tx abortada (replay × 409 depois do P2002). */
   /** B-LEG-M03-08a — traz, da MESMA leitura, se o ato já foi estornado (repetir uma quitação estornada recusa). */
   peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<PeekedManualSettlement | undefined>;

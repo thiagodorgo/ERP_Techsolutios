@@ -156,6 +156,8 @@ export type ReleaseView = {
   readonly approval?: ReleaseApprovalView;
   /** Só na leitura e só quando a autorização de pé foi dada por dentro; `allowed`: esta pessoa pode desfazê-la agora. */
   readonly approvalUndo?: ApprovalUndoView;
+  /** Só na revogação depois da saída: o processo novo que espera a volta do veículo. */
+  readonly returnProcessId?: string;
 };
 
 export type ReleaseApprovalDocument = {
@@ -421,6 +423,12 @@ export type RevertReleaseInput = {
   readonly clientActionId: string;
   readonly requestHash: string;
   readonly occurredAt: Date;
+};
+
+// Revogação PÓS-SAÍDA (05b): a liberação e o dinheiro ficam como estão; `yardId` é o pátio para onde o veículo volta.
+export type RevertAfterExitInput = Omit<RevertReleaseInput, "expectedFrom" | "releaseId" | "actorCredentialId" | "actorUserId"> & {
+  readonly actorUserId: string;
+  readonly yardId: string;
 };
 
 // B-LIBERACAO-VERSAO (F1) — dados do terceiro a registrar NO PROCESSO dentro da transação da gravação.

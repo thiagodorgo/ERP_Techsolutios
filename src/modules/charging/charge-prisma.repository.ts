@@ -7,7 +7,7 @@ import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-p
 import { BILLING_ENTRY_SQL, entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import { ENTRY_YARD_ID_SQL, YardTransferReader } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
-import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
+import { OPEN_PROCESS_STATUSES, type CanonicalValue, type CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
@@ -31,6 +31,7 @@ import {
   buildSettlementReversalEventPayload,
   carriedAdjustmentDescription,
   carriedDayAdjustmentCents,
+  reversalReturnInProgressError,
   settlementStateChangedError,
   chargeEventType,
   dailyUncoveredPeriodSeqs,
@@ -1090,10 +1091,16 @@ export class PrismaChargeRepository implements ChargeRepository {
   }
 
   async undoReleasedInYard(input: { tenantId: string; processId: string; spotId: string; yardId: string | null; actorId: string; occurredAt: Date }): Promise<void> {
-    const spot = await this.client.yardSpot.findFirst({ where: { tenant_id: input.tenantId, id: input.spotId }, include: { area: true } });
-    if (!spot || spot.status !== "FREE" || !input.yardId || spot.area.yard_id !== input.yardId) throw new ChargeError(409, "CHARGE_CONFLICT", "spot_not_available", "The spot is not available in this yard.");
     const head = await this.lockProcess(input.tenantId, input.processId);
     if (!head || head.status !== "RELEASED") throw settlementStateChangedError();
+    // A reentrada e a revogação pós-saída também travam a origem antes de criar o retorno.
+    const openReturn = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: input.tenantId, origin_process_id: input.processId, voided_at: null, status: { in: [...OPEN_PROCESS_STATUSES] } },
+      select: { id: true },
+    });
+    if (openReturn) throw reversalReturnInProgressError();
+    const spot = await this.client.yardSpot.findFirst({ where: { tenant_id: input.tenantId, id: input.spotId }, include: { area: true } });
+    if (!spot || spot.status !== "FREE" || !input.yardId || spot.area.yard_id !== input.yardId) throw new ChargeError(409, "CHARGE_CONFLICT", "spot_not_available", "The spot is not available in this yard.");
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "ACTIVE_CUSTODY", frozen_at: null, billing_entry_locked_at: null, billing_entered_at: null, updated_by: input.actorId } });
     await this.appendChargeEventTx(input.tenantId, input.processId, head, { type: "STATUS_CHANGE", payload: { from: "RELEASED", to: "ACTIVE_CUSTODY", reason: "settlement_reversal" }, occurredAt: input.occurredAt, actorId: input.actorId });
     const { PrismaYardRepository } = await import("../yard/yard-prisma.repository.js");

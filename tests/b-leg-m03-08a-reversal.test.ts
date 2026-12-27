@@ -586,7 +586,7 @@ test("estorno após saída com veículo fora reabre débito sem alterar processo
   } finally { patched.mock.restore(); }
 });
 
-test("estorno de saída indevida devolve veículo à vaga e retoma cobrança", async () => {
+const releasedForReversal = async () => {
   const w = await world();
   await addCharge(w, "100.00");
   const { receipt } = await pay(w, "100.00");
@@ -597,6 +597,17 @@ test("estorno de saída indevida devolve veículo à vaga e retoma cobrança", a
   const spot = spots.find((item) => item.currentProcessId === w.processId)!;
   await yard.vacate({ tenantId: w.tenantId, spotId: spot.id, expectedProcessId: w.processId });
   impound.seedProcessForTests({ ...process, status: "RELEASED", frozenAt: new Date(), billingEntryLockedAt: new Date(), billingEnteredAt: process.enteredAt });
+  impound.seedReleaseForTests(process.id, new Date());
+  const reenter = () => impound.reenterProcessAtomic({
+    tenantId: w.tenantId, originProcessId: process.id, yardId: process.yardId!,
+    actorId: w.who.userId, clientActionId: randomUUID(), requestHash: randomUUID(),
+    reason: "NEW_REMOVAL", occurredAt: new Date(),
+  });
+  return { w, receipt, impound, yard, spot, reenter };
+};
+
+test("estorno de saída indevida devolve veículo à vaga e retoma cobrança", async () => {
+  const { w, receipt, impound, yard, spot, reenter } = await releasedForReversal();
   await undo(w, receipt.settlementId, { client_action_id: randomUUID(), reason: REASON, vehicle_location: "IN_YARD", spot_id: spot.id });
   const reopened = (await impound.findProcessById(w.tenantId, w.processId))!;
   assert.equal(reopened.status, "ACTIVE_CUSTODY");
@@ -604,4 +615,33 @@ test("estorno de saída indevida devolve veículo à vaga e retoma cobrança", a
   assert.equal(reopened.billingEntryLockedAt, undefined);
   assert.equal((await yard.findSpotById(w.tenantId, spot.id))?.currentProcessId, w.processId);
   assert.equal(await due(w), 10000);
+  assert.equal(await reasonOf(reenter), "409 reentry_origin_not_exited");
 });
+
+test("N9 memória: retorno aberto recusa o estorno integral; OUTSIDE continua permitido", async () => {
+  const { w, receipt, impound, yard, spot, reenter } = await releasedForReversal();
+  const { process: child } = await reenter();
+  const before = await picture(w);
+  const beforeSpot = await yard.findSpotById(w.tenantId, spot.id);
+  const request = { client_action_id: randomUUID(), reason: REASON, vehicle_location: "IN_YARD", spot_id: spot.id };
+  const outcome = await reasonOf(() => undo(w, receipt.settlementId, request));
+  const origin = await impound.findProcessById(w.tenantId, w.processId);
+  const returned = await impound.findProcessById(w.tenantId, child.id);
+  assert.deepEqual([outcome, origin?.status, returned?.status], ["409 reversal_return_in_progress", "RELEASED", "IN_REMOVAL"]);
+  assert.deepEqual(await picture(w), before);
+  assert.deepEqual(await yard.findSpotById(w.tenantId, spot.id), beforeSpot);
+  const result = await undo(w, receipt.settlementId, { ...request, vehicle_location: "OUTSIDE", spot_id: undefined });
+  assert.equal(result.reversal.reopenedChargeCount, 1);
+  assert.equal((await impound.findProcessById(w.tenantId, w.processId))?.status, "RELEASED");
+});
+
+for (const status of ["CLOSED", "CANCELLED"] as const) {
+  test(`N9 memória: retorno ${status} permite estornar no pátio`, async () => {
+    const { w, receipt, impound, spot, reenter } = await releasedForReversal();
+    const { process } = await reenter();
+    impound.seedProcessForTests({ ...process, status });
+    await undo(w, receipt.settlementId, { client_action_id: randomUUID(), reason: REASON, vehicle_location: "IN_YARD", spot_id: spot.id });
+    assert.equal((await impound.findProcessById(w.tenantId, w.processId))?.status, "ACTIVE_CUSTODY");
+    assert.equal((await impound.findProcessById(w.tenantId, process.id))?.status, status);
+  });
+}

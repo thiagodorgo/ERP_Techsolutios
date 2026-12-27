@@ -1245,6 +1245,10 @@ export function settlementStateChangedError(): ChargeError {
   );
 }
 
+export function reversalReturnInProgressError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "reversal_return_in_progress", "There is a return in progress for this vehicle.");
+}
+
 export class InMemorySettlementReversalStore implements SettlementReversalStore {
   private readonly rows: StoredSettlementReversal[] = [];
 
@@ -1401,11 +1405,10 @@ export function withReceiptEntryNotice(
 }
 
 // Unidade de memória: a unidade financeira é a MemoryFinancialUnitOfWork (mutex por tenant + undo-log), o
-// ledger é o repositório singleton recebido e a "trava" do processo é o findProcessById (memória é
-// single-thread; corrida real só no Postgres).
+// ledger é o repositório singleton recebido. O estorno no pátio passa pela mesma fila da origem que a reentrada.
 export function createMemorySettlementUnitRunner(
   charges: InMemoryChargeRepository,
-  impound: Pick<InMemoryImpoundRepository, "findProcessById" | "undoReleasedInYard">,
+  impound: Pick<InMemoryImpoundRepository, "findProcessById" | "undoReleasedInYard" | "hasOpenReturn" | "withReentryOriginLock">,
   // B-LEG-M03-08a — o motor de diárias do serviço que abriu a unidade.
   postDailies: DailyPoster,
   settlements: ManualSettlementStore = memoryManualSettlementStore,
@@ -1416,14 +1419,14 @@ export function createMemorySettlementUnitRunner(
   auction?: { withdrawAfterFullSettlementAtomic(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }> },
 ): SettlementUnitRunner {
   return {
-    async run(tenantId, work) {
+    async run(tenantId, work, reopenProcessId) {
       const uow = await createDefaultFinancialUnitOfWork();
       // B-LEG-M03-08a — a transação do banco desfaz os dias lançados quando o ato recusa depois; aqui é à mão. A trilha
       // de memória não volta atrás; no banco volta.
       const posted = new Set<string>();
       let restorePaidStops: (() => void) | undefined;
       let restoreReturn: (() => void) | undefined;
-      return uow.run(tenantId, async (fin) => {
+      const run = () => uow.run(tenantId, async (fin) => {
         restorePaidStops = charges.snapshotPaidStops(tenantId);
         return work({
           fin,
@@ -1431,6 +1434,7 @@ export function createMemorySettlementUnitRunner(
           reversals,
           lockReturnSpot: async () => undefined,
           async undoReleasedInYard(input) {
+            if (impound.hasOpenReturn(input.tenantId, input.processId)) throw reversalReturnInProgressError();
             const spot = await yards?.findSpotById(input.tenantId, input.spotId);
             const area = spot && await yards?.findAreaById(input.tenantId, spot.areaId);
             if (!spot || !area || area.yardId !== input.yardId || spot.status !== "FREE") throw new ChargeError(409, "CHARGE_CONFLICT", "spot_not_available", "The spot is not available in this yard.");
@@ -1485,6 +1489,7 @@ export function createMemorySettlementUnitRunner(
         restoreReturn?.();
         throw error;
       });
+      return reopenProcessId === undefined ? run() : impound.withReentryOriginLock(tenantId, reopenProcessId, run);
     },
     async peekSettlement(tenantId, actorUserId, clientActionId) {
       const stored = await settlements.findByAction(tenantId, actorUserId, clientActionId);

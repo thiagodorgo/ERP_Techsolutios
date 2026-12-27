@@ -223,7 +223,10 @@ export class ReleaseController {
       resourceId: view.release.id,
       outcome: "success",
       severity: "info",
-      metadata: { status: view.release.status },
+      metadata: {
+        status: view.release.status,
+        ...(view.returnProcessId ? { returnProcessId: view.returnProcessId } : {}),
+      },
     });
     return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor), this.actorHasChargingRead(actor)) };
   }
