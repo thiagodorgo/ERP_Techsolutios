@@ -29,10 +29,22 @@ export async function saveTriage(context: RequestsApiContext, id: string, patch:
   return adaptDetail(await apiRequest<unknown>(path(id, "/triage"), { ...context, method: "PATCH", body: patch }));
 }
 
-export async function acceptRemoval(context: RequestsApiContext, id: string): Promise<RemovalDetail> {
-  return adaptDetail(await apiRequest<unknown>(path(id, "/receive"), { ...context, method: "POST", body: {} }));
+/** `seenVersion`: o `updatedAt` que a pessoa viu; o servidor recusa (`request_changed`) se o pedido mudou depois. */
+export async function acceptRemoval(context: RequestsApiContext, id: string, seenVersion: string): Promise<RemovalDetail> {
+  const body = seenVersion ? { expectedUpdatedAt: seenVersion } : {};
+  return adaptDetail(await apiRequest<unknown>(path(id, "/receive"), { ...context, method: "POST", body }));
 }
 
-export async function mergeRemoval(context: RequestsApiContext, id: string, targetCallId: string): Promise<RemovalDetail> {
-  return adaptDetail(await apiRequest<unknown>(path(id, "/merge"), { ...context, method: "POST", body: { targetCallId } }));
+export async function mergeRemoval(
+  context: RequestsApiContext,
+  id: string,
+  targetCallId: string,
+  seen: { readonly origin: string; readonly target: string },
+): Promise<RemovalDetail> {
+  const body = {
+    targetCallId,
+    ...(seen.origin ? { expectedUpdatedAt: seen.origin } : {}),
+    ...(seen.target ? { targetExpectedUpdatedAt: seen.target } : {}),
+  };
+  return adaptDetail(await apiRequest<unknown>(path(id, "/merge"), { ...context, method: "POST", body }));
 }

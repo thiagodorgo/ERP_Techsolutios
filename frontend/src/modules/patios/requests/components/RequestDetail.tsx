@@ -115,7 +115,7 @@ export function RequestDetail({
         setLoad({ detail: current, options, optionsFailed });
       }
       if (kind === "accept") {
-        const accepted = await acceptRemoval(context, detail.id);
+        const accepted = await acceptRemoval(context, detail.id, current.updatedAt);
         setLoad({ detail: accepted, options: null, optionsFailed: false });
         onChanged(`Pedido aceito${accepted.plate ? ` (placa ${accepted.plate})` : ""}. A ordem de serviço foi criada.`);
       } else {

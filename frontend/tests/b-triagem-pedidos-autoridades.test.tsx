@@ -193,9 +193,37 @@ test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparec
   await fire(button(container, /Aceitar pedido/), "onClick");
   const patch = calls.filter((call) => call.method === "PATCH").at(-1)!;
   assert.deepEqual(patch.body, { expectedUpdatedAt: detailVersion, yardId: YARD, serviceCatalogId: SERVICE, ownerName: "Maria Sintética", vehicleColor: "Prata" });
-  assert.ok(calls.some((call) => call.method === "POST" && call.url.endsWith("/receive")));
+  const receive = calls.find((call) => call.method === "POST" && call.url.endsWith("/receive"))!;
+  assert.deepEqual(receive.body, { expectedUpdatedAt: detailVersion }, "o aceite manda a versão vista");
   assert.match(text(container), /Pedido aceito/);
   await unmount();
+});
+
+test("juntar manda a versão vista do pedido e a do pedido de destino", async () => {
+  const stub = globalThis.fetch;
+  const targetVersion = "2026-12-20T15:00:00.000Z";
+  let sent: unknown = null;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/merge")) {
+      sent = JSON.parse(String(init?.body));
+      return json(200, { data: DETAIL });
+    }
+    if (url.includes("/authority-removals?")) return json(200, { data: [FIRST, item(OTHER, { updatedAt: targetVersion })], pagination: { total: 2, limit: 200, offset: 0 } });
+    return stub(input, init);
+  }) as typeof fetch;
+  try {
+    const { container, unmount } = await mountPage(READ_AND_RECEIVE);
+    await fire(rows(container)[0]!, "onClick");
+    await fire(button(container, /Juntar com outro pedido/), "onClick");
+    const radio = elements(container, (el) => el.localName === "input" && propsOf(el).name === "pedido-destino" && propsOf(el).checked === false)[0]!;
+    await fire(radio, "onChange", OTHER);
+    await fire(button(container, /Juntar pedidos/), "onClick");
+    assert.deepEqual(sent, { targetCallId: OTHER, expectedUpdatedAt: detailVersion, targetExpectedUpdatedAt: targetVersion });
+    await unmount();
+  } finally {
+    globalThis.fetch = stub;
+  }
 });
 
 test("CEP na triagem: endereço, cidade e UF entram juntos, e o que foi digitado fica", async () => {
