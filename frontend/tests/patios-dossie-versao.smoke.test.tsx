@@ -522,8 +522,9 @@ test("T20: gerador — DTO sem currentRunId → SEM EMISSOR no espelho (1): curr
   }
 });
 
-const IMPORT_MODAL = 'import { deriveReturnProcess, getVehicleLabel } from "../processes.adapter";';
-const IMPORT_MODAL_M2 = 'import { deriveReturnProcess, getChecklistRunStatusLabel, getVehicleLabel } from "../processes.adapter";';
+// A âncora é o import do adapter, com os nomes que ele tiver: nome novo ali não quebra a mutação.
+const IMPORT_MODAL = /import \{ ([^}]*) \} from "\.\.\/processes\.adapter";/;
+const IMPORT_MODAL_M2 = /import \{ getChecklistRunStatusLabel, [^}]* \} from "\.\.\/processes\.adapter";/;
 const PONTO_M2 = "{checklistRuns.map((vistoria) => <p key={vistoria.id}>{getChecklistRunStatusLabel(vistoria.status)}</p>)}";
 
 test("T21: gerador — ponto novo com receptor 'vistoria' ao lado do painel no modal → receptor=vistoria … NÃO, exit 1", () => {
@@ -531,9 +532,9 @@ test("T21: gerador — ponto novo com receptor 'vistoria' ao lado do painel no m
   try {
     copyCensoInputs(tmp);
     const modalPath = join(tmp, "frontend", "src", "modules", "patios", "processes", "components", "VehicleDossieModal.tsx");
-    mutate(modalPath, (s) => s.replace(IMPORT_MODAL, IMPORT_MODAL_M2).replace(/<ChecklistRunsPanel[^>]*\/>/, (panel) => "<>" + panel + PONTO_M2 + "</>"));
+    mutate(modalPath, (s) => s.replace(IMPORT_MODAL, 'import { getChecklistRunStatusLabel, $1 } from "../processes.adapter";').replace(/<ChecklistRunsPanel[^>]*\/>/, (panel) => "<>" + panel + PONTO_M2 + "</>"));
     const mutated = readFileSync(modalPath, "utf8");
-    assert.ok(mutated.includes(IMPORT_MODAL_M2) && mutated.includes(PONTO_M2), "as duas partes da mutação aplicaram");
+    assert.ok(IMPORT_MODAL_M2.test(mutated) && mutated.includes(PONTO_M2), "as duas partes da mutação aplicaram");
     const { exitCode, stdout } = runCenso(tmp, { TS_ROOT: FRONTEND_ROOT });
     assert.match(stdout, /VehicleDossieModal\.tsx:\d+ \| receptor=vistoria \| tipo vistoria: sim \| .* \| consulta substituição: NÃO/, "o ponto novo é visto pelo TIPO, não pelo nome");
     assert.strictEqual(exitCode, 1, `receptor 'vistoria' sem consulta deixa o gerador vermelho; stdout:\n${stdout}`);
