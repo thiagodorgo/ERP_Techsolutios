@@ -4,13 +4,41 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import test from "node:test";
 
 import { readXlsx } from "../src/modules/auction/auction-result-xlsx.js";
 import { createAuctionLotDispatchPrepareJobHandler } from "../src/modules/auction/auction-lot-send.job.js";
+import { buildLotPackage, readLegacyLotPhotos } from "../src/modules/auction/auction-lot-package.js";
+import { PrismaLegacyArchiveReadRepository } from "../src/modules/legacy-archive/legacy-archive-prisma.repository.js";
+import { LegacyProcessPhotoGateway } from "../src/modules/legacy-archive/legacy-process-photos.js";
 import { withAuctionPackageFixture } from "./helpers/leilao-pacote-fixture.js";
 import { zipEntries } from "./helpers/leilao-pacote-zip.js";
+
+test("lote: foto antiga disponível no banco com armazenamento indisponível impede pacote", async () => {
+  await withAuctionPackageFixture(async ({ client, org, addLot }) => {
+    const lot = await addLot("001");
+    await client.historicalAttachment.create({ data: {
+      tenant_id: org.tenantId, process_id: lot.process_id,
+      source_system: "legado", source_table: "fotos", source_key: "1", source_column: "arquivo", piece_role: "photo",
+      stage: "ENTRY", position: "FRONT", kind: "photo", content_type: "image/jpeg",
+      status: "stored", storage_provider: "local", storage_key: `${org.tenantId}/foto.jpg`, size_bytes: 4n,
+      checksum_sha256: "a".repeat(64), integrity_verified_at: new Date(), content_check_approved_at: new Date(),
+    } });
+    const gateway = new LegacyProcessPhotoGateway(new PrismaLegacyArchiveReadRepository(client), async () => {
+      throw new Error("storage offline");
+    });
+    const photos = await gateway.listServableProcessPhotos(org.tenantId, lot.process_id, "auction_package");
+    assert.equal(photos.length, 1);
+    assert.equal(photos[0].available, true);
+    const destination = new PassThrough();
+    destination.resume();
+    await assert.rejects(buildLotPackage({
+      eventPublicId: "evento", vehicles: [{ publicId: "vehicle1", data: {}, photoRefs: [], legacyProcessId: lot.process_id }],
+    }, async () => Buffer.alloc(0), destination, (processId) => readLegacyLotPhotos(gateway, org.tenantId, processId)),
+    (error: unknown) => error instanceof Error && "reason" in error && error.reason === "storage_unavailable");
+  });
+});
 
 test("lote: preparo grava sequência, preserva número e exclui documento antigo", async () => {
   await withAuctionPackageFixture(async ({ client, org, eventId, repository, addLot, addAuctioneer }) => {

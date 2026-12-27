@@ -42,7 +42,7 @@ export async function* readLegacyLotPhotos(gateway: PhotoGateway, tenantId: stri
       const file = await gateway.openServableProcessPhoto(tenantId, processId, photo.id, "auction_package");
       yield file.body;
     } catch (error) {
-      if (!(error instanceof LegacyArchiveError) || !["not_found", "storage_unavailable"].includes(error.reason)) throw error;
+      if (!(error instanceof LegacyArchiveError) || error.reason !== "not_found") throw error;
     }
   }
 }
