@@ -159,6 +159,10 @@ function isDisputeEvent(event: StripeEvent): boolean {
     event.type === "charge.dispute.funds_reinstated";
 }
 
+function isPatioAdjustmentEvent(event: StripeEvent): boolean {
+  return event.type === "charge.refunded" || isDisputeEvent(event);
+}
+
 function timestampOf(seconds: unknown): string | undefined {
   if (!isPositiveCents(seconds)) return undefined;
   const instant = new Date(seconds * 1000);
@@ -337,7 +341,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
 
     const event = await this.lookupPatioEvent(patio.externalEventId, headers);
     if (!event) return pending;
-    const adjustmentEvent = event.type === "charge.refunded" || isDisputeEvent(event);
+    const adjustmentEvent = isPatioAdjustmentEvent(event);
     const binding = adjustmentEvent ? await this.lookupAdjustmentBinding(event, headers, intent) : undefined;
     const checkout = binding?.session ?? session ?? (intent.metadata?.external_reference
       ? undefined : await this.lookupPatioSession(intent, headers));
@@ -949,7 +953,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     }
     if (!event || !this.isWebhookAccount(event)) return { ok: false };
     const object = event.data?.object;
-    if (event.type === "charge.refunded" || isDisputeEvent(event)) {
+    if (isPatioAdjustmentEvent(event)) {
       if (!isResourceId(event.id, "evt_")) return { ok: false };
       try {
         const binding = await this.lookupAdjustmentBinding(event, await this.authHeaders());
