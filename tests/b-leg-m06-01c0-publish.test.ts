@@ -8,6 +8,7 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 import { getMemoryAuctionEventRepositoryForTests } from "../src/modules/auction/auction.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 
 const permissions = "screen:patios.auctions,auction:manage,impound:read";
@@ -67,6 +68,9 @@ async function seedProcess(tenantId: string): Promise<string> {
 test("T-01c0-05 publicar pelo leilão: grava evento e trilha juntos; recusas e permissão sem escrita", async () => {
   const tenantId = randomUUID();
   const actorId = randomUUID();
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId, userId: actorId, actorUserId: actorId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
   const repo = getMemoryAuctionEventRepositoryForTests();
 
   async function seedEvent(overrides: Record<string, unknown> = {}, withLot = false) {

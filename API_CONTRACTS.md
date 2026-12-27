@@ -393,15 +393,14 @@ Fontes: `src/modules/platform/platform.routes.ts` (montado em `/api/v1/platform`
 | PUT | `/platform/billing/fx-rates/:month` | `platform:billing:manage` | Acrescenta a versão seguinte da taxa do mês; nunca altera uma versão (B-ASS-09). |
 | GET | `/platform/billing/economic-groups` | `platform:billing:read` | Grupos econômicos não excluídos, com a contagem de membros vigentes hoje (B-ASS-09). |
 | POST | `/platform/billing/economic-groups` | `platform:billing:manage` e `platform:users:create_admin` | Cria grupo com `name`, `notes` opcional e `tenantIds`: lista não vazia de organizações. Exige ao menos uma organização; a primeira conta do grupo pela ordem de entrada efetiva e criação deve estar ativa e ser administradora de toda a organização, originando a marca inicial de gestor. |
-| POST | `/platform/billing/economic-groups/:groupId/managers` | `platform:users:create_admin` | Concede gestão com `organizationId`, `userId` (id da conta nessa organização, disponível no detalhe da organização) e `reason`. A conta deve ser elegível e pertencer ao grupo. |
 | GET | `/platform/billing/economic-groups/:groupId` | `platform:billing:read` | O grupo, com os membros vigentes hoje e os agendados (`scheduled: true`) (B-ASS-09). |
 | PATCH | `/platform/billing/economic-groups/:groupId` | `platform:billing:manage` | Renomeia ou anota o grupo (B-ASS-09). |
 | DELETE | `/platform/billing/economic-groups/:groupId` | `platform:billing:manage` | Exclusão lógica; recusada com membro vigente ou agendado (B-ASS-09). |
 | PUT | `/platform/billing/economic-groups/:groupId/members` | `platform:billing:manage` | Define o conjunto de organizações do grupo a partir de `validFrom` (B-ASS-09). |
 | GET | `/platform/billing/economic-groups/:groupId/history` | `platform:billing:read` | Todas as linhas do grupo, inclusive as fechadas e as agendadas (B-ASS-09). |
-| GET | `/api/v1/platform/billing/economic-groups/:groupId/managers` | `platform:billing:read` | Lista as marcas ativas e as contas vigentes da pessoa nos pátios do grupo. |
-| POST | `/api/v1/platform/billing/economic-groups/:groupId/managers` | `platform:users:create_admin` | Concede gestão ao par `organizationId` + `userId` com `reason`; `userId` é o id local retornado no detalhe da organização. Par inelegível ou fora do grupo retorna 409 `group_manager_origin_invalid`. |
-| DELETE | `/api/v1/platform/billing/economic-groups/:groupId/managers/:managerId` | `platform:users:create_admin` | Revoga logicamente a marca; não apaga histórico. |
+| GET | `/platform/billing/economic-groups/:groupId/managers` | `platform:billing:read` | Lista as marcas ativas e as contas vigentes da pessoa nos pátios do grupo. |
+| POST | `/platform/billing/economic-groups/:groupId/managers` | `platform:users:create_admin` | Concede gestão ao par `organizationId` + `userId` com `reason`; `userId` é o id local retornado no detalhe da organização. Par inelegível ou fora do grupo retorna 409 `group_manager_origin_invalid`. |
+| DELETE | `/platform/billing/economic-groups/:groupId/managers/:managerId` | `platform:users:create_admin` | Revoga logicamente a marca e preserva o histórico. Exige usuário autenticado de plataforma. |
 
 **Gestores do grupo — `platform_group_managers@2026-11.b-grupo-gestor`.** A marca pertence à identidade autenticável,
 fica sob RLS FORCE na organização de sistema `platform` e não concede permissão de plataforma. A resposta pública da

@@ -8,9 +8,10 @@ import test, { after } from "node:test";
 // rota vem do instantâneo tests/fixtures/plat-perm-rotas.json (gerado, nunca digitado). "Passa o portão" = a resposta NÃO
 // é 403 `platform_permission_required` nem 403 `platform_actor_required` (o handler pode responder 400/404/422 com
 // parâmetros fictícios).
-//   (a) cada papel de plataforma, cabeçalho legado SEM `x-permissions`: passa (é o catálogo);
+//   (a) cada papel de plataforma, cabeçalho legado SEM `x-permissions`: passa da permissão (é o catálogo);
+//       a escrita de gestor exige também uma sessão, conferida com JWT;
 //   (b) cada papel de plataforma, `x-permissions` = todas as PLATFORM_PERMISSIONS menos P: 403 platform_permission_required;
-//   (c) cada papel de plataforma, `x-permissions` = só P: passa;
+//   (c) cada papel de plataforma, `x-permissions` = só P: passa da permissão. Criar grupo exige o par de permissões;
 //   (d) cada um dos papéis de organização, sem e com `x-permissions: P`: 403 platform_permission_required;
 //   (e) JWT real: o super_admin passa numa rota de cada permissão viva; tenant_admin e finance recebem 403;
 //   (f) 200 exato nas 16 GET que respondem 200 em memória, para super_admin e platform_admin;
@@ -31,6 +32,11 @@ process.env.DATABASE_URL ??= "postgresql://plat-perm-matriz:x@127.0.0.1:1/plat_p
 const PLATFORM_PREFIX = /^\/api\/v1\/platform(\/|$)/i;
 const PAGAMENTO = "POST /api/v1/platform/billing/statements/:statementId/payments";
 const PLANOS = "GET /api/v1/platform/billing/plans";
+const CRIAR_GRUPO = "POST /api/v1/platform/billing/economic-groups";
+const ESCRITAS_DE_GESTOR = new Set([
+  "POST /api/v1/platform/billing/economic-groups/:groupId/managers",
+  "DELETE /api/v1/platform/billing/economic-groups/:groupId/managers/:managerId",
+]);
 // As 16 GET que respondem 200 em memória (planos/sondas-plat/censo-plat.out do plano, coluna "depois do portão" = 200).
 const GET_200 = [
   "GET /api/v1/platform/billing/economic-groups",
@@ -103,12 +109,18 @@ test("o universo: as rotas do app sob o prefixo são as do instantâneo; 2 papé
   assert.ok(papeisOrganizacao.includes("organization_view"), "a Visão da organização entra no laço do (d)");
 });
 
-test("(a) papel de plataforma sem `x-permissions` passa em toda rota (o catálogo do papel)", async () => {
+test("(a) papel de plataforma sem `x-permissions` passa da permissão em toda rota (o catálogo do papel)", async () => {
   const falhas: string[] = [];
   for (const role of papeisPlataforma) {
     for (const r of rotas) {
       const res = await amb.bate(r.method, r.path, legado(role));
-      if (!passa(res)) falhas.push(`${role} ${r.k} → ${res.status}/${res.reason}`);
+      if (ESCRITAS_DE_GESTOR.has(r.k)) {
+        assert.deepEqual([res.status, res.reason], [403, "platform_actor_required"], `${role} ${r.k}: exige sessão`);
+        const autenticada = await amb.bate(r.method, r.path, await jwt([role]));
+        if (!passa(autenticada)) falhas.push(`JWT ${role} ${r.k} → ${autenticada.status}/${autenticada.reason}`);
+      } else if (!passa(res)) {
+        falhas.push(`${role} ${r.k} → ${res.status}/${res.reason}`);
+      }
     }
   }
   assert.deepEqual(falhas, []);
@@ -133,7 +145,15 @@ test("(c) papel de plataforma com `x-permissions` = só P passa", async () => {
     for (const r of rotas) {
       const P = permissaoDe(r.k);
       const res = await amb.bate(r.method, r.path, legado(role, { "x-permissions": P }));
-      if (!passa(res)) falhas.push(`${role} ${r.k} com ${P} → ${res.status}/${res.reason}`);
+      if (r.k === CRIAR_GRUPO) {
+        assert.equal(negadoPelaPermissao(res), true, `${role} ${r.k}: só ${P} é insuficiente`);
+        const ambas = await amb.bate(r.method, r.path, legado(role, { "x-permissions": `${P},platform:users:create_admin` }));
+        if (!passa(ambas)) falhas.push(`${role} ${r.k} com as duas permissões → ${ambas.status}/${ambas.reason}`);
+      } else if (ESCRITAS_DE_GESTOR.has(r.k)) {
+        assert.deepEqual([res.status, res.reason], [403, "platform_actor_required"], `${role} ${r.k}: ${P} ainda exige sessão`);
+      } else if (!passa(res)) {
+        falhas.push(`${role} ${r.k} com ${P} → ${res.status}/${res.reason}`);
+      }
     }
   }
   assert.deepEqual(falhas, []);

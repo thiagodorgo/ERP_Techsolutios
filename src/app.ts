@@ -180,11 +180,12 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use(BILLING_WEBHOOK_MOUNT_PATH, createSubscriptionBillingWebhookRouterForApp());
   const strictJson = express.json({ limit: "2mb" });
   const groupManagerJson = express.json({ limit: "2mb", strict: false });
-  app.use((request, response, next) => {
+  function parseRequestJson(request: Request, response: Response, next: NextFunction) {
     const isGroupManagerPost = request.method === "POST"
       && /^\/api\/v1\/platform\/billing\/economic-groups\/[^/]+\/managers\/?$/i.test(request.path);
     return (isGroupManagerPost ? groupManagerJson : strictJson)(request, response, next);
-  });
+  }
+  app.use(parseRequestJson);
   // B-ASS-05 (S10/F3) — JSON malformado NÃO ecoa o corpo. O tratador padrão do Express imprime o trecho do corpo no
   // stderr em desenvolvimento, e o corpo de `PUT …/credentials` é o segredo do provedor. Responde 400 no envelope da
   // casa, sem `err.body`, em qualquer NODE_ENV. git add src/app.ts.
