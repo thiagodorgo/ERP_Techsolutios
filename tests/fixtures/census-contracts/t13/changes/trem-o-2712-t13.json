@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-o-2712-t13",
+  "reason": "Acessos autorizados dos vagões do trem O de 27/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.readApplyTime\ttx\tRAW-SQL($queryRaw)\tfinancial_yard_stamp_batches\tPARAMETRO(tx)\t×1",
+      "reason": "CARIMBORELOGIO: lê só a hora do banco (clock_timestamp) do lote da própria organização, dentro da transação já travada. Autorização de 12:36."
+    }
+  ]
+}
