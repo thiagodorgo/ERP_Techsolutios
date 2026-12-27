@@ -20,6 +20,7 @@ import {
   type Permission,
   type Role,
 } from "../src/modules/core-saas/permissions/catalog.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
 import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
@@ -50,10 +51,12 @@ async function call(method: string, urlPath: string, headers: Record<string, str
   try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
   return { status: response.status, json };
 }
-function headersFor(tenantId: string, role: string, permissions?: readonly string[]): Record<string, string> {
-  const headers: Record<string, string> = { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": randomUUID(), "x-role": role };
-  if (permissions) headers["x-permissions"] = permissions.join(",");
-  return headers;
+async function headersFor(tenantId: string, role: string): Promise<Record<string, string>> {
+  const userId = randomUUID();
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
+  return { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": role };
 }
 function processRow(tenantId: string): ImpoundProcess {
   const now = new Date();
@@ -84,7 +87,6 @@ function persistent(roleKeys: readonly string[], grants: readonly Grant[] = []) 
   );
 }
 const resolve = (service: PersistentAuthorizationService) => service.resolveForActor({ tenantId: randomUUID(), userId: randomUUID() });
-const completionOf = (sc: { tenantId: string; processId: string }) => (call("POST", base(sc.processId), headersFor(sc.tenantId, "manager"), {}).then((made) => made.json.data?.id ?? made.json.id));
 
 test("B-LEG-M02-11 T-11A-15: complemento baixa pela chave canônica e operadores de pátio/liberação recebem 403", async () => {
   // Conjunto do complemento (fonte única ROLE_PERMISSIONS): read+tela+manage e as 2 de notificação; sem transition/void.
@@ -105,17 +107,17 @@ test("B-LEG-M02-11 T-11A-15: complemento baixa pela chave canônica e operadores
 
   // O complemento atravessa o gate de `complete` (presentation:manage); os dois operadores recebem 403.
   const s = scene();
-  const made = await call("POST", base(s.processId), headersFor(s.tenantId, "manager"), {});
+  const made = await call("POST", base(s.processId), await headersFor(s.tenantId, "manager"), {});
   assert.equal(made.status, 201, "preparo da apresentação");
   const id = made.json.data?.id ?? made.json.id;
-  const ok = await call("POST", `${base(s.processId)}/${id}/complete`, headersFor(s.tenantId, "legacy_complement_notify_presentations"), await presentationAct(s.tenantId, id));
+  const ok = await call("POST", `${base(s.processId)}/${id}/complete`, await headersFor(s.tenantId, "legacy_complement_notify_presentations"), await presentationAct(s.tenantId, id));
   assert.equal(ok.status, 200, `complemento completa via presentation:manage -> ${JSON.stringify(ok.json)}`);
 
   for (const role of ["legacy_yard_operator", "legacy_release_operator"] as const) {
     const sn = scene();
-    const mk = await call("POST", base(sn.processId), headersFor(sn.tenantId, "manager"), {});
+    const mk = await call("POST", base(sn.processId), await headersFor(sn.tenantId, "manager"), {});
     const pid = mk.json.data?.id ?? mk.json.id;
-    const denied = await call("POST", `${base(sn.processId)}/${pid}/complete`, headersFor(sn.tenantId, role), {});
+    const denied = await call("POST", `${base(sn.processId)}/${pid}/complete`, await headersFor(sn.tenantId, role), {});
     assert.equal(denied.status, 403, `${role}: complete -> 403`);
   }
 });
@@ -129,8 +131,8 @@ test("B-LEG-M02-11 T-11A-20: tenant_admin recebe as quatro por lista explícita;
     for (const key of KEYS) assert.equal(p.permissions.includes(key), false, `persistente ${admin} sem ${key}`);
     assert.equal(p.permissions.includes("impound:read"), true, `${admin}: o resto do efetivo segue`);
     const sc = scene();
-    assert.equal((await call("GET", "/impound-presentations", headersFor(sc.tenantId, admin))).status, 403, `${admin}: lista 403`);
-    assert.equal((await call("POST", base(sc.processId), headersFor(sc.tenantId, admin), {})).status, 403, `${admin}: criação 403`);
+    assert.equal((await call("GET", "/impound-presentations", await headersFor(sc.tenantId, admin))).status, 403, `${admin}: lista 403`);
+    assert.equal((await call("POST", base(sc.processId), await headersFor(sc.tenantId, admin), {})).status, 403, `${admin}: criação 403`);
   }
 
   // (b) papel misto super/platform + manager OU + tenant_admin: born-block absoluto vence (memória + persistente) e 403.
@@ -142,7 +144,7 @@ test("B-LEG-M02-11 T-11A-20: tenant_admin recebe as quatro por lista explícita;
       for (const key of KEYS) assert.equal(p.permissions.includes(key), false, `persistente ${admin}+${partner} sem ${key}`);
     }
     const sc = scene();
-    assert.equal((await call("POST", base(sc.processId), headersFor(sc.tenantId, `${admin},tenant_admin`), {})).status, 403, `${admin}+tenant_admin criação 403`);
+    assert.equal((await call("POST", base(sc.processId), await headersFor(sc.tenantId, `${admin},tenant_admin`), {})).status, 403, `${admin}+tenant_admin criação 403`);
   }
 
   // (c) grant allow individual de cada chave NÃO recompõe para admin bloqueado (persistente).
@@ -162,14 +164,14 @@ test("B-LEG-M02-11 T-11A-20: tenant_admin recebe as quatro por lista explícita;
     for (const key of KEYS) assert.equal(p.permissions.includes(key), true, `persistente ${roles.join("+")} com ${key}`);
   }
   const ta = scene();
-  const created = await call("POST", base(ta.processId), headersFor(ta.tenantId, "tenant_admin"), {});
+  const created = await call("POST", base(ta.processId), await headersFor(ta.tenantId, "tenant_admin"), {});
   assert.equal(created.status, 201, `tenant_admin criação -> ${JSON.stringify(created.json)}`);
   const pid = created.json.data?.id ?? created.json.id;
-  assert.equal((await call("POST", `${base(ta.processId)}/${pid}/complete`, headersFor(ta.tenantId, "tenant_admin"), await presentationAct(ta.tenantId, pid))).status, 200, "tenant_admin completa (presentation:manage)");
+  assert.equal((await call("POST", `${base(ta.processId)}/${pid}/complete`, await headersFor(ta.tenantId, "tenant_admin"), await presentationAct(ta.tenantId, pid))).status, 200, "tenant_admin completa (presentation:manage)");
   const ve = scene();
-  const made2 = await call("POST", base(ve.processId), headersFor(ve.tenantId, "tenant_admin"), {});
+  const made2 = await call("POST", base(ve.processId), await headersFor(ve.tenantId, "tenant_admin"), {});
   const pid2 = made2.json.data?.id ?? made2.json.id;
-  assert.equal((await call("POST", `${base(ve.processId)}/${pid2}/void`, headersFor(ve.tenantId, "tenant_admin"), await presentationAct(ve.tenantId, pid2))).status, 200, "tenant_admin anula (presentation:void)");
+  assert.equal((await call("POST", `${base(ve.processId)}/${pid2}/void`, await headersFor(ve.tenantId, "tenant_admin"), await presentationAct(ve.tenantId, pid2))).status, 200, "tenant_admin anula (presentation:void)");
 
   // (e) deny individual continua prevalecendo sobre a lista explícita.
   const denied = await resolve(persistent(["tenant_admin"], [{ effect: "deny", key: "presentation:manage" }]));

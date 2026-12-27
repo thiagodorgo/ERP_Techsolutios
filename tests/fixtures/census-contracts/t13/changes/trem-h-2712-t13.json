@@ -6,6 +6,11 @@
   "operations": [
     {
       "kind": "add",
+      "key": "L1\tsrc/database/financial-period-lock.ts\t-.acquireVehiclePlateLock\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Trava transacional da placa na criação de identidade: só pg_advisory_xact_lock(organização, placa), sem ler nem gravar tabela; movida 1:1 do repositório de identidades para o lar único das travas (acessos-autorizados-2712, tremHmem)."
+    },
+    {
+      "kind": "add",
       "key": "L1\tsrc/modules/fiscal/fiscal-manual-document-prisma.repository.ts\t-.findManualFiscalAttachmentTarget\ttx.fiscalManualDocument\tfiscalManualDocument.findFirst\tfiscal_manual_documents\tPARAMETRO(tx)\t×1",
       "reason": "NOTAMAO3: lê a nota manual por tenant_id e id no contexto da organização."
     },

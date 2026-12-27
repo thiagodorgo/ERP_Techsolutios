@@ -7,16 +7,27 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import express from "express";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
-import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
-import { createPlatformRouter } from "../src/modules/platform/platform.routes.js";
-import { createDefaultPlatformOrganizationsService } from "../src/modules/platform/platform-organizations.service.js";
-import { PrismaEconomicGroupManagersRepository } from "../src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.js";
-import { setEconomicGroupManagersRepositoryForTests } from "../src/modules/subscription-billing/economic-groups/economic-group-managers.factory.js";
 import { accountsInOrganization } from "../src/modules/subscription-billing/economic-groups/first-group-account.js";
-import { todayBusinessDate } from "../src/modules/subscription-billing/economic-groups/membership.rules.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { todayBusinessDate } from "../src/modules/subscription-billing/economic-groups/membership.rules.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+
+process.env.CORE_SAAS_PERSISTENCE = "prisma";
+
+const [
+  { attachAuthenticatedActor }, { signAccessToken }, { createPlatformRouter },
+  { createDefaultPlatformOrganizationsService }, { PrismaEconomicGroupManagersRepository },
+  { setEconomicGroupManagersRepositoryForTests },
+] = await Promise.all([
+  import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+  import("../src/modules/auth/services/jwt.service.js"),
+  import("../src/modules/platform/platform.routes.js"),
+  import("../src/modules/platform/platform-organizations.service.js"),
+  import("../src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.js"),
+  import("../src/modules/subscription-billing/economic-groups/economic-group-managers.factory.js"),
+]);
+type ManagersRepository = InstanceType<typeof PrismaEconomicGroupManagersRepository>;
 
 const BASE = "/api/v1/platform";
 const GROUPS = BASE + "/billing/economic-groups";
@@ -81,8 +92,7 @@ after(async () => {
 });
 
 async function seedRole(key: string): Promise<string> {
-  const role = await db.role.findFirst({ where: { key, tenant_id: null } });
-  return (role ?? await db.role.create({ data: { key, name: key, scope: "system" } })).id;
+  return (await ensureSharedGlobalRole(db, { key, name: key })).id;
 }
 
 async function seedTenant(status = "active") {
@@ -169,7 +179,7 @@ test("T-N9-3 · accountsInOrganization devolve só a organização pedida sob pa
 
 async function withApp(
   work: (call: (method: string, path: string, body?: unknown, authorization?: string) => Promise<{ status: number; body: any }>) => Promise<void>,
-  dependencies: { core?: ICoreSaasService; organizationsClient?: PrismaClient; managers?: PrismaEconomicGroupManagersRepository } = {},
+  dependencies: { core?: ICoreSaasService; organizationsClient?: PrismaClient; managers?: ManagersRepository } = {},
 ) {
   const globalClient = globalThis as { prisma?: PrismaClient };
   const previous = globalClient.prisma;

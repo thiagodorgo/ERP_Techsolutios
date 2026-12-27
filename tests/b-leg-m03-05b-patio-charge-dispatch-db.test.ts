@@ -66,10 +66,13 @@ if (!connectionString) {
     const admin = createPrismaClient(connectionString);
     const flags = env as { BILLING_PROVIDERS_ENABLED: boolean };
     const previousFlag = flags.BILLING_PROVIDERS_ENABLED;
+    const previousPersistence = env.CORE_SAAS_PERSISTENCE;
     t.after(() => {
       flags.BILLING_PROVIDERS_ENABLED = previousFlag;
+      env.CORE_SAAS_PERSISTENCE = previousPersistence;
       resetVaultRuntimeForTests();
     });
+    env.CORE_SAAS_PERSISTENCE = "prisma";
     try {
       const marca = randomUUID().slice(0, 8);
       // ── semente mínima: organização + pátio + processo + tarifa + intenção + livro/outbox (via writeLedgerInTx) ──

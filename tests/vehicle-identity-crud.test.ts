@@ -42,11 +42,11 @@ test("create: renavam é normalizado (só dígitos, zeros à esquerda preservado
   assert.equal(identity.renavamKey, "01234567890");
 });
 
-test("create: unidentified=true SEM unidentifiedReason -> 400 (belt-and-suspenders do identity_chk)", async () => {
+test("create: unidentified=true SEM unidentifiedReason -> 422 (motivo provisório obrigatório)", async () => {
   const service = setup();
   await assert.rejects(
     () => service.create(actor(), { unidentified: true }),
-    (error: unknown) => error instanceof VehicleIdentityError && error.reason === "unidentified_requires_reason",
+    (error: unknown) => error instanceof VehicleIdentityError && error.statusCode === 422 && error.reason === "provisional_reason_required",
   );
 });
 
@@ -60,9 +60,9 @@ test("create: unidentified=false SEM nenhum identificador -> 400 (belt-and-suspe
 
 test("create: unidentified=true COM reason passa", async () => {
   const service = setup();
-  const identity = await service.create(actor(), { unidentified: true, unidentifiedReason: "placa ilegível" });
+  const identity = await service.create(actor(), { unidentified: true, unidentifiedReason: "plate_illegible" });
   assert.equal(identity.unidentified, true);
-  assert.equal(identity.unidentifiedReason, "placa ilegível");
+  assert.equal(identity.unidentifiedReason, "plate_illegible");
 });
 
 test("create: confidence=MERGED é rejeitado (só o fluxo de merge do PR-04 o atinge)", async () => {

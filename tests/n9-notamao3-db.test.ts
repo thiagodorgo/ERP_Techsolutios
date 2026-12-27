@@ -315,7 +315,7 @@ test("N9 parte 3 -db: alcance no app e escrita serializada na nota fiscal", {
         await tx.authSession.deleteMany({ where });
         await tx.$executeRaw`DELETE FROM role_permissions WHERE role_id IN
           (SELECT id FROM roles WHERE tenant_id = ${tenantId}::uuid AND id = ${roleId}::uuid)`;
-        await tx.role.deleteMany({ where });
+        await tx.role.deleteMany({ where: { tenant_id: tenantId, id: roleId } });
         await tx.yard.deleteMany({ where });
         await tx.user.deleteMany({ where });
         await tx.$executeRaw`DELETE FROM jurisdiction_profiles WHERE tenant_id = ${tenantId}::uuid AND id = ${profileId}::uuid`;

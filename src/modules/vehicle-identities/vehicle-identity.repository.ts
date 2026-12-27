@@ -350,6 +350,11 @@ export class InMemoryVehicleIdentityRepository implements VehicleIdentityReposit
     return { id: created.id, reused: false };
   }
 
+  // Fixtures históricas podem conter duplicatas anteriores à validação de criação.
+  seedIdentityForTests(identity: VehicleIdentity): void {
+    this.identities.set(identity.id, identity);
+  }
+
   // Helper SÓ de teste — simula um ImpoundProcess "linkado" a uma identidade (o módulo vehicle-identities não
   // tem acesso ao repositório real do impound; a prova cross-tabela real é DB-gated).
   linkProcessForTests(identityId: string, processId: string): void {

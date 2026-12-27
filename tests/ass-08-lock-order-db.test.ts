@@ -92,6 +92,10 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/economic-groups/economic-groups.prisma.ts#PrismaEconomicGroupsRepository.listMembershipsOfTenants#forEachTenantRls": "sem-tabela-do-mapa",
   // B-GRUPO-GESTOR-1a: marca/listagem/revogação e leitura das contas do gestor tocam apenas
   // economic_groups/managers, usuários, identidades e auditoria — nenhuma tabela do mapa financeiro 08b.
+  // H8 GESTORGRUPOTELA: lista os gestores e suas contas (grupo-gestor-marca-db, T-ORG-SIS);
+  // a nomeação inicial trava o grupo e grava a marca e a trilha (b-cadsem-grupo-gestor-db, T-4A/T-7B).
+  // O nascimento grava grupo, vínculos, primeiro gestor e auditoria (mesmo arquivo, CA-2/3 e T-7A).
+  // Nenhuma dessas operações usa demonstrativos, cobranças ou a fila de cobrança.
   "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.grant#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.revoke#.$transaction": "sem-tabela-do-mapa",
   // B-ASS-09 (Emenda 2.3 §1): a versão nova do câmbio sob `LOCK TABLE platform_fx_rates` (tabela global, sem RLS); nenhuma tabela do mapa.

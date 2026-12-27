@@ -1,8 +1,4 @@
 {
- "MIDDLEWARE / · (anônima)": {
-  "classe": "MIDDLEWARE",
-  "n": 1
- },
  "MIDDLEWARE / · corsMiddleware": {
   "classe": "MIDDLEWARE",
   "n": 1
@@ -12,6 +8,10 @@
   "n": 1
  },
  "MIDDLEWARE / · helmetMiddleware": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
+ "MIDDLEWARE / · parseRequestJson": {
   "classe": "MIDDLEWARE",
   "n": 1
  },
