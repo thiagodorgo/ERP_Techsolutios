@@ -16,6 +16,7 @@ export const JOB_NAMES = [
   "billing.poll-pending",
   // poll-settled: diário 03:00 SP; reconsulta `confirmed` dos últimos 120 dias (chargeback/estorno tardio).
   "billing.poll-settled",
+  "auth.email-change-notice",
   "notification-dispatch",
   // Ω4C PR-04 — varredura recorrente auto-reenfileirante do motor de notificações agendáveis (reuso do
   // job.worker.ts; SEM node-cron). Só executa com o worker ligado (flag JOBS_WORKER_ENABLED, default OFF).

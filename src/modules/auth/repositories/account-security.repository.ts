@@ -4,7 +4,6 @@ import {
   LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS,
   LOGIN_LOCKOUT_MINUTES,
 } from "../anonymous-login.constants.js";
-import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
 import { setTenantRlsContext, withTenantRls } from "../../../database/rls.js";
 import { EnterpriseAuditLogService } from "../../core-saas/audit/audit-log.service.js";
 import { AuditLogRepository } from "../../core-saas/repositories/audit-log.repository.js";
@@ -14,9 +13,10 @@ import type {
   SecurityUser,
   StoredMfaEnrollment,
 } from "../services/account-security.service.js";
-import { lockPasswordFamily, passwordFamilyLockKey, readActorPasswordFamily } from "../services/password-family.js";
+import { lockPasswordFamily, passwordFamilyLockKey } from "../services/password-family.js";
 import { AuthSessionRepository } from "./auth-session.repository.js";
 import { revokeOpenLoginChallengesForPairs } from "./mfa-login-challenge-revocation.js";
+import { lockOpenLinks, lockUserSecurityFlow, readFamilyPairs, revokeOpenLinks } from "./open-link-revocation.js";
 
 type PasswordConsumptionInput = Parameters<AccountSecurityRepository["consumePasswordRecoveryAndSetPassword"]>[0];
 
@@ -486,14 +486,7 @@ function joinedTo(tx: Prisma.TransactionClient): PrismaClient {
   } as unknown as PrismaClient;
 }
 
-async function lockUserSecurityFlow(
-  tx: Prisma.TransactionClient,
-  tenantId: string,
-  userId: string,
-  flow: string,
-): Promise<void> {
-  await acquireNamedLockExclusive(tx, `account_security:${tenantId}:${userId}:${flow}`);
-}
+// lockUserSecurityFlow mora em open-link-revocation.js (módulo leve compartilhado com a troca de e-mail).
 
 async function readEnrollmentRow(
   tx: Prisma.TransactionClient,
@@ -541,28 +534,10 @@ async function registerMfaFailureInTx(
     : { failedAttempts: 0, lockedUntil: null };
 }
 
-async function readFamilyPairs(tx: Prisma.TransactionClient, own: RecoveryPair): Promise<readonly RecoveryPair[]> {
-  return (await readActorPasswordFamily(tx, own)).map((link) => ({ tenantId: link.tenant_id, userId: link.user_id }));
-}
+// readFamilyPairs, lockOpenLinks e revokeOpenLinks moram em open-link-revocation.js (módulo leve compartilhado
+// com a troca de e-mail); o código e a ordem das travas são os mesmos.
 
 const samePair = (a: RecoveryPair, b: RecoveryPair): boolean => a.tenantId === b.tenantId && a.userId === b.userId;
-
-type OpenLinkKind = "invitation" | "recovery";
-
-// As travas dos links abertos de TODOS os pares da família, numa ordem só: primeiro as de convite, depois as de
-// recuperação, cada grupo por `tenantId:userId`. Pedido, reenvio e conclusão passam por aqui ANTES de tocar em linha
-// de link; sem a ordem única, dois deles pela mesma pessoa se esperariam.
-async function lockOpenLinks(
-  tx: Prisma.TransactionClient,
-  pairs: readonly RecoveryPair[],
-  kinds: readonly OpenLinkKind[],
-): Promise<void> {
-  const ordered = [...pairs].sort((a, b) => `${a.tenantId}:${a.userId}`.localeCompare(`${b.tenantId}:${b.userId}`));
-  for (const kind of ["invitation", "recovery"] as const) {
-    if (!kinds.includes(kind)) continue;
-    for (const pair of ordered) await lockUserSecurityFlow(tx, pair.tenantId, pair.userId, kind);
-  }
-}
 
 // B-SENHA-CONVITE (CA-05) — as travas das duas conclusões (convite e recuperação), nesta ordem: a da FAMÍLIA de senha
 // (a mesma da troca, do reset e do login), as dos links abertos e as das credenciais. A família é lida depois da
@@ -599,37 +574,7 @@ async function lockFamilyCredentials(
   return credentials;
 }
 
-// CA-02/CA-03 — revoga os links abertos (não usados, não revogados) da FAMÍLIA inteira, sob o GUC de organização de
-// cada par e com as travas de TODOS os pares. Só marca `revoked_at`; em outra organização não grava `updated_by` (o
-// ator não pertence a ela).
-async function revokeOpenLinks(
-  tx: Prisma.TransactionClient,
-  own: RecoveryPair,
-  family: readonly RecoveryPair[],
-  kinds: readonly OpenLinkKind[],
-): Promise<void> {
-  await lockOpenLinks(tx, family, kinds);
-  try {
-    for (const pair of family) {
-      await setTenantRlsContext(tx, pair.tenantId);
-      const revoked_at = new Date();
-      if (kinds.includes("invitation")) {
-        await tx.userInvitation.updateMany({
-          where: { tenant_id: pair.tenantId, user_id: pair.userId, used_at: null, revoked_at: null },
-          data: { revoked_at },
-        });
-      }
-      if (kinds.includes("recovery")) {
-        await tx.passwordRecoveryChallenge.updateMany({
-          where: { tenant_id: pair.tenantId, user_id: pair.userId, used_at: null, revoked_at: null },
-          data: { revoked_at },
-        });
-      }
-    }
-  } finally {
-    await setTenantRlsContext(tx, own.tenantId);
-  }
-}
+// revokeOpenLinks mora em open-link-revocation.js (módulo leve compartilhado com a troca de e-mail).
 
 // CA-04/CA-03/CA-20 — a CONCLUSÃO de qualquer link (convite ou recuperação) grava a MESMA senha em todos os pátios da
 // família e revoga os links abertos (convite E recuperação), numa transação só.

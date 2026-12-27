@@ -8,7 +8,7 @@ import {
   PASSWORD_CONFIRMATION_MISMATCH_MESSAGE,
   type AccountLinkKind,
 } from "../modules/auth/auth.adapter";
-import { acceptInvitation, completePasswordRecovery } from "../modules/auth/auth.service";
+import { acceptInvitation, completePasswordRecovery, confirmEmailChange } from "../modules/auth/auth.service";
 import type { LoginNotice } from "./ChangePasswordPage";
 import {
   AccountLinkViewA,
@@ -49,6 +49,7 @@ export function validateAccountLinkPassword(
 const SUBMITTERS: Readonly<Record<AccountLinkKind, (token: string, password: string) => Promise<void>>> = {
   invitation: acceptInvitation,
   recovery: completePasswordRecovery,
+  "email-change": (token) => confirmEmailChange(token),
 };
 
 const EMPTY_VALUES: Readonly<Record<AccountLinkField, string>> = { next: "", confirm: "" };
@@ -119,7 +120,7 @@ export function useAccountLinkForm(kind: AccountLinkKind): AccountLinkViewModel 
 
     setUnavailable(false);
 
-    const problem = validateAccountLinkPassword(values);
+    const problem = kind === "email-change" ? null : validateAccountLinkPassword(values);
     if (problem) {
       setBanner(problem.message);
       requestFocus(problem.field);
@@ -136,6 +137,10 @@ export function useAccountLinkForm(kind: AccountLinkKind): AccountLinkViewModel 
         link.current.token = null;
         inFlight.current = false;
         // B-SENHA-CONVITE (F4): o convite cria a senha, a recuperação troca; o login avisa cada um.
+        if (kind === "email-change") {
+          navigate("/login", { replace: true });
+          return;
+        }
         const aviso: LoginNotice = kind === "invitation" ? "senha-criada" : "senha-alterada";
         navigate("/login", { replace: true, state: { aviso } });
         return;

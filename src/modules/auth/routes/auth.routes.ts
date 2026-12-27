@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 
 import {
   getAccountSecurityService,
+  getEmailChangeService,
   getAuthSessionService,
   getLocalAuthLoginService,
   resolveKnownRolePermissions,
@@ -75,6 +76,7 @@ function logSecondFactorCheckFailure(request: Request, error: unknown): void {
 }
 
 type AuthRouterOptions = {
+  readonly getEmailChangeService?: typeof getEmailChangeService;
   readonly getLoginService?: () => Promise<LocalAuthLoginService>;
   readonly getSessionService?: () => Promise<AuthSessionService>;
   readonly getAccountSecurityService?: () => Promise<AccountSecurityService>;
@@ -134,6 +136,7 @@ const uuidPattern =
 
 export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   const router = Router();
+  const resolveEmailChangeService = options.getEmailChangeService ?? getEmailChangeService;
   const resolveLoginService = options.getLoginService ?? getLocalAuthLoginService;
   const resolveSessionService = options.getSessionService ?? getAuthSessionService;
   const resolveAccountSecurityService = options.getAccountSecurityService ?? getAccountSecurityService;
@@ -929,6 +932,33 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     }
   });
 
+  router.post("/email-change/confirm", async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    const ipKey = loginIpBucketKey(env.JWT_SECRET, `email-change-confirm:${readSocketIp(request, trustedProxyHops)}`);
+    const nowMs = loginIpClock();
+    if (!recoveryCompleteBucket.wouldAllow(ipKey, nowMs)) {
+      response.status(429).json({ error: { code: "RATE_LIMITED", reason: "too_many_requests", message: "Try again later." } });
+      return;
+    }
+    recoveryCompleteBucket.consume(ipKey, nowMs);
+    const body = isRecord(request.body) ? request.body : {};
+    try {
+      const confirmed = await (await resolveEmailChangeService()).confirm(readString(body.token));
+      if (!confirmed) {
+        response.status(400).json({ error: { code: "BAD_REQUEST", reason: "invalid_or_expired_token", message: "The link is invalid or expired." } });
+        return;
+      }
+      response.status(200).json({ data: { email_changed: true } });
+    } catch (error) {
+      if (error instanceof CoreSaasError) {
+        // Recusa clara do serviço (p. ex. 409 email_already_used na confirmação) em vez de 500, sem revelar de
+        // quem é o e-mail: só o código e o motivo saem; a mensagem interna, não.
+        response.status(error.statusCode).json({ error: { code: error.code, reason: error.reason, message: "The request could not be completed." } });
+        return;
+      }
+      response.status(500).json({ error: { code: "INTERNAL_SERVER_ERROR", reason: "email_change_failed", message: "The request could not be completed." } });
+    }
+  });
   router.post("/invitations/accept", async (request, response) => {
     const ipKey = loginIpBucketKey(env.JWT_SECRET, `invitation-accept:${readSocketIp(request, trustedProxyHops)}`);
     const nowMs = loginIpClock();

@@ -2222,6 +2222,22 @@
       ],
       "falta": null,
       "motivo": "movimento de dinheiro do caixa aberto, não cadastro: o servidor já recusa saída sem tipo, valor, destino, comprovante da despesa ou responsável da retirada, e as outras três rotas agem sobre a saída que já existe"
+    },
+    "userEmailChange": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/auth/repositories/email-change.repository.ts",
+        "funcao": "replace"
+      },
+      "tela": null,
+      "teste": "tests/n4trocaemail-confirm-db.test.ts",
+      "rotas": [
+        "POST /api/v1/users/:userId/email-change",
+        "POST /api/v1/auth/email-change/confirm"
+      ],
+      "falta": null,
+      "motivo": "linha de pedido da troca administrada de e-mail, não cadastro: só nasce pelo fluxo administrado (pedido sob users.manage, cancelamento e confirmação pelo portão único da redefinição de senha), nunca por cadastro direto; guarda só resumo do token, destino e e-mail anterior do aviso"
     }
   },
   "semCriterio": [

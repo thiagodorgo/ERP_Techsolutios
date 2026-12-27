@@ -366,7 +366,7 @@ export async function changePasswordWithJwt(
 // Sem sessão: a posse do token, que já carrega a organização, é a credencial. A mensagem do servidor nunca vai à tela; o
 // texto vem deste mapa fixo, por status e motivo (CA-11, CA-12, CA-13).
 
-export type AccountLinkKind = "invitation" | "recovery";
+export type AccountLinkKind = "invitation" | "recovery" | "email-change";
 
 export type AccountLinkFailure = "invalid_link" | "invalid_password" | "unavailable";
 
@@ -377,6 +377,7 @@ export const ACCOUNT_LINK_MESSAGES = {
   invalid_link: {
     invitation: "Link inválido ou vencido. Peça um novo convite ao administrador.",
     recovery: "Link inválido ou vencido. Peça uma nova recuperação ao administrador.",
+    "email-change": "Link inválido ou vencido. Peça uma nova alteração ao administrador.",
   },
   invalid_password: "A senha precisa ter pelo menos 8 caracteres e ser diferente do seu e-mail.",
   missing_fields: "Preencha os dois campos.",
@@ -404,7 +405,7 @@ export function classifyAccountLinkFailure(status: number, body?: PasswordChange
 export async function postAccountLink(
   path: string,
   token: string,
-  password: string,
+  password: string | undefined,
   options: { readonly timeoutMs?: number } = {},
 ): Promise<void> {
   const controller = new AbortController();
@@ -417,7 +418,7 @@ export async function postAccountLink(
       response = await fetch(`${apiBaseUrl()}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, password }),
+        body: JSON.stringify({ token, ...(password === undefined ? {} : { password }) }),
         signal: controller.signal,
       });
     } catch {

@@ -935,6 +935,69 @@ export class IdentityLinkService {
     }
   }
 
+  // B-USUARIO-TROCA-EMAIL (n6, voto jtrocaemail-2612 G1/G2) — o PORTÃO ÚNICO da pergunta "este ator PODERIA
+  // redefinir a senha desta pessoa AGORA?". A troca administrada de e-mail (pedido, cancelamento e confirmação)
+  // passa por aqui: trocar o e-mail de alguém equivale a poder redefinir a senha dela, então as checagens são as
+  // MESMAS de `resetPasswordByAdmin` — os mesmos métodos (`assertUserTargetReachable`, `assertOwnPairManageable`
+  // com a catraca do gestor do grupo, `resolveResetFamily`, `assertFamilyPairsManageable`), a mesma ordem de
+  // travas (família, vínculos anteriores, vínculo do par FOR UPDATE) e os mesmos códigos (404 `user_not_found`,
+  // 409 `user_inactive`, 403 `target_not_manageable`, 409 `identity_linked_elsewhere`, 503 `reset_unavailable`).
+  // Nenhuma consulta nasce aqui: o alvo (id, status e papéis) vem lido e travado pelo chamador, sob o GUC da
+  // organização. Nada é escrito — salvo a normalização idempotente de identidade do par sem vínculo, a mesma do
+  // reset. Não substitui `resetPasswordByAdmin`, que continua revalidando a família a cada volta de escrita.
+  async assertActorMayResetTargetPassword(
+    tx: Prisma.TransactionClient,
+    actor: Pick<AuthenticatedActor, "tenantId" | "userId" | "roles">,
+    target: { readonly id: string; readonly status: string; readonly roleKeys: readonly string[] },
+    deadline: number,
+  ): Promise<void> {
+    // As checagens compostas leem do ator SÓ tenantId, userId e roles (medido nos caminhos:
+    // `assertUserTargetReachable`, `assertTargetIsNotGroupManager` via `withTargetIdentityRlsContext`,
+    // `assertOwnPairManageable`, `assertFamilyPairsManageable`); o resto do tipo é preenchido inerte.
+    const resetActor: AuthenticatedActor = { userId: actor.userId, tenantId: actor.tenantId, email: "", roles: actor.roles, authType: "jwt" };
+    try {
+      await this.assertUserTargetReachable(tx, resetActor, target.id, "reset-password");
+      assertDeadline(deadline);
+      if (target.status !== "active") {
+        throw identityLinkError(
+          409,
+          "CONFLICT",
+          "user_inactive",
+          "The user is inactive. Reactivate the user before resetting the password.",
+        );
+      }
+      if (target.roleKeys.some((roleKey) => isPlatformRole(roleKey))) {
+        throw targetNotManageableError();
+      }
+      const groupManagerCheck = await this.assertOwnPairManageable(tx, resetActor, target.id, target.roleKeys, deadline);
+      await lockPasswordFamily(tx, actor.tenantId, target.id);
+      const hintedIdentityId = await this.identityOfPair(tx, actor.tenantId, target.id);
+      if (hintedIdentityId !== null) await this.lockEarlierLinksOfIdentity(tx, actor.tenantId, hintedIdentityId, deadline);
+      let pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+      if (!pairLink) {
+        await normalizePairIdentity(tx, actor.tenantId, target.id);
+        pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+      }
+      if (!pairLink) throw resetUnavailableError();
+      if (hintedIdentityId !== null && pairLink.identity_id !== hintedIdentityId) {
+        await this.resolveResetFamily(tx, actor.tenantId, pairLink, deadline);
+        throw resetUnavailableError();
+      }
+      assertGroupManagerCheckHolds(groupManagerCheck, pairLink.identity_id);
+      const family = await this.resolveResetFamily(tx, actor.tenantId, pairLink, deadline);
+      await this.assertFamilyPairsManageable(tx, resetActor, family, deadline);
+    } catch (error) {
+      // O erro interno da catraca do gestor do grupo vira a mesma recusa pública do reset (sem a auditoria de
+      // negação, que é própria das ações de reset); nada mais é convertido aqui.
+      if (error instanceof GroupManagerResetForbiddenError) throw targetNotManageableError();
+      throw error;
+    } finally {
+      // `resolveResetFamily` e `assertFamilyPairsManageable` trocam o GUC por pátio e não o repõem; o chamador
+      // (confirmação da troca) ainda escreve sob o GUC da organização do pedido.
+      await setTenantRlsContext(tx, actor.tenantId);
+    }
+  }
+
   // POST /auth/users/:userId/reset-second-factor (B-GRAVE-M11-2FA-RESET, N-1/N-2/N-3) — o
   // administrador da organização ATIVA redefine o 2º fator de um usuário DELA que perdeu o aparelho.
   // É a MESMA máquina do reset de senha (guards fixos, família de pares, orçamento, RLS, auditoria

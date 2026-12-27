@@ -25,7 +25,7 @@ export type AccountLinkField = "next" | "confirm";
 export type AccountLinkStage = "reading" | "form" | "no-code" | "refused";
 
 export type AccountLinkViewModel = {
-  readonly kind: "invitation" | "recovery";
+  readonly kind: "invitation" | "recovery" | "email-change";
   readonly stage: AccountLinkStage;
   readonly values: Readonly<Record<AccountLinkField, string>>;
   readonly onChange: (field: AccountLinkField, value: string) => void;
@@ -45,6 +45,7 @@ export const ACCOUNT_LINK_COPY = {
     support: "Você recebeu um convite para o sistema. Defina a sua senha para entrar.",
     submit: "Criar senha",
   },
+  "email-change": { title: "Confirme seu e-mail", support: "Confirme o novo e-mail de acesso.", submit: "Confirmar e-mail" },
   recovery: {
     title: "Crie uma nova senha",
     support: "Defina a nova senha da sua conta.",
@@ -139,6 +140,7 @@ export function AccountLinkViewA({ model }: { readonly model: AccountLinkViewMod
                   model.onSubmit();
                 }}
               >
+                {model.kind !== "email-change" ? <>
                 {(["next", "confirm"] as const).map((field) => (
                   <div key={field} className={field === "confirm" ? "lg-campo lg-campo--ultimo" : "lg-campo"}>
                     <PasswordInput
@@ -160,6 +162,7 @@ export function AccountLinkViewA({ model }: { readonly model: AccountLinkViewMod
                 <p className="lg-dica" id={`${prefix}-dica`}>
                   Use pelo menos 8 caracteres, diferente do seu <span className="nw">e-mail</span>.
                 </p>
+                </> : null}
                 <button type="submit" className={model.submitting ? "lg-btn is-carregando" : "lg-btn"} disabled={model.submitting}>
                   {model.submitting ? (
                     <>

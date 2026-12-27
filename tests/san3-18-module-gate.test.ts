@@ -207,6 +207,9 @@ test("P1-legado (R-A3, R2-06) — NODE_ENV=production: a credencial legada não 
     "POST /api/v1/auth/password-recovery/request",
     "POST /api/v1/auth/password-recovery/complete",
     "POST /api/v1/auth/invitations/accept",
+    // B-USUARIO-TROCA-EMAIL (n6): anônima por desenho como as irmãs — confirma o portador do token de uso
+    // único enviado ao e-mail novo; já registrada NUCLEO no instantâneo de módulos.
+    "POST /api/v1/auth/email-change/confirm",
     "POST /api/v1/webhooks/billing/:provider",
     "POST /api/v1/auth/mfa/verify",
     "POST /api/v1/auth/mfa/challenge/enroll",
