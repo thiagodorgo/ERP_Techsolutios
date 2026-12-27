@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import type { AuctionPickupCounts, AuctionPickupFilters, AuctionPickupOption, AuctionPickupQuery, AuctionPickupRow, AuctionPickupSortKey } from "../../auction-pickups.types";
+import type { AuctionPickupsStatus } from "../../useAuctionPickups";
 import type { AuctionReleasedStatus } from "../../useAuctionReleased";
 import type { AuctionEventsStatus } from "../../useAuctionEvents";
 import type {
@@ -18,8 +20,8 @@ import type {
 // analítico, C · Agenda do leilão). As views são PURAS: não importam service nem hook e não leem permissão da
 // sessão; recebem tudo aqui (molde de `work-orders.view-model.ts`). Todo número vem do resumo/funil do servidor.
 
-/** Aba da lista (`?aba=`): leilões ativos, cancelados, os veículos no funil, ou os veículos liberados por leilão. */
-export type LeiloesTab = "ativos" | "cancelados" | "veiculos" | "liberados";
+/** Aba da lista (`?aba=`): leilões ativos, cancelados, veículos no funil, liberados por leilão ou já retirados. */
+export type LeiloesTab = "ativos" | "cancelados" | "veiculos" | "liberados" | "retirados";
 
 /** A aba "Liberados por leilão" (06L): lista paginada NO SERVIDOR (processos AUCTION_CLOSED), 20 por página. */
 export type ReleasedTabModel = {
@@ -31,6 +33,29 @@ export type ReleasedTabModel = {
   readonly loading: boolean;
   readonly stale: boolean;
   readonly lastUpdatedAt: string | null;
+  readonly onPage: (page: number) => void;
+  readonly onRetry: () => void;
+};
+
+/** A aba "Retirados" (06c): os veículos que o arrematante já levou, com filtro, ordem e página NO SERVIDOR. */
+export type PickupsTabModel = {
+  /** O perfil tem as chaves da rota: sem elas a aba não aparece. */
+  readonly canRead: boolean;
+  readonly rows: readonly AuctionPickupRow[];
+  readonly total: number;
+  readonly counts: AuctionPickupCounts;
+  /** O dia (São Paulo) dos totais: o bloco filtra pelo mesmo mês que contou. */
+  readonly today: string;
+  readonly query: AuctionPickupQuery;
+  readonly pageSize: number;
+  readonly yards: readonly AuctionPickupOption[];
+  readonly branches: readonly AuctionPickupOption[];
+  readonly status: AuctionPickupsStatus;
+  readonly loading: boolean;
+  readonly stale: boolean;
+  readonly lastUpdatedAt: string | null;
+  readonly onFilters: (filters: AuctionPickupFilters) => void;
+  readonly onSort: (sort: AuctionPickupSortKey, dir: "asc" | "desc") => void;
   readonly onPage: (page: number) => void;
   readonly onRetry: () => void;
 };
@@ -62,6 +87,7 @@ export type LeiloesViewModel = {
   readonly funnelProcesses: readonly AuctionFunnelProcessRow[];
   readonly funnelProcessesTotal: number;
   readonly released: ReleasedTabModel;
+  readonly pickups: PickupsTabModel;
   /** Hoje em São Paulo (yyyy-mm-dd), para derivar "Data já passou" e as faixas de data. */
   readonly today: string;
   readonly now: Date;

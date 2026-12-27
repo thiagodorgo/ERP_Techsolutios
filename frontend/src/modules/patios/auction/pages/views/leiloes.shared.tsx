@@ -19,6 +19,7 @@ import {
   computeAuctionSituation,
 } from "../../auction.adapter";
 import type { AuctionClassification, AuctionEventListItem, AuctionFunnelProcessRow, AuctionLotRow, AuctionReleasedRow } from "../../auction.types";
+import { RetiradosPanel } from "../../components/RetiradosPanel";
 import type { LeiloesTab, LeiloesViewModel } from "./leiloes.view-model";
 
 // B-LEG-M06-01 (01c) — as peças que as três aparências de Leilões dividem (referência aprovada
@@ -44,6 +45,8 @@ const TOKEN: Readonly<Record<ToneKey, string>> = {
   audit: "var(--color-status-audit)",
 };
 const soft = (tone: ToneKey) => `color-mix(in srgb, ${TOKEN[tone]} 12%, var(--surface-panel))`;
+/** Cor e fundo de um tom de estado, para os blocos das outras abas. */
+export const statusTint = (tone: ToneKey) => ({ fg: TOKEN[tone], bg: soft(tone) });
 const NEUTRAL_FG = "var(--text-secondary)";
 const NEUTRAL_BG = "var(--surface-panel-muted)";
 const tag = (label: string, tone: ToneKey): KpiStatTag => ({ label, bg: soft(tone), fg: TOKEN[tone] });
@@ -191,11 +194,12 @@ const TABS: readonly { readonly key: LeiloesTab; readonly label: string }[] = [
   { key: "cancelados", label: "Cancelados" },
   { key: "veiculos", label: "Veículos no funil" },
   { key: "liberados", label: "Liberados por leilão" },
+  { key: "retirados", label: "Retirados" },
 ];
 
 export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) {
   // Sem permissão, nenhum número aparece (a contagem some junto com a lista).
-  const noAccess = model.status === "forbidden" || (model.tab === "liberados" && model.released.status === "forbidden");
+  const noAccess = model.status === "forbidden" || (model.tab === "liberados" && model.released.status === "forbidden") || (model.tab === "retirados" && model.pickups.status === "forbidden");
   const count =
     noAccess
       ? ""
@@ -203,6 +207,8 @@ export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) 
       ? `${model.funnelStage ? formatCountDash(model.funnelProcessesTotal) : formatCountDash(model.funnel.total)} veículos`
       : model.tab === "liberados"
         ? model.released.loading ? "…" : `${model.released.status === "ready" ? model.released.total : "—"} veículos`
+        : model.tab === "retirados"
+        ? model.pickups.loading ? "…" : model.pickups.status === "ready" ? `${model.pickups.total} ${model.pickups.total === 1 ? "veículo" : "veículos"}` : "— veículos"
         : model.tab === "cancelados"
         ? `${formatCountDash(model.summary?.cancelled ?? null)} leilões`
         : `${model.filter ? `${model.eventsTotal} de ${formatCountDash(model.summary?.active ?? null)}` : formatCountDash(model.summary?.active ?? null)} leilões`;
@@ -210,12 +216,16 @@ export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) 
     if (key === "ativos") return formatCountDash(model.summary?.active ?? null);
     if (key === "cancelados") return formatCountDash(model.summary?.cancelled ?? null);
     if (key === "liberados") return formatCountDash(model.funnel.stages.find((stage) => stage.status === "AUCTION_CLOSED")?.count ?? null);
+    // Os retirados só são contados com a aba aberta: antes disso, nenhum número.
+    if (key === "retirados") return model.pickups.counts.all === null ? "" : String(model.pickups.counts.all);
     return formatCountDash(model.funnel.total);
   };
+  // Sem as chaves da rota, a aba some; quem chega pelo endereço vê "Acesso não permitido".
+  const tabs = TABS.filter((item) => item.key !== "retirados" || model.pickups.canRead || model.tab === "retirados");
   return (
     <div className="pat-table__topbar">
       <div className="pat-os-tabs" role="group" aria-label="O que mostrar">
-        {TABS.map((item) => (
+        {tabs.map((item) => (
           <button
             key={item.key}
             type="button"
@@ -292,7 +302,7 @@ export function eventColumns(model: LeiloesViewModel): DenseColumn<AuctionEventL
   ];
 }
 
-function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+export function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
     <div className="pat-ab-detail-field">
       <span className="pat-ab-detail-label">{label}:</span> <span className="pat-ab-detail-val">{children}</span>
@@ -768,6 +778,7 @@ export function LeiloesListBody({ model }: { readonly model: LeiloesViewModel })
     return <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="O seu perfil não tem permissão para ver os leilões. Peça acesso ao administrador da organização." />;
   }
   if (model.tab === "liberados") return <ReleasedTab model={model} />;
+  if (model.tab === "retirados") return <RetiradosPanel model={model} />;
   if (model.loading && model.events.length === 0 && model.tab !== "veiculos") return <LeiloesSkeleton />;
   if (model.status === "error") {
     return (

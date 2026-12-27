@@ -8,6 +8,11 @@ import { useScreenAppearance } from "../../../appearance";
 import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionLots, updateAuctionEvent } from "../auction.service";
 import type { FunnelQuery } from "../useAuctionEvents";
 import { useAuctionEvents } from "../useAuctionEvents";
+import { NO_PICKUP_FILTERS, readPickupQuery, samePickupFilters, writePickupQuery } from "../auction-pickups.adapter";
+import { AUCTION_PICKUPS_PAGE_SIZE } from "../auction-pickups.service";
+import type { AuctionPickupQuery } from "../auction-pickups.types";
+import { RetiradosFilterCard } from "../components/RetiradosPanel";
+import { useAuctionPickups } from "../useAuctionPickups";
 import { useAuctionReleased } from "../useAuctionReleased";
 import { AUCTION_RELEASED_PAGE_SIZE } from "../auction.service";
 import type {
@@ -40,7 +45,7 @@ type ModalState =
   | null;
 
 function readTab(raw: string | null): LeiloesTab {
-  return raw === "cancelados" || raw === "veiculos" || raw === "liberados" ? raw : "ativos";
+  return raw === "cancelados" || raw === "veiculos" || raw === "liberados" || raw === "retirados" ? raw : "ativos";
 }
 
 export function LeiloesPage() {
@@ -89,10 +94,16 @@ export function LeiloesPage() {
   const now = new Date();
   const today = summary?.today || todayInSaoPaulo(now);
 
+  // A aba "Retirados" guarda filtro, ordem e página no endereço: voltar do dossiê devolve a mesma lista.
+  const params = searchParams.toString();
+  const pickupQuery = useMemo(() => readPickupQuery(new URLSearchParams(params)), [params]);
+  const pickupsToday = todayInSaoPaulo(now);
+  const pickupsResult = useAuctionPickups(tab === "retirados", pickupQuery, pickupsToday);
+
   // O detalhe do leilão (trilha + lote) é buscado ao abrir a linha de UM leilão (não na aba do funil, cuja linha
   // mostra o processo). Troca de aba ou de leilão aberto refaz; a falha deixa o detalhe vazio, sem derrubar a tela.
   useEffect(() => {
-    if (!openId || tab === "veiculos" || tab === "liberados") {
+    if (!openId || tab === "veiculos" || tab === "liberados" || tab === "retirados") {
       setDetail(null);
       return;
     }
@@ -135,6 +146,7 @@ export function LeiloesPage() {
       writeParams((params) => {
         if (next === "ativos") params.delete("aba");
         else params.set("aba", next);
+        writePickupQuery(params, null);
         params.delete("etapa");
         params.delete("aptos");
       });
@@ -183,6 +195,19 @@ export function LeiloesPage() {
     });
   }, [writeParams, aptosActive]);
 
+  const onPickupQuery = useCallback(
+    (next: AuctionPickupQuery) => {
+      setOpenId(null);
+      writeParams((current) => writePickupQuery(current, next));
+    },
+    [writeParams],
+  );
+  const pickupsEmptyPage = tab === "retirados" && pickupQuery.page > 1 && !pickupsResult.loading && pickupsResult.status === "ready" && pickupsResult.rows.length === 0;
+  useEffect(() => {
+    // A lista encolheu e a página pedida ficou além do fim: volta à primeira.
+    if (pickupsEmptyPage) onPickupQuery({ ...pickupQuery, page: 1 });
+  }, [pickupsEmptyPage, onPickupQuery, pickupQuery]);
+
   const onToggleRow = useCallback((id: string) => {
     setOpenId((current) => (current === id ? null : id)); // M-01c-04
   }, []);
@@ -215,12 +240,13 @@ export function LeiloesPage() {
 
   const headerActions = (
     <>
-      <button type="button" className={q ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={filtersOpen} aria-controls={filtersOpen ? "leiloes-filtros" : undefined} onClick={() => setFiltersOpen((open) => !open)}>
-        <Filter size={15} aria-hidden="true" /> Filtrar
-      </button>
-      <button type="button" className="pat-btn" disabled={!exportEnabled} style={exportEnabled ? undefined : { opacity: 0.55, cursor: "not-allowed" }} title={exportHint} onClick={() => exportAuctionsCsv(events, today)}>
+      {/* Sem acesso à aba não há o que filtrar. */}
+      {tab === "retirados" && pickupsResult.status === "forbidden" ? null : <button type="button" className={(tab === "retirados" ? !samePickupFilters(pickupQuery.filters, NO_PICKUP_FILTERS) : q) ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={filtersOpen} aria-controls={filtersOpen ? "leiloes-filtros" : undefined} onClick={() => setFiltersOpen((open) => !open)}>
+          <Filter size={15} aria-hidden="true" /> Filtrar
+        </button>}
+      {tab === "retirados" ? null : <button type="button" className="pat-btn" disabled={!exportEnabled} style={exportEnabled ? undefined : { opacity: 0.55, cursor: "not-allowed" }} title={exportHint} onClick={() => exportAuctionsCsv(events, today)}>
         <Download size={15} aria-hidden="true" /> Exportar
-      </button>
+      </button>}
       {canManage ? (
         <button type="button" className="pat-btn pat-btn--primary" onClick={() => setModal({ kind: "novo", seq: Date.now() })}>
           <Plus size={15} aria-hidden="true" /> Novo leilão
@@ -229,11 +255,33 @@ export function LeiloesPage() {
     </>
   );
 
-  const filterCard = filtersOpen ? (
+  const pickups: LeiloesViewModel["pickups"] = {
+    canRead: pickupsResult.canRead,
+    rows: pickupsResult.rows,
+    total: pickupsResult.total,
+    counts: pickupsResult.counts,
+    today: pickupsToday,
+    query: pickupQuery,
+    pageSize: AUCTION_PICKUPS_PAGE_SIZE,
+    yards: pickupsResult.yards,
+    branches: (summary?.branches ?? []).flatMap((branch) => (branch.id && branch.name ? [{ id: branch.id, name: branch.name }] : [])),
+    status: pickupsResult.status,
+    loading: pickupsResult.loading,
+    stale: pickupsResult.stale,
+    lastUpdatedAt: pickupsResult.lastUpdatedAt,
+    onFilters: (filters) => onPickupQuery({ ...pickupQuery, filters, page: 1 }),
+    onSort: (sort, dir) => onPickupQuery({ ...pickupQuery, sort, dir, page: 1 }),
+    onPage: (page) => onPickupQuery({ ...pickupQuery, page: Math.max(1, page) }),
+    onRetry: () => void pickupsResult.refresh(),
+  };
+
+  const filterCard = !filtersOpen ? null : tab === "retirados" ? (
+    pickups.status === "forbidden" ? null : <RetiradosFilterCard key={JSON.stringify(pickupQuery.filters)} id="leiloes-filtros" pickups={pickups} />
+  ) : (
     <div id="leiloes-filtros" className="leiloes-filtro-card">
       <SearchBar value={q} onChange={(value) => writeParams((params) => (value ? params.set("q", value) : params.delete("q")))} placeholder="Buscar pelo nome do leilão…" />
     </div>
-  ) : null;
+  );
 
   const model: LeiloesViewModel = {
     status,
@@ -261,6 +309,7 @@ export function LeiloesPage() {
       },
       onRetry: () => void releasedResult.refresh(),
     },
+    pickups,
     today,
     now,
     tab,
@@ -290,7 +339,8 @@ export function LeiloesPage() {
 
   return (
     <>
-      {appearance === "B" ? <LeiloesViewB model={model} /> : appearance === "C" ? <LeiloesViewC model={model} /> : <LeiloesViewA model={model} />}
+      {/* "Retirados" tem uma aparência só: a lista padrão, com os blocos dela. */}
+      {tab === "retirados" ? <LeiloesViewA model={model} /> : appearance === "B" ? <LeiloesViewB model={model} /> : appearance === "C" ? <LeiloesViewC model={model} /> : <LeiloesViewA model={model} />}
 
       {modal?.kind === "novo" ? (
         <LeilaoCadastroModal

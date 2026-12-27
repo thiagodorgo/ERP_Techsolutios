@@ -1,4 +1,5 @@
 import { PageHeader } from "../../../../../components/patterns";
+import { RetiradosBlocks } from "../../components/RetiradosPanel";
 import { LEILOES_KICKER, LEILOES_SUBTITLE, LEILOES_TITLE, LeiloesKpiGrid, LeiloesListCard, LeiloesStateBanner } from "./leiloes.shared";
 import type { LeiloesViewModel } from "./leiloes.view-model";
 
@@ -11,7 +12,7 @@ export function LeiloesViewA({ model }: { readonly model: LeiloesViewModel }) {
       <PageHeader kicker={LEILOES_KICKER} title={LEILOES_TITLE} subtitle={LEILOES_SUBTITLE} actions={model.headerActions} />
       <LeiloesStateBanner model={model} />
       {model.filterCard}
-      <LeiloesKpiGrid model={model} />
+      {model.tab === "retirados" ? <RetiradosBlocks model={model} /> : <LeiloesKpiGrid model={model} />}
       <LeiloesListCard model={model} />
     </div>
   );
