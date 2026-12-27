@@ -67,6 +67,13 @@ export function canIssueNfse(perms: PermissionSet): boolean {
   return perms.has(FISCAL_ISSUE_PERMISSION) && perms.has(FISCAL_ISSUE_SCREEN_PERMISSION);
 }
 
+/** F19 — a frase da cobrança sem serviço fiscal, igual na prévia, no pedido e no painel. */
+export const FISCAL_SERVICE_PENDING = "Escolha o serviço fiscal desta cobrança antes de emitir.";
+/** A prévia não respondeu: nenhum pedido novo saiu. */
+export const ISSUE_NOT_CHECKED = "Não deu para conferir este serviço antes de emitir. Nenhum pedido novo saiu; tente de novo.";
+export const ISSUE_PREVIOUS_UNCONFIRMED = "Um pedido anterior deste serviço ainda não foi confirmado, por isso nenhum pedido novo saiu. Tente de novo em instantes.";
+export const ISSUE_YARD_CHANGED = "O pátio deste processo mudou durante a conferência, e nenhum pedido saiu. Confira e emita de novo.";
+
 const ISSUE_REFUSALS: Readonly<Record<string, string>> = {
   process_not_released: "A nota só sai depois que a liberação for concluída.",
   charge_not_settled: "Este serviço ainda não foi quitado na guia de débitos.",
@@ -77,6 +84,7 @@ const ISSUE_REFUSALS: Readonly<Record<string, string>> = {
   recipient_missing: "Não há pessoa cadastrada neste papel no processo. Escolha outro ou complete o cadastro.",
   recipient_fields_missing: "O cadastro de quem recebe a nota está incompleto (documento, endereço, CEP ou cidade). Complete o cadastro e tente de novo.",
   foreign_recipient_fiscal_review: "Quem recebe mora fora do país: a nota vai para a revisão fiscal antes de sair.",
+  fiscal_charge_service_required: FISCAL_SERVICE_PENDING,
   service_classification_pending: "Falta a classificação fiscal do serviço. Peça ao responsável fiscal para aprová-la.",
   approved_rule_required: "Falta a regra fiscal aprovada para este pátio.",
   effective_rule_required: "Não há regra fiscal vigente para este pátio na data de hoje.",
@@ -102,6 +110,18 @@ export function issueRefusalMessage(error: unknown): string {
   if (status === 403) return "O seu perfil não pode emitir esta nota.";
   if (status === 404) return "O processo ou o serviço não foi encontrado.";
   return "O servidor recusou o pedido e a nota não foi criada. Confira os dados e tente de novo.";
+}
+
+/** F19 — a cobrança não tem serviço fiscal válido no pátio dela. */
+export function isFiscalServicePending(error: unknown): boolean {
+  const { reason, status } = (error ?? {}) as { reason?: unknown; status?: unknown };
+  return status === 422 && (reason === "fiscal_charge_service_required"
+    || reason === "fiscal_classification_missing" || reason === "cte_document_not_supported");
+}
+
+/** O servidor tem um pedido antigo com esta MESMA chave e papel, sem saber o fim dele: recupera-se pela consulta, nunca com chave nova. */
+export function isLegacyIntentUnknown(error: unknown): boolean {
+  return (error as { reason?: unknown } | null)?.reason === "legacy_issue_intent_unknown";
 }
 
 /** Recusas em que repetir a MESMA chave não adianta: a próxima tentativa leva uma chave nova. */

@@ -35,7 +35,8 @@ test("T-25 situação e cancel usam o emissor da nota", async () => {
     { assertAccess: async () => {} },
   );
   const request = await documentService.buildIssueRequest(tenantId, {
-    id: randomUUID(), issuerSettingId: originalId, actorId: randomUUID(), recipientSnapshot: {} as never, serviceSnapshot: {} as never,
+    id: randomUUID(), issuerSettingId: originalId, actorId: randomUUID(), recipientSnapshot: {} as never,
+    serviceSnapshot: { municipalServiceCode: "14.01" } as FiscalDocument["serviceSnapshot"],
   } as FiscalDocument);
   assert.equal(request.issuer.document, "issuer-A");
   assert.equal(request.issuer.credentialSecretRef, "opaque-A");

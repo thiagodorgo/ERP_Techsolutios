@@ -3888,6 +3888,8 @@ model FiscalDocument {
   actor_id              String   @db.Uuid
   client_action_id      String
   payload_digest        String
+  issue_identity_version Int?
+  issue_reissue           Boolean?
   dispatch_state        String   @default("PENDING")
   dispatch_lease_until  DateTime? @db.Timestamptz(6)
   dispatch_generation   Int      @default(0)

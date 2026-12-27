@@ -9802,3 +9802,35 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .pedidos-table .pat-ab-row > td:nth-child(4), .pedidos-table .pat-ab-row > td:nth-child(5) { padding: 0; font-size: 0; overflow: hidden; }
   .pedidos-table .pat-ab-table > thead th, .pedidos-table .pat-ab-row > td { padding-inline: 6px; }
 }
+
+/* F19 — Configuração fiscal (Configurações → Financeiro) */
+[data-screen="fiscal-configuration"] { grid-template-columns: minmax(0, 1fr); }
+[data-screen="fiscal-configuration"] > *, [data-screen="fiscal-configuration"] .pat-page-header__lead { min-width: 0; }
+.fiscal-config-tabs { display: flex; gap: var(--space-8); flex-wrap: wrap; }
+.fiscal-config-tabs .ui-button { min-height: 44px; }
+.fiscal-config-scroll { overflow-x: auto; container-type: inline-size; }
+.fiscal-config-scroll > .pat-ab-table { min-width: 760px; }
+.fiscal-config-scroll .pat-ab-row .ui-chip { line-height: 1.2; height: auto; vertical-align: middle; }
+.fiscal-config-yard { display: flex; align-items: flex-end; gap: var(--space-16); flex-wrap: wrap; margin-bottom: var(--space-12); }
+.fiscal-config-yard .ui-field { flex: 0 1 360px; min-width: 0; }
+.fiscal-config-note { margin: 0 0 var(--space-8); font-size: var(--text-sm); color: var(--text-secondary); }
+.fiscal-config-choice { display: flex; align-items: flex-end; gap: var(--space-8); flex-wrap: wrap; }
+.fiscal-config-choice .ui-field { flex: 1 1 320px; min-width: 0; max-width: 720px; }
+.fiscal-config-saved { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; margin-bottom: 0; }
+.fiscal-config-form__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--space-12) var(--space-16); align-items: start; margin-top: var(--space-8); }
+.fiscal-config-form__wide { grid-column: 1 / -1; }
+.fiscal-config-form__checks { display: flex; gap: var(--space-16); flex-wrap: wrap; margin-top: var(--space-12); }
+.fiscal-config-form__error { display: block; margin-top: var(--space-4); font-size: var(--text-sm); color: var(--color-status-danger); }
+.fiscal-config-form__footer { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); }
+.fiscal-config-form__footer .ui-button { min-height: 44px; }
+@media (max-width: 720px) {
+  .fiscal-config-detail { grid-template-columns: minmax(0, 1fr); }
+  /* a linha rola para o lado; o detalhe aberto fica na largura da tela */
+  .fiscal-config-scroll .pat-ab-detail-cell { padding: 12px; }
+  .fiscal-config-scroll .pat-ab-detail-cell > * { position: sticky; left: 12px; max-width: calc(100cqw - 24px); }
+}
+
+/* F19 — aviso antes de emitir (cobrança sem serviço fiscal), na linha, na janela e na ficha */
+.nfse-aviso { margin: 4px 0; padding: 8px 12px; }
+.nfse-atalho { text-decoration: none; min-height: 32px; }
+[data-emissao] .pat-btn:disabled { opacity: .55; cursor: not-allowed; }

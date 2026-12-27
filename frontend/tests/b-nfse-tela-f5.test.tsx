@@ -181,6 +181,11 @@ function installFetch() {
       const found = docs.find((d) => d.id === one[1]);
       return found ? json(200, detailBody(found)) : apiError(404, "not_found");
     }
+    if (call.method === "GET" && path.endsWith("/nfse/eligibility")) {
+      // A prévia: a chave já usada devolve a nota dela; sem ação desta chave, o serviço está pronto para emitir.
+      const known = docs.find((d) => d.id === issuedByKey.get(new URL(`http://x${url}`).searchParams.get("clientActionId") ?? ""));
+      return json(200, { data: known ? { status: "reserved", canManageSelectedYard: false, document: { id: known.id, status: known.status } } : { status: "ready", canManageSelectedYard: false } });
+    }
     const emit = /^\/impound-processes\/([^/]+)\/charges\/([^/]+)\/nfse$/.exec(path);
     if (call.method === "POST" && emit) {
       return issueOnServer(emit[1]!, emit[2]!, call.body ?? {});

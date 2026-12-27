@@ -27,7 +27,7 @@ export class PrismaFiscalLinkStore implements FiscalLinkStore {
   }
 }
 
-class PrismaFiscalLinkSession implements FiscalLinkSession {
+export class PrismaFiscalLinkSession implements FiscalLinkSession {
   private readonly tenantId: string;
 
   constructor(private readonly tx: Prisma.TransactionClient, private readonly actor: FiscalActor) {
@@ -88,6 +88,26 @@ class PrismaFiscalLinkSession implements FiscalLinkSession {
         return result;
       }, input),
     };
+  }
+
+  async link(yardId: string, key: ChargeFiscalKey, lock = false) {
+    if (lock) {
+      await this.tx.$queryRaw`SELECT id FROM fiscal_charge_service_links
+        WHERE tenant_id = ${this.tenantId}::uuid AND yard_id = ${yardId}::uuid
+          AND kind = ${key.kind} AND service_catalog_id IS NOT DISTINCT FROM ${key.serviceCatalogId}::uuid
+        FOR UPDATE`;
+    }
+    const row = await this.tx.fiscalChargeServiceLink.findFirst({
+      where: { tenant_id: this.tenantId, yard_id: yardId, kind: key.kind, service_catalog_id: key.serviceCatalogId },
+      select: { classification_id: true },
+    });
+    return row ? { ...key, classificationId: row.classification_id } : undefined;
+  }
+
+  async hasCatalogItem(id: string) {
+    return !!await this.tx.serviceCatalog.findFirst({
+      where: { tenant_id: this.tenantId, id }, select: { id: true },
+    });
   }
 
   async links(yardId: string) {

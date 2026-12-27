@@ -613,6 +613,17 @@ export const tenantNavigation: NavigationItem[] = [
     featureKey: "tenant_settings",
   },
   {
+    // F19 — Configurações → Financeiro. Só a chave da rota: a busca de comandos não oferece a tela a quem o servidor nega.
+    id: "tenant-fiscal-configuration",
+    label: "Configuração fiscal",
+    path: "/administrator/settings/finance/fiscal",
+    scope: "tenant",
+    mode: "tenant_admin",
+    requiredPermissions: ["fiscal_config:manage"],
+    icon: "settings",
+    status: "implemented",
+  },
+  {
     id: "tenant-checklists",
     label: "Checklists",
     path: "/administrator/checklists",

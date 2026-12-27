@@ -1,21 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import type { Request } from "express";
 
 import { FiscalDocumentController } from "../src/modules/fiscal/fiscal-document.controller.js";
 import { InMemoryFiscalDocumentRepository, type ReserveFiscalDocumentInput } from "../src/modules/fiscal/fiscal-document.repository.js";
 import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
 import { toFiscalDocumentReadDto, toFiscalDocumentListDto } from "../src/modules/fiscal/fiscal.dto.js";
+import { getMemoryFiscalLinkStore, getMemoryFiscalRepositoryForTests } from "../src/modules/fiscal/fiscal.service.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { parseIssuerSetting } from "../src/modules/fiscal/fiscal.validators.js";
 
 const now = new Date("2026-12-27T12:00:00Z");
 
-function fixture() {
+function fixture(yardId = "yard", kind: "REMOVAL" | "ADDITIONAL" = "REMOVAL") {
   const repo = new InMemoryFiscalDocumentRepository({
-    loadProcess: async () => ({ status: "RELEASED", yardId: "yard", removalDocumentNumber: null }),
+    loadProcess: async () => ({ status: "RELEASED", yardId, removalDocumentNumber: null }),
     loadYard: async () => ({ cityIbgeCode: "3550308" }),
     loadCharge: async (_tenant, _process, id) => ({
-      id, kind: "REMOVAL", totalAmount: "10.01", currency: "BRL", description: null, refDate: null, settledAt: now,
+      id, kind, totalAmount: "10.01", currency: "BRL", description: null, refDate: null, settledAt: now,
+      fiscalOrigin: { kind, serviceCatalogId: null, tariffId: null, billingMode: null },
     }),
   });
   function input(action: string, tenantId = "A", issuerId = "issuer", series: string | null = "23"): ReserveFiscalDocumentInput {
@@ -30,7 +34,7 @@ function fixture() {
         isWithheld: false, isCte: false, status: "ACTIVE", createdBy: "actor", createdAt: now,
       },
       taxRule: {
-        id: "rule", tenantId, yardId: "yard", scopeType: "YARD", taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5",
+        id: "rule", tenantId, yardId, scopeType: "YARD", taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5",
         regime: "1", status: "ACTIVE", approvedBy: "actor", approvedAt: now, createdBy: "actor", createdAt: now,
       },
       issuerSetting: {
@@ -86,8 +90,25 @@ test("T-NAC-02 ausência de série e falha de identificação não gravam docume
 });
 
 test("T-NAC-02 emissão usa a série do emissor configurado no servidor", async () => {
-  const { repo, input } = fixture();
-  const { classification, taxRule, issuerSetting, recipient } = input("series-source");
+  const tenantId = randomUUID();
+  const actor = { tenantId, userId: "actor", roles: ["finance"], permissions: ["fiscal_documents:issue"] };
+  const yard = await getMemoryYardRepositoryForTests().createYard({
+    tenantId, name: "Pátio fiscal", address: "Rua Teste, 1", timezone: "America/Sao_Paulo", cityIbgeCode: "3550308",
+  });
+  const { repo, input } = fixture(yard.id, "ADDITIONAL");
+  const { taxRule, issuerSetting, recipient } = input("series-source", tenantId);
+  const fiscal = getMemoryFiscalRepositoryForTests();
+  const classification = await fiscal.createServiceClassification({
+    tenantId, createdBy: actor.userId, serviceCode: "06.04", description: "Encargo",
+    isCte: false, isWithheld: false, allBranches: true, effectiveFrom: "2020-01-01",
+  });
+  fiscal.changeMunicipalClassification(actor, classification.id, {
+    serviceMunicipalityCode: "3550308", municipalServiceCode: "14.01",
+    municipalSourceRef: "https://municipio.example/diario/14.01",
+  });
+  fiscal.changeMunicipalClassification(actor, classification.id, { approvedAt: new Date() });
+  await getMemoryFiscalLinkStore().run(actor, (session) =>
+    session.saveLink(yard.id, { kind: "ADDITIONAL", serviceCatalogId: null }, classification.id));
   let currentIssuer = issuerSetting;
   const service = new FiscalDocumentService(
     repo,
@@ -104,7 +125,6 @@ test("T-NAC-02 emissão usa a série do emissor configurado no servidor", async 
     } as never,
     { assertAccess: async () => undefined } as never,
   );
-  const actor = { tenantId: "A", userId: "actor", roles: ["finance"], permissions: ["fiscal_documents:issue"] };
   const target = { processId: "process", chargeId: "series-source" };
   const { document } = await service.issue(actor, target, {
     recipientRole: "OWNER", client_action_id: "series-source", dpsSeries: "99999", dps_number: 100,

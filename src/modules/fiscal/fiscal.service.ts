@@ -300,12 +300,7 @@ export class FiscalService {
   }
 
   async resolveIssuerSetting(actor: FiscalActor): Promise<TenantFiscalSetting> {
-    const configuration = await this.list(actor);
-    const group = configuration.issuerSettings.filter((setting) => setting.scopeType === "GROUP");
-    if (group.length > 0) return singleCurrentIssuerSetting(group);
-    const local = configuration.issuerSettings.filter((setting) => setting.scopeType === "TENANT");
-    if (local.length > 0) return singleCurrentIssuerSetting(local);
-    throw new FiscalError(422, "FISCAL_SETTING_PENDING", "issuer_setting_required", "An issuer setting is required.");
+    return selectFiscalIssuerSetting((await this.list(actor)).issuerSettings);
   }
 
   async resolveDocumentIssuer(tenantId: string, issuerSettingId: string, requireActive = false): Promise<NfseIssuerContext> {
@@ -372,6 +367,14 @@ export function calculateIssCents(
 // Só versão ACTIVE substitui outra e, entre as não substituídas, ACTIVE tem preferência: DRAFT é
 // versão futura e não derruba o emissor vigente (nenhuma versão nasce ativa — RBAC_MATRIX). DRAFT
 // única segue resolvida (resolver estrutural, A03 mergeado). ACTIVE+ACTIVE sem supersedes segue 409.
+export function selectFiscalIssuerSetting(settings: readonly TenantFiscalSetting[]): TenantFiscalSetting {
+  const group = settings.filter((setting) => setting.scopeType === "GROUP");
+  if (group.length > 0) return singleCurrentIssuerSetting(group);
+  const local = settings.filter((setting) => setting.scopeType === "TENANT");
+  if (local.length > 0) return singleCurrentIssuerSetting(local);
+  throw new FiscalError(422, "FISCAL_SETTING_PENDING", "issuer_setting_required", "An issuer setting is required.");
+}
+
 function singleCurrentIssuerSetting(settings: readonly TenantFiscalSetting[]): TenantFiscalSetting {
   const supersededIds = new Set(settings.filter((setting) => setting.status === "ACTIVE").flatMap((setting) => setting.supersedesSettingId ? [setting.supersedesSettingId] : []));
   const current = settings.filter((setting) => !supersededIds.has(setting.id));
@@ -393,6 +396,7 @@ function decimalToMillionths(value: string): bigint {
 
 const memoryRepository = new InMemoryFiscalRepository();
 const memoryChargeLinks = new MemoryFiscalLinkStore(memoryRepository);
+export function getMemoryFiscalLinkStore() { return memoryChargeLinks; }
 let prismaService: Promise<FiscalService> | undefined;
 
 const memoryOrganizationScopes: UserAccessScopeReader = {

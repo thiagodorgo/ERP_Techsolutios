@@ -3,7 +3,9 @@
 // e exclusividade (tenant_id, charge_id, document_type). A chamada externa NUNCA acontece aqui.
 import { createHash, randomUUID } from "node:crypto";
 
-import { calculateIssCents } from "./fiscal.service.js";
+import type { HistoricalCharge } from "./fiscal-charge-link.js";
+import { findIssueReplay, resolveIssueClassification, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
+import { calculateIssCents, getMemoryFiscalLinkStore } from "./fiscal.service.js";
 import { CONTRACT_VERSION, formatNationalDpsIdentifier, NationalContractError } from "./providers/national/national-nfse.contract.js";
 import { getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
@@ -27,10 +29,6 @@ export type ReserveFiscalDocumentInput = {
   readonly tenantId: string;
   readonly actorId: string;
   readonly clientActionId: string;
-  /**
-   * Intenção explícita de emitir outra nota depois de uma cancelada. Ausente = pedido comum (falha fechada). Não entra no
-   * digest: o das notas já gravadas não muda, e repetir a mesma chave devolve a mesma nota com ou sem a intenção.
-   */
   readonly reissue?: boolean;
   readonly processId: string;
   readonly chargeId: string;
@@ -55,8 +53,8 @@ export interface FiscalDocumentRepository {
   releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void>;
   listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]>;
   listPaginated(tenantId: string, query: FiscalDocumentListQuery): Promise<FiscalDocumentListPage>;
-  findDpsByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<FiscalDocument | undefined>;
   reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
+  executeIssue(input: ScopedNfseIssue, write: boolean): Promise<ReserveFiscalDocumentResult | undefined>;
   findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
@@ -95,6 +93,7 @@ export type FiscalLedgerCharge = {
   readonly description: string | null;
   readonly refDate: string | null;
   readonly settledAt: Date | null;
+  readonly fiscalOrigin?: HistoricalCharge;
 };
 
 export type FiscalLedgerYard = {
@@ -133,6 +132,12 @@ export class MemoryFiscalDocumentLedger implements FiscalDocumentLedger {
       description: charge.description ?? null,
       refDate: charge.refDate ?? null,
       settledAt: charge.settledAt ?? null,
+      fiscalOrigin: {
+        kind: charge.kind,
+        serviceCatalogId: charge.serviceCatalogId ?? null,
+        billingMode: charge.billingMode ?? null,
+        tariffId: charge.tariffId ?? null,
+      },
     };
   }
 
@@ -312,7 +317,14 @@ export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[],
   };
 }
 
-export function computePayloadDigest(input: ReserveFiscalDocumentInput): string {
+export function computePayloadDigest(input: {
+  processId: string;
+  chargeId: string;
+  recipient: Pick<FiscalDocumentRecipient, "role" | "partyId">;
+  classification: { id: string };
+  taxRule: { id: string };
+  issuerSetting: { id: string };
+}): string {
   const canonical = JSON.stringify({
     v: 1,
     documentType: FISCAL_DOCUMENT_TYPE,
@@ -374,16 +386,24 @@ export function assertChargeAcceptsNewDocument(documents: readonly ChargeDocumen
 export function buildFiscalDocumentRecord(
   input: ReserveFiscalDocumentInput,
   context: LedgerEligibilityContext,
+  identityV2 = false,
 ): FiscalDocument {
   const businessDate = isoBusinessDateUtc(input.now);
   const classification = input.classification;
-  if (!classification || classification.status !== "ACTIVE" || (classification.effectiveFrom && classification.effectiveFrom > businessDate) || (classification.effectiveTo && classification.effectiveTo <= businessDate)) {
+  if (!identityV2 && (!classification || classification.status !== "ACTIVE" || (classification.effectiveFrom && classification.effectiveFrom > businessDate) || (classification.effectiveTo && classification.effectiveTo <= businessDate))) {
     throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "fiscal_classification_missing", "Classificação fiscal vigente não encontrada. Configurar agora.");
   }
   const amountCents = parseCanonicalAmountCents(context.charge.totalAmount);
   const issCents = calculateIssCents(amountCents, input.taxRule, businessDate);
   const serviceSnapshot: FiscalDocumentServiceSnapshot = {
     serviceCode: input.classification.serviceCode,
+    ...(context.charge.fiscalOrigin ? {
+      chargeKind: context.charge.kind,
+      chargeServiceCatalogId: context.charge.fiscalOrigin.serviceCatalogId,
+    } : {}),
+    ...(input.classification.municipalServiceCode == null ? {} : {
+      municipalServiceCode: input.classification.municipalServiceCode,
+    }),
     description: input.classification.description,
     amountCents: amountCents.toString(),
     issCents: issCents.toString(),
@@ -414,7 +434,16 @@ export function buildFiscalDocumentRecord(
     serviceSnapshot,
     actorId: input.actorId,
     clientActionId: input.clientActionId,
-    payloadDigest: computePayloadDigest(input),
+    payloadDigest: identityV2 ? createHash("sha256").update(JSON.stringify({
+      v: 2,
+      documentType: FISCAL_DOCUMENT_TYPE,
+      processId: input.processId,
+      chargeId: input.chargeId,
+      recipientRole: input.recipient.role,
+      partyId: input.recipient.partyId,
+      reissue: input.reissue === true,
+    })).digest("hex") : computePayloadDigest(input),
+    ...(identityV2 ? { issueIdentityVersion: 2, issueReissue: input.reissue === true } : {}),
     dispatchState: "PENDING",
     dispatchLeaseUntil: null,
     externalId: null,
@@ -594,9 +623,45 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     this.rows.push({ ...document });
   }
 
-  async findDpsByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<FiscalDocument | undefined> {
-    const document = this.findByClientAction(tenantId, actorId, clientActionId);
-    return document?.dpsId ? document : undefined;
+  async executeIssue(input: ScopedNfseIssue, write: boolean): Promise<ReserveFiscalDocumentResult | undefined> {
+    const tenantId = input.actor.tenantId;
+    return getMemoryFiscalLinkStore().run(input.actor, async (session) => {
+      const process = await this.ledger.loadProcess(tenantId, input.processId);
+      if (!process) throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+      await input.assertYard(process.yardId);
+      const loadCharge = () => this.ledger.loadCharge(tenantId, input.processId, input.chargeId);
+      const existing = input.attempt && this.findByClientAction(tenantId, input.actor.userId, input.attempt.clientActionId);
+      if (existing) return { document: await findIssueReplay(input, existing, !write, loadCharge), replayed: true };
+
+      const charge = await loadCharge();
+      if (!charge) {
+        throw new FiscalDocumentError(404, "NOT_FOUND", write ? "charge_not_found" : "process_not_found",
+          write ? "Process charge was not found." : "Impound process was not found.");
+      }
+      const yard = await session.yard(process.yardId!);
+      if (!yard) throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+      const context = { process, charge, yardCityIbgeCode: yard.cityIbgeCode };
+      assertLedgerEligibility(context);
+      const resolved = await resolveNewIssue(input, yard, session, charge.fiscalOrigin, write);
+      if (!write || !resolved) return undefined;
+      const [currentProcess, currentCharge, currentYard] = await Promise.all([
+        this.ledger.loadProcess(tenantId, input.processId),
+        this.ledger.loadCharge(tenantId, input.processId, input.chargeId),
+        session.yard(yard.id),
+      ]);
+      if (!currentProcess || currentProcess.yardId !== yard.id || !currentCharge || !currentYard) {
+        throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+      }
+      const current = { process: currentProcess, charge: currentCharge, yardCityIbgeCode: currentYard.cityIbgeCode };
+      assertLedgerEligibility(current);
+      const classification = await resolveIssueClassification(session, currentYard, currentCharge.fiscalOrigin, true);
+      assertChargeAcceptsNewDocument(
+        this.rows.filter((row) => row.tenantId === tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE),
+        resolved.reissue === true,
+      );
+      const record = buildFiscalDocumentRecord({ ...resolved, classification }, current, true);
+      return { document: this.persistReservation(resolved, record), replayed: false };
+    });
   }
 
   async reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult> {
@@ -620,18 +685,23 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       this.rows.filter((row) => row.tenantId === input.tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE),
       input.reissue === true,
     );
+    const record = buildFiscalDocumentRecord(input, { process, yardCityIbgeCode: yard!.cityIbgeCode, charge });
+    return { document: this.persistReservation(input, record), replayed: false };
+  }
+
+  private persistReservation(input: ReserveFiscalDocumentInput, record: FiscalDocument): FiscalDocument {
     const series = configuredSeries(input.issuerSetting);
     const key = JSON.stringify([
       input.tenantId, input.issuerSetting.issuerDocument, input.issuerSetting.issuerMunicipalityCode, series,
     ]);
     const next = (this.sequences.get(key) ?? 0n) + 1n;
     const document = {
-      ...buildFiscalDocumentRecord(input, { process, yardCityIbgeCode: yard!.cityIbgeCode, charge }),
+      ...record,
       ...nationalDps(input.issuerSetting, series, next),
     };
     this.sequences.set(key, next);
     this.rows.push(document);
-    return { document, replayed: false };
+    return document;
   }
 
   async findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined> {
@@ -652,6 +722,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       (row) =>
         row.tenantId === tenantId &&
         row.dispatchState === "PENDING" && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
+        typeof row.serviceSnapshot.municipalServiceCode === "string" && !!row.serviceSnapshot.municipalServiceCode.trim() &&
         (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
         (!row.dispatchLeaseUntil || row.dispatchLeaseUntil.getTime() <= now.getTime()),
     );
@@ -659,13 +730,17 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   }
 
   async leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
-    const candidate = this.rows.find(
+    const candidate = this.rows.filter(
       (row) =>
         row.tenantId === tenantId &&
         (row.dispatchState === "SENT" || row.dispatchState === "UNKNOWN") && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
         (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
         (!row.dispatchLeaseUntil || row.dispatchLeaseUntil.getTime() <= now.getTime()),
-    );
+    ).sort((left, right) =>
+      left.updatedAt.getTime() - right.updatedAt.getTime() ||
+      left.createdAt.getTime() - right.createdAt.getTime() ||
+      left.id.localeCompare(right.id),
+    )[0];
     return candidate ? this.lease(candidate, now, leaseMs) : undefined;
   }
 

@@ -39,6 +39,11 @@ export function toFiscalDocumentDto(document: import("./fiscal-document.types.js
   };
 }
 
+export function toIssuedNfseDto(document: import("./fiscal-document.types.js").FiscalDocument) {
+  const { serviceCode, municipalServiceCode, provisionMunicipalityCode } = document.serviceSnapshot;
+  return { ...toFiscalDocumentDto(document), serviceCode, municipalServiceCode: municipalServiceCode ?? null, provisionMunicipalityCode };
+}
+
 export function toFiscalDocumentReadDto(
   document: import("./fiscal-document.types.js").FiscalDocument,
   capabilities = { canRefresh: false, canCancel: false, canArchive: false },

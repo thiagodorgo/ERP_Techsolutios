@@ -69,5 +69,5 @@ CREATE UNIQUE INDEX "faq_items_tenant_topic_active_key"
 | Entidade | Critério | Responsável | Dados antigos |
 | --- | --- | --- | --- |
 | Configuração fiscal | Classificação: código, descrição, filial ou toda a organização e início de vigência; regra: código, escopo, alíquota, regime, fonte e início de vigência; emissor: escopo, identificação, município, referência de credencial e início de vigência. Códigos não retirados devem ser únicos por organização e, para regras, também por escopo. | Financeiro | Configurações antigas incompletas seguem preservadas. |
-| Documento fiscal | Emissão com classificação, regra e emissor aplicáveis, valor, destinatário, ator, idempotência e digest. | Financeiro | Documentos existentes são preservados. |
+| Documento fiscal | Emissão com vínculo de serviço fiscal do pátio, kind e item canônico, regra e emissor aplicáveis, valor do ledger, tomador e identidade da tentativa. | Financeiro | A prévia avisa se o vínculo está pendente. A reserva revalida a vigência e guarda os códigos interno e municipal, além do município de prestação. A recuperação devolve o retrato original. |
 | Lançamento profissional | Direção, descrição, competência e valor em BRL. | Financeiro | Lançamentos existentes são preservados. |

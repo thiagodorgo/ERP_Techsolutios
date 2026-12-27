@@ -2,8 +2,7 @@
 // configuração fiscal (classificação/regra/emissor — M07-01) e a reserva atômica com idempotência. Dinheiro vem
 // SOMENTE do ledger persistido (ProcessCharge.total_amount); o body nunca decide valor. Com P1/P2/P3 sem
 // resposta do dono (plano §11): estrangeiro ⇒ 422 revisão fiscal; nenhum grant novo (rota fail-closed pela
-// permissão); vínculo encargo→serviço só pela classificação ACTIVE única e inequívoca — nada de inferir por
-// descrição — e o emissor de produção permanece FECHADO (despacho parado).
+// permissão). O vínculo explícito do encargo determina a classificação. O emissor de produção permanece FECHADO.
 import { env } from "../../config/env.js";
 import { sniffMimeType } from "../evidence/content-sniff.js";
 import type { VerifiedFileToSend } from "../evidence/serve-verified-file.js";
@@ -21,13 +20,13 @@ import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/use
 import {
   InMemoryFiscalDocumentRepository,
   isoBusinessDateUtc,
-  matchesDpsRequest,
   type FiscalDocumentListPage,
   type FiscalDocumentListSort,
   type FiscalDocumentRepository,
 } from "./fiscal-document.repository.js";
 import { PrismaFiscalDocumentRepository } from "./fiscal-document-prisma.repository.js";
-import { buildRecipientFromRole, parseFiscalArchiveBody, parseFiscalCancelBody, parseNfseIssueBody } from "./fiscal-document.validators.js";
+import { parseFiscalArchiveBody, parseFiscalCancelBody, parseNfseIssueBody, parseNfseIssuePreview } from "./fiscal-document.validators.js";
+import { mostRecentRecipient, type NfseIssueAttempt, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
 import { InMemoryFiscalDocumentActionRepository, type FiscalDocumentActionRepository } from "./fiscal-document-action.repository.js";
 import { PrismaFiscalDocumentActionRepository } from "./fiscal-document-action-prisma.repository.js";
 import {
@@ -43,10 +42,10 @@ import {
   FISCAL_DOCUMENT_STATUSES,
   FiscalDocumentError,
   PRINTABLE_FISCAL_DOCUMENT_STATUSES,
+  readMunicipalServiceCode,
   stableNfseDispatchKey,
   type FiscalDocument,
   type FiscalDocumentProjection,
-  type FiscalDocumentRecipient,
   type FiscalDocumentStatus,
 } from "./fiscal-document.types.js";
 import {
@@ -55,11 +54,12 @@ import {
   createMemoryFiscalService,
   PrismaFiscalOrgAuthorizer,
   PrismaFiscalYardAuthorizer,
+  selectFiscalIssuerSetting,
   type FiscalOrgAuthorizer,
   type FiscalService,
   type FiscalYardAuthorizer,
 } from "./fiscal.service.js";
-import { FiscalError, type FiscalActor, type FiscalServiceClassification, type FiscalTaxRule, type TenantFiscalSetting } from "./fiscal.types.js";
+import { FiscalError, type FiscalActor, type FiscalTaxRule, type TenantFiscalSetting } from "./fiscal.types.js";
 
 const MAX_FISCAL_PDF_BYTES = 10_485_760;
 const MAX_SUMMARY_PROCESS_IDS = 100;
@@ -390,49 +390,54 @@ export class FiscalDocumentService {
   }
 
   async issue(actor: FiscalActor, target: NfseIssueTarget, body: unknown): Promise<IssueNfseResult> {
-    const parsed = parseNfseIssueBody(body);
-    const context = await this.documents.loadProcessContext(actor.tenantId, target.processId);
-    if (!context) {
-      throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+    const input = this.scopedIssue(actor, target, parseNfseIssueBody(body));
+    const result = await this.documents.executeIssue(input, true);
+    if (!result) throw new Error("NFS-e reservation did not return a document.");
+    return result;
+  }
+
+  async issueEligibility(actor: FiscalActor, target: NfseIssueTarget, query: Record<string, unknown>) {
+    const attempt = parseNfseIssuePreview(query);
+    const input = this.scopedIssue(actor, target, attempt);
+    let currentYard: string | undefined;
+    const scoped: ScopedNfseIssue = {
+      ...input,
+      assertYard: async (yardId) => {
+        await input.assertYard(yardId);
+        currentYard ??= yardId ?? undefined;
+      },
+    };
+    const canManageSelectedYard = async () => {
+      if (!currentYard || !actor.permissions.includes("fiscal_config:manage")) return false;
+      try { return await this.personalYardScope.canActInYard(actor, currentYard); } catch { return false; }
+    };
+    try {
+      const result = await this.documents.executeIssue(scoped, false);
+      const canManage = await canManageSelectedYard();
+      return result
+        ? { status: "reserved" as const, document: result.document, canManageSelectedYard: canManage }
+        : { status: "ready" as const, canManageSelectedYard: canManage };
+    } catch (error) {
+      if (!(error instanceof FiscalDocumentError) || error.reason !== "fiscal_charge_service_required") throw error;
+      return { status: "pending" as const, error, canManageSelectedYard: await canManageSelectedYard() };
     }
-    await this.assertYardScope(actor, context.yardId, processNotFound);
-    // Uma DPS existente continua vinculada ao retrato original, mesmo após troca de configuração.
-    const prior = await this.documents.findDpsByClientAction(actor.tenantId, actor.userId, parsed.clientActionId);
-    if (prior) {
-      if (!matchesDpsRequest(prior, target.processId, target.chargeId, parsed.recipientRole)) {
-        throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
-      }
-      if (prior.yardId !== context.yardId) await this.assertYardScope(actor, prior.yardId, processNotFound);
-      return { document: prior, replayed: true };
-    }
-    const recipient = await this.resolveRecipient(actor, target.processId, parsed.recipientRole);
-    const configuration = await this.fiscal.list(actor);
-    const businessDate = isoBusinessDateUtc(new Date());
-    const classification = resolveClassification(configuration.serviceClassifications, businessDate);
-    if (classification.isCte) {
-      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "cte_document_not_supported", "CT-e classifications do not issue an NFS-e.");
-    }
-    const taxRule = resolveTaxRule(configuration.taxRules, context.yardId!, businessDate);
-    // A série pertence à configuração do emissor resolvida no servidor. A reserva
-    // decide o replay antes de validar a série ou consumir um número novo.
-    const issuerSetting = await this.resolveIssuerSetting(actor, businessDate);
-    const reservation = await this.documents.reserve({
-      tenantId: actor.tenantId,
-      actorId: actor.userId,
-      clientActionId: parsed.clientActionId,
-      reissue: parsed.reissue,
-      processId: target.processId,
-      chargeId: target.chargeId,
-      recipient,
-      classification,
-      taxRule,
-      issuerSetting,
-      now: new Date(),
-    });
-    if (reservation.replayed && reservation.document.yardId !== context.yardId) {
-      await this.assertYardScope(actor, reservation.document.yardId, processNotFound);
-    }
-    return reservation;
+  }
+
+  private scopedIssue(actor: FiscalActor, target: NfseIssueTarget, attempt?: NfseIssueAttempt): ScopedNfseIssue {
+    return {
+      actor,
+      ...target,
+      attempt,
+      assertYard: (yardId) => this.assertYardScope(actor, yardId, processNotFound),
+      findRecipient: async (role) => mostRecentRecipient(await this.partyRoles.findActiveByRole(actor.tenantId, target.processId, role)),
+      resolveSettings: async (yardId, now, inTransaction) => {
+        const configuration = inTransaction ?? await this.fiscal.list(actor);
+        const businessDate = isoBusinessDateUtc(now);
+        const taxRule = resolveTaxRule(configuration.taxRules, yardId, businessDate);
+        const issuerSetting = this.assertActiveIssuer(selectFiscalIssuerSetting(configuration.issuerSettings), businessDate);
+        return { taxRule, issuerSetting };
+      },
+    };
   }
 
   async status(actor: FiscalActor, target: NfseIssueTarget): Promise<FiscalDocument> {
@@ -549,6 +554,12 @@ export class FiscalDocumentService {
   async buildIssueRequest(tenantId: string, document: FiscalDocument): Promise<NfseIssueRequest> {
     // Despacho e reserva exigem o mesmo predicado: ACTIVE + vigente + referência de credencial,
     // antes de markSent e de qualquer chamada externa (422 issuer_setting_not_active).
+    const { chargeKind: _chargeKind, chargeServiceCatalogId: _chargeServiceCatalogId, ...serviceSnapshot } = document.serviceSnapshot;
+    const municipalServiceCode = readMunicipalServiceCode(serviceSnapshot);
+    if (!municipalServiceCode) {
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "municipal_service_code_required",
+        "O retrato fiscal não contém código municipal para despacho.");
+    }
     const setting = await this.fiscal.resolveDocumentIssuer(tenantId, document.issuerSettingId, true);
     return {
       stableKey: stableNfseDispatchKey(document.id),
@@ -558,7 +569,7 @@ export class FiscalDocumentService {
         credentialSecretRef: setting.credentialSecretRef,
       },
       recipient: document.recipientSnapshot,
-      service: document.serviceSnapshot,
+      service: { ...serviceSnapshot, municipalServiceCode },
     };
   }
 
@@ -584,17 +595,7 @@ export class FiscalDocumentService {
     }
   }
 
-  private async resolveRecipient(actor: FiscalActor, processId: string, role: string): Promise<FiscalDocumentRecipient> {
-    const roles = await this.partyRoles.findActiveByRole(actor.tenantId, processId, role);
-    if (roles.length === 0) {
-      throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_MISSING", "recipient_missing", `No active ${role} party is registered on this process.`);
-    }
-    const latest = [...roles].sort((left, right) => right.effectiveAt.getTime() - left.effectiveAt.getTime())[0]!;
-    return buildRecipientFromRole(latest);
-  }
-
-  private async resolveIssuerSetting(actor: FiscalActor, businessDate: string): Promise<TenantFiscalSetting> {
-    const setting = await this.fiscal.resolveIssuerSetting(actor);
+  private assertActiveIssuer(setting: TenantFiscalSetting, businessDate: string): TenantFiscalSetting {
     const effective = (!setting.effectiveFrom || setting.effectiveFrom <= businessDate) && (!setting.effectiveTo || setting.effectiveTo > businessDate);
     if (setting.status !== "ACTIVE" || !effective || !setting.credentialSecretRef) {
       throw new FiscalDocumentError(422, "FISCAL_SETTING_PENDING", "issuer_setting_not_active", "An ACTIVE, effective issuer setting with a credential reference is required.");
@@ -624,21 +625,6 @@ function pdfIssuerClosed(): FiscalDocumentError {
 
 function pdfIssuerUnavailable(): FiscalDocumentError {
   return new FiscalDocumentError(503, "FISCAL_ISSUER_UNAVAILABLE", "issuer_unavailable", "The fiscal issuer cannot provide a valid PDF.");
-}
-
-// Vínculo encargo→serviço (P3 SEM resposta): só a classificação ACTIVE única e vigente configura o vínculo
-// explícito; ausente ⇒ pendência, ambígua ⇒ conflito. Nunca por descrição livre.
-function resolveClassification(classifications: readonly FiscalServiceClassification[], businessDate: string): FiscalServiceClassification {
-  const current = classifications.filter(
-    (item) => item.status === "ACTIVE" && (!item.effectiveFrom || item.effectiveFrom <= businessDate) && (!item.effectiveTo || item.effectiveTo > businessDate),
-  );
-  if (current.length === 0) {
-    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "fiscal_classification_missing", "Classificação fiscal vigente não encontrada. Configurar agora.");
-  }
-  if (current.length > 1) {
-    throw new FiscalDocumentError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "ambiguous_service_classification", "More than one ACTIVE service classification is configured; the charge linkage is ambiguous.");
-  }
-  return current[0]!;
 }
 
 // Regra municipal aprovada e vigente: perfil do pátio vence; sem perfil, herda a regra da organização (GROUP).

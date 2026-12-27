@@ -27,6 +27,15 @@ export function parseNfseIssueBody(body: unknown): { recipientRole: FiscalRecipi
   return { recipientRole: roleValue as FiscalRecipientRole, clientActionId: clientActionId.trim(), reissue: raw.reissue === true };
 }
 
+export function parseNfseIssuePreview(query: Raw): ReturnType<typeof parseNfseIssueBody> | undefined {
+  if (query.client_action_id === undefined && query.clientActionId === undefined
+    && query.recipientRole === undefined && query.recipient_role === undefined && query.reissue === undefined) return undefined;
+  if (query.reissue !== undefined && query.reissue !== "true" && query.reissue !== "false") {
+    throw new FiscalDocumentError(400, "INVALID_NFSE_REQUEST", "reissue_invalid", "reissue must be true or false.");
+  }
+  return parseNfseIssueBody({ ...query, reissue: query.reissue === "true" });
+}
+
 export function parseFiscalCancelBody(body: unknown): { clientActionId: string; reason: string } {
   const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
   const clientActionId = raw.client_action_id ?? raw.clientActionId;

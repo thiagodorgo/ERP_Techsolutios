@@ -13,7 +13,7 @@ export type NfseIssueRequest = {
     readonly credentialSecretRef: string;
   };
   readonly recipient: FiscalDocumentRecipient;
-  readonly service: FiscalDocumentServiceSnapshot;
+  readonly service: FiscalDocumentServiceSnapshot & { readonly municipalServiceCode: string };
 };
 
 export type NfseIssuerContext = NfseIssueRequest["issuer"] & { readonly issuerSettingId: string };

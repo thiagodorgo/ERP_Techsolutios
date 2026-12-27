@@ -30,9 +30,11 @@ export function fiscalMembershipDay(now: Date): Date {
 export class PrismaFiscalRepository implements FiscalRepository {
   constructor(private readonly tx: Tx, private readonly clock: FiscalClock = systemFiscalClock) {}
 
-  async list(tenantId: string): Promise<FiscalConfiguration> {
+  async list(tenantId: string, includeServiceClassifications = true): Promise<FiscalConfiguration> {
     const [services, taxRules, issuerSettings] = await Promise.all([
-      this.tx.fiscalServiceClassification.findMany({ where: { tenant_id: tenantId }, orderBy: { created_at: "asc" } }),
+      includeServiceClassifications
+        ? this.tx.fiscalServiceClassification.findMany({ where: { tenant_id: tenantId }, orderBy: { created_at: "asc" } })
+        : [],
       this.tx.fiscalTaxRule.findMany({ where: { tenant_id: tenantId }, orderBy: { created_at: "asc" } }),
       this.tx.tenantFiscalSetting.findMany({ where: { tenant_id: tenantId }, orderBy: { created_at: "asc" } }),
     ]);
@@ -298,8 +300,9 @@ export async function listFiscalConfigurationInTransaction(
   tx: Tx,
   actorTenantId: string,
   businessDay: Date,
+  includeServiceClassifications = true,
 ): Promise<FiscalConfiguration> {
-  const local = await new PrismaFiscalRepository(tx).list(actorTenantId);
+  const local = await new PrismaFiscalRepository(tx).list(actorTenantId, includeServiceClassifications);
   assertTenantRows([...local.serviceClassifications, ...local.taxRules, ...local.issuerSettings], actorTenantId);
   const localOnly: FiscalConfiguration = {
     serviceClassifications: local.serviceClassifications,

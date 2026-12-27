@@ -35,6 +35,9 @@ export type FiscalDocumentRecipient = {
 
 export type FiscalDocumentServiceSnapshot = {
   readonly serviceCode: string;
+  readonly chargeKind?: string;
+  readonly chargeServiceCatalogId?: string | null;
+  readonly municipalServiceCode?: string | null;
   readonly description: string;
   readonly amountCents: string;
   readonly issCents: string;
@@ -79,6 +82,8 @@ export type FiscalDocument = {
   readonly actorId: string;
   readonly clientActionId: string;
   readonly payloadDigest: string;
+  readonly issueIdentityVersion?: number | null;
+  readonly issueReissue?: boolean | null;
   readonly dispatchState: FiscalDocumentDispatchState;
   readonly dispatchLeaseUntil?: Date | null;
   readonly dispatchGeneration?: number;
@@ -121,6 +126,11 @@ export class FiscalDocumentError extends CoreSaasError {
   constructor(statusCode: number, code: string, reason: string, message: string) {
     super(statusCode, code, reason, message);
   }
+}
+
+export function readMunicipalServiceCode(snapshot: FiscalDocumentServiceSnapshot): string | undefined {
+  const code = snapshot.municipalServiceCode;
+  return typeof code === "string" && code.trim() ? code : undefined;
 }
 
 export function stableNfseDispatchKey(documentId: string): string {

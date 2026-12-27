@@ -103,6 +103,7 @@ function installFetch() {
       const found = DOCS.find((d) => d.id === one[1])!;
       return json(200, { data: { ...found, confirmedAt: found.status === "CONFIRMED" ? "2026-12-19T13:00:00.000Z" : null, cancelledAt: null, rejectionMessage: found.status === "REJECTED" ? "Tomador sem CPF" : null } });
     }
+    if (call.method === "GET" && path.endsWith("/nfse/eligibility")) return json(200, { data: { status: "ready", canManageSelectedYard: false } });
     return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
   }) as typeof fetch;
 }

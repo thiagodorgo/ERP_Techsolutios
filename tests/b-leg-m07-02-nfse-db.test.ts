@@ -67,7 +67,7 @@ if (!connectionString) {
   function fiscalConfiguration(ctx: Ctx) {
     return {
       classification: {
-        id: ctx.classificationId, serviceCode: "06.04", description: "Estadia e remocao de veiculos",
+        id: ctx.classificationId, serviceCode: "06.04", municipalServiceCode: "14.01", description: "Estadia e remocao de veiculos",
         isWithheld: false, isCte: false, status: "ACTIVE",
       },
       taxRule: {
@@ -112,7 +112,7 @@ if (!connectionString) {
     return rows[0]!.n;
   }
 
-  async function seed(label: string): Promise<Ctx> {
+  async function seed(label: string, firstChargeKind: "REMOVAL" | "ADDITIONAL" = "REMOVAL"): Promise<Ctx> {
     const suffix = `${label}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`.toLowerCase();
     const tenant = await client.tenant.create({ data: { name: `NFS-e ${suffix}`, slug: `nfse-${suffix}` } });
     created.push(tenant.id);
@@ -147,7 +147,7 @@ if (!connectionString) {
         return row.id;
       };
       const chargeIds = [
-        await makeCharge(processId, "REMOVAL", "150.00", true),
+        await makeCharge(processId, firstChargeKind, "150.00", true),
         await makeCharge(processId, "ADDITIONAL", "50.00", true),
       ];
       const zeroChargeId = await makeCharge(processId, "ADJUSTMENT", "0.00", true);
@@ -190,7 +190,7 @@ if (!connectionString) {
   async function teardown(tenantId: string): Promise<void> {
     const tables = [
       "fiscal_documents", "process_charges", "process_party_roles", "impound_processes", "custody_events", "audit_logs",
-      "fiscal_service_classifications", "fiscal_tax_rules", "fiscal_dps_sequences", "tenant_fiscal_settings",
+      "fiscal_charge_service_links", "fiscal_service_classifications", "fiscal_tax_rules", "fiscal_dps_sequences", "tenant_fiscal_settings",
       "user_access_scopes", "yards", "jurisdiction_profiles", "parties", "users",
     ];
     await client.$transaction(async (tx: any) => {
@@ -213,7 +213,7 @@ if (!connectionString) {
   });
 
   test("T-83 emissão recusa configuração futura, tomador ausente e valor zero sem persistir", async () => {
-    const ctx = await seed("f19-nascimento");
+    const ctx = await seed("f19-nascimento", "ADDITIONAL");
     const fiscal = new FiscalService(new RlsPrismaFiscalRepository(client));
     const parties = new RlsPrismaProcessPartyRoleRepository(client);
     const service = new FiscalDocumentService(repository, fiscal, parties, {
@@ -230,6 +230,21 @@ if (!connectionString) {
       await assert.rejects(issue(chargeId), { statusCode: 422, reason });
       assert.equal(await countDocuments(ctx.tenantId), 0);
     };
+    const effectiveFrom = new Date("2020-01-01T00:00:00Z");
+    await withTenantRls(client, ctx.tenantId, async (tx) => {
+      await tx.fiscalServiceClassification.update({
+        where: { tenant_id_id: { tenant_id: ctx.tenantId, id: ctx.classificationId } },
+        data: {
+          all_branches: true, effective_from: effectiveFrom, service_municipality_code: "3550308",
+          municipal_service_code: "14.01", municipal_source_ref: "https://municipio.example/diario/2026-01/lei-1#14.01",
+        },
+      });
+      await tx.fiscalChargeServiceLink.create({
+        data: {
+          tenant_id: ctx.tenantId, yard_id: ctx.yardId, kind: "ADDITIONAL", classification_id: ctx.classificationId,
+        },
+      });
+    });
     await assertNoDocument("recipient_missing");
     await withTenantRls(client, ctx.tenantId, async (tx) => {
       const person = await tx.party.create({
@@ -259,7 +274,7 @@ if (!connectionString) {
     }));
     await assertNoDocument("fiscal_classification_missing");
     await withTenantRls(client, ctx.tenantId, async (tx) => {
-      await tx.fiscalServiceClassification.update({ where: classification, data: { effective_from: null } });
+      await tx.fiscalServiceClassification.update({ where: classification, data: { effective_from: effectiveFrom } });
       await tx.fiscalTaxRule.update({ where: rule, data: { effective_from: future } });
     });
     await assertNoDocument("approved_rule_required");

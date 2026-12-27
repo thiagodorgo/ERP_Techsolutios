@@ -397,6 +397,21 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredModules: ["finance"],
     tenantOnly: true,
   },
+  // F19 — Configurações → Financeiro: só a chave fiscal, sem a de parâmetros gerais.
+  {
+    id: "tenant.fiscalConfiguration",
+    label: "Configuração fiscal",
+    description: "Serviço fiscal de cada cobrança por pátio.",
+    path: "/administrator/settings/finance/fiscal",
+    icon: "Receipt",
+    group: "finance",
+    order: 426,
+    status: "implemented",
+    requiredPermissions: ["fiscal_config:manage"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/fiscal/configuration"],
+  },
   {
     id: "finance.payments",
     label: "Pagamentos",

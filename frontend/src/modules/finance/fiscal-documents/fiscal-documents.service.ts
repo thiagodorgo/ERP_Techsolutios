@@ -1,7 +1,8 @@
 import { isMockMode } from "../../../config/env";
-import { apiBlobRequest, apiRequest } from "../../../services/api/client";
-import { FiscalContractError, adaptFiscalActionResult, adaptFiscalDocumentDetail, adaptFiscalDocumentsPage, adaptFiscalProcessSummaries, adaptIssuedDocument, type FiscalProcessSummary } from "./fiscal-documents.adapter";
-import type { FiscalActionResult, FiscalApiContext, FiscalDocumentDetail, FiscalDocumentsPage, FiscalDocumentsQuery, FiscalDocumentStatus, FiscalRecipientRole } from "./fiscal-documents.types";
+import { ApiError, apiBlobRequest, apiRequest } from "../../../services/api/client";
+import { FiscalContractError, adaptFiscalActionResult, adaptFiscalDocumentDetail, adaptFiscalDocumentsPage, adaptFiscalProcessSummaries, adaptIssuedDocument, adaptNfseEligibility, type FiscalProcessSummary } from "./fiscal-documents.adapter";
+import { isFiscalServicePending } from "./fiscal-documents.labels";
+import type { FiscalActionResult, FiscalApiContext, FiscalDocumentDetail, FiscalDocumentsPage, FiscalDocumentsQuery, FiscalDocumentStatus, FiscalRecipientRole, NfseAttempt, NfseEligibility } from "./fiscal-documents.types";
 
 // B-NFSE-TELA (F2) — cada função é a rota REAL de `src/modules/fiscal/fiscal.routes.ts`. Todo filtro vai ao servidor; o
 // front não filtra nem soma dinheiro. Erros propagam o `ApiError` (a tela precisa do `status`/`reason` para falar).
@@ -54,6 +55,31 @@ export async function cancelFiscalDocument(context: FiscalApiContext, documentId
 /** `POST /fiscal/documents/:id/archive` — tira a nota REJEITADA da lista (o histórico fica). */
 export async function archiveFiscalDocument(context: FiscalApiContext, documentId: string, body: { readonly clientActionId: string }): Promise<FiscalActionResult> {
   return adaptFiscalActionResult(await apiRequest<unknown>(`${documentPath(documentId)}/archive`, { ...context, method: "POST", body: { client_action_id: body.clientActionId } }));
+}
+
+/**
+ * F19 — a prévia da emissão, sem efeito no servidor. Sem `attempt`, diz se a cobrança tem serviço fiscal; com `attempt`,
+ * o servidor também procura a ação desta chave, e ela vale antes da configuração de hoje. A cobrança sem serviço fiscal
+ * volta como resultado "pending"; toda outra recusa segue como `ApiError`.
+ */
+export async function previewNfse(
+  context: FiscalApiContext,
+  target: { readonly processId: string; readonly chargeId: string },
+  options: { readonly attempt?: NfseAttempt; readonly reissue?: boolean } = {},
+): Promise<NfseEligibility> {
+  const params = new URLSearchParams();
+  if (options.attempt) {
+    params.set("clientActionId", options.attempt.clientActionId);
+    params.set("recipientRole", options.attempt.recipientRole);
+  }
+  if (options.reissue === true) params.set("reissue", "true");
+  const query = params.size > 0 ? `?${params}` : "";
+  try {
+    return adaptNfseEligibility(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(target.processId)}/charges/${encodeURIComponent(target.chargeId)}/nfse/eligibility${query}`, context));
+  } catch (error) {
+    if (error instanceof ApiError && isFiscalServicePending(error)) return { status: "pending", canManageSelectedYard: error.canManageSelectedYard === true };
+    throw error;
+  }
 }
 
 /**

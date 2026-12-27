@@ -28,6 +28,8 @@ export interface FiscalLinkSession {
   yards(): Promise<readonly FiscalLinkYard[]>;
   yard(id: string, lock?: boolean): Promise<FiscalLinkYard | undefined>;
   inputs(yard: FiscalLinkYard): Promise<FiscalLinkInputs>;
+  link(yardId: string, key: ChargeFiscalKey, lock?: boolean): Promise<FiscalLink | undefined>;
+  hasCatalogItem(id: string): Promise<boolean>;
   links(yardId: string): Promise<readonly FiscalLink[]>;
   classifications(): Promise<readonly FiscalServiceClassification[]>;
   classification(id: string, lock?: boolean): Promise<FiscalServiceClassification | undefined>;
@@ -69,6 +71,13 @@ function billingModeMatches(kind: ChargeKind, billingMode: string | null | undef
   return kind === "DAILY" ? billingMode === "DAILY" : !!billingMode && ordinaryModes.includes(billingMode);
 }
 
+export function isHistoricalFiscalCharge(charge: HistoricalCharge): boolean {
+  if (charge.serviceCatalogId === null) {
+    return manualKinds.some((kind) => kind === charge.kind) && charge.tariffId === null && charge.billingMode === null;
+  }
+  return itemKinds.some((kind) => kind === charge.kind) && !!charge.tariffId && billingModeMatches(charge.kind, charge.billingMode);
+}
+
 function sameKey(a: ChargeFiscalKey, b: ChargeFiscalKey) {
   return a.kind === b.kind && a.serviceCatalogId === b.serviceCatalogId;
 }
@@ -106,14 +115,14 @@ export async function resolveBillableFiscalKeys(
   for (const key of candidates) {
     if (key.serviceCatalogId === null) {
       if (yard.active && manualKinds.some((kind) => kind === key.kind)
-        || inputs.historical.some((charge) => sameKey(charge, key) && charge.tariffId === null && charge.billingMode === null)) {
+        || inputs.historical.some((charge) => sameKey(charge, key) && isHistoricalFiscalCharge(charge))) {
         billable.push(key);
       }
       continue;
     }
     const item = itemsById.get(key.serviceCatalogId);
     if (!item || !itemKinds.some((kind) => kind === key.kind)) continue;
-    if (inputs.historical.some((charge) => sameKey(charge, key) && charge.tariffId && billingModeMatches(key.kind, charge.billingMode))) {
+    if (inputs.historical.some((charge) => sameKey(charge, key) && isHistoricalFiscalCharge(charge))) {
       billable.push(key);
       continue;
     }

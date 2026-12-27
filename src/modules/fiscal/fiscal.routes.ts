@@ -53,6 +53,15 @@ export function createFiscalRouter(
     handleAsyncRoute(async (request, response) => send(response, await documentController.issue(request))),
   );
   router.get(
+    "/impound-processes/:processId/charges/:chargeId/nfse/eligibility",
+    requirePermission(FISCAL_DOCUMENT_ISSUE_PERMISSION),
+    requirePermission(FISCAL_DOCUMENT_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => {
+      const result = await documentController.eligibility(request);
+      response.status(result.status).json(result.body);
+    }),
+  );
+  router.get(
     "/impound-processes/:processId/charges/:chargeId/nfse",
     requirePermission(FISCAL_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => send(response, await documentController.status(request))),

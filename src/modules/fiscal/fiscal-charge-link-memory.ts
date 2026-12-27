@@ -31,11 +31,14 @@ export class MemoryFiscalLinkStore implements FiscalLinkStore {
     const tenantId = actor.tenantId;
     const listYards = () => this.source.yards(tenantId);
     const classifications = async () => (await this.fiscal.list(tenantId)).serviceClassifications;
+    const links = (yardId: string) => this.saved.get(JSON.stringify([tenantId, yardId])) ?? [];
     return operation({
       yards: listYards,
       yard: async (id) => (await listYards()).find((row) => row.id === id),
       inputs: (yard) => this.source.inputs(tenantId, yard),
-      links: async (yardId) => this.saved.get(JSON.stringify([tenantId, yardId])) ?? [],
+      links: async (yardId) => links(yardId),
+      link: async (yardId, key) => links(yardId).find((link) => link.kind === key.kind && link.serviceCatalogId === key.serviceCatalogId),
+      hasCatalogItem: async (id) => !!await getMemoryServiceCatalogRepositoryForTests().findById(tenantId, id),
       classifications,
       classification: async (id) => (await classifications()).find((row) => row.id === id),
       saveLink: async (yardId, key, classificationId) => {

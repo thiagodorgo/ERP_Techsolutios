@@ -41,6 +41,8 @@ export class ApiError extends Error {
     readonly custodyLink?: ApiErrorCustodyLink,
     readonly releaseConflict?: ApiErrorReleaseConflict,
     readonly mixedCharge?: ApiErrorMixedCharge,
+    /** F19 — só no 422 "falta o serviço fiscal": se quem pediu pode configurar o pátio da cobrança (resposta do servidor). */
+    readonly canManageSelectedYard?: boolean,
   ) {
     super(safeMessage);
     this.name = "ApiError";
@@ -70,14 +72,14 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }): Promise<ApiError> {
-  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge } = await readErrorEnvelope(response);
+  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard } = await readErrorEnvelope(response);
   if (response.status === 403 && reason === SCREEN_REFUSED) {
     reportScreenRefusal(call);
   }
   if (response.status === 403 && code === "personal_data_restricted") {
     window.dispatchEvent(new Event(personalDataRestrictedEvent));
   }
-  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge);
+  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -179,6 +181,12 @@ function readMixedCharge(status: number, reason: unknown, services: unknown): Ap
   return { catalogServices };
 }
 
+// Leitura fechada: só o 422 da cobrança sem serviço fiscal, e só o sim ou não. Ausente ou de outra forma: não pode.
+function readCanManageSelectedYard(status: number, reason: unknown, data: unknown): boolean | undefined {
+  if (status !== 422 || reason !== "fiscal_charge_service_required") return undefined;
+  return (data as { canManageSelectedYard?: unknown } | null | undefined)?.canManageSelectedYard === true;
+}
+
 async function readErrorEnvelope(response: Response): Promise<{
   code?: string;
   reason?: string;
@@ -189,6 +197,7 @@ async function readErrorEnvelope(response: Response): Promise<{
   custodyLink?: ApiErrorCustodyLink;
   releaseConflict?: ApiErrorReleaseConflict;
   mixedCharge?: ApiErrorMixedCharge;
+  canManageSelectedYard?: boolean;
 }> {
   try {
     const body: unknown = await response.json();
@@ -211,6 +220,7 @@ async function readErrorEnvelope(response: Response): Promise<{
           custodyLink: readCustodyLinkConflict(reason, details),
           releaseConflict: readReleaseConflict(response.status, reason, details),
           mixedCharge: readMixedCharge(response.status, reason, (error as { catalog_services?: unknown }).catalog_services),
+          canManageSelectedYard: readCanManageSelectedYard(response.status, reason, (body as { data?: unknown }).data),
         };
       }
     }

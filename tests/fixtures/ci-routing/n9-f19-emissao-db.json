@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-f19-emissao-db.test.ts",
+  "destination": "postgres",
+  "reason": "Mede prévia e reserva nas portas de NFS-e, autorização, efeitos persistidos e reconciliação da chave concorrente."
+}

@@ -395,11 +395,11 @@ export function ProcessoDossiePage() {
               void reloadStatement();
             }}
             returnProcessId={deriveReturnProcess(events, process.id)}
-            fiscalTrigger={process.status === "RELEASED" ? <NfseReleaseTrigger processId={process.id} lines={statement?.lines ?? null} /> : null}
+            fiscalTrigger={process.status === "RELEASED" ? <NfseReleaseTrigger processId={process.id} yardId={process.yardId} lines={statement?.lines ?? null} /> : null}
           />
           {/* B-NFSE-TELA (F3) — as notas fiscais de serviço do processo, logo depois da Liberação (referência
               `nfse-3opcoes.reference.html`); o painel segue a aparência da ficha. */}
-          <NfseProcessPanel processId={process.id} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance={appearance} />
+          <NfseProcessPanel processId={process.id} yardId={process.yardId} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance={appearance} />
           <ExitDocumentsPanel processId={process.id} context={context} />
         </>
       ),

@@ -783,6 +783,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/eligibility": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/pdf": {
   "classe": "LEITURA",
   "n": 1
