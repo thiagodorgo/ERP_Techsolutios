@@ -8,6 +8,9 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { createAuctionLotDispatchSendJobHandler } from "../src/modules/auction/auction-lot-send.job.js";
+import { issueLotLink, openLotLink } from "../src/modules/auction/auction-lot-link.js";
+import type { JobEnvelope } from "../src/infra/jobs/job.types.js";
 import { PrismaAuctionLotDispatchRepository } from "../src/modules/auction/auction-lot-dispatch-prisma.repository.js";
 import { AuctionLotDispatchService } from "../src/modules/auction/auction-lot-dispatch.service.js";
 import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser, type OrgFixture } from "./helpers/auth-identity-fixture.js";
@@ -122,3 +125,153 @@ async function cleanupDomain(admin: PrismaClient, tenantIds: readonly string[]):
     }
   });
 }
+
+
+test("worker repete falha temporária com a mesma tentativa e links válidos", async () => {
+  const tenantId = randomUUID();
+  const attemptId = randomUUID();
+  const downloadId = randomUUID();
+  const confirmId = randomUUID();
+  const now = new Date();
+  const download = await issueLotLink({ tenantId, tokenId: downloadId, kind: "DOWNLOAD", now });
+  const confirm = await issueLotLink({ tenantId, tokenId: confirmId, kind: "CONFIRM", now });
+  let attemptStatus = "PENDING";
+  let dispatchStatus = "SENDING";
+  let revoked = false;
+  const row = {
+    dispatch_id: randomUUID(), recipient_email: "leiloeiro@test.invalid", artifact_ref: "opaque/v1.zip", attempt_id: attemptId,
+    sender_email: "sender@test.invalid", cc_emails: [], subject: "Lote",
+    download_id: downloadId, download_hash: download.nonceHash, download_expires_at: download.expiresAt,
+    confirm_id: confirmId, confirm_hash: confirm.nonceHash, confirm_expires_at: confirm.expiresAt, has_withdrawn_lot: false,
+  };
+  const tx = {
+    $queryRaw: async () => attemptStatus === "PENDING" ? [row] : [],
+    $executeRaw: async (strings: TemplateStringsArray) => {
+      const sql = strings.join("?");
+      if (sql.includes("UPDATE auction_lot_dispatch_attempts")) attemptStatus = sql.includes("'SENT'") ? "SENT" : "FAILED";
+      if (sql.includes("UPDATE auction_lot_dispatch_tokens")) revoked = true;
+      if (sql.includes("UPDATE auction_lot_dispatches")) dispatchStatus = sql.includes("'SENT'") ? "SENT" : "FAILED";
+      return 1;
+    },
+  };
+  const client = { $transaction: async (fn: (arg: typeof tx) => unknown) => fn(tx) } as unknown as PrismaClient;
+  const messages: Array<{ to: string; text: string }> = [];
+  const handler = createAuctionLotDispatchSendJobHandler({ client, mailer: { send: async (message) => {
+    messages.push(message);
+    if (messages.length === 1) throw new Error("temporary");
+    return { messageId: "accepted" };
+  } } });
+  const job = { tenantId, attempts: 0, maxAttempts: 2 } as JobEnvelope;
+  await assert.rejects(() => handler({ attempt_id: attemptId }, job), /temporary/);
+  assert.equal(attemptStatus, "PENDING");
+  assert.equal(dispatchStatus, "SENDING");
+  assert.equal(revoked, false);
+  await handler({ attempt_id: attemptId }, { ...job, attempts: 1 });
+  assert.equal(attemptStatus, "SENT");
+  assert.equal(dispatchStatus, "SENT");
+  assert.equal(messages[0].to, messages[1].to);
+  for (const message of messages) {
+    const envelopes = [...message.text.matchAll(/\/links\/([^\s]+)/g)].map((match) => match[1]);
+    assert.equal(envelopes.length, 2);
+    const opened = await Promise.all(envelopes.map((envelope) => openLotLink(envelope, now)));
+    assert.deepEqual(opened.map((link) => link?.tokenId), [downloadId, confirmId]);
+    assert.deepEqual(opened.map((link) => link?.tenantId), [tenantId, tenantId]);
+  }
+  attemptStatus = "PENDING";
+  dispatchStatus = "SENDING";
+  revoked = false;
+  const failed = createAuctionLotDispatchSendJobHandler({ client, mailer: { send: async () => { throw new Error("temporary"); } } });
+  await assert.rejects(() => failed({ attempt_id: attemptId }, { ...job, attempts: 1 }), /temporary/);
+  assert.equal(attemptStatus, "FAILED");
+  assert.equal(dispatchStatus, "FAILED");
+  assert.equal(revoked, true);
+  attemptStatus = "PENDING";
+  dispatchStatus = "SENDING";
+  revoked = false;
+  row.has_withdrawn_lot = true;
+  let sent = false;
+  const withdrawn = createAuctionLotDispatchSendJobHandler({ client, mailer: { send: async () => { sent = true; return { messageId: "unexpected" }; } } });
+  await withdrawn({ attempt_id: attemptId }, job);
+  assert.equal(sent, false);
+  assert.equal(attemptStatus, "FAILED");
+  assert.equal(dispatchStatus, "FAILED");
+  assert.equal(revoked, true);
+});
+
+
+test("worker persiste retentativa e revogação no esgotamento", async () => {
+  const admin = createPrismaClient(connectionString!);
+  const role = await createEphemeralRole(admin, connectionString!);
+  const orgs: OrgFixture[] = [];
+  try {
+    const org = await organization(admin, "retry");
+    orgs.push(org);
+    const branchId = await branch(admin, org.tenantId, "retry");
+    const eventId = await event(admin, org, branchId);
+    const auctioneerId = await auctioneer(admin, org);
+    const repository = new PrismaAuctionLotDispatchRepository(role.client);
+    async function prepare() {
+      const dispatchId = await dispatch(admin, org, branchId, eventId, auctioneerId);
+      const now = new Date();
+      const downloadId = randomUUID();
+      const confirmId = randomUUID();
+      const download = await issueLotLink({ tenantId: org.tenantId, tokenId: downloadId, kind: "DOWNLOAD", now });
+      const confirm = await issueLotLink({ tenantId: org.tenantId, tokenId: confirmId, kind: "CONFIRM", now });
+      const attempt = await repository.createSendAttempt({
+        tenantId: org.tenantId, dispatchId, actorId: org.userId, senderEmail: "sender@test.invalid", ccEmails: [], subject: "Lote", resend: false,
+        downloadToken: { id: downloadId, hash: download.nonceHash, expiresAt: download.expiresAt },
+        confirmToken: { id: confirmId, hash: confirm.nonceHash, expiresAt: confirm.expiresAt },
+      });
+      return { dispatchId, attemptId: attempt.attemptId, downloadId, confirmId, now };
+    }
+    async function state(attemptId: string) {
+      return withTenantRls(role.client, org.tenantId, async (tx) => {
+        const attempts = await tx.$queryRaw<Array<{ status: string; dispatch_status: string }>>`
+          SELECT a.status, d.status AS dispatch_status FROM auction_lot_dispatch_attempts a
+          JOIN auction_lot_dispatches d ON d.tenant_id=a.tenant_id AND d.id=a.dispatch_id
+          WHERE a.tenant_id=${org.tenantId}::uuid AND a.id=${attemptId}::uuid`;
+        const tokens = await tx.$queryRaw<Array<{ id: string; revoked_at: Date | null }>>`
+          SELECT id::text, revoked_at FROM auction_lot_dispatch_tokens
+          WHERE tenant_id=${org.tenantId}::uuid AND attempt_id=${attemptId}::uuid ORDER BY kind`;
+        return { attempt: attempts[0], tokens };
+      });
+    }
+    const first = await prepare();
+    const messages: Array<{ to: string; text: string }> = [];
+    const handler = createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: { send: async (message) => {
+      messages.push(message);
+      if (messages.length === 1) throw new Error("temporary");
+      return { messageId: "accepted" };
+    } } });
+    const job = { tenantId: org.tenantId, attempts: 0, maxAttempts: 2 } as JobEnvelope;
+    await assert.rejects(() => handler({ attempt_id: first.attemptId }, job), /temporary/);
+    const pending = await state(first.attemptId);
+    assert.deepEqual(pending.attempt, { status: "PENDING", dispatch_status: "SENDING" });
+    assert.equal(pending.tokens.length, 2);
+    assert.ok(pending.tokens.every((token) => token.revoked_at === null));
+    await handler({ attempt_id: first.attemptId }, { ...job, attempts: 1 });
+    const sent = await state(first.attemptId);
+    assert.deepEqual(sent.attempt, { status: "SENT", dispatch_status: "SENT" });
+    assert.deepEqual(sent.tokens, pending.tokens);
+    assert.equal(messages[0].to, messages[1].to);
+    for (const message of messages) {
+      const envelopes = [...message.text.matchAll(/\/links\/([^\s]+)/g)].map((match) => match[1]);
+      assert.equal(envelopes.length, 2);
+      const opened = await Promise.all(envelopes.map((envelope) => openLotLink(envelope, first.now)));
+      assert.deepEqual(opened.map((link) => link?.tokenId), [first.downloadId, first.confirmId]);
+      assert.deepEqual(opened.map((link) => link?.tenantId), [org.tenantId, org.tenantId]);
+    }
+    const last = await prepare();
+    const failing = createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: { send: async () => { throw new Error("temporary"); } } });
+    await assert.rejects(() => failing({ attempt_id: last.attemptId }, { ...job, attempts: 1 }), /temporary/);
+    const exhausted = await state(last.attemptId);
+    assert.deepEqual(exhausted.attempt, { status: "FAILED", dispatch_status: "FAILED" });
+    assert.equal(exhausted.tokens.length, 2);
+    assert.ok(exhausted.tokens.every((token) => token.revoked_at !== null));
+  } finally {
+    await role.drop();
+    await cleanupDomain(admin, orgs.map((org) => org.tenantId));
+    await cleanupIdentityFixture(admin, orgs.map((org) => org.tenantId));
+    await admin.$disconnect();
+  }
+});

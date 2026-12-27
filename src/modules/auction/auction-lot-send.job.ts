@@ -344,12 +344,15 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
       text: `O lote está disponível por 7 dias.\nDownload: ${base}/portal/v1/auctioneer/links/${download.envelope}\nConfirmação: ${base}/portal/v1/auctioneer/links/${confirm.envelope}`,
     });
     const mailer = dependencies?.mailer ?? new DisabledAuctionLotMailer();
+    let accepted: { messageId: string };
     try {
-      const accepted = await mailer.send(message);
-      await markOutcome(prisma, tenantId, row, accepted);
+      accepted = await mailer.send(message);
     } catch (error) {
-      await markOutcome(prisma, tenantId, row, { errorCode: error instanceof Error ? error.message.slice(0, 80) : "mail_failed" });
+      if (job.attempts + 1 >= job.maxAttempts) {
+        await markOutcome(prisma, tenantId, row, { errorCode: error instanceof Error ? error.message.slice(0, 80) : "mail_failed" });
+      }
       throw error;
     }
+    await markOutcome(prisma, tenantId, row, accepted);
   };
 }

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/auction-lot-send-isolation-db.test.ts",
+  "destination": "postgres",
+  "reason": "A retentativa do envio depende de estados e revogação de tokens persistidos por organização."
+}
