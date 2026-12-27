@@ -66,7 +66,7 @@ if (!url) {
           ? new YardCashSessionService(uow, cash).open(actor, { yard_id: yard.id, opening_amount: 0 })
           : cash.open(actor, { yard_id: yard.id, account_id: account.id, opening_amount: 0 });
       };
-      const remove = (client: PrismaClient) => new RlsPrismaYardRepository(client).updateYard({ tenantId: tenant.id, yardId: yard.id, financialAccountId: null, accountLink: { actorUserId: user.id, confirmShared: false } });
+      const remove = (client: PrismaClient) => new RlsPrismaYardRepository(client).updateYard({ tenantId: tenant.id, yardId: yard.id, active: false, financialAccountId: null, accountLink: { actorUserId: user.id, confirmShared: false } });
       const leader = first === "open" ? open(wrap(true)) : remove(wrap(true));
       await heldPromise;
       const follower = first === "open" ? remove(wrap(false)) : open(wrap(false));

@@ -7,7 +7,8 @@ import {
   type EffectiveUserAccessScope,
 } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
-import { sharedAccountError, type YardRepository } from "./yard.repository.js";
+import { LIVE_INTENT_STATUSES } from "../impound-payments/impound-payment.types.js";
+import { assertYardAccountOnUpdate, sharedAccountError, yardAccountInUseByOnlinePayment, type YardRepository } from "./yard.repository.js";
 import type {
   AllocateSpotInput,
   CreateYardAreaInput,
@@ -379,7 +380,7 @@ export class PrismaYardRepository implements YardRepository {
 const anyUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type AccountTarget = { readonly yardId: string } | { readonly branchId: string };
-type LockedAccountTarget = { readonly id: string | null; readonly branch_id: string | null; readonly financial_account_id: string | null };
+type LockedAccountTarget = { readonly id: string | null; readonly branch_id: string | null; readonly financial_account_id: string | null; readonly active: boolean };
 type LinkedYardRow = { readonly id: string; readonly branch_id: string | null; readonly name: string };
 type AccountCheck = { readonly previousAccountId: string | null; readonly newAccountId: string | null; readonly shared: boolean };
 type AccountChange = AccountCheck & { readonly tenantId: string; readonly yardId: string; readonly actorUserId: string };
@@ -394,7 +395,20 @@ async function withAccountCheck<T extends Yard | undefined>(
 ): Promise<T> {
   const link = input.accountLink;
   if (input.financialAccountId !== undefined && link === undefined) throw accountCheckMissing(); // sem conferencia
-  const check = link ? await checkAccountLink(tx, input.tenantId, target, input.financialAccountId ?? null, link) : undefined;
+  const current = link || ("yardId" in target && input.active === true)
+    ? await lockAccountTarget(tx, input.tenantId, target)
+    : undefined;
+  if (link && !current) throw yardNotFound();
+  if (current && "yardId" in target) {
+    assertYardAccountOnUpdate(
+      { active: current.active, financialAccountId: current.financial_account_id ?? undefined },
+      input.active,
+      input.financialAccountId,
+    );
+  }
+  const check = link && current
+    ? await checkAccountLink(tx, input.tenantId, current, input.financialAccountId ?? null, link)
+    : undefined;
   const yard = await write();
   if (check && yard && link) {
     const change: AccountChange = { ...check, tenantId: input.tenantId, yardId: yard.id, actorUserId: link.actorUserId };
@@ -409,12 +423,10 @@ async function withAccountCheck<T extends Yard | undefined>(
 async function checkAccountLink(
   tx: Prisma.TransactionClient,
   tenantId: string,
-  target: AccountTarget,
+  current: LockedAccountTarget,
   accountId: string | null,
   { actorUserId, confirmShared }: YardAccountLink,
 ): Promise<AccountCheck | undefined> {
-  const current = await lockAccountTarget(tx, tenantId, target);
-  if (!current) throw yardNotFound();
   if (accountId === current.financial_account_id) return; // conta igual
 
   if (!anyUuid.test(actorUserId)) throw yardNotFound();
@@ -444,6 +456,15 @@ async function checkAccountLink(
     if (openCharge) throw new YardError(409, "YARD_ACCOUNT_IN_USE", "yard_account_in_use", "A conta do pátio está em uso por uma cobrança aberta.");
     const settlement = await tx.financialEntry.findFirst({ where: { tenant_id: tenantId, yard_id: current.id, account_id: current.financial_account_id, deleted_at: null, OR: [{ title_id: { not: null } }, { settlement_batch_id: { not: null } }] }, select: { id: true } });
     if (settlement) throw new YardError(409, "YARD_ACCOUNT_IN_USE", "yard_account_in_use", "A conta do pátio está em uso por uma liquidação.");
+    const onlinePayment = await tx.impoundPaymentIntent.findFirst({
+      where: {
+        tenant_id: tenantId,
+        process: { yard_id: current.id },
+        OR: [{ status: { in: [...LIVE_INTENT_STATUSES] } }, { held_amount: { gt: 0 } }],
+      },
+      select: { id: true },
+    });
+    if (onlinePayment) throw yardAccountInUseByOnlinePayment();
   }
   if (accountId === null) return { ...change, shared: false };
 
@@ -484,9 +505,9 @@ async function lockAccountTarget(
   tenantId: string,
   target: AccountTarget,
 ): Promise<LockedAccountTarget | undefined> {
-  if ("branchId" in target) return { id: null, branch_id: target.branchId, financial_account_id: null };
+  if ("branchId" in target) return { id: null, branch_id: target.branchId, financial_account_id: null, active: false };
   const yards = await tx.$queryRaw<LockedAccountTarget[]>`
-    SELECT id, branch_id, financial_account_id FROM yards
+    SELECT id, branch_id, financial_account_id, active FROM yards
     WHERE tenant_id = ${tenantId}::uuid AND id = ${target.yardId}::uuid
     FOR NO KEY UPDATE /* patio-conta yard-lock */
   `;

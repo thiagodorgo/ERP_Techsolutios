@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 
+import type { FinancialAccount } from "../financial-accounts/financial-account.types.js";
+import { withMemoryYardLock } from "../yard/yard.repository.js";
+
 import {
   ImpoundPaymentError,
+  LIVE_INTENT_STATUSES,
   LIVE_LINK_STATUSES,
   type ImpoundPaymentIntent,
   type ImpoundPaymentRef,
@@ -18,7 +22,10 @@ import {
 
 // O que se faz SOB a trava do processo (FOR UPDATE do processo no Prisma; fila por processo na memória). Tudo no mesmo
 // `tx`: a leitura do estado do processo, o devido capado, as irmãs, e as gravações da intenção, da referência e da fila.
+export type YardPaymentAccount = Pick<FinancialAccount, "currency" | "isActive" | "status">;
+
 export interface IntentWriteScope {
+  findYardAccount(): Promise<YardPaymentAccount | undefined>;
   loadReleaseState(): Promise<ProcessReleaseState | undefined>;
   settleableDue(): Promise<SettleableDue | undefined>;
   listByProcess(): Promise<readonly ImpoundPaymentIntent[]>;
@@ -45,11 +52,13 @@ export interface ImpoundPaymentRepository {
 
 // As leituras de OUTROS donos (processo e liberação: impound/release; devido: charging) que a memória usa.
 export type MemoryImpoundPaymentSources = {
+  readonly findYardAccount: (tenantId: string, yardId: string) => Promise<YardPaymentAccount | undefined>;
   readonly processState: (tenantId: string, processId: string) => Promise<ProcessReleaseState | undefined>;
   readonly settleableDue: (tenantId: string, processId: string) => Promise<SettleableDue | undefined>;
 };
 
 const LIVE_LINK = new Set<string>(LIVE_LINK_STATUSES);
+const LIVE_INTENT = new Set<string>(LIVE_INTENT_STATUSES);
 
 export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepository {
   private readonly intents = new Map<string, ImpoundPaymentIntent>();
@@ -74,6 +83,19 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
       .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime());
   }
 
+  async hasOutstandingForYard(tenantId: string, yardId: string): Promise<boolean> {
+    const processIds = new Set<string>();
+    for (const intent of this.intents.values()) {
+      if (intent.tenantId === tenantId && (LIVE_INTENT.has(intent.status) || intent.heldCents > 0)) {
+        processIds.add(intent.processId);
+      }
+    }
+    for (const processId of processIds) {
+      if ((await this.sources.processState(tenantId, processId))?.yardId === yardId) return true;
+    }
+    return false;
+  }
+
   async findLiveByProcess(tenantId: string, processId: string): Promise<ImpoundPaymentIntent | undefined> {
     return (await this.listByProcess(tenantId, processId)).find((intent) => LIVE_LINK.has(intent.status));
   }
@@ -96,7 +118,8 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     const run = previous.catch(() => undefined).then(async () => {
       const state = await this.sources.processState(tenantId, processId);
       if (!state) return undefined;
-      return work(this.scopeFor(tenantId, processId));
+      const scope = this.scopeFor(tenantId, processId, state.yardId);
+      return state.yardId ? withMemoryYardLock(tenantId, state.yardId, () => work(scope)) : work(scope);
     });
     this.locks.set(key, run);
     return run;
@@ -130,8 +153,9 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     this.locks.clear();
   }
 
-  private scopeFor(tenantId: string, processId: string): IntentWriteScope {
+  private scopeFor(tenantId: string, processId: string, yardId: string | undefined): IntentWriteScope {
     return {
+      findYardAccount: async () => yardId ? this.sources.findYardAccount(tenantId, yardId) : undefined,
       loadReleaseState: () => this.sources.processState(tenantId, processId),
       settleableDue: () => this.sources.settleableDue(tenantId, processId),
       listByProcess: () => this.listByProcess(tenantId, processId),

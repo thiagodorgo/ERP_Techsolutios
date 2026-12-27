@@ -296,6 +296,7 @@ if (!connectionString) {
 
   test("T-PC-02 restrito não retira a conta, e usa a de outro pátio dele", async () => {
     const w = await seedWorld("t02");
+    await admin.yard.updateMany({ where: { tenant_id: w.tenantId, id: { in: [w.p1, w.p2] } }, data: { active: false } });
     for (const body of [{ financial_account_id: null }, { financialAccountId: null }, { financial_account_id: "" }]) {
       const reply = await patch(w.r1, w.p1, body);
       assert.equal(reply.status, 403, `${JSON.stringify(body)}: ${JSON.stringify(reply.body)}`);
@@ -374,6 +375,7 @@ if (!connectionString) {
 
   test("T-PC-04 a troca e o registro nascem juntos", async () => {
     const w = await seedWorld("t04");
+    await admin.yard.update({ where: { id: w.p1 }, data: { active: false } });
     const changed = await patch(w.org, w.p1, { financial_account_id: w.livre });
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
     const created = await create(w.org, w.f1, { financial_account_id: w.c1 });
@@ -515,6 +517,7 @@ if (!connectionString) {
 
   test("T-PC-09 conta sem conferência não grava", async () => {
     const w = await seedWorld("t09");
+    await admin.yard.update({ where: { id: w.p1 }, data: { active: false } });
     const { RlsPrismaYardRepository } = await import("../src/modules/yard/yard-prisma.repository.js");
     const repository = new RlsPrismaYardRepository(role!.client);
     const refused = (error: any) => error?.reason === "account_check_missing" && error?.statusCode === 500;

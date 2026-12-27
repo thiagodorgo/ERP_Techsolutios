@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
+
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
@@ -74,8 +77,15 @@ function resetAll(): void {
 async function activeProcess(tenantId: string, t0: Date, cap: DailyCap): Promise<string> {
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId, name: "Conta de teste", kind: "cash", currency: "BRL", openingBalance: 0, status: "active",
+  });
+  const yard = await getMemoryYardRepositoryForTests().createYard({
+    tenantId, name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo", financialAccountId: account.id,
+  });
   const process = await impound.openFromRemovalAtomic({
     tenantId,
+    yardId: yard.id,
     serviceOrderId: randomUUID(),
     profileId,
     originAuthority: "Autoridade solicitante",
@@ -174,8 +184,10 @@ async function overAccruedReleaseInProgress(tenantId: string): Promise<string> {
 }
 
 function fakeRepository(state: { processStatus: string; activeReleaseKind?: "STANDARD" | "FOR_REPAIR" } | undefined, dueCents = 35_000) {
+  const yardId = randomUUID();
   return new InMemoryImpoundPaymentRepository({
-    processState: async () => state,
+    findYardAccount: async () => ({ status: "active", isActive: true, currency: "BRL" }),
+    processState: async () => state && { ...state, yardId },
     settleableDue: async () => ({ dueCents, overAccruedUnreconciled: false, currency: "BRL" }),
   });
 }
@@ -384,6 +396,7 @@ test("T-ISO-1 · R-ISO: o serviço lança TenantRowsLeakError quando o repositó
     withProcessLock: async (_tenantId, _processId, work) =>
       work({
         loadReleaseState: async () => IN_RELEASE,
+        findYardAccount: async () => undefined,
         settleableDue: async () => ({ dueCents: 35_000, overAccruedUnreconciled: false, currency: "BRL" }),
         listByProcess: async () => [rowOfB],
         findByClientAction: async () => undefined,

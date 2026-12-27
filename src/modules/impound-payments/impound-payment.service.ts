@@ -5,12 +5,14 @@ import { assertRowsBelongToTenant } from "../../database/rls.js";
 import { ChargeService, getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
 import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../impound/impound.types.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import { SplitAmountMismatchError, SplitDestinationInvalidError } from "../subscription-billing/providers/payment/payment-errors.js";
 import { ProviderTariffError } from "../subscription-billing/providers/provider-tariff.service.js";
+import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { ImpoundPaymentLedgerError, buildLedgerSnapshot, type ImpoundPaymentLedgerSnapshot } from "./impound-payment-ledger.service.js";
 import {
   InMemoryImpoundPaymentRepository,
@@ -187,6 +189,11 @@ export class ImpoundPaymentService {
       // (f) a conta resolvida tem os três meios (P-REC-1).
       if (!PAYMENT_METHODS.every((method) => resolution.methods.includes(method))) {
         throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "The payment account does not offer Pix, credit and debit.");
+      }
+
+      const yardAccount = await scope.findYardAccount();
+      if (!yardAccount || !yardAccount.isActive || yardAccount.status !== "active" || yardAccount.currency !== "BRL") {
+        throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "yard_account_missing", "A conta financeira do pátio precisa estar apta a receber pagamentos on-line.");
       }
 
       // (g) intenção `pending` + referência global + linha da fila, no mesmo `tx`. Corpo da fila: só ids e a referência
@@ -384,6 +391,11 @@ function memorySources(): MemoryImpoundPaymentSources {
       return { processStatus: process.status, activeReleaseKind: view?.release.kind, yardId: process.yardId };
     },
     settleableDue: (tenantId, processId) => charges.getSettleableDueCents(tenantId, processId),
+    findYardAccount: async (tenantId, yardId) => {
+      const yard = await getMemoryYardRepositoryForTests().findYardById(tenantId, yardId);
+      if (!yard?.financialAccountId) return undefined;
+      return getMemoryFinancialAccountRepositoryForTests().findById(tenantId, yard.financialAccountId);
+    },
   };
 }
 

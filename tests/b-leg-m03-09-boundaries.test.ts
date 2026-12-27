@@ -71,8 +71,10 @@ function orgPort(methods = PAYMENT_METHODS): PaymentConnectionPort {
   return { resolve: async (tenantId) => ({ ok: true, account: { scope: "organization", connectionId, ownerTenantId: tenantId }, provider: "asaas", methods }) };
 }
 function fakeRepo() {
+  const yardId = randomUUID();
   return new InMemoryImpoundPaymentRepository({
-    processState: async () => IN_RELEASE,
+    findYardAccount: async () => ({ status: "active", isActive: true, currency: "BRL" }),
+    processState: async () => ({ ...IN_RELEASE, yardId }),
     settleableDue: async () => ({ dueCents: 35_000, overAccruedUnreconciled: false, currency: "BRL" }),
   });
 }

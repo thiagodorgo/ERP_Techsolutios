@@ -6,7 +6,7 @@ import { ChargeService } from "../charging/charge.service.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
-import type { ImpoundPaymentRepository, IntentWriteScope } from "./impound-payment.repository.js";
+import type { ImpoundPaymentRepository, IntentWriteScope, YardPaymentAccount } from "./impound-payment.repository.js";
 // B-LEG-M03-05 (05b-1-R2, R2.4 item 4) — o livro grava no MESMO `tx` (`writeLedgerInTx`). O repositório do livro com transação
 // PRÓPRIA (`PrismaImpoundPaymentLedgerRepository`) é o que a mutação M-R2-03 troca aqui: importado para a mutação medir a
 // propriedade (atomicidade), não um ReferenceError.
@@ -198,6 +198,7 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
       const charges = new ChargeService(new PrismaChargeRepository(tx), NO_TARIFF);
       const releases = new PrismaReleaseRepository(tx);
       return work({
+        findYardAccount: () => findYardAccount(tx, tenantId, locked.yardId),
         loadReleaseState: async () => {
           const view = await releases.getActiveReleaseView(tenantId, processId);
           return { processStatus: locked.status, activeReleaseKind: view?.release.kind, yardId: locked.yardId };
@@ -224,6 +225,27 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
       });
     });
   }
+}
+
+// A troca do vínculo e a inativação da conta esperam até a intenção e a fila terminarem de gravar.
+async function findYardAccount(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  yardId: string | undefined,
+): Promise<YardPaymentAccount | undefined> {
+  if (!yardId) return undefined;
+  const [yard] = await tx.$queryRaw<Array<{ financial_account_id: string | null }>>`
+    SELECT financial_account_id FROM yards
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid
+    FOR SHARE
+  `;
+  if (!yard?.financial_account_id) return undefined;
+  const [account] = await tx.$queryRaw<YardPaymentAccount[]>`
+    SELECT currency, is_active AS "isActive", status FROM financial_accounts
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${yard.financial_account_id}::uuid
+    FOR SHARE
+  `;
+  return account;
 }
 
 // B-LEG-M03-05 (05b-1-R2) — falha ao gravar o livro: a recusa tipada do livro mantém o código; o resto (gatilho, rede, banco)
