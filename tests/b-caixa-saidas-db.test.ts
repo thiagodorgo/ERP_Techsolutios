@@ -540,3 +540,77 @@ test("T-CAIXA-CORRIGE-RECUSA: exige sessão fechada, motivo e autorização; seg
     http.server.close();
   }
 });
+
+// CONCERTO G1 (j1saidaerradafechada-2712) — D-DONO-2712-SAIDA-ERRADA-GAVETA-FECHADA é literal: SÓ o
+// Financeiro corrige. A chave financial_entries:reverse sozinha não basta (tenant_admin também a recebe
+// por role_permissions): a rota exige um dos perfis do Financeiro — `finance` (canônico) ou
+// `legacy_finance` (o Financeiro trazido do sistema antigo). Qualquer outro perfil, mesmo com a chave,
+// recebe 403 com motivo próprio (`finance_profile_required`); sem a chave, vale o 403 do portão existente.
+test("T-CAIXA-CORRIGE-PERFIL: finance e legacy_finance corrigem; tenant_admin com a chave e gestor sem ela recebem 403", { timeout: 180_000 }, async () => {
+  const fx = await fixtureCorrecao("corrige-perfil");
+  const http = await startCorrecaoHttp();
+  try {
+    const limit = new CashOutLimitService(new PrismaCashOutLimitUow(role!.client));
+    await limit.write(fx.balcaoActor, { limit_cents: 100_000 });
+    // A gaveta abre com R$ 50: quatro retiradas de R$ 10 cabem no numerário (o limite do dia foi elevado).
+    const paidFin = await fx.register("10.00", "Banco");
+    const paidLegacy = await fx.register("10.00", "Conta");
+    const paidAdmin = await fx.register("10.00", "Outro destino");
+    const paidGestor = await fx.register("10.00", "Quarto destino");
+    assert.deepEqual([paidFin.status, paidLegacy.status, paidAdmin.status, paidGestor.status], ["paid", "paid", "paid", "paid"]);
+    assert.ok(paidFin.entryId && paidLegacy.entryId && paidAdmin.entryId && paidGestor.entryId);
+    const frozen = await fecharGaveta(fx.session.id, fx.org.userId);
+
+    // Usuário com papel de sistema global (tenant_id null, provisionado no before) e alcance de pátio.
+    const usuarioComPapelGlobal = async (key: string, name: string) => {
+      const user = await admin.user.create({ data: { tenant_id: fx.org.tenantId, name, email: `${key}-${fx.slug}@example.test`, status: "active" } });
+      const globalRole = await admin.role.findFirstOrThrow({ where: { key, tenant_id: null } });
+      await admin.userRoleAssignment.create({ data: { tenant_id: fx.org.tenantId, user_id: user.id, role_id: globalRole.id } });
+      await admin.userAccessScope.create({ data: { tenant_id: fx.org.tenantId, user_id: user.id, scope_type: "YARD", yard_id: fx.yard.id, created_by: fx.org.userId, updated_by: fx.org.userId } });
+      return user;
+    };
+    const legacyUser = await usuarioComPapelGlobal("legacy_finance", "Financeiro Antigo");
+    const orgAdmin = await usuarioComPapelGlobal("tenant_admin", "Administrador");
+    const gestor = await usuarioComPapelGlobal("manager", "Gestor");
+    const tokenDe = async (user: { id: string; email: string }, key: string) => http.token(user.id, fx.org.tenantId, user.email, [key]);
+    const caminho = (id: string) => `/api/v1/yard-cash-sessions/cash-outs/${id}/finance-reverse`;
+
+    // tenant_admin TEM financial_entries:reverse, mas não é perfil do Financeiro: 403 com motivo próprio, nada gravado.
+    const adminReply = await http.post(caminho(paidAdmin.id), await tokenDe(orgAdmin, "tenant_admin"), { reason: "Tentativa do administrador" });
+    assert.equal(adminReply.status, 403);
+    assert.equal(adminReply.body.error.reason, "finance_profile_required");
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: fx.org.tenantId, reversal_of: paidAdmin.entryId } }), 0);
+    assert.equal((await admin.cashOutRequest.findUniqueOrThrow({ where: { id: paidAdmin.id } })).status, "paid");
+
+    // manager (gestor) nem tem a chave: 403 do portão existente (permission_required), nada gravado.
+    const gestorReply = await http.post(caminho(paidGestor.id), await tokenDe(gestor, "manager"), { reason: "Tentativa do gestor" });
+    assert.equal(gestorReply.status, 403);
+    assert.equal(gestorReply.body.error.reason, "permission_required");
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: fx.org.tenantId, reversal_of: paidGestor.entryId } }), 0);
+    assert.equal((await admin.cashOutRequest.findUniqueOrThrow({ where: { id: paidGestor.id } })).status, "paid");
+
+    // legacy_finance — o Financeiro do sistema antigo: autorizado; inverso com a SUA autoria, fora da gaveta.
+    const legacyReply = await http.post(caminho(paidLegacy.id), await tokenDe(legacyUser, "legacy_finance"), { reason: "Correção do Financeiro antigo" });
+    assert.equal(legacyReply.status, 200, JSON.stringify(legacyReply.body));
+    assert.equal(legacyReply.body.data.status, "cancelled");
+    const legacyCounter = await admin.financialEntry.findUniqueOrThrow({ where: { id: legacyReply.body.data.counterEntryId } });
+    assert.equal(legacyCounter.created_by, legacyUser.id);
+    assert.equal(legacyCounter.cash_session_id, null);
+    assert.equal(legacyCounter.reversal_of, paidLegacy.entryId);
+
+    // finance — perfil canônico: autorizado, mesmo desenho (autoria do financeiro autenticado, fora da gaveta).
+    const finReply = await http.post(caminho(paidFin.id), await tokenDe(fx.financeUser, "finance"), { reason: "Correção do Financeiro" });
+    assert.equal(finReply.status, 200, JSON.stringify(finReply.body));
+    assert.equal(finReply.body.data.status, "cancelled");
+    const finCounter = await admin.financialEntry.findUniqueOrThrow({ where: { id: finReply.body.data.counterEntryId } });
+    assert.equal(finCounter.created_by, fx.financeUser.id);
+    assert.equal(finCounter.cash_session_id, null);
+    assert.equal(finCounter.reversal_of, paidFin.entryId);
+
+    // O fechamento congelado ficou intacto e a gaveta fechada guarda só os 4 lançamentos originais.
+    assert.deepEqual(await admin.financialCashSession.findUniqueOrThrow({ where: { id: fx.session.id } }), frozen);
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: fx.org.tenantId, cash_session_id: fx.session.id } }), 4);
+  } finally {
+    http.server.close();
+  }
+});
