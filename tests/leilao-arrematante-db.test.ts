@@ -42,6 +42,10 @@ test("arrematante: repositorio respeita permissao e organizacao", async (t) => {
 
 test("arrematante: guardado e nao vaza", async (t) => {
   assert.ok(url, "DATABASE_URL obrigatória");
+  const { env } = await import("../src/config/env.js");
+  const originalPersistence = env.CORE_SAAS_PERSISTENCE;
+  env.CORE_SAAS_PERSISTENCE = "prisma";
+  t.after(() => { env.CORE_SAAS_PERSISTENCE = originalPersistence; });
   const client = createPrismaClient(url);
   const { default: express } = await import("express");
   const { once } = await import("node:events");
