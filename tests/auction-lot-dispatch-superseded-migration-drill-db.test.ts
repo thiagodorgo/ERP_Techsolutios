@@ -7,7 +7,7 @@ import test from "node:test";
 import { Client } from "pg";
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
-const migration = "20270106144000_auction_lot_dispatch_superseded";
+const migration = "20270106151800_auction_lot_dispatch_superseded";
 
 test("migração SUPERSEDED: prefixos são atômicos, volta protege históricos e reaplicação preserva dados", async () => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório");
