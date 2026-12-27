@@ -388,6 +388,13 @@ export class ChargeError extends Error {
   }
 }
 
+export class SettlementBlockedByStuckNfseError extends ChargeError {
+  constructor(readonly count: number) {
+    super(422, "CHARGE_FISCAL_NFSE_STUCK", "fiscal_nfse_stuck",
+      "Há NFS-e em processamento há pelo menos dois dias neste pátio.");
+  }
+}
+
 // B-LEG-M03-03b — lançamento COM item do catálogo (POST …/charges com serviceCatalogId). O serviço resolve a
 // tarifa, a modalidade e os termos do catálogo; o REPOSITÓRIO lê a base do teto SOB a trava do processo e aplica
 // R-1 a R-3 por applyItemTerms (charge.item-terms.ts) na MESMA transação em que grava a linha.
@@ -828,6 +835,7 @@ export type SettlementUnitContext = {
   /** B-LEG-M03-03r — recorte de pátio do ator decidido NA transação, depois da trava do processo e antes do replay. */
   // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio, lida sob a mesma trava (a baixa só usa essa conta).
   assertActorScopeAfterProcessLock(actor: ChargeActorContext, process: SettlementProcessRef): Promise<ChargeLockedYardScope>;
+  countStuckNfse(tenantId: string, yardId: string, now: Date): Promise<number>;
   /** D7 — rito fiscal obrigatório antes de estornar COM nota fiscal viva (fail-closed 422). */
   assertFiscalRitoBeforeReversal(tenantId: string, processId: string): Promise<void>;
   /** F2b — fotografia do recibo v2: processo, pátio/fuso, filial/timbre, pagador e limites, lidos NESTA transação. */

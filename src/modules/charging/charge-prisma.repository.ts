@@ -1767,6 +1767,10 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
         },
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
+        async countStuckNfse(tenant, yardId, now) {
+          const { countStuckNfseInTx } = await import("../fiscal/fiscal-document-prisma.repository.js");
+          return countStuckNfseInTx(tx, tenant, yardId, now);
+        },
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),
         ...withReceiptEntryNotice(new PrismaManualSettlementStore(tx), async (tenant, processId, catalogIds) =>
           loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds, await new YardTransferReader(tx).entryTimezone(tenant, processId))),

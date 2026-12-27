@@ -7,6 +7,7 @@ import type { UserNameResolver } from "../core-saas/users/user-name-resolver.js"
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { ChargeController, type ChargeServiceResolver } from "./charge.controller.js";
 import { createDefaultChargeService } from "./charge.service.js";
+import { SettlementBlockedByStuckNfseError } from "./charge.types.js";
 import { LOGO_MAX_BYTES } from "../branches/branch.service.js";
 import { sendVerifiedLogoFile } from "../evidence/serve-verified-file.js";
 import { M03_POWER_PERMISSIONS, M03_SCREEN_PERMISSIONS } from "./m03-access.contract.js";
@@ -137,7 +138,7 @@ export function createChargeRouter(
     requirePermission(CHARGING_PERMISSIONS.settle), // SETTLEMENT_PREVIEW_POWER
     requirePermission(M03_SCREEN_PERMISSIONS.settlement), // SETTLEMENT_PREVIEW_SCREEN
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, await controller.settlementPreview(request));
+      await sendCounterSettlementResult(response, controller.settlementPreview(request));
     }),
   );
   // Ω5P PR-10a — QUITAÇÃO manual (charging:settle). Path de 4 segmentos — sem colisão com /charges (POST create),
@@ -147,7 +148,7 @@ export function createChargeRouter(
     requirePermission(CHARGING_PERMISSIONS.settle),
     requirePermission(M03_SCREEN_PERMISSIONS.settlement),
     handleAsyncRoute(async (request, response) => {
-      sendResult(response, await controller.settle(request));
+      await sendCounterSettlementResult(response, controller.settle(request));
     }),
   );
   // B-LEG-M03-04d — lista de recibos de quitação do processo: os MESMOS dois guards da leitura por id.
@@ -190,6 +191,16 @@ export function createChargeRouter(
   );
 
   return router;
+}
+
+async function sendCounterSettlementResult(response: Response, result: Promise<ControllerResult>): Promise<void> {
+  try {
+    sendResult(response, await result);
+  } catch (error) {
+    if (!(error instanceof SettlementBlockedByStuckNfseError)) throw error;
+    const { statusCode, code, reason, message, count } = error;
+    response.status(statusCode).json({ error: { code, reason, message, count } });
+  }
 }
 
 function sendResult(response: Response, result: ControllerResult): void {
