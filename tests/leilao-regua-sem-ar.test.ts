@@ -14,6 +14,8 @@ import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/
 import type { ImpoundRepository } from "../src/modules/impound/impound.repository.js";
 import type { ImpoundProcess, ProcessLegalRestriction } from "../src/modules/impound/impound.types.js";
 
+import { LEITOR_DA_EMPRESA_INTEIRA } from "./helpers/whole-company-access.js";
+
 const DAY = 86_400_000;
 const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: [], permissions: [] };
 const auctionOn = new Date(Date.now() + 3 * DAY).toISOString().slice(0, 10);
@@ -64,7 +66,7 @@ async function listFixture(candidates: AuctionEligibilityCandidateData[]) {
     branchId: null, name: "Leilão", auctionOn: new Date(auctionOn), edictOn: null,
     classification: "SCRAP", legacyClassificationLabel: null,
   });
-  const service = new AuctionEventService(repo, undefined, async () => candidates, async () => null);
+  const service = new AuctionEventService(repo, LEITOR_DA_EMPRESA_INTEIRA, async () => candidates, async () => null);
   return { event, service, async list(processId: string) {
     const { items } = await service.listEligible(actor, event.id, { process_id: processId, offset: 0, limit: 1 });
     assert.equal(items.length, 1);
