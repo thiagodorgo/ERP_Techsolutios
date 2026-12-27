@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m11-09-permission-mapping-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere a decisão de revisão de autoridade gravada e relida no repositório Prisma e a ausência de usuário criado na organização."
+}

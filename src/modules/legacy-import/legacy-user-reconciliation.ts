@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { LegacyArchiveJsonValue } from "../legacy-archive/legacy-archive.types.js";
+import { isLegacyAuthorityUser } from "./legacy-permission-mapping.js";
 
 export const LEGACY_USER_COLUMNS = [
   "us_id", "us_cod", "us_nome", "us_email", "us_status", "us_fantasia", "us_id_depto",
@@ -72,7 +73,7 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
       && activity.occurredAt >= cutoffAt
       && activity.occurredAt <= context.cutoverAt,
   );
-  const authority = isMarked(row.us_autoridade) || isMarked(row.us_id_s2p);
+  const authority = isLegacyAuthorityUser(row);
   const organizationMappingApproved = Boolean(
     context.organizationMapping?.approvedByRole === "group_admin"
       && context.organizationMapping.bothCompaniesResolved
@@ -99,19 +100,23 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
   if (!organizationMappingApproved) {
     return decision(base, "scope_pending", "organization_mapping_unresolved", "approve_organization_mapping");
   }
-  if (!context.permissionMappingResolved) {
+  const deleted = isMarked(row.us_apagado);
+  const historical = deleted || !isMarked(row.us_status);
+  const blockedAuthority = authority && historical;
+  if (authority && !historical && !recent) {
+    return decision(base, "authority_review", "authority_without_recent_proof", "review_authority_individually");
+  }
+  if (!blockedAuthority && !context.permissionMappingResolved) {
     return decision(base, "permission_pending", "permission_mapping_unresolved", "review_permissions");
   }
-  if (!context.operationalScopeResolved) {
+  if (!blockedAuthority && !context.operationalScopeResolved) {
     return decision(base, "scope_pending", "operational_scope_unresolved", "review_operational_scope");
   }
-  if (!isMarked(row.us_status) || isMarked(row.us_apagado)) {
-    return decision(base, "blocked_historical", isMarked(row.us_apagado) ? "legacy_deleted" : "legacy_inactive", "request_reactivation_review");
+  if (historical) {
+    return decision(base, "blocked_historical", deleted ? "legacy_deleted" : "legacy_inactive", "request_reactivation_review");
   }
   if (!recent) {
-    return authority
-      ? decision(base, "authority_review", "authority_without_recent_proof", "review_authority_individually")
-      : decision(base, "blocked_historical", "outside_activity_window", "request_reactivation_review");
+    return decision(base, "blocked_historical", "outside_activity_window", "request_reactivation_review");
   }
   return decision(base, "awaiting_invitation", "eligible_recent_activity", "invite_in_m11_05");
 }
