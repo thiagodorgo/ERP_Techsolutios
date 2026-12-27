@@ -250,15 +250,16 @@ export function PayoutRuleModal({ recipients, everyone, yardId, timezone, contex
   const [day, setDay] = useState(today);
   const [errors, setErrors] = useState<Errors>({});
   const [problem, setProblem] = useState<{ readonly title: string; readonly text: string } | null>(null);
-  const [draftId, setDraftId] = useState<string | null>(null);
+  // O rascunho já criado, junto do que foi enviado para criá-lo: o reenvio sai daqui, nunca do formulário.
+  const [draft, setDraft] = useState<{ readonly id: string; readonly input: Parameters<typeof createPayoutRuleDraft>[2] } | null>(null);
   const [blocked, setBlocked] = useState(false);
   // A regra que nasceu com a janela aberta. Só se troca depois de vista e confirmada, e o servidor confere que é ela.
   const [replacing, setReplacing] = useState<PayoutRule | null>(null);
   const [agreed, setAgreed] = useState(false);
   const { saving, run } = useSaving();
   const percentage = parsePayoutPercentage(typed);
-  // Com o rascunho criado, os campos travam: o que será ativado é o que já foi gravado, não o que se digitar depois.
-  const locked = draftId !== null || blocked;
+  // Os campos travam desde o envio e seguem travados com o rascunho criado: o que será ativado é o que já foi gravado.
+  const locked = saving || draft !== null || blocked;
 
   function askToReplace(current: PayoutRule | null) {
     setReplacing(current);
@@ -267,7 +268,7 @@ export function PayoutRuleModal({ recipients, everyone, yardId, timezone, contex
     onStale();
   }
 
-  function submit() {
+  function readForm(): Parameters<typeof createPayoutRuleDraft>[2] | null {
     const effectiveFrom = payoutDayToIso(day, timezone);
     const sentReason = reason.trim();
     const found: Errors = {
@@ -276,12 +277,19 @@ export function PayoutRuleModal({ recipients, everyone, yardId, timezone, contex
       motivo: sentReason ? undefined : "Informe o motivo.",
       vigencia: !effectiveFrom ? "Informe o início da vigência." : day > payoutToday(timezone) ? "Use hoje ou uma data anterior." : undefined,
     };
-    setProblem(null);
     setErrors(found);
-    if (Object.values(found).some(Boolean) || percentage === null || !effectiveFrom) return;
+    if (Object.values(found).some(Boolean) || percentage === null || !effectiveFrom) return null;
+    return { scope: "YARD", recipientId, percentage, reason: sentReason, effectiveFrom };
+  }
+
+  function submit() {
+    setProblem(null);
+    if (draft) setErrors({});
+    const input = draft?.input ?? readForm();
+    if (!input) return;
 
     void run(async () => {
-      let id = draftId;
+      let id = draft?.id ?? null;
       let creating = false;
       try {
         if (id === null) {
@@ -292,10 +300,10 @@ export function PayoutRuleModal({ recipients, everyone, yardId, timezone, contex
             return;
           }
           creating = true;
-          id = await createPayoutRuleDraft(context, yardId, { scope: "YARD", recipientId, percentage, reason: sentReason, effectiveFrom });
-          setDraftId(id);
+          id = await createPayoutRuleDraft(context, yardId, input);
+          setDraft({ id, input });
         }
-        await activatePayoutRule(context, yardId, id, sentReason, replacing?.id ?? null);
+        await activatePayoutRule(context, yardId, id, input.reason, replacing?.id ?? null);
       } catch (error) {
         const refusal = payoutRefusalReason(error);
         if (refusal === "payout_active_rule_changed") {
@@ -330,7 +338,7 @@ export function PayoutRuleModal({ recipients, everyone, yardId, timezone, contex
   }
 
   return (
-    <PayoutWindow title="Definir a regra do pátio" saving={saving} submitLabel={replacing ? "Trocar a regra em vigor" : draftId ? "Colocar em vigor" : "Definir a regra"} submitDisabled={blocked || (replacing !== null && !agreed)} problem={problem} onSubmit={submit} onClose={onClose}>
+    <PayoutWindow title="Definir a regra do pátio" saving={saving} submitLabel={replacing ? "Trocar a regra em vigor" : draft ? "Colocar em vigor" : "Definir a regra"} submitDisabled={blocked || (replacing !== null && !agreed)} problem={problem} onSubmit={submit} onClose={onClose}>
       {replacing && !blocked ? (
         <div className="rp-janela__largo rp-janela__troca" role="alert">
           <Alert title="Este pátio já tem uma regra em vigor" tone="warning">

@@ -509,3 +509,52 @@ test("conferir a conta: pede a vigência só quando ela falta, e a conta só qua
     await view.close();
   }
 });
+
+// ---- GR-03 ----------------------------------------------------------------------------------------------------------
+test("T-F3-03 mudar o motivo com a criação pendente não muda o reenvio; falha antes do rascunho destrava", async () => {
+  const view = await mount();
+  const respond = globalThis.fetch;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  globalThis.fetch = (async (url, init) => {
+    if (init?.method === "POST" && String(url) === `${BASE}/rules`) await held;
+    return respond(url, init);
+  }) as typeof fetch;
+  const locked = () => ["recebedor", "percentual", "vigencia", "motivo"].map((name) => propsOf(field(view.container, name)!).disabled === true);
+  let failCreation = true;
+  let activations = 0;
+  write = (call) => {
+    if (call.path === `${BASE}/rules`) return failCreation ? "sem-rede" : { status: 201, data: draftRule };
+    activations += 1;
+    return activations === 1 ? "sem-rede" : { data: activeRule };
+  };
+  try {
+    await click(button(view.container, "Definir a regra do pátio"));
+    await fillRule(view.container);
+    await submit(view.container);
+    assert.deepEqual(locked(), [true, true, true, true], "travados com a criação em voo");
+    await act(async () => { release(); });
+    await settle();
+    assert.deepEqual(locked(), [false, false, false, false], "sem rascunho, os campos destravam");
+
+    failCreation = false;
+    calls = [];
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    globalThis.fetch = (async (url, init) => {
+      if (init?.method === "POST" && String(url) === `${BASE}/rules`) await gate;
+      return respond(url, init);
+    }) as typeof fetch;
+    await submit(view.container);
+    // O dublê chama o onChange mesmo com o campo travado: o reenvio não pode depender só da trava.
+    await type(view.container, "motivo", "Justificativa corrigida");
+    await act(async () => { release(); });
+    await settle();
+    assert.match(alerts(view.container), /Não deu para confirmar/);
+    await submit(view.container);
+    const sent = { reason: "Acordo do pátio", expectedActiveRuleId: null };
+    assert.deepEqual(writes(), [["POST", "/rules", RULE_BODY], ["POST", `/rules/${DRAFT}/activate`, sent], ["POST", `/rules/${DRAFT}/activate`, sent]]);
+  } finally {
+    globalThis.fetch = respond;
+    await view.close();
+  }
+});
