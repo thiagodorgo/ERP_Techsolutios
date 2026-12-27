@@ -295,9 +295,9 @@ export function TitleClassification({
   }
 
   const select = (label: string, name: string, value: string, list: readonly TitleClassificationOption[], onChange: (next: string) => void) => (
-    <label className="pat-field">
+    <label className="ui-field">
       <span>{label}</span>
-      <select name={name} value={value} disabled={saving} onChange={(event) => onChange(event.currentTarget.value)}>
+      <select className="ui-input" name={name} value={value} disabled={saving} onChange={(event) => onChange(event.currentTarget.value)}>
         <option value="" disabled>
           Selecione
         </option>
