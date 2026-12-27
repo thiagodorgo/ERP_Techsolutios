@@ -131,6 +131,9 @@ export class LegacyArchivePromotionService {
     if (!(PROMOTABLE_LEGACY_SOURCES as readonly string[]).includes(record.source_table)) {
       throw promotionNotAllowed("source_not_promotable");
     }
+    if (record.payload && typeof record.payload === "object" && !Array.isArray(record.payload) && record.payload.ve_apagado === "S") {
+      throw promotionNotAllowed("record_deleted");
+    }
     if (record.period_state !== "closed") throw promotionNotAllowed("record_not_closed");
     if (record.record_class !== "historical" && record.record_class !== "both") {
       throw promotionNotAllowed("record_class_not_promotable");

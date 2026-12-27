@@ -169,6 +169,32 @@ test("B-LEG-M14-03P P4: só a tabela reconhecida, encerrada e histórica pode vi
   assert.equal(requested.recordId, PROMOTION_RECORD_ID);
 });
 
+test("T-F6-EXCLUIDO-PROMOCAO: excluído fechado não gera aprovação nem promove aprovação anterior", async () => {
+  const h = harness({ record: promotableRecord({ payload: { ve_apagado: "N", ve_data_saida: "2024-03-01" } }) });
+  const approvals = memoryApprovalService();
+  let approvalRequests = 0;
+  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => {
+    approvalRequests += 1;
+    return approvals;
+  });
+  const actor = adminActor();
+  const request = promotionRequest();
+  const { approval } = await service.requestPromotionApproval(actor, PROMOTION_RECORD_ID, request);
+  h.read.approval = approvalRecordFrom(await approvals.approve(approverContext(), approval.id, {}));
+  assert.equal(approvalRequests, 1, "controle: encerrado comum aceita pedido");
+
+  h.read.records = [promotableRecord({ payload: { ve_apagado: "S", ve_data_saida: "2024-03-01" } })];
+  await assert.rejects(service.requestPromotionApproval(actor, PROMOTION_RECORD_ID, request), archiveError(422, "record_deleted"));
+  await assert.rejects(service.executePromotion(actor, PROMOTION_RECORD_ID, approval.id, request), archiveError(422, "record_deleted"));
+  assert.equal(approvalRequests, 1, "nenhuma aprovação nova é criada");
+  assert.deepEqual(h.promotion.executions, [], "nenhum processo ou vínculo é criado");
+
+  h.read.records = [promotableRecord({ payload: { ve_apagado: "N", ve_data_saida: "2024-03-01" } })];
+  const result = await service.executePromotion(actor, PROMOTION_RECORD_ID, approval.id, request);
+  assert.equal(result.reused, false, "controle: encerrado comum aceita execução");
+  assert.equal(h.promotion.executions.length, 1);
+});
+
 test("B-LEG-M14-03P P5: pedido → decisão de OUTRO administrador → execução indivisível do processo novo", async () => {
   const h = harness();
   const approvals = memoryApprovalService();
