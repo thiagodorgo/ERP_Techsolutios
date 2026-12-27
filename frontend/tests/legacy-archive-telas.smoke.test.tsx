@@ -107,3 +107,14 @@ test("T-15: motivos da carga conhecidos e desconhecidos aparecem em português n
   assert.match(excluded, /Cobrança em aberto/);
   assert.doesNotMatch(excluded, /excluido_no_antigo|dinheiro_recebido|cobranca_aberta/);
 });
+
+test("continuação: motivo legível de outra origem continua disponível", () => {
+  const html = holdsHtml("iss-1", true, [issue({ sourceTable: "cidades", reason: "Confira a grafia no catálogo oficial." })]);
+  assert.match(html, /Confira a grafia no catálogo oficial\./);
+});
+
+test("continuação: registro de veículo excluído apresenta situação no arquivo", () => {
+  const record: LegacyArchiveRecord = { id: "rec-2", sourceTable: "veiculos", recordClass: "historical", periodState: "historical", businessDate: null, payloadSchemaVersion: "1", payload: { ve_apagado: "S" }, importedAt: "2026-11-01T12:00:00.000Z" };
+  const html = renderToStaticMarkup(<LegacyArchiveDetail record={record} />);
+  assert.match(html, /Excluído no sistema antigo/);
+});
