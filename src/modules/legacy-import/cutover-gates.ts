@@ -202,7 +202,9 @@ function collectRehearsalEvidence(origins: CutoverOrigins): Partial<Record<Cutov
   if (publicEvidence) evidence.gate_17 = checkOrigin(identity, publicEvidence, (artifacts) => {
     const sanitized = artifacts.map(sanitizeCutoverEvidence);
     const snapshots = sanitized.flatMap((artifact) => typeof artifact.snapshot_sha256 === "string" ? [artifact.snapshot_sha256] : []);
-    if (snapshots.length && snapshots.every((snapshot) => snapshot === identity.snapshot_sha256)) return sanitized;
+    const manifests = sanitized.flatMap((artifact) => typeof artifact.manifest_sha256 === "string" ? [artifact.manifest_sha256] : []);
+    if (snapshots.length && snapshots.every((snapshot) => snapshot === identity.snapshot_sha256)
+      && manifests.every((manifest) => manifest === identity.manifest_sha256)) return sanitized;
   });
   return evidence;
 }

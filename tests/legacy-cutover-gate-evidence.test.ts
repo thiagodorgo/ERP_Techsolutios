@@ -217,10 +217,10 @@ test("T-10A-02/03/04/14: gate de aceite confronta a série, os recibos e o prazo
 
 test("T-10A-05/13: usa tempos medidos e sanitiza os artefatos da mesma origem", async () => {
   const publicArtifact = { snapshot_sha256: sourceIdentity.snapshot_sha256, source_count: "2" };
-  const measure = (window: number, artifact: unknown) => createCutoverReadinessVerifier(async () => ({
+  const measure = (window: number, artifact: unknown, artifacts: unknown[] = [artifact]) => createCutoverReadinessVerifier(async () => ({
     identity: sourceIdentity,
     rehearsalTimings: fromOrigin({ phase_durations_ms: [100, 201], tests_and_acceptance_ms: 40, agreed_window_ms: window }),
-    publicEvidence: fromOrigin([artifact]),
+    publicEvidence: fromOrigin(artifacts),
   }))({ stage: "T-7", proposed_window_ms: 999, public_evidence_safe: true });
   const complete = await measure(342, publicArtifact);
   assert.equal(complete.gates.gate_14.passed, true);
@@ -228,4 +228,17 @@ test("T-10A-05/13: usa tempos medidos e sanitiza os artefatos da mesma origem", 
   assert.equal((await measure(341, publicArtifact)).gates.gate_14.passed, false);
   assert.equal((await measure(342, { ...publicArtifact, snapshot_sha256: "d".repeat(64) })).gates.gate_17.passed, false);
   assert.equal((await measure(342, { ...publicArtifact, tenant_id: "private" })).gates.gate_17.passed, false);
+  const matching = { ...publicArtifact, manifest_sha256: sourceIdentity.manifest_sha256 };
+  const conflicting = { ...publicArtifact, manifest_sha256: "c".repeat(64) };
+  assert.equal((await measure(342, matching)).gates.gate_17.passed, true, "manifesto coincidente");
+  assert.equal((await measure(342, publicArtifact)).gates.gate_17.passed, true, "manifesto omitido");
+  const rejected = await Promise.all([[conflicting], [matching, conflicting]].map((artifacts) => measure(342, publicArtifact, artifacts)));
+  assert.deepEqual(rejected.map((result) => result.gates.gate_17), [
+    { passed: false, reason: "public_evidence_artifacts_invalid" },
+    { passed: false, reason: "public_evidence_artifacts_invalid" },
+  ]);
+  for (const result of rejected) {
+    assert.ok(result.blockers.includes("public_evidence_artifacts_invalid"));
+    assert.equal("evidence_sha256" in result.gates.gate_17, false);
+  }
 });
