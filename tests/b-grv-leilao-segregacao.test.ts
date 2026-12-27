@@ -234,6 +234,9 @@ test("segregacao: compara com a venda vigente (memoria)", async () => {
 
 test("segregacao: arremate sem autor ou pedido sem usuario recusa", async () => {
   const who = await person(reset());
+  // B-SEG-RECORTE-PATIO F04a corte 2: o pedido sem usuário (ator legado só com tenant) também passa pelo portão de
+  // alcance — concessão ORGANIZATION ao usuário vazio (só preparação; a asserção segue sale_author_unknown).
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: "", actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const auction = createMemoryAuctionService();
   const ctx = await auctioned(who);
   const before = await snapshot(ctx);
@@ -251,6 +254,9 @@ test("segregacao: arremate sem autor ou pedido sem usuario recusa", async () => 
 test("segregacao: leilao em andamento nao fica preso", async () => {
   const who = await person(reset());
   const second = await person(who.tenantId);
+  // B-SEG-RECORTE-PATIO F04a corte 2: o pedido sem usuário (ator legado só com tenant) também passa pelo portão de
+  // alcance — concessão ORGANIZATION ao usuário vazio (só preparação; a asserção segue sale_author_unknown).
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: who.tenantId, userId: "", actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const auction = createMemoryAuctionService();
 
   // (1) Arremate antigo, com autor: outra pessoa encerra. (2) Só há uma pessoa hoje: desfazer continua livre.
