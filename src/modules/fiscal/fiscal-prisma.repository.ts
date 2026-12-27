@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { beforeBranchResourceLockForTests, canWriteBranchResourcesInTx } from "../core-saas/access-scope/branch-resource-scope.js";
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
 import type {
   CreateIssuerSettingInput,
@@ -62,6 +63,11 @@ export class PrismaFiscalRepository implements FiscalRepository {
   }
 
   async createServiceClassification(input: CreateServiceClassificationInput): Promise<FiscalServiceClassification> {
+    const actor = { tenantId: input.tenantId, userId: input.createdBy };
+    await beforeBranchResourceLockForTests(actor);
+    if (!(await canWriteBranchResourcesInTx(this.tx, actor, [input.branchId ?? null]))) {
+      throw new FiscalError(403, "FORBIDDEN", "branch_scope_forbidden", "The actor cannot change service classifications of this branch.");
+    }
     const duplicate = () => new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "fiscal_service_code_exists", "A non-retired service classification already uses this code.");
     const existing = await this.tx.fiscalServiceClassification.findFirst({
       where: { tenant_id: input.tenantId, service_code: input.serviceCode, status: { not: "RETIRED" } },

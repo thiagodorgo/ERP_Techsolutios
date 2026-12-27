@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-recf03tx-classificacao-db.test.ts",
+  "destination": "postgres",
+  "reason": "A concessão é relida dentro da transação de gravação fiscal após alteração concorrente."
+}
