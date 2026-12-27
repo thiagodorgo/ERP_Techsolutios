@@ -364,6 +364,9 @@ if (!connectionString) {
       const atorPlataforma = await admin.user.create({
         data: { tenant_id: cenario.tenantA, name: `Ator de plataforma ${suffix}`, email: `plataforma-${suffix}@san3-05.test` },
       });
+      await admin.localAuthCredential.create({
+        data: { tenant_id: cenario.tenantA, user_id: atorPlataforma.id, email: atorPlataforma.email, password_hash: "sem-uso", password_algorithm: "teste" },
+      });
       identityF20 = randomUUID();
       await admin.authIdentity.create({ data: { id: identityF20 } });
       await admin.authIdentityLink.create({
