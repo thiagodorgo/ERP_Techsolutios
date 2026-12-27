@@ -38,5 +38,15 @@ test("T-02B-05 — a rota tem as duas travas e a busca de telas não mostra o it
   assert.match(route, /permissions=\{\["screen:registry\.authorityUnits"\]\}/);
   const finds = (permissions: readonly string[]) => buildCommandDestinations(["Gestor Operacional"], (key) => permissions.includes(key)).some((destination) => destination.path === PATH);
   assert.equal(finds(["authority_units:read", "jurisdiction:read"]), false);
-  assert.equal(finds([SCREEN]), true);
+  assert.equal(finds([SCREEN]), false); // G1: só a chave da tela não abre a rota
+});
+
+test("Órgãos e unidades: o atalho exige a chave da tela e uma das duas leituras, como a rota", () => {
+  const finds = (permissions: readonly string[]) =>
+    buildCommandDestinations(["Gestor Operacional"], (key) => permissions.includes(key)).some((item) => item.path === "/cadastros/orgaos-unidades");
+  const screen = "screen:registry.authorityUnits";
+  assert.equal(finds([screen]), false);
+  assert.equal(finds(["authority_units:read", "jurisdiction:read"]), false);
+  assert.equal(finds([screen, "authority_units:read"]), true);
+  assert.equal(finds([screen, "jurisdiction:read"]), true);
 });
