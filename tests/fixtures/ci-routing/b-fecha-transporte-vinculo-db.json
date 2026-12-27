@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-fecha-transporte-vinculo-db.test.ts",
+  "destination": "postgres",
+  "reason": "O vínculo reboque→transportador é medido com sessão real no app inteiro, sob papel sem superusuário e sem bypass de RLS: corridas de encerramento de papel e exclusão concorrente (FOR UPDATE/FK) e o conflito entre os dois nomes do campo, que responde 400 sem poder persistir."
+}
