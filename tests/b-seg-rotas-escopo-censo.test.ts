@@ -101,6 +101,9 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   const permitidas = new Set(SEM_ATOR_FORA_401_403.map(linhaSemAtor));
   assert.deepEqual(violacoes.filter((v) => !permitidas.has(v) && v.startsWith("sem-ator-fora-401-403 ")), [], "PATIO/ORGANIZACAO sem ator fora de 401/403");
   const rotasPatioDosTrens = [
+    // Entrada avulsa do caixa (Q): registro e estorno no pátio da pessoa, provados em tests/b-caixa-entrada-avulsa-db.test.ts.
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
+    "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
     "GET /api/v1/impound-processes/:processId/manual-fiscal-documents",
     "POST /api/v1/impound-processes/:processId/manual-fiscal-documents",
     "POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/void",

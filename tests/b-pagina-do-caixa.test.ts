@@ -10,6 +10,7 @@
 // A matriz de perfis é a congelada em tests/b-fecha-balcao-caixa.test.ts (CA-17): a página NÃO alarga nem
 // restringe quem vê o caixa. O que muda na F2 (a chave própria screen:patios.cash) entra neste mesmo
 // arquivo, na Emenda 1 (papel próprio de organização e deny individual), sem tocar esta matriz.
+import { readFileSync } from "node:fs";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -61,6 +62,7 @@ type Harness = {
   server: Server;
   role: EphemeralRole;
   tenantIds: string[];
+  religarServidor: () => Promise<void>;
 };
 
 let harnessPromise: Promise<Harness> | null = null;
@@ -92,8 +94,15 @@ async function buildHarness(): Promise<Harness> {
     admin,
   );
   const server = createApp(service).listen(0);
-  const baseUrl = await getBaseUrl(server);
-  return { baseUrl, admin, server, role, tenantIds: [] };
+  const h: Harness = {
+    baseUrl: await getBaseUrl(server), admin, server, role, tenantIds: [],
+    religarServidor: async () => {
+      await closeServer(h.server);
+      h.server = createApp(service).listen(0);
+      h.baseUrl = await getBaseUrl(h.server);
+    },
+  };
+  return h;
 }
 
 async function concederCatalogo(admin: PrismaClient, roleId: string, roleKey: string): Promise<void> {
@@ -142,6 +151,8 @@ async function caminhosDoMenu(h: Harness, headers: Record<string, string>): Prom
 }
 
 async function loginAs(h: Harness, org: Org): Promise<Record<string, string>> {
+  // O freio de entradas por endereço vive na memória do servidor: cada entrada começa num servidor novo.
+  await h.religarServidor();
   let reply: { status: number; body: any } = await requestJson(h.baseUrl, "/api/v1/auth/login", {
     method: "POST",
     body: { tenantId: org.tenantId, email: org.email, password: org.password },
@@ -178,17 +189,18 @@ test("pagina do caixa: a tela so nasce por concessao e vai so a quem ja quita", 
 });
 
 test("pagina do caixa: o menu do servidor so oferece Caixa a quem a pagina aceita", async () => {
-  const [{ getMenuForCurrentUser }, { canAccessYardCash }] = await Promise.all([
-    import("../src/modules/navigation/navigation.service.js"),
-    import("../frontend/src/layouts/appSidebarNav.js"),
-  ]);
+  const { getMenuForCurrentUser } = await import("../src/modules/navigation/navigation.service.js");
   const chaves = ["charging:settle", "screen:impound_settlement", "screen:patios.cash"];
+  // A página lê a mesma lista; aqui ela é conferida no fonte, porque este job não instala as dependências do frontend. A regra
+  // "exige todas" está provada em frontend/tests/b-pagina-do-caixa.test.tsx.
+  const fonte = readFileSync(new URL("../frontend/src/layouts/appSidebarNav.ts", import.meta.url), "utf8");
+  const lista = /YARD_CASH_PERMISSIONS = \[([^\]]+)\]/.exec(fonte)?.[1] ?? "";
+  assert.deepEqual([...lista.matchAll(/"([^"]+)"/g)].map((match) => match[1]), chaves, "página e menu exigem as mesmas chaves");
   for (let soma = 0; soma < 2 ** chaves.length; soma += 1) {
     const permissions = chaves.filter((_, indice) => soma & (1 << indice));
     const menu = getMenuForCurrentUser({ tenantId: "org-teste", roles: ["manager"], permissions, enabledModules: ["patios"], scope: "tenant" });
     const noMenu = menu.some((item) => item.id === "patios.cash");
     assert.equal(noMenu, permissions.length === chaves.length, `menu com ${permissions.join(" + ") || "nenhuma chave"}`);
-    assert.equal(noMenu, canAccessYardCash(permissions), `página com ${permissions.join(" + ") || "nenhuma chave"}`);
   }
 });
 
