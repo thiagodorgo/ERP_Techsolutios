@@ -36,6 +36,12 @@ const SITE_7 = "src/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.r
 const GENERATOR_TIMEOUT_MS = 240_000;
 const REQUIRED_FIXTURES = (readJson(contractPaths.t13RequiredFixtures) as { fixtures: string[] }).fixtures;
 const T13_APROVADO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes);
+// Eventos posteriores ao congelado escrito neste arquivo: a comparação inicial os deixa de fora e cada um entra uma vez
+// só, adiante. A soma dos dois passos é conferida contra o contrato inteiro (T13_APROVADO).
+const T13_EVENTOS_APOS_CONVERSAO = ["trem-h-2712-t13.json"] as const;
+const T13_CONVERSAO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes, {
+  exceto: [...T13_EVENTOS_APOS_CONVERSAO],
+});
 
 const k = (...fields: string[]): string => fields.join("\t");
 
@@ -1738,7 +1744,7 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.activate", "tx", "RAW-SQL($queryRaw)", "provider_connection_credentials", "PARAMETRO(tx de callback de run)", "×1"), "PROVF2: ciclo de vida da conexão com filtro por organização na transação do provedor."],
   [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.activate", "tx", "RAW-SQL($executeRaw)", "provider_connections", "PARAMETRO(tx de callback de run)", "×1"), "PROVF2: ciclo de vida da conexão com filtro por organização na transação do provedor."],
   [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.setDefault", "tx", "RAW-SQL($executeRaw)", "provider_connections", "PARAMETRO(tx de callback de run)", "×2"), "PROVF2: ciclo de vida da conexão com filtro por organização na transação do provedor."],
-  [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.setDefault", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx de callback de run)", "×1"), "PROVF2: ciclo de vida da conexão com filtro por organização na transação do provedor."],
+  [k("L1", "src/database/rls.ts", "-.setProviderDefaultTarget", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"), "PROVF2: o set_config do destino padrão saiu de ProviderStore.setDefault para o lar único do GUC; mesma chamada e mesma transação, sem tabela (acessos-autorizados-2712, trem G)."],
   [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.retire", "tx", "RAW-SQL($executeRaw)", "provider_connections", "PARAMETRO(tx de callback de run)", "×1"), "PROVF2: ciclo de vida da conexão com filtro por organização na transação do provedor."],
   [k("L2", "src/modules/fuel-logs/fuel-log-unit.ts", "new PrismaFuelLogRepository(tx)", "PARAMETRO(tx de callback de runStockTransaction)", "×1"), "ESTOQESPERA: repositório ligado ao tx de runStockTransaction, com contexto da organização."],
   [k("L2", "src/modules/fuel-logs/fuel-log-unit.ts", "new PrismaInventoryRepository(tx)", "PARAMETRO(tx de callback de runStockTransaction)", "×1"), "ESTOQESPERA: repositório ligado ao tx de runStockTransaction, com contexto da organização."],
@@ -2064,7 +2070,26 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     ].filter((key) => !REMOVIDAS_POSTERIORES.has(key));
     congelado.push(...NOVAS_R2.keys());
     congelado.sort();
-    assert.deepEqual(T13_APROVADO, congelado, "a conversão inicial preserva integralmente o ratchet legado");
+    assert.deepEqual(T13_CONVERSAO, congelado, "a conversão inicial preserva integralmente o ratchet legado");
+    for (const file of T13_EVENTOS_APOS_CONVERSAO) {
+      const evento = readJson(path.join(contractPaths.t13Changes, file)) as {
+        operations: Array<{ kind: "add" | "remove"; key: string; reason: string }>;
+      };
+      for (const { kind, key, reason } of evento.operations) {
+        assert.ok(kind === "add" || kind === "remove", `${file}: operação desconhecida`);
+        assert.ok(reason.trim(), `${file}: chave sem motivo: ${key}`);
+        const index = congelado.indexOf(key);
+        if (kind === "add") {
+          assert.equal(index, -1, `${file}: chave já registrada: ${key}`);
+          congelado.push(key);
+        } else {
+          assert.notEqual(index, -1, `${file}: baixa sem chave anterior: ${key}`);
+          congelado.splice(index, 1);
+        }
+      }
+    }
+    congelado.sort();
+    assert.deepEqual(T13_APROVADO, congelado, "a conversão mais os eventos posteriores é o contrato inteiro, sem sobra nem falta");
     congelado.push(...NOVAS_B_FROTA_TRACCAR_KM.keys());
     // A marca vigente passou para o helper readMarks no vagão fiscal.
     const leituraAnterior = k("L1", "src/modules/group-panel/group-panel.prisma.ts", "PrismaGroupManagerMarksReader.listMarksForActor", "tx.economicGroupManager", "economicGroupManager.findMany", "economic_group_managers", "$TRANSACTION-SEM-SETTER-PROVADO", "×1");
@@ -2084,20 +2109,6 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     assert.notEqual(indiceConexaoAnterior, -1);
     congelado.splice(indiceConexaoAnterior, 1);
     congelado.push(...NOVAS_APOS_CONVERSAO.keys());
-    const tremH = readJson(path.join(contractPaths.t13Changes, "trem-h-2712-t13.json")) as {
-      operations: Array<{ kind: "add" | "remove"; key: string; reason: string }>;
-    };
-    for (const { kind, key, reason } of tremH.operations) {
-      assert.ok(reason.trim(), `chave do trem H sem motivo: ${key}`);
-      const index = congelado.indexOf(key);
-      if (kind === "add") {
-        assert.equal(index, -1, `chave do trem H já registrada: ${key}`);
-        congelado.push(key);
-      } else {
-        assert.notEqual(index, -1, `baixa do trem H sem chave anterior: ${key}`);
-        congelado.splice(index, 1);
-      }
-    }
     congelado.sort();
     const semMotivoNovas = setDiff(headKeys, congelado);
     const semMotivoSumidas = setDiff(congelado, headKeys);

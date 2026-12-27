@@ -33,7 +33,11 @@ if (!connectionString) {
         // o MESMO cluster de placa ao mesmo tempo (o gatilho descrito pela junta).
         const plate = `CNC${String(round).padStart(4, "0")}`;
         const a = await repository.createIdentity({ tenantId, plateRaw: plate, plateKey: plate, unidentified: false });
-        const b = await repository.createIdentity({ tenantId, plateRaw: plate, plateKey: plate, unidentified: false });
+        // A segunda ativa da mesma placa já não nasce pelo repositório (criação duplicada é recusada): é histórico,
+        // semeado direto no banco. O merge corre pela porta real.
+        const b = await prisma.thirdPartyVehicleIdentity.create({
+          data: { tenant_id: tenantId, plate_raw: plate, plate_key: plate, unidentified: false, confidence: "PROVISIONAL" },
+        });
 
         const results = await Promise.allSettled([
           // A→B: source=A, target=B

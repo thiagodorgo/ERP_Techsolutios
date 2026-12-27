@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -226,8 +227,7 @@ async function bootstrap(connection: string) {
   const userA = (await admin.user.create({ data: { tenant_id: tenantA, name: "Gestor X A", email: `x-a-${suffix}@example.invalid` } })).id;
   const userB = (await admin.user.create({ data: { tenant_id: tenantB, name: "Gestor X B", email: `x-b-${suffix}@example.invalid` } })).id;
   const userY = (await admin.user.create({ data: { tenant_id: tenantA, name: "Gestor Y A", email: `y-a-${suffix}@example.invalid` } })).id;
-  const adminRole = await admin.role.findFirst({ where: { key: "tenant_admin", tenant_id: null } })
-    ?? await admin.role.create({ data: { key: "tenant_admin", scope: "system", name: "Administrator" } });
+  const adminRole = await ensureSharedGlobalRole(admin, { key: "tenant_admin", name: "Administrator" });
   await admin.userRoleAssignment.createMany({ data: [
     { tenant_id: tenantA, user_id: userA, role_id: adminRole.id },
     { tenant_id: tenantB, user_id: userB, role_id: adminRole.id },
