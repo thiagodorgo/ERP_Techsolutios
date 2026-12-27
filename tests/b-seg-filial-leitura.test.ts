@@ -100,6 +100,20 @@ test("T-FIL-L2 get e logotipo recusam com o 404 do inexistente para filial fora 
   assert.deepEqual(await logo(soPatioX, c.Y), await logo(soPatioX, randomUUID()), "logo de Y = logo desconhecido");
 });
 
+test("T-FIL-L4 pedir o logo por ID preserva o alcance da filial", async () => {
+  const c = await cenario();
+  const { attachment } = await c.service.uploadLogo(c.orgWide, c.Y, LOGO);
+  const deX = c.pessoa([c.patio(c.patioX)]);
+  const deY = c.pessoa([c.patio(c.patioY)]);
+  const historical = attachment.id;
+  await c.service.uploadLogo(c.orgWide, c.Y, LOGO);
+  const found = await c.service.getLogoDownload(deY, c.Y, historical);
+  assert.deepEqual(found.body, Buffer.from(`logo-${historical}`));
+  const notFound = { statusCode: 404, reason: "not_found" };
+  await assert.rejects(() => c.service.getLogoDownload(deX, c.Y, historical), notFound);
+  await assert.rejects(() => c.service.getLogoDownload(deX, randomUUID(), historical), notFound);
+});
+
 test("T-FIL-L3 logo por pátio: fora do alcance tem o MESMO corpo do pátio inexistente; o pátio irmão lê a filial", async () => {
   const c = await cenario();
   const soPatioX = c.pessoa([c.patio(c.patioX)]);
@@ -128,18 +142,4 @@ test("T-FIL-L3 logo por pátio: fora do alcance tem o MESMO corpo do pátio inex
   await c.service.uploadLogo(c.orgWide, c.Y, LOGO);
   assert.equal((await logoPorPatio(c.orgWide, c.patioY)).status, 200, "empresa inteira lê o logo pelo pátio de Y");
   assert.equal((await logoPorPatio(c.pessoa([c.filial(c.Y)]), c.patioY)).status, 200, "quem tem a filial Y lê o logo pelo pátio de Y");
-});
-
-test("T-FIL-L4 pedir o logo por ID preserva o alcance da filial", async () => {
-  const c = await cenario();
-  const { attachment } = await c.service.uploadLogo(c.orgWide, c.Y, LOGO);
-  const deX = c.pessoa([c.patio(c.patioX)]);
-  const deY = c.pessoa([c.patio(c.patioY)]);
-  const historical = attachment.id;
-  await c.service.uploadLogo(c.orgWide, c.Y, LOGO);
-  const found = await c.service.getLogoDownload(deY, c.Y, historical);
-  assert.deepEqual(found.body, Buffer.from(`logo-${historical}`));
-  const notFound = { statusCode: 404, reason: "not_found" };
-  await assert.rejects(() => c.service.getLogoDownload(deX, c.Y, historical), notFound);
-  await assert.rejects(() => c.service.getLogoDownload(deX, randomUUID(), historical), notFound);
 });
