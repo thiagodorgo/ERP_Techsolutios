@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-estorno-apos-leilao-db.test.ts",
+  "destination": "postgres",
+  "reason": "A conta e o estorno após saída do leilão usam persistência transacional e papel de banco sem privilégios elevados."
+}

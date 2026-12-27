@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { env } from "../../../config/env.js";
 import { RlsUserAccessScopeRepository } from "../repositories/user-access-scope.repository.js";
 import { createDefaultUserAccessScopeStore } from "../services/user-access-scope.service.js";
@@ -65,14 +66,14 @@ export async function resolveUsersReach(input: {
   readonly tenantId: string;
   readonly actorUserId: string;
   readonly userIds: readonly string[];
-}): Promise<UsersReach> {
+}, transaction?: Prisma.TransactionClient): Promise<UsersReach> {
   const nobody = resolveUserAccessScope([]);
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+  if (!transaction && env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return { actorScope: { ...nobody, organizationWide: true }, scopeOf: () => nobody };
   }
   const userIds = [...new Set([input.actorUserId, ...input.userIds].map((id) => id.toLowerCase()))].filter((id) => UUID_RE.test(id));
   const reaches = UUID_RE.test(input.tenantId)
-    ? await (await resolveRepository()).readEffectiveReachForTenantUsers(userIds, input.tenantId)
+    ? await (await resolveRepository()).readEffectiveReachForTenantUsers(userIds, input.tenantId, transaction)
     : new Map<string, EffectiveUserAccessScope>();
   const scopeOf = (userId: string) => reaches.get(userId.toLowerCase()) ?? nobody;
   return { actorScope: scopeOf(input.actorUserId), scopeOf };

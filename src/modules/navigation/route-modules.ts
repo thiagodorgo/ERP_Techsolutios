@@ -38,6 +38,7 @@ export const PLATAFORMA_API: readonly string[] = ["platform"];
 // uma requisição com JWT que caia nele tenha classe (ele é montado antes do gate e, com o canal desligado, responde
 // o 404 padrão).
 export const NUCLEO_API: readonly string[] = [
+  "provider-connections",
   "health",
   "auth",
   "me",
@@ -139,6 +140,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "tow-drivers": ["patios"],
   "vehicle-identities": ["patios"],
   "authority-credentials": ["patios"],
+  "external-consultation-credentials": ["patios"],
   "authority-units": ["patios"],
   "authority-removals": ["patios"],
   "price-tables": ["master_data", "patios"],

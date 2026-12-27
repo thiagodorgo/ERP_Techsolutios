@@ -497,6 +497,14 @@ export class CoreSaasRegistry {
 
   // Normalização preguiçosa do par (tenant, user) — cria identidade + vínculo + evento
   // 'backfill' quando o par ainda não tem vínculo. Par inexistente → null (fail-closed).
+  registerProvisionedTenant(tenant: Tenant): void {
+    this.store.saveTenant(tenant);
+  }
+
+  findLinkedIdentityForUser(pair: { readonly tenantId: string; readonly userId: string }): string | null {
+    return this.identityLinksByPair.get(pairKey(pair.tenantId, pair.userId))?.identityId ?? null;
+  }
+
   resolveIdentityForUser(actor: { readonly tenantId: string; readonly userId: string }): string | null {
     const user = this.store.findUserById(actor.userId);
 
@@ -645,9 +653,9 @@ export class CoreSaasRegistry {
     if (
       input.effect === "allow" &&
       expiresAt === null &&
-      permission === "mobile:tow:intake" // EM-M1003-B-R3:permanent-memory-exception
+      (permission === "mobile:tow:intake" || permission === "work_orders:create") // concessões individuais permanentes
     ) {
-      // Ramo A: exceção estreita — o allow-grant de mobile:tow:intake é permanente (vale até a revogação).
+      // Estas permissões individuais podem valer até a revogação.
     } else if (input.effect === "allow" && expiresAt === null) {
       throw new CoreSaasError(
         400,

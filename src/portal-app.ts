@@ -1,11 +1,15 @@
+import type { Writable } from "node:stream";
+
 import cors from "cors";
-import express, { type Express, type Router } from "express";
+import express, { type Express, type RequestHandler, type Router } from "express";
 import helmet from "helmet";
 import { createHttpLogger, createLogger } from "./infra/logging/logger.js";
 import { installFinalErrorHandler } from "./infra/http/final-error-handler.js";
 
 import { env } from "./config/env.js";
 import { createAuthorityMobileRouter, createAuthorityPortalRouter } from "./modules/authority/index.js";
+import { EXTERNAL_CREDENTIAL_HEADER } from "./modules/external-vehicle-status/external-status.auth.js";
+import { createExternalStatusRouter } from "./modules/external-vehicle-status/external-status.routes.js";
 import { createOwnerPortalRouter } from "./modules/owner-portal/index.js";
 import { createDefaultAuctioneerLinkRouter } from "./modules/auction/auction-lot-public.routes.js";
 
@@ -21,29 +25,46 @@ import { createDefaultAuctioneerLinkRouter } from "./modules/auction/auction-lot
 //     por IP não é burlável por header forjado). Em produção, atrás de proxy confiável, configurar a contagem de
 //     saltos exata no deploy (fronteira de ativação humana — D-Ω5P-PORTAL-07).
 export function createPortalApp(
-  options: { ownerRouter?: Router; authorityRouter?: Router; auctioneerRouter?: Router; authorityMobileRouter?: Router } = {},
+  options: {
+    ownerRouter?: Router;
+    authorityRouter?: Router;
+    auctioneerRouter?: Router;
+    authorityMobileRouter?: Router;
+    externalRouter?: Router;
+    logDestination?: Writable;
+  } = {},
 ): Express {
   const app = express();
 
   app.use(helmet());
   // CORS do PORTAL (independente do core). Vazio (dev/test) → reflete a origem; produção → allowlist do env.ts.
   app.use(cors({ origin: env.PORTAL_CORS_ORIGINS.length > 0 ? env.PORTAL_CORS_ORIGINS : true }));
-  // Corpos do portal são minúsculos (placa+Renavam+PoW); limite apertado reduz superfície de abuso.
-  app.use(express.json({ limit: "16kb" }));
-
-  // Anti-indexação em TODA resposta do portal.
-  app.use((_request, response, next) => {
+  const noIndex: RequestHandler = (_request, response, next) => {
     response.setHeader("X-Robots-Tag", "noindex, nofollow");
     next();
-  });
+  };
+  const notFound: RequestHandler = (_request, response) => {
+    response.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found." } });
+  };
+  const httpLogger = createHttpLogger({
+    redact: ["req.headers.authorization", "req.headers.cookie", `req.headers["${EXTERNAL_CREDENTIAL_HEADER}"]`],
+    requestPathRedactor: (requestPath) => {
+      if (/^\/portal\/v1\/external(?:\/|$)/i.test(requestPath)) {
+        return /^\/portal\/v1\/external\/vehicle-status\/?$/i.test(requestPath)
+          ? "/portal/v1/external/vehicle-status"
+          : "/portal/v1/external/:path";
+      }
+      return requestPath.replace(/(\/portal\/v1\/auctioneer\/links\/)[^/]+/, "$1:envelope");
+    },
+  }, { destination: options.logDestination });
 
-  app.use(
-    createHttpLogger({
-      // Redige cabeçalhos sensíveis; o portal não usa Authorization do ERP, mas a redação é defensiva.
-      redact: ["req.headers.authorization", "req.headers.cookie"],
-      requestPathRedactor: (requestPath) => requestPath.replace(/(\/portal\/v1\/auctioneer\/links\/)[^/]+/, "$1:envelope"),
-    }),
-  );
+  // A consulta externa autentica e consome a cota antes de acionar seu parser local.
+  app.use("/portal/v1/external", noIndex, httpLogger, options.externalRouter ?? createExternalStatusRouter(), notFound);
+
+  // Os demais portais mantêm o parser compartilhado de corpos pequenos.
+  app.use(express.json({ limit: "16kb" }));
+  app.use(noIndex);
+  app.use(httpLogger);
 
   app.use("/portal/v1/owner", options.ownerRouter ?? createOwnerPortalRouter());
   // Ω5P PR-18a — 2º BFF ISOLADO (authority-portal): login anti-brute-force da autoridade credenciada. Aditivo — o
@@ -58,9 +79,7 @@ export function createPortalApp(
     options.authorityMobileRouter ?? createAuthorityMobileRouter(undefined),
   );
 
-  app.use((_request, response) => {
-    response.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found." } });
-  });
+  app.use(notFound);
 
   installFinalErrorHandler(app, createLogger());
   return app;

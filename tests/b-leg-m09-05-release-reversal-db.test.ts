@@ -414,7 +414,18 @@ if (!connectionString) {
   test("T-10 apresentação encerra a obrigação sem reabrir custódia e sem diária", async () => {
     const ctx = await seedRelease(admin, { approved: true });
     try {
-      const [p] = await admin.$queryRaw`UPDATE impound_presentations SET presented_at = now(), presented_by = ${ctx.revokerId}::uuid WHERE tenant_id = ${ctx.tenantId}::uuid AND release_id = ${ctx.releaseId}::uuid RETURNING id`;
+      const [proof] = await admin.$queryRaw`
+        INSERT INTO attachments (tenant_id, entity_type, entity_id, file_url, status, metadata)
+        SELECT tenant_id, 'impound_presentation', id, 'https://example.invalid/comprovante', 'stored', '{}'::jsonb
+        FROM impound_presentations WHERE tenant_id = ${ctx.tenantId}::uuid AND release_id = ${ctx.releaseId}::uuid
+        RETURNING id
+      `;
+      const [p] = await admin.$queryRaw`
+        UPDATE impound_presentations
+        SET presented_at = now(), presented_by = ${ctx.revokerId}::uuid,
+            presented_reason = 'Veículo conferido', closure_proof_id = ${proof.id}::uuid
+        WHERE tenant_id = ${ctx.tenantId}::uuid AND release_id = ${ctx.releaseId}::uuid RETURNING id
+      `;
       assert.ok(p?.id, "apresentação registrada");
       const [proc] = await admin.$queryRaw`SELECT status FROM impound_processes WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid`;
       assert.equal(proc.status, "RELEASE_IN_PROGRESS", "custódia não é reaberta");
@@ -439,6 +450,44 @@ if (!connectionString) {
       const outer = await buildApprovalService(org.tenantBId);
       const decideCross = await outer.decide({ authorization: `Bearer ${org.tokenB}`, processId: org.processId, body: { decision: "APPROVE", reference: "OF", note: "x" }, ip: "203.0.113.10" });
       assert.equal(decideCross.kind, "not_found");
+    } finally {
+      await teardownTenant(admin, org.tenantId);
+      await teardownTenant(admin, org.tenantBId);
+    }
+  });
+  test("M05-08a T-D09: fila pública persistida conserva a apresentação notificada pendente", async () => {
+    const org = await seedOrg(admin);
+    try {
+      const dueAt = new Date("2026-12-01T12:00:00Z");
+      const issuedAt = new Date("2026-12-03T12:00:00Z");
+      const now = new Date("2026-12-05T00:00:00Z");
+      await admin.$executeRaw`
+        UPDATE impound_releases SET kind = 'FOR_REPAIR', status = 'AUTHORIZED', repair_deadline = ${dueAt}
+        WHERE tenant_id = ${org.tenantId}::uuid AND id = ${org.releaseId}::uuid
+      `;
+      await admin.$executeRaw`
+        UPDATE impound_processes SET status = 'RELEASED_FOR_REPAIR'
+        WHERE tenant_id = ${org.tenantId}::uuid AND id = ${org.processId}::uuid
+      `;
+      const [notice] = await admin.$queryRaw`
+        INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at, issued_at, channel)
+        VALUES (${org.tenantId}::uuid, ${org.processId}::uuid, 'REPAIR_PRESENTATION_OVERDUE', 'ISSUED', ${dueAt}, ${issuedAt}, 'IN_PERSON')
+        RETURNING id
+      `;
+      const [presentation] = await admin.$queryRaw`
+        INSERT INTO impound_presentations (tenant_id, process_id, release_id, due_at, notification_id)
+        VALUES (${org.tenantId}::uuid, ${org.processId}::uuid, ${org.releaseId}::uuid, ${dueAt}, ${notice.id}::uuid)
+        RETURNING id
+      `;
+      const { PrismaAuthorityPortalQueueRepository } = await import("../src/modules/authority/authority-portal-queue.repository.js");
+      const queue = new PrismaAuthorityPortalQueueRepository(admin);
+      const input = { tenantId: org.tenantId, unitIds: [org.childUnitId], now, limit: 1, offset: 0 };
+      const page = await queue.listPresentations(input);
+      assert.equal(page.total, 1);
+      assert.deepEqual(page.items.map(item => [item.presentationId, item.processId, item.dueAt, item.state, item.overdue]), [
+        [presentation.id, org.processId, dueAt, "NOTIFIED", true],
+      ]);
+      assert.deepEqual(await queue.listPresentations({ ...input, offset: 1 }), { items: [], total: 1 });
     } finally {
       await teardownTenant(admin, org.tenantId);
       await teardownTenant(admin, org.tenantBId);
@@ -606,7 +655,7 @@ async function processHead(admin: any, ctx: Seed): Promise<{ seq: number; hash: 
   return { seq: p.seq, hash: p.hash, latestEventHash: e.hash };
 }
 
-type OrgSeed = { tenantId: string; tenantBId: string; processId: string; tokenRoot: string; tokenChild: string; tokenOut: string; tokenB: string };
+type OrgSeed = { tenantId: string; tenantBId: string; processId: string; releaseId: string; childUnitId: string; tokenRoot: string; tokenChild: string; tokenOut: string; tokenB: string };
 
 async function seedOrg(admin: any): Promise<OrgSeed> {
   const suffix = randomUUID().replaceAll("-", "").slice(0, 8);
@@ -646,6 +695,8 @@ async function seedOrg(admin: any): Promise<OrgSeed> {
     tenantId,
     tenantBId,
     processId: process.id,
+    releaseId: release.id,
+    childUnitId: child,
     tokenRoot: await signAuthoritySession({ credentialId: credRoot }, { secret }),
     tokenChild: await signAuthoritySession({ credentialId: credChild }, { secret }),
     tokenOut: await signAuthoritySession({ credentialId: credOut }, { secret }),
@@ -659,7 +710,10 @@ async function teardownTenant(admin: any, tenantId: string): Promise<void> {
     await tx.$executeRawUnsafe(`DELETE FROM release_authority_reversals WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM release_authority_decisions WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM release_requirement_checks WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRaw`DELETE FROM impound_presentation_versions WHERE tenant_id = ${tenantId}::uuid`;
     await tx.$executeRawUnsafe(`DELETE FROM impound_presentations WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRaw`DELETE FROM attachments WHERE tenant_id = ${tenantId}::uuid AND entity_type = 'impound_presentation'`;
+    await tx.$executeRaw`DELETE FROM process_notifications WHERE tenant_id = ${tenantId}::uuid AND kind = 'REPAIR_PRESENTATION_OVERDUE'`;
     await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM authority_removal_requests WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM custody_events WHERE tenant_id = '${tenantId}'::uuid`);

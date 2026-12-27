@@ -358,17 +358,17 @@ test("[validacao] seguradora/numero_apolice/valor ausentes retornam 400 required
     const missingSeguradora = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
       headers,
-      body: { vehicle_id: vehicleId, numero_apolice: "V1", vigencia_inicio: VIGENCIA_INICIO, vigencia_fim: VIGENCIA_FIM, valor: 10 },
+      body: { vehicle_id: vehicleId, numero_apolice: "V1", vigencia_inicio: VIGENCIA_INICIO, vigencia_fim: VIGENCIA_FIM, cobertura: "Compreensiva", valor: 10 },
     });
     const missingNumero = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
       headers,
-      body: { vehicle_id: vehicleId, seguradora: "Porto", vigencia_inicio: VIGENCIA_INICIO, vigencia_fim: VIGENCIA_FIM, valor: 10 },
+      body: { vehicle_id: vehicleId, seguradora: "Porto", vigencia_inicio: VIGENCIA_INICIO, vigencia_fim: VIGENCIA_FIM, cobertura: "Compreensiva", valor: 10 },
     });
     const missingValor = await requestJson(baseUrl, "/api/v1/insurance-policies", {
       method: "POST",
       headers,
-      body: { vehicle_id: vehicleId, seguradora: "Porto", numero_apolice: "V3", vigencia_inicio: VIGENCIA_INICIO, vigencia_fim: VIGENCIA_FIM },
+      body: { vehicle_id: vehicleId, seguradora: "Porto", numero_apolice: "V3", vigencia_inicio: VIGENCIA_INICIO, vigencia_fim: VIGENCIA_FIM, cobertura: "Compreensiva" },
     });
 
     assert.equal(missingSeguradora.status, 400);
@@ -469,6 +469,7 @@ function policyBody(overrides: Record<string, unknown>): Record<string, unknown>
     vigencia_inicio: VIGENCIA_INICIO,
     vigencia_fim: VIGENCIA_FIM,
     valor: 1200,
+    cobertura: "Compreensiva",
     ...overrides,
   };
 }

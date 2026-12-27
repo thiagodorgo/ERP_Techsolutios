@@ -2,15 +2,17 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
-import { carryProfileEntries } from "./payout.service.js";
+import { carryProfileEntries } from "./payout-shares.js";
 import type {
   ActivatePayoutDraftRecord,
   CreateDraftRuleFromProfileRecord,
   CreatePayoutDraftRecord,
   CreatePayoutRecipientRecord,
   PayoutRepository,
+  PayoutRecipientWriteOptions,
   PublishYardPayoutProfileRecord,
 } from "./payout.repository.js";
+import { PayoutError } from "./payout.types.js";
 import type {
   PayoutRecipient,
   PayoutRule,
@@ -32,6 +34,27 @@ export class PrismaPayoutRepository {
     private readonly faults: PayoutRepositoryFaults = {},
   ) {}
 
+  async listDuplicateRecipients(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
+    const where = { tenant_id: tenantId, status: { not: "INACTIVE" }, ...(allowedYardIds ? { yard_id: { in: [...allowedYardIds] } } : {}) };
+    const groups = await this.client.payoutRecipient.groupBy({ by: ["yard_id", "display_name"], where, _count: { id: true }, having: { id: { _count: { gt: 1 } } } });
+    if (!groups.length) return [];
+    const rows = await this.client.payoutRecipient.findMany({ where: { ...where, OR: groups.map((row) => ({ yard_id: row.yard_id, display_name: row.display_name })) }, orderBy: [{ yard_id: "asc" }, { display_name: "asc" }, { id: "asc" }] });
+    return rows.map(mapRecipient);
+  }
+
+  async listRecipientsMissingVigency(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
+    const rows = await this.client.payoutRecipient.findMany({ where: { tenant_id: tenantId, ...{ effective_from: null }, ...(allowedYardIds ? { yard_id: { in: [...allowedYardIds] } } : {}) }, orderBy: [{ yard_id: "asc" }, { display_name: "asc" }, { id: "asc" }] });
+    return rows.map(mapRecipient);
+  }
+
+  async recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
+    return !!(await this.client.payoutRecipient.findFirst({ where: { tenant_id: tenantId, yard_id: yardId, display_name: name, status: { not: "INACTIVE" }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } }));
+  }
+  async updateRecipientVigency(tenantId: string, recipientId: string, effectiveFrom: Date, actorId: string, occurredAt: Date): Promise<PayoutRecipient | undefined> {
+    const updated = await this.client.payoutRecipient.updateMany({ where: { tenant_id: tenantId, id: recipientId, ...{ effective_from: null } }, data: { ...{ effective_from: effectiveFrom }, updated_by: actorId, updated_at: occurredAt } });
+    return updated.count ? this.findRecipient(tenantId, recipientId) : undefined;
+  }
+
   async createRecipient(
     input: CreatePayoutRecipientRecord,
   ): Promise<PayoutRecipient> {
@@ -40,6 +63,7 @@ export class PrismaPayoutRepository {
         tenant_id: input.tenantId,
         yard_id: input.yardId,
         display_name: input.displayName,
+        ...{ effective_from: input.effectiveFrom },
         status: "PENDING_ACCOUNT",
         payment_account_ref: input.paymentAccountRef ?? null,
         created_by: input.actorId,
@@ -58,7 +82,13 @@ export class PrismaPayoutRepository {
     actorId: string,
     occurredAt: Date,
     expectedYardId?: string,
+    effectiveFrom?: Date,
   ): Promise<PayoutRecipient | undefined> {
+    if (effectiveFrom) {
+      const current = await this.findRecipient(tenantId, recipientId);
+      if (!current || (expectedYardId !== undefined && current.yardId !== expectedYardId)) return undefined;
+      await this.updateRecipientVigency(tenantId, recipientId, effectiveFrom, actorId, occurredAt);
+    }
     const updated = await this.client.payoutRecipient.updateMany({
       where: { tenant_id: tenantId, id: recipientId, ...(expectedYardId === undefined ? {} : { yard_id: expectedYardId }) },
       data: {
@@ -98,6 +128,7 @@ export class PrismaPayoutRepository {
         percentage: input.percentage,
         status: "DRAFT",
         version: 0,
+        effective_from: input.effectiveFrom ?? null,
         reason: input.reason,
         created_by: input.actorId,
         updated_by: input.actorId,
@@ -116,6 +147,14 @@ export class PrismaPayoutRepository {
       where: { tenant_id: tenantId, id: ruleId },
     });
     return row ? mapRule(row) : undefined;
+  }
+
+  async listDraftRulesMissingVigency(tenantId: string, yardId: string): Promise<PayoutRule[]> {
+    const rows = await this.client.payoutRule.findMany({
+      where: { tenant_id: tenantId, yard_id: yardId, status: "DRAFT", effective_from: null },
+      orderBy: [{ created_at: "asc" }, { id: "asc" }],
+    });
+    return rows.map(mapRule);
   }
 
   async getActiveRule(scope: PayoutScope): Promise<PayoutRule | undefined> {
@@ -298,6 +337,7 @@ export class PrismaPayoutRepository {
         profile_id: input.profileId,
         status: "DRAFT",
         version: 0,
+        effective_from: input.effectiveFrom ?? null,
         reason: input.reason,
         created_by: input.actorId,
         updated_by: input.actorId,
@@ -327,11 +367,31 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     private readonly faults: PayoutRepositoryFaults = {},
   ) {}
 
+  listDuplicateRecipients(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
+    return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).listDuplicateRecipients(tenantId, allowedYardIds));
+  }
+
+  listRecipientsMissingVigency(tenantId: string, allowedYardIds?: readonly string[]): Promise<PayoutRecipient[]> {
+    return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).listRecipientsMissingVigency(tenantId, allowedYardIds));
+  }
+
+  recipientNameExists(tenantId: string, yardId: string, name: string, exceptId?: string): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).recipientNameExists(tenantId, yardId, name, exceptId));
+  }
+  updateRecipientVigency(tenantId: string, recipientId: string, effectiveFrom: Date, actorId: string, occurredAt: Date): Promise<PayoutRecipient | undefined> {
+    return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).updateRecipientVigency(tenantId, recipientId, effectiveFrom, actorId, occurredAt));
+  }
+
   createRecipient(
     input: CreatePayoutRecipientRecord,
+    options?: PayoutRecipientWriteOptions,
   ): Promise<PayoutRecipient> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
-      const recipient = await new PrismaPayoutRepository(tx, this.faults).createRecipient(input);
+      const repository = new PrismaPayoutRepository(tx, this.faults);
+      if (options?.requireUniqueActiveName) {
+        await this.assertUniqueRecipientName(tx, repository, input.tenantId, input.yardId, input.displayName);
+      }
+      const recipient = await repository.createRecipient(input);
       await tx.auditLog.create({
         data: {
           tenant_id: input.tenantId,
@@ -348,7 +408,7 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
         },
       });
       return recipient;
-    });
+    }, { isolationLevel: "ReadCommitted" });
   }
 
   confirmRecipientAccount(
@@ -358,10 +418,17 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     actorId: string,
     occurredAt: Date,
     expectedYardId?: string,
+    options?: PayoutRecipientWriteOptions,
   ): Promise<PayoutRecipient | undefined> {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const recipient = await new PrismaPayoutRepository(tx, this.faults).confirmRecipientAccount(
-        tenantId, recipientId, paymentAccountRef, actorId, occurredAt, expectedYardId,
+      const repository = new PrismaPayoutRepository(tx, this.faults);
+      if (options?.requireUniqueActiveName) {
+        const current = await repository.findRecipient(tenantId, recipientId);
+        if (!current || (expectedYardId !== undefined && current.yardId !== expectedYardId)) return undefined;
+        await this.assertUniqueRecipientName(tx, repository, tenantId, current.yardId, current.displayName, recipientId);
+      }
+      const recipient = await repository.confirmRecipientAccount(
+        tenantId, recipientId, paymentAccountRef, actorId, occurredAt, expectedYardId, options?.effectiveFrom,
       );
       if (!recipient) return undefined;
       await tx.auditLog.create({
@@ -380,7 +447,21 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
         },
       });
       return recipient;
-    });
+    }, { isolationLevel: "ReadCommitted" });
+  }
+
+  private async assertUniqueRecipientName(
+    tx: Prisma.TransactionClient,
+    repository: PrismaPayoutRepository,
+    tenantId: string,
+    yardId: string,
+    name: string,
+    exceptId?: string,
+  ): Promise<void> {
+    await acquireNamedLockExclusive(tx, JSON.stringify(["payout-recipient-name", tenantId.toLowerCase(), yardId.toLowerCase(), name]));
+    if (await repository.recipientNameExists(tenantId, yardId, name, exceptId)) {
+      throw new PayoutError(409, "payout_recipient_name_exists", "Já existe um recebedor com este nome no pátio.");
+    }
   }
 
   findRecipient(
@@ -426,6 +507,11 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     return withTenantRls(this.client, tenantId, (tx) =>
       new PrismaPayoutRepository(tx, this.faults).findRule(tenantId, ruleId),
     );
+  }
+
+  listDraftRulesMissingVigency(tenantId: string, yardId: string): Promise<PayoutRule[]> {
+    return withTenantRls(this.client, tenantId, (tx) =>
+      new PrismaPayoutRepository(tx, this.faults).listDraftRulesMissingVigency(tenantId, yardId));
   }
 
   getActiveRule(scope: PayoutScope): Promise<PayoutRule | undefined> {
@@ -474,6 +560,7 @@ type PayoutRecipientRecord = {
   readonly tenant_id: string;
   readonly yard_id: string;
   readonly display_name: string;
+  readonly effective_from?: Date | null;
   readonly status: string;
   readonly payment_account_ref: string | null;
   readonly account_confirmed_at: Date | null;
@@ -530,6 +617,7 @@ function mapRecipient(row: PayoutRecipientRecord): PayoutRecipient {
     tenantId: row.tenant_id,
     yardId: row.yard_id,
     displayName: row.display_name,
+    effectiveFrom: row.effective_from ?? undefined,
     status: row.status as PayoutRecipient["status"],
     paymentAccountRef: row.payment_account_ref ?? undefined,
     accountConfirmedAt: row.account_confirmed_at ?? undefined,

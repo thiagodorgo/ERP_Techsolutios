@@ -2,6 +2,22 @@
 
 O registro nasce completo ou é recusado, em toda porta que o cria.
 
+Cheque nasce com conta, banco, número único na conta e uma modalidade de liquidação, à vista ou bom para. A exclusão lógica preserva a reserva do número. A migração mantém os cheques antigos sem alterar números ou vencimentos. Se encontrar duplicatas históricas, o serviço continua recusando números repetidos.
+
+**Cheques duplicados.** Consulta operacional para listar todos os documentos dos grupos repetidos na organização, inclusive os excluídos. Em `psql`, informe o ID da organização autorizada na variável `tenant_id`.
+
+```sql
+SELECT account_id, cheque_number, id, deleted_at
+FROM (
+  SELECT account_id, cheque_number, id, deleted_at,
+         count(*) OVER (PARTITION BY account_id, cheque_number) AS total
+  FROM cheques
+  WHERE tenant_id = :'tenant_id'::uuid
+) AS historico
+WHERE total > 1
+ORDER BY account_id, cheque_number, id;
+```
+
 - **Processo de custódia aberto à mão.** Só nasce com o tipo de veículo do cadastro da organização. Sem o tipo, o servidor recusa e nada é gravado.
 - **Vistoria.** O modelo é publicado com pelo menos um componente e com a regra que diz onde ele vale: etapa, tipo de veículo na custódia e, se for o caso, pátio. Modelo e regra entram na mesma transação. A regra só aponta para modelo publicado, e um modelo publicado não fica sem regra ativa. Quem alcança só alguns pátios declara só para eles. Responde: a administração da organização ou do pátio.
 - **Preenchimento da vistoria.** A vistoria nasce com modelo publicado, autor e, se tiver alvo, um alvo que existe e está no alcance de quem cria. A marcação nasce em vistoria existente e em andamento, num componente do modelo dela. Responde: quem abre a vistoria.
@@ -36,3 +52,20 @@ O índice abaixo fica condicionado à contagem de duplicatas ativas em base somb
 CREATE UNIQUE INDEX "faq_items_tenant_topic_active_key"
   ON "faq_items" ("tenant_id", "topic") NULLS NOT DISTINCT WHERE "is_active";
 ```
+
+## Comissão e repasse
+
+| Entidade | Obrigatório no cadastro | Responsável | Registros antigos |
+| --- | --- | --- | --- |
+| Política de comissão | Nome único entre políticas não arquivadas, escopo explícito de empresa ou pátio, vertical e início de vigência. O pátio deve estar no alcance efetivo e o vínculo inclui a organização. | Financeiro | Políticas antigas de empresa seguem em operação. As incompletas aparecem no filtro de cadastro. |
+| Recebedor de repasse | Pátio, nome único entre recebedores não inativos no pátio e início de vigência. A confirmação exige conta. | Financeiro | Continuam em operação. Os sem vigência devem ser completados na próxima confirmação. |
+| Regra de repasse | Início de vigência desde o rascunho. A ativação exige vigência iniciada e recebedor com conta confirmada. | Financeiro | As regras já ativas seguem em operação. A carga M05 produz rascunhos sem vigência que exigem completação manual para ativar. |
+| Perfil de repasse | Cada cota aponta para recebedor ativo, com conta confirmada, no mesmo pátio. As cotas do perfil de plataforma precisam totalizar 100%. | Financeiro | A validação é aplicada ao publicar uma nova versão do perfil. |
+
+## Fiscal
+
+| Entidade | Critério | Responsável | Dados antigos |
+| --- | --- | --- | --- |
+| Configuração fiscal | Classificação: código, descrição, filial ou toda a organização e início de vigência; regra: código, escopo, alíquota, regime, fonte e início de vigência; emissor: escopo, identificação, município, referência de credencial e início de vigência. Códigos não retirados devem ser únicos por organização e, para regras, também por escopo. | Financeiro | Configurações antigas incompletas seguem preservadas. |
+| Documento fiscal | Emissão com classificação, regra e emissor aplicáveis, valor, destinatário, ator, idempotência e digest. | Financeiro | Documentos existentes são preservados. |
+| Lançamento profissional | Direção, descrição, competência e valor em BRL. | Financeiro | Lançamentos existentes são preservados. |

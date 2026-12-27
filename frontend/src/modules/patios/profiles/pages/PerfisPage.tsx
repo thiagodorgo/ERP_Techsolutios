@@ -8,6 +8,7 @@ import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../.
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { useUserYardOptions } from "../../../users/useUserYardOptions";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { PerfilFormModal } from "../components/PerfilFormModal";
 import {
@@ -18,6 +19,7 @@ import {
   getProfileActiveTone,
   getScopeLabel,
   getScopeTone,
+  getYardApplicationLabel,
 } from "../profiles.adapter";
 import { getProfile } from "../profiles.service";
 import type { ProfileDetail, ProfileItem, ProfileScopeFilter, ProfilesFilters } from "../profiles.types";
@@ -69,6 +71,9 @@ export function PerfisPage() {
     [activeContext, session?.accessToken],
   );
 
+  const { yards } = useUserYardOptions(context, Boolean(activeContext));
+  const yardNames = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
+
   const scopeFiltered = useMemo(
     () => (scopeFilter === "all" ? items : items.filter((profile) => profile.scope === scopeFilter)),
     [items, scopeFilter],
@@ -107,6 +112,14 @@ export function PerfisPage() {
       sortable: true,
       sortValue: (profile) => getScopeLabel(profile.scope),
       render: (profile) => <Chip tone={getScopeTone(profile.scope)}>{getScopeLabel(profile.scope)}</Chip>,
+    },
+    {
+      key: "yards",
+      header: "Aplica-se a",
+      render: (profile) => {
+        const label = getYardApplicationLabel(profile, yardNames);
+        return <span title={label} style={{ display: "block", maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>;
+      },
     },
     {
       key: "dailyModel",

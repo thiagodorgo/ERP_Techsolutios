@@ -156,6 +156,20 @@ test("GateLiberacaoChecklist: botão 'Consumar liberação' nasce DESABILITADO c
   assert.doesNotMatch(ready, /disabled/);
 });
 
+test("gate: só o ato dado pela autoridade no portal é chamado de autorização da autoridade", () => {
+  const label = (release: Parameters<typeof deriveReleaseGate>[0]) =>
+    deriveReleaseGate(release, [buildCheck()], settledStatement()).find((precondition) => precondition.key === "authority_missing")!;
+  const undone = label(buildRelease({ ...readyRelease(), authorityApprovedAt: null, approvalUndo: null }));
+  assert.equal(undone.label, "Autorização da saída");
+  assert.equal(undone.detail, "Registre a autorização da saída.");
+  const internal = label(buildRelease({ ...readyRelease(), approvalUndo: { allowed: false } }));
+  assert.equal(internal.label, "Autorização da saída");
+  assert.equal(internal.detail, "Autorização registrada.");
+  const portal = label(buildRelease({ ...readyRelease(), approvalUndo: null }));
+  assert.equal(portal.label, "Autorização da autoridade");
+  assert.match(releaseActionErrorMessage("release_authority_missing", 409), /autorização da saída/);
+});
+
 // ── (2) Mapa reason→PT-BR: cobre os 5 do consume + repair_deadline_invalid + release_already_in_progress ──────
 test("reason→PT-BR: os 5 reasons do gate + repair_deadline_invalid + release_already_in_progress são DISTINTOS e não caem no genérico", () => {
   const generic = releaseActionErrorMessage("qualquer_reason_desconhecido", 409);

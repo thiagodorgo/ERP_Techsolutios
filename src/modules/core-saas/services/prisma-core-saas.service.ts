@@ -1,3 +1,4 @@
+import { assertNotLiveGroupManager, type UserWriteActor } from "./group-manager-guard.js";
 import {
   assertAssignableRole,
   getRolePermissions,
@@ -283,7 +284,7 @@ export class PrismaCoreSaasService {
 
   async updateUser(
     input: UpdateUserInput,
-    actor?: AuthenticatedActor,
+    actor?: UserWriteActor,
   ): Promise<User> {
     assertTenantId(input.tenantId);
 
@@ -366,6 +367,7 @@ export class PrismaCoreSaasService {
       name,
       roles,
       status,
+      actor: actor?.authenticatedActor,
       actorUserId: actor?.userId,
       actorRoles: actor?.roles,
     });
@@ -373,10 +375,15 @@ export class PrismaCoreSaasService {
 
   // B-USERS-CONCESSAO-PAINEL (§2.3) — a concessão estreita: o tenant vem do claim (a rota o põe), o papel é constante
   // do servidor; toda a regra (trava, 404, idempotência, 422, 503, uma linha, auditoria) vive no store, numa transação.
-  async setOrganizationView(input: SetOrganizationViewInput, actor?: AuthenticatedActor): Promise<User> {
+  async setOrganizationView(input: SetOrganizationViewInput, actor?: UserWriteActor): Promise<User> {
     assertTenantId(input.tenantId);
 
-    return this.store.setOrganizationView({ ...input, actorUserId: actor?.userId, actorRoles: actor?.roles });
+    return this.store.setOrganizationView({
+      ...input,
+      actor: actor?.authenticatedActor,
+      actorUserId: actor?.userId,
+      actorRoles: actor?.roles,
+    });
   }
 
   async listUsersForTenant(tenantId: string): Promise<User[]> {
@@ -465,7 +472,7 @@ export class PrismaCoreSaasService {
 
   async upsertUserPermissionGrant(
     input: UpsertUserPermissionGrantInput,
-    actor: AuthenticatedActor,
+    actor: UserWriteActor,
   ): Promise<UserPermissionGrant> {
     const normalized = validatePermissionGrantInput(input);
     if (actor.tenantId !== normalized.tenantId) throw notFound("user_not_found", "User not found.");
@@ -476,6 +483,14 @@ export class PrismaCoreSaasService {
       const permission = await tx.permission.findUnique({ where: { key: normalized.permission } });
       if (!permission) throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
       await this.assertManagesGrantTargetInTx(tx, actor, normalized.userId);
+      const writer = {
+        tenantId: normalized.tenantId,
+        actor: actor.authenticatedActor,
+        actorUserId: actor.userId,
+        actorRoles: actor.roles,
+        targetUserId: normalized.userId,
+      };
+      await assertNotLiveGroupManager(tx, writer);
       const repository = new UserPermissionGrantRepository(tx);
       const before = await tx.userPermissionGrant.findUnique({
         where: {
@@ -536,7 +551,7 @@ export class PrismaCoreSaasService {
   async revokeUserPermissionGrant(
     grantId: string,
     tenantId: string,
-    actor: AuthenticatedActor,
+    actor: UserWriteActor,
     reason?: string,
     userId?: string,
   ): Promise<void> {
@@ -552,6 +567,14 @@ export class PrismaCoreSaasService {
       // a titularidade, e de outra pessoa responde como a inexistente (fail-closed).
       if (userId === undefined || before?.user_id !== userId) throw notFound("grant_not_found", "Grant not found."); // USR-PATIO:liberacao-da-pessoa-servico
       await this.assertManagesGrantTargetInTx(tx, actor, before.user_id);
+      const writer = {
+        tenantId: tenantId,
+        actor: actor.authenticatedActor,
+        actorUserId: actor.userId,
+        actorRoles: actor.roles,
+        targetUserId: before.user_id,
+      };
+      await assertNotLiveGroupManager(tx, writer);
       const result = await new UserPermissionGrantRepository(tx).revoke(
         grantId,
         tenantId,
@@ -1133,9 +1156,9 @@ function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Re
   if (
     input.effect === "allow" &&
     expiresAt === null &&
-    permission === "mobile:tow:intake" // EM-M1003-B-R3:permanent-prisma-exception
+    (permission === "mobile:tow:intake" || permission === "work_orders:create") // concessões individuais permanentes
   ) {
-    // Ramo A: exceção estreita — o allow-grant de mobile:tow:intake é permanente (vale até a revogação).
+    // Estas permissões individuais podem valer até a revogação.
   } else if (input.effect === "allow" && expiresAt === null) {
     throw new CoreSaasError(
       400,

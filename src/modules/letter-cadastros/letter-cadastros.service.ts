@@ -1,4 +1,5 @@
-import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessScopedResource, resolveUserAccessScope, scopeFromPersistedRows, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canReadBranchResource, canWriteBranchResource, resolveReadableBranchResourceScope, RlsYardBranchReader, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { env } from "../../config/env.js";
 import { resolveAttachmentDownload } from "../attachments/attachment.storage.js";
@@ -9,50 +10,194 @@ import { LetterCadastrosError, type LetterActor } from "./letter-cadastros.types
 import { parseDate, parseDateWindow, parseOptionalEmail, parseOptionalText, parseOptionalUuid, parseSignatoryRole, parseText, parseUuid } from "./letter-cadastros.validators.js";
 
 type Raw = Record<string, unknown>;
-type SealBranchAccess = (actor: LetterActor, branchId: string) => Promise<boolean>;
+type ScopeReader = (actor: LetterActor) => Promise<EffectiveUserAccessScope>;
+
 export class LetterCadastrosService {
-  constructor(private readonly repository: LetterCadastrosRepository, private readonly attachments?: AttachmentRepository, private readonly sealBranchAccess?: SealBranchAccess) {}
-  listAuctioneers(actor:LetterActor){return this.repository.listAuctioneers(actor.tenantId);}
-  async createAuctioneer(actor:LetterActor,b:Raw){return this.repository.createAuctioneer({tenantId:actor.tenantId,branchId:parseOptionalUuid(b.branch_id??b.branchId,"branch_id"),name:parseText(b.name,"name"),registrationNumber:parseOptionalText(b.registration_number??b.registrationNumber,"registration_number"),email:parseOptionalEmail(b.email,"email"),status:"ACTIVE",actorUserId:actor.userId});}
-  async updateAuctioneer(actor:LetterActor,idRaw:string,b:Raw){const id=parseUuid(idRaw,"auctioneerId");const x=await this.repository.updateAuctioneer(actor.tenantId,id,{...(b.name===undefined?{}:{name:parseText(b.name,"name")}),...(b.registration_number===undefined&&b.registrationNumber===undefined?{}:{registrationNumber:parseOptionalText(b.registration_number??b.registrationNumber,"registration_number")}),...(b.email===undefined?{}:{email:parseOptionalEmail(b.email,"email")}),...(b.status===undefined?{}:{status:b.status==="ACTIVE"?"ACTIVE":"INACTIVE"})},actor.userId);if(!x)throw this.notFound();return x;}
-  async deleteAuctioneer(actor:LetterActor,id:string){const x=await this.repository.deleteAuctioneer(actor.tenantId,parseUuid(id,"auctioneerId"),actor.userId);if(!x)throw this.notFound();return x;}
-  async assignAuctioneer(actor:LetterActor,b:Raw){const edict=parseUuid(b.auction_edict_id??b.auctionEdictId,"auction_edict_id");const auctioneer=parseUuid(b.official_auctioneer_id??b.officialAuctioneerId,"official_auctioneer_id");if(!await this.repository.findAuctioneer(actor.tenantId,auctioneer))throw this.notFound();if(!await this.repository.findAuctionEdict(actor.tenantId,edict))throw this.notFound();await this.repository.assignAuctioneerToEdict(actor.tenantId,edict,auctioneer,actor.userId);return this.repository.loadAuctioneerForEdict(actor.tenantId,edict);}
-  loadAuctioneerForEdict(tenantId:string,edictId:string){return this.repository.loadAuctioneerForEdict(tenantId,edictId);}
-  async listSignatories(actor: LetterActor) {
-    return this.withinBranchReach(actor, await this.repository.listSignatories(actor.tenantId));
+  constructor(
+    private readonly repository: LetterCadastrosRepository,
+    private readonly attachments?: AttachmentRepository,
+    private readonly scopeReader?: ScopeReader,
+    private readonly yards?: YardBranchReader,
+  ) {}
+
+  private unavailable() {
+    return new LetterCadastrosError(503, "LETTER_CADASTROS_UNAVAILABLE", "scope_reader_unavailable", "Scope reader unavailable.");
   }
-  async getSignatory(actor:LetterActor,id:string){const x=await this.repository.findSignatory(actor.tenantId,parseUuid(id,"signatoryId"));if(!x)throw this.notFound();return x;}
-  async createSignatory(actor:LetterActor,b:Raw){if(b.attachment_id!==undefined||b.attachmentId!==undefined)throw new LetterCadastrosError(422,"LETTER_CADASTROS_INVALID","artifact_link_requires_patch","Create the record before linking its artifact.");const [from,until]=parseDateWindow(b.valid_from??b.validFrom,b.valid_until??b.validUntil);return this.repository.createSignatory({tenantId:actor.tenantId,branchId:parseUuid(b.branch_id??b.branchId,"branch_id"),authorityUnitId:parseOptionalUuid(b.authority_unit_id??b.authorityUnitId,"authority_unit_id"),signatoryRole:parseSignatoryRole(b.signatory_role??b.role),documentType:"NOTIFICATION_LETTER",fullName:parseText(b.full_name??b.fullName,"full_name"),position:parseText(b.position,"position"),registrationNumber:parseOptionalText(b.registration_number??b.registrationNumber,"registration_number"),functionalCard:parseOptionalText(b.functional_card??b.functionalCard,"functional_card"),attachmentId:null,status:"ACTIVE",validFrom:from,validUntil:until,actorUserId:actor.userId});}
-  async updateSignatory(actor:LetterActor,idRaw:string,b:Raw){const id=parseUuid(idRaw,"signatoryId");if(b.attachment_id!==undefined||b.attachmentId!==undefined)await this.assertArtifactBelongsToRecord(actor.tenantId,parseUuid(b.attachment_id??b.attachmentId,"attachment_id"),OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,id);const patch:Record<string,unknown>={};if(b.attachment_id!==undefined||b.attachmentId!==undefined)patch.attachmentId=b.attachment_id??b.attachmentId;if(b.status!==undefined)patch.status=b.status;if(b.full_name!==undefined||b.fullName!==undefined)patch.fullName=parseText(b.full_name??b.fullName,"full_name");const x=await this.repository.updateSignatory(actor.tenantId,id,patch,actor.userId);if(!x)throw this.notFound();return x;}
-  async deleteSignatory(actor:LetterActor,id:string){const x=await this.repository.deleteSignatory(actor.tenantId,parseUuid(id,"signatoryId"),actor.userId);if(!x)throw this.notFound();return x;}
-  async listSeals(actor:LetterActor, query: Raw = {}) {
-    const seals = await this.repository.listSeals(actor.tenantId);
+
+  private async scope(actor: LetterActor) {
+    if (!this.scopeReader) throw this.unavailable(); // segrecorte:n7:reader predicate
+    const scope = await this.scopeReader(actor);
+    if (!scope.organizationWide && scope.yardIds.size && !this.yards) throw this.unavailable();
+    return scope;
+  }
+
+  private async readable(actor: LetterActor, scope: EffectiveUserAccessScope) {
+    // O predicado não consulta pátios para organização inteira ou alcance sem pátios.
+    const reach = await resolveReadableBranchResourceScope(scope, this.yards ?? {
+      listYardBranches: async () => { throw this.unavailable(); },
+    }, actor.tenantId);
+    return { ...reach, includesGlobal: true };
+  }
+
+  private async filter(actor: LetterActor) {
+    const reach = await this.readable(actor, await this.scope(actor));
+    return reach.organizationWide ? undefined : { branchIds: [...reach.branchIds], includesGlobal: reach.includesGlobal };
+  }
+
+  private requireWrite(scope: EffectiveUserAccessScope, branchId: string | null) {
+    if (!canWriteBranchResource(scope, branchId)) throw this.notFound(); // segrecorte:n7:global predicate
+  }
+
+  async listAuctioneers(actor: LetterActor) {
+    const filter = await this.filter(actor);
+    return this.repository.listAuctioneers(actor.tenantId, filter); // segrecorte:n7:listAuctioneers predicate
+  }
+
+  async createAuctioneer(actor: LetterActor, b: Raw) {
+    const scope = await this.scope(actor);
+    const branchId = parseOptionalUuid(b.branch_id ?? b.branchId, "branch_id");
+    this.requireWrite(scope, branchId); // segrecorte:n7:createAuctioneer predicate
+    return this.repository.createAuctioneer({
+      tenantId: actor.tenantId, branchId, name: parseText(b.name, "name"),
+      registrationNumber: parseOptionalText(b.registration_number ?? b.registrationNumber, "registration_number"),
+      email: parseOptionalEmail(b.email, "email"), status: "ACTIVE", actorUserId: actor.userId,
+    });
+  }
+
+  async updateAuctioneer(actor: LetterActor, idRaw: string, b: Raw) {
+    const scope = await this.scope(actor);
+    const id = parseUuid(idRaw, "auctioneerId");
+    const current = await this.repository.findAuctioneer(actor.tenantId, id);
+    if (!current) throw this.notFound();
+    this.requireWrite(scope, current.branchId); // segrecorte:n7:updateAuctioneer predicate
+    const moving = b.branch_id !== undefined || b.branchId !== undefined;
+    const target = parseOptionalUuid(b.branch_id !== undefined ? b.branch_id : b.branchId, "branch_id");
+    if (moving) this.requireWrite(scope, target); // segrecorte:n7:destination predicate
+    const x = await this.repository.updateAuctioneer(actor.tenantId, id, {
+      ...(moving ? { branchId: target } : {}),
+      ...(b.name === undefined ? {} : { name: parseText(b.name, "name") }),
+      ...(b.registration_number === undefined && b.registrationNumber === undefined ? {} :
+        { registrationNumber: parseOptionalText(b.registration_number ?? b.registrationNumber, "registration_number") }),
+      ...(b.email === undefined ? {} : { email: parseOptionalEmail(b.email, "email") }),
+      ...(b.status === undefined ? {} : { status: b.status === "ACTIVE" ? "ACTIVE" : "INACTIVE" }),
+    }, actor.userId, current.branchId);
+    if (!x) throw this.notFound();
+    return x;
+  }
+
+  async deleteAuctioneer(actor: LetterActor, id: string) {
+    const scope = await this.scope(actor);
+    const current = await this.repository.findAuctioneer(actor.tenantId, parseUuid(id, "auctioneerId"));
+    if (!current) throw this.notFound();
+    this.requireWrite(scope, current.branchId); // segrecorte:n7:deleteAuctioneer predicate
+    const x = await this.repository.deleteAuctioneer(actor.tenantId, current.id, actor.userId, current.branchId);
+    if (!x) throw this.notFound();
+    return x;
+  }
+
+  async assignAuctioneer(actor: LetterActor, b: Raw) {
+    const scope = await this.scope(actor);
+    const edict = parseUuid(b.auction_edict_id ?? b.auctionEdictId, "auction_edict_id");
+    const auctioneer = parseUuid(b.official_auctioneer_id ?? b.officialAuctioneerId, "official_auctioneer_id");
+    const record = await this.repository.findAuctioneer(actor.tenantId, auctioneer);
+    if (!record || !canReadBranchResource(await this.readable(actor, scope), record.branchId)) throw this.notFound(); // segrecorte:n7:assignAuctioneer predicate
+    const target = await this.repository.findAuctionEdict(actor.tenantId, edict);
+    if (!target || !canAccessScopedResource(scope, target)) throw this.notFound(); // segrecorte:n7:edict predicate
+    await this.repository.assignAuctioneerToEdict(actor.tenantId, edict, auctioneer, actor.userId);
+    return this.repository.loadAuctioneerForEdict(actor.tenantId, edict);
+  }
+
+  loadAuctioneerForEdict(tenantId:string,edictId:string){return this.repository.loadAuctioneerForEdict(tenantId,edictId);}
+
+  async listSignatories(actor: LetterActor) {
+    const filter = await this.filter(actor);
+    return this.repository.listSignatories(actor.tenantId, filter); // segrecorte:n7:listSignatories predicate
+  }
+
+  async getSignatory(actor: LetterActor, id: string) {
+    const reach = await this.readable(actor, await this.scope(actor));
+    const x = await this.repository.findSignatory(actor.tenantId, parseUuid(id, "signatoryId"));
+    if (!x || !canReadBranchResource(reach, x.branchId)) throw this.notFound(); // segrecorte:n7:getSignatory predicate
+    return x;
+  }
+
+  async assertSignatoryWritable(actor: LetterActor, id: string) {
+    const scope = await this.scope(actor);
+    const current = await this.repository.findSignatory(actor.tenantId, parseUuid(id, "signatoryId"));
+    if (!current) throw this.notFound();
+    this.requireWrite(scope, current.branchId);
+  }
+
+  async createSignatory(actor: LetterActor, b: Raw) {
+    const scope = await this.scope(actor);
+    const branchId = parseUuid(b.branch_id ?? b.branchId, "branch_id");
+    this.requireWrite(scope, branchId); // segrecorte:n7:createSignatory predicate
+    if (b.attachment_id !== undefined || b.attachmentId !== undefined) throw new LetterCadastrosError(422, "LETTER_CADASTROS_INVALID", "artifact_link_requires_patch", "Create the record before linking its artifact.");
+    const [from, until] = parseDateWindow(b.valid_from ?? b.validFrom, b.valid_until ?? b.validUntil);
+    return this.repository.createSignatory({
+      tenantId: actor.tenantId, branchId,
+      authorityUnitId: parseOptionalUuid(b.authority_unit_id ?? b.authorityUnitId, "authority_unit_id"),
+      signatoryRole: parseSignatoryRole(b.signatory_role ?? b.role),
+      documentType: "NOTIFICATION_LETTER",
+      fullName: parseText(b.full_name ?? b.fullName, "full_name"), position: parseText(b.position, "position"),
+      registrationNumber: parseOptionalText(b.registration_number ?? b.registrationNumber, "registration_number"),
+      functionalCard: parseOptionalText(b.functional_card ?? b.functionalCard, "functional_card"),
+      attachmentId: null, status: "ACTIVE", validFrom: from, validUntil: until, actorUserId: actor.userId,
+    });
+  }
+
+  async updateSignatory(actor: LetterActor, idRaw: string, b: Raw) {
+    const scope = await this.scope(actor);
+    const id = parseUuid(idRaw, "signatoryId");
+    const current = await this.repository.findSignatory(actor.tenantId, id);
+    if (!current) throw this.notFound();
+    this.requireWrite(scope, current.branchId); // segrecorte:n7:updateSignatory predicate
+    if (b.attachment_id !== undefined || b.attachmentId !== undefined) await this.assertArtifactBelongsToRecord(actor.tenantId, parseUuid(b.attachment_id ?? b.attachmentId, "attachment_id"), OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE, id);
+    const patch: Record<string, unknown> = {};
+    if (b.attachment_id !== undefined || b.attachmentId !== undefined) patch.attachmentId = b.attachment_id ?? b.attachmentId;
+    if (b.status !== undefined) patch.status = b.status;
+    if (b.full_name !== undefined || b.fullName !== undefined) patch.fullName = parseText(b.full_name ?? b.fullName, "full_name");
+    const x = await this.repository.updateSignatory(actor.tenantId, id, patch, actor.userId);
+    if (!x) throw this.notFound();
+    return x;
+  }
+
+  async deleteSignatory(actor: LetterActor, id: string) {
+    const scope = await this.scope(actor);
+    const current = await this.repository.findSignatory(actor.tenantId, parseUuid(id, "signatoryId"));
+    if (!current) throw this.notFound();
+    this.requireWrite(scope, current.branchId); // segrecorte:n7:deleteSignatory predicate
+    const x = await this.repository.deleteSignatory(actor.tenantId, current.id, actor.userId);
+    if (!x) throw this.notFound();
+    return x;
+  }
+
+  async listSeals(actor: LetterActor, query: Raw = {}) {
+    const filter = await this.filter(actor);
+    const visible = await this.repository.listSeals(actor.tenantId, filter);
     const missing = query.missing_role === true || query.missing_role === "true";
-    const visible = await this.withinBranchReach(actor, seals);
     return missing ? visible.filter((seal) => !seal.roleTitle?.trim()) : visible;
   }
 
-  private async withinBranchReach<T extends { readonly branchId: string }>(actor: LetterActor, entries: readonly T[]): Promise<T[]> {
-    const branches = [...new Set(entries.map((entry) => entry.branchId))];
-    const decisions = await Promise.all(branches.map(async (branchId) => ({
-      branchId, allowed: await this.canReachSeal(actor, branchId),
-    })));
-    const visible = new Set(decisions.filter(({ allowed }) => allowed).map(({ branchId }) => branchId));
-    return entries.filter(({ branchId }) => visible.has(branchId));
+  async getSeal(actor: LetterActor, id: string) {
+    const reach = await this.readable(actor, await this.scope(actor));
+    const x = await this.repository.findSeal(actor.tenantId, parseUuid(id, "sealId"));
+    if (!x || !canReadBranchResource(reach, x.branchId)) throw this.notFound();
+    return x;
   }
-  private async canReachSeal(actor: LetterActor, branchId: string): Promise<boolean> {
-    return this.sealBranchAccess ? this.sealBranchAccess(actor, branchId) : true;
+  async assertSealWritable(actor: LetterActor, id: string) {
+    const scope = await this.scope(actor);
+    const current = await this.repository.findSeal(actor.tenantId, parseUuid(id, "sealId"));
+    if (!current) throw this.notFound();
+    this.requireWrite(scope, current.branchId);
   }
-  private async requireSealReach(actor: LetterActor, branchId: string): Promise<void> {
-    if (!await this.canReachSeal(actor, branchId)) throw this.notFound();
-  }
-  async getSeal(actor:LetterActor,id:string){const x=await this.repository.findSeal(actor.tenantId,parseUuid(id,"sealId"));if(!x)throw this.notFound();await this.requireSealReach(actor,x.branchId);return x;}
   async createSeal(actor: LetterActor, b: Raw) {
+    const scope = await this.scope(actor);
     if (b.attachment_id !== undefined || b.attachmentId !== undefined) throw new LetterCadastrosError(422, "LETTER_CADASTROS_INVALID", "artifact_link_requires_patch", "Create the record before linking its artifact.");
     const roleTitle = this.parseSealRole(b.role_title ?? b.roleTitle);
     const branchId = parseUuid(b.branch_id ?? b.branchId, "branch_id");
     const authorityUnitId = parseUuid(b.authority_unit_id ?? b.authorityUnitId, "authority_unit_id");
-    await this.requireSealReach(actor, branchId);
+    this.requireWrite(scope, branchId);
     const authorizedFrom = parseDate(b.authorized_from ?? b.authorizedFrom, "authorized_from");
     const rawUntil = b.authorized_until ?? b.authorizedUntil;
     const authorizedUntil = rawUntil === undefined ? null : parseDate(rawUntil, "authorized_until");
@@ -68,10 +213,11 @@ export class LetterCadastrosService {
     } catch (error) { this.mapSealConflict(error); }
   }
   async updateSeal(actor: LetterActor, idRaw: string, b: Raw) {
+    const scope = await this.scope(actor);
     const id = parseUuid(idRaw, "sealId");
     const current = await this.repository.findSeal(actor.tenantId, id);
     if (!current) throw this.notFound();
-    await this.requireSealReach(actor, current.branchId);
+    this.requireWrite(scope, current.branchId);
     const roleTitle = this.parseSealRole(b.role_title ?? b.roleTitle ?? current.roleTitle);
     if (b.attachment_id !== undefined || b.attachmentId !== undefined) await this.assertArtifactBelongsToRecord(actor.tenantId, parseUuid(b.attachment_id ?? b.attachmentId,"attachment_id"), OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,id);
     const patch: Record<string, unknown> = {roleTitle};
@@ -101,7 +247,15 @@ export class LetterCadastrosService {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") throw new LetterCadastrosError(409,"LETTER_CADASTROS_CONFLICT","seal_role_exists","Já existe selo ativo com este papel na unidade e filial.");
     throw error;
   }
-  async deleteSeal(actor:LetterActor,id:string){await this.getSeal(actor,id);const x=await this.repository.deleteSeal(actor.tenantId,parseUuid(id,"sealId"),actor.userId);if(!x)throw this.notFound();return x;}
+  async deleteSeal(actor: LetterActor, id: string) {
+    const scope = await this.scope(actor);
+    const current = await this.repository.findSeal(actor.tenantId, parseUuid(id, "sealId"));
+    if (!current) throw this.notFound();
+    this.requireWrite(scope, current.branchId);
+    const deleted = await this.repository.deleteSeal(actor.tenantId, current.id, actor.userId);
+    if (!deleted) throw this.notFound();
+    return deleted;
+  }
   async loadValidSignatories(tenantId:string,processId:string,documentType:"NOTIFICATION_LETTER",onDate:Date){const result=await this.repository.loadValidSignatories(tenantId,processId,documentType,onDate);return{...(result.authority&&await this.hasValidArtifact(tenantId,result.authority.attachmentId,OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,result.authority.id)?{authority:result.authority}:{}),...(result.representative&&await this.hasValidArtifact(tenantId,result.representative.attachmentId,OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE,result.representative.id)?{representative:result.representative}:{})};}
   async loadAuthoritySeal(tenantId:string,processId:string,onDate=new Date(),roleTitle?:string){const seal=await this.repository.loadAuthoritySeal(tenantId,processId,onDate,roleTitle);if(!seal?.attachmentId||!await this.hasValidArtifact(tenantId,seal.attachmentId,OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE,seal.id))return undefined;return seal;}
   async downloadAuthoritySeal(tenantId: string, sealId: string, attachmentId: string) {
@@ -120,17 +274,28 @@ export class LetterCadastrosService {
 
 const memoryRepository=new InMemoryLetterCadastrosRepository(); let defaultService:Promise<LetterCadastrosService>|undefined;
 export function getMemoryLetterCadastrosRepositoryForTests(){return memoryRepository;}
-export function createMemoryLetterCadastrosService(){return new LetterCadastrosService(memoryRepository);}
+export function createMemoryLetterCadastrosService(attachments?: AttachmentRepository) {
+  const access: ScopeReader = async actor => {
+    const { getMemoryUserAccessScopeStoreForTests } = await import("../core-saas/services/user-access-scope.service.js");
+    const rows = await getMemoryUserAccessScopeStoreForTests().listByUserForTenant(actor.userId, actor.tenantId);
+    if (actor.roles?.includes("tenant_admin") && rows.length === 0) return resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]);
+    return scopeFromPersistedRows(rows);
+  };
+  const yards: YardBranchReader = {
+    async listYardBranches(ids, tenantId) {
+      const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
+      const repository = getMemoryYardRepositoryForTests();
+      const rows = await Promise.all(ids.map(id => repository.findYardById(tenantId, id)));
+      return rows.flatMap(row => row ? [{ yardId: row.id, branchId: row.branchId ?? null }] : []);
+    },
+  };
+  return new LetterCadastrosService(memoryRepository, attachments, access, yards);
+}
+
 export async function createDefaultLetterCadastrosService() {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    const [{getMemoryAttachmentRepositoryForTests},{getMemoryUserAccessScopeStoreForTests}] = await Promise.all([import("../attachments/attachment.service.js"),import("../core-saas/services/user-access-scope.service.js")]);
-    const reader = getMemoryUserAccessScopeStoreForTests();
-    const access: SealBranchAccess = async (actor, branchId) => {
-      const rows = await reader.listByUserForTenant(actor.userId, actor.tenantId);
-      if (actor.roles?.includes("tenant_admin") && rows.length === 0) return true;
-      return canAccessScopedResource(await resolveActorAccessScope(reader, actor), { branchId });
-    };
-    return new LetterCadastrosService(memoryRepository, getMemoryAttachmentRepositoryForTests(), access);
+    const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
+    return createMemoryLetterCadastrosService(getMemoryAttachmentRepositoryForTests());
   }
   defaultService ??= (async () => {
     const [{createPrismaLetterCadastrosRepository},{createPrismaAttachmentRepository},{RlsUserAccessScopeRepository},{prisma}] = await Promise.all([
@@ -138,8 +303,8 @@ export async function createDefaultLetterCadastrosService() {
       import("../core-saas/repositories/user-access-scope.repository.js"), import("../../database/prisma.js"),
     ]);
     const reader = new RlsUserAccessScopeRepository(prisma);
-    const access: SealBranchAccess = async (actor, branchId) => canAccessScopedResource(await reader.readEffectiveReachForTenant(actor.userId, actor.tenantId), { branchId });
-    return new LetterCadastrosService(await createPrismaLetterCadastrosRepository(), await createPrismaAttachmentRepository(), access);
+    const access: ScopeReader = actor => reader.readEffectiveReachForTenant(actor.userId, actor.tenantId);
+    return new LetterCadastrosService(await createPrismaLetterCadastrosRepository(), await createPrismaAttachmentRepository(), access, new RlsYardBranchReader(prisma));
   })();
   return defaultService;
 }

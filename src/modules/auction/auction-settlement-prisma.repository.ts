@@ -25,6 +25,7 @@ import type {
 } from "./auction.settlement.service.js";
 import {
   AuctionSettlementError,
+  legacySaleSettlementError,
   type DistributeSettlementInput,
   type DistributeSettlementResult,
   type Settlement,
@@ -76,6 +77,18 @@ export class PrismaAuctionSettlementRepository implements AuctionSettlementRepos
     if (locked.status !== input.expectedFrom) {
       throw new AuctionSettlementError(409, "SETTLEMENT_CONFLICT", "settlement_wrong_state", "The settlement can only be distributed for an auction-closed process.");
     }
+    // BASE de I7 RE-DERIVADA sob o lock (findActiveSoldRound — NUNCA Σ sold_amount; não dupla-conta revenda). Assegura
+    // que o hammer que a cascata distribuiu É o soldAmount da SOLD efetiva persistida (belt-and-suspenders anti-forja).
+    const attempts = await this.listAttempts(input.tenantId, input.processId);
+    const soldRound = findActiveSoldRound(attempts);
+    const soldAttempt = attempts.find((attempt) => attempt.outcome === "SOLD" && attempt.roundNumber === soldRound);
+    if (soldAttempt?.origin === "LEGACY_IMPORT") throw legacySaleSettlementError();
+    if (soldRound === undefined || soldAttempt?.soldAmount === undefined) {
+      throw new AuctionSettlementError(409, "SETTLEMENT_GUARD_FAILED", "settlement_sale_missing", "The settlement requires an effective recorded sale (SOLD) with a hammer amount.");
+    }
+    if (moneyToCents(soldAttempt.soldAmount) !== input.hammerCents || soldRound !== input.soldRound) {
+      throw new AuctionSettlementError(409, "SETTLEMENT_CONFLICT", "settlement_base_changed", "The effective sale base changed concurrently; retry the settlement.");
+    }
     await this.lockSettlementYardTimezoneTx(input.tenantId, input.processId);
     const lockedChargeReader = createLockedChargeReader(this.client);
     const settlementLockedState = await lockedChargeReader.getReleaseChargeState(input.tenantId, input.processId, input.occurredAt);
@@ -94,17 +107,6 @@ export class PrismaAuctionSettlementRepository implements AuctionSettlementRepos
     const lockedClaim = await lockedChargeReader.getCascadeExpenseClaim(input.tenantId, input.processId, input.occurredAt);
     if (!lockedClaim || lockedClaim.claimCents !== input.removalStorageCents) {
       throw new AuctionSettlementError(409, "SETTLEMENT_CONFLICT", "concurrent_custody_append", "The cascade claim changed concurrently; retry the settlement.");
-    }
-    // BASE de I7 RE-DERIVADA sob o lock (findActiveSoldRound — NUNCA Σ sold_amount; não dupla-conta revenda). Assegura
-    // que o hammer que a cascata distribuiu É o soldAmount da SOLD efetiva persistida (belt-and-suspenders anti-forja).
-    const attempts = await this.listAttempts(input.tenantId, input.processId);
-    const soldRound = findActiveSoldRound(attempts);
-    const soldAttempt = attempts.find((attempt) => attempt.outcome === "SOLD" && attempt.roundNumber === soldRound);
-    if (soldRound === undefined || soldAttempt?.soldAmount === undefined) {
-      throw new AuctionSettlementError(409, "SETTLEMENT_GUARD_FAILED", "settlement_sale_missing", "The settlement requires an effective recorded sale (SOLD) with a hammer amount.");
-    }
-    if (moneyToCents(soldAttempt.soldAmount) !== input.hammerCents || soldRound !== input.soldRound) {
-      throw new AuctionSettlementError(409, "SETTLEMENT_CONFLICT", "settlement_base_changed", "The effective sale base changed concurrently; retry the settlement.");
     }
     // ASSERT Σ==hammer (I7 belt-and-suspenders — throw→rollback da tx se forjado).
     assertSettlementSum(input);
@@ -228,7 +230,7 @@ export class PrismaAuctionSettlementRepository implements AuctionSettlementRepos
   // Attempts do processo (só os campos que findActiveSoldRound/hammer leem) — re-leitura sob o lock.
   private async listAttempts(tenantId: string, processId: string): Promise<readonly AuctionAttempt[]> {
     const rows = await this.client.$queryRaw<AttemptLiteRow[]>`
-      SELECT id, tenant_id, process_id, round_number, outcome, sold_amount, defaulted_sale_round, created_at, updated_at
+      SELECT id, tenant_id, process_id, round_number, outcome, origin, sold_amount, defaulted_sale_round, created_at, updated_at
       FROM auction_attempts
       WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
       ORDER BY round_number ASC
@@ -463,6 +465,7 @@ type AttemptLiteRow = {
   readonly process_id: string;
   readonly round_number: number;
   readonly outcome: string;
+  readonly origin: string;
   readonly sold_amount: Prisma.Decimal | string | null;
   readonly defaulted_sale_round: number | null;
   readonly created_at: Date;
@@ -476,6 +479,7 @@ function mapAttemptLite(record: AttemptLiteRow): AuctionAttempt {
     processId: record.process_id,
     roundNumber: Number(record.round_number),
     outcome: record.outcome as AuctionOutcome,
+    origin: record.origin,
     soldAmount: record.sold_amount === null ? undefined : Number(record.sold_amount).toFixed(2),
     defaultedSaleRound: record.defaulted_sale_round === null ? undefined : Number(record.defaulted_sale_round),
     createdAt: record.created_at,

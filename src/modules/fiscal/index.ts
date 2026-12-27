@@ -5,5 +5,6 @@ export * from "./fiscal-document.types.js";
 export * from "./fiscal-document.repository.js";
 export * from "./fiscal-document.validators.js";
 export * from "./fiscal-document.service.js";
+export * from "./fiscal-manual-document.service.js";
 export * from "./nfse-issuer.port.js";
 export * from "./nfse-dispatch.jobs.js";

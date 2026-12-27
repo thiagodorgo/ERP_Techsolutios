@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { acquireVehiclePlateLock } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { VehicleIdentityRepository } from "./vehicle-identity.repository.js";
 import type {
@@ -17,7 +18,7 @@ import type {
   UpdateVehicleIdentityInput,
   VehicleIdentity,
 } from "./vehicle-identity.types.js";
-import { VehicleIdentityError } from "./vehicle-identity.types.js";
+import { DuplicateVehicleIdentityError, VehicleIdentityError } from "./vehicle-identity.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -28,6 +29,15 @@ export class PrismaVehicleIdentityRepository implements VehicleIdentityRepositor
 
   async createIdentity(input: CreateVehicleIdentityInput): Promise<VehicleIdentity> {
     try {
+      if (!input.unidentified && input.plateKey) {
+        await acquireVehiclePlateLock(this.client, input.tenantId, input.plateKey);
+        const existing = await this.client.thirdPartyVehicleIdentity.findFirst({
+          where: { tenant_id: input.tenantId, plate_key: input.plateKey, unidentified: false, confidence: { not: "MERGED" }, canonical_identity_id: null },
+          orderBy: { created_at: "asc" },
+          select: { id: true },
+        });
+        if (existing) throw new DuplicateVehicleIdentityError(existing.id);
+      }
       const created = await this.client.thirdPartyVehicleIdentity.create({
         data: {
           tenant_id: input.tenantId,

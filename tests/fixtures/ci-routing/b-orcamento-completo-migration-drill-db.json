@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-orcamento-completo-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita rollback por prefixo em banco descartável e compara colunas, índices, FK, RLS e linhas antigas após a migração."
+}

@@ -7,6 +7,8 @@
 //   (e) depois de uma cobrança quitada duas vezes, a volta atrás FALHA inteira (o limite escrito no rodapé).
 import "dotenv/config";
 
+import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
+
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -246,6 +248,13 @@ if (!connectionString) {
       cwd: ROOT, env: { ...process.env, DATABASE_URL: targetUrl }, stdio: "pipe",
     });
     db = createPrismaClient(targetUrl);
+
+    // Reposiciona apenas o esquema descartável antes da migração exercitada neste drill.
+    const onlineDown = readFileSync(path.join(ROOT, "prisma/migrations/20270104110000_online_settlement_facts/migration.sql"), "utf8").replace(/\r\n/g, "\n")
+      .split("-- ROLLBACK SQL\n")[1]?.split("\n").filter((line) => line.startsWith("-- ")).map((line) => line.slice(3)).join("\n");
+    assert.ok(onlineDown);
+    const onlineDownStatements = splitStatements(onlineDown).map(({ text }) => text);
+    await apply(onlineDownStatements);
 
     // (a) O deploy inteiro termina na contagem >= 0; a volta da migração do zero devolve o que a da 08a criou (> 0).
     const ZERO = { ...FULL, constraints: FULL.constraints.map((item) => item.replace("(reopened_charge_count > 0)", "(reopened_charge_count >= 0)")) };

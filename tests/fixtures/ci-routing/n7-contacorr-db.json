@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-contacorr-db.test.ts",
+  "destination": "postgres",
+  "reason": "A conferência usa o alcance persistido e os vínculos reais de uma conta, dentro da transação de escrita."
+}

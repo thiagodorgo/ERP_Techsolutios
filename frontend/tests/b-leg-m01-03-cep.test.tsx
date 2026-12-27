@@ -304,7 +304,7 @@ test("B-LEG-M01-03 (A4): CEP 01001-000 preenche os campos; provedor fora do ar d
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     if (fetchBehaviour === "offline") throw new TypeError("network error");
     const url = String(input);
-    if (url.includes("/geo/cep/01001-000")) return json(200, { data: CEP_ADDRESS });
+    if (url.includes("/geo/cep/01001000")) return json(200, { data: CEP_ADDRESS });
     return json(404, { error: { message: "não previsto" } });
   }) as typeof fetch;
   const { container, unmount } = await mount();

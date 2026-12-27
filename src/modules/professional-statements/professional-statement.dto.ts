@@ -35,6 +35,7 @@ export function toProfessionalStatementEntryDto(entry: ProfessionalStatementEntr
 export function toProfessionalStatementLedgerDto(input: {
   readonly operatorProfileId: string;
   readonly professionalName: string | undefined;
+  readonly manageable: boolean;
   readonly summary: ProfessionalStatementSummary;
   readonly items: readonly { readonly entry: ProfessionalStatementEntry; readonly runningBalance: number }[];
   readonly limit: number;
@@ -44,6 +45,7 @@ export function toProfessionalStatementLedgerDto(input: {
   return {
     operatorProfileId: input.operatorProfileId,
     professionalName: input.professionalName ?? null,
+    manageable: input.manageable,
     summary: {
       currentBalance: input.summary.currentBalance,
       totalDebits: input.summary.totalDebits,

@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-e-2712-t13",
+  "reason": "Acessos autorizados para os vagões do trem E de 27/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/access-scope/branch-resource-scope.ts\t-.canWriteBranchResourcesInTx\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "N7-RECF10TX: lê e trava o usuário da gravação por tenant_id e id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-manual-document-prisma.repository.ts\t-.lockProcess\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "N9-NOTAMAO1: lê e toma FOR SHARE; processo e pátio atual. Usa o tenant_id do contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-manual-document-prisma.repository.ts\t-.findRegistration\ttx.fiscalManualDocument\tfiscalManualDocument.findFirst\tfiscal_manual_documents\tPARAMETRO(tx)\t×1",
+      "reason": "N9-NOTAMAO1: lê replay por ator e ação. Usa o tenant_id do contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-manual-document-prisma.repository.ts\t-.assertNoDuplicate\ttx.fiscalManualDocument\tfiscalManualDocument.findFirst\tfiscal_manual_documents\tPARAMETRO(tx)\t×2",
+      "reason": "N9-NOTAMAO1: lê chave de acesso ativa e número ativo do processo. Usa o tenant_id do contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-manual-document-prisma.repository.ts\t-.assertNoDuplicate\ttx.fiscalDocument\tfiscalDocument.findFirst\tfiscal_documents\tPARAMETRO(tx)\t×1",
+      "reason": "N9-NOTAMAO1: lê chave emitida não cancelada. Usa o tenant_id do contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-manual-document-prisma.repository.ts\t-.insertDocument\ttx.fiscalManualDocument\tfiscalManualDocument.create\tfiscal_manual_documents\tPARAMETRO(tx)\t×1",
+      "reason": "N9-NOTAMAO1: grava documento na organização da ação. Usa o tenant_id do contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-manual-document-prisma.repository.ts\t-.writeAudit\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "N9-NOTAMAO1: grava trilha sanitizada e atômica na organização da alteração. Usa o tenant_id do contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/account-security.repository.ts\t-.eligiblePasswordPairs\ttx.user\tuser.findFirstOrThrow\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "N9-SENHAIRMAO: lê a caixa atual do par por tenant_id e id para compará-la com a caixa comprovada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/account-security.repository.ts\t-.writeRecoveredPasswordToFamily\ttx.localAuthCredential\tlocalAuthCredential.findFirst\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "N9-SENHAIRMAO: lê a credencial por tenant_id e user_id para preservar senha definitiva no aceite."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/account-security.service.ts\tAccountSecurityService.resolveLoginSecondFactor\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×3",
+      "reason": "N7-LOGINAUDIT: comandos de controle do savepoint na transação, sem leitura ou gravação de tabela."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.assertNoMixedChargeDuplicates\ttx\tRAW-SQL($executeRaw)\tservice_catalog\tPARAMETRO(tx)\t×1",
+      "reason": "N8-CONFLIB: trava as linhas de service_catalog usadas na conferência, por tenant_id e IDs de serviço, antes de reler os nomes."
+    }
+  ]
+}

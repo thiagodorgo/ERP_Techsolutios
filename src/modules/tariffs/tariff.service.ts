@@ -1,10 +1,35 @@
+import type { PrismaClient } from "@prisma/client";
+
 import { env } from "../../config/env.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
+  canReadBranchResource,
+  canWriteBranchResource,
+  OUT_OF_BRANCH_SCOPE,
+  resolveReadableBranchResourceScope,
+  RlsYardBranchReader,
+  type ReadableBranchResourceScope,
+  type YardBranchReader,
+} from "../core-saas/access-scope/branch-resource-scope.js";
+import {
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { RlsPrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
+import type { PriceTableRepository } from "../price-tables/price-table.repository.js";
+import { buildTariffMutationOverlapChecker, type TariffMutationOverlapChecker } from "../price-tables/price-table-resolution.js";
+import { getMemoryPriceTableRepositoryForTests } from "../price-tables/price-table.service.js";
+import { RlsPrismaTariffRepository } from "./tariff-prisma.repository.js";
+import {
   InMemoryTariffRepository,
+  invalidPriceTableReference,
+  tariffOverlap,
   type TariffRepository,
 } from "./tariff.repository.js";
 import type {
+  CreateTariffInput,
   Tariff,
   TariffActorContext,
   ListTariffInput,
@@ -32,20 +57,25 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
-// Ω5P PR-03 (RN-TAR-01 ponto ii) — guarda de não-sobreposição ao inserir/alterar Tarifa numa tabela já
-// PUBLICADA (a tabela publicada segue editável, D-OMEGA2A). OPCIONAL: `new TariffService(repo)` (usos de teste
-// legados) segue sem guarda; as factories injetam. Read-only/só-recusa → não-amplificador.
-export type TariffMutationOverlapCheck = (input: {
-  readonly tenantId: string;
-  readonly priceTableId: string;
-  readonly incomingServiceCatalogId?: string;
-  readonly incomingCustomerId?: string;
-}) => Promise<boolean>;
+type TariffReachReaders = {
+  readonly priceTables: Pick<PriceTableRepository, "findById">;
+  readonly accessScopes: UserAccessScopeReader;
+  readonly yardBranches?: YardBranchReader;
+};
+
+type TariffReach = {
+  readonly scope: EffectiveUserAccessScope;
+  readonly readable: ReadableBranchResourceScope;
+  readonly priceTables: TariffReachReaders["priceTables"];
+};
+
+export type { TariffMutationOverlapChecker as TariffMutationOverlapCheck } from "../price-tables/price-table-resolution.js";
 
 export class TariffService {
   constructor(
     private readonly repository: TariffRepository,
-    private readonly overlapCheck?: TariffMutationOverlapCheck,
+    private readonly overlapCheck?: TariffMutationOverlapChecker,
+    private readonly reachReaders?: TariffReachReaders,
   ) {}
 
   private async assertNoOverlap(
@@ -54,21 +84,15 @@ export class TariffService {
     incomingServiceCatalogId?: string,
     incomingCustomerId?: string,
   ): Promise<void> {
-    if (!this.overlapCheck) return;
-    const overlap = await this.overlapCheck({ tenantId, priceTableId, incomingServiceCatalogId, incomingCustomerId });
-    if (overlap) {
-      throw new TariffError(
-        409,
-        "TARIFF_OVERLAP",
-        "tariff_overlap",
-        "Another published price table with the same scope and vehicle category has an overlapping validity window and shares this service.",
-      );
+    if (await this.overlapCheck?.({ tenantId, priceTableId, incomingServiceCatalogId, incomingCustomerId })) {
+      throw tariffOverlap();
     }
   }
 
   async list(actor: TariffActorContext, query: RawRecord): Promise<ListTariffResult> {
     const input: ListTariffInput = {
       tenantId: actor.tenantId,
+      readable: (await this.resolveReach(actor)).readable,
       priceTableId: parseOptionalUuid(query.price_table_id ?? query.priceTableId, "priceTableId"),
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
       incomplete: readOptionalBoolean(query.incomplete),
@@ -80,6 +104,9 @@ export class TariffService {
   }
 
   async create(actor: TariffActorContext, body: RawRecord): Promise<Tariff> {
+    if (!this.reachReaders || (!(this.repository instanceof InMemoryTariffRepository) && !this.repository.createInBranchScope)) {
+      throw scopeReaderUnavailable();
+    }
     const priceTableId = parseRequiredUuid(body.price_table_id ?? body.priceTableId, "priceTableId");
     const billingMode = parseOptionalBillingMode(body.billing_mode ?? body.billingMode);
     if (!billingMode) {
@@ -96,10 +123,7 @@ export class TariffService {
     }
     assertCreationRequirements("tariff", { price_table_id: priceTableId, billing_mode: billingMode, valid_from: validFrom, service_scope: serviceCatalogId ?? appliesToAllServices });
     const customerId = parseOptionalUuid(body.customer_id ?? body.customerId, "customerId");
-    // RN-TAR-01 ponto (ii) — antes de persistir: inserir este (serviço,cliente) na tabela (se publicada) não pode
-    // criar sobreposição com outra tabela publicada do mesmo bucket. Inerte se a tabela é rascunho/inexistente.
-    await this.assertNoOverlap(actor.tenantId, priceTableId, serviceCatalogId, customerId);
-    return this.repository.create({
+    const input: CreateTariffInput = {
       tenantId: actor.tenantId,
       priceTableId,
       serviceCatalogId,
@@ -118,19 +142,38 @@ export class TariffService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+    };
+    const reach = await this.resolveReach(actor);
+    const branchId = await this.readableTableBranch(actor, priceTableId, reach);
+    if (branchId === undefined) throw invalidPriceTableReference();
+    const writable = canWriteBranchResource(reach.scope, branchId); // segrecorte:F02b:create predicate
+    if (!writable) throw branchWriteForbidden();
+
+    if (this.repository instanceof InMemoryTariffRepository) {
+      await this.assertNoOverlap(actor.tenantId, priceTableId, serviceCatalogId, customerId);
+      return this.repository.create(input);
+    }
+    const created = await this.repository.createInBranchScope?.(actor, input);
+    if (created === OUT_OF_BRANCH_SCOPE) {
+      const latest = await this.resolveReach(actor);
+      if (await this.readableTableBranch(actor, priceTableId, latest) === undefined) throw invalidPriceTableReference();
+      throw branchWriteForbidden();
+    }
+    if (!created) throw invalidPriceTableReference();
+    return created;
   }
 
   async get(actor: TariffActorContext, tariffId: string): Promise<Tariff> {
-    const tariff = await this.repository.findById(actor.tenantId, parseRequiredUuid(tariffId, "tariffId"));
-    if (!tariff) {
-      throw new TariffError(404, "TARIFF_NOT_FOUND", "not_found", "Tariff was not found.");
-    }
-    return tariff;
+    return (await this.findReadable(actor, tariffId)).tariff;
   }
 
   async update(actor: TariffActorContext, tariffId: string, body: RawRecord): Promise<Tariff> {
-    const current = await this.get(actor, tariffId);
+    if (!(this.repository instanceof InMemoryTariffRepository) && !this.repository.updateInBranchScope) {
+      throw scopeReaderUnavailable();
+    }
+    const { tariff: current, scope, branchId } = await this.findReadable(actor, tariffId);
+    const writable = canWriteBranchResource(scope, branchId); // segrecorte:F02b:update predicate
+    if (!writable) throw branchWriteForbidden();
     const onlyDeactivate = (body.is_active === false || body.isActive === false) && Object.keys(body).every((key) => key === "is_active" || key === "isActive");
     const billingMode = parseOptionalBillingMode(body.billing_mode ?? body.billingMode) ?? current.billingMode;
     const validFrom = parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom") ?? current.validFrom;
@@ -148,10 +191,6 @@ export class TariffService {
       throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "Choose a service or explicitly select all services.");
     }
 
-    // RN-TAR-01 ponto (ii) — reativar/ajustar uma tarifa numa tabela publicada revalida a não-sobreposição
-    // (serviço/cliente são imutáveis no update, então usa os da tarifa atual). Inerte se a tabela não publicada.
-    await this.assertNoOverlap(actor.tenantId, current.priceTableId, changingScope ? selectedService : current.serviceCatalogId, current.customerId);
-
     const input: UpdateTariffInput = {
       tenantId: actor.tenantId,
       tariffId: parseRequiredUuid(tariffId, "tariffId"),
@@ -168,31 +207,75 @@ export class TariffService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
-    const updated = await this.repository.update(input);
-    if (!updated) {
-      throw new TariffError(404, "TARIFF_NOT_FOUND", "not_found", "Tariff was not found.");
+    if (this.repository instanceof InMemoryTariffRepository) {
+      await this.assertNoOverlap(actor.tenantId, current.priceTableId, changingScope ? selectedService : current.serviceCatalogId, current.customerId);
+      const updated = await this.repository.update(input);
+      if (!updated) throw tariffNotFound();
+      return updated;
     }
+    const updated = await this.repository.updateInBranchScope?.(actor, input);
+    if (updated === OUT_OF_BRANCH_SCOPE) {
+      await this.findReadable(actor, tariffId);
+      throw branchWriteForbidden();
+    }
+    if (!updated) throw tariffNotFound();
     return updated;
+  }
+
+  private async resolveReach(actor: TariffActorContext): Promise<TariffReach> {
+    if (!this.reachReaders) throw scopeReaderUnavailable();
+    const { priceTables, accessScopes, yardBranches } = this.reachReaders;
+    const scope = await resolveActorAccessScope(accessScopes, actor);
+    if (scope.organizationWide) {
+      return { scope, priceTables, readable: { organizationWide: true, branchIds: new Set(), includesGlobal: true } };
+    }
+    if (!yardBranches) throw scopeReaderUnavailable();
+    const readable = await resolveReadableBranchResourceScope(scope, yardBranches, actor.tenantId);
+    return { scope, readable, priceTables };
+  }
+
+  private async findReadable(actor: TariffActorContext, tariffId: string) {
+    const reach = await this.resolveReach(actor);
+    const tariff = await this.repository.findById(actor.tenantId, parseRequiredUuid(tariffId, "tariffId"));
+    if (!tariff) throw tariffNotFound();
+    const branchId = await this.readableTableBranch(actor, tariff.priceTableId, reach);
+    if (branchId === undefined) throw tariffNotFound(); // segrecorte:F02b:get predicate
+    return { tariff, branchId, scope: reach.scope };
+  }
+
+  private async readableTableBranch(actor: TariffActorContext, priceTableId: string, reach: TariffReach) {
+    const table = await reach.priceTables.findById(actor.tenantId, priceTableId);
+    if (!table) return undefined;
+    const branchId = table.branchId ?? null;
+    return canReadBranchResource(reach.readable, branchId) ? branchId : undefined;
   }
 }
 
-const memoryRepository = new InMemoryTariffRepository();
-let defaultServicePromise: Promise<TariffService> | undefined;
-
-// Checker de mutação composto com import DINÂMICO do price-tables → sem import estático (evita ciclo
-// tariff.service ⇄ price-table.service). Inerte quando a tabela-alvo não está publicada.
-function createMemoryTariffMutationOverlapCheck(): TariffMutationOverlapCheck {
-  return async (input) => {
-    const [{ buildTariffMutationOverlapChecker }, { getMemoryPriceTableRepositoryForTests }] = await Promise.all([
-      import("../price-tables/price-table-resolution.js"),
-      import("../price-tables/price-table.service.js"),
-    ]);
-    return buildTariffMutationOverlapChecker(getMemoryPriceTableRepositoryForTests(), memoryRepository)(input);
-  };
+function tariffNotFound(): TariffError {
+  return new TariffError(404, "TARIFF_NOT_FOUND", "not_found", "Tariff was not found.");
 }
 
+function branchWriteForbidden(): TariffError {
+  return new TariffError(403, "FORBIDDEN", "branch_scope_forbidden", "The actor cannot change tariffs of this branch.");
+}
+
+function scopeReaderUnavailable(): TariffError {
+  return new TariffError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+}
+
+const memoryRepository = new InMemoryTariffRepository(async (tenantId, priceTableId) => {
+  const table = await getMemoryPriceTableRepositoryForTests().findById(tenantId, priceTableId);
+  return table && (table.branchId ?? null);
+});
+const memoryOrganizationScopes: UserAccessScopeReader = {
+  listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+};
+let defaultServicePromise: Promise<TariffService> | undefined;
+
 export function createMemoryTariffService(): TariffService {
-  return new TariffService(memoryRepository, createMemoryTariffMutationOverlapCheck());
+  const priceTables = getMemoryPriceTableRepositoryForTests();
+  const overlapCheck = buildTariffMutationOverlapChecker(priceTables, memoryRepository);
+  return new TariffService(memoryRepository, overlapCheck, { priceTables, accessScopes: memoryOrganizationScopes });
 }
 
 export function getMemoryTariffRepositoryForTests(): InMemoryTariffRepository {
@@ -212,12 +295,15 @@ export function resetTariffRuntimeForTests(): void {
   defaultServicePromise = undefined;
 }
 
+export function buildPrismaTariffService(client: PrismaClient): TariffService {
+  return new TariffService(new RlsPrismaTariffRepository(client), undefined, {
+    priceTables: new RlsPrismaPriceTableRepository(client),
+    accessScopes: new RlsUserAccessScopeRepository(client),
+    yardBranches: new RlsYardBranchReader(client),
+  });
+}
+
 async function createPrismaTariffService(): Promise<TariffService> {
-  const { createPrismaTariffRepository } = await import("./tariff-prisma.repository.js");
-  const { createPrismaPriceTableRepository } = await import("../price-tables/price-table-prisma.repository.js");
-  const { buildTariffMutationOverlapChecker } = await import("../price-tables/price-table-resolution.js");
-  const repository = await createPrismaTariffRepository();
-  const priceRepository = await createPrismaPriceTableRepository();
-  const overlapCheck = buildTariffMutationOverlapChecker(priceRepository, repository);
-  return new TariffService(repository, overlapCheck);
+  const { prisma } = await import("../../database/prisma.js");
+  return buildPrismaTariffService(prisma);
 }

@@ -2,6 +2,7 @@ import { UserCheck } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
 
+import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Badge, Button, Card, Checkbox, Input } from "../../../../components/ui";
 import { useProcessPeople } from "../../processes/useProcessPeople";
 import type { ProcessesApiContext } from "../../processes/processes.types";
@@ -73,6 +74,7 @@ export function DossieLiberacao({
   // Rascunhos: null = segue o que está gravado, e a atualização automática não apaga o que a pessoa digitou.
   const [draftParty, setDraftParty] = useState<string | null>(null);
   const [draftInvoice, setDraftInvoice] = useState<InvoiceRecipientRole | null>(null);
+  const cepFill = useCepFill();
   const [typed, setTyped] = useState<RecipientContactInput>({});
   const [authorization, setAuthorization] = useState("");
   // A versão que estava na tela no primeiro toque. Fica presa enquanto houver rascunho: é ela que diz ao servidor o que esta
@@ -149,6 +151,18 @@ export function DossieLiberacao({
     // Voltou ao que está na tela: não há o que mandar.
     if (value === savedContact(key)) return forgetContact(key);
     setTyped((current) => ({ ...current, [key]: value }));
+  }
+  /** O CEP preenche rua, bairro, cidade e UF de uma vez, como se tivessem sido digitados. */
+  function fillByCep(address: { readonly logradouro: string; readonly bairro: string; readonly cidade: string; readonly uf: string }): void {
+    const found: RecipientContactInput = {
+      ...(address.logradouro ? { recipientStreet: cepFill("recipientStreet", contactValue("recipientStreet"), address.logradouro) } : {}),
+      ...(address.bairro ? { recipientNeighborhood: cepFill("recipientNeighborhood", contactValue("recipientNeighborhood"), address.bairro) } : {}),
+      ...(address.cidade ? { recipientCity: cepFill("recipientCity", contactValue("recipientCity"), address.cidade) } : {}),
+      ...(address.uf ? { recipientState: cepFill("recipientState", contactValue("recipientState"), address.uf) } : {}),
+    };
+    touch();
+    setContactOwner((held) => held ?? savedPartyId);
+    setTyped((current) => ({ ...current, ...found }));
   }
   function forgetContact(key: RecipientContactKey): void {
     const rest = Object.fromEntries(Object.entries(typed).filter(([other]) => other !== key)) as RecipientContactInput;
@@ -266,7 +280,21 @@ export function DossieLiberacao({
             {personChanged ? <p>Em branco, valem o telefone e o endereço do cadastro desta pessoa.</p> : null}
             {!personChanged && !canReadPersonal && contactOnFile ? <p>Telefone e rua já informados. Você não vê os dados gravados: preencha só o que for mudar.</p> : null}
             <div style={contactGrid}>
-              {CONTACT_FIELDS.map(({ key, ...field }) => (
+              {CONTACT_FIELDS.map(({ key, ...field }) => key === "recipientPostalCode" ? (
+                // A chave por pessoa descarta a resposta de um CEP digitado para a pessoa anterior.
+                <CepField
+                  key={`${key}-${selectedPartyId}`}
+                  id={`release-contact-${key}`}
+                  {...field}
+                  context={context}
+                  value={contactValue(key)}
+                  disabled={busy}
+                  focusId="release-contact-recipientNumber"
+                  onBlur={() => (typed[key] !== undefined && !typed[key]?.trim() ? forgetContact(key) : undefined)}
+                  onValueChange={(next) => typeContact(key, next)}
+                  onFound={fillByCep}
+                />
+              ) : (
                 <Input
                   key={key}
                   id={`release-contact-${key}`}

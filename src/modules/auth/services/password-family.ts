@@ -19,6 +19,26 @@ export type FamilyLink = {
   readonly attached_via: string;
 };
 
+export async function siblingAcceptsPassword(
+  verify: (password: string, hash: string) => Promise<boolean>,
+  currentPassword: string,
+  hash: string | null,
+  checked: Map<string, boolean>,
+): Promise<boolean> {
+  if (hash === null) return false;
+  const cached = checked.get(hash);
+  if (cached !== undefined) return cached;
+
+  const accepted = await verify(currentPassword, hash);
+  checked.set(hash, accepted);
+  return accepted;
+}
+
+export function sameCredentialEmail(first: string, second: string): boolean {
+  const email = normalizeCredentialEmail(first);
+  return email !== "" && email === normalizeCredentialEmail(second);
+}
+
 function byPair(a: FamilyLink, b: FamilyLink): number {
   if (a.tenant_id !== b.tenant_id) {
     return a.tenant_id < b.tenant_id ? -1 : 1;

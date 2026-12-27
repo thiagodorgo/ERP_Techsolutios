@@ -121,6 +121,7 @@ if (!connectionString) {
         origin_authority: "Autoridade solicitante",
         vehicle_plate: "ABC1D23",
         vehicle_brand: "Fabricante",
+        owner_name: "Proprietario de teste",
         vehicle_model: "Modelo",
         vehicle_color: "Cor",
         removal_document_number: "REM-0001",

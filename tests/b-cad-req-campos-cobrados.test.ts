@@ -6,6 +6,7 @@
 //
 // Limite declarado: persistência em memória (rota, validação e serviço reais; sem as restrições do banco).
 import assert from "node:assert/strict";
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import { recipientForStart } from "./helpers/f22-contract.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -14,6 +15,7 @@ import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
 
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
+import { seedEligibleProcess } from "./helpers/auction-eligible-memory.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
@@ -24,7 +26,9 @@ const REGISTRO = JSON.parse(readFileSync(new URL("../config/requisitos-de-criaca
 
 /** `cadastro` (inteiro) ou `cadastro.campo` que a rota não permite medir aqui. Nunca se presume o resultado. */
 const NAO_MEDIDOS: Record<string, string> = {
+  jurisdiction_profile_yards: "vínculo criado dentro da transação do perfil, sem rota própria; medido no teste de convênio com banco",
   checklistTemplateComponent: "não há rota que crie o componente isolado; ele nasce dentro do POST do modelo de checklist",
+  providerConnection: "a rota grava direto no Postgres, sem versão em memória; cada campo ausente é medido em tests/b-prov-f1-service.test.ts",
   vehicleTrackingBinding: "não há POST na API; o vínculo é gravado por script de operação",
   yardTransfer: "não há rota que crie a troca isolada; ela nasce dentro da saída para outro pátio, medida em tests/b-troca-patio.test.ts",
 };
@@ -33,7 +37,7 @@ type Corpo = Record<string, unknown>;
 type Pedido = { readonly rota: string; readonly corpo: Corpo; readonly token?: string };
 /** `monta` devolve um pedido COMPLETO novo (dependências frescas); `campos` diz o que sai do corpo em cada campo. */
 /** Sai do corpo (chaves; lista vazia = a rota não recebe o campo) ou, para o campo que vem no endereço, troca-se o id. */
-type Retirada = readonly string[] | "no-endereco";
+type Retirada = readonly string[] | "no-endereco" | "repetir-controle";
 type Caso = { readonly monta: () => Promise<Pedido>; readonly campos: Record<string, Retirada> };
 
 let server: Server;
@@ -159,21 +163,42 @@ const CASOS: Record<string, Caso> = {
     },
     campos: Object.fromEntries(Object.keys(recipientForStart).map((field) => [field, [field]])),
   },
+  commissionPolicy: {
+    monta: async () => ({
+      rota: "/commissions/policies",
+      corpo: { name: `Política ${n()}`, scope: "tenant", vertical: "field_services", effectiveFrom: "2026-01-01T00:00:00.000Z" },
+    }),
+    campos: { name: ["name"], scope: ["scope"], vertical: ["vertical"], effective_from: ["effectiveFrom"] },
+  },
   payoutRecipient: {
-    monta: async () => ({ rota: `/payouts/yards/${await patio()}/recipients`, corpo: { displayName: `Recebedor ${n()}` } }),
-    campos: { yard_id: "no-endereco", display_name: ["displayName"] },
+    monta: async () => ({ rota: `/payouts/yards/${await patio()}/recipients`, corpo: { displayName: `Recebedor ${n()}`, effectiveFrom: "2026-01-01T00:00:00.000Z", paymentAccountRef: "conta-sintetica" } }),
+    campos: { yard_id: "no-endereco", display_name: ["displayName"], effective_from: ["effectiveFrom"], payment_account_ref: ["paymentAccountRef"] },
   },
   payoutRule: {
     monta: async () => {
       const raiz = `/payouts/yards/${await patio()}`;
-      const recipientId = await cria(`${raiz}/recipients`, { displayName: `Recebedor ${n()}` });
-      return { rota: `${raiz}/rules`, corpo: { scope: "YARD", recipientId, percentage: "10", reason: "Configuração" } };
+      const recipientId = await cria(`${raiz}/recipients`, { displayName: `Recebedor ${n()}`, effectiveFrom: "2026-01-01T00:00:00.000Z", paymentAccountRef: "conta-sintetica" });
+      return { rota: `${raiz}/rules`, corpo: { scope: "YARD", recipientId, percentage: "10", reason: "Configuração", effectiveFrom: "2026-01-01T00:00:00.000Z" } };
     },
-    campos: { yard_id: "no-endereco", recipient_id: ["recipientId"], scope: ["scope"], percentage: ["percentage"], reason: ["reason"] },
+    campos: { yard_id: "no-endereco", recipient_id: ["recipientId"], scope: ["scope"], percentage: ["percentage"], reason: ["reason"], effective_from: ["effectiveFrom"] },
   },
   tenant: {
-    monta: async () => ({ rota: "/platform/tenants", token: tokenPlataforma, corpo: { name: `Organização ${n()}`, group: { name: `Grupo ${n()}` }, admin: { name: "Administração", email: `adm-${n()}@example.com` } } }),
-    // `admin` é opcional por inteiro: a organização nasce sem nome e sem e-mail de administrador quando ele não vem.
+    monta: async () => {
+      const rota = "/platform/tenants";
+      const token = tokenPlataforma;
+      const admin = { name: "Administração", email: `adm-${n()}@example.com` };
+      const first = await post({
+        rota, token, corpo: { name: `Organização ${n()}`, group: { name: `Grupo ${n()}` }, admin },
+      });
+      assert.equal(first.status, 201, first.texto);
+      const groupId = first.data?.organization?.group?.id;
+      assert.ok(groupId, "a primeira organização deve devolver o grupo criado");
+      return {
+        rota, token,
+        corpo: { name: `Organização ${n()}`, group: { id: groupId }, admin: { ...admin, email: `adm-${n()}@example.com` } },
+      };
+    },
+    // Em grupo existente, a organização pode nascer sem administrador.
     campos: { admin_name: ["admin"], admin_email: ["admin"] },
   },
   branch: {
@@ -313,28 +338,42 @@ const CASOS: Record<string, Caso> = {
   costCenter: { monta: async () => ({ rota: "/cost-centers", corpo: { name: `Centro ${n()}` } }), campos: { name: ["name"] } },
   financialCategory: { monta: async () => ({ rota: "/financial-categories", corpo: { name: `Categoria ${n()}`, kind: "ORIGEM" } }), campos: { name: ["name"] } },
   jurisdictionProfile: {
-    monta: async () => ({ rota: "/jurisdiction-profiles", corpo: { scope: "PRIVATE_CONTRACT", name: `Perfil ${n()}` } }),
-    campos: { yard_id: [] },
+    monta: async () => ({ rota: "/jurisdiction-profiles", corpo: { scope: "PRIVATE_CONTRACT", name: `Perfil ${n()}`, appliesToAllYards: true } }),
+    campos: { aplicacao: ["appliesToAllYards"] },
+  },
+  serviceQuote: {
+    monta: async () => ({
+      rota: "/service-quotes",
+      corpo: { ...completeQuoteFields(await patio()), service_catalog_id: await servico(), price_source: "manual", unit_price: 50 },
+    }),
+    campos: {
+      vehicle_plate: ["vehicle_plate"], vehicle_model: ["vehicle_model"], vehicle_color: ["vehicle_color"],
+      owner_name: ["owner_name"], yard_id: ["yard_id"], origin: ["service_address"], destination: ["destination_address"],
+    },
   },
   insurancePolicy: {
-    monta: async () => ({ rota: "/insurance-policies", corpo: { seguradora: "Seguradora", valor: 10, numeroApolice: `P-${n()}`, coverage: "Total", vigenciaInicio: "2027-01-01", vigenciaFim: "2027-12-31", vehicleId: await veiculo() } }),
-    campos: { coverage: ["coverage"] },
+    monta: async () => ({ rota: "/insurance-policies", corpo: { seguradora: "Seguradora", valor: 10, numero_apolice: `P-${n()}`, cobertura: "Total", vigencia_inicio: "2027-01-01", vigencia_fim: "2027-12-31", vehicle_id: await veiculo() } }),
+    campos: { coverage: ["cobertura"] },
   },
   tenantFiscalSetting: {
-    monta: async () => ({ rota: "/fiscal/issuer-settings", corpo: { scopeType: "TENANT", issuerDocument: cnpj(), issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://teste" } }),
-    campos: { scope: ["scopeType"] },
+    monta: async () => ({ rota: "/fiscal/issuer-settings", corpo: { scopeType: "TENANT", issuerDocument: cnpj(), issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://teste", effectiveFrom: "2027-01-01" } }),
+    campos: { scope: ["scopeType"], validity: ["effectiveFrom"], credential_secret_ref: ["credentialSecretRef"] },
+  },
+  externalConsultationCredential: {
+    monta: async () => ({ rota: "/external-consultation-credentials", corpo: { partnerName: `Parceiro ${n()}`, partnerCnpj: cnpj() } }),
+    campos: { partnerName: ["partnerName"], partnerCnpj: ["partnerCnpj"] },
   },
   fiscalServiceClassification: {
-    monta: async () => ({ rota: "/fiscal/service-classifications", corpo: { serviceCode: `S${n()}`, description: `Classificação ${n()}` } }),
-    campos: { name: [] },
+    monta: async () => ({ rota: "/fiscal/service-classifications", corpo: { serviceCode: `S${n()}`, description: `Classificação ${n()}`, allBranches: true, effectiveFrom: "2027-01-01" } }),
+    campos: { service_code: ["serviceCode"], description: ["description"], scope: ["allBranches"], validity: ["effectiveFrom"] },
   },
   fiscalTaxRule: {
-    monta: async () => ({ rota: "/fiscal/tax-rules", corpo: { scopeType: "GROUP", economicGroupId: uuid(), taxLevel: "MUNICIPAL", taxCode: `T${n()}`, ratePercent: "5", regime: "normal", effectiveFrom: "2027-01-01", effectiveTo: "2027-12-31" } }),
-    campos: { validity: ["effectiveFrom", "effectiveTo"] },
+    monta: async () => ({ rota: "/fiscal/tax-rules", corpo: { scopeType: "GROUP", economicGroupId: uuid(), taxLevel: "MUNICIPAL", taxCode: `T${n()}`, ratePercent: "5", regime: "normal", source: "Lei", effectiveFrom: "2027-01-01", effectiveTo: "2027-12-31" } }),
+    campos: { scope: ["scopeType"], tax_code: ["taxCode"], rate_percent: ["ratePercent"], regime: ["regime"], source: ["source"], validity: ["effectiveFrom"] },
   },
   cheque: {
-    monta: async () => ({ rota: "/cheques", corpo: { accountId: await conta(), direction: "received", chequeNumber: `${n()}`, amount: 10, bank: "001", goodForDate: "2027-01-10" } }),
-    campos: { good_for_date: ["goodForDate"] },
+    monta: async () => ({ rota: "/cheques", corpo: { accountId: await conta(), direction: "received", chequeNumber: n(), amount: 10, bank: "001", due_date: "2027-01-10" } }),
+    campos: { "is_sight ou due_date": ["due_date"], "cheque_number único por conta": "repetir-controle" },
   },
   financialTitle: {
     monta: async () => ({ rota: "/financial-titles", corpo: { direction: "receivable", partyType: "other", partyName: "Contraparte", description: `Título ${n()}`, amount: 10, dueDate: "2027-01-10", accountId: await conta(), categoryId: await cria("/financial-categories", { name: `Categoria ${n()}`, kind: "ORIGEM" }), costCenterId: await cria("/cost-centers", { name: `Centro ${n()}` }) } }),
@@ -376,10 +415,8 @@ const CASOS: Record<string, Caso> = {
   auctionLot: {
     monta: async () => {
       const evento = await cria("/auction-events", { client_action_id: uuid(), name: `Leilão ${n()}`, auction_on: "2099-06-30" });
-      const custodia = await getMemoryImpoundRepositoryForTests().openFromRemovalAtomic({
-        tenantId, serviceOrderId: uuid(), profileId: uuid(), originAuthority: "Autoridade", unidentifiedReason: "Sem placa", completedAt: new Date(), actorId: undefined,
-      });
-      return { rota: `/auction-events/${evento}/lots`, corpo: { process_id: custodia.id, classification: "CONSERVED" } };
+      const processId = await seedEligibleProcess(tenantId);
+      return { rota: `/auction-events/${evento}/lots`, corpo: { process_id: processId, classification: "CONSERVED" } };
     },
     // O número do lote não é recebido pela rota.
     campos: { event_id: "no-endereco", number: [], classification: ["classification"] },
@@ -388,7 +425,7 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({
       rota: "/impound-processes",
       corpo: {
-        profile_id: uuid(), origin_authority: "Autoridade", vehicle_plate: placa(), vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor",
+        profile_id: uuid(), origin_authority: "Autoridade", owner_name: "Proprietário", vehicle_plate: placa(), vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor",
         removal_document_number: `REM-${n()}`, yard_id: await patio(), vehicle_type_id: await cria("/vehicle-types", { name: `Tipo ${n()}`, category: "CAR" }),
       },
     }),
@@ -436,6 +473,11 @@ for (const [cadastro, caso] of Object.entries(CASOS)) {
       if (!chaves) continue;
       const pedido = await caso.monta();
       let rota = pedido.rota;
+      if (chaves === "repetir-controle") {
+        const repetido = await post(completo);
+        assert.deepEqual([repetido.status, repetido.data?.error?.reason], [409, "cheque_number_exists"], repetido.texto);
+        continue;
+      }
       if (chaves === "no-endereco") {
         rota = rota.replace(/\/[0-9a-f]{8}-[0-9a-f-]{27}\//, `/${randomUUID()}/`);
         assert.notEqual(rota, pedido.rota, `${cadastro}.${campo}: não há id no endereço`);

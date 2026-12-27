@@ -43,6 +43,7 @@ function minimumEntry(overrides: Record<string, unknown> = {}): Record<string, u
     origin_authority: "Autoridade Municipal",
     vehicle_plate: "ABC1D23",
     vehicle_brand: "Fabricante",
+    owner_name: "Proprietario de teste",
     vehicle_model: "Modelo",
     vehicle_color: "Cor",
     removal_document_number: "REM-0001",
@@ -168,7 +169,7 @@ test("T-U7: granularidade por minuto — o minuto corrente é aceito, o seguinte
 test("T-U8: IN_REMOVAL→RECEPTION usa a data declarada; sem declaração, o horário do evento", async () => {
   const service = freshService();
   const a = actor();
-  const declared = new Date(currentMinute().getTime() - 5 * 60_000);
+  const declared = currentMinute();
   const comDeclaracao = await service.create(a, withVehicleType(a, minimumEntry({ entered_at: declared.toISOString() })));
   const recebido = await service.transition(a, comDeclaracao.id, { to: "RECEPTION" });
   assert.equal(recebido.enteredAt?.toISOString(), declared.toISOString());

@@ -71,7 +71,7 @@ async function seed() {
 }
 
 const body = (accountId: string, titleId?: string) => ({
-  account_id: accountId, title_id: titleId, direction: "received", cheque_number: `U12A-${randomUUID().slice(0, 10)}`, bank: "Banco 12a", amount: 100,
+  account_id: accountId, title_id: titleId, direction: "received", cheque_number: `U12A-${randomUUID().slice(0, 10)}`, bank: "Banco 12a", amount: 100, is_sight: true,
 });
 
 const JUST = "cliente trocou para pix no balcão";

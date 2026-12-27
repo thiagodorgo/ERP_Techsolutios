@@ -33,7 +33,7 @@ const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage"
 const { mockSession } = await import("../src/mocks/auth/context");
 const { WorkOrderCreatePage } = await import("../src/modules/work-orders/pages/WorkOrderCreatePage");
 const { DuplicateWorkOrderModal } = await import("../src/modules/work-orders/components/DuplicateWorkOrderModal");
-const { ServiceQuoteApproveDialog } = await import("../src/modules/registry/service-quotes/components/ServiceQuoteApproveDialog");
+const { ServiceQuoteFormModal } = await import("../src/modules/registry/service-quotes/components/ServiceQuoteFormModal");
 const { GeneralInfoTab } = await import("../src/modules/work-orders/components/tabs/GeneralInfoTab");
 const { ClientCell, clientCellTitle } = await import("../src/modules/work-orders/pages/views/work-orders.shared");
 const { adaptWorkOrderResponse, adaptWorkOrderYardOptions, workOrderYardLabel } = await import("../src/modules/work-orders/work-orders.adapter");
@@ -104,9 +104,10 @@ function Probe({ permissions }: { permissions: string[] }) {
 }
 
 type Mounted = { readonly container: MiniDomElement; render(node: React.ReactNode): Promise<void>; unmount(): Promise<void> };
-async function mount(node: React.ReactNode, permissions = OPERATOR): Promise<Mounted> {
+async function mount(node: React.ReactNode, permissions = OPERATOR, appearance?: "A" | "B" | "C"): Promise<Mounted> {
   dom.storage.clear();
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions } });
+  if (appearance) dom.storage.set(`techsol.aparencia.${ORG_A}.${mockSession.user.id}`, JSON.stringify({ "ordens-de-servico": appearance }));
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify(contextFor(ORG_A, permissions)));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div")) as MiniDomElement;
   const root = createRoot(container as unknown as Element);
@@ -149,25 +150,27 @@ const titleInput = (m: Mounted) => {
   const label = one(m, (el) => el.localName === "label" && text(el).trim() === "Título", "campo Título");
   return elements(label, (el) => el.localName === "input")[0]!;
 };
+/** O chamado só nasce completo: origem, proprietário, placa, modelo e cor (o pátio fica para cada teste escolher). */
+const fillCall = async (m: Mounted) => {
+  const field = (label: string, tag: "input" | "select") =>
+    elements(one(m, (el) => el.localName === "label" && text(el).trim().startsWith(label), `campo ${label}`), (el) => el.localName === tag)[0]!;
+  await change(field("Origem do chamado", "select"), "presencial");
+  await change(field("Nome do cliente", "input"), "Pessoa Sintética");
+  await change(field("Placa do veículo", "input"), "ABC1D23");
+  await change(field("Modelo do veículo", "input"), "Modelo Sintético");
+  await change(field("Cor do veículo", "input"), "Branca");
+};
 const optionLabels = (select: MiniDomElement) => elements(select, (el) => el.localName === "option").map((el) => text(el));
 
 const NEW = "work-order-yard";
 const DUP = "duplicate-work-order-yard";
-const QUOTE = "approve-field-yard";
+const QUOTE = "quote-field-yard";
 const page = <WorkOrderCreatePage />;
 const duplicate = (yardId: string | null | undefined, tenantId = ORG_A) => (
   <DuplicateWorkOrderModal workOrderId="os-1" workOrderCode="OS-000001" yardId={yardId} context={{ tenantId, permissions: OPERATOR }} onClose={() => undefined} />
 );
-const approve = (approved: (string | null)[] = []) => (
-  <ServiceQuoteApproveDialog
-    context={{ tenantId: ORG_A, permissions: FINANCE }}
-    quote={{ id: "orc-1", serviceCatalogId: null, number: "ORC-1", frozenTotal: 100, frozenCurrency: "BRL" } as never}
-    destinationRule="optional"
-    onApproved={(id) => void approved.push(id)}
-    onReload={() => undefined}
-    onNotice={() => undefined}
-    onClose={() => undefined}
-  />
+const quoteForm = (saved: unknown[] = []) => (
+  <ServiceQuoteFormModal context={{ tenantId: ORG_A, permissions: FINANCE }} services={[{ id: "svc-1", label: "Serviço Sintético" }]} onClose={() => undefined} onSaved={(row) => void saved.push(row)} />
 );
 
 test("T-11 Nova OS pede o pátio responsável: um pátio só vem preenchido, só leitura, e vai no pedido", async () => {
@@ -178,6 +181,7 @@ test("T-11 Nova OS pede o pátio responsável: um pátio só vem preenchido, só
   const card = one(m, (el) => (el.getAttribute("class") ?? "").includes("ui-card") && text(el).startsWith("Identificação"), "cartão Identificação");
   assert.match(text(card), /^IdentificaçãoPátio responsável \*/, "é o primeiro campo da Identificação");
   await change(titleInput(m), "Remoção de teste");
+  await fillCall(m);
   await submit(m);
   assert.deepEqual(sent.map((call) => [call.path, call.body.yard_id]), [["/work-orders", NORTE.id]]);
   assert.equal(location, "/work-orders/os-9");
@@ -190,6 +194,7 @@ test("T-11 Nova OS pede o pátio responsável: com vários, nada vem marcado e n
   assert.equal(propsOf(byId(m, NEW)).value, "");
   assert.deepEqual(optionLabels(byId(m, NEW)), ["Escolha o pátio", NORTE.name, SUL.name]);
   await change(titleInput(m), "Remoção de teste");
+  await fillCall(m);
   await submit(m);
   assert.equal(sent.length, 0, "sem pátio, nada sai da tela");
   says(m, CHOOSE);
@@ -243,6 +248,7 @@ test("T-11 Nova OS pede o pátio responsável: a recusa do servidor mantém o di
   const m = await mount(page);
   await change(titleInput(m), "Título digitado");
   await change(byId(m, NEW), SUL.id);
+  await fillCall(m);
   await submit(m);
   says(m, "Nada foi gravado. Tente de novo em instantes.");
   assert.deepEqual([propsOf(byId(m, NEW)).value, yardReads], [SUL.id, 1], "ocupado: a escolha fica");
@@ -300,30 +306,33 @@ test("T-11 Nova OS pede o pátio responsável: a cópia vem com o pátio da OS c
   }
 });
 
-test("T-11 Nova OS pede o pátio responsável: o Financeiro aprova o orçamento escolhendo o pátio", async () => {
+test("T-11 Nova OS pede o pátio responsável: o Financeiro escolhe o pátio ao criar o orçamento, e a OS herda", async () => {
   assert.ok(FINANCE.includes("service_quotes:approve") && !FINANCE.includes("work_orders:create"), "é a pessoa que não cria OS");
-  const approved: (string | null)[] = [];
-  serve({ yards: [yards(NORTE, SUL)], posts: [() => refusal(422, "yard_required"), () => reply(200, { data: { id: "orc-1", workOrderId: "os-9" }, workOrderId: "os-9" })] });
-  const m = await mount(approve(approved), FINANCE);
+  const saved: unknown[] = [];
+  serve({ yards: [yards(NORTE, SUL)], posts: [() => refusal(422, "yard_not_available"), () => reply(201, { data: { id: "orc-1", serviceCatalogId: "svc-1" } })] });
+  const m = await mount(quoteForm(saved), FINANCE);
+  for (const [id, value] of [
+    ["quote-field-service", "svc-1"], ["quote-field-vehicle-plate", "ABC1D23"], ["quote-field-vehicle-model", "Modelo Sintético"], ["quote-field-vehicle-color", "Branca"],
+    ["quote-field-owner-name", "Pessoa Sintética"], ["quote-field-service-address", "Rua Digitada, 10"], ["quote-field-destination-address", "Rua do Destino, 20"],
+  ] as const) await change(byId(m, id), value);
   await submit(m);
   assert.equal(sent.length, 0);
-  says(m, CHOOSE);
-  await change(byId(m, "approve-field-service-address"), "Rua Digitada, 10");
+  says(m, "Escolha o pátio responsável.");
   await change(byId(m, QUOTE), SUL.id);
   await submit(m);
-  says(m, "Não foi possível aprovar");
+  says(m, "Não foi possível salvar");
   assert.equal(yardReads, 2, "recusa por pátio relê a lista");
-  assert.equal(propsOf(byId(m, "approve-field-service-address")).value, "Rua Digitada, 10");
+  assert.equal(propsOf(byId(m, "quote-field-service-address")).value, "Rua Digitada, 10");
   assert.equal(propsOf(byId(m, QUOTE)).value, SUL.id);
   await submit(m);
-  assert.deepEqual(sent.map((call) => [call.path, call.body.yard_id]), [["/service-quotes/orc-1/approve", SUL.id], ["/service-quotes/orc-1/approve", SUL.id]]);
-  assert.equal(approved.length, 1);
+  assert.deepEqual(sent.map((call) => [call.path, call.body.yard_id]), [["/service-quotes", SUL.id], ["/service-quotes", SUL.id]]);
+  assert.equal(saved.length, 1);
   await m.unmount();
 
   serve({ yards: [yards()] });
-  const none = await mount(approve(), FINANCE);
+  const none = await mount(quoteForm(), FINANCE);
   says(none, "Você ainda não tem pátio liberado.");
-  assert.equal(disabled(button(none, "Aprovar")), true);
+  assert.equal(disabled(button(none, "Criar orçamento")), true);
   await none.unmount();
 });
 
@@ -348,4 +357,23 @@ test("T-11 Nova OS pede o pátio responsável: lista e detalhe dizem o pátio, e
   }
   assert.equal(adaptWorkOrderYardOptions({ data: { yards: [{ id: "x" }] } }), null, "item sem nome é falha");
   assert.deepEqual(adaptWorkOrderYardOptions({ data: { yards: [] } }), []);
+});
+
+test("[CA-01] chamado mostra título e origens num layout só, qualquer que seja a aparência salva", async () => {
+  for (const appearance of ["A", "B", "C"] as const) {
+    serve({ yards: [yards(NORTE)] });
+    const m = await mount(page, OPERATOR, appearance);
+    try {
+      // D-DONO-2112-TELAS-UMA-APARENCIA: a preferência salva da lista não muda a tela de criação.
+      const variants = elements(m.container, (el) => el.getAttribute("data-appearance") !== null || /work-order-create--/.test(el.getAttribute("class") ?? String(propsOf(el).className ?? "")));
+      assert.deepEqual(variants, [], `layout único com a preferência ${appearance}`);
+      const headings = elements(m.container, (el) => el.localName === "h1");
+      assert.equal(text(headings[0]).trim(), "Inserir chamado", appearance);
+      const origin = one(m, (el) => el.localName === "label" && text(el).includes("Origem do chamado"), "origem");
+      const select = elements(origin, (el) => el.localName === "select")[0];
+      assert.ok(select);
+      assert.deepEqual(optionLabels(select), ["Selecione", "WhatsApp", "Telefone", "Presencial", "Portal da autoridade", "Outro"]);
+      says(m, "Telefone de quem pediu");
+    } finally { await m.unmount(); }
+  }
 });

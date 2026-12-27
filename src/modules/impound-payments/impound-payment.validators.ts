@@ -35,7 +35,7 @@ export type CreateIntentBody = {
   readonly clientActionId?: string;
 };
 
-export function parseCreateIntentBody(body: unknown): CreateIntentBody {
+export function parseCreateIntentBody(body: unknown, defaultMethods: readonly PaymentMethod[] = PAYMENT_METHODS): CreateIntentBody {
   const record = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
   // B-LEG-M03-09a — a fronteira de pagamento barra ANTES da allowlist e de qualquer escrita: cartão bruto e baixa
   // agrupada multimeio nunca viram intenção/referência/fila. `methods` segue sendo opção do checkout. Cartão vence.
@@ -64,7 +64,7 @@ export function parseCreateIntentBody(body: unknown): CreateIntentBody {
   return {
     payerName: parsePayerName(record.payerName),
     payerDocument: parsePayerDocument(record.payerDocument),
-    methods: parseMethods(record.methods),
+    methods: record.methods == null ? defaultMethods : parseMethods(record.methods),
     clientActionId: parseClientActionId(record.clientActionId),
   };
 }

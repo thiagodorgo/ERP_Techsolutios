@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-fiscal-unicos-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere o predicado do índice no banco migrado, incluindo DRAFT, pátios distintos e reutilização após retirada."
+}

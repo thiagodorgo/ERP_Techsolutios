@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { type CSSProperties, type FormEvent, type ReactNode, useState } from "react";
 
+import { CepField, useCepFill } from "../../../components/patterns/CepField";
 import { Alert, Button, Card, Input, Select } from "../../../components/ui";
 import { CustomerFormModal } from "../../registry/customers/components/CustomerFormModal";
 import { ServiceFormModal } from "../../registry/service-catalog/components/ServiceFormModal";
@@ -18,6 +19,9 @@ type FormState = {
   readonly description: string;
   readonly customerName: string;
   readonly customerPhone: string;
+  readonly requestSource: "" | NonNullable<WorkOrderCreatePayload["requestSource"]>;
+  readonly requestSourceDescription: string;
+  readonly requesterPhone: string;
   readonly serviceAddress: string;
   readonly serviceCity: string;
   readonly serviceState: string;
@@ -53,6 +57,9 @@ const initialState: FormState = {
   description: "",
   customerName: "",
   customerPhone: "",
+  requestSource: "",
+  requestSourceDescription: "",
+  requesterPhone: "",
   serviceAddress: "",
   serviceCity: "",
   serviceState: "",
@@ -167,8 +174,12 @@ type ServiceDetailsFields = Pick<
 >;
 
 // Campos dinâmicos por tipo (#23): só as chaves do tipo selecionado (o `buildServiceDetails` tira os vazios).
-export function serviceDetailsInputFor(serviceType: string | null, fields: ServiceDetailsFields): Record<string, string> {
-  if (serviceType === "socorro") {
+export function serviceDetailsInputFor(serviceType: string | null, fields: ServiceDetailsFields, opensCustody = false): Record<string, string> {
+  if (opensCustody && serviceType === "residencial") {
+    return { plate: fields.detailPlate, vehicle: fields.detailVehicle, color: fields.detailColor, access_code: fields.detailAccessCode, object: fields.detailObject, description: fields.detailDescription };
+  }
+  if (opensCustody) return { plate: fields.detailPlate, vehicle: fields.detailVehicle, color: fields.detailColor };
+  if (serviceType === "socorro" || serviceType === "reboque") {
     return { plate: fields.detailPlate, vehicle: fields.detailVehicle, color: fields.detailColor };
   }
   if (serviceType === "residencial") {
@@ -186,6 +197,7 @@ export function WorkOrderForm({
   readonly onCancel: () => void;
   readonly onSubmit: (payload: WorkOrderCreatePayload) => Promise<CreateWorkOrderOutcome | void>;
 }) {
+  const cepFill = useCepFill();
   const [state, setState] = useState<FormState>(initialState);
   const [errors, setErrors] = useState<string[]>([]);
   const [quickCreate, setQuickCreate] = useState<QuickCreateKind>(null);
@@ -201,10 +213,16 @@ export function WorkOrderForm({
   const selectedService = state.serviceCatalogId ? services.find((service) => service.id === state.serviceCatalogId) : undefined;
   const requiresDestination = selectedService?.requiresDestination ?? false;
   const serviceType = selectedService?.serviceType ?? null;
+  const opensCustody = Boolean(selectedService?.custodyProfileId);
+  const requiresVehicle = serviceType === "reboque" || opensCustody || !serviceType;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nextErrors = validateWorkOrderForm({ ...state, requiresDestination });
+    if (!state.requestSource) nextErrors.push("Informe a origem do chamado.");
+    if ((state.requestSource === "whatsapp" || state.requestSource === "telefone") && !state.requesterPhone.trim()) nextErrors.push("Informe o telefone de quem pediu.");
+    if (state.requestSource === "outro" && !state.requestSourceDescription.trim()) nextErrors.push("Descreva a origem do chamado.");
+    if (requiresVehicle && ((!customerLinked && !state.customerName.trim()) || !state.detailPlate.trim() || !state.detailVehicle.trim() || !state.detailColor.trim())) nextErrors.push("Informe proprietário, placa, modelo e cor.");
     const missingYard = yard.yardId ? null : WORK_ORDER_YARD_REQUIRED_MESSAGE;
     setYardError(missingYard);
     if (missingYard) nextErrors.unshift(missingYard); // OS-PATIO-CRIA:tela
@@ -212,12 +230,15 @@ export function WorkOrderForm({
     if (nextErrors.length > 0) return;
 
     // Campos dinâmicos por tipo (#23): só as chaves do tipo selecionado, só valores preenchidos.
-    const serviceDetails = buildServiceDetails(serviceDetailsInputFor(serviceType, state));
+    const serviceDetails = buildServiceDetails(serviceDetailsInputFor(serviceType, state, requiresVehicle));
 
     const outcome = await onSubmit({
       yard_id: yard.yardId || undefined,
       title: state.title.trim(),
       description: state.description.trim() || undefined,
+      requestSource: state.requestSource || undefined,
+      requestSourceDescription: state.requestSource === "outro" ? state.requestSourceDescription.trim() : undefined,
+      requesterPhone: state.requesterPhone.trim() || undefined,
       // Com cliente vinculado, o backend deriva o snapshot (nome/documento/telefone).
       // Sem vínculo, os campos livres seguem valendo como antes.
       customerName: customerLinked ? undefined : state.customerName.trim() || undefined,
@@ -340,12 +361,32 @@ export function WorkOrderForm({
               )}
             </div>
           </Card>
+          <Card title="Origem do chamado">
+            <div className="form-section">
+              <Select label="Origem do chamado" value={state.requestSource} onChange={(event) => setState({ ...state, requestSource: event.target.value as FormState["requestSource"] })}>
+                <option value="">Selecione</option>
+                <option value="whatsapp">WhatsApp</option>
+                <option value="telefone">Telefone</option>
+                <option value="presencial">Presencial</option>
+                <option value="portal_autoridade">Portal da autoridade</option>
+                <option value="outro">Outro</option>
+              </Select>
+              {state.requestSource === "outro" ? <Input label="Descreva a origem" value={state.requestSourceDescription} onChange={(event) => setState({ ...state, requestSourceDescription: event.target.value })} /> : null}
+              <Input label="Telefone de quem pediu" value={state.requesterPhone} onChange={(event) => setState({ ...state, requesterPhone: event.target.value })} inputMode="tel" />
+            </div>
+          </Card>
           <Card title="Origem do atendimento">
             <div className="form-section">
               <Input label="Endereço de origem" value={state.serviceAddress} onChange={(event) => setState({ ...state, serviceAddress: event.target.value })} />
               <Input label="Cidade" value={state.serviceCity} onChange={(event) => setState({ ...state, serviceCity: event.target.value })} />
               <Input label="Estado" value={state.serviceState} onChange={(event) => setState({ ...state, serviceState: event.target.value })} maxLength={2} />
-              <Input label="CEP" value={state.serviceZipCode} onChange={(event) => setState({ ...state, serviceZipCode: event.target.value })} />
+              <CepField
+                context={context}
+                value={state.serviceZipCode}
+                onValueChange={(next) => setState((current) => ({ ...current, serviceZipCode: next }))}
+                line={{ value: state.serviceAddress, onChange: (next) => setState((current) => ({ ...current, serviceAddress: next })) }}
+                onFound={(found) => setState((current) => ({ ...current, serviceCity: cepFill("serviceCity", current.serviceCity, found.cidade), serviceState: cepFill("serviceState", current.serviceState, found.uf) }))}
+              />
               <Input label="Latitude" value={state.serviceLatitude} onChange={(event) => setState({ ...state, serviceLatitude: event.target.value })} inputMode="decimal" />
               <Input label="Longitude" value={state.serviceLongitude} onChange={(event) => setState({ ...state, serviceLongitude: event.target.value })} inputMode="decimal" />
               <Input label="Agendada para" type="datetime-local" value={state.scheduledFor} onChange={(event) => setState({ ...state, scheduledFor: event.target.value })} />
@@ -358,7 +399,13 @@ export function WorkOrderForm({
                 <Input label="Endereço de destino" value={state.destinationAddress} onChange={(event) => setState({ ...state, destinationAddress: event.target.value })} />
                 <Input label="Cidade" value={state.destinationCity} onChange={(event) => setState({ ...state, destinationCity: event.target.value })} />
                 <Input label="Estado" value={state.destinationState} onChange={(event) => setState({ ...state, destinationState: event.target.value })} maxLength={2} />
-                <Input label="CEP" value={state.destinationZipCode} onChange={(event) => setState({ ...state, destinationZipCode: event.target.value })} />
+                <CepField
+                  context={context}
+                  value={state.destinationZipCode}
+                  onValueChange={(next) => setState((current) => ({ ...current, destinationZipCode: next }))}
+                  line={{ value: state.destinationAddress, onChange: (next) => setState((current) => ({ ...current, destinationAddress: next })) }}
+                  onFound={(found) => setState((current) => ({ ...current, destinationCity: cepFill("destinationCity", current.destinationCity, found.cidade), destinationState: cepFill("destinationState", current.destinationState, found.uf) }))}
+                />
                 <Input label="Latitude" value={state.destinationLatitude} onChange={(event) => setState({ ...state, destinationLatitude: event.target.value })} inputMode="decimal" />
                 <Input label="Longitude" value={state.destinationLongitude} onChange={(event) => setState({ ...state, destinationLongitude: event.target.value })} inputMode="decimal" />
               </div>
@@ -375,7 +422,7 @@ export function WorkOrderForm({
             </Card>
           ) : null}
           {/* B-SAN3-26 — a placa do veículo atendido nos tipos sem cartão próprio (reboque, outro, sem tipo, sem serviço). */}
-          {showsVehiclePlateField(serviceType) && serviceType !== "socorro" ? (
+          {(showsVehiclePlateField(serviceType) || (opensCustody && serviceType === "residencial")) && serviceType !== "socorro" ? (
             <Card title="Veículo atendido">
               <div className="form-section">
                 <Input
@@ -385,6 +432,7 @@ export function WorkOrderForm({
                   maxLength={10}
                   helper="O operador de campo confirma os 2 últimos dígitos ao chegar ao local."
                 />
+                {requiresVehicle ? <><Input label="Modelo do veículo" value={state.detailVehicle} onChange={(event) => setState({ ...state, detailVehicle: event.target.value })} /><Input label="Cor do veículo" value={state.detailColor} onChange={(event) => setState({ ...state, detailColor: event.target.value })} /></> : null}
               </div>
             </Card>
           ) : null}

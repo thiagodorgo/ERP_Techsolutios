@@ -2,6 +2,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useMemo, useState } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
+import { CepField } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { useBranches } from "../../branches/useBranches";
@@ -251,6 +252,7 @@ export function SupplierFormModal({
           <Field id={FIELD_ID.category} label="Categoria" value={category} onChange={setCategory} error={fieldErrors.category} maxLength={80} autoComplete="off" helper="Ex.: Peças, Combustível, Serviços" />
           <Field id={FIELD_ID.email} label="E-mail" type="email" value={email} onChange={setEmail} error={fieldErrors.email} autoComplete="off" helper="Informe e-mail ou telefone." />
           <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={20} inputMode="tel" helper="Informe telefone ou e-mail." />
+          <CepField label="CEP (preenche o endereço)" context={context} line={{ value: address, onChange: setAddress, withCity: true }} />
           <div style={fullWidth}>
             <Field id={FIELD_ID.address} label="Endereço" value={address} onChange={setAddress} error={fieldErrors.address} />
           </div>

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-onlregra-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita integridade da quitação on-line e do balcão, datas, fatos efetivados, conta histórica, RLS, volta e mutações da migração no PostgreSQL."
+}

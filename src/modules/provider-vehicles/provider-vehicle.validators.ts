@@ -69,9 +69,15 @@ export function parseOptionalUuid(value: unknown, field: string): string | undef
 
 // A validade é um DIA: qualquer data válida vira o FIM do dia de negócio daquele dia (a hora enviada é ignorada).
 export function parseOptionalAuthorizedUntil(value: unknown): Date | undefined {
-  const normalized = optionalString(value);
-  if (!normalized) return undefined;
-  const parsed = parseBusinessDate(normalized);
+  if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) return undefined;
+  if (typeof value !== "string") {
+    throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "invalid_date", "authorizedUntil must be a valid ISO 8601 date.");
+  }
+  const normalized = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}(?:T23:59:59\.999-03:00)?$/.test(normalized)) {
+    throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "invalid_date", "authorizedUntil must be a valid ISO 8601 date.");
+  }
+  const parsed = parseBusinessDate(normalized.slice(0, 10));
   if (Number.isNaN(parsed.getTime())) {
     throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "invalid_date", "authorizedUntil must be a valid ISO 8601 date.");
   }

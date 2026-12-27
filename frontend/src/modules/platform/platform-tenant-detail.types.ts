@@ -18,6 +18,8 @@ export type PlatformTenantDetailModule = {
 // Projeção segura de UM usuário da org. Nome/e-mail são PII by-design do platform_admin (tela
 // platform-only) — nunca token/secret/path (§2.8). roleLabel já vem PT-BR do backend (§3).
 export type PlatformTenantDetailUser = {
+  /** Só para enviar em ação (ex.: escolher o gestor do grupo); nunca exibido. Ausente quando o servidor não manda. */
+  readonly id?: string;
   readonly name: string;
   readonly email: string;
   readonly roleLabel?: string;

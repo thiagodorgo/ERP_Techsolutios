@@ -74,7 +74,7 @@ test("valor ausente difere de valor nulo", () => {
 // F11a: a leitura exige leitor de alcance e a organização inteira; sem ele a resposta é 503.
 const organizationScope = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } as never;
 
-test("serviço rejeita dimensões de versões diferentes no mesmo lote", async () => {
+test("serviço rejeita grupos incompletos quando duas versões são lidas no mesmo lote", async () => {
   const { LegacyReconciliationService, LegacyReconciliationHttpError } = await import("../src/modules/legacy-import/reconciliation.service.js");
   const batchId = "00000000-0000-4000-8000-000000000001";
   const row = { report_version: "legacy_reconciliation@1", integrity_sha256: "hash", status: "ready", dimension: "counts", result: {}, updated_at: new Date(0) };

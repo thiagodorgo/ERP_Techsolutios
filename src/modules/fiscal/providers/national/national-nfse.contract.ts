@@ -26,7 +26,7 @@ export type NationalRegistrationType = "cnpj" | "cpf";
 
 /**
  * Identificador da DPS: composto por município emissor, tipo/inscrição federal, série e número
- * (plano §3). Não há formato de string oficial sendo adivinhado aqui: a regra congelada é a
+ * (plano §3). A regra congelada é a
  * composição obrigatória dos quatro componentes, validada por `assertValidDpsIdentifier`.
  */
 export type NationalDpsIdentifier = {
@@ -195,6 +195,19 @@ export function assertValidDpsIdentifier(id: NationalDpsIdentifier): void {
   }
   if (typeof id.series !== "string" || id.series.length === 0 || !/^[A-Za-z0-9]+$/.test(id.series)) fail("series");
   if (typeof id.number !== "string" || !/^\d+$/.test(id.number) || id.number.length === 0) fail("number");
+}
+
+/** Serializa os componentes validados da DPS v1.02 para persistência e futura emissão. */
+export function formatNationalDpsIdentifier(id: NationalDpsIdentifier): string {
+  assertValidDpsIdentifier(id);
+  const { municipalityCode, registrationType, registration, series, number } = id;
+  if (!/^\d{7}$/.test(municipalityCode) ||
+      registration.length !== (registrationType === "cpf" ? 11 : 14) ||
+      !/^\d{1,5}$/.test(series) || !/^[1-9]\d{0,14}$/.test(number)) {
+    throw new NationalContractError("malformed_dps_identifier", "contrato nacional: identificação da DPS inválida");
+  }
+  const type = registrationType === "cpf" ? "1" : "2";
+  return `DPS${municipalityCode}${type}${registration.padStart(14, "0")}${series.padStart(5, "0")}${number.padStart(15, "0")}`;
 }
 
 /**

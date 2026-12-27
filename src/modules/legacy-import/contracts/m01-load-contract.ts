@@ -688,7 +688,6 @@ export function decideM01VehicleRow(row: M01VehicleRow, context: M01DecisionCont
   }
 
   if (exit.kind !== "absent") return hold("saida_registrada_com_situacao_aberta");
-  if (statusCode === "8") return hold("leiloado_no_antigo_aguarda_ato_de_venda");
 
   // Régua do modo A → trabalho. `ve_confirmado = N` só entra como trabalho quando o próprio estado diz que o
   // veículo ainda está a caminho (Em Trânsito → IN_REMOVAL); fora disso não vira custódia por chute.

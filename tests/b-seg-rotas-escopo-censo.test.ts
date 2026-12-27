@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 598;
+const TETO_LEGADO = 597;
 
 // Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
 // (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
@@ -100,13 +100,30 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   assert.deepEqual(semSonda(violacoes), [], "forma, prova PATIO, plataforma, catraca");
   const permitidas = new Set(SEM_ATOR_FORA_401_403.map(linhaSemAtor));
   assert.deepEqual(violacoes.filter((v) => !permitidas.has(v) && v.startsWith("sem-ator-fora-401-403 ")), [], "PATIO/ORGANIZACAO sem ator fora de 401/403");
+  const rotasPatioDosTrens = [
+    "GET /api/v1/impound-processes/:processId/manual-fiscal-documents",
+    "POST /api/v1/impound-processes/:processId/manual-fiscal-documents",
+    "POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/void",
+    "GET /api/v1/service-quotes/options/work-order-yard",
+    "POST /api/v1/service-quotes/:serviceQuoteId/reject",
+    // NOTAMAO3 (H): anexos da nota no mesmo recorte de processo e pátio.
+    "GET /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files",
+    "GET /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files/:attachmentId",
+    "POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files",
+  ];
+  for (const rota of rotasPatioDosTrens) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");
+  const patioAnterior = Object.entries(instantaneo).filter(([rota, valor]) =>
+    valor.escopo === "PATIO" && !rotasPatioDosTrens.includes(rota),
+  );
   // + 2 da abertura do processo (B-FECHA-RECEPCAO-TELA F0): GET /impound-processes/entry-options e GET
   // /impound-processes/entry-charge-suggestion. O recorte é provado em tests/b-fecha-recepcao-acesso-db.test.ts (T-REC-11b e 11c).
   // + 2 das fotos do sistema antigo no processo (B-LEILAO-ENVIO-E-RETORNO FA1), provadas em tests/leg-fotos-antigo-processo-db.test.ts.
 // + 1 dos pátios em que a pessoa pode abrir OS (B-REQUISITOS-OS-PATIO), provada em tests/b-requisitos-os-patio-opcoes-db.test.ts.
 // + 1 do seletor enxuto de pessoas (B-USUARIOS-POR-PATIO F2), provado em tests/b-usuarios-criar-com-patio-db.test.ts.
-  assert.equal(patio.length, 98, "98 rotas PATIO (6 do repasse do pátio, B-LEG-M05-01 + 5 das saídas do caixa, B-CAIXA-SAIDAS + 1 do vínculo da OS com o processo, B-LEG-M10-03 + 1 da projeção de caixa, B-LEG-M04-06 + 3 da troca de pátio, B-SAIDA-SEM-AUTORIZACAO + 2 do movimento e do histórico do caixa, B-PAGINA-DO-CAIXA F1 + 1 do completar e trocar o pátio da OS, demanda 26 F3 + 6 da triagem de pedidos da autoridade + 12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1 + 1 da prévia da quitação, B-FECHA-BALCAO-QUITACAO-TELA A + 4 da escrita da filial, B-SEG-FILIAL-ESCRITA + 2 da Visão da organização, B-USERS-CONCESSAO-PAINEL + 4 do lote e do caixa, B-J4 + 4 do caixa do balcão, B-FECHA-BALCAO-CAIXA C1a + 1 de desfazer a autorização da saída, B-AUTORIZACAO-INTERNA-DESFAZER + 1 dos pátios da nova OS, B-REQUISITOS-OS-PATIO + 20 de títulos e cheques, B-SEG-FINANCEIRO-PATIO + 3 das regras de vistoria por pátio, F21 + 1 dos contadores de mídia do sistema antigo, B-LEG-M02-15b + 3 do relatório de faturamento, B-LEG-M13-04 + 1 da entrega da remoção, B-LEG-M09-04 + 1 do edital mensal, B-LEG-M05-07)");
+  // + 2 da troca administrada de e-mail (B-USUARIO-TROCA-EMAIL): POST e DELETE /users/:userId/email-change — o
+  // gestor de um só pátio usa dentro do alcance (404 fora dele); provadas em tests/b-usuarios-por-patio-db.test.ts.
+  assert.equal(patioAnterior.length, 105, "105 rotas PATIO (4 do detalhe, histórico, correção e notificação da apresentação, B-LEG-M05-08d + 1 da criação de política de comissão, F18 + 6 do repasse do pátio, B-LEG-M05-01 + 5 das saídas do caixa, B-CAIXA-SAIDAS + 1 do vínculo da OS com o processo, B-LEG-M10-03 + 1 da projeção de caixa, B-LEG-M04-06 + 3 da troca de pátio, B-SAIDA-SEM-AUTORIZACAO + 2 do movimento e do histórico do caixa, B-PAGINA-DO-CAIXA F1 + 1 do completar e trocar o pátio da OS, demanda 26 F3 + 6 da triagem de pedidos da autoridade + 12 + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d + 3 da conferência do sistema antigo, B-LEG-M03-CONFERENCIA-PERIODO F2 + 2 da abertura do processo, B-FECHA-RECEPCAO-TELA F0 + 1 do estorno da quitação, B-LEG-M03-08a + 2 das fotos do sistema antigo, B-LEILAO-ENVIO-E-RETORNO FA1 + 1 da prévia da quitação, B-FECHA-BALCAO-QUITACAO-TELA A + 4 da escrita da filial, B-SEG-FILIAL-ESCRITA + 2 da Visão da organização, B-USERS-CONCESSAO-PAINEL + 4 do lote e do caixa, B-J4 + 4 do caixa do balcão, B-FECHA-BALCAO-CAIXA C1a + 1 de desfazer a autorização da saída, B-AUTORIZACAO-INTERNA-DESFAZER + 1 dos pátios da nova OS, B-REQUISITOS-OS-PATIO + 20 de títulos e cheques, B-SEG-FINANCEIRO-PATIO + 3 das regras de vistoria por pátio, F21 + 1 dos contadores de mídia do sistema antigo, B-LEG-M02-15b + 3 do relatório de faturamento, B-LEG-M13-04 + 1 da entrega da remoção, B-LEG-M09-04 + 1 do edital mensal, B-LEG-M05-07 + 2 da troca administrada de e-mail, B-USUARIO-TROCA-EMAIL)");
   for (const rota of [
     "GET /api/v1/authority-removals",
     "GET /api/v1/authority-removals/:callId",

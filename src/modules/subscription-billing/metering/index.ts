@@ -6,3 +6,4 @@ export * from "./tenant-usage.repository.js";
 export * from "./metering.service.js";
 export * from "./metering-prisma.repository.js";
 export * from "./censored-tables.js";
+export * from "./usage-period-lock.js";

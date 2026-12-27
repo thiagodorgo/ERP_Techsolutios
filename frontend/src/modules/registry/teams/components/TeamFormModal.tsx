@@ -6,7 +6,7 @@ import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../compo
 import { ApiError } from "../../../../services/api/client";
 import { listBranchesFromApi } from "../../branches/branches.service";
 import type { BranchItem } from "../../branches/branches.types";
-import { TEAM_STATUS_OPTIONS, isAdministrativeTeam, teamMissingFields, validateTeam } from "../teams.adapter";
+import { TEAM_STATUS_OPTIONS, isAdministrativeTeam, teamLeaderOutsideScopeLabel, teamMissingFields, validateTeam } from "../teams.adapter";
 import { addTeamMember, createTeam, getTeam, removeTeamMember, updateTeam } from "../teams.service";
 import type { Team, TeamCreatePayload, TeamField, TeamMember, TeamUpdatePayload, TeamsApiContext, TenantUser } from "../teams.types";
 
@@ -281,6 +281,9 @@ export function TeamFormModal({
     return member.userName ?? usersById.get(member.userId) ?? "Usuário";
   }
 
+  const missing = team ? teamMissingFields(team) : [];
+  const outsideScopeLabel = team && teamLeaderOutsideScopeLabel(team);
+
   return (
     <Modal title={!team ? "Nova equipe" : isAdministrativeTeam(team) ? "Editar departamento" : "Editar equipe"} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
@@ -290,9 +293,13 @@ export function TeamFormModal({
           </Alert>
         ) : null}
 
-        {team && teamMissingFields(team).length > 0 ? (
-          <Alert title="Falta completar" tone="warning">
-            {`Esta equipe ainda não tem ${teamMissingFields(team).join(" e ")}. Ela continua funcionando; complete aqui quando puder.`}
+        {outsideScopeLabel || missing.length > 0 ? (
+          <Alert title={missing.length ? "Falta completar" : "Líder"} tone="warning">
+            {outsideScopeLabel}
+            {outsideScopeLabel && missing.length > 0 ? ". " : null}
+            {missing.length > 0
+              ? `Esta equipe ainda não tem ${missing.join(" e ")}. Ela continua funcionando; complete aqui quando puder.`
+              : null}
           </Alert>
         ) : null}
 
@@ -335,18 +342,20 @@ export function TeamFormModal({
             </Select>
           </div>
 
-          <div>
-            <Select id={FIELD_ID.leaderUserId} label="Líder *" value={leaderUserId} aria-required aria-invalid={fieldErrors.leaderUserId ? true : undefined} onChange={(event) => setLeaderUserId(event.target.value)}>
-              <option value="">Selecione o líder</option>
-              {leaderOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
-            {fieldErrors.leaderUserId ? <small className="form-error">{fieldErrors.leaderUserId}</small> : null}
-            {noUsersLoaded ? <small style={hintStyle}>Não foi possível carregar os usuários da organização.</small> : null}
-          </div>
+          {!outsideScopeLabel ? (
+            <div>
+              <Select id={FIELD_ID.leaderUserId} label="Líder *" value={leaderUserId} aria-required aria-invalid={fieldErrors.leaderUserId ? true : undefined} onChange={(event) => setLeaderUserId(event.target.value)}>
+                <option value="">Selecione o líder</option>
+                {leaderOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+              {fieldErrors.leaderUserId ? <small className="form-error">{fieldErrors.leaderUserId}</small> : null}
+              {noUsersLoaded ? <small style={hintStyle}>Não foi possível carregar os usuários da organização.</small> : null}
+            </div>
+          ) : null}
 
           <div>
             <Select id={FIELD_ID.branchId} label="Filial de atuação *" value={branchId} aria-required aria-invalid={fieldErrors.branchId ? true : undefined} onChange={(event) => setBranchId(event.target.value)}>

@@ -231,6 +231,8 @@ if (!connectionString) {
       await scope(A, operatorA, A1.yard);
       await scope(B, operatorB, B1.yard);
       await scope(A, managerA, null);
+      await scope(A, technicianA, A1.yard);
+      await scope(B, technicianB, B1.yard);
 
       let sequence = 0;
       const workOrder = async (tenantId: string, unitId?: string | null) =>
@@ -305,10 +307,12 @@ if (!connectionString) {
         tenantId: string,
         label: string,
         action: () => Promise<Resp>,
+        code = "WORK_ORDER_NOT_FOUND",
       ) => {
         const before = await counts(tenantId);
         const response = await action();
         assert.equal(response.s, 404, `${label}: ${response.text}`);
+        assert.equal(response.j?.error?.code, code, `${label}: ${response.text}`);
         assert.equal(response.j?.error?.reason, "not_found", `${label}: ${response.text}`);
         assert.deepEqual(await counts(tenantId), before, `${label}: houve escrita depois do 404`);
       };
@@ -345,10 +349,10 @@ if (!connectionString) {
           const draftOrder = await workOrder(A, A2.unit);
           const draft = await dispatch(managerA, technicianA, draftOrder, "draft");
           assert.equal(draft.s, 201, draft.text);
-          await expect404WithoutWrite(A, "ativação fora do pátio", () =>
-            http("PATCH", `/operations/dispatches/${draft.j.data.id}/status`, operatorA, {
-              status: "assigned",
-            }),
+          await expect404WithoutWrite(
+            A, "ativação fora do pátio",
+            () => http("PATCH", `/operations/dispatches/${draft.j.data.id}/status`, operatorA, { status: "assigned" }),
+            "FIELD_DISPATCH_NOT_FOUND",
           );
           const ownB = await dispatch(operatorB, technicianB, orderB);
           assert.equal(ownB.s, 201, ownB.text);

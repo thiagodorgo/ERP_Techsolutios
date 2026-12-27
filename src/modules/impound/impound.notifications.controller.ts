@@ -71,7 +71,7 @@ export class NotificationController {
         status: notification.status,
       },
     });
-    const withDelivery = service.dispatchService
+    const withDelivery = service.dispatchService && notification.kind !== "REPAIR_PRESENTATION_OVERDUE"
       ? {
           ...notification,
           delivery: await service.dispatchService.summary(

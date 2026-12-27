@@ -27,6 +27,9 @@ const NAO_LEEM_ACCESS_TOKEN = new Set([
   "POST /api/v1/auth/password-recovery/request",
   "POST /api/v1/auth/password-recovery/complete",
   "POST /api/v1/auth/invitations/accept",
+  // B-USUARIO-TROCA-EMAIL (n6): a confirmação pública da troca de e-mail é irmã de aceite de convite e
+  // conclusão de recuperação — nasce sem ator anexado; quem confirma é o portador do token de uso único.
+  "POST /api/v1/auth/email-change/confirm",
   "POST /api/v1/auth/mfa/verify",
   "POST /api/v1/auth/mfa/challenge/enroll",
   "POST /api/v1/auth/mfa/challenge/confirm",

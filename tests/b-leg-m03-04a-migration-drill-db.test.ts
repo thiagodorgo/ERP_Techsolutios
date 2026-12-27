@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+import { splitStatements as splitMigrationStatements } from "../scripts/migration-transaction-guard.mjs";
+
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -431,6 +433,13 @@ if (!connectionString) {
       stdio: "pipe",
     });
     db = createPrismaClient(targetUrl);
+    // Reposiciona apenas o esquema descartável antes da migração exercitada neste drill.
+    const onlineDown = readFileSync(path.join(ROOT, "prisma/migrations/20270104110000_online_settlement_facts/migration.sql"), "utf8").replace(/\r\n/g, "\n")
+      .split("-- ROLLBACK SQL\n")[1]?.split("\n").filter((line) => line.startsWith("-- ")).map((line) => line.slice(3)).join("\n");
+    assert.ok(onlineDown);
+    const onlineDownStatements = splitMigrationStatements(onlineDown).map(({ text }) => text);
+    await db!.$transaction(onlineDownStatements.map((sql: string) => db!.$executeRawUnsafe(sql)));
+
     // B-LEG-M03-08a trocou o índice "uma baixa por linha" por um gatilho. Esta suíte é o drill da 04a: a volta escrita no
     // rodapé da 08a devolve o estado que a 04a criou (e é provada aqui de novo); as definições da 08a têm o drill delas.
     const later = readFileSync(path.join(ROOT, "prisma/migrations/20261223130000_m03_08a_settlement_reversal/migration.sql"), "utf8").replace(/\r\n/g, "\n");

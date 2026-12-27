@@ -229,9 +229,9 @@ export type DecideDamageDiscountInput = {
   readonly userId: string;
   readonly actionId: string;
   readonly decision: DamageDiscountDecision;
-  // charge — o próprio dano já guarda o responsável (`responsibleOperatorProfileId`); o serviço o repete aqui
-  // para o efeito no extrato, junto com os termos DECIDIDOS (não a proposta).
-  readonly operatorProfileId?: string;
+  // Responsável lido pelo serviço e exigido no CAS para ambas as decisões.
+  readonly operatorProfileId: string | undefined;
+  // charge — termos decididos para o extrato.
   readonly amount?: number;
   readonly installmentTotal?: number;
   readonly firstDueDate?: Date;

@@ -1,6 +1,4 @@
 import type {
-  ServiceQuoteCreatePayload,
-  ServiceQuoteFieldError,
   ServiceQuoteLineItem,
   ServiceQuoteLineList,
   ServiceQuotePriceSource,
@@ -9,14 +7,13 @@ import type {
   ServiceQuotesData,
   ServiceQuotesFilters,
   ServiceQuotesPagination,
+  WorkOrderYard,
 } from "./service-quotes.types";
-
-const MONEY_MAX = 9999999999.99;
 
 const STATUS_LABELS: Record<ServiceQuoteStatus, string> = {
   draft: "Rascunho",
   approved: "Aprovado",
-  rejected: "Rejeitado",
+  rejected: "Recusado",
   void: "Anulado",
 };
 
@@ -77,29 +74,6 @@ export function filterServiceQuotes(
   });
 }
 
-export function validateServiceQuote(input: ServiceQuoteCreatePayload): ServiceQuoteFieldError[] {
-  const errors: ServiceQuoteFieldError[] = [];
-
-  if (!(input.serviceCatalogId ?? "").trim()) {
-    errors.push({ field: "serviceCatalogId", message: "Serviço é obrigatório." });
-  }
-
-  if (input.priceSource === "manual") {
-    const price = input.unitPrice;
-    if (price === undefined || !Number.isFinite(price) || price < 0) {
-      errors.push({ field: "unitPrice", message: "Valor unitário é obrigatório no preço manual." });
-    } else if (price > MONEY_MAX) {
-      errors.push({ field: "unitPrice", message: "Valor unitário acima do máximo permitido." });
-    }
-  }
-
-  if (input.quantity !== undefined && (!Number.isFinite(input.quantity) || input.quantity <= 0)) {
-    errors.push({ field: "quantity", message: "Quantidade deve ser maior que zero." });
-  }
-
-  return errors;
-}
-
 export function getServiceQuoteStatusLabel(status: ServiceQuoteStatus | string): string {
   return STATUS_LABELS[status as ServiceQuoteStatus] ?? status;
 }
@@ -132,6 +106,30 @@ export function formatMoney(value: number, currency: string): string {
 
 export function formatQuantity(value: number): string {
   return new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(value);
+}
+
+/** Número para um campo de texto: "1250,5". Sem separador de milhar. */
+export function formatDecimalInput(value: number): string {
+  return new Intl.NumberFormat("pt-BR", { useGrouping: false, maximumFractionDigits: 2 }).format(value);
+}
+
+/** Endereço numa linha; sem endereço, o ponto no mapa; sem nenhum dos dois, "Não informado". */
+export function formatQuotePlace(quote: ServiceQuoteRow, place: "service" | "destination"): string {
+  const cityState = [quote[`${place}City`], quote[`${place}State`]].filter(Boolean).join(" - ");
+  const zipCode = quote[`${place}ZipCode`];
+  const parts = [quote[`${place}Address`], cityState, zipCode ? `CEP ${zipCode}` : null].filter(Boolean);
+  const latitude = quote[`${place}Latitude`];
+  const longitude = quote[`${place}Longitude`];
+  if (!quote[`${place}Address`] && latitude !== null && longitude !== null) parts.push(`Ponto no mapa: ${latitude}, ${longitude}`);
+  return parts.length ? parts.join(", ") : "Não informado";
+}
+
+/** Pátio da OS; `null` quando a resposta não é a combinada (falha, nunca "sem pátio"). */
+export function adaptWorkOrderYard(response: unknown): WorkOrderYard | null {
+  const data = readRecord(readRecord(response)?.data);
+  const yardId = readString(data, ["yardId"]);
+  const yardName = readString(data, ["yardName"]);
+  return yardId && yardName ? { yardId, yardName } : null;
 }
 
 // Encurta um UUID de referência para densidade da lista (o valor completo fica no title da célula).
@@ -176,6 +174,30 @@ function adaptServiceQuote(input: unknown): ServiceQuoteRow | null {
     issuedAt: readNullableString(item, ["issuedAt", "issued_at"]),
     validUntil: readNullableString(item, ["validUntil", "valid_until"]),
     createdWorkOrderId: readNullableString(item, ["createdWorkOrderId", "created_work_order_id"]),
+    notes: readNullableString(item, ["notes"]),
+    vehiclePlate: readNullableString(item, ["vehiclePlate", "vehicle_plate"]),
+    vehicleModel: readNullableString(item, ["vehicleModel", "vehicle_model"]),
+    vehicleColor: readNullableString(item, ["vehicleColor", "vehicle_color"]),
+    ownerName: readNullableString(item, ["ownerName", "owner_name"]),
+    yardId: readNullableString(item, ["yardId", "yard_id"]),
+    serviceAddress: readNullableString(item, ["serviceAddress", "service_address"]),
+    serviceCity: readNullableString(item, ["serviceCity", "service_city"]),
+    serviceState: readNullableString(item, ["serviceState", "service_state"]),
+    serviceZipCode: readNullableString(item, ["serviceZipCode", "service_zip_code"]),
+    serviceLatitude: readCoordinate(item, ["serviceLatitude", "service_latitude"]),
+    serviceLongitude: readCoordinate(item, ["serviceLongitude", "service_longitude"]),
+    destinationAddress: readNullableString(item, ["destinationAddress", "destination_address"]),
+    destinationCity: readNullableString(item, ["destinationCity", "destination_city"]),
+    destinationState: readNullableString(item, ["destinationState", "destination_state"]),
+    destinationZipCode: readNullableString(item, ["destinationZipCode", "destination_zip_code"]),
+    destinationLatitude: readCoordinate(item, ["destinationLatitude", "destination_latitude"]),
+    destinationLongitude: readCoordinate(item, ["destinationLongitude", "destination_longitude"]),
+    activationMode: readNullableString(item, ["activationMode", "activation_mode"]),
+    // Sem versão na resposta, vai a primeira: se não for ela, o servidor recusa e a tela relê.
+    version: readNumber(item, ["version"]) ?? 1,
+    missingFields: (readArray(item.missingFields ?? item.missing_fields) ?? []).filter((key): key is string => typeof key === "string"),
+    rejectionReason: readNullableString(item, ["rejectionReason", "rejection_reason"]),
+    rejectedAt: readNullableString(item, ["rejectedAt", "rejected_at"]),
   };
 }
 
@@ -260,6 +282,12 @@ function readNumber(input: Record<string, unknown> | undefined, keys: readonly s
     if (Number.isFinite(parsed)) return parsed;
   }
   return undefined;
+}
+
+// Número vazio ("") viraria 0, que é um ponto no mapa: só vale número de verdade ou texto preenchido.
+function readCoordinate(input: Record<string, unknown>, keys: readonly string[]): number | null {
+  const filled = keys.filter((key) => input[key] !== "" && input[key] !== null);
+  return readNumber(input, filled) ?? null;
 }
 
 function readBoolean(input: Record<string, unknown>, keys: readonly string[]): boolean | undefined {

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { ChecklistTransactionToken } from "../checklists/checklist.repository.js";
 import type { ChecklistRunSummary, CreateChecklistLinkInput, ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
 import type { YardChecklistRole, YardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
+import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
 
 export type YardChecklistProcessContext = {
   readonly vehicleInspectionType: YardVehicleInspectionType;
@@ -10,8 +11,18 @@ export type YardChecklistProcessContext = {
   readonly yardId?: string;
 };
 
+/**
+ * B-LEG-M02-04b-serv (E2.7/E2.8/E2.10) — o contexto do retirante vem da liberação STANDARD ativa: além da
+ * pessoa, traz a própria liberação (id + hora de criação, para a ligação da E2.2), o nome (o app da 04b-app
+ * mostra quem assina) e a versão do retirante (E2.10: `seq` do último RELEASE_RECIPIENT_CHANGED, ou 0).
+ * Nunca traz `recipient_document`, testemunhas nem anexos.
+ */
 export type YardExitRecipientContext = {
   readonly recipientPartyId?: string;
+  readonly releaseId?: string;
+  readonly releaseCreatedAt?: Date;
+  readonly recipientName?: string;
+  readonly recipientVersion?: number;
 };
 
 // ── B-LEG-M02-03a · lista estreita de custódias para o app de campo ────────────────────────────────────────
@@ -101,6 +112,19 @@ export function yardProcessInScope(
     process.yardId ? scope.yardIds.includes(process.yardId) : null,
     process.profileId ? scope.authorityIds.includes(process.profileId) : null,
   ].some((dimension) => dimension === true);
+}
+
+/** O recorte efetivo do ator nas dimensões que `yardProcessInScope` confere. */
+export function toYardScopeFilter(scope: {
+  readonly branchIds: ReadonlySet<string>;
+  readonly yardIds: ReadonlySet<string>;
+  readonly authorityIds: ReadonlySet<string>;
+}): YardProcessScopeFilter {
+  return {
+    branchIds: [...scope.branchIds],
+    yardIds: [...scope.yardIds],
+    authorityIds: [...scope.authorityIds],
+  };
 }
 
 export interface ImpoundChecklistLinkRepository {
@@ -393,6 +417,23 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
     details: Partial<Omit<YardProcessSummary, "id" | "vehicleInspectionType">> = {},
   ): void {
     this.registerProcessForTests(tenantId, processId);
+    const now = details.enteredAt ?? new Date();
+    getMemoryImpoundRepositoryForTests().seedProcessForTests({
+      id: processId,
+      tenantId,
+      yardId: details.yardId,
+      profileId: details.profileId ?? randomUUID(),
+      branchId: details.branchId,
+      uopId: details.uopId,
+      vehiclePlate: details.vehiclePlate,
+      vehicleUnidentified: !details.vehiclePlate,
+      status: "ACTIVE_CUSTODY",
+      originAuthority: "Custódia de teste",
+      custodySeqHead: 0,
+      enteredAt: details.enteredAt,
+      createdAt: now,
+      updatedAt: now,
+    });
     this.processContexts.set(`${tenantId}:${processId}`, { vehicleInspectionType });
     this.processRecords.set(`${tenantId}:${processId}`, {
       id: processId,
@@ -417,8 +458,28 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
     this.yardTemplates.set(`${tenantId}:${vehicleInspectionType}:${role}`, templateId);
   }
 
-  registerYardExitRecipientForTests(tenantId: string, processId: string, recipientPartyId: string): void {
-    this.exitRecipients.set(`${tenantId}:${processId}`, { recipientPartyId });
+  registerYardExitRecipientForTests(
+    tenantId: string,
+    processId: string,
+    recipientPartyId: string,
+    release?: {
+      readonly releaseId: string;
+      readonly releaseCreatedAt: Date;
+      readonly recipientName?: string;
+      readonly recipientVersion?: number;
+    },
+  ): void {
+    this.exitRecipients.set(`${tenantId}:${processId}`, {
+      recipientPartyId,
+      ...(release
+        ? {
+            releaseId: release.releaseId,
+            releaseCreatedAt: release.releaseCreatedAt,
+            ...(release.recipientName === undefined ? {} : { recipientName: release.recipientName }),
+            recipientVersion: release.recipientVersion ?? 0,
+          }
+        : {}),
+    });
   }
 
   registerBranchNameForTests(tenantId: string, branchId: string, name: string): void {

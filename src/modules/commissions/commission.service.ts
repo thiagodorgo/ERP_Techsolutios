@@ -1,4 +1,7 @@
 import { env } from "../../config/env.js";
+import { canAccessRequiredYard, canManageUserTarget, canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveActorReach, resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { getMemoryOperatorProfileRepositoryForTests } from "../operator-profiles/operator-profile.service.js";
 import { createMemoryProfessionalStatementService } from "../professional-statements/professional-statement.service.js";
 import { classifyCalculationKey } from "./commission-calculation-kind.js";
@@ -62,6 +65,7 @@ export class CommissionService {
   constructor(
     private readonly repository: CommissionRepository,
     private readonly settlementCollaborators?: CommissionSettlementCollaborators,
+    private readonly usersReach = resolveUsersReach,
   ) {
     this.rateService = new CommissionRateService(repository);
   }
@@ -86,13 +90,22 @@ export class CommissionService {
     return this.rateService.getMyRate(actor);
   }
 
-  reconcileCommissions(actor: CommissionActorContext): Promise<CommissionReconcileCounts> {
+  async reconcileCommissions(actor: CommissionActorContext): Promise<CommissionReconcileCounts> {
+    // usuario-alvo=comissao-reconciliar
+    const { actorScope } = await this.usersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [] });
+    if (!actorScope.organizationWide) {
+      throw new CommissionError(403, "FORBIDDEN", "organization_scope_required", "Esta ação exige visão da organização.");
+    }
     return reconcileTenantCommissionsWithRepository(this.repository, actor.tenantId);
   }
 
-  listPolicies(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionPolicy>> {
+  async listPolicies(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionPolicy>> {
+    const reach = await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId });
     return this.repository.listPolicies({
       tenantId: actor.tenantId,
+      allowedYardIds: reach.organizationWide ? undefined : [...reach.yardIds],
+      duplicatesOnly: parseBoolean(query.duplicates, false),
+      incompleteOnly: parseBoolean(query.incomplete, false),
       status: query.status ? parsePolicyStatus(query.status) : undefined,
       vertical: optionalString(query.vertical, 80),
       limit: parseLimit(query.limit),
@@ -101,7 +114,27 @@ export class CommissionService {
   }
 
   async createPolicy(actor: CommissionActorContext, body: RawRecord): Promise<CommissionPolicy> {
-    const effectiveFrom = parseOptionalDate(body.effectiveFrom ?? body.effective_from, "effectiveFrom") ?? new Date();
+    const scope = optionalString(body.scope, 80);
+    const rules = parsePolicyRules(body.rules);
+    if (isReservedPolicyInput({ scope: scope ?? "", rules })) {
+      throw new CommissionError(422, "COMMISSION_POLICY_RESERVED", "reserved_scope", "The engine scope and engine_* rule types are reserved for the commission engine.");
+    }
+    if ((scope !== "tenant" && scope !== "yard") || (scope === "yard" && !body.yardId && !body.yard_id)) {
+      throw new CommissionError(422, "COMMISSION_INVALID", "policy_scope_incomplete", "Informe empresa ou pátio para a política.");
+    }
+    const reach = await resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId });
+    if (scope === "tenant" && !reach.organizationWide) {
+      throw new CommissionError(404, "COMMISSION_NOT_FOUND", "policy_scope_not_found", "Escopo não encontrado.");
+    }
+    const yardId = scope === "yard" ? parseRequiredUuid(body.yardId ?? body.yard_id, "yardId").toLowerCase() : undefined;
+    if (yardId && (!canAccessRequiredYard(reach, yardId) ||
+      !(await this.repository.policyYardExists(actor.tenantId, yardId)))) {
+      throw new CommissionError(404, "COMMISSION_NOT_FOUND", "policy_yard_not_found", "Pátio não encontrado.");
+    }
+    const vertical = optionalString(body.vertical, 80);
+    if (!vertical) throw new CommissionError(422, "COMMISSION_INVALID", "policy_vertical_required", "Informe a vertical da política.");
+    const effectiveFrom = parseOptionalDate(body.effectiveFrom ?? body.effective_from, "effectiveFrom");
+    if (!effectiveFrom) throw new CommissionError(422, "COMMISSION_INVALID", "policy_vigency_required", "Informe o início da vigência da política.");
     const effectiveTo = parseOptionalDate(body.effectiveTo ?? body.effective_to, "effectiveTo");
 
     if (effectiveTo && effectiveTo < effectiveFrom) {
@@ -111,26 +144,23 @@ export class CommissionService {
     const input: CreateCommissionPolicyInput = {
       tenantId: actor.tenantId,
       name: assertNonEmptyString(body.name, "name", 120),
-      scope: optionalString(body.scope, 80) ?? "tenant",
-      vertical: optionalString(body.vertical, 80) ?? "field_services",
+      scope,
+      yardId,
+      vertical,
       status: parsePolicyStatus(body.status),
       effectiveFrom,
       effectiveTo,
       version: parsePositiveInteger(body.version, "version", 1),
       createdBy: actor.userId,
-      rules: parsePolicyRules(body.rules),
+      rules,
     };
 
-    if (isReservedPolicyInput(input)) {
-      throw new CommissionError(
-        422,
-        "COMMISSION_POLICY_RESERVED",
-        "reserved_scope",
-        "The engine scope and engine_* rule types are reserved for the commission engine.",
-      );
-    }
+    assertCreationRequirements("commissionPolicy", { name: input.name, scope, vertical, effective_from: effectiveFrom });
 
-    return this.repository.createPolicy(input);
+    if (input.status !== "archived" && await this.repository.activePolicyNameExists(actor.tenantId, input.name)) {
+      throw new CommissionError(409, "COMMISSION_CONFLICT", "policy_name_exists", "Já existe uma política com este nome.");
+    }
+    return this.repository.createPolicy(input, { requireUniqueActiveName: true });
   }
 
   listBasisEvents(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionBasisEvent>> {
@@ -338,6 +368,19 @@ export class CommissionService {
     // pertencem à organização (qualquer id ausente -> 404 calculation_not_found). Agrupa os ids por payee_id.
     const calculations = await this.repository.findCalculationsByIds(actor.tenantId, calculationIds);
     const byId = new Map(calculations.map((calculation) => [calculation.id, calculation]));
+
+    // usuario-alvo=comissao-liquidar
+    // A invisibilidade prevalece sobre a recusa de gestão e sobre os filtros da seleção.
+    const userIds = [...new Set(calculations.flatMap(row => row.payeeId ? [row.payeeId] : []))];
+    const { actorScope, scopeOf } = await this.usersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds });
+    let denied = false;
+    for (const id of userIds) {
+      const target = scopeOf(id);
+      const same = isSamePerson(actor.userId, id);
+      if (!canReadUserTarget(actorScope, target, same)) throw calculationNotFoundError();
+      if (!canManageUserTarget(actorScope, target, same)) denied = true;
+    }
+    if (denied) throw new CommissionError(403, "FORBIDDEN", "target_not_manageable", "Esta pessoa está fora do seu alcance.");
 
     const lineById = new Map<string, SettlementLineResult>();
     const idsByPayee = new Map<string, string[]>();

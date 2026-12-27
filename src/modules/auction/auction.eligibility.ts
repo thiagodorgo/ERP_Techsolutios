@@ -32,6 +32,35 @@ export function isAuctionDeadlineReached(
   return now.getTime() >= deadlineMs;
 }
 
+export type AuctionNoticeTermCandidate = {
+  readonly enteredAt?: Date | null;
+  readonly ownerArAt?: Date;
+  readonly registeredNotice?: boolean;
+  readonly auctionEligibleDay: number;
+};
+
+export function hasRegisteredOwnerNotice(notifications: readonly ProcessNotification[]): boolean {
+  return notifications.some((notification) => {
+    if (notification.kind !== "OWNER_INITIAL") return false;
+    if (notification.status === "WAIVED") return Boolean(notification.reason?.trim());
+    return notification.status === "ISSUED" &&
+      (notification.channel === "EDICT" || notification.channel === "IN_PERSON");
+  });
+}
+
+export function auctionNoticeTermReason(
+  candidate: AuctionNoticeTermCandidate,
+  now: Date,
+  fromEntryEnabled: boolean,
+): "owner_notice_missing" | "deadline_not_reached" | undefined {
+  if (candidate.ownerArAt) {
+    return isAuctionDeadlineReached(candidate.ownerArAt, candidate.auctionEligibleDay, now) ? undefined : "deadline_not_reached";
+  }
+  if (!candidate.registeredNotice) return "owner_notice_missing";
+  if (!fromEntryEnabled) return "deadline_not_reached";
+  return isAuctionDeadlineReached(candidate.enteredAt ?? undefined, candidate.auctionEligibleDay, now) ? undefined : "deadline_not_reached";
+}
+
 // B-LEG-M06-02 — Helper puro: data do leilão na hora-de-parede atual do fuso, com a mesma construção do motor
 // (data + hora/minuto/segundo locais de `now`). DST-safe via iteração do offset (replica zonedWallToUtc privado).
 function tzOffsetMs(instant: Date, timezone: string): number {

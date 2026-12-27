@@ -3,7 +3,7 @@
 // `outcome` interno FACTOR_MISMATCH×NOT_FOUND fica SÓ aqui — a resposta é uniforme).
 
 // Qual portal originou o acesso (o owner é PR-16; o authority entra em PR-18 reusando a MESMA tabela).
-export const PORTAL_NAMES = ["OWNER", "AUTHORITY"] as const;
+export const PORTAL_NAMES = ["OWNER", "AUTHORITY", "EXTERNAL"] as const;
 export type PortalName = (typeof PORTAL_NAMES)[number];
 
 // Qual operação. CHALLENGE_ISSUED = emissão de PoW; LOOKUP = tentativa de consulta.
@@ -50,6 +50,7 @@ export const PORTAL_ACTIONS = [
   // B-CRED-AUTORIDADE-LINK (aditivo): resgate do link de criar senha. Só ipHash e credKey; nunca o token. CHECK na
   // migração 20261227200000.
   "ACCESS_LINK_REDEEMED",
+  "EXTERNAL_STATUS_QUERIED",
 ] as const;
 export type PortalAction = (typeof PORTAL_ACTIONS)[number];
 
@@ -86,6 +87,7 @@ export const PORTAL_OUTCOMES = [
   // sem pátio ativo; REMOVAL_UNAVAILABLE = recusado porque falta o serviço de remoção. Sem CHECK de banco para outcome; process_id NULL.
   "YARD_UNAVAILABLE",
   "REMOVAL_UNAVAILABLE",
+  "INVALID_REQUEST",
 ] as const;
 export type PortalOutcome = (typeof PORTAL_OUTCOMES)[number];
 
@@ -95,7 +97,7 @@ export type AppendPortalAccessLogInput = {
   readonly action: PortalAction;
   readonly outcome: PortalOutcome;
   readonly processId?: string; // só FOUND (FK composta tenant-first RESTRICT — I9)
-  readonly queryFingerprint?: string; // HMAC(placa‖Renavam) — só quando há 2 fatores (LOOKUP)
+  readonly queryFingerprint?: string; // HMAC dos dois fatores da consulta, com domínio definido pelo portal.
   readonly ipHash: string; // HMAC(ip) — nunca IP cru
   readonly userAgent?: string; // truncado; nunca campo sensível
   readonly sessionId?: string;

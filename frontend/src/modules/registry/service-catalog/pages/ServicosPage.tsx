@@ -6,6 +6,7 @@ import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { ApiError } from "../../../../services/api/client";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -46,6 +47,8 @@ export function ServicosPage() {
 
   const [editing, setEditing] = useState<ServiceItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  // "Reativar" recusado por cadastro incompleto abre a edição, já dizendo o que falta.
+  const [reactivating, setReactivating] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -64,11 +67,13 @@ export function ServicosPage() {
   );
 
   function openCreate() {
+    setReactivating(false);
     setEditing(null);
     setModalOpen(true);
   }
 
   function openEdit(service: ServiceItem) {
+    setReactivating(false);
     setEditing(service);
     setModalOpen(true);
   }
@@ -84,8 +89,15 @@ export function ServicosPage() {
     try {
       await updateServiceItem(context, service.id, { isActive: !service.isActive });
       await refresh();
-    } catch {
-      setActionError(`Não foi possível ${service.isActive ? "desativar" : "reativar"} o serviço ${service.name}. Tente novamente.`);
+    } catch (cause) {
+      const incomplete = cause instanceof ApiError && (cause.reason === "service_incomplete" || cause.reason === "service_is_vehicle_required");
+      if (incomplete && !service.isActive) {
+        setEditing(service);
+        setReactivating(true);
+        setModalOpen(true);
+      } else {
+        setActionError(`Não foi possível ${service.isActive ? "desativar" : "reativar"} o serviço ${service.name}. Tente novamente.`);
+      }
     } finally {
       setBusyId(null);
     }
@@ -266,6 +278,7 @@ export function ServicosPage() {
         <ServiceFormModal
           key={editing?.id ?? "new"}
           service={editing}
+          reactivating={reactivating}
           context={context}
           onClose={closeModal}
           onSaved={() => {

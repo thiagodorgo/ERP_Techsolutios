@@ -3,8 +3,17 @@ import { FiscalError, type FiscalIssuerScope, type FiscalTaxLevel, type FiscalTa
 type Raw = Record<string, unknown>;
 
 export function parseServiceClassification(body: Raw) {
+  const branchId = optionalUuid(body.branch_id ?? body.branchId, "branchId");
+  const allBranches = optionalBoolean(body.all_branches ?? body.allBranches, "allBranches") ?? false;
+  if ((!branchId && !allBranches) || (branchId && allBranches)) {
+    throw new FiscalError(422, "FISCAL_CONFIGURATION_PENDING", "fiscal_scope_required", "Choose a branch or all branches.");
+  }
+  const effectiveFrom = requiredVigency(body.effective_from ?? body.effectiveFrom);
+  const effectiveTo = optionalDate(body.effective_to ?? body.effectiveTo, "effectiveTo");
+  validateDateRange(effectiveFrom, effectiveTo);
   return {
-    branchId: optionalUuid(body.branch_id ?? body.branchId, "branchId"),
+    branchId,
+    allBranches,
     serviceCode: requiredText(body.service_code ?? body.serviceCode, "serviceCode", 80),
     nationalServiceCode: optionalText(body.national_service_code ?? body.nationalServiceCode, "nationalServiceCode", 80),
     municipalServiceCode: optionalText(body.municipal_service_code ?? body.municipalServiceCode, "municipalServiceCode", 80),
@@ -12,8 +21,8 @@ export function parseServiceClassification(body: Raw) {
     description: requiredText(body.description, "description", 240),
     isWithheld: optionalBoolean(body.is_withheld ?? body.isWithheld, "isWithheld") ?? false,
     isCte: optionalBoolean(body.is_cte ?? body.isCte, "isCte") ?? false,
-    effectiveFrom: optionalDate(body.effective_from ?? body.effectiveFrom, "effectiveFrom"),
-    effectiveTo: optionalDate(body.effective_to ?? body.effectiveTo, "effectiveTo"),
+    effectiveFrom,
+    effectiveTo,
   };
 }
 
@@ -25,7 +34,7 @@ export function parseTaxRule(body: Raw) {
   if (scopeType === "GROUP" && (!economicGroupId || yardId)) invalid("scopeType", "group_scope_requires_only_group");
   if (scopeType === "YARD" && !yardId) invalid("scopeType", "yard_scope_requires_yard");
   if (taxLevel !== "MUNICIPAL" && scopeType !== "GROUP") invalid("taxLevel", "state_and_federal_are_group_only");
-  const effectiveFrom = optionalDate(body.effective_from ?? body.effectiveFrom, "effectiveFrom");
+  const effectiveFrom = requiredVigency(body.effective_from ?? body.effectiveFrom);
   const effectiveTo = optionalDate(body.effective_to ?? body.effectiveTo, "effectiveTo");
   validateDateRange(effectiveFrom, effectiveTo);
   return {
@@ -40,7 +49,7 @@ export function parseTaxRule(body: Raw) {
     incidenceMunicipalityCode: optionalDigits(body.incidence_municipality_code ?? body.incidenceMunicipalityCode, "incidenceMunicipalityCode", 7),
     effectiveFrom,
     effectiveTo,
-    source: optionalText(body.source, "source", 240),
+    source: requiredSource(body.source),
   };
 }
 
@@ -48,9 +57,11 @@ export function parseIssuerSetting(body: Raw) {
   const scopeType = requiredEnum(body.scope_type ?? body.scopeType, "scopeType", ["GROUP", "TENANT"] as const);
   const economicGroupId = optionalUuid(body.economic_group_id ?? body.economicGroupId, "economicGroupId");
   if ((scopeType === "GROUP") !== Boolean(economicGroupId)) invalid("scopeType", "group_scope_requires_group");
-  const effectiveFrom = optionalDate(body.effective_from ?? body.effectiveFrom, "effectiveFrom");
+  const effectiveFrom = requiredVigency(body.effective_from ?? body.effectiveFrom);
   const effectiveTo = optionalDate(body.effective_to ?? body.effectiveTo, "effectiveTo");
   validateDateRange(effectiveFrom, effectiveTo);
+  const dpsSeries = optionalText(body.dps_series ?? body.dpsSeries, "dpsSeries", 5);
+  if (dpsSeries !== undefined && !/^\d{1,5}$/.test(dpsSeries)) invalid("dpsSeries", "one_to_five_digits_required");
   const credentialSecretRef = requiredText(body.credential_secret_ref ?? body.credentialSecretRef, "credentialSecretRef", 500);
   if (!credentialSecretRef.startsWith("secret://") && !credentialSecretRef.startsWith("arn:aws:secretsmanager:")) {
     invalid("credentialSecretRef", "secret_reference_required");
@@ -60,11 +71,25 @@ export function parseIssuerSetting(body: Raw) {
     supersedesSettingId: optionalUuid(body.supersedes_setting_id ?? body.supersedesSettingId, "supersedesSettingId"),
     scopeType: scopeType as FiscalIssuerScope,
     issuerDocument: requiredDigits(body.issuer_document ?? body.issuerDocument, "issuerDocument", 14),
+    ...(dpsSeries === undefined ? {} : { dpsSeries: dpsSeries.padStart(5, "0") }),
     issuerMunicipalityCode: requiredDigits(body.issuer_municipality_code ?? body.issuerMunicipalityCode, "issuerMunicipalityCode", 7),
     credentialSecretRef,
     effectiveFrom,
     effectiveTo,
   };
+}
+
+function requiredVigency(value: unknown): string {
+  const date = optionalDate(value, "effectiveFrom");
+  if (!date) throw new FiscalError(422, "FISCAL_CONFIGURATION_PENDING", "fiscal_vigency_required", "An effective start date is required.");
+  return date;
+}
+
+function requiredSource(value: unknown): string {
+  if (value === undefined || value === null || (typeof value === "string" && !value.trim())) {
+    throw new FiscalError(422, "FISCAL_CONFIGURATION_PENDING", "fiscal_source_required", "A tax rule source is required.");
+  }
+  return requiredText(value, "source", 240);
 }
 
 function requiredRate(value: unknown): string {

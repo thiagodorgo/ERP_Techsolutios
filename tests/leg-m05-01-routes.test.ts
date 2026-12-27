@@ -30,23 +30,67 @@ async function setup() {
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())) };
 }
 
+test("T-N9-CONTA: cadastro exige referência de conta e não grava na recusa", async () => {
+  const h = await setup();
+  try {
+    const path = `/payouts/yards/${h.yard.id}/recipients`;
+    const input = { displayName: "Recebedor", effectiveFrom: "2026-01-01" };
+    for (const paymentAccountRef of [undefined, null, "", "   "]) {
+      const response = await h.request("finance", path, "POST", { ...input, paymentAccountRef });
+      assert.equal(response.status, 422, "criação sem referência de conta");
+      assert.equal(response.body.error.code, "UNPROCESSABLE_ENTITY");
+      assert.equal(response.body.error.reason, "payment_account_required");
+      assert.deepEqual(response.body.error.fields, ["paymentAccountRef"]);
+      assert.deepEqual((await h.request("finance", path)).body, { items: [] });
+    }
+    const invalidRef = "conta-sintetica".repeat(20);
+    const invalid = await h.request("finance", path, "POST", { ...input, paymentAccountRef: invalidRef });
+    assert.equal(invalid.status, 422);
+    assert.equal(invalid.body.error.reason, "invalid_payment_account");
+    assert.equal(JSON.stringify(invalid.body).includes(invalidRef), false);
+    assert.deepEqual((await h.request("finance", path)).body, { items: [] });
+  } finally { await h.close(); }
+});
+
 test("T-12/T-19: fluxo HTTP de recebedor e regra sem divulgar conta", async () => {
   const h = await setup();
   try {
     const root = `/payouts/yards/${h.yard.id}`;
-    const created = await h.request("finance", `${root}/recipients`, "POST", { displayName: "Recebedor", paymentAccountRef: "conta-sintetica-secreta" });
+    const effectiveFrom = "2026-01-01T00:00:00.000Z";
+    const missingRecipientDate = await h.request("finance", `${root}/recipients`, "POST", { displayName: "Sem vigência" });
+    assert.equal(missingRecipientDate.status, 422);
+    assert.equal(missingRecipientDate.body.error.reason, "payout_recipient_vigency_required");
+    const created = await h.request("finance", `${root}/recipients`, "POST", { displayName: "Recebedor", effectiveFrom, paymentAccountRef: "conta-sintetica-secreta" });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     assert.equal(JSON.stringify(created.body).includes("conta-sintetica-secreta"), false);
     const id = created.body.id as string;
     assert.ok(id);
+    assert.equal(created.body.status, "PENDING_ACCOUNT");
+    assert.equal(created.body.accountConfirmed, false);
+    assert.equal(created.body.effectiveFrom, effectiveFrom);
     const read = await h.request("manager", `${root}/recipients`);
     assert.equal(read.status, 200);
     assert.deepEqual(read.body.items.map((item: { id: string }) => item.id), [id]);
     assert.equal(JSON.stringify(read.body).includes("conta-sintetica-secreta"), false);
-    const confirmed = await h.request("finance", `${root}/recipients/${id}/confirm-account`, "POST", {});
+    const confirmPath = `${root}/recipients/${id}/confirm-account`;
+    for (const paymentAccountRef of [null, "", "  "]) {
+      const rejected = await h.request("finance", confirmPath, "POST", { paymentAccountRef });
+      assert.equal(rejected.status, 422);
+    }
+    const confirmed = await h.request("finance", confirmPath, "POST", {});
     assert.equal(confirmed.status, 200);
-    const draft = await h.request("finance", `${root}/rules`, "POST", { scope: "YARD", recipientId: id, percentage: "10", reason: "configuração" });
+    assert.equal(confirmed.body.status, "ACTIVE");
+    assert.equal(confirmed.body.accountConfirmed, true);
+    const rule = { scope: "YARD", recipientId: id, percentage: "10", reason: "configuração" };
+    const missingRuleDate = await h.request("finance", `${root}/rules`, "POST", rule);
+    assert.equal(missingRuleDate.status, 422);
+    assert.equal(missingRuleDate.body.error.reason, "payout_rule_vigency_required");
+    const draft = await h.request("finance", `${root}/rules`, "POST", { ...rule, effectiveFrom });
     assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    assert.equal(draft.body.effectiveFrom, effectiveFrom);
+    const missingVigency = await h.request("manager", `${root}/rules?missingVigency=true`);
+    assert.equal(missingVigency.status, 200);
+    assert.deepEqual(missingVigency.body, { items: [] });
     const active = await h.request("finance", `${root}/rules/${draft.body.id}/activate`, "POST", { reason: "ativação" });
     assert.equal(active.status, 200, JSON.stringify(active.body));
     assert.equal(active.body.status, "ACTIVE");
@@ -86,6 +130,25 @@ test("T-12/T-19: payload não escolhe organização nem pátio", async () => {
     assert.equal(response.status, 422);
     const after = await h.request("finance", `${root}/recipients`);
     assert.deepEqual(after.body.items, []);
+  } finally { await h.close(); }
+});
+
+test("F18: filtros de recebedores no pátio não incluem cadastros completos e únicos", async () => {
+  const h = await setup();
+  try {
+    const root = `/payouts/yards/${h.yard.id}/recipients`;
+    const created = await h.request("finance", root, "POST", {
+      displayName: "Recebedor único",
+      effectiveFrom: "2026-01-01T00:00:00Z",
+      paymentAccountRef: "conta-sintetica",
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    assert.deepEqual((await h.request("manager", root)).body.items.map((item: { id: string }) => item.id), [created.body.id]);
+    for (const filter of ["duplicates", "missingVigency"]) {
+      const response = await h.request("manager", `${root}?${filter}=true`);
+      assert.equal(response.status, 200);
+      assert.deepEqual(response.body.items, []);
+    }
   } finally { await h.close(); }
 });
 

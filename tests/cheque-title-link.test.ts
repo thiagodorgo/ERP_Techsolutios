@@ -78,7 +78,7 @@ async function seed(direction: "receivable" | "payable" = "receivable", amount =
 }
 
 function chequeBody(accountId: string, titleId: string | undefined, direction: "received" | "issued" = "received", amount = 100) {
-  return { account_id: accountId, title_id: titleId, direction, cheque_number: `SAN320-${randomUUID().slice(0, 12)}`, bank: "Banco SAN3", amount };
+  return { account_id: accountId, title_id: titleId, direction, cheque_number: `SAN320-${randomUUID().slice(0, 12)}`, bank: "Banco SAN3", amount, is_sight: true };
 }
 
 function domain(error: unknown, statusCode: number, reason: string): boolean {
@@ -578,7 +578,7 @@ async function k5Scenario(api: Api, direction: "receivable" | "payable", order: 
   const { account, title } = await httpSeed(api, direction);
   const cheque = (await call(api, api.tenantA, "POST", "/cheques", {
     account_id: account.id, title_id: title.id, direction: direction === "receivable" ? "received" : "issued",
-    cheque_number: `K5-${order}`, bank: "Banco K5", amount: 100,
+    cheque_number: `K5-${order}`, bank: "Banco K5", amount: 100, is_sight: true,
   })).body.data;
   assert.equal(cheque.titleId, title.id);
   assert.equal((await call(api, api.tenantA, "POST", `/cheques/${cheque.id}/deposit`, {})).status, 200);
@@ -622,7 +622,7 @@ test("K9 (T-K9a, HTTP): outra organização não vê nem mexe — filtro vazio, 
   await withApi(async (api) => {
     const { account, title } = await httpSeed(api, "receivable");
     const cheque = (await call(api, api.tenantA, "POST", "/cheques", {
-      account_id: account.id, title_id: title.id, direction: "received", cheque_number: "K9A", bank: "Banco K9", amount: 100,
+      account_id: account.id, title_id: title.id, direction: "received", cheque_number: "K9A", bank: "Banco K9", amount: 100, is_sight: true,
     })).body.data;
     const list = await call(api, api.tenantB, "GET", `/cheques?title_id=${title.id}`);
     assert.equal(list.status, 200);
@@ -647,7 +647,7 @@ test("K9 (T-K9c, HTTP): o 400 do título de outra organização é idêntico ao 
     })).body.data;
     const missing = randomUUID();
     const attempt = (titleId: string) => call(api, api.tenantA, "POST", "/cheques", {
-      account_id: own.account.id, title_id: titleId, direction: "received", cheque_number: "K9C", bank: "Banco K9", amount: 100,
+      account_id: own.account.id, title_id: titleId, direction: "received", cheque_number: "K9C", bank: "Banco K9", amount: 100, is_sight: true,
     });
     const foreign = await attempt(foreignTitle.id);
     const absent = await attempt(missing);
@@ -655,10 +655,39 @@ test("K9 (T-K9c, HTTP): o 400 do título de outra organização é idêntico ao 
     assert.equal(foreign.body.error.reason, "invalid_title_reference");
     assert.deepEqual(foreign.body, absent.body, "o corpo não pode distinguir 'de outra organização' de 'não existe'");
     const created = (await call(api, api.tenantA, "POST", "/cheques", {
-      account_id: own.account.id, title_id: own.title.id, direction: "received", cheque_number: "K9C-ok", bank: "Banco K9", amount: 100,
+      account_id: own.account.id, title_id: own.title.id, direction: "received", cheque_number: "K9C-ok", bank: "Banco K9", amount: 100, is_sight: true,
     })).body.data;
     assert.equal(created.titleId, own.title.id);
     // Auditoria: em memória `recordRequestAuditBestEffort` não grava (só Prisma); os metadados são o literal fixo
     // `{direction, status}` de `cheque.controller.ts`, que este bloco não toca (conferido por `git diff` no relatório).
+  });
+});
+
+test("F17 HTTP: liquidação explícita e duplicidade chegam à resposta sem gravação indevida", async () => {
+  await withApi(async api => {
+    const { account } = await httpSeed(api, "receivable");
+    const body = { account_id: account.id, direction: "received", cheque_number: "F17-HTTP", bank: "Banco", amount: 100 };
+    const missing = await call(api, api.tenantA, "POST", "/cheques", body);
+    assert.equal(missing.status, 422);
+    assert.equal(missing.body.error.reason, "cheque_settlement_required");
+    assert.match(missing.body.error.message, /à vista/);
+    const sight = await call(api, api.tenantA, "POST", "/cheques", { ...body, is_sight: true });
+    assert.equal(sight.status, 201);
+    assert.deepEqual([sight.body.data.isSight, sight.body.data.dueDate], [true, null]);
+    const duplicate = await call(api, api.tenantA, "POST", "/cheques", { ...body, bank: "Outro banco", due_date: "2027-01-01" });
+    assert.deepEqual([duplicate.status, duplicate.body.error.reason], [409, "cheque_number_exists"]);
+    const locked = await call(api, api.tenantA, "PATCH", `/cheques/${sight.body.data.id}`, { is_sight: false });
+    assert.deepEqual([locked.status, locked.body.error.reason], [409, "cheque_settlement_locked"]);
+    const after = await call(api, api.tenantA, "GET", `/cheques/${sight.body.data.id}`);
+    assert.deepEqual([after.status, after.body.data.isSight, after.body.data.dueDate], [200, true, null]);
+    const list = await call(api, api.tenantA, "GET", `/cheques?account_id=${account.id}`);
+    assert.equal(list.body.items.length, 1);
+    assert.equal(list.body.items[0].isSight, true);
+    const batch = await call(api, api.tenantA, "POST", "/financial-title-settlement-batches", {
+      yard_id: randomUUID(), client_action_id: "f17-http", occurred_at: "2026-12-01T12:00:00Z", direction: "in",
+      titles: [{ financial_title_id: randomUUID(), parts: [{ account_id: account.id, payment_method: "check", amount: 100, cheque: { bank: "Banco", cheque_number: "F17-lote" } }] }],
+    });
+    assert.deepEqual([batch.status, batch.body.error.reason], [422, "cheque_settlement_required"]);
+    assert.match(batch.body.error.message, /à vista/);
   });
 });

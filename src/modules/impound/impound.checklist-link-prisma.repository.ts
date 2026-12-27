@@ -17,7 +17,8 @@ import {
   type YardProcessQuery,
   type YardProcessSummary,
 } from "./impound.checklist-link.repository.js";
-import type { ChecklistLinkSource, ChecklistRunSummary, CreateChecklistLinkInput, ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
+import { ChecklistError } from "../checklists/checklist.types.js";
+import { ImpoundChecklistLinkError, type ChecklistLinkSource, type ChecklistRunSummary, type CreateChecklistLinkInput, type ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -448,11 +449,28 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
         status: { in: ["IN_PROGRESS", "AUTHORIZED"] },
       },
       orderBy: { created_at: "desc" },
-      select: { recipient_party_id: true },
+      // B-LEG-M02-04b-serv (E2.7/E2.8): a comparação e a escrita precisam da liberação ativa (id + abertura)
+      // e do retrato do retirante — NUNCA do documento (recipient_document não é selecionado).
+      select: { id: true, created_at: true, recipient_party_id: true, recipient_name: true },
     });
-    return release
-      ? { ...(release.recipient_party_id ? { recipientPartyId: release.recipient_party_id } : {}) }
-      : undefined;
+    if (!release) return undefined;
+    // E2.10: a versão do retirante mora na cadeia de eventos (sem coluna nova) — seq do último
+    // RELEASE_RECIPIENT_CHANGED desta liberação; 0 quando nunca trocou.
+    const versionRows = await this.client.$queryRaw<Array<{ n: number }>>`
+      SELECT COALESCE(MAX(seq), 0)::int AS n
+      FROM custody_events
+      WHERE tenant_id = ${tenantId}::uuid
+        AND process_id = ${processId}::uuid
+        AND type = 'RELEASE_RECIPIENT_CHANGED'
+        AND payload->>'releaseId' = ${release.id}
+    `;
+    return {
+      releaseId: release.id,
+      releaseCreatedAt: release.created_at,
+      ...(release.recipient_party_id ? { recipientPartyId: release.recipient_party_id } : {}),
+      ...(release.recipient_name ? { recipientName: release.recipient_name } : {}),
+      recipientVersion: versionRows[0]?.n ?? 0,
+    };
   }
 
   async listYardInspectionTypesWithTemplate(
@@ -603,7 +621,23 @@ export class RlsPrismaImpoundChecklistLinkRepository implements ImpoundChecklist
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundChecklistLinkRepository(tx).findChecklistRun(tenantId, checklistRunId));
   }
 
-  createLink(input: CreateChecklistLinkInput): Promise<ImpoundProcessChecklistLink> {
+  async createLink(input: CreateChecklistLinkInput): Promise<ImpoundProcessChecklistLink> {
+    if (input.linkSource === "MANUAL") {
+      const run = await this.findChecklistRun(input.tenantId, input.checklistRunId);
+      if (run?.relatedEntityType === "impound_process") {
+        const { buildPrismaChecklistService } = await import("../checklists/checklist.service.js");
+        const checklists = await buildPrismaChecklistService(this.prismaClient);
+        try {
+          if (!input.createdBy) throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
+          await checklists.assertCustodyRunScope({ tenantId: input.tenantId, userId: input.createdBy }, run); // segrecorte:F12:manual-link predicate
+        } catch (error) {
+          if (error instanceof ChecklistError && error.reason === "checklist_run_not_found") {
+            throw new ImpoundChecklistLinkError(404, "IMPOUND_CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run was not found for this tenant.");
+          }
+          throw error;
+        }
+      }
+    }
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundChecklistLinkRepository(tx).createLink(input));
   }
 

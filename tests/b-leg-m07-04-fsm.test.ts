@@ -68,9 +68,9 @@ test("T-12 job consulta somente nota devida da organização e respeita próxima
     tenantId: tenant, processId: randomUUID(), chargeId: randomUUID(), actorId,
     clientActionId: randomUUID(), now: new Date(),
     recipient: { role: "OWNER", partyId: randomUUID() },
-    classification: { id: randomUUID(), serviceCode: "06.04", description: "Remoção" },
+    classification: { id: randomUUID(), status: "ACTIVE", serviceCode: "06.04", description: "Remoção" },
     taxRule: { id: randomUUID(), status: "ACTIVE", approvedBy: actorId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
-    issuerSetting: { id: originalId, issuerMunicipalityCode: "3550308" },
+    issuerSetting: { id: originalId, issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308" },
   } as unknown as ReserveFiscalDocumentInput);
   const own = (await reserve(tenantId)).document;
   const other = (await reserve(otherTenantId)).document;
@@ -163,9 +163,9 @@ test("T-21 despacho antigo não revalida documento após troca de posse", async 
   const input = {
     tenantId, processId, chargeId, actorId, clientActionId: randomUUID(), now: new Date(),
     recipient: { role: "OWNER", partyId: randomUUID() },
-    classification: { id: randomUUID(), serviceCode: "06.04", description: "Remoção" },
+    classification: { id: randomUUID(), status: "ACTIVE", serviceCode: "06.04", description: "Remoção" },
     taxRule: { id: randomUUID(), status: "ACTIVE", approvedBy: actorId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
-    issuerSetting: { id: randomUUID(), issuerMunicipalityCode: "3550308" },
+    issuerSetting: { id: randomUUID(), issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308" },
   } as unknown as ReserveFiscalDocumentInput;
   const document = (await repository.reserve(input)).document;
   const leased = await repository.leaseNextPending(tenantId, new Date(), 30_000);

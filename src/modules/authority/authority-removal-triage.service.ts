@@ -38,6 +38,10 @@ function assertOpen(row: LockedRemoval): void {
   if (row.status !== "OPEN" || row.mergedIntoId !== null) throw requestChanged();
 }
 
+function assertVersion(row: LockedRemoval, expectedUpdatedAt: Date | undefined): void {
+  if (expectedUpdatedAt !== undefined && row.updatedAt.getTime() !== expectedUpdatedAt.getTime()) throw requestChanged();
+}
+
 async function assertNoOtherActive(unit: RemovalUnit, plate: string, callId: string, scope: EffectiveUserAccessScope | undefined): Promise<void> {
   const other = (await unit.findActiveIdsByPlate(plate)).find((row) => row.id !== callId && isActiveRemoval(row));
   if (!other) return;
@@ -96,10 +100,14 @@ export class AuthorityRemovalTriageService {
   }
 
   // "Aceitar pedido": o chamado nasce completo, com a OS, numa transação só.
-  async receive(actor: AuthorityRemovalQueueActor, callId: string): Promise<{ readonly receivedAt: Date; readonly workOrderId: string }> {
+  async receive(
+    actor: AuthorityRemovalQueueActor,
+    callId: string,
+    expectedUpdatedAt?: Date,
+  ): Promise<{ readonly receivedAt: Date; readonly workOrderId: string }> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await runRemovalUnit(this.prismaClient, actor.tenantId, (unit) => acceptCall(unit, actor, callId));
+        return await runRemovalUnit(this.prismaClient, actor.tenantId, (unit) => acceptCall(unit, actor, callId, expectedUpdatedAt));
       } catch (error) {
         // Outro aceite, de outra placa, pegou o mesmo número de OS: tenta com o seguinte.
         if (!isWorkOrderCodeConflict(error) || attempt >= RECEIVE_ATTEMPTS) throw error;
@@ -107,7 +115,13 @@ export class AuthorityRemovalTriageService {
     }
   }
 
-  async merge(actor: AuthorityRemovalQueueActor, callId: string, targetCallId: string): Promise<void> {
+  async merge(
+    actor: AuthorityRemovalQueueActor,
+    callId: string,
+    targetCallId: string,
+    expectedUpdatedAt?: Date,
+    targetExpectedUpdatedAt?: Date,
+  ): Promise<void> {
     if (callId === targetCallId) {
       throw new AuthorityRemovalQueueError(422, "AUTHORITY_REMOVAL_INVALID", "merge_same_call", "A removal request cannot be merged into itself.");
     }
@@ -125,6 +139,8 @@ export class AuthorityRemovalTriageService {
       if (origin.plate !== originBefore.plate || target.plate !== targetBefore.plate) throw requestChanged();
       assertOpen(origin);
       if (target.status !== "OPEN" || target.mergedIntoId !== null || origin.workOrderId !== null) throw requestChanged();
+      assertVersion(origin, expectedUpdatedAt);
+      assertVersion(target, targetExpectedUpdatedAt);
       // Quem já apontava para a origem muda junto; se apareceu alguém depois da trava, recomeça.
       const locked = new Set(rows.map((row) => row.id));
       if ((await unit.idsPointingTo(callId)).some((id) => !locked.has(id))) throw requestChanged();
@@ -139,7 +155,12 @@ export class AuthorityRemovalTriageService {
   }
 }
 
-async function acceptCall(unit: RemovalUnit, actor: AuthorityRemovalQueueActor, callId: string) {
+async function acceptCall(
+  unit: RemovalUnit,
+  actor: AuthorityRemovalQueueActor,
+  callId: string,
+  expectedUpdatedAt: Date | undefined,
+) {
   // Mesmo gerador count+busca para todos os aceites da organização; adquirir antes das travas de placa e linhas.
   await unit.lockWorkOrderNumbers();
   const before = await unit.peek(callId);
@@ -152,6 +173,7 @@ async function acceptCall(unit: RemovalUnit, actor: AuthorityRemovalQueueActor, 
   if (!reaches(scope, reachYardIds)) throw removalNotFound();
   assertOpen(row);
   if (row.plate !== before.plate) throw requestChanged();
+  assertVersion(row, expectedUpdatedAt);
   let workOrderId = row.workOrderId; // TRI:m-11
   if (workOrderId === null) {
     const missing = pendingFieldsOf({

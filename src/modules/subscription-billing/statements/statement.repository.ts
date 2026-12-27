@@ -48,6 +48,7 @@ export type InvoiceBacklogFacts = {
 
 /** Operações dentro de UMA transação da organização. */
 export type StatementTx = {
+  lockUsagePeriod(period: string): Promise<{ locked: boolean; fingerprint: string | null }>;
   /** `INSERT … ON CONFLICT (tenant_id, period) DO NOTHING` + `SELECT … FOR UPDATE`. */
   insertIfAbsentAndLock(input: NewStatement): Promise<{ statement: SubscriptionStatement; created: boolean }>;
   /** `SELECT … FOR UPDATE` por id; `undefined` se não existe (ou é de outra organização). */
@@ -166,7 +167,10 @@ export class InMemoryStatementRepository implements StatementRepository {
   /** B-ASS-08c1c: a trilha das ações de cobrança do dublê (o Prisma grava em `audit_logs` no `tx`). */
   readonly channelAudits: Array<ChargeIntentAuditEvent & { readonly tenantId: string }> = [];
 
-  constructor(private readonly clock: () => Date = () => new Date()) {}
+  constructor(
+    private readonly clock: () => Date = () => new Date(),
+    private readonly usagePeriodLockForTests?: (tenantId: string, period: string) => Awaited<ReturnType<StatementTx["lockUsagePeriod"]>>,
+  ) {}
 
   /** Conserto da J-530: liga o dublê às lojas do canal do modo memória. A partir daí o `tx` tem `enqueueOutbox` e
    * `findLiveInvoice`; as linhas ficam num buffer e só entram na outbox se o trabalho terminar sem erro (o efeito do
@@ -181,17 +185,26 @@ export class InMemoryStatementRepository implements StatementRepository {
     const gate = new Promise<void>((resolve) => (release = resolve));
     this.queues.set(tenantId, previous.then(() => gate));
     await previous.catch(() => undefined);
+    const insertedStatements: string[] = [];
     try {
       const pending: Array<{ readonly row: NewOutboxRow; readonly now: Date }> = [];
-      const result = await work(this.tx(tenantId, pending));
+      const result = await work(this.tx(tenantId, pending, insertedStatements));
       for (const item of pending) await this.channel!.outbox.enqueue(item.row, item.now);
       return result;
+    } catch (error) {
+      // O INSERT para tomar a trava de linha também é desfeito se o fechamento for recusado.
+      for (const id of insertedStatements) this.statements.delete(id);
+      throw error;
     } finally {
       release();
     }
   }
 
-  private tx(tenantId: string, pending: Array<{ readonly row: NewOutboxRow; readonly now: Date }>): StatementTx {
+  private tx(
+    tenantId: string,
+    pending: Array<{ readonly row: NewOutboxRow; readonly now: Date }>,
+    insertedStatements: string[],
+  ): StatementTx {
     const self = this;
     const channel = this.channel;
     const own = <T extends { tenantId: string }>(row: T | undefined): T | undefined =>
@@ -228,6 +241,9 @@ export class InMemoryStatementRepository implements StatementRepository {
     const charging = this.#charging(tenantId);
     return {
       ...intent,
+      async lockUsagePeriod(period) {
+        return self.usagePeriodLockForTests?.(tenantId, period) ?? { locked: true, fingerprint: null };
+      },
       charging: () => charging,
       async syncCharge(statementId, match, status) {
         if (!channel?.charges) return;
@@ -244,6 +260,7 @@ export class InMemoryStatementRepository implements StatementRepository {
         if (existing) return { statement: existing, created: false };
         const created = emptyStatement(input, self.clock());
         self.statements.set(created.id, created);
+        insertedStatements.push(created.id);
         return { statement: created, created: true };
       },
       async lockById(statementId) {

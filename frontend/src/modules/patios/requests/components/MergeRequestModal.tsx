@@ -54,7 +54,8 @@ export function MergeRequestModal({
     setBusy(true);
     setFailure(null);
     try {
-      onDone(await mergeRemoval(context, origin.id, chosen));
+      const target = items?.find((item) => item.id === chosen);
+      onDone(await mergeRemoval(context, origin.id, chosen, { origin: origin.updatedAt, target: target?.updatedAt ?? "" }));
     } catch (error) {
       setFailure(actionMessage(error));
       if (reasonOf(error) === "request_changed") {

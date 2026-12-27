@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-cheque-avulso-trava-db.test.ts",
+  "destination": "postgres",
+  "reason": "Duas compensações em conexões distintas esperam pela leitura do cheque avulso sob trava de linha; só uma confirma a transição e o lançamento."
+}

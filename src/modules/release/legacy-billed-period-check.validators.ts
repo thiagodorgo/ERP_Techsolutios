@@ -10,6 +10,8 @@ export type LegacyTypedChargeItem = {
   readonly kind: "REMOVAL" | "ADDITIONAL";
   readonly description: string;
   readonly amount: string; // "0.00"
+  readonly distinctFromCatalog?: boolean;
+  readonly confirmedCatalogServices?: readonly { id: string; name: string }[];
 };
 
 export type LegacyCatalogChargeItem = {
@@ -37,7 +39,7 @@ export type LegacyCheckBody = {
 
 const BODY_KEYS = new Set(["status", "legacy_billed_through", "nothing_billed", "prepaid", "other_charges", "note", "expected_check_id", "evidence_hash"]);
 const OTHER_KEYS = new Set(["answer", "new_items", "existing_charge_ids"]);
-const ITEM_KEYS = new Set(["kind", "description", "amount"]);
+const ITEM_KEYS = new Set(["kind", "description", "amount", "distinct_from_catalog", "confirmed_catalog_services"]);
 const CATALOG_ITEM_KEYS = new Set(["service_catalog_id", "quantity", "seen_unit_price_cents"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AMOUNT = /^\d{1,10}(\.\d{1,2})?$/;
@@ -198,7 +200,21 @@ function parseItem(raw: unknown): LegacyOtherChargeItem {
   const amount = typeof item.amount === "number" ? String(item.amount) : typeof item.amount === "string" ? item.amount.trim() : "";
   if (!AMOUNT.test(amount) || !/[1-9]/.test(amount)) throw invalid("invalid_amount", "Informe o valor da cobrança, maior que zero, com até 2 casas.");
   const [whole, cents = ""] = amount.split(".");
-  return { kind: item.kind, description, amount: `${BigInt(whole!)}.${cents.padEnd(2, "0")}` };
+  const distinctFromCatalog = item.distinct_from_catalog;
+  if (distinctFromCatalog !== undefined && typeof distinctFromCatalog !== "boolean") {
+    throw invalid("invalid_flag", "distinct_from_catalog tem de ser verdadeiro ou falso.");
+  }
+  const confirmedCatalogServices = item.confirmed_catalog_services === undefined ? undefined : list(item.confirmed_catalog_services, "confirmed_catalog_services").map((entry) => {
+    const service = record(entry, "confirmed_catalog_services");
+    onlyKeys(service, new Set(["id", "name"]));
+    if (typeof service.name !== "string" || !service.name || service.name.length > 200) throw invalid("invalid_catalog_name", "Nome de serviço inválido.");
+    return { id: uuid(service.id).toLowerCase(), name: service.name };
+  });
+  return {
+    ...(confirmedCatalogServices !== undefined ? { confirmedCatalogServices } : {}),
+    kind: item.kind, description, amount: `${BigInt(whole!)}.${cents.padEnd(2, "0")}`,
+    ...(distinctFromCatalog !== undefined ? { distinctFromCatalog } : {}),
+  };
 }
 
 function parseNote(value: unknown): string | null {

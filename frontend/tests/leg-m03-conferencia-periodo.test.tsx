@@ -819,3 +819,82 @@ test("contrato: motivo desconhecido nao vaza, valor do leilao nao aparece e corp
   delete broken.data.current;
   assert.throws(() => adaptReview(broken), /Não foi possível falar com o sistema/);
 });
+
+// Dois espaços de propósito: o nome volta ao servidor exatamente como veio.
+const SERVICES = [{ id: "svc-1", name: "Vistoria  de entrada" }, { id: "svc-2", name: "Guincho" }];
+const ask = (services: readonly { id: string; name: string }[]) => () =>
+  json(422, { error: { code: "RELEASE_LEGACY_CHECK_INVALID", reason: "legacy_mixed_charge_needs_confirmation", message: "x", description: "Reboque", catalog_services: services, typed_items: [] } });
+type SentItem = { distinct_from_catalog?: boolean; confirmed_catalog_services?: unknown };
+const sentItems = (index: number) => (posts()[index]!.body as { other_charges: { new_items: SentItem[] } }).other_charges.new_items;
+
+/** Janela aberta com duas cobranças digitadas, já recusada com a pergunta. */
+async function asked() {
+  resetNetwork();
+  onPost = ask(SERVICES);
+  const page = await mountPage();
+  await openModal(page.container);
+  await fillConfirmed(page.container);
+  await change(input(page.container, "outras", "posted"), "posted", "Sim, há cobranças em aberto");
+  const lines = () => all(dialog(page.container), (el) => el.getAttribute("data-cobranca-nova") !== null);
+  const fields = (index: number) => all(lines()[index]!, (el) => el.localName === "input");
+  await press(button(page.container, "Lançar outra cobrança"), "Lançar outra cobrança");
+  await change(fields(0)[1], "100,00", "valor 1");
+  await change(fields(1)[0], "Taxa de vistoria", "descrição 2");
+  await change(fields(1)[1], "50,00", "valor 2");
+  await submit(page.container);
+  const boxes = () => all(dialog(page.container), (el) => el.localName === "input" && propsOf(el).type === "checkbox");
+  const mark = (index: number) => change(boxes()[index], "on", `outro serviço ${index}`);
+  return { page, lines, fields, boxes, mark };
+}
+
+test("serviço parecido: uma pergunta com todas as cobranças, e o reenvio leva a lista mostrada", async () => {
+  const { page, boxes, mark } = await asked();
+  const questions = all(dialog(page.container), (el) => el.getAttribute("data-confirmar-servico") !== null);
+  assert.equal(questions.length, 1);
+  assert.equal(all(questions[0]!, (el) => el.getAttribute("data-item-a-confirmar") !== null).length, 2);
+  assert.match(text(questions[0]!), /Vistoria {2}de entrada, Guincho/);
+  await mark(0);
+  assert.equal(isDisabled(primary(page.container)), true, "falta responder a segunda");
+  await mark(1);
+  assert.equal(boxes().length, 2);
+  onPost = () => json(201, CREATED);
+  await submit(page.container);
+  assert.equal("distinct_from_catalog" in sentItems(0)[0]!, false, "o primeiro envio não leva confirmação");
+  assert.deepEqual(
+    sentItems(1).map((item) => [item.distinct_from_catalog, item.confirmed_catalog_services]),
+    [[true, SERVICES], [true, SERVICES]],
+  );
+  await page.unmount();
+});
+
+test("serviço parecido: a lista mudou, a pergunta reabre com a nova e nenhuma resposta fica marcada", async () => {
+  const { page, boxes, mark } = await asked();
+  await mark(0);
+  await mark(1);
+  const changed = [SERVICES[0]!, { id: "svc-2", name: "Guincho pesado" }];
+  onPost = ask(changed);
+  await submit(page.container);
+  assert.match(text(dialog(page.container)), /Guincho pesado/);
+  assert.deepEqual(boxes().map((box) => propsOf(box).checked), [false, false]);
+  assert.equal(isDisabled(primary(page.container)), true);
+  await mark(0);
+  await mark(1);
+  onPost = () => json(201, CREATED);
+  await submit(page.container);
+  assert.deepEqual(sentItems(2).map((item) => item.confirmed_catalog_services), [changed, changed]);
+  await page.unmount();
+});
+
+test("serviço parecido: mudar a descrição desfaz a resposta daquele item, e 'é o mesmo' tira a cobrança", async () => {
+  const { page, lines, fields, boxes, mark } = await asked();
+  await mark(0);
+  await mark(1);
+  await change(fields(1)[0], "Vistoria de saída", "descrição");
+  assert.deepEqual(boxes().map((box) => propsOf(box).checked), [true, false]);
+  await press(button(page.container, "É o mesmo serviço: tirar Vistoria de saída"), "É o mesmo: tirar");
+  assert.equal(lines().length, 1);
+  onPost = () => json(201, CREATED);
+  await submit(page.container);
+  assert.equal(sentItems(1).length, 1);
+  await page.unmount();
+});

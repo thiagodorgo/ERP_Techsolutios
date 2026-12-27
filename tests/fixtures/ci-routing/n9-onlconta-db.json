@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-onlconta-db.test.ts",
+  "destination": "postgres",
+  "reason": "A conta apta e a retirada diante de intenção viva ou saldo retido dependem do vínculo de pátio, das travas e dos registros persistidos no PostgreSQL."
+}

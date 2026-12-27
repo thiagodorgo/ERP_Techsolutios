@@ -60,6 +60,7 @@ test("T-SERP-06M-MEM a porta de entradas do livro só é chamada com UM meio; 2 
   const tenantId = randomUUID();
   const yardId = randomUUID();
   const repository = new InMemoryImpoundPaymentRepository({
+    findYardAccount: async () => ({ status: "active", isActive: true, currency: "BRL" }),
     processState: async () => ({ processStatus: "RELEASE_IN_PROGRESS", activeReleaseKind: "STANDARD", yardId }),
     settleableDue: async () => ({ dueCents: 10_000, overAccruedUnreconciled: false, currency: "BRL" }),
   });

@@ -54,7 +54,9 @@ test("service route rejects missing vehicle declaration and persists only the co
 test("tariff route rejects missing billing mode and persists only the complete request", async () => {
   const { getMemoryTariffRepositoryForTests } = await import("../src/modules/tariffs/tariff.service.js");
   const repo = getMemoryTariffRepositoryForTests();
-  const body = { priceTableId: randomUUID(), unitPrice: 10, origin: "manual", validFrom: "2026-01-01", appliesToAllServices: true };
+  const { getMemoryPriceTableRepositoryForTests } = await import("../src/modules/price-tables/price-table.service.js");
+  const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: "F15", currency: "BRL", version: 1, status: "draft" });
+  const body = { priceTableId: table.id, unitPrice: 10, origin: "manual", validFrom: "2026-01-01", appliesToAllServices: true };
   const rejected = await post("/tariffs", body);
   assert.equal(rejected.status, 422, rejected.body);
   assert.match(rejected.body, /billing_mode_required_on_create/);

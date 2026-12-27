@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { MonthSeriesChart, StepBridge, type MonthSeriesPoint, type StepBridgeStep } from "../../../../components/charts";
 import { ALERT_TONE, capitalize, currencyName, formatDateTime, formatDay, formatDayShort, monthLabel, monthName, monthShort } from "../cloud-billing.labels";
 import { formatBRL, formatCount, formatOriginal, formatPct, formatRate, geometryNumber, isNegative } from "../cloud-billing.money";
+import { canCreateGroup } from "../cloud-billing.access";
 import type { CloudBillingView, GroupRow, SeriesPoint } from "../cloud-billing.state";
 import { AlertPill, Card, CloudBillingBanners, CloudBillingHeader, ListPanel, plain, SeriesStatus, type CloudBillingAction, type CloudBillingViewProps } from "./cloudBilling.shared";
 
@@ -315,7 +316,7 @@ function GroupsPanel({ model, access, onTarget, onAction }: Pick<CloudBillingVie
     <aside className="cb-groups" aria-label="Grupos econômicos">
       <div className="cb-groups__head">
         <b>Grupos econômicos</b>
-        {access.manageBilling ? (
+        {canCreateGroup(access) ? (
           <button type="button" className="pat-btn cb-btn--compact" onClick={() => onAction({ kind: "group-new" })}>
             <Plus size={13} aria-hidden="true" />
             Novo grupo

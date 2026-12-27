@@ -163,6 +163,10 @@ export const CUSTODY_EVENT_TYPES = [
   "RELEASE",
   // B-AUTORIZACAO-INTERNA-DESFAZER — a autorização dada por dentro caiu; o conteúdo leva só {releaseId, undoId}.
   "RELEASE_APPROVAL_UNDONE",
+  // B-LEG-M02-04b-serv (E2.10) — o retirante da liberação mudou (pessoa, nome ou documento): a assinatura e a
+  // ciência colhidas para a versão anterior ficam vencidas. O payload leva SÓ {releaseId} — sem nome nem
+  // documento (§2.8). O `seq` do último evento destes é a versão do retirante usada pela prova de saída.
+  "RELEASE_RECIPIENT_CHANGED",
   "REENTRY_LINKED",
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no
   // banco; a union é a allowlist da APP. RELEASE já existia (consumação da liberação).

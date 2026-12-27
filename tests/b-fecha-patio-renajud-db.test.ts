@@ -275,6 +275,7 @@ if (!baseUrl) {
 
   test("RENAJUD-12 -db: reciclagem recusada por Renajud não descongela, não lança diária e não escreve na cadeia", async () => {
     const org = await organization();
+    await admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "ORGANIZATION", created_by: org.userId, updated_by: org.userId } });
     const catalog = await admin.serviceCatalog.create({ data: { tenant_id: org.tenantId, name: "Diária" } });
     const table = await admin.priceTable.create({ data: { tenant_id: org.tenantId, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
     await admin.tariff.create({ data: {

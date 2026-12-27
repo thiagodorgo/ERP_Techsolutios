@@ -11,16 +11,6 @@
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.settleOtherCharges\ttx\tRAW-SQL($executeRaw)\tprice_tables\tPARAMETRO(tx)\t×1",
-      "reason": "D-T13-2612-CONFPLIB-7: trava a tabela de preços durante o lançamento da cobrança; não lê nem devolve dado."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.settleOtherCharges\ttx\tRAW-SQL($executeRaw)\ttariffs\tPARAMETRO(tx)\t×1",
-      "reason": "D-T13-2612-CONFPLIB-7: trava a tabela de tarifas durante o lançamento da cobrança; não lê nem devolve dado."
-    },
-    {
-      "kind": "add",
       "key": "L1\tsrc/modules/release/release-legacy-billed-period.ts\t-.readLegacyChargeBasisTx\ttx.historicalLink\thistoricalLink.count\thistorical_links\tPARAMETRO(tx)\t×1",
       "reason": "D-T13-2612-CONFPLIB-7: conta os vínculos históricos do processo na própria organização."
     },

@@ -245,12 +245,12 @@ test("T-32 linha do checklist abre o detalhe e o filtro não libera a conclusão
   assert.equal(details(view.container).length, 0);
   await click(authority(), "linha da autoridade");
   assert.equal(details(view.container).length, 1);
-  assert.match(text(details(view.container)[0]), /Registre a autorização da autoridade solicitante/);
+  assert.match(text(details(view.container)[0]), /Registre a autorização da saída/);
   assert.equal(await key(gateRow(view.container, "debts_unsettled"), "Enter"), true);
   assert.equal(details(view.container).length, 1, "uma aberta por vez");
   assert.match(text(details(view.container)[0]), /débitos exigíveis estão quitados/);
   assert.equal(await key(authority(), " "), true, "Espaço abre sem rolar a página");
-  await click(button(view.container, "Ir para a seção: Autorização da autoridade"), "Ir para a seção");
+  await click(button(view.container, "Ir para a seção: Autorização da saída"), "Ir para a seção");
   assert.equal(focusedTitle(), "Autorização da saída");
   assert.equal(all(authority(), (el) => el.localName === "button").length, 0, "linha sem botão");
 

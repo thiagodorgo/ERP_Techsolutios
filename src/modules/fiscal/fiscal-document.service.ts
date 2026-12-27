@@ -21,6 +21,7 @@ import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/use
 import {
   InMemoryFiscalDocumentRepository,
   isoBusinessDateUtc,
+  matchesDpsRequest,
   type FiscalDocumentListPage,
   type FiscalDocumentListSort,
   type FiscalDocumentRepository,
@@ -395,6 +396,15 @@ export class FiscalDocumentService {
       throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
     }
     await this.assertYardScope(actor, context.yardId, processNotFound);
+    // Uma DPS existente continua vinculada ao retrato original, mesmo após troca de configuração.
+    const prior = await this.documents.findDpsByClientAction(actor.tenantId, actor.userId, parsed.clientActionId);
+    if (prior) {
+      if (!matchesDpsRequest(prior, target.processId, target.chargeId, parsed.recipientRole)) {
+        throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
+      }
+      if (prior.yardId !== context.yardId) await this.assertYardScope(actor, prior.yardId, processNotFound);
+      return { document: prior, replayed: true };
+    }
     const recipient = await this.resolveRecipient(actor, target.processId, parsed.recipientRole);
     const configuration = await this.fiscal.list(actor);
     const businessDate = isoBusinessDateUtc(new Date());
@@ -403,8 +413,10 @@ export class FiscalDocumentService {
       throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "cte_document_not_supported", "CT-e classifications do not issue an NFS-e.");
     }
     const taxRule = resolveTaxRule(configuration.taxRules, context.yardId!, businessDate);
+    // A série pertence à configuração do emissor resolvida no servidor. A reserva
+    // decide o replay antes de validar a série ou consumir um número novo.
     const issuerSetting = await this.resolveIssuerSetting(actor, businessDate);
-    return this.documents.reserve({
+    const reservation = await this.documents.reserve({
       tenantId: actor.tenantId,
       actorId: actor.userId,
       clientActionId: parsed.clientActionId,
@@ -417,6 +429,10 @@ export class FiscalDocumentService {
       issuerSetting,
       now: new Date(),
     });
+    if (reservation.replayed && reservation.document.yardId !== context.yardId) {
+      await this.assertYardScope(actor, reservation.document.yardId, processNotFound);
+    }
+    return reservation;
   }
 
   async status(actor: FiscalActor, target: NfseIssueTarget): Promise<FiscalDocument> {
@@ -617,7 +633,7 @@ function resolveClassification(classifications: readonly FiscalServiceClassifica
     (item) => item.status === "ACTIVE" && (!item.effectiveFrom || item.effectiveFrom <= businessDate) && (!item.effectiveTo || item.effectiveTo > businessDate),
   );
   if (current.length === 0) {
-    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "service_classification_pending", "No ACTIVE service classification is configured for this organization.");
+    throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "fiscal_classification_missing", "Classificação fiscal vigente não encontrada. Configurar agora.");
   }
   if (current.length > 1) {
     throw new FiscalDocumentError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "ambiguous_service_classification", "More than one ACTIVE service classification is configured; the charge linkage is ambiguous.");

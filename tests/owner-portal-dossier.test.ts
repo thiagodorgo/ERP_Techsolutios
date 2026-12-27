@@ -104,6 +104,7 @@ async function seedProcessWithSession(input: {
   const profile = await jurisdiction.create(actor(), {
     name: `Perfil ${input.plate}`,
     scope: "PUBLIC_AGREEMENT",
+    applies_to_all_yards: true,
     release_requirements: [
       { code: "OWNER_ID", label: "Documento de identificação de quem retira", required: true },
       { code: "DEBTS_SETTLED", label: "Quitação de débitos", required: true },
@@ -122,7 +123,7 @@ async function seedProcessWithSession(input: {
     vehicle_renavam: input.renavam,
     vehicle_brand: "VW",
     vehicle_model: "Gol",
-    vehicle_color: "Prata",
+    vehicle_color: "Prata", owner_name: "Proprietario Teste",
     vehicle_year: 2020,
     yard_id: yard.id,
     // B-LEG-M12-12 — documento de remoção é obrigatório na entrada manual (RN-PP-016).

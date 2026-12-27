@@ -22,6 +22,7 @@ export class ProfessionalStatementController {
       body: toProfessionalStatementLedgerDto({
         operatorProfileId: result.operatorProfileId,
         professionalName: result.professionalName,
+        manageable: result.manageable,
         summary: result.summary,
         items: result.items,
         limit: result.limit,

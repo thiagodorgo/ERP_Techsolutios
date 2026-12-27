@@ -1,3 +1,4 @@
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
@@ -67,8 +68,8 @@ if (!connectionString) {
     assert.deepEqual([lista.status, lista.body], [200, { data: { yards: [opcao.agua, opcao.norte, opcao.sul] } }]);
     assert.equal((await chamar(financeiro, "POST", "/work-orders", { title: "OS sintética", yard_id: sul })).status, 403);
     const catalogo = await admin.serviceCatalog.create({ data: { tenant_id: org, name: "Serviço sintético" } });
-    const quote = await admin.serviceQuote.create({ data: { tenant_id: org, service_catalog_id: catalogo.id, frozen_unit_price: 10, frozen_total: 10 } });
-    assert.equal((await chamar(financeiro, "POST", `/service-quotes/${quote.id}/approve`, { yard_id: sul })).status, 200);
+    const quote = await admin.serviceQuote.create({ data: { ...completeQuoteFields(sul), tenant_id: org, service_catalog_id: catalogo.id, frozen_unit_price: 10, frozen_total: 10 } });
+    assert.equal((await chamar(financeiro, "POST", `/service-quotes/${quote.id}/approve`, { expected_version: 1 })).status, 200);
     const { created_work_order_id } = await admin.serviceQuote.findUniqueOrThrow({ where: { id: quote.id } });
     assert.equal((await admin.workOrder.findUniqueOrThrow({ where: { id: created_work_order_id! } })).yard_id, sul);
 

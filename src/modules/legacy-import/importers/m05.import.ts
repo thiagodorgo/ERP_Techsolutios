@@ -6,7 +6,7 @@ import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transfor
 import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
 import type { LegacyReconciliationSnapshot } from "../reconciliation.types.js";
 import type { YardPayoutProfile } from "../../payouts/payout.types.js";
-import { assertPayoutProfileShares } from "../../payouts/payout.service.js";
+import { assertPayoutProfileShares } from "../../payouts/payout-shares.js";
 import { compileLegacyM05ColumnPlan, LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES, legacyM05Percent, type LegacyM05Table } from "./m05.js";
 
 export type M05ArchiveInput = {

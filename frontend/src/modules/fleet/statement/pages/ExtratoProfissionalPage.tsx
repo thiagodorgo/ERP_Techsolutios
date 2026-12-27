@@ -78,8 +78,10 @@ export function ExtratoProfissionalPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
-  const canCreate = can("professional_statements:create");
-  const canUpdate = can("professional_statements:update");
+  // Fora do alcance de quem consulta, o servidor recusa lançar e retirar: a tela avisa antes e não oferece.
+  const manageable = ledger.manageable;
+  const canCreate = can("professional_statements:create") && manageable;
+  const canUpdate = can("professional_statements:update") && manageable;
 
   const context = useMemo(
     () => ({
@@ -287,6 +289,12 @@ export function ExtratoProfissionalPage() {
           ) : null}
         </div>
       </header>
+
+      {selectedId && !forbidden && !manageable ? (
+        <Alert title="Somente consulta" tone="warning">
+          Você pode ver este extrato, mas não pode lançar nem retirar: essa pessoa está fora do seu alcance.
+        </Alert>
+      ) : null}
 
       {actionNotice ? (
         <Alert title="Ação concluída" tone="info">

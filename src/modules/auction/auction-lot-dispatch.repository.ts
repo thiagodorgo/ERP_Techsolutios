@@ -7,13 +7,14 @@ import type {
   AuctionLotDispatchRecord,
   AuctionLotSendAttemptInput,
   AuctionLotSendAttemptResult,
+  DispatchAuctioneer,
 } from "./auction-lot-dispatch.types.js";
 
 // B-LEG-M06-09 (F1) — porta do repositório de dispatch. Fail-closed: todo acesso é tenant-first
 // e passa pelo contexto RLS (a implementação Prisma usa `withTenantRls`).
 export interface AuctionLotDispatchRepository {
   findEvent(tenantId: string, eventId: string): Promise<{ readonly id: string; readonly branchId: string | null } | undefined>;
-  findAuctioneer(tenantId: string, auctioneerId: string): Promise<{ readonly id: string; readonly email: string | null } | undefined>;
+  findAuctioneer(tenantId: string, auctioneerId: string): Promise<DispatchAuctioneer | undefined>;
   createDispatch(input: AuctionLotDispatchCreateInput): Promise<AuctionLotDispatchCreateResult>;
   listDispatches(tenantId: string, eventId: string): Promise<readonly AuctionLotDispatchListItem[]>;
   findDispatch(tenantId: string, eventId: string, dispatchId: string): Promise<AuctionLotDispatchRecord | undefined>;
@@ -31,7 +32,7 @@ export class InMemoryAuctionLotDispatchRepository implements AuctionLotDispatchR
     return undefined;
   }
 
-  async findAuctioneer(_tenantId: string, _auctioneerId: string): Promise<{ id: string; email: string | null } | undefined> {
+  async findAuctioneer(_tenantId: string, _auctioneerId: string): Promise<DispatchAuctioneer | undefined> {
     return undefined;
   }
 

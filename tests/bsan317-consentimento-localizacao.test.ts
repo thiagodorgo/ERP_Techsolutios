@@ -1002,6 +1002,7 @@ test("[T-17-TOCTOU-mem] a revogação que chega dentro da escrita, antes de pers
     },
     listLatest: (input: Parameters<typeof written.listLatest>[0]) => written.listLatest(input),
     listHistory: (input: Parameters<typeof written.listHistory>[0]) => written.listHistory(input),
+    listOperatorIds: (input: Parameters<typeof written.listOperatorIds>[0]) => written.listOperatorIds(input),
   };
   const service = new FieldLocationService(probe, async () => profiles);
 

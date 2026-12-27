@@ -295,8 +295,10 @@ if (!connectionString) {
     const fix = await fixNow();
     assert.equal((await h.ingestion.ingest(command(h, a.device, fix, -23.111, -46.222))).kind, "stored");
     const service = new h.location.FieldLocationService(new (await import("../src/modules/field-location/field-location-prisma.repository.js")).RlsPrismaFieldLocationRepository(h.role.client as PrismaClient));
-    const actor = (tenantId: string) => ({ tenantId, userId: randomUUID(), roles: [], permissions: [] }) as never;
-    const latest = await service.listLatest(actor(a.tenantId), {});
+    // B-SEG-USUARIO-ALVO B1b (preparação): o leitor do latest é a PRÓPRIA pessoa do técnico — um ator
+    // sintético (UUID aleatório, sem alcance) não lê posição de ninguém depois do portão do usuário-alvo.
+    const actor = (tenantId: string, userId: string) => ({ tenantId, userId, roles: [], permissions: [] }) as never;
+    const latest = await service.listLatest(actor(a.tenantId, a.techA), {});
     const mine = latest.filter((item) => item.operatorUserId === a.techA);
     assert.equal(mine.length, 1);
     assert.deepEqual([mine[0]!.source, mine[0]!.latitude, mine[0]!.longitude], ["traccar", -23.111, -46.222]);

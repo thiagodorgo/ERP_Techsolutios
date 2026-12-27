@@ -19,6 +19,7 @@ export type M06ArchiveTarget = {
   archive(record: LegacyHistoricalRecordInput): Promise<boolean>;
   hold(issue: LegacyImportIssueDraft): Promise<void>;
   hasMap(sourceTable: string, sourceKey: string): Promise<boolean>;
+  hasRecord?(sourceTable: string, sourceKey: string): Promise<boolean>;
   projectEvent?(draft: { sourceKey: string; name: string; auctionOn: Date; branchId: string; status: "DRAFT" }): Promise<void>;
 };
 export type M06ArchiveCounters = { readonly archived: number; readonly held: number };
@@ -42,7 +43,10 @@ export async function archiveLegacyM06(input: M06ArchiveInput, target: M06Archiv
   const matchedVehicles = new Set<string>();
   let archived = 0;
   let held = 0;
-  for (const table of LEGACY_M06_TABLES) {
+  const tables: readonly LegacyM06Table[] = ["leilao_classificacao", ...LEGACY_M06_TABLES.filter(table => table !== "leilao_classificacao")];
+  const hasCorrespondence = async (table: string, key: string): Promise<boolean> =>
+    await target.hasMap(table, key) || (await target.hasRecord?.(table, key) ?? false);
+  for (const table of tables) {
     for (const row of input.rows[table] ?? []) {
       const transformed = transformLegacyRow({ sourceSystem: input.sourceSystem, table,
         keyColumns: [LEGACY_M06_KEY_COLUMNS[table]], columns: columns.filter(c => c.table === table),
@@ -62,11 +66,11 @@ export async function archiveLegacyM06(input: M06ArchiveInput, target: M06Archiv
       if (table === "leilao_nome") {
         if (!transformed.record.businessDate) issue("AUC_EVENT_SEM_DATA", "Data ausente ou inválida preservada.");
         const key = String(row.le_classificacao ?? "").trim();
-        if (key && key !== "0" && !await target.hasMap("leilao_classificacao", key)) issue("AUC_CLASSIFICACAO_SEM_MAPA", "Classificação sem correspondência.");
+        if (key && key !== "0" && !await hasCorrespondence("leilao_classificacao", key)) issue("AUC_CLASSIFICACAO_SEM_MAPA", "Classificação sem correspondência.");
       }
       if (table === "leilao_veiculos") {
         const event = String(row.lv_id_leilao ?? "").trim();
-        if (!event || !await target.hasMap("leilao_nome", event)) issue("AUC_LOTE_SEM_EVENTO", "Leilão sem correspondência.");
+        if (!event || !await hasCorrespondence("leilao_nome", event)) issue("AUC_LOTE_SEM_EVENTO", "Leilão sem correspondência.");
         const vehicle = String(row.lv_id_veic ?? "").trim();
         if (!vehicle || !await target.hasMap("veiculos", vehicle)) issue("AUC_LOTE_SEM_PROCESSO", "Processo sem correspondência.");
       }

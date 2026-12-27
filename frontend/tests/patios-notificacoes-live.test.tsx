@@ -65,7 +65,7 @@ let extraRoute: ExtraRoute | null = null;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
   const method = init?.method ?? "GET";
-  const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+  const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
   calls.push({ method, url, body });
   const extra = extraRoute ? await extraRoute(method, url, body) : null;
   if (extra) return extra;
@@ -854,8 +854,10 @@ test("T-F4 · Aguardando retorno e Cartas devolvidas filtram e o filtro sai com 
   }
 });
 
-test("T-F7 · reapresentação vencida abre Notificar com data, canal e observação", async () => {
+test("T-F7 / T-E14-06 · reapresentação exige motivo e comprovante no formulário publicado", async () => {
   trailResponse = trailOf([issuedItem({ id: "n-reap", kind: "REPAIR_PRESENTATION_OVERDUE", kindLabel: "Reapresentação após reparo vencida", status: "DUE", statusLabel: "Devida", issuedAt: null, channel: null, channelLabel: null, delivery: { ...ISSUED_DELIVERY, dispatchCount: 0, openDispatches: 0, lastSentAt: null } })], { counts: { DUE: 1, ISSUED: 0, WAIVED: 0, FAILED: 0 } });
+  extraRoute = (method, url) => method === "POST" && url.endsWith("/attachments")
+    ? json(201, { data: { id: "prova-aviso", status: "stored", entityType: "process_notification", entityId: "n-reap" } }) : null;
   const page = await mountPage(["impound:read", "impound:notify"], "/patios/notificacoes?bloco=registradas");
   try {
     await click(rowByKey(page.container, "n-reap"));
@@ -865,17 +867,35 @@ test("T-F7 · reapresentação vencida abre Notificar com data, canal e observa�
     await settle();
     assert.ok(inputByLabel(page.container, "Data"), "o formulário tem a data");
     assert.equal(propsOf(inputByLabel(page.container, "Canal")!).value, "IN_PERSON", "o canal começa em pessoalmente");
-    await typeInto(inputByLabel(page.container, "Observação")!, "avisado no balcão");
-    await click(buttonByText(page.container, /Confirmar notificação/));
+    const confirm = buttonByText(page.container, /Confirmar notificação/);
+    assert.equal(propsOf(confirm).disabled, true, "exige os dois campos");
+    await typeInto(inputByLabel(page.container, "Motivo")!, "avisado no balcão");
+    assert.equal(propsOf(confirm).disabled, true, "motivo sozinho não emite");
+    const proof = inputByLabel(page.container, "Comprovante");
+    assert.ok(proof);
+    await act(async () => (propsOf(proof).onChange as (event: unknown) => void)({
+      target: { files: [new File(["documento"], "comprovante.pdf", { type: "application/pdf" })] },
+    }));
+    await settle();
+    assert.equal(propsOf(confirm).disabled, false);
+    const upload = calls.find(call => call.url.endsWith("/attachments") && call.method === "POST");
+    assert.ok(upload?.body instanceof FormData);
+    assert.equal(upload.body.get("entity_id"), "n-reap");
+    await typeInto(inputByLabel(page.container, "Motivo")!, " ");
+    assert.equal(propsOf(confirm).disabled, true, "comprovante sozinho não emite");
+    await typeInto(inputByLabel(page.container, "Motivo")!, "avisado no balcão");
+    await click(confirm);
     await settle();
     const issue = calls.find((call) => call.method === "POST" && call.url.endsWith("/notifications/n-reap/issue"));
     assert.ok(issue, "a notificação foi registrada pela ação já entregue");
     const body = issue!.body as Record<string, unknown>;
     assert.equal(body.channel, "IN_PERSON");
-    assert.equal(body.note, "avisado no balcão");
+    assert.equal(body.reason, "avisado no balcão");
+    assert.equal(body.proofId, "prova-aviso");
     assert.equal(body.recipient_role_id, undefined);
     assert.equal(body.ar_number, undefined);
   } finally {
+    extraRoute = null;
     await page.unmount();
   }
 });

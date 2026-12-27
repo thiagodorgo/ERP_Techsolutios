@@ -74,6 +74,7 @@ if (!connectionString) {
       issuerDocument: "12345678000190",
       issuerMunicipalityCode: "3550308",
       credentialSecretRef: `secret://fiscal/${randomUUID()}`,
+      effectiveFrom: "2026-01-01",
     };
   }
 

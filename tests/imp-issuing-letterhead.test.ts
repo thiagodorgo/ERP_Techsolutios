@@ -37,6 +37,7 @@ function minimumEntry(yardId: string, overrides: Record<string, unknown> = {}) {
     origin_authority: "Autoridade de teste",
     vehicle_plate: "ABC1D23",
     vehicle_brand: "Marca",
+    owner_name: "Proprietario de teste",
     vehicle_model: "Modelo",
     vehicle_color: "Cinza",
     removal_document_number: `REM-${randomUUID().slice(0, 8)}`,

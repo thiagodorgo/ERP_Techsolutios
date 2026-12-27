@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 
 import { resolveRequestActor } from "../auth/middleware/authenticated-actor.middleware.js";
+import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { normalizeRole, PLATFORM_ROLES, type Permission } from "../core-saas/permissions/catalog.js";
 import { createTenantContextFromRequestActor } from "../core-saas/middleware/tenant-context.middleware.js";
 
@@ -47,6 +48,18 @@ export type PlatformGate = ((request: Request, response: Response, next: NextFun
 // B-PLAT-PERMISSAO (item 72 do portão) — a regra: passa só quem tem um papel de plataforma E a permissão pedida no
 // efetivo (o catálogo do papel, ou a interseção com `x-permissions` no cabeçalho legado). Falta qualquer um → 403
 // `platform_permission_required`, falha fechada. Antes, qualquer papel de plataforma passava em qualquer rota.
+const platformWriteContexts = new WeakSet<Request>();
+const resolvePersistentContext = createPersistentRbacContextMiddleware();
+
+export function resolvePlatformWriteContext(request: Request, response: Response, next: NextFunction): Promise<void> {
+  return resolvePersistentContext(request, response, () => {
+    if (request.actor && request.tenantContext?.userId === request.actor.userId) {
+      platformWriteContexts.add(request);
+    }
+    next();
+  });
+}
+
 export function requirePlatformPermission(permission: PlatformPermission): PlatformGate {
   const handler = (request: Request, response: Response, next: NextFunction): void => {
     const actor = resolveRequestActor(request);
@@ -65,13 +78,14 @@ export function requirePlatformPermission(permission: PlatformPermission): Platf
       return;
     }
 
-    const normalizedRoles = actor.roles.map(normalizeRole);
+    const persisted = platformWriteContexts.has(request) ? request.tenantContext : undefined;
+    const normalizedRoles = (persisted?.roles ?? actor.roles).map(normalizeRole);
     const hasPlatformRole = normalizedRoles.some((role) => platformRoles.has(role));
     // A mesma função de interseção do tenantContextMiddleware; a LEITURA do cabeçalho é mais estrita aqui: `x-permissions`
     // presente = explícito, mesmo vazio ou só espaços (vazio = sem permissão → 403; Emenda 2 §3, fail-closed).
     const explicitPermissions = actor.authType === "legacy_headers" && request.header("x-permissions") !== undefined;
     const context = createTenantContextFromRequestActor({ ...actor, roles: normalizedRoles }, explicitPermissions);
-    const hasPermission = context.permissions.includes(permission);
+    const hasPermission = (persisted ?? context).permissions.includes(permission);
 
     if (!hasPlatformRole || !hasPermission) {
       sendForbidden(response, "platform_permission_required", `Permission ${permission} is required.`);

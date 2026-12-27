@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "TREM-B-2712-t13",
+  "reason": "Troca administrada de e-mail do trem B. As duas entradas antigas de revokeOpenLinks estavam somente no mapa posterior da guarda e foram retiradas desse mapa ao mover o código de account-security.repository.ts para open-link-revocation.ts.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester trava a linha do usuário-alvo com tenant_id e id no WHERE, no tx da troca."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester trava a linha da organização com tenants.id igual ao tenantId da troca; o gerador classifica a consulta como OPACO."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×2",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester lê alvo e solicitante com tenant_id e o id de cada usuário, no tx da troca."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx.user\tuser.findFirst.select.local_auth_credentials\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester lê a senha provisória na credencial local do solicitante selecionado por tenant_id e id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx.user\tuser.findFirst.select.permission_grants\tuser_permission_grants\tPARAMETRO(tx)\t×2",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester lê concessões do alvo e negações do solicitante nos selects de usuário por tenant_id e id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx.user\tuser.findFirst.select.role_assignments\tuser_role_assignments\tPARAMETRO(tx)\t×2",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester lê as atribuições de papéis do alvo e do solicitante por tenant_id e id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx.user\tuser.findFirst.select.role_assignments.select.role\troles\tPARAMETRO(tx)\t×2",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester lê os papéis pelas atribuições do alvo e do solicitante nos selects de usuário por tenant_id e id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/open-link-revocation.ts\t-.revokeOpenLinks\ttx.passwordRecoveryChallenge\tpasswordRecoveryChallenge.updateMany\tpassword_recovery_challenges\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: revokeOpenLinks moveu de account-security.repository.ts e continua a revogar os desafios de recuperação da família por tenant_id e user_id, no tx com contexto de cada par; preserva a prova T-03 de tests/b-senha-convite-pessoa-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/repositories/open-link-revocation.ts\t-.revokeOpenLinks\ttx.userInvitation\tuserInvitation.updateMany\tuser_invitations\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: revokeOpenLinks moveu de account-security.repository.ts e continua a revogar os convites abertos da família por tenant_id e user_id, no tx com contexto de cada par; preserva a prova T-03 de tests/b-senha-convite-pessoa-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auth/repositories/revalidated-requester.ts\tnew RoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: RoleRepository usa o tx da revalidação para resolver os papéis do solicitante em resolveForActor com o tenantId da troca."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auth/repositories/revalidated-requester.ts\tnew UserPermissionGrantRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: UserPermissionGrantRepository usa o tx da revalidação para ler as concessões do solicitante por tenant_id e user_id em resolveForActor."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auth/repositories/revalidated-requester.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: UserRoleRepository usa o tx da revalidação para ler as atribuições do solicitante pelo tenantId da troca em resolveForActor."
+    }
+  ]
+}

@@ -1,8 +1,9 @@
 // B-ASS-03 — executor SQL e repositório Prisma do medidor. Todas as leituras rodam SOB a transação do
 // chamador (GUC `app.current_tenant_id` já setado por `withTenantRlsBudget`); nenhuma consulta filtra
 // `tenant_id` com igualdade literal — o isolamento é da RLS (R-MED-3, guard T-MED-5).
+// O UPSERT preserva o pico de usuários e escolhe uma única amostra para o pico de espaço (R-F / R-MED-5).
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import {
   TableMeasurementTimeoutError,
@@ -12,7 +13,7 @@ import {
 } from "./metering.types.js";
 import type { AttachmentBytes, MeteringSqlExecutor } from "./metering.sql.js";
 import { TenantUsageMeter } from "./metering.service.js";
-import type { TenantUsageDailyRepository } from "./tenant-usage.repository.js";
+import { usagePeakForSample, type TenantUsageDailyRepository } from "./tenant-usage.repository.js";
 import type { MeteringDay } from "./metering.service.js";
 
 type MeteringTx = Prisma.TransactionClient;
@@ -93,6 +94,42 @@ export class PrismaMeteringSqlExecutor implements MeteringSqlExecutor {
   }
 }
 
+// O mesmo predicado escolhe as três colunas de espaço e a origem nos metadados.
+// Antes de usagePeak, o timeout reaproveitava o banco anterior e gravava os arquivos
+// e os metadados da última medição. Só a lista vazia confirma a origem comum.
+const currentComplete = Prisma.sql`(
+  tenant_usage_daily.db_bytes_estimated IS NOT NULL AND tenant_usage_daily.files_bytes IS NOT NULL
+  AND (CASE WHEN tenant_usage_daily.metadata ? 'usagePeak'
+    THEN tenant_usage_daily.metadata #>> '{usagePeak,kind}' = 'complete'
+    ELSE tenant_usage_daily.metadata -> 'tablesTimedOut' = '[]'::jsonb
+  END) IS TRUE
+)`;
+
+// Uma linha legada ambígua só pode contribuir com a maior parcela. Em empate,
+// os arquivos têm o horário da última medição, inclusive após timeout.
+const currentPartial = Prisma.sql`GREATEST(tenant_usage_daily.db_bytes_estimated, tenant_usage_daily.files_bytes)`;
+const currentFilesWin = Prisma.sql`(tenant_usage_daily.files_bytes IS NOT NULL AND tenant_usage_daily.files_bytes = ${currentPartial})`;
+const incomingWins = Prisma.sql`CASE
+  WHEN EXCLUDED.db_bytes_estimated IS NOT NULL AND EXCLUDED.files_bytes IS NOT NULL THEN
+    NOT ${currentComplete}
+    OR EXCLUDED.db_bytes_estimated::numeric + EXCLUDED.files_bytes::numeric
+      >= tenant_usage_daily.db_bytes_estimated::numeric + tenant_usage_daily.files_bytes::numeric
+  WHEN ${currentComplete} THEN false
+  ELSE COALESCE(COALESCE(EXCLUDED.db_bytes_estimated, EXCLUDED.files_bytes) >= ${currentPartial}, ${currentPartial} IS NULL)
+END`;
+const currentMeasuredAt = Prisma.sql`to_char(tenant_usage_daily.measured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+
+function peakMaximum(key: "dbMax" | "filesMax", column: Prisma.Sql): Prisma.Sql {
+  const previous = Prisma.sql`NULLIF(tenant_usage_daily.metadata -> 'usagePeak' -> ${key}::text, 'null'::jsonb)`;
+  const incoming = Prisma.sql`EXCLUDED.metadata -> 'usagePeak' -> ${key}::text`;
+  const previousBytes = Prisma.sql`COALESCE((${previous} ->> 'bytes')::bigint, ${column})`;
+
+  return Prisma.sql`CASE
+    WHEN (${incoming} ->> 'bytes')::bigint >= ${previousBytes} OR ${previousBytes} IS NULL THEN ${incoming}
+    ELSE COALESCE(${previous}, jsonb_build_object('bytes', ${column}::text, 'measuredAt', ${currentMeasuredAt}))
+  END`;
+}
+
 export class PrismaTenantUsageDailyRepository implements TenantUsageDailyRepository {
   constructor(private readonly tx: MeteringTx) {}
 
@@ -116,18 +153,31 @@ export class PrismaTenantUsageDailyRepository implements TenantUsageDailyReposit
       ) VALUES (
         ${input.tenantId}::uuid, ${input.date}::date, ${input.activeUsers},
         ${input.dbBytesEstimated}, ${input.filesBytes}, ${input.filesWithoutSize},
-        ${input.trackedVehicles}, ${input.methodVersion}, ${input.measuredAt}, ${JSON.stringify(input.metadata)}::jsonb
+        ${input.trackedVehicles}, ${input.methodVersion}, ${input.measuredAt},
+        ${JSON.stringify({ ...input.metadata, usagePeak: usagePeakForSample(input) })}::jsonb
       )
       ON CONFLICT (tenant_id, date) DO UPDATE SET
         active_users = GREATEST(tenant_usage_daily.active_users, EXCLUDED.active_users),
-        -- amostra sem medida de banco (NULL por timeout) não apaga uma medida completa do mesmo dia
-        db_bytes_estimated = COALESCE(EXCLUDED.db_bytes_estimated, tenant_usage_daily.db_bytes_estimated),
-        files_bytes = EXCLUDED.files_bytes,
-        files_without_size = EXCLUDED.files_without_size,
+        db_bytes_estimated = CASE
+          WHEN ${incomingWins} THEN EXCLUDED.db_bytes_estimated
+          WHEN ${currentComplete} OR NOT ${currentFilesWin} THEN tenant_usage_daily.db_bytes_estimated
+        END,
+        files_bytes = CASE
+          WHEN ${incomingWins} THEN EXCLUDED.files_bytes
+          WHEN ${currentComplete} OR ${currentFilesWin} THEN tenant_usage_daily.files_bytes
+        END,
+        files_without_size = CASE WHEN ${incomingWins} THEN EXCLUDED.files_without_size ELSE tenant_usage_daily.files_without_size END,
         tracked_vehicles = EXCLUDED.tracked_vehicles,
         method_version = EXCLUDED.method_version,
         measured_at = EXCLUDED.measured_at,
-        metadata = EXCLUDED.metadata,
+        metadata = EXCLUDED.metadata || jsonb_build_object('usagePeak', jsonb_build_object(
+          'selectedAt', CASE WHEN ${incomingWins} THEN EXCLUDED.metadata #>> '{usagePeak,selectedAt}'
+            ELSE COALESCE(tenant_usage_daily.metadata #>> '{usagePeak,selectedAt}', ${currentMeasuredAt}) END,
+          'kind', CASE WHEN ${incomingWins} THEN EXCLUDED.metadata #>> '{usagePeak,kind}'
+            WHEN ${currentComplete} THEN 'complete' ELSE 'lower-bound' END,
+          'dbMax', ${peakMaximum("dbMax", Prisma.sql`tenant_usage_daily.db_bytes_estimated`)},
+          'filesMax', ${peakMaximum("filesMax", Prisma.sql`tenant_usage_daily.files_bytes`)}
+        )),
         updated_at = now()
       RETURNING id, tenant_id, date, active_users, db_bytes_estimated, files_bytes,
         files_without_size, tracked_vehicles, method_version, measured_at, metadata`;

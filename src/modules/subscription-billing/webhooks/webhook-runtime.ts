@@ -11,6 +11,7 @@ import { getDefaultJobQueue } from "../../../infra/jobs/job.queue.js";
 import { billingHttpClientFromEnv } from "../providers/http/billing-http.client.js";
 import { createFocusNfeAdapter } from "../providers/invoice/focusnfe/index.js";
 import { createAsaasAdapter } from "../providers/payment/asaas/index.js";
+import { createStripeAdapter } from "../providers/payment/stripe/index.js";
 import { getProviderCatalogEntry } from "../providers/provider.catalog.js";
 import { createDefaultVaultRuntime } from "../vault/vault.factory.js";
 import { InMemoryWebhookEventRepository, type WebhookEventRepository } from "./webhook-events.repository.js";
@@ -40,12 +41,17 @@ export async function resolveWebhookTargetFromRuntime(provider: string): Promise
     const config = await runtime.configs.get(entry.id);
     if (!config || !config.enabled) return null;
     const client = billingHttpClientFromEnv(entry.id, config.environment);
-    if (entry.id === "asaas") {
-      const adapter = createAsaasAdapter(client, runtime.vault);
+    if (entry.id === "asaas" || entry.id === "stripe") {
+      const adapter = entry.id === "stripe"
+        ? createStripeAdapter(client, runtime.vault)
+        : createAsaasAdapter(client, runtime.vault);
       return {
         provider: entry.id,
         verify: async (input) => {
           const result = await adapter.verifyWebhook({ headers: input.headers, rawBody: input.rawBody, query: flatQuery(input.query) });
+          if (entry.id === "stripe" && (!result.externalReference?.startsWith("patio:") || !result.chargeId?.startsWith("cs_"))) {
+            return { ok: false };
+          }
           return { ok: result.ok, eventId: result.eventId, externalResourceId: result.chargeId, externalReference: result.externalReference, kind: result.kind };
         },
       };
@@ -60,7 +66,7 @@ export async function resolveWebhookTargetFromRuntime(provider: string): Promise
         },
       };
     }
-    // Provedores fora do portão 1 + 1 (B-ASS-15) ainda não têm verificador ligado: inexistente.
+    // Os demais provedores ainda não têm verificador no ingresso.
     return null;
   } catch {
     return null;

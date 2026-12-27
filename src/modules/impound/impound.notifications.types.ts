@@ -46,6 +46,7 @@ export type ProcessNotification = {
   readonly recipientRef?: string; // MINIMIZADO (§2.8: rótulo/máscara, NUNCA PII/endereço)
   readonly reason?: string;
   readonly issueNote?: string;
+  readonly issueProofId?: string;
   readonly delivery?: DeliverySummary;
   // B-LEG-M12-07 — financeira do processo (preenchida na leitura da trilha de notificações).
   readonly financialInstitutionName?: string;
@@ -64,11 +65,16 @@ export type ListNotificationsInput = {
 export type MarkDueInput = {
   readonly tenantId: string;
   readonly processId: string;
+  readonly presentationId?: string;
   readonly kind: NotificationKind;
   readonly dueAt: Date;
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
+
+export function repairNoticeConflict(): NotificationError {
+  return new NotificationError(409, "NOTIFICATION_CONFLICT", "repair_presentation_notice_conflict", "The repair notice does not uniquely match the presentation obligation.");
+}
 
 export type MarkDueResult = {
   readonly created: boolean;
@@ -81,6 +87,10 @@ export type IssueNotificationInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly notificationId: string;
+  readonly presentationId?: string;
+  readonly repairReason?: unknown;
+  readonly repairProofId?: unknown;
+  readonly rawIssuedAt?: unknown;
   readonly channel: NotificationChannel;
   readonly recipientRef?: string;
   readonly issueNote?: string;

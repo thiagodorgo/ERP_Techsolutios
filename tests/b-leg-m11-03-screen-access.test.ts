@@ -18,6 +18,7 @@ const PUBLIC_OR_REDIRECT_ROUTES = new Set([
   "/change-password",
   "/accept-invitation", // B-USUARIO-CONVITE-EMAIL F4: página pública do link do e-mail, sem sessão (como /login)
   "/reset-password", // B-USUARIO-CONVITE-EMAIL F4: idem, recuperação de senha
+  "/confirm-email-change", // B-USUARIO-TROCA-EMAIL: página pública do link do e-mail, sem sessão (como /accept-invitation)
   "/select-context",
   "/minhas-configuracoes", // B-CONFIGURACOES-USUARIO: a conta da própria pessoa, todo usuário autenticado, sem chave de tela
   "/platform/minhas-configuracoes", // idem, no console da plataforma

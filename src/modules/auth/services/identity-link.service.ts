@@ -29,7 +29,7 @@ import {
 import { IdentityLinkEventRepository } from "../repositories/identity-link-event.repository.js";
 import { normalizePairIdentity } from "./identity-resolver.js";
 import { revokeIdentitySessionsForPairs } from "./identity-session-revocation.js";
-import { lockPasswordFamily, readActorPasswordFamily } from "./password-family.js";
+import { lockPasswordFamily, readActorPasswordFamily, siblingAcceptsPassword } from "./password-family.js";
 import { validateLocalPassword } from "./local-auth-credential.service.js";
 import { isTemporaryPasswordExpired } from "../temporary-password.rules.js";
 import {
@@ -39,6 +39,7 @@ import {
 } from "../../subscription-billing/economic-groups/membership.rules.js";
 import { hashPassword, verifyPassword } from "./password.service.js";
 import type { AuthenticatedActor, LocalAuthLoginInput, LocalAuthLoginResult } from "../types/auth.types.js";
+import type { RevalidatedRequester } from "../repositories/revalidated-requester.js";
 
 // A régua de hierarquia mora em `core-saas/permissions/role-hierarchy.ts` (B-GRAVE-HIERARQUIA-ACESSO B2): a
 // atribuição de perfil usa a MESMA régua. Reexportada aqui para quem já importava deste serviço.
@@ -214,7 +215,7 @@ export class IdentityLinkService {
     private readonly options: IdentityLinkServiceOptions = {},
   ) {}
 
-  private async assertUserTargetReachable(tx: Prisma.TransactionClient, actor: AuthenticatedActor, targetUserId: string, _operation: "reset-password" | "reset-second-factor"): Promise<void> {
+  private async assertUserTargetReachable(tx: Prisma.TransactionClient, actor: AuthenticatedActor | RevalidatedRequester, targetUserId: string, _operation: "reset-password" | "reset-second-factor"): Promise<void> {
     const reach = await readWriterAndTargetReach(tx, { tenantId: actor.tenantId, actorUserId: actor.userId, targetUserId });
     if (!reach || !canReadUserTarget(reach.writer, reach.target, reach.sameUser)) {
       throw identityLinkError(404, "NOT_FOUND", "user_not_found", "User not found.");
@@ -665,35 +666,54 @@ export class IdentityLinkService {
 
     const newPassword = { password_hash: password.password_hash, password_algorithm: password.password_algorithm };
 
-    return this.handlePasswordChange(actor, (tx) => this.writePasswordToFamily(tx, actor, newPassword));
+    return this.handlePasswordChange(actor, (tx) => this.writePasswordToFamily(tx, actor, input.currentPassword, newPassword));
   }
 
   private async writePasswordToFamily(
     tx: Prisma.TransactionClient,
     actor: AuthenticatedActor,
+    currentPassword: string,
     newPassword: { readonly password_hash: string; readonly password_algorithm: string },
   ): Promise<void> {
+    const own = { tenantId: actor.tenantId, userId: actor.userId };
+    const credentials = new LocalAuthCredentialRepository(tx);
+    const checked = new Map<string, boolean>();
+    // A credencial pode mudar entre a prova inicial e a trava de escrita da família.
+    const ownCredential = await credentials.findByUserForTenant(own.userId, own.tenantId);
+    if (!await siblingAcceptsPassword(this.verifyPasswordFn, currentPassword, ownCredential?.password_hash ?? null, checked)) {
+      throw identityLinkError(401, "UNAUTHORIZED", "invalid_credentials", "Invalid credentials.");
+    }
+    const seen: ResetPair[] = [];
     const written: ResetPair[] = [];
     let pending: ResetPair[];
 
     try {
       do {
         const family = await readActorPasswordFamily(tx, actor);
-        pending = family.map((link) => ({ tenantId: link.tenant_id, userId: link.user_id })).filter((pair) => !written.some((done) => sameResetPair(done, pair)));
+        pending = family
+          .map((link) => ({ tenantId: link.tenant_id, userId: link.user_id }))
+          .filter((pair) => !seen.some((done) => sameResetPair(done, pair)));
 
         for (const pair of pending) {
+          seen.push(pair);
           await setTenantRlsContext(tx, pair.tenantId);
-          await new LocalAuthCredentialRepository(tx).updatePassword(pair.userId, pair.tenantId, newPassword);
-        }
+          if (!sameResetPair(own, pair)) {
+            const credential = await credentials.findByUserForTenant(pair.userId, pair.tenantId);
+            if (!await siblingAcceptsPassword(this.verifyPasswordFn, currentPassword, credential?.password_hash ?? null, checked)) {
+              continue;
+            }
+          }
 
-        written.push(...pending);
+          await credentials.updatePassword(pair.userId, pair.tenantId, newPassword);
+          written.push(pair);
+        }
       } while (pending.length > 0);
-      // B-SEG-2FA-PASSE (F2) — a troca da senha vale na família inteira: fecha os desafios abertos de todos os
+      // B-SEG-2FA-PASSE (F2) — a troca fecha os desafios abertos dos
       // pares que receberam a senha nova, na MESMA transação, para o passe antigo não completar `mfa/verify`.
       await revokeOpenLoginChallengesForPairs(tx, written, new Date());
       // As sessões dos outros pares caem DEPOIS das travas do 2º fator (as do par do ator, no gancho, também depois):
       // a que uma etapa em andamento abriu durante a espera pela trava cai junto.
-      for (const pair of written.filter((item) => item.tenantId !== actor.tenantId)) {
+      for (const pair of written.filter((item) => !sameResetPair(own, item))) {
         await setTenantRlsContext(tx, pair.tenantId);
         await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(pair.userId, pair.tenantId);
       }
@@ -935,6 +955,65 @@ export class IdentityLinkService {
     }
   }
 
+  // B-USUARIO-TROCA-EMAIL (n6, voto jtrocaemail-2612 G1/G2) — o PORTÃO ÚNICO da pergunta "este ator PODERIA
+  // redefinir a senha desta pessoa AGORA?". A troca administrada de e-mail (pedido, cancelamento e confirmação)
+  // passa por aqui: trocar o e-mail de alguém equivale a poder redefinir a senha dela, então as checagens são as
+  // MESMAS de `resetPasswordByAdmin` — os mesmos métodos (`assertUserTargetReachable`, `assertOwnPairManageable`
+  // com a catraca do gestor do grupo, `resolveResetFamily`, `assertFamilyPairsManageable`), a mesma ordem de
+  // travas (família, vínculos anteriores, vínculo do par FOR UPDATE) e os mesmos códigos (404 `user_not_found`,
+  // 409 `user_inactive`, 403 `target_not_manageable`, 409 `identity_linked_elsewhere`, 503 `reset_unavailable`).
+  // Nenhuma consulta nasce aqui: o alvo (id, status e papéis) vem lido e travado pelo chamador, sob o GUC da
+  // organização. Nada é escrito — salvo a normalização idempotente de identidade do par sem vínculo, a mesma do
+  // reset. Não substitui `resetPasswordByAdmin`, que continua revalidando a família a cada volta de escrita.
+  async assertActorMayResetTargetPassword(
+    tx: Prisma.TransactionClient,
+    actor: AuthenticatedActor | RevalidatedRequester,
+    target: { readonly id: string; readonly status: string; readonly roleKeys: readonly string[] },
+    deadline: number,
+  ): Promise<void> {
+    try {
+      await this.assertUserTargetReachable(tx, actor, target.id, "reset-password");
+      assertDeadline(deadline);
+      if (target.status !== "active") {
+        throw identityLinkError(
+          409,
+          "CONFLICT",
+          "user_inactive",
+          "The user is inactive. Reactivate the user before resetting the password.",
+        );
+      }
+      if (target.roleKeys.some((roleKey) => isPlatformRole(roleKey))) {
+        throw targetNotManageableError();
+      }
+      const groupManagerCheck = await this.assertOwnPairManageable(tx, actor, target.id, target.roleKeys, deadline);
+      await lockPasswordFamily(tx, actor.tenantId, target.id);
+      const hintedIdentityId = await this.identityOfPair(tx, actor.tenantId, target.id);
+      if (hintedIdentityId !== null) await this.lockEarlierLinksOfIdentity(tx, actor.tenantId, hintedIdentityId, deadline);
+      let pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+      if (!pairLink) {
+        await normalizePairIdentity(tx, actor.tenantId, target.id);
+        pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+      }
+      if (!pairLink) throw resetUnavailableError();
+      if (hintedIdentityId !== null && pairLink.identity_id !== hintedIdentityId) {
+        await this.resolveResetFamily(tx, actor.tenantId, pairLink, deadline);
+        throw resetUnavailableError();
+      }
+      assertGroupManagerCheckHolds(groupManagerCheck, pairLink.identity_id);
+      const family = await this.resolveResetFamily(tx, actor.tenantId, pairLink, deadline);
+      await this.assertFamilyPairsManageable(tx, actor, family, deadline);
+    } catch (error) {
+      // O erro interno da catraca do gestor do grupo vira a mesma recusa pública do reset (sem a auditoria de
+      // negação, que é própria das ações de reset); nada mais é convertido aqui.
+      if (error instanceof GroupManagerResetForbiddenError) throw targetNotManageableError();
+      throw error;
+    } finally {
+      // `resolveResetFamily` e `assertFamilyPairsManageable` trocam o GUC por pátio e não o repõem; o chamador
+      // (confirmação da troca) ainda escreve sob o GUC da organização do pedido.
+      await setTenantRlsContext(tx, actor.tenantId);
+    }
+  }
+
   // POST /auth/users/:userId/reset-second-factor (B-GRAVE-M11-2FA-RESET, N-1/N-2/N-3) — o
   // administrador da organização ATIVA redefine o 2º fator de um usuário DELA que perdeu o aparelho.
   // É a MESMA máquina do reset de senha (guards fixos, família de pares, orçamento, RLS, auditoria
@@ -1124,7 +1203,7 @@ export class IdentityLinkService {
   // para os dois resets o compararem com a identidade da linha travada.
   private async assertOwnPairManageable(
     tx: Prisma.TransactionClient,
-    actor: AuthenticatedActor,
+    actor: AuthenticatedActor | RevalidatedRequester,
     targetUserId: string,
     targetRoleKeys: readonly string[],
     deadline: number,
@@ -1152,7 +1231,7 @@ export class IdentityLinkService {
   // identidade. Marca viva → `GroupManagerResetForbiddenError`; senão a hierarquia segue.
   private async assertTargetIsNotGroupManager(
     tx: Prisma.TransactionClient,
-    actor: AuthenticatedActor,
+    actor: AuthenticatedActor | RevalidatedRequester,
     targetUserId: string,
     deadline: number,
   ): Promise<GroupManagerCheck | undefined> {
@@ -1256,7 +1335,7 @@ export class IdentityLinkService {
   // `revokePairSecondFactor` e a reposição antes da auditoria final já o fazem).
   private async assertFamilyPairsManageable(
     tx: Prisma.TransactionClient,
-    actor: AuthenticatedActor,
+    actor: AuthenticatedActor | RevalidatedRequester,
     pairs: readonly ResetPair[],
     deadline: number,
   ): Promise<void> {

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-notamao1-db.test.ts",
+  "destination": "postgres",
+  "reason": "Catálogo da migração, isolamento por organização, CHECKs, concorrência dos índices únicos e atomicidade da trilha dependem do PostgreSQL."
+}

@@ -14,6 +14,7 @@ import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from 
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
 import { resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 type HttpResult = { status: number; reason?: string; body: Record<string, unknown> };
 
@@ -27,11 +28,20 @@ function resetAll(): void {
   resetTariffRuntimeForTests();
 }
 
+const headerUserIds = new Map<string, string>();
 function headers(tenantId: string, role = "manager", permissions?: readonly string[]): Record<string, string> {
+  let userId = headerUserIds.get(tenantId);
+  if (userId === undefined) {
+    userId = randomUUID();
+    headerUserIds.set(tenantId, userId);
+  }
+  // B-SEG-RECORTE-PATIO F04a corte 2: as ações de leilão aplicam o alcance do ator — concessão ORGANIZATION (só preparação;
+  // repetida a cada chamada para sobreviver aos resetAll entre testes).
+  void getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   return {
     "content-type": "application/json",
     "x-tenant-id": tenantId,
-    "x-user-id": randomUUID(),
+    "x-user-id": userId,
     "x-role": role,
     ...(permissions ? { "x-permissions": permissions.join(",") } : {}),
   };

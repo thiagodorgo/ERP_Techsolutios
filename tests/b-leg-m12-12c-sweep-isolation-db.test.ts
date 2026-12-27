@@ -177,6 +177,7 @@ if (!connectionString) {
       origin_authority: "Autoridade Municipal",
       vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`,
       vehicle_brand: "Fabricante",
+      owner_name: "Proprietario de teste",
       vehicle_model: "Modelo",
       vehicle_color: "Cor",
       removal_document_number: "REM-0001",
@@ -224,14 +225,14 @@ if (!connectionString) {
     // têm de cobrar a da DATA DECLARADA, não a de hoje.
     await seedDailyTariff(org, "40.00", { validTo: new Date(declared.getTime() + DAY_MS) });
     await seedDailyTariff(org, "55.00", { validFrom: new Date(declared.getTime() + DAY_MS + MINUTE_MS) });
-    await admin.impoundLateEntryGrant.create({
+    for (const offset of [0, 1]) await admin.impoundLateEntryGrant.create({
       data: {
         tenant_id: org.tenantId,
         requester_user_id: org.actor.userId,
         approver_user_id: org.approverId,
         scope: "impound_entry",
         reason: "Lançamento atrasado autorizado",
-        valid_on: new Date(`${m.deriveBusinessDate(now)}T00:00:00.000Z`),
+        valid_on: new Date(new Date(`${m.deriveBusinessDate(now)}T00:00:00.000Z`).getTime() + offset * DAY_MS),
       },
     });
 
@@ -258,14 +259,14 @@ if (!connectionString) {
       if (yardHasBranch) await admin.yard.update({ where: { id: org.yardId }, data: { branch_id: sector.id } });
       await seedDailyTariff(org, "40.00");
       await seedDailyTariff(org, "60.00", { branchId: sector.id });
-      await admin.impoundLateEntryGrant.create({
+      for (const offset of [0, 1]) await admin.impoundLateEntryGrant.create({
         data: {
           tenant_id: org.tenantId,
           requester_user_id: org.actor.userId,
           approver_user_id: org.approverId,
           scope: "impound_entry",
           reason: "Lançamento atrasado autorizado",
-          valid_on: new Date(`${m.deriveBusinessDate(now)}T00:00:00.000Z`),
+          valid_on: new Date(new Date(`${m.deriveBusinessDate(now)}T00:00:00.000Z`).getTime() + offset * DAY_MS),
         },
       });
 

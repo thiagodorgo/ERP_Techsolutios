@@ -1,5 +1,7 @@
 import { env } from "../../config/env.js";
 import { publishDomainEvent } from "../../infra/events/domain-event.publisher.js";
+import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import {
   createDefaultOperatorProfileService,
   getMemoryOperatorProfileRepositoryForTests,
@@ -78,6 +80,13 @@ export type FieldLocationServiceOptions = {
   readonly onConsentGateWait?: () => void;
 };
 
+// B-SEG-USUARIO-ALVO B1b — o leitor do alcance ator × operadores, com a MESMA forma do leitor oficial em lote
+// (`resolveUsersReach`, de core-saas/access-scope/user-target-reach.ts): uma leitura só para o ator e os alvos.
+// A injeção pelo construtor é a costura de teste: em memória o leitor oficial devolve organização inteira, e a
+// regra do pátio só se prova sem banco injetando o alcance. Erro na leitura do alcance sobe para quem chamou
+// (falha fechada): nunca vira "pode".
+export type FieldLocationReachReader = typeof resolveUsersReach;
+
 export class FieldLocationService {
   private readonly consentGate = new HolderWriteGate(HOLDER_CONSENT_SLOTS);
 
@@ -85,6 +94,7 @@ export class FieldLocationService {
     private readonly repository: FieldLocationRepository,
     private readonly resolveOperatorProfileService: () => Promise<OperatorProfileService> = createDefaultOperatorProfileService,
     private readonly options: FieldLocationServiceOptions = {},
+    private readonly readReach: FieldLocationReachReader = resolveUsersReach,
   ) {}
 
   // B-SAN3-17 (item 52, P5 do plano v2): primeiro a validação (400), depois o perfil do ATOR (422
@@ -189,10 +199,14 @@ export class FieldLocationService {
 
   // B-SAN3-17 (abertura E2.3, Emenda 1 da abertura 2.2): a última posição AO VIVO de um operador, para o detalhe da OS.
   // Sem consentimento, só a viatura conta, e o repositório já filtra a fonte (sem lookback).
+  // B-SEG-USUARIO-ALVO B1b: operador fora do alcance do ator = `undefined`, igual a quem nunca enviou — a mesma porta
+  // fecha o mapa da OS (resolveAssignedOperatorLocation) e as rotas de geo (loadRouteEndpointsForTenant), que chamam
+  // este método; a isenção de consentimento da viatura (traccar) NÃO isenta o alcance.
   async latestLiveForOperator(
     actor: FieldLocationActorContext,
     operatorUserId: string,
   ): Promise<FieldOperatorLocation | undefined> {
+    if (!(await this.canReadOperator(actor, operatorUserId))) return undefined; // usuario-alvo=local-ao-vivo
     const consented = await this.consentedOperators(actor, [operatorUserId]);
     const points = await this.repository.listHistory({
       tenantId: actor.tenantId,
@@ -211,10 +225,19 @@ export class FieldLocationService {
     actor: FieldLocationActorContext,
     input: Omit<ListLatestFieldLocationsInput, "tenantId">,
   ): Promise<readonly FieldOperatorLocation[]> {
+    const limit = normalizeLimit(input.limit);
+    // B-SEG-USUARIO-ALVO B1b — o alcance entra DENTRO da consulta, ANTES do limite: os candidatos são os
+    // operadores com ponto na janela, resolvidos em lote numa leitura só; filtrar depois do limite
+    // esconderia gente do próprio pátio atrás de pontos mais recentes de quem está fora.
+    const visible = await this.readableOperatorIds(
+      actor,
+      await this.repository.listOperatorIds({ tenantId: actor.tenantId, since: input.since }),
+    );
     const latest = await this.repository.listLatest({
       tenantId: actor.tenantId,
       since: input.since,
-      limit: normalizeLimit(input.limit),
+      limit,
+      operatorUserIds: visible, // usuario-alvo=local-ultimas
     });
     const consented = await this.consentedOperators(actor, latest.map((point) => point.operatorUserId));
     const candidates: FieldOperatorLocation[] = [];
@@ -235,7 +258,7 @@ export class FieldLocationService {
     return this.keepLive(candidates, consented).sort(byRecordedAtDesc);
   }
 
-  listHistory(
+  async listHistory(
     actor: FieldLocationActorContext,
     input: Omit<ListFieldLocationHistoryInput, "tenantId">,
   ): Promise<readonly FieldOperatorLocation[]> {
@@ -243,18 +266,39 @@ export class FieldLocationService {
       throw new FieldLocationError(400, "FIELD_LOCATION_FILTER_INVALID", "operator_required", "operatorUserId is required.");
     }
 
+    const limit = normalizeLimit(input.limit);
+    const operatorUserId = input.operatorUserId.trim();
+    // B-SEG-USUARIO-ALVO B1b: pessoa fora do alcance = exatamente a mesma resposta do UUID
+    // aleatório nesta rota (lista vazia), sem ler a posição; as validações (400) vêm antes e não
+    // mudam, e o erro na leitura do alcance sobe (falha fechada), nunca vira lista vazia.
+    if (!(await this.canReadOperator(actor, operatorUserId))) return []; // usuario-alvo=local-historico
     return this.repository.listHistory({
       tenantId: actor.tenantId,
-      operatorUserId: input.operatorUserId.trim(),
+      operatorUserId,
       from: input.from,
       to: input.to,
-      limit: normalizeLimit(input.limit),
+      limit,
     });
   }
 
   private keepLive(points: readonly FieldOperatorLocation[], consented: ReadonlySet<string>): FieldOperatorLocation[] {
     return points
       .filter((point) => point.source === "traccar" || consented.has(point.operatorUserId));
+  }
+
+  // B-SEG-USUARIO-ALVO B1b — o MESMO portão de /users (modelo em core-saas/routes/users.routes.ts): o predicado
+  // oficial `canReadUserTarget` sobre o alcance lido em lote (`resolveUsersReach`), uma leitura só, com a própria
+  // pessoa comparada por `isSamePerson`. Nenhum predicado novo; nada decidido por `branch_id` do usuário.
+  private async canReadOperator(actor: FieldLocationActorContext, operatorUserId: string): Promise<boolean> {
+    const reach = await this.readReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [operatorUserId] });
+    return canReadUserTarget(reach.actorScope, reach.scopeOf(operatorUserId), isSamePerson(actor.userId, operatorUserId));
+  }
+
+  // B-SEG-USUARIO-ALVO B1b — os alcançáveis entre os pedidos, em lote e numa leitura só (o mesmo predicado
+  // do portão único; modelo em core-saas/routes/audit.routes.ts, `readableActors`).
+  private async readableOperatorIds(actor: FieldLocationActorContext, operatorUserIds: readonly string[]): Promise<string[]> {
+    const reach = await this.readReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: operatorUserIds });
+    return operatorUserIds.filter((id) => canReadUserTarget(reach.actorScope, reach.scopeOf(id), isSamePerson(actor.userId, id)));
   }
 
   // Operadores, entre os pedidos, cujo perfil PRÓPRIO nesta organização tem consentimento. Sem perfil, id que não é

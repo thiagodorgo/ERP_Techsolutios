@@ -15,6 +15,8 @@
 //    sem preço pela autoridade única `resolveAddonPricing` (`plans/addon-pricing.ts`, Emenda 1.4): por veículo sem preço,
 //    `flat` com preço por veículo ou sem mensalidade positiva (a forma antiga e ambígua), unidade desconhecida.
 
+import { createHash } from "node:crypto";
+
 import { parseBusinessDate } from "../../../config/business-time.js";
 import { resolveAddonPricing } from "../plans/addon-pricing.js";
 import { resolveVersionAt } from "../plans/plan-versioning.js";
@@ -40,6 +42,14 @@ export type UsageDayRow = {
   readonly dbBytesEstimated: bigint | null;
   readonly filesBytes: bigint | null;
 };
+
+export function usageFingerprint(rows: readonly UsageDayRow[]): string {
+  const contents = [...rows]
+    .sort((left, right) => left.date.localeCompare(right.date))
+    .map((row) => `${row.date}|${row.activeUsers ?? "-"}|${row.dbBytesEstimated ?? "-"}|${row.filesBytes ?? "-"}`)
+    .join("\n");
+  return createHash("sha256").update(contents).digest("hex");
+}
 
 export type VehicleBindingWindow = { readonly vehicleId: string; readonly validFrom: string; readonly validTo: string | null };
 
@@ -296,6 +306,7 @@ export function buildStatementInputs(
       perVehiclePriceCents,
       tracking,
     },
+    usageFingerprint: usageFingerprint(rows),
     daysMeasured: measuredDates.size,
     gaps,
     dueDays: subscription.dueDays,

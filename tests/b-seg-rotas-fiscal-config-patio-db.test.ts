@@ -64,7 +64,7 @@ if (!connectionString) {
 
   const call = (token: string, method: string, path: string, body?: Json): Promise<Reply> =>
     requestJson(baseUrl, `/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}` }, ...(body ? { body } : {}) }) as Promise<Reply>;
-  const yardRule = (yardId: string) => ({ scopeType: "YARD", yardId, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1" });
+  const yardRule = (yardId: string) => ({ scopeType: "YARD", yardId, taxLevel: "MUNICIPAL", taxCode: `ISS-${randomUUID().slice(0, 8)}`, ratePercent: "5", regime: "1", effectiveFrom: "2026-01-01", source: "Lei" });
   const yardIdsOf = (configuration: { taxRules: ReadonlyArray<{ scopeType: string; yardId?: string | null }> }) =>
     configuration.taxRules.filter((rule) => rule.scopeType === "YARD").map((rule) => rule.yardId);
 
@@ -104,7 +104,7 @@ if (!connectionString) {
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false }, "o papel de aplicação não é superusuário nem ignora RLS");
 
     (globalThis as { prisma?: unknown }).prisma = runtime;
-    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken }, fiscalService, fiscalPrisma, scopeRepo, marksModule] = await Promise.all([
+    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, { signAccessToken }, fiscalService, fiscalPrisma, scopeRepo, marksModule, branchScope] = await Promise.all([
       import("../src/app.js"),
       import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
       import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
@@ -113,6 +113,7 @@ if (!connectionString) {
       import("../src/modules/fiscal/fiscal-prisma.repository.js"),
       import("../src/modules/core-saas/repositories/user-access-scope.repository.js"),
       import("../src/modules/group-panel/group-panel.prisma.js"),
+      import("../src/modules/core-saas/access-scope/branch-resource-scope.js"),
     ]);
     fiscal = fiscalService;
     fiscalService.resetFiscalRuntimeForTests();
@@ -121,10 +122,14 @@ if (!connectionString) {
 
     const allowGroup = { async assertManager() {} };
     const allowYard = { async assertAccess() {}, async resolveAccessScope() { return { organizationWide: true, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() }; } };
+    // Preparação F03 (B-SEG-RECORTE-PATIO): o serviço agora exige leitor de alcance (503 sem ele). O semeador usa
+    // leitor de organização inteira (mesmo espírito dos fakes allowGroup/allowYard da semeadura privilegiada); o
+    // serviço de leitura julgado recebe os leitores REAIS (escopo + filial dos pátios) no papel sem bypass.
+    const allowScopes = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
     // Semeadura pela conexão privilegiada; a leitura julgada vai pelo papel sem bypass.
-    seeder = new fiscalService.FiscalService(new fiscalPrisma.RlsPrismaFiscalRepository(admin), allowGroup, allowYard);
+    seeder = new fiscalService.FiscalService(new fiscalPrisma.RlsPrismaFiscalRepository(admin), allowGroup, allowYard, undefined, allowScopes);
     authorizer = new fiscalService.PrismaFiscalYardAuthorizer(runtime, new scopeRepo.RlsUserAccessScopeRepository(runtime), new marksModule.PrismaGroupManagerMarksReader(runtime));
-    readService = new fiscalService.FiscalService(new fiscalPrisma.RlsPrismaFiscalRepository(runtime), allowGroup, authorizer);
+    readService = new fiscalService.FiscalService(new fiscalPrisma.RlsPrismaFiscalRepository(runtime), allowGroup, authorizer, undefined, new scopeRepo.RlsUserAccessScopeRepository(runtime), new branchScope.RlsYardBranchReader(runtime));
 
     const tag = randomUUID().slice(0, 8);
     seed.group = randomUUID();
@@ -204,12 +209,12 @@ if (!connectionString) {
     seed.tokens = { soA: await token(seed.soA), mgrA: await token(seed.mgrA), semChaves: await token(seed.semChaves) };
 
     // Configuração fiscal da organização A: classificação, emissor próprio, regra de GRUPO e as regras YARD de A e de B.
-    seed.classification = (await seeder.createServiceClassification(seed.org, { serviceCode: "REMOCAO", description: "Remoção de veículo" })).id;
+    seed.classification = (await seeder.createServiceClassification(seed.org, { serviceCode: "REMOCAO", description: "Remoção de veículo", allBranches: true, effectiveFrom: "2026-01-01" })).id;
     seed.issuer = (await seeder.createIssuerSetting(seed.org, {
-      scopeType: "TENANT", issuerDocument: "22345678000190", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/seg-rotas-db",
+      scopeType: "TENANT", issuerDocument: "22345678000190", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/seg-rotas-db", effectiveFrom: "2026-01-01",
     })).id;
     seed.ruleGroup = (await seeder.createTaxRule(seed.org, {
-      scopeType: "GROUP", economicGroupId: seed.group, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1",
+      scopeType: "GROUP", economicGroupId: seed.group, taxLevel: "STATE", taxCode: "ICMS", ratePercent: "12", regime: "1", effectiveFrom: "2026-01-01", source: "Lei",
     })).id;
     seed.ruleA = (await seeder.createTaxRule(seed.org, yardRule(seed.yardA))).id;
     seed.ruleB = (await seeder.createTaxRule(seed.org, yardRule(seed.yardB))).id;

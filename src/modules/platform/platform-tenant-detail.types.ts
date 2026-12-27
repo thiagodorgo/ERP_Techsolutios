@@ -10,6 +10,7 @@ export type PlatformTenantDetailModule = {
 // O domínio carrega os papéis TÉCNICOS do usuário; o rótulo PT-BR (§3) é derivado só na fronteira
 // (DTO). PII (nome/email) é by-design: o platform_admin administra a org — nunca secret/token/path.
 export type PlatformTenantDetailUser = {
+  readonly id: string;
   readonly name: string;
   readonly email: string;
   readonly roles: readonly string[];

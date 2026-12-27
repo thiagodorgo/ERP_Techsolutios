@@ -8,6 +8,10 @@ import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { JobEnvelope, JobPayload } from "../../infra/jobs/job.types.js";
 import { resolveStoredAttachmentDownload } from "../attachments/attachment.storage.js";
+import { canAccessScopedResource, scopeFromPersistedRows } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { PrismaLegacyArchiveReadRepository } from "../legacy-archive/legacy-archive-prisma.repository.js";
+import { LegacyProcessPhotoGateway } from "../legacy-archive/legacy-process-photos.js";
 import { standardizePhoto } from "../owner-portal/photo-standardizer.js";
 import {
   LocalAuctionLotArtifactStore,
@@ -17,7 +21,7 @@ import {
 } from "./auction-lot-artifact-store.js";
 import { issueLotLink, LOT_LINK_TTL_MS } from "./auction-lot-link.js";
 import { buildLotMail, DisabledAuctionLotMailer } from "./auction-lot-mailer.js";
-import { buildLotPackage, type LotPackageSnapshot } from "./auction-lot-package.js";
+import { buildLotPackage, readLegacyLotPhotos, type LotPackageSnapshot } from "./auction-lot-package.js";
 
 export async function assertPreparedArtifact(
   store: AuctionLotArtifactStore,
@@ -29,47 +33,96 @@ export async function assertPreparedArtifact(
 }
 
 type PrepareRow = {
-  dispatch_id: string; version: number; event_public_id: string; lot_id: string;
-  lot_number: string | null; vehicle_brand: string | null; vehicle_model: string | null;
-  vehicle_color: string | null; vehicle_year: number | null; photo_refs: string[];
+  lot_id: string; process_id: string; yard_id: string | null; profile_id: string;
+  lot_number: string; vehicle_plate: string | null; vehicle_chassis: string | null; vehicle_renavam: string | null;
+  vehicle_brand: string | null; vehicle_model: string | null; vehicle_color: string | null; vehicle_year: number | null;
+  vehicle_category: string | null; days_in_yard: number; renajud: boolean; photo_refs: string[];
 };
 
 async function loadPrepareSnapshot(client: PrismaClient, tenantId: string, dispatchId: string): Promise<{
   version: number; snapshot: LotPackageSnapshot;
 }> {
   return withTenantRls(client, tenantId, async (tx) => {
-    const rows = await tx.$queryRaw<PrepareRow[]>`
-      SELECT d.id::text AS dispatch_id,d.version,e.id::text AS event_public_id,l.id::text AS lot_id,l.lot_number,
-             p.vehicle_brand,p.vehicle_model,p.vehicle_color,p.vehicle_year,
-             coalesce(array_agg(a.id::text ORDER BY a.created_at) FILTER (WHERE a.id IS NOT NULL),'{}') AS photo_refs
+    // A trava do evento serializa a numeração com os demais preparos e com a inclusão de lotes.
+    const [dispatch] = await tx.$queryRaw<Array<{ event_id: string; version: number; created_by: string }>>`
+      SELECT d.event_id::text, d.version, d.created_by::text
         FROM auction_lot_dispatches d
         JOIN auction_events e ON e.tenant_id=d.tenant_id AND e.id=d.event_id
-        JOIN auction_lot_dispatch_items i ON i.tenant_id=d.tenant_id AND i.dispatch_id=d.id
+       WHERE d.tenant_id=${tenantId}::uuid AND d.id=${dispatchId}::uuid AND d.status='PREPARING'
+       FOR NO KEY UPDATE OF e, d
+    `;
+    if (!dispatch) throw new Error("lot_prepare_unavailable");
+
+    await tx.$executeRaw`
+      WITH previous AS (
+        SELECT coalesce(max(l.lot_number::numeric), 0) AS last_number
+          FROM auction_lots l
+         WHERE l.tenant_id=${tenantId}::uuid AND l.event_id=${dispatch.event_id}::uuid
+           AND l.lot_number ~ '^[0-9]+$'
+      ), pending AS (
+        SELECT l.id, (previous.last_number + row_number() OVER (ORDER BY l.created_at, l.id))::text AS next_number
+          FROM auction_lot_dispatch_items i
+          JOIN auction_lots l ON l.tenant_id=i.tenant_id AND l.id=i.lot_id
+          CROSS JOIN previous
+         WHERE i.tenant_id=${tenantId}::uuid AND i.dispatch_id=${dispatchId}::uuid
+           AND l.event_id=${dispatch.event_id}::uuid AND l.lot_number IS NULL
+           AND l.status='PLANNED' AND l.withdrawn_at IS NULL
+      )
+      UPDATE auction_lots l
+         SET lot_number=lpad(pending.next_number, greatest(3, length(pending.next_number)), '0'), updated_at=now()
+        FROM pending
+       WHERE l.tenant_id=${tenantId}::uuid AND l.event_id=${dispatch.event_id}::uuid AND l.id=pending.id
+         AND l.lot_number IS NULL AND l.status='PLANNED' AND l.withdrawn_at IS NULL
+    `;
+
+    const rows = await tx.$queryRaw<PrepareRow[]>`
+      SELECT l.id::text AS lot_id, l.lot_number, p.id::text AS process_id, p.yard_id::text, p.profile_id::text,
+             p.vehicle_plate, p.vehicle_chassis, p.vehicle_renavam, p.vehicle_brand, p.vehicle_model,
+             p.vehicle_color, p.vehicle_year, p.vehicle_category,
+             greatest(0, floor(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP-p.entered_at)) / 86400))::int AS days_in_yard,
+             public.renajud_ativo(p.tenant_id, p.id) AS renajud,
+             ARRAY(
+               SELECT a.id::text
+                 FROM impound_intake_inspections ins
+                 JOIN attachments a ON a.tenant_id=ins.tenant_id AND a.entity_type='impound_intake_inspection'
+                   AND a.entity_id=ins.id AND a.status='stored' AND a.deleted_at IS NULL
+                WHERE ins.tenant_id=p.tenant_id AND ins.process_id=p.id AND a.content_type LIKE 'image/%'
+                ORDER BY a.created_at, a.id
+             ) AS photo_refs
+        FROM auction_lot_dispatch_items i
         JOIN auction_lots l ON l.tenant_id=i.tenant_id AND l.id=i.lot_id
         JOIN impound_processes p ON p.tenant_id=l.tenant_id AND p.id=l.process_id
-        LEFT JOIN impound_intake_inspections ins ON ins.tenant_id=p.tenant_id AND ins.process_id=p.id
-        LEFT JOIN attachments a ON a.tenant_id=p.tenant_id AND a.entity_type='impound_intake_inspection'
-          AND a.entity_id=ins.id AND a.status='stored' AND a.deleted_at IS NULL
-       WHERE d.tenant_id=${tenantId}::uuid AND d.id=${dispatchId}::uuid AND d.status='PREPARING'
-       GROUP BY d.id,d.version,e.id,l.id,l.lot_number,p.vehicle_brand,p.vehicle_model,p.vehicle_color,p.vehicle_year
-       ORDER BY coalesce(l.lot_number,''),l.id
+       WHERE i.tenant_id=${tenantId}::uuid AND i.dispatch_id=${dispatchId}::uuid AND l.event_id=${dispatch.event_id}::uuid
+         AND l.status='PLANNED' AND l.withdrawn_at IS NULL
+       ORDER BY CASE WHEN l.lot_number ~ '^[0-9]+$' THEN l.lot_number::numeric END NULLS LAST, l.lot_number, l.id
     `;
-    if (!rows[0]) throw new Error("lot_prepare_unavailable");
+    if (!rows.length) throw new Error("lot_prepare_unavailable");
+    const scope = scopeFromPersistedRows(await resolveCanonicalUserAccessScopes(tx, dispatch.created_by, tenantId));
     return {
-      version: rows[0].version,
+      version: dispatch.version,
       snapshot: {
-        eventPublicId: rows[0].event_public_id,
-        vehicles: rows.map((row) => ({
-          publicId: row.lot_id.replaceAll("-", "").slice(0, 8),
-          data: {
-            lotNumber: row.lot_number,
-            brand: row.vehicle_brand,
-            model: row.vehicle_model,
-            color: row.vehicle_color,
-            year: row.vehicle_year,
-          },
-          photoRefs: row.photo_refs,
-        })),
+        eventPublicId: dispatch.event_id,
+        vehicles: rows.map((row) => {
+          const canReadPhotos = canAccessScopedResource(scope, { yardId: row.yard_id, authorityId: row.profile_id });
+          return {
+            publicId: row.lot_id.replaceAll("-", "").slice(0, 8),
+            data: {
+              lotNumber: row.lot_number,
+              plate: row.vehicle_plate,
+              chassis: row.vehicle_chassis,
+              renavam: row.vehicle_renavam,
+              brand: row.vehicle_brand,
+              model: row.vehicle_model,
+              color: row.vehicle_color,
+              year: row.vehicle_year,
+              category: row.vehicle_category,
+              daysInYard: row.days_in_yard,
+              renajud: row.renajud,
+            },
+            photoRefs: canReadPhotos ? row.photo_refs : [],
+            legacyProcessId: canReadPhotos ? row.process_id : undefined,
+          };
+        }),
       },
     };
   });
@@ -105,7 +158,11 @@ async function readAndStandardizePhoto(client: PrismaClient, tenantId: string, a
     if (bytes > 25 * 1024 * 1024) throw new Error("lot_photo_too_large");
     chunks.push(buffer);
   }
-  return (await standardizePhoto(Buffer.concat(chunks), {
+  return standardizeLotPhoto(Buffer.concat(chunks));
+}
+
+async function standardizeLotPhoto(photo: Buffer): Promise<Buffer> {
+  return (await standardizePhoto(photo, {
     policyVersion: "auction-photo-1600-v1", maxLongestSide: 1600, jpegQuality: 80, watermark: false,
   })).bytes;
 }
@@ -146,7 +203,17 @@ export function createAuctionLotDispatchPrepareJobHandler(dependencies?: {
     const tempDirectory = await mkdtemp(path.join(stagingRoot, "package-"));
     const filePath = path.join(tempDirectory, "package.zip");
     try {
-      const result = await buildLotPackage(snapshot, (ref) => readAndStandardizePhoto(client, tenantId, ref), createWriteStream(filePath, { flags: "wx" }));
+      const legacyPhotos = new LegacyProcessPhotoGateway(new PrismaLegacyArchiveReadRepository(client));
+      const result = await buildLotPackage(
+        snapshot,
+        (ref) => readAndStandardizePhoto(client, tenantId, ref),
+        createWriteStream(filePath, { flags: "wx" }),
+        async function* (processId) {
+          for await (const photo of readLegacyLotPhotos(legacyPhotos, tenantId, processId)) {
+            yield await standardizeLotPhoto(photo);
+          }
+        },
+      );
       const artifact = await store.put({ tenantId, dispatchId, version, filePath, sha256: result.sha256, bytes: result.bytes });
       await assertPreparedArtifact(store, { tenantId, ref: artifact.ref }, result.bytes);
       await withTenantRls(client, tenantId, async (tx) => {

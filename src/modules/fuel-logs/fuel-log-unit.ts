@@ -1,13 +1,12 @@
 import type { PrismaClient } from "@prisma/client";
 
-import { withTenantRls } from "../../database/rls.js";
-import { isUniqueViolationOf, mapTransientDbFailure, PrismaInventoryRepository } from "../inventory/inventory-prisma.repository.js";
+import { isUniqueViolationOf, PrismaInventoryRepository } from "../inventory/inventory-prisma.repository.js";
 import type { InventoryRepository } from "../inventory/inventory.repository.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import type { FinancialUowContext } from "../financial-uow/financial-uow.js";
 import { InventoryService } from "../inventory/inventory.service.js";
-import { stockBusyError } from "../inventory/inventory.types.js";
+import { runStockTransaction, type StockRetryClock } from "../inventory/stock-retry.js";
 import { PrismaFuelLogRepository } from "./fuel-log-prisma.repository.js";
 import type { FuelLogRepository } from "./fuel-log.repository.js";
 import type { FuelLogUnit, FuelLogUnitOfWork } from "./fuel-log.service.js";
@@ -25,23 +24,23 @@ const CLIENT_ACTION_INDEX = { name: "fuel_logs_client_action_key", columns: ["te
 // Travas: criar trava o item do estoque e só então grava a linha nova; desativar trava a linha já existente e depois o item.
 // Criar nunca espera por uma linha já existente, então as duas ordens não se cruzam.
 export class PrismaFuelLogUnitOfWork implements FuelLogUnitOfWork {
-  constructor(private readonly prismaClient: PrismaClient) {}
+  constructor(private readonly prismaClient: PrismaClient, private readonly retryClock?: StockRetryClock) {}
 
   async run<T>(actor: FuelLogActorContext, work: (unit: FuelLogUnit) => Promise<T>): Promise<T> {
     const prisma = this.prismaClient;
     try {
-      return await withTenantRls(prisma, actor.tenantId, async (tx) => {
+      return await runStockTransaction(prisma, actor.tenantId, async (tx) => {
         const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: actor.tenantId }, select: { modules: true } });
         return work(bindUnit(actor, {
           fuelLogs: new PrismaFuelLogRepository(tx),
           inventory: new PrismaInventoryRepository(tx),
           finance: normalizeModuleKeys(tenant.modules).includes("finance") ? createFinancialUowContextForTx(tx, actor.tenantId, prisma) : undefined,
         }));
-      });
+      }, this.retryClock);
     } catch (error) {
       // Aqui a transação já foi desfeita: quem chama pode reler o vencedor numa transação nova.
       if (isUniqueViolationOf(error, CLIENT_ACTION_INDEX)) throw new FuelLogActionTakenError();
-      throw mapTransientDbFailure(error, stockBusyError);
+      throw error;
     }
   }
 }

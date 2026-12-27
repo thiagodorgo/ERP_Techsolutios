@@ -6,6 +6,8 @@ export type AttachmentActorContext = {
   readonly userId: string;
   readonly roles: readonly Role[];
   readonly permissions: readonly Permission[];
+  readonly email?: string;
+  readonly authType?: "jwt" | "legacy_headers";
 };
 
 // storage_key/provider/checksum/file_url são INTERNOS (nunca no DTO — §2.8). `status` é a reserva do
@@ -38,6 +40,7 @@ export type Attachment = {
 
 export type CreateAttachmentInput = {
   readonly tenantId: string;
+  readonly actor?: AttachmentActorContext;
   readonly entityType: string;
   readonly entityId: string;
   readonly fileUrl: string;
@@ -71,6 +74,7 @@ export class AttachmentError extends Error {
 // entity_type polimórfico do anexo; o TIPO do documento é metadado (metadata.documentType), um enum aditivo
 // app-validado — sem CHECK de enum no banco, mesmo padrão dos demais enums. Nome = metadata.description.
 export const CUSTODY_DOCUMENT_ENTITY_TYPE = "custody_document";
+export const FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE = "fiscal_manual_document";
 
 export const CUSTODY_DOCUMENT_TYPES = ["trv", "crlv", "oficio", "procuracao", "mandado"] as const;
 export type CustodyDocumentType = (typeof CUSTODY_DOCUMENT_TYPES)[number];

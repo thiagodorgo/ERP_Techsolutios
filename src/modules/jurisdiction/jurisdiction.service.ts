@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 
 import { env } from "../../config/env.js";
 import {
@@ -63,11 +64,17 @@ function orgScopeForbidden(): JurisdictionError {
   return new JurisdictionError(403, "FORBIDDEN", "org_scope_forbidden", "Only an organization-wide actor may create or change jurisdiction profiles.");
 }
 
-// B-SEG-RECORTE-PATIO F10d (PP-SEG-UNIDADE-PERFIL-VISIBILIDADE) — o perfil é cadastro da ORGANIZAÇÃO: quem tem a
-// permissão lê todos, inclusive quem só tem um pátio, uma filial ou uma autoridade; criar e alterar exige concessão
-// ORGANIZATION, porque o perfil define prazo, dia de leilão e teto de diárias de todos os pátios. O portão vem antes do
-// parse e da busca, então a recusa é a mesma para perfil existente ou não. Sem leitor de alcance só a escrita para (503):
-// a leitura e o portal do proprietário (`getPortalProfile`, sem ator) não dependem dele.
+function parseApplication(allValue: unknown, yardsValue: unknown): { appliesToAllYards: boolean; yardIds: string[] } {
+  const appliesToAllYards = readOptionalBoolean(allValue) === true;
+  const invalid = () => new JurisdictionError(422, "JURISDICTION_INVALID", "jurisdiction_scope_required", "Selecione os pátios de aplicação ou marque todos os pátios.");
+  if (yardsValue !== undefined && !Array.isArray(yardsValue)) throw invalid();
+  const yardIds = [...new Set((Array.isArray(yardsValue) ? yardsValue : []).map((id) => parseRequiredUuid(id, "yardIds")))];
+  if (!appliesToAllYards && yardIds.length === 0) throw invalid();
+  return { appliesToAllYards, yardIds: appliesToAllYards ? [] : yardIds };
+}
+
+// Escrita exige alcance ORGANIZATION antes do parse e da busca. A leitura autenticada exige alcance efetivo
+// aos pátios de aplicação; o portal do proprietário usa sua própria porta sem ator.
 export class JurisdictionService {
   constructor(
     private readonly repository: JurisdictionRepository,
@@ -75,21 +82,25 @@ export class JurisdictionService {
   ) {}
 
   async list(actor: JurisdictionActorContext, query: RawRecord): Promise<ListJurisdictionProfileResult> {
+    const reach = await this.resolveReadScope(actor);
     const result = await this.repository.listProfiles({
       tenantId: actor.tenantId,
+      accessibleYardIds: reach.organizationWide ? undefined : [...reach.yardIds],
       scope: parseOptionalScope(query.scope),
       active: readOptionalBoolean(query.active),
       search: parseOptionalSearch(query.search),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });
-    return result; // segrecorte:F10d:read predicate
+    return { ...result, items: result.items.map((profile) => visibleApplication(profile, reach)) }; // segrecorte:F10d:read predicate
   }
 
   async create(actor: JurisdictionActorContext, body: RawRecord): Promise<JurisdictionProfile> {
     if (!canAccessScopedResource(await this.resolveWriteScope(actor), {})) throw orgScopeForbidden(); // segrecorte:F10d:create predicate
     // Scope resolve os defaults federais que preenchem os campos omitidos (resolveDefaults, foundation I4/I6).
     const scope = parseScope(body.scope);
+    const application = parseApplication(body.applies_to_all_yards ?? body.appliesToAllYards, body.yard_ids ?? body.yardIds);
+    assertCreationRequirements("jurisdictionProfile", { aplicacao: application.appliesToAllYards ? true : application.yardIds });
     const defaults = resolveDefaults(scope);
     // B-LEG-M03-03a (R-6) — as regras de data valem só com DATE_BASED e nunca as duas juntas (422).
     const dailyModel = parseOptionalDailyModel(body.daily_model ?? body.dailyModel) ?? defaults.dailyModel;
@@ -97,6 +108,7 @@ export class JurisdictionService {
     const dailyDateOvernightRule = readOptionalBoolean(body.daily_date_overnight_rule ?? body.dailyDateOvernightRule) ?? false;
     assertDailyDateRules(dailyModel, dailyDateMidnightRule, dailyDateOvernightRule);
     return this.repository.createProfile({
+      ...application,
       tenantId: actor.tenantId,
       name: parseName(body.name),
       scope,
@@ -120,10 +132,11 @@ export class JurisdictionService {
 
   async get(actor: JurisdictionActorContext, profileId: string): Promise<JurisdictionProfile> {
     const profile = await this.repository.findProfileById(actor.tenantId, parseRequiredUuid(profileId, "profileId"));
-    if (!profile) {
+    const reach = await this.resolveReadScope(actor);
+    if (!profile || (!reach.organizationWide && (reach.yardIds.size === 0 || (!profile.appliesToAllYards && !profile.yardIds.some((yard) => reach.yardIds.has(yard)))))) {
       throw new JurisdictionError(404, "JURISDICTION_NOT_FOUND", "not_found", "Jurisdiction profile was not found.");
     }
-    return profile;
+    return visibleApplication(profile, reach);
   }
 
   async update(actor: JurisdictionActorContext, profileId: string, body: RawRecord): Promise<JurisdictionProfile> {
@@ -135,6 +148,11 @@ export class JurisdictionService {
   async updateWithChanges(actor: JurisdictionActorContext, profileId: string, body: RawRecord): Promise<ProfileUpdateResult> {
     if (!canAccessScopedResource(await this.resolveWriteScope(actor), {})) throw orgScopeForbidden(); // segrecorte:F10d:update predicate
     const current = await this.get(actor, profileId);
+    const hasApplication = body.applies_to_all_yards !== undefined || body.appliesToAllYards !== undefined || body.yard_ids !== undefined || body.yardIds !== undefined;
+    const application = hasApplication ? parseApplication(
+      body.applies_to_all_yards ?? body.appliesToAllYards ?? current.appliesToAllYards,
+      body.yard_ids ?? body.yardIds ?? current.yardIds,
+    ) : undefined;
     // B-LEG-M03-03a (R-6) — valida a combinação RESULTANTE (entrada explícita ?? valor atual): as regras de
     // data só com DATE_BASED e nunca as duas juntas. Trocar o modelo sem desligar a regra também cai aqui.
     const nextDailyModel = parseOptionalDailyModel(body.daily_model ?? body.dailyModel);
@@ -146,6 +164,7 @@ export class JurisdictionService {
       nextOvernightRule ?? current.dailyDateOvernightRule,
     );
     const updated = await this.repository.updateProfile({
+      ...application,
       tenantId: actor.tenantId,
       profileId: parseRequiredUuid(profileId, "profileId"),
       name: body.name === undefined ? undefined : parseOptionalName(body.name),
@@ -204,6 +223,18 @@ export class JurisdictionService {
     }
     return resolveActorAccessScope(this.accessScopes, actor);
   }
+
+  private async resolveReadScope(actor: JurisdictionActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) throw new JurisdictionError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    const reader = this.accessScopes as UserAccessScopeReader & { readEffectiveReachForTenant?: (userId: string, tenantId: string) => Promise<EffectiveUserAccessScope> };
+    return reader.readEffectiveReachForTenant
+      ? reader.readEffectiveReachForTenant(actor.userId, actor.tenantId)
+      : resolveActorAccessScope(reader, actor);
+  }
+}
+
+function visibleApplication(profile: JurisdictionProfile, reach: EffectiveUserAccessScope): JurisdictionProfile {
+  return reach.organizationWide ? profile : { ...profile, yardIds: profile.yardIds.filter((yard) => reach.yardIds.has(yard)) };
 }
 
 export function buildPrismaJurisdictionService(client: PrismaClient): JurisdictionService {

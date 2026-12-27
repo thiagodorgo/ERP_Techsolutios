@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-usuario-alvo-comissao-dinheiro-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere alcance por pátio e efeitos da liquidação no extrato, nos cálculos e na auditoria via HTTP com Prisma."
+}

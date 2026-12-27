@@ -9,7 +9,8 @@ test("DTO de recebedor não expõe referência de conta nem tenant", () => {
     paymentAccountRef: "segredo", createdBy: "u", updatedBy: "u",
     createdAt: new Date("2026-01-01T00:00:00Z"), updatedAt: new Date("2026-01-01T00:00:00Z"),
   });
-  assert.deepEqual(Object.keys(dto).sort(), ["accountConfirmed", "displayName", "id", "status", "yardId"]);
+  assert.deepEqual(Object.keys(dto).sort(), ["accountConfirmed", "displayName", "effectiveFrom", "id", "status", "yardId"]);
+  assert.equal(dto.effectiveFrom, null);
   assert.equal(JSON.stringify(dto).includes("segredo"), false);
 });
 
@@ -19,7 +20,7 @@ test("DTO de regra expõe somente os campos públicos", () => {
     percentage: "10.000000", status: "DRAFT", version: 0, reason: "motivo",
     createdBy: "u", updatedBy: "u", createdAt: new Date(), updatedAt: new Date(),
   });
-  assert.deepEqual(Object.keys(dto).sort(), ["id", "percentage", "recipientId", "scope", "status", "version", "yardId"]);
+  assert.deepEqual(Object.keys(dto).sort(), ["effectiveFrom", "id", "percentage", "recipientId", "scope", "status", "version", "yardId"]);
 });
 
 test("DTO preserva a identidade de uma regra por item", () => {

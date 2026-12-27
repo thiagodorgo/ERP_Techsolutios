@@ -68,9 +68,13 @@ function campoFaltando(value: unknown): boolean {
 
 /**
  * Confere o payload de criação contra o registro. Modelo sem linha no registro (ou sem `exige`) passa.
- * Lança `CreationRequirementError` (não é um `Error`; é capturado por `sendRouteError` → HTTP 422).
+ * Por padrão, lança `CreationRequirementError`. O chamador pode fornecer a recusa do contrato da rota.
  */
-export function assertCreationRequirements(model: string, payload: unknown): void {
+export function assertCreationRequirements(
+  model: string,
+  payload: unknown,
+  missingError: (model: string, field: string) => unknown = creationRequirementMissing,
+): void {
   const registro = readCreationRequirements();
   const entrada = registro.cadastros[model] ?? registro.internos[model];
   if (!entrada || !Array.isArray(entrada.exige) || entrada.exige.length === 0) return;
@@ -78,7 +82,7 @@ export function assertCreationRequirements(model: string, payload: unknown): voi
   const corpo = (payload ?? {}) as Record<string, unknown>;
   for (const campo of entrada.exige) {
     if (campoFaltando(corpo[campo])) {
-      throw creationRequirementMissing(model, campo);
+      throw missingError(model, campo);
     }
   }
 }

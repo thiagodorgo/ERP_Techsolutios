@@ -1,6 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
+import { CepField } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { validatePoi } from "../pois.adapter";
@@ -117,9 +118,8 @@ export function PoiFormModal({
           <div style={fullWidth}>
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper="Nome único do ponto na organização." />
           </div>
-          <div style={fullWidth}>
-            <Field id={FIELD_ID.category} label="Categoria" value={category} onChange={setCategory} error={fieldErrors.category} maxLength={80} autoComplete="off" helper="Ex.: Base, Pátio, Cliente" />
-          </div>
+          <Field id={FIELD_ID.category} label="Categoria" value={category} onChange={setCategory} error={fieldErrors.category} maxLength={80} autoComplete="off" helper="Ex.: Base, Pátio, Cliente" />
+          <CepField label="CEP (preenche o endereço)" context={context} line={{ value: address, onChange: setAddress, withCity: true }} />
           <Field
             id={FIELD_ID.latitude}
             label="Latitude"

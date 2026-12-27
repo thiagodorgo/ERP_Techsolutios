@@ -1,5 +1,9 @@
 import "dotenv/config";
 
+import type { PrismaClient } from "@prisma/client";
+import { env } from "../src/config/env.js";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -301,11 +305,13 @@ test("repositório: updateIdentity DIRETO numa identidade MERGED por caminho que
 // ── duplicateCandidates (§Parte C) ────────────────────────────────────────────
 
 test("getWithDuplicates: retorna outras identidades ATIVAS com a MESMA placa", async () => {
-  const { service } = setup();
+  const { service, repository } = setup();
   const tenantActor = actor();
   const first = await service.create(tenantActor, { plate: "DUP0001" });
-  const second = await service.create(tenantActor, { plate: "DUP0001" });
-  const third = await service.create(tenantActor, { plate: "DUP0001" });
+  const second = { ...first, id: randomUUID() };
+  const third = { ...first, id: randomUUID() };
+  repository.seedIdentityForTests(second);
+  repository.seedIdentityForTests(third);
 
   const { duplicateCandidates } = await service.getWithDuplicates(tenantActor, first.id);
   assert.deepEqual(duplicateCandidates.sort(), [second.id, third.id].sort());
@@ -318,16 +324,17 @@ test("getWithDuplicates: [] quando não há concorrentes (placa única ou sem pl
   const { duplicateCandidates } = await service.getWithDuplicates(tenantActor, identity.id);
   assert.deepEqual(duplicateCandidates, []);
 
-  const unidentified = await service.create(tenantActor, { unidentified: true, unidentifiedReason: "sem placa" });
+  const unidentified = await service.create(tenantActor, { unidentified: true, unidentifiedReason: "vehicle_without_plate" });
   const result2 = await service.getWithDuplicates(tenantActor, unidentified.id);
   assert.deepEqual(result2.duplicateCandidates, []);
 });
 
 test("getWithDuplicates: identidade MERGED nunca aparece como candidata de outra", async () => {
-  const { service } = setup();
+  const { service, repository } = setup();
   const tenantActor = actor();
   const target = await service.create(tenantActor, { plate: "MRGD0001" });
-  const source = await service.create(tenantActor, { plate: "MRGD0001" });
+  const source = { ...target, id: randomUUID() };
+  repository.seedIdentityForTests(source);
   await service.merge(tenantActor, target.id, { mergedIdentityId: source.id, reason: "fundindo as duas placas iguais" });
 
   const { duplicateCandidates } = await service.getWithDuplicates(tenantActor, target.id);
@@ -412,13 +419,26 @@ if (!connectionString) {
   });
 
   test("HTTP: GET /vehicle-identities/:id inclui duplicateCandidates", async () => {
-    await withApi(async ({ baseUrl, tenantId }) => {
+    await withApi(async ({ baseUrl, tenantId, client }) => {
+      assert.ok(client);
       const first = await post(baseUrl, "/api/v1/vehicle-identities", headers(tenantId, "manager"), { plate: "GDT0001" });
-      const second = await post(baseUrl, "/api/v1/vehicle-identities", headers(tenantId, "manager"), { plate: "GDT0001" });
+      assert.equal(first.status, 201);
+      // Semeia a duplicata histórica no repositório que a rota consulta.
+      const secondId = randomUUID();
+      if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+        await client.thirdPartyVehicleIdentity.create({
+          data: { id: secondId, tenant_id: tenantId, plate_raw: "GDT0001", plate_key: "GDT0001", unidentified: false, confidence: "PROVISIONAL" },
+        });
+      } else {
+        const repository = getMemoryVehicleIdentityRepositoryForTests();
+        const original = await repository.findIdentityById(tenantId, first.body.data.id);
+        assert.ok(original);
+        repository.seedIdentityForTests({ ...original, id: secondId });
+      }
 
       const get1 = await getReq(baseUrl, `/api/v1/vehicle-identities/${first.body.data.id}`, headers(tenantId, "manager"));
       assert.equal(get1.status, 200);
-      assert.deepEqual(get1.body.data.duplicateCandidates, [second.body.data.id]);
+      assert.deepEqual(get1.body.data.duplicateCandidates, [secondId]);
     });
   });
 }
@@ -427,16 +447,15 @@ if (!connectionString) {
 // 403-only tests usam um tenantId aleatório (nunca chegam na persistência). Testes de escrita real (bloco
 // DB-gated acima) precisam de um Tenant REAL na tabela `tenants` (FK) — withApi cria e limpa via Prisma cru
 // quando DATABASE_URL está setado; senão usa um id solto (suficiente para os 403).
-async function withApi(callback: (context: { baseUrl: string; tenantId: string }) => Promise<void>): Promise<void> {
+async function withApi(callback: (context: { baseUrl: string; tenantId: string; client?: PrismaClient }) => Promise<void>): Promise<void> {
   process.env.LOG_LEVEL = "silent";
   const { app } = await import("../src/app.js");
 
   let tenantId = randomUUID();
   let cleanupTenant: (() => Promise<void>) | undefined;
 
-  if (connectionString) {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  const client = connectionString ? createPrismaClient(connectionString) : undefined;
+  if (client) {
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const tenant = await client.tenant.create({ data: { name: `VID merge-http ${suffix}`, slug: `vid-merge-http-${suffix}` } });
     tenantId = tenant.id;
@@ -460,7 +479,7 @@ async function withApi(callback: (context: { baseUrl: string; tenantId: string }
   const server = app.listen(0);
   const baseUrl = await getBaseUrl(server);
   try {
-    await callback({ baseUrl, tenantId });
+    await callback({ baseUrl, tenantId, client });
   } finally {
     await closeServer(server);
     if (cleanupTenant) await cleanupTenant();

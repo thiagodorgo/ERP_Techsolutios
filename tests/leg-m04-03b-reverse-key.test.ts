@@ -111,7 +111,7 @@ test("T8c: vincular cheque a título e compensar cheque vinculado respeitam o la
   const chequeKeys = ["cheques:read", "cheques:create", "cheques:update", "financial_entries:read", "financial_entries:create"] as const;
   const otherSide: ChequeActorContext = { ...owner, permissions: [...chequeKeys, "financial_payables:read"] };
   const sideOnly: ChequeActorContext = { ...owner, permissions: [...chequeKeys, "financial_receivables:read"] };
-  const body = { account_id: account.id, title_id: title.id, direction: "received", cheque_number: `T8C-${randomUUID().slice(0, 10)}`, bank: "Banco T8c", amount: 100 };
+  const body = { account_id: account.id, title_id: title.id, direction: "received", cheque_number: `T8C-${randomUUID().slice(0, 10)}`, bank: "Banco T8c", amount: 100, is_sight: true };
   const forbidden = (error: unknown) => (error as { statusCode?: number }).statusCode === 403 && (error as { reason?: string }).reason === "direction_forbidden";
 
   await assert.rejects(() => cheques.create(otherSide, body), forbidden);
@@ -140,7 +140,7 @@ test("T8d: no caminho do cheque a negação vigente do lado vence a chave geral 
     permissions: ["cheques:read", "cheques:create", "cheques:update", "financial_entries:read", "financial_entries:create", "financial_titles:read"] as FinancialEntryActorContext["permissions"],
     deniedPermissions: ["financial_receivables:read"] as FinancialEntryActorContext["permissions"],
   };
-  const body = { account_id: account.id, title_id: title.id, direction: "received", cheque_number: `T8D-${randomUUID().slice(0, 10)}`, bank: "Banco T8d", amount: 100 };
+  const body = { account_id: account.id, title_id: title.id, direction: "received", cheque_number: `T8D-${randomUUID().slice(0, 10)}`, bank: "Banco T8d", amount: 100, is_sight: true };
   await assert.rejects(
     () => cheques.create(requestContext, body),
     (error: unknown) => (error as { statusCode?: number }).statusCode === 403 && (error as { reason?: string }).reason === "direction_forbidden",

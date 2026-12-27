@@ -1,373 +1,340 @@
-import type { CSSProperties, FormEvent } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Accordion, Alert, Button, Input, Modal } from "../../../../components/ui";
-import { WorkOrderYardField } from "../../../work-orders/components/WorkOrderForm";
+import { DetailProp } from "../../../../components/patterns/DetailProp";
+import { Alert, Button, Modal, Skeleton } from "../../../../components/ui";
 import { useWorkOrderYardOptions } from "../../../work-orders/useWorkOrderYardOptions";
 import { getServiceItem } from "../../service-catalog/service-catalog.service";
 import {
-  APPROVE_FORM_MESSAGE_FIELD,
-  createApproveSubmitter,
-  loadDestinationRule,
-  type ApproveErrorOutcome,
-  type ApproveFormField,
-  type ApproveFormInput,
-  type DestinationRule,
+  createRejectSubmitter,
+  createSubmitter,
+  missingFieldsMessage,
+  YARD_UNAVAILABLE,
+  type QuoteErrorOutcome,
 } from "../service-quote-approve.model";
-import { formatMoney } from "../service-quotes.adapter";
-import { approveServiceQuote } from "../service-quotes.service";
+import { formatMoney, formatQuantity, formatQuotePlace, formatServiceQuoteDate, getServiceQuotePriceSourceLabel, getServiceQuoteStatusLabel } from "../service-quotes.adapter";
+import { approveServiceQuote, getServiceQuote, rejectServiceQuote } from "../service-quotes.service";
 import type { ServiceQuoteRow, ServiceQuotesApiContext } from "../service-quotes.types";
 
-// B-SAN3-08 (item 40 do portão) — diálogo ÚNICO de aprovação de orçamento, usado pela aba Orçamento da OS e pela tela
-// Orçamentos. Tela-modelo: `ServiceQuoteFormModal.tsx` (mesmo `Modal`, `Input`, `Alert`, `Button` da biblioteca, mesma grade
-// e mesmo padrão de campo com erro); os campos e a cópia de origem e destino vêm dos cards de `WorkOrderForm.tsx`.
-// Herda a aparência da tela que o abre, sem as 3 opções (decisão do dono, `D-PORTAO-7-RECOMENDACOES-1011`).
-// A regra de negócio (validação, desfecho de cada recusa, trava de envio duplo) mora no modelo puro.
+// B-ORCAMENTO-COMPLETO — a janela ÚNICA da decisão do orçamento, aberta pela tela Orçamentos e pela aba Orçamento da OS.
+// Tudo é só leitura: a OS nasce com o que está gravado. A janela relê o orçamento ao abrir e decide com a versão que mostrou.
+// As recusas do servidor são traduzidas no modelo puro (`service-quote-approve.model.ts`).
 
-type FormState = Omit<ApproveFormInput, "destinationRule" | "yardId">;
-type FieldKey = keyof FormState;
+const REASON_ID = "quote-reject-reason";
 
-const FIELD_ID: Record<FieldKey, string> = {
-  serviceAddress: "approve-field-service-address",
-  serviceCity: "approve-field-service-city",
-  serviceState: "approve-field-service-state",
-  serviceZipCode: "approve-field-service-zip",
-  serviceLatitude: "approve-field-service-lat",
-  serviceLongitude: "approve-field-service-lng",
-  destinationAddress: "approve-field-destination-address",
-  destinationCity: "approve-field-destination-city",
-  destinationState: "approve-field-destination-state",
-  destinationZipCode: "approve-field-destination-zip",
-  destinationLatitude: "approve-field-destination-lat",
-  destinationLongitude: "approve-field-destination-lng",
-  activationMode: "approve-field-activation-mode",
-};
-
-// Tempo máximo para saber se o serviço exige destino; passou disso, a regra fica "desconhecida" e o servidor decide.
-const YARD_FIELD_ID = "approve-field-yard";
-const RULE_TIMEOUT_MS = 8000;
-
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(6, minmax(0, 1fr))", gap: "var(--space-8) var(--space-12)", alignItems: "start" };
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const twoThirds: CSSProperties = { gridColumn: "span 4" };
-const oneThird: CSSProperties = { gridColumn: "span 2" };
-// Janela em paisagem: três colunas quando cabem (pátio, origem, destino); a tela estreita quebra em duas ou uma.
-const columnsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
-const columnStyle: CSSProperties = { display: "grid", gap: "var(--space-8)", alignContent: "start", minWidth: 0 };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-8)", paddingTop: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)" };
 const bodyStyle: CSSProperties = { display: "grid", gap: "var(--space-12)" };
-const sectionTitleStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", fontWeight: 800, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: ".04em" };
-const summaryStyle: CSSProperties = { margin: "0 0 var(--space-12)", fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const statusStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
+const headStyle: CSSProperties = { display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: "var(--space-16)", flexWrap: "wrap" };
+const nameStyle: CSSProperties = { display: "block", fontSize: "var(--text-md)", fontWeight: 800, color: "var(--text-primary)" };
+const mutedStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
+const totalStyle: CSSProperties = { display: "block", fontSize: "var(--text-xl)", fontWeight: 800, color: "var(--text-primary)", fontVariantNumeric: "tabular-nums", textAlign: "right" };
+const columnTitleStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", fontWeight: 800, color: "var(--text-primary)" };
+const footerStyle: CSSProperties = { display: "grid", gap: "var(--space-8)", marginTop: "var(--space-12)", paddingTop: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)" };
+const actionsStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
+const reasonStyle: CSSProperties = { minHeight: 72, padding: "var(--space-8) var(--space-10)", resize: "vertical" };
 const touchTarget: CSSProperties = { minHeight: 44 };
+
+/** Nome do serviço para as janelas do orçamento: o que a tela já sabe ou o do cadastro. Falha não trava a janela. */
+export function useQuoteServiceName(context: ServiceQuotesApiContext, serviceId: string | null, known?: string): string {
+  const [read, setRead] = useState<{ readonly serviceId: string; readonly name: string | null } | null>(null);
+  const contextRef = useRef(context);
+  contextRef.current = context;
+  useEffect(() => {
+    if (known || !serviceId) return;
+    let active = true;
+    getServiceItem(contextRef.current, serviceId).then(
+      (item) => {
+        if (active) setRead({ serviceId, name: item?.name ?? null });
+      },
+      () => {
+        if (active) setRead({ serviceId, name: null });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [known, serviceId]);
+  if (known) return known;
+  return read?.serviceId === serviceId ? (read?.name ?? "Serviço não identificado") : "Carregando serviço…";
+}
 
 export function ServiceQuoteApproveDialog({
   context,
-  quote,
-  destinationRule,
+  quote: opened,
+  canDecide,
+  canEdit,
+  serviceName: knownServiceName,
+  workOrderLabel,
   onApproved,
-  onReload,
-  onNotice,
+  onRejected,
+  onComplete,
+  onStale,
   onClose,
 }: {
   readonly context: ServiceQuotesApiContext;
-  readonly quote: Pick<ServiceQuoteRow, "id" | "serviceCatalogId" | "number" | "frozenTotal" | "frozenCurrency">;
-  // Regra já conhecida (teste, SSR). Sem ela, o diálogo lê o serviço do catálogo ao abrir.
-  readonly destinationRule?: DestinationRule;
+  readonly quote: Pick<ServiceQuoteRow, "id" | "serviceCatalogId">;
+  readonly canDecide: boolean;
+  readonly canEdit: boolean;
+  readonly serviceName?: string;
+  readonly workOrderLabel?: string;
   readonly onApproved: (workOrderId: string | null) => void;
-  readonly onReload: () => void;
-  // Mensagem para a tela que abriu o diálogo: "info" é aviso, "danger" é erro.
-  readonly onNotice: (text: string, tone: "info" | "danger") => void;
+  readonly onRejected: () => void;
+  /** Abre "Completar dados do orçamento" com o orçamento que a janela acabou de ler. */
+  readonly onComplete: (quote: ServiceQuoteRow) => void;
+  /** O orçamento já foi decidido por outra pessoa: a janela fecha, e a tela avisa e atualiza a lista. */
+  readonly onStale: (message: string) => void;
   readonly onClose: () => void;
 }) {
-  const [rule, setRule] = useState<DestinationRule | "loading">(destinationRule ?? "loading");
-  const [form, setForm] = useState<FormState>({});
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<ApproveFormField, string>>>({});
-  const [serverError, setServerError] = useState<string | null>(null);
-  const [blocked, setBlocked] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [focusTarget, setFocusTarget] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<ServiceQuoteRow | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [refusal, setRefusal] = useState<QuoteErrorOutcome | null>(null);
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState("");
+  const [reasonError, setReasonError] = useState<string | null>(null);
+  const [sending, setSending] = useState<"approve" | "reject" | null>(null);
 
+  const serviceName = useQuoteServiceName(context, opened.serviceCatalogId, knownServiceName);
   const yard = useWorkOrderYardOptions(context);
-
   const contextRef = useRef(context);
   contextRef.current = context;
+  const ticket = useRef(0);
 
-  // Envio com trava de envio duplo (R-A2). Um submetedor por orçamento aberto.
-  const submit = useMemo(
-    () => createApproveSubmitter({ approve: (payload) => approveServiceQuote(contextRef.current, quote.id, payload) }),
-    [quote.id],
-  );
+  const load = useCallback(async () => {
+    const current = ++ticket.current;
+    setLoadFailed(false);
+    try {
+      const fresh = await getServiceQuote(contextRef.current, opened.id);
+      if (current === ticket.current) setLoaded(fresh);
+    } catch {
+      if (current !== ticket.current) return;
+      setLoaded(null);
+      setLoadFailed(true);
+    }
+  }, [opened.id]);
 
   useEffect(() => {
-    if (destinationRule) return;
-    let cancelled = false;
-    void loadDestinationRule(() => withTimeout(getServiceItem(contextRef.current, quote.serviceCatalogId), RULE_TIMEOUT_MS)).then((loaded) => {
-      // A recusa do servidor ("exige destino") nunca é desfeita por uma leitura que chegou depois.
-      if (!cancelled) setRule((current) => (current === "loading" ? loaded : current));
-    });
+    void load();
     return () => {
-      cancelled = true;
+      ticket.current += 1;
     };
-  }, [destinationRule, quote.serviceCatalogId]);
+  }, [load]);
 
-  useEffect(() => {
-    if (!focusTarget) return;
-    focusField(focusTarget);
-    setFocusTarget(null);
-  }, [focusTarget]);
+  const approve = useMemo(() => createSubmitter((target: ServiceQuoteRow) => approveServiceQuote(contextRef.current, target)), []);
+  const reject = useMemo(
+    () => createRejectSubmitter((target: ServiceQuoteRow, text: string) => rejectServiceQuote(contextRef.current, target, text)),
+    [],
+  );
 
-  const destinationRequired = rule === "required";
-  const loadingRule = rule === "loading";
-
-  function update(key: FieldKey, value: string) {
-    setForm((current) => ({ ...current, [key]: value }));
-  }
-
-  function applyOutcome(outcome: ApproveErrorOutcome) {
-    switch (outcome.action) {
-      case "keep_open_require_destination":
-        setRule("required");
-        setServerError(outcome.message);
-        setFocusTarget(FIELD_ID.destinationAddress);
-        return;
-      case "keep_open_reload_yards":
-        setServerError(outcome.message);
-        yard.reload();
-        return;
-      case "keep_open":
-        setServerError(outcome.message);
-        return;
-      case "blocked":
-        setServerError(outcome.message);
-        setBlocked(true);
-        return;
-      case "close_and_reload":
-      case "close_and_reload_notice":
-        onNotice(outcome.message, outcome.action === "close_and_reload_notice" ? "info" : "danger");
-        onReload();
-        onClose();
-        return;
+  async function applyRefusal(outcome: QuoteErrorOutcome) {
+    if (outcome.action === "close_and_reload") {
+      onStale(outcome.message);
+      return;
     }
+    if (outcome.action === "reload_here") {
+      // Volta para os dados relidos; o motivo já digitado fica guardado.
+      setRejecting(false);
+      await load();
+    }
+    setRefusal(outcome);
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (loadingRule || blocked) return;
-    setServerError(null);
-    setSaving(true);
-    const result = await submit({ ...form, destinationRule: rule, yardId: yard.yardId });
+  async function sendApprove(target: ServiceQuoteRow) {
+    setSending("approve");
+    const result = await approve(target);
     if (result.kind === "ignored") return;
-    setSaving(false);
-    if (result.kind === "invalid") {
-      const errors: Partial<Record<ApproveFormField, string>> = {};
-      for (const message of result.errors) {
-        const field = APPROVE_FORM_MESSAGE_FIELD[message];
-        if (field && !errors[field]) errors[field] = message;
-      }
-      setFieldErrors(errors);
-      const first = APPROVE_FORM_MESSAGE_FIELD[result.errors[0]];
-      if (first) setFocusTarget(first === "yardId" ? YARD_FIELD_ID : FIELD_ID[first]);
+    if (result.kind === "done") {
+      onApproved(result.value.workOrderId);
       return;
     }
-    setFieldErrors({});
-    if (result.kind === "approved") {
-      onApproved(result.workOrderId);
-      return;
-    }
-    applyOutcome(result.outcome);
+    if (result.kind === "failed") await applyRefusal(result.outcome);
+    setSending(null);
   }
 
-  const originFields = (
-    <div style={gridStyle}>
-      <div style={fullWidth}>
-        <Field id={FIELD_ID.serviceAddress} label="Endereço de origem" value={form.serviceAddress ?? ""} onChange={(value) => update("serviceAddress", value)} />
-      </div>
-      <div style={twoThirds}>
-        <Field id={FIELD_ID.serviceCity} label="Cidade" value={form.serviceCity ?? ""} onChange={(value) => update("serviceCity", value)} />
-      </div>
-      <div style={oneThird}>
-        <Field id={FIELD_ID.serviceState} label="Estado" value={form.serviceState ?? ""} onChange={(value) => update("serviceState", value)} maxLength={2} />
-      </div>
-      <div style={oneThird}>
-        <Field id={FIELD_ID.serviceZipCode} label="CEP" value={form.serviceZipCode ?? ""} onChange={(value) => update("serviceZipCode", value)} />
-      </div>
-      <div style={oneThird}>
-        <Field id={FIELD_ID.serviceLatitude} label="Latitude" value={form.serviceLatitude ?? ""} onChange={(value) => update("serviceLatitude", value)} error={fieldErrors.serviceLatitude} inputMode="decimal" />
-      </div>
-      <div style={oneThird}>
-        <Field id={FIELD_ID.serviceLongitude} label="Longitude" value={form.serviceLongitude ?? ""} onChange={(value) => update("serviceLongitude", value)} error={fieldErrors.serviceLongitude} inputMode="decimal" />
-      </div>
-    </div>
-  );
+  async function sendReject(target: ServiceQuoteRow) {
+    setReasonError(null);
+    setSending("reject");
+    const result = await reject(target, reason);
+    if (result.kind === "ignored") return;
+    if (result.kind === "done") {
+      onRejected();
+      return;
+    }
+    if (result.kind === "invalid") {
+      setReasonError(result.errors[0]);
+      focusField(REASON_ID);
+    } else {
+      await applyRefusal(result.outcome);
+    }
+    setSending(null);
+  }
 
-  const destinationFields = (
-    <div style={gridStyle}>
-      <div style={fullWidth}>
-        <Field
-          id={FIELD_ID.destinationAddress}
-          label="Endereço de destino"
-          required={destinationRequired}
-          value={form.destinationAddress ?? ""}
-          onChange={(value) => update("destinationAddress", value)}
-          error={fieldErrors.destinationAddress}
-          helper={destinationRequired ? "Informe o endereço ou a latitude e a longitude do destino." : undefined}
-        />
-      </div>
-      <div style={twoThirds}>
-        <Field id={FIELD_ID.destinationCity} label="Cidade" value={form.destinationCity ?? ""} onChange={(value) => update("destinationCity", value)} />
-      </div>
-      <div style={oneThird}>
-        <Field id={FIELD_ID.destinationState} label="Estado" value={form.destinationState ?? ""} onChange={(value) => update("destinationState", value)} maxLength={2} />
-      </div>
-      <div style={oneThird}>
-        <Field id={FIELD_ID.destinationZipCode} label="CEP" value={form.destinationZipCode ?? ""} onChange={(value) => update("destinationZipCode", value)} />
-      </div>
-      <div style={oneThird}>
-        <Field id={FIELD_ID.destinationLatitude} label="Latitude" value={form.destinationLatitude ?? ""} onChange={(value) => update("destinationLatitude", value)} error={fieldErrors.destinationLatitude} inputMode="decimal" />
-      </div>
-      <div style={oneThird}>
-        <Field id={FIELD_ID.destinationLongitude} label="Longitude" value={form.destinationLongitude ?? ""} onChange={(value) => update("destinationLongitude", value)} error={fieldErrors.destinationLongitude} inputMode="decimal" />
-      </div>
-    </div>
-  );
+  const title = loaded && loaded.status !== "draft" ? "Dados do orçamento" : "Aprovar orçamento";
+  const close = sending ? () => undefined : onClose;
+
+  if (!loaded) {
+    return (
+      <Modal title={title} size="lg" open onClose={onClose}>
+        {loadFailed ? (
+          <div role="alert">
+            <Alert title="Não foi possível carregar o orçamento" tone="danger">
+              <Button type="button" variant="secondary" style={touchTarget} onClick={() => void load()}>
+                Tentar de novo
+              </Button>
+            </Alert>
+          </div>
+        ) : (
+          <div role="status">
+            <span className="sr-only">Carregando o orçamento…</span>
+            <Skeleton lines={6} />
+          </div>
+        )}
+      </Modal>
+    );
+  }
+
+  const quote = loaded;
+  const draft = quote.status === "draft";
+  const incomplete = quote.missingFields.length > 0;
+  const needsData = incomplete || refusal?.action === "complete";
+  const yardName = yard.yards.find((option) => option.id === quote.yardId)?.name;
+  const yardUnavailable =
+    Boolean(quote.yardId) && (yard.status === "forbidden" || (yard.status === "ready" && !yardName) || refusal?.action === "yard_unavailable");
+  const blocked = refusal?.action === "blocked";
+  const yardText = !quote.yardId ? "Não informado" : (yardName ?? (yard.status === "loading" ? "Carregando…" : "Pátio não disponível para você"));
+  const showsRefusal = refusal && refusal.action !== "yard_unavailable" && !(refusal.action === "reload_here" && incomplete);
 
   return (
-    <Modal title="Aprovar orçamento" size="lg" open onClose={saving ? () => undefined : onClose}>
-      <form onSubmit={handleSubmit} noValidate>
-        <p style={summaryStyle}>
-          {quote.number ?? "Orçamento sem número"} · Total {formatMoney(quote.frozenTotal, quote.frozenCurrency)}
-        </p>
-
-        <div style={bodyStyle}>
-          <Alert title="Será criada uma nova ordem de serviço." tone="info">
-            A ordem de serviço nasce com os endereços informados aqui e com o preço congelado deste orçamento.
-          </Alert>
-
-          {serverError ? (
-            <div role="alert">
-              <Alert title="Não foi possível aprovar" tone="danger">
-                {serverError}
-              </Alert>
-            </div>
-          ) : null}
-
-          {rule === "unknown" ? (
-            <Alert title="Não foi possível confirmar se este serviço exige destino" tone="warning">
-              Se exigir, a aprovação vai pedir o endereço de destino antes de criar a ordem de serviço.
-            </Alert>
-          ) : null}
-
-          <div style={columnsStyle}>
-            <section style={columnStyle}>
-              <h3 style={sectionTitleStyle}>Atendimento</h3>
-              <WorkOrderYardField yard={yard} id={YARD_FIELD_ID} error={yard.yardId ? null : fieldErrors.yardId} />
-              <Input
-                id={FIELD_ID.activationMode}
-                label="Modo de acionamento (opcional)"
-                value={form.activationMode ?? ""}
-                maxLength={120}
-                helper="Texto livre, até 120 caracteres."
-                onChange={(event) => update("activationMode", event.target.value)}
-              />
-            </section>
-            <section style={columnStyle}>
-              <h3 style={sectionTitleStyle}>Origem do atendimento</h3>
-              {originFields}
-            </section>
-            <section style={columnStyle}>
-              <h3 style={sectionTitleStyle}>Destino</h3>
-              {loadingRule ? (
-                <p style={statusStyle} role="status">
-                  Conferindo se este serviço exige endereço de destino…
-                </p>
-              ) : rule === "optional" ? (
-                <Accordion title="Adicionar destino">{destinationFields}</Accordion>
-              ) : (
-                destinationFields
-              )}
-            </section>
+    <Modal title={title} size="lg" open onClose={close}>
+      <div style={bodyStyle}>
+        <div style={headStyle}>
+          <div>
+            <span style={nameStyle}>{quote.number ?? "Orçamento sem número"}</span>
+            <p style={mutedStyle}>{serviceName}</p>
+          </div>
+          <div>
+            <p style={{ ...mutedStyle, textAlign: "right" }}>Total</p>
+            <strong style={totalStyle}>{formatMoney(quote.frozenTotal, quote.frozenCurrency)}</strong>
           </div>
         </div>
 
+        {showsRefusal ? (
+          <div role="alert">
+            <Alert title={refusal.action === "reload_here" ? "Confira antes de decidir" : "Não foi possível concluir"} tone={refusal.action === "reload_here" ? "warning" : "danger"}>
+              {refusal.message}
+            </Alert>
+          </div>
+        ) : null}
+        {draft && incomplete ? (
+          <Alert title={missingFieldsMessage(quote.missingFields)} tone="warning">
+            {canEdit ? "Complete os dados para poder aprovar." : "Peça a quem cria orçamentos para completar os dados."}
+          </Alert>
+        ) : null}
+        {draft && yardUnavailable ? (
+          <Alert title={YARD_UNAVAILABLE} tone="warning">
+            {canEdit ? "Escolha outro pátio em Completar dados." : "Peça ao administrador o acesso ao pátio."}
+          </Alert>
+        ) : null}
+        {draft && yard.status === "error" ? (
+          <Alert title="Não foi possível carregar os pátios." tone="danger">
+            <Button type="button" variant="secondary" style={touchTarget} onClick={yard.reload}>
+              Tentar de novo
+            </Button>
+          </Alert>
+        ) : null}
+
+        <div className="pat-ab-detail-grid">
+          <section className="pat-ab-detail-col">
+            <h3 style={columnTitleStyle}>Veículo e proprietário</h3>
+            <DetailProp label="Placa">{quote.vehiclePlate ?? "Não informada"}</DetailProp>
+            <DetailProp label="Modelo">{quote.vehicleModel ?? "Não informado"}</DetailProp>
+            <DetailProp label="Cor">{quote.vehicleColor ?? "Não informada"}</DetailProp>
+            <DetailProp label="Proprietário">{quote.ownerName ?? "Não informado"}</DetailProp>
+          </section>
+          <section className="pat-ab-detail-col">
+            <h3 style={columnTitleStyle}>Atendimento</h3>
+            <DetailProp label="Pátio">{yardText}</DetailProp>
+            <DetailProp label="Origem">{formatQuotePlace(quote, "service")}</DetailProp>
+            <DetailProp label="Destino">{formatQuotePlace(quote, "destination")}</DetailProp>
+            <DetailProp label="Acionamento">{quote.activationMode ?? "Não informado"}</DetailProp>
+            {quote.workOrderId ? <DetailProp label="Ordem de serviço">{workOrderLabel ?? "Vinculado a uma ordem de serviço"}</DetailProp> : null}
+          </section>
+          <section className="pat-ab-detail-col">
+            <h3 style={columnTitleStyle}>Valor</h3>
+            <DetailProp label="Valor unitário">{formatMoney(quote.frozenUnitPrice, quote.frozenCurrency)}</DetailProp>
+            <DetailProp label="Quantidade">{formatQuantity(quote.quantity)}</DetailProp>
+            <DetailProp label="Origem do preço">{getServiceQuotePriceSourceLabel(quote.priceSource)}</DetailProp>
+            <DetailProp label="Validade">{quote.validUntil ? formatServiceQuoteDate(quote.validUntil) : "Sem validade"}</DetailProp>
+            <DetailProp label="Observações">{quote.notes ?? "Sem observações"}</DetailProp>
+          </section>
+        </div>
+
+        {draft ? (
+          <p style={mutedStyle}>Ao aprovar, será criada uma ordem de serviço com estes dados. O valor fica registrado neste orçamento.</p>
+        ) : (
+          <div className="pat-ab-detail-col">
+            <DetailProp label="Situação">{getServiceQuoteStatusLabel(quote.status)}</DetailProp>
+            {quote.status === "rejected" ? <DetailProp label="Motivo da recusa">{quote.rejectionReason ?? "Motivo não registrado"}</DetailProp> : null}
+            {quote.rejectedAt ? <DetailProp label="Recusado em">{formatServiceQuoteDate(quote.rejectedAt)}</DetailProp> : null}
+          </div>
+        )}
+      </div>
+
+      {draft && canDecide ? (
         <footer style={footerStyle}>
-          <Button type="button" variant="ghost" style={touchTarget} onClick={onClose} disabled={saving}>
-            Cancelar
-          </Button>
-          <Button type="submit" style={touchTarget} disabled={saving || loadingRule || blocked || !yard.canSubmit}>
-            {saving ? "Aprovando…" : "Aprovar"}
-          </Button>
+          {rejecting ? (
+            <>
+              <label className="ui-field">
+                <span>Motivo da recusa *</span>
+                <textarea
+                  id={REASON_ID}
+                  className="ui-input"
+                  style={reasonStyle}
+                  value={reason}
+                  maxLength={500}
+                  autoFocus
+                  aria-required
+                  aria-invalid={reasonError ? true : undefined}
+                  aria-describedby={reasonError ? `${REASON_ID}-error` : undefined}
+                  onChange={(event) => setReason(event.target.value)}
+                />
+                {reasonError ? (
+                  <small id={`${REASON_ID}-error`} className="form-error" role="alert">
+                    {reasonError}
+                  </small>
+                ) : null}
+              </label>
+              <div style={actionsStyle}>
+                <Button type="button" variant="ghost" style={touchTarget} disabled={sending !== null} onClick={() => { setRejecting(false); setReasonError(null); }}>
+                  Voltar
+                </Button>
+                <Button type="button" variant="danger" style={touchTarget} disabled={sending !== null || blocked} onClick={() => void sendReject(quote)}>
+                  {sending === "reject" ? "Recusando…" : "Confirmar recusa"}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div style={actionsStyle}>
+              <Button type="button" variant="secondary" style={touchTarget} disabled={sending !== null || blocked} onClick={() => setRejecting(true)}>
+                Recusar
+              </Button>
+              {canEdit && (needsData || yardUnavailable) ? (
+                <Button type="button" variant={needsData ? "primary" : "secondary"} style={touchTarget} disabled={sending !== null} onClick={() => onComplete(quote)}>
+                  Completar dados
+                </Button>
+              ) : null}
+              {!needsData ? (
+                <Button type="button" style={touchTarget} disabled={sending !== null || blocked || yardUnavailable || yard.status !== "ready"} onClick={() => void sendApprove(quote)}>
+                  {sending === "approve" ? "Aprovando…" : "Aprovar"}
+                </Button>
+              ) : null}
+            </div>
+          )}
         </footer>
-      </form>
+      ) : null}
     </Modal>
   );
 }
 
-function Field({
-  id,
-  label,
-  value,
-  onChange,
-  error,
-  required,
-  helper,
-  maxLength,
-  inputMode,
-}: {
-  readonly id: string;
-  readonly label: string;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly error?: string;
-  readonly required?: boolean;
-  readonly helper?: string;
-  readonly maxLength?: number;
-  readonly inputMode?: "decimal";
-}) {
-  return (
-    <div>
-      <Input
-        id={id}
-        label={required ? `${label} *` : label}
-        value={value}
-        helper={helper}
-        required={required}
-        maxLength={maxLength}
-        inputMode={inputMode}
-        aria-required={required || undefined}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
-        onChange={(event) => onChange(event.target.value)}
-      />
-      {error ? (
-        <small className="form-error" id={`${id}-error`}>
-          {error}
-        </small>
-      ) : null}
-    </div>
-  );
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("timeout")), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-}
-
 function focusField(id: string) {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
-  const element = document.getElementById(id);
-  if (element && typeof (element as HTMLElement).focus === "function") {
-    (element as HTMLElement).focus();
-  }
+  (document.getElementById(id) as HTMLElement | null)?.focus?.();
 }

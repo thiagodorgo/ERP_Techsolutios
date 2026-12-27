@@ -35,10 +35,13 @@ export class RlsUserAccessScopeRepository {
   }
 
   // B-USUARIOS-POR-PATIO — o mesmo alcance, de muitas pessoas de uma vez: quatro leituras numa transação, seja qual for o
-  // número de pessoas. As regras são as mesmas funções da leitura de uma pessoa. As consultas ficam no próprio callback:
-  // a guarda T13 só reconhece ali o contexto da organização.
-  readEffectiveReachForTenantUsers(userIds: readonly string[], tenantId: string): Promise<ReadonlyMap<string, EffectiveUserAccessScope>> {
-    return withTenantRls(this.client, tenantId, async (tx) => {
+  // número de pessoas. A edição de líder reutiliza a transação da equipe, já sob o contexto da organização.
+  readEffectiveReachForTenantUsers(
+    userIds: readonly string[],
+    tenantId: string,
+    transaction?: Prisma.TransactionClient,
+  ): Promise<ReadonlyMap<string, EffectiveUserAccessScope>> {
+    const read = async (tx: Prisma.TransactionClient) => {
       const ids = [...userIds];
       const persisted = await tx.userAccessScope.findMany({
         where: { tenant_id: tenantId, user_id: { in: ids } },
@@ -66,7 +69,8 @@ export class RlsUserAccessScopeRepository {
           effectiveReachFromRows(canonicalScopeRows({ tenantId, userId, scopes, yards }), administrators.has(userId)),
         ]),
       );
-    });
+    };
+    return transaction ? read(transaction) : withTenantRls(this.client, tenantId, read);
   }
 }
 

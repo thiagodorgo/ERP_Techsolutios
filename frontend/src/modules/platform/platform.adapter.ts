@@ -32,6 +32,7 @@ export function updatePlatformTenantStatusFromApi(tenantId: string, input: Updat
 export function listPlatformTenantModulesFromApi(tenantId: string) { return apiData<PlatformModule[]>(`/platform/tenants/${encodeURIComponent(tenantId)}/modules`); }
 export function updatePlatformTenantModulesFromApi(tenantId: string, enabledModules: string[]) { return apiData<PlatformModule[]>(`/platform/tenants/${encodeURIComponent(tenantId)}/modules`, { method: "PATCH", body: { enabledModules } }); }
 export function createTenantAdminUserFromApi(tenantId: string, input: CreateTenantAdminInput) { return apiData<CreateTenantAdminResult>(`/platform/tenants/${encodeURIComponent(tenantId)}/admin-user`, { method: "POST", body: input }); }
+export function resendTenantAdminInvitationFromApi(tenantId: string, userId: string) { return apiData<{ readonly accepted: boolean }>(`/platform/tenants/${encodeURIComponent(tenantId)}/admin-user/${encodeURIComponent(userId)}/invite`, { method: "POST" }); }
 export function listPlatformEconomicGroupsFromApi() { return apiData<PlatformEconomicGroup[]>("/platform/billing/economic-groups"); }
 export function listPlatformPlansFromApi() { return apiData<PlatformCatalogPlan[]>("/platform/billing/plans"); }
 export type PlatformSubscriptionPresence = "absent" | "present";

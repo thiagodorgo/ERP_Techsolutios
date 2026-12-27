@@ -61,3 +61,32 @@ export async function acquireNamedLockExclusive(
 ): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
 }
+
+// Travas de outras famílias usam chave de 64 bits com nome próprio.
+export async function acquireScopedTransactionLock(
+  tx: Prisma.TransactionClient,
+  key: string,
+  mode: "shared" | "exclusive",
+): Promise<void> {
+  if (mode === "shared") {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0))`;
+  } else {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  }
+}
+
+// A trava de placa preserva o espaço de chaves com dois inteiros usado pela criação de identidade.
+export async function acquireVehiclePlateLock(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  plateKey: string,
+): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tenantId}), hashtext(${plateKey}))`;
+}
+
+// Família subscription_usage:<organização>:<AAAA-MM>: o fechamento tenta sem esperar a medição.
+export async function tryAcquireNamedLockExclusive(tx: Prisma.TransactionClient, key: string): Promise<boolean> {
+  const [result] = await tx.$queryRaw<Array<{ locked: boolean }>>`
+    SELECT pg_try_advisory_xact_lock(hashtext(${key})) AS locked`;
+  return result?.locked === true;
+}

@@ -135,7 +135,12 @@ async function seedYard(tenantId: string): Promise<string> {
 }
 
 async function seedFiscalConfig(tenantId: string, yardId: string, userId: string): Promise<FiscalConfig> {
-  const [classification] = await admin.$queryRaw<Array<{ id: string }>>`
+  // A classificação é da organização. Os vários cenários no mesmo tenant dividem o cadastro.
+  const existing = await admin.fiscalServiceClassification.findFirst({
+    where: { tenant_id: tenantId, service_code: "06.04", status: "ACTIVE", legacy_duplicate: false },
+    select: { id: true },
+  });
+  const [classification] = existing ? [existing] : await admin.$queryRaw<Array<{ id: string }>>`
     INSERT INTO fiscal_service_classifications (tenant_id, service_code, description, is_withheld, is_cte, status, approved_by, approved_at, created_by, updated_by)
     VALUES (${tenantId}::uuid, '06.04', 'Estadia e remocao de veiculos', false, false, 'ACTIVE', ${userId}::uuid, now(), ${userId}::uuid, ${userId}::uuid)
     RETURNING id`;
@@ -337,7 +342,7 @@ async function setupEntryCorrection(tenantId: string) {
 
   async function createProcessAt(entry: Date, asOf: Date): Promise<string> {
     const process = await impound.create(creator as never, withSeededVehicleType(creator, {
-      vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata",
+      owner_name: "Proprietario de teste", vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`, vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata",
       removal_document_number: `REM-${randomUUID().slice(0, 8)}`,
       yard_id: yardId, profile_id: profileId, origin_authority: "Autoridade solicitante",
       vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria de recepção",
@@ -394,7 +399,7 @@ async function snapshot(tenantId: string, processId: string): Promise<Record<str
 
 const TEARDOWN_TABLES = [
   "release_authority_reversals", "release_authority_decisions", "release_requirement_checks",
-  "impound_presentations", "impound_releases", "impound_manual_settlement_lines", "impound_manual_settlements",
+  "impound_presentation_versions", "impound_presentations", "impound_releases", "impound_manual_settlement_lines", "impound_manual_settlements",
   "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "financial_accounts",
   "fiscal_documents", "process_party_roles", "process_charges", "impound_outbox_events",
   "daily_accrual_runs", "impound_late_entry_grants", "impound_daily_suspensions", "authority_removal_requests",

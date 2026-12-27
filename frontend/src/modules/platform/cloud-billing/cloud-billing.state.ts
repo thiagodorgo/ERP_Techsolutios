@@ -28,6 +28,7 @@ import {
   type FxMonth,
   type GlobalJson,
   type GroupLineJson,
+  type GroupManagerSummary,
   type OverviewWarning,
   type TenantAllocationLine,
   type TenantLineJson,
@@ -148,6 +149,8 @@ export type GroupRow = {
   readonly memberSince: Readonly<Record<string, string>>;
   /** Agendamentos deste grupo ("X entra em <data>"); `null` = os detalhes não carregaram. */
   readonly scheduled: readonly { readonly tenantName: string; readonly validFrom: string }[] | null;
+  /** O gestor do grupo (`value: null` = "Em formação"); `null` = os detalhes não carregaram, ou a linha é "Sem grupo". */
+  readonly manager: { readonly value: GroupManagerSummary | null } | null;
 };
 
 export type SeriesPoint = {
@@ -383,7 +386,7 @@ export function buildCloudBillingView(input: CloudBillingViewInput): CloudBillin
       const memberSince: Record<string, string> = {};
       for (const member of detail?.members ?? []) if (member.validFrom <= today) memberSince[member.tenantId] = member.validFrom;
       const scheduled = line.groupId === null ? [] : detail ? detail.members.filter((member) => member.validFrom > today).map((member) => ({ tenantName: member.tenantName, validFrom: member.validFrom })) : null;
-      return { rowId: groupRowId(line.groupId), line, members, payers: members.filter((member) => member.subscriptionAmount !== null), memberSince, scheduled };
+      return { rowId: groupRowId(line.groupId), line, members, payers: members.filter((member) => member.subscriptionAmount !== null), memberSince, scheduled, manager: detail ? { value: detail.manager } : null };
     })
     .filter((row) => !query || searchText(row.line.groupName ?? "Sem grupo").includes(query) || row.members.some((member) => searchText(member.tenantName).includes(query)));
 

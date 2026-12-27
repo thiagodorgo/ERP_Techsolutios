@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -53,6 +54,8 @@ async function organization() {
   await admin.$executeRawUnsafe("INSERT INTO tenants (id,name,slug) VALUES ($1::uuid,$2,$3),($4::uuid,$5,$6)",
     source, "Fonte m0505 atômico", `m0505af-${suffix}`, tenant, "Organização m0505 atômico", `m0505a-${suffix}`);
   await admin.$executeRawUnsafe("INSERT INTO users (id,tenant_id,name,email) VALUES ($1::uuid,$2::uuid,'Usuária atômica',$3)", user, tenant, `m0505a-${suffix}@example.test`);
+  await admin.$executeRawUnsafe("INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by,updated_at) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid,now())", tenant, user);
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: tenant, userId: user, actorUserId: user, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   await admin.$executeRawUnsafe("INSERT INTO economic_group_members (tenant_id,group_id,valid_from) VALUES ($1::uuid,$3::uuid,'2026-01-01'),($2::uuid,$3::uuid,'2026-01-01')", source, tenant, group);
   await admin.$executeRawUnsafe("INSERT INTO economic_group_fiscal_sources (group_id,source_tenant_id) VALUES ($1::uuid,$2::uuid)", group, source);
   const approver = randomUUID();
@@ -78,7 +81,8 @@ async function organization() {
       tenant_id: tenant, source_system: sourceSystem, source_table: "patios", source_key: String(index + 1), source_key_normalized: String(index + 1),
       target_model: "Yard", target_id: yard, relation_type: "1:1", import_batch_id: batch,
     } });
-    const recipient = await payouts.createRecipient(actor, { yardId: yard, displayName: `Recebedor atômico ${index + 1}` });
+    const recipient = await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yard, displayName: `Recebedor atômico ${index + 1}`, paymentAccountRef: "conta-sintetica" });
+    await payouts.confirmRecipientAccount(actor, recipient.id, "conta-opaca");
     profiles.push((await payouts.publishYardPayoutProfile(actor, {
       yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: recipient.id, percentage: "100" }],
     })).id);

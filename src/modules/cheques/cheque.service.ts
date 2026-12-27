@@ -76,6 +76,7 @@ import {
   parseOptionalNotes,
   parseRequiredUuid,
   readOptionalBoolean,
+  validateChequeSettlement,
   resolveCurrency,
 } from "./cheque.validators.js";
 
@@ -186,6 +187,7 @@ export class ChequeService {
     const direction = parseDirection(body.direction);
     const amount = parseAmount(body.amount);
     const titleId = parseNullableUuid(body.title_id ?? body.titleId, "titleId") ?? undefined;
+    const settlement = validateChequeSettlement(parseOptionalDueDate(body.due_date ?? body.dueDate), body.is_sight ?? body.isSight);
     const input = {
       tenantId: actor.tenantId,
       accountId: account.id,
@@ -195,7 +197,7 @@ export class ChequeService {
       bank: parseBank(body.bank),
       amount,
       currency,
-      dueDate: parseOptionalDueDate(body.due_date ?? body.dueDate),
+      ...settlement,
       notes: parseOptionalNotes(body.notes),
       createdBy: actor.userId,
       updatedBy: actor.userId,
@@ -231,6 +233,11 @@ export class ChequeService {
     // due_date é NULÁVEL (null explícito limpa): escolher a chave por PRESENÇA, não por `??` — senão
     // {due_date: null} colapsaria para o alias camel undefined e o "limpar" seria silenciosamente ignorado.
     const dueDateRaw = body.due_date !== undefined ? body.due_date : body.dueDate;
+    const sightRaw = body.is_sight !== undefined ? body.is_sight : body.isSight;
+    // Cheques anteriores ao cadastro obrigatório podem ter os dois campos vazios.
+    const settlement = dueDateRaw !== undefined || sightRaw !== undefined
+      ? validateChequeSettlement(dueDateRaw !== undefined ? parseNullableDueDate(dueDateRaw) : current.dueDate, sightRaw !== undefined ? sightRaw : current.isSight, true)
+      : undefined;
     const titleIdRaw = body.title_id !== undefined ? body.title_id : body.titleId;
     const parsedTitleId = parseNullableUuid(titleIdRaw, "titleId");
     // O mesmo título que já está lá não é mudança de vínculo (nada a validar nem a privilegiar).
@@ -249,7 +256,8 @@ export class ChequeService {
       chequeNumber: body.cheque_number !== undefined || body.chequeNumber !== undefined ? parseChequeNumber(body.cheque_number ?? body.chequeNumber) : undefined,
       bank: body.bank !== undefined ? parseBank(body.bank) : undefined,
       titleId,
-      dueDate: parseNullableDueDate(dueDateRaw),
+      dueDate: settlement ? settlement.dueDate ?? null : undefined,
+      isSight: settlement?.isSight,
       notes: parseNullableNotes(body.notes),
       updatedBy: actor.userId,
     };
@@ -448,23 +456,34 @@ export class ChequeService {
     await ctx.assertPeriodOpenShared(input.competencia, entryPeriodClosedError);
     // B-GRV-FIN-DEADLOCK — ordem única: título → cheque → conta → INSERT, a mesma da baixa. O CAS do título lido garante que
     // o cheque continua ligado ao título que foi travado: desvinculado no meio → 0 linhas → 409, nada gravado.
-    if (cheque.titleId !== undefined) {
-      const readTitle = await ctx.titles.findById(actor.tenantId, cheque.titleId);
-      const title = await ctx.titles.findByIdForUpdate(actor.tenantId, cheque.titleId);
+    const titleId = cheque.titleId;
+    let readTitle: FinancialTitle | undefined;
+    let title: FinancialTitle | undefined;
+    if (titleId !== undefined) {
+      readTitle = await ctx.titles.findById(actor.tenantId, titleId);
+      title = await ctx.titles.findByIdForUpdate(actor.tenantId, titleId);
       // §4.2-6 — compensar e devolver têm a mesma recusa, antes de qualquer escrita.
       if (title !== undefined && title.deletedAt == null && !canSeeFinancialRow(scope, title.yardId)) throw chequeTitleYardPendingError();
-      const refreshed = await ctx.cheques.findById(actor.tenantId, cheque.id);
-      if (!refreshed || refreshed.deletedAt != null || !canSeeFinancialRow(scope, refreshed.yardId)) throw chequeNotFoundError();
-      if (refreshed.titleId !== cheque.titleId) throw transitionConflictError();
-      if (refreshed.yardId !== cheque.yardId) {
-        movingYardId = await this.resolveChequeYard(actor, refreshed.accountId, refreshed.yardId ?? input.yardId);
-      }
-      if (!canSeeFinancialRow(scope, movingYardId)) throw chequeNotFoundError();
-      if (this.yardAccess !== undefined && title !== undefined) {
-        assertMoneyYardAfterLock({ readTitleYardId: readTitle?.yardId, lockedTitleYardId: title.yardId, requestedYardId: refreshed.yardId ?? input.yardId, moneyYardId: movingYardId, mismatchError: invalidTitleReferenceError });
-      }
-      cheque = refreshed;
     }
+
+    const refreshed = titleId === undefined
+      ? await ctx.cheques.findByIdForUpdate(actor.tenantId, cheque.id)
+      : await ctx.cheques.findById(actor.tenantId, cheque.id);
+    if (!refreshed || refreshed.deletedAt != null || !canSeeFinancialRow(scope, refreshed.yardId)) throw chequeNotFoundError();
+    if (refreshed.titleId !== titleId) throw transitionConflictError();
+    const yardChanged = refreshed.yardId !== cheque.yardId;
+    if (yardChanged) {
+      movingYardId = await this.resolveChequeYard(actor, refreshed.accountId, refreshed.yardId ?? input.yardId);
+    }
+    if (!canSeeFinancialRow(scope, movingYardId)) throw chequeNotFoundError();
+    if (this.yardAccess !== undefined && title !== undefined) {
+      assertMoneyYardAfterLock({ readTitleYardId: readTitle?.yardId, lockedTitleYardId: title.yardId, requestedYardId: refreshed.yardId ?? input.yardId, moneyYardId: movingYardId, mismatchError: invalidTitleReferenceError });
+    }
+    // A resolução do pátio novo já valida o vínculo. Na compensação avulsa, confira também o pátio que ficou igual.
+    if (titleId === undefined && !yardChanged && input.toStatus === "cleared") {
+      await this.assertAccountServesChequeYard(actor, { ...refreshed, yardId: movingYardId }, ctx);
+    }
+    cheque = refreshed;
 
     const reserved = await ctx.cheques.transition({
       tenantId: actor.tenantId,
@@ -692,9 +711,10 @@ export class ChequeService {
 
   // §3.2 do carimbo — conta que deixou de servir ao pátio não volta a receber: compensar cheque de um pátio numa conta sem
   // vínculo com ele é recusado, venha antes ou depois da marcação. A devolução não passa aqui: ela desfaz na mesma conta.
-  private async assertAccountServesChequeYard(actor: ChequeActorContext, cheque: Cheque): Promise<void> {
+  private async assertAccountServesChequeYard(actor: ChequeActorContext, cheque: Cheque, ctx?: FinancialUowContext): Promise<void> {
     if (this.yardAccess === undefined || cheque.yardId === undefined) return;
-    const linked = await this.yardAccess.linkedYardIds(actor.tenantId, cheque.accountId);
+    const linked = await (ctx?.linkedAccountYardIds?.(cheque.accountId)
+      ?? this.yardAccess.linkedYardIds(actor.tenantId, cheque.accountId));
     if (!linked.includes(cheque.yardId.toLowerCase())) throw accountNotLinkedToYardError();
   }
 

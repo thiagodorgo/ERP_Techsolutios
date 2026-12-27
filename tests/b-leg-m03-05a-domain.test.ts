@@ -52,8 +52,10 @@ function resetAll(): void {
 const IN_RELEASE = { processStatus: "RELEASE_IN_PROGRESS", activeReleaseKind: "STANDARD" as const };
 
 function fakeRepository(state: { processStatus: string; activeReleaseKind?: "STANDARD" | "FOR_REPAIR" } | undefined, dueCents = 35_000) {
+  const yardId = randomUUID();
   return new InMemoryImpoundPaymentRepository({
-    processState: async () => state,
+    findYardAccount: async () => ({ status: "active", isActive: true, currency: "BRL" }),
+    processState: async () => state && { ...state, yardId },
     settleableDue: async () => ({ dueCents, overAccruedUnreconciled: false, currency: "BRL" }),
   });
 }

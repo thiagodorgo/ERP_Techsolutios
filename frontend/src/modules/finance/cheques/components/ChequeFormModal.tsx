@@ -4,11 +4,12 @@ import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import { parseMoneyInput, titleOpenBalance } from "../../entries/useFinanceActions";
 import { useFinancialTitles } from "../../titles/useFinancialTitles";
 import { directionLabel } from "../cheque-actions";
+import type { ChequeErrorField } from "../cheque-errors";
 import { formatMoney } from "../cheque-cash-impact";
 import type { Cheque, ChequeDirection, EditChequePayload, RegisterChequePayload } from "../cheques.types";
 
 // B-SAN3-24 (24a) — registrar e editar cheque. REGISTRAR (`POST /cheques`): conta ativa, direção, número, banco, valor,
-// "bom para", observações e título opcional (o servidor exige valor IGUAL ao saldo em aberto do título). EDITAR
+// a liquidação ("À vista" ou "Bom para" com data — F17), observações e título opcional (o servidor exige valor IGUAL ao saldo em aberto do título). EDITAR
 // (`PATCH /cheques/:id`, só registrado): o servidor só altera número, banco, "bom para", observações e o 1º vínculo;
 // valor, conta e direção ele ignora com 200 (N-04 da crítica r2), por isso aqui eles aparecem só para leitura e nunca vão
 // no corpo. Cheque já vinculado não manda `title_id` (R-VINCULO (iv)): tirar ou trocar o título é do Financeiro.
@@ -16,11 +17,20 @@ import type { Cheque, ChequeDirection, EditChequePayload, RegisterChequePayload 
 const field: CSSProperties = { display: "grid", gap: 5, fontSize: 12, fontWeight: 700, color: "#334155" };
 const input: CSSProperties = { font: "inherit", fontWeight: 400, fontSize: 13, border: "1px solid #CBD5E1", borderRadius: 8, padding: "8px 10px", minHeight: 38 };
 
-function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+function FieldError({ text }: { readonly text: string | null }) {
+  return text ? (
+    <span role="alert" style={{ color: "var(--color-status-danger)", fontSize: 12, fontWeight: 700 }}>
+      {text}
+    </span>
+  ) : null;
+}
+
+function Field({ label, children, error, name }: { readonly label: string; readonly children: ReactNode; readonly error?: string | null; readonly name?: string }) {
   return (
-    <label style={field}>
+    <label style={field} data-campo={name}>
       {label}
       {children}
+      <FieldError text={error ?? null} />
     </label>
   );
 }
@@ -34,6 +44,9 @@ function ReadOnly({ label, value }: { readonly label: string; readonly value: st
   );
 }
 
+/** "" = nada escolhido (cheque novo, ou antigo sem liquidação): a tela nunca presume "à vista". */
+type Settlement = "" | "sight" | "date";
+
 export type ChequeFormSubmit =
   | { readonly mode: "register"; readonly payload: RegisterChequePayload }
   | { readonly mode: "edit"; readonly chequeId: string; readonly payload: EditChequePayload };
@@ -43,6 +56,7 @@ export function ChequeFormModal({
   accounts,
   busy,
   message,
+  field: errorField = null,
   onSubmit,
   onCancel,
 }: {
@@ -51,6 +65,8 @@ export function ChequeFormModal({
   readonly accounts: readonly FinancialAccount[];
   readonly busy: boolean;
   readonly message: string | null;
+  /** Campo a que a recusa do servidor (`message`) se refere. */
+  readonly field?: ChequeErrorField | null;
   readonly onSubmit: (submit: ChequeFormSubmit) => void;
   readonly onCancel: () => void;
 }) {
@@ -62,9 +78,12 @@ export function ChequeFormModal({
   const [bank, setBank] = useState(cheque?.bank ?? "");
   const [amount, setAmount] = useState("");
   const [dueDate, setDueDate] = useState(cheque?.dueDate ?? "");
+  const initialSettlement: Settlement = cheque?.isSight ? "sight" : cheque?.dueDate ? "date" : "";
+  const [settlement, setSettlement] = useState<Settlement>(initialSettlement);
   const [notes, setNotes] = useState(cheque?.notes ?? "");
   const [titleId, setTitleId] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
+  const [settlementError, setSettlementError] = useState<string | null>(null);
 
   const linkable = !editing || cheque.titleId === null;
   const titleDirection = direction === "received" ? "receivable" : "payable";
@@ -74,13 +93,20 @@ export function ChequeFormModal({
 
   function submit() {
     setLocalError(null);
+    setSettlementError(null);
     if (number.trim() === "" || bank.trim() === "") return setLocalError("Informe o número e o banco do cheque.");
+    if (settlement === "") return setSettlementError("Escolha À vista ou Bom para.");
+    if (settlement === "date" && dueDate === "") return setSettlementError("Informe a data do Bom para.");
     if (editing) {
+      // Edição manda SÓ o que mudou. A liquidação vai sempre aos pares: o servidor junta o que falta com o que está
+      // gravado e recusaria "à vista" junto com a data antiga.
+      const settlementChanged = settlement !== initialSettlement || (settlement === "date" && dueDate !== cheque.dueDate);
+      const nextNotes = notes.trim() === "" ? null : notes.trim();
       const payload: EditChequePayload = {
-        cheque_number: number.trim(),
-        bank: bank.trim(),
-        due_date: dueDate === "" ? null : dueDate,
-        notes: notes.trim() === "" ? null : notes.trim(),
+        ...(number.trim() !== cheque.chequeNumber ? { cheque_number: number.trim() } : {}),
+        ...(bank.trim() !== cheque.bank ? { bank: bank.trim() } : {}),
+        ...(settlementChanged ? { is_sight: settlement === "sight", due_date: settlement === "date" ? dueDate : null } : {}),
+        ...(nextNotes !== cheque.notes ? { notes: nextNotes } : {}),
         ...(linkable && titleId ? { title_id: titleId } : {}),
       };
       return onSubmit({ mode: "edit", chequeId: cheque.id, payload });
@@ -94,7 +120,7 @@ export function ChequeFormModal({
       cheque_number: number.trim(),
       bank: bank.trim(),
       amount: value,
-      ...(dueDate ? { due_date: dueDate } : {}),
+      ...(settlement === "sight" ? { is_sight: true as const } : { due_date: dueDate }),
       ...(notes.trim() ? { notes: notes.trim() } : {}),
       ...(titleId ? { title_id: titleId } : {}),
     };
@@ -109,7 +135,7 @@ export function ChequeFormModal({
         submit();
       }}
     >
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12, alignItems: "start" }}>
         {editing ? (
           <>
             <ReadOnly label="Conta" value={accountName(cheque.accountId)} />
@@ -142,22 +168,51 @@ export function ChequeFormModal({
             </Field>
           </>
         )}
-        <Field label="Número do cheque">
-          <input style={input} value={number} maxLength={40} onChange={(event) => setNumber(event.currentTarget.value)} />
+        <Field label="Número do cheque" name="numero" error={errorField === "number" ? message : null}>
+          <input style={input} name="cheque_number" aria-invalid={errorField === "number"} value={number} maxLength={40} onChange={(event) => setNumber(event.currentTarget.value)} />
         </Field>
         <Field label="Banco">
-          <input style={input} value={bank} maxLength={120} onChange={(event) => setBank(event.currentTarget.value)} />
+          <input style={input} name="bank" value={bank} maxLength={120} onChange={(event) => setBank(event.currentTarget.value)} />
         </Field>
         {editing ? (
           <ReadOnly label="Valor" value={formatMoney(cheque.amount)} />
         ) : (
           <Field label="Valor (R$)">
-            <input style={input} value={amount} inputMode="decimal" placeholder="0,00" onChange={(event) => setAmount(event.currentTarget.value)} />
+            <input style={input} name="amount" value={amount} inputMode="decimal" placeholder="0,00" onChange={(event) => setAmount(event.currentTarget.value)} />
           </Field>
         )}
-        <Field label="Bom para">
-          <input style={input} type="date" value={dueDate} onChange={(event) => setDueDate(event.currentTarget.value)} />
-        </Field>
+        <fieldset data-campo="liquidacao" style={{ ...field, border: 0, margin: 0, padding: 0, alignContent: "start" }}>
+          <legend style={{ padding: 0, marginBottom: 5 }}>Liquidação</legend>
+          <div style={{ display: "flex", gap: 16, minHeight: 38, alignItems: "center" }}>
+            {(
+              [
+                ["sight", "À vista"],
+                ["date", "Bom para"],
+              ] as const
+            ).map(([value, label]) => (
+              <label key={value} style={{ display: "inline-flex", gap: 6, alignItems: "center", fontWeight: 400, fontSize: 13 }}>
+                <input
+                  type="radio"
+                  name="settlement"
+                  value={value}
+                  aria-required
+                  checked={settlement === value}
+                  onChange={() => {
+                    setSettlement(value);
+                    setSettlementError(null);
+                  }}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+          <FieldError text={settlementError ?? (errorField === "settlement" ? message : null)} />
+        </fieldset>
+        {settlement === "date" ? (
+          <Field label="Bom para (data)">
+            <input style={input} type="date" name="due_date" aria-required value={dueDate} onChange={(event) => setDueDate(event.currentTarget.value)} />
+          </Field>
+        ) : null}
       </div>
       {linkable ? (
         <Field label="Título (opcional — o cheque baixa o título ao compensar)">
@@ -186,12 +241,13 @@ export function ChequeFormModal({
         <textarea style={{ ...input, resize: "vertical" }} rows={2} maxLength={2000} value={notes} onChange={(event) => setNotes(event.currentTarget.value)} />
       </Field>
       {editing ? <p style={{ margin: 0, fontSize: 12, color: "#64748B" }}>Valor, conta e direção não mudam depois do registro.</p> : null}
-      {localError || message ? (
+      {localError || (message && !errorField) ? (
         <p role="alert" className="pat-banner pat-banner--error" style={{ margin: 0 }}>
           {localError ?? message}
         </p>
       ) : null}
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+      {/* Pregado no pé da janela: com a tela baixa o corpo rola, o botão fica à vista. */}
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, position: "sticky", bottom: 0, zIndex: 1, padding: "8px 0 2px", background: "var(--surface-panel)" }}>
         <button type="button" className="pat-btn" onClick={onCancel} disabled={busy}>
           Voltar
         </button>

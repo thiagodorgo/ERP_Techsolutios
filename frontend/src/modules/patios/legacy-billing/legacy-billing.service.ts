@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { ApiError, apiBlobRequest, apiRequest } from "../../../services/api/client";
+import { ApiError, apiBlobRequest, apiRequest, type ApiErrorMixedCharge } from "../../../services/api/client";
 import {
   EMPTY_LEGACY_QUEUE,
   type LegacyBillingApiContext,
@@ -39,6 +39,8 @@ export class LegacyBillingError extends Error {
     readonly reason: string | null,
     /** A resposta não chegou ou o servidor falhou no meio: não se sabe se gravou. */
     readonly outcomeUnknown: boolean,
+    /** A cobrança digitada a confirmar como outro serviço. */
+    readonly mixedCharge?: ApiErrorMixedCharge,
   ) {
     super(legacyBillingErrorMessage(reason, status));
     this.name = "LegacyBillingError";
@@ -59,6 +61,10 @@ export function legacyBillingErrorMessage(reason: string | null, status: number)
       return "Este veículo veio do arquivo antigo e ainda aguarda a decisão sobre a conferência. Por enquanto não dá para registrar.";
     case "legacy_billed_period_entry_missing":
       return "Este veículo está sem data de entrada. Corrija a entrada no dossiê e volte aqui.";
+    case "legacy_mixed_charge_repeated":
+      return "Este serviço já aparece como cobrança digitada ou do catálogo. Corrija a quantidade do serviço e tire a cobrança repetida.";
+    case "legacy_mixed_charge_needs_confirmation":
+      return "Confirme se a cobrança digitada é de outro serviço.";
     case "legacy_other_charges_still_open":
       return "Ainda há cobrança lançada na conferência anterior. Estorne essa cobrança na guia de débitos antes de responder que não ficou nenhuma.";
     case "removal_already_charged":
@@ -93,7 +99,7 @@ export function legacyBillingErrorMessage(reason: string | null, status: number)
 function rethrow(error: unknown): never {
   if (error instanceof LegacyBillingError) throw error;
   if (error instanceof ApiError) {
-    throw new LegacyBillingError(error.status, error.reason ?? null, error.status >= 500 || error.status === 408);
+    throw new LegacyBillingError(error.status, error.reason ?? null, error.status >= 500 || error.status === 408, error.mixedCharge);
   }
   // Queda de rede, tempo esgotado ou resposta ilegível: a mensagem técnica do navegador nunca chega à tela.
   throw new LegacyBillingError(0, null, true);

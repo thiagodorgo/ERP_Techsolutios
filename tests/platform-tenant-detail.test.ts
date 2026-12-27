@@ -26,8 +26,8 @@ const SEEDS: readonly InMemoryPlatformTenantDetailSeed[] = [
     modules: ["dashboard", "users"],
     createdAt: new Date("2026-01-01T00:00:00.000Z"),
     users: [
-      { name: "Ana Admin", email: "ana@org-a.example.com", roles: ["tenant_admin"], status: "active" },
-      { name: "Bruno Finan", email: "bruno@org-a.example.com", roles: ["finance", "manager"], status: "inactive" },
+      { id: "user-a", name: "Ana Admin", email: "ana@org-a.example.com", roles: ["tenant_admin"], status: "active" },
+      { id: "user-b", name: "Bruno Finan", email: "bruno@org-a.example.com", roles: ["finance", "manager"], status: "inactive" },
     ],
   },
   {
@@ -36,7 +36,7 @@ const SEEDS: readonly InMemoryPlatformTenantDetailSeed[] = [
     slug: "org-b",
     status: "inactive",
     modules: ["dashboard"],
-    users: [{ name: "Carla B", email: "carla@org-b.example.com", roles: ["tenant_admin"], status: "active" }],
+    users: [{ id: "user-c", name: "Carla B", email: "carla@org-b.example.com", roles: ["tenant_admin"], status: "active" }],
   },
 ];
 
@@ -66,6 +66,7 @@ test("GET /platform/tenants/:id/detail returns the real org detail to a platform
     // Usuários DA org (PII by-design), com rótulo PT-BR do papel (§3) — nunca termo técnico.
     assert.equal(response.body.data.users.length, 2);
     const ana = response.body.data.users.find((u: { email: string }) => u.email === "ana@org-a.example.com");
+    assert.equal(ana.id, "user-a");
     assert.equal(ana.roleLabel, "Administrador");
     const bruno = response.body.data.users.find((u: { email: string }) => u.email === "bruno@org-a.example.com");
     assert.equal(bruno.roleLabel, "Financeiro · Gestor Operacional");
@@ -152,10 +153,10 @@ test("GET /platform/tenants/:id/detail never leaks fabricated/secret fields (§2
       assert.deepEqual(Object.keys(module).sort(), ["enabled", "key", "label"]);
     }
 
-    // Cada usuário só carrega {name,email,roleLabel?,status} — sem roles técnicos crus, sem tenant_id/secret.
+    // Cada usuário só carrega {id,name,email,roleLabel?,status} — sem roles técnicos crus, sem tenant_id/secret.
     for (const user of response.body.data.users as Array<Record<string, unknown>>) {
       const keys = Object.keys(user).sort();
-      assert.equal(keys.every((key) => ["email", "name", "roleLabel", "status"].includes(key)), true);
+      assert.equal(keys.every((key) => ["email", "id", "name", "roleLabel", "status"].includes(key)), true);
       for (const key of FORBIDDEN_KEYS) {
         assert.equal(user[key], undefined);
       }

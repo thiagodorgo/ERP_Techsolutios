@@ -26,6 +26,10 @@ export function parseCreatePlatformTenantDto(body: Record<string, unknown>): Cre
   if (admin) assertEmail(admin.email);
   return { name, group: groupId ? { id: groupId } : { name: groupName! }, ...(profileBody ? { profile: parseBillingProfileInput(profileBody) } : {}), ...(planCode ? { plan: { code: planCode as PlatformPlan } } : {}), ...(admin ? { admin } : {}) };
 }
+export function firstAccountRequired(): CoreSaasError {
+  return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "first_account_required", "Informe o administrador da primeira organização.");
+}
+
 export function parseUpdatePlatformTenantDto(body: Record<string, unknown>): UpdatePlatformTenantDto {
   const forbidden = Object.keys(body).find((key) => key !== "name");
   if (forbidden) throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "field_not_editable_here", `Field ${forbidden} is not editable here.`);

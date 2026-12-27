@@ -1,4 +1,5 @@
 // B-LEG-M06-02 (fatia 02a, VOLTA do PR #876) — G-01 (tarifa ausente) e G-02 (alçada de projeção no lote)
+import { LEITOR_DA_EMPRESA_INTEIRA } from "./helpers/whole-company-access.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -21,8 +22,9 @@ const WITH_PROJECT = { tenantId: TENANT, userId: "actor-a", roles: [] as never[]
 const WITHOUT_PROJECT = { ...WITH_PROJECT, userId: "actor-b", permissions: ["auction:manage", "impound:read"] as never[] };
 
 function candidate(processId: string, branchId: string | null = null): AuctionEligibilityCandidateData {
+  const enteredAt = new Date(Date.now() - 61 * MS_PER_DAY);
   return {
-    processId, enteredAt: new Date(Date.now() - 61 * MS_PER_DAY), branchId, auctionEligibleDay: 60, plate: "ABC-1234",
+    processId, yardId: null, authorityId: randomUUID(), enteredAt, ownerArAt: enteredAt, branchId, auctionEligibleDay: 60, plate: "ABC-1234",
     vehicleLabel: "Fiat Uno", timezone: "America/Sao_Paulo", restrictionAlerts: [], notificationTrailComplete: true,
     chainOk: true, hasActiveRelease: false,
   };
@@ -40,7 +42,7 @@ async function eventOf(repo: InMemoryAuctionEventRepository, branchId: string | 
 }
 
 function serviceOf(repo: InMemoryAuctionEventRepository, candidates: AuctionEligibilityCandidateData[], port: AuctionEventBalanceSnapshotPort) {
-  return new AuctionEventService(repo, undefined, async () => candidates, port);
+  return new AuctionEventService(repo, LEITOR_DA_EMPRESA_INTEIRA, async () => candidates, port);
 }
 
 const okPort: AuctionEventBalanceSnapshotPort = async () => ({ projectionBalance: "987.65", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" });
@@ -239,4 +241,17 @@ test("B-LEG-M06-02: motivo de filial divergente é event_branch_mismatch", async
   const svc = serviceOf(repo, [candidate(pid, randomUUID())], okPort);
   const result = await svc.listEligible(WITH_PROJECT, event.id, { offset: 0, limit: 50, process_id: pid });
   assert.deepEqual(result.items[0].reasons, ["event_branch_mismatch"]);
+});
+
+test("CA-03/04: avulso recusa inapto e erro de saldo, grava a projeção do apto", async () => {
+  const repo = repoOf();
+  const event = await eventOf(repo);
+  const process_id = randomUUID();
+  const include = (service: ReturnType<typeof serviceOf>) => service.addLot(WITH_PROJECT, event.id, { process_id });
+  await assert.rejects(include(serviceOf(repo, [], okPort)), /not eligible/);
+  const eligible = [candidate(process_id)];
+  await assert.rejects(include(serviceOf(repo, eligible, async () => { throw new Error("saldo indisponível"); })));
+  assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0);
+  const result = await include(serviceOf(repo, eligible, okPort));
+  assert.equal(result.lot.balanceSnapshot, "987.65");
 });

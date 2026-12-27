@@ -4,10 +4,15 @@ import {
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
+import {
+  canReadBranchResource,
+  resolveReadableBranchResourceScope,
+  type YardBranchReader,
+} from "../core-saas/access-scope/branch-resource-scope.js";
 import { AuctionError } from "./auction.types.js";
 import { parseRequiredUuid } from "./auction.validators.js";
 import type { AuctionLotDispatchRepository } from "./auction-lot-dispatch.repository.js";
-import type { AuctionLotDispatchRecord } from "./auction-lot-dispatch.types.js";
+import { auctioneerNotFound, type AuctionLotDispatchRecord } from "./auction-lot-dispatch.types.js";
 import { issueLotLink } from "./auction-lot-link.js";
 import { buildLotMail, type LotMail } from "./auction-lot-mailer.js";
 import { randomUUID } from "node:crypto";
@@ -43,6 +48,7 @@ export class AuctionLotDispatchService {
     private readonly repository: AuctionLotDispatchRepository,
     private readonly accessScopes?: UserAccessScopeReader,
     private readonly sendOptions: SendOptions = {},
+    private readonly yardBranches?: YardBranchReader,
   ) {}
 
   private async resolveScope(actor: DispatchActor): Promise<EffectiveUserAccessScope> {
@@ -64,7 +70,13 @@ export class AuctionLotDispatchService {
     }
 
     const auctioneer = await this.repository.findAuctioneer(actor.tenantId, auctioneerId);
-    if (!auctioneer) throw new AuctionError(404, "AUCTIONEER_NOT_FOUND", "auctioneer_not_found", "Official auctioneer was not found.");
+    if (!auctioneer) throw auctioneerNotFound();
+    const readable = await resolveReadableBranchResourceScope(scope, this.yardBranches ?? {
+      listYardBranches: async () => {
+        throw new AuctionError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+      },
+    }, actor.tenantId);
+    if (!canReadBranchResource({ ...readable, includesGlobal: true }, auctioneer.branchId)) throw auctioneerNotFound();
     if (!auctioneer.email) throw new AuctionError(422, "AUCTIONEER_EMAIL_MISSING", "auctioneer_email_missing", "The official auctioneer has no contact email.");
 
     try {
@@ -73,6 +85,7 @@ export class AuctionLotDispatchService {
         branchId: event.branchId,
         eventId: id,
         auctioneerId,
+        auctioneerSnapshot: { branchId: auctioneer.branchId, status: auctioneer.status },
         recipientEmail: auctioneer.email,
         actorId: actor.userId,
       });
@@ -86,6 +99,7 @@ export class AuctionLotDispatchService {
       throw error;
     }
   }
+
 
   async list(actor: DispatchActor, eventId: string) {
     const id = parseRequiredUuid(eventId, "eventId");

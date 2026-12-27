@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, PageHeader, StatePanel, StatePanelAction, StaleDataBanner, StatusPill, TablePager } from "../../../../components/patterns";
-import { formatInstantDate, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, STATE_LABELS, STATE_TONES, TARGET_LABELS } from "../presentations.adapter";
+import { formatInstantDate, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, presentationStateTone, STATE_LABELS, TARGET_LABELS } from "../presentations.adapter";
 import type { LoadStatus, PresentationCounts, PresentationItem, PresentationList, PresentationTarget } from "../presentations.types";
 
 export type ApresentacoesViewModel = {
@@ -25,7 +25,10 @@ const columns = (): readonly DenseColumn<PresentationItem>[] => [
   { key: "placa", header: "PLACA", width: "12%", render: (item) => <strong>{item.vehicle.plate ?? "sem placa"}</strong> },
   { key: "veiculo", header: "VEÍCULO", width: "26%", render: (item) => presentationVehicleLabel(item.vehicle) },
   { key: "prazo", header: "PRAZO", width: "24%", tabular: true, render: (item) => `${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, new Date())}` },
-  { key: "situacao", header: "SITUAÇÃO", width: "14%", render: (item) => <StatusPill sm label={STATE_LABELS[item.state]} bg={STATE_TONES[item.state].bg} fg={STATE_TONES[item.state].fg} dot={STATE_TONES[item.state].fg} /> },
+  { key: "situacao", header: "SITUAÇÃO", width: "14%", render: (item) => {
+    const tone = presentationStateTone(item);
+    return <StatusPill sm label={STATE_LABELS[item.state]} bg={tone.bg} fg={tone.fg} dot={tone.fg} />;
+  } },
   { key: "notificacao", header: "NOTIFICAÇÃO", width: "18%", render: (item) => presentationNotificationLabel(item.notification) },
 ];
 

@@ -1,3 +1,4 @@
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -250,7 +251,7 @@ async function withQuoteItemApi(callback: (context: QuoteItemApiContext) => Prom
     const created = await requestJson(baseUrl, "/api/v1/service-quotes", {
       method: "POST",
       headers: authHeaders(tenant, user, "manager"),
-      body: { service_catalog_id: randomUUID(), price_source: "manual", unit_price: 1 },
+      body: { ...completeQuoteFields(), service_catalog_id: randomUUID(), price_source: "manual", unit_price: 1 },
     });
     assert.equal(created.status, 201);
     return created.body.data.id as string;

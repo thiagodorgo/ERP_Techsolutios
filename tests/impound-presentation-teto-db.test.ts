@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaPresentationRepository } from "../src/modules/impound/impound.presentation-prisma.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -81,6 +82,7 @@ if (!connectionString) {
         new Date("2026-11-01T00:00:00.000Z"),
         count,
       );
+      await tx.$executeRawUnsafe("ANALYZE impound_processes");
       await tx.$executeRawUnsafe(
         `INSERT INTO impound_releases (tenant_id, process_id, kind, status, repair_deadline)
          SELECT tenant_id, id, 'FOR_REPAIR', 'AUTHORIZED', $2::timestamptz
@@ -88,6 +90,7 @@ if (!connectionString) {
         escoped.tenantId,
         dueAt,
       );
+      await tx.$executeRawUnsafe("ANALYZE impound_releases");
       await tx.$executeRawUnsafe(
         `INSERT INTO impound_presentations (tenant_id, process_id, release_id, due_at)
          SELECT r.tenant_id, r.process_id, r.id, $2::timestamptz
@@ -95,6 +98,7 @@ if (!connectionString) {
         escoped.tenantId,
         dueAt,
       );
+      await tx.$executeRawUnsafe("ANALYZE impound_presentations");
       await tx.$executeRawUnsafe(
         `INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at, issued_at, channel)
          SELECT p.tenant_id, p.process_id, $2, 'ISSUED', $3::timestamptz, $4::timestamptz, 'POSTAL'
@@ -104,6 +108,8 @@ if (!connectionString) {
         dueAt,
         issuedAt,
       );
+      await tx.$executeRawUnsafe("ANALYZE process_notifications");
+      await linkSeedNotices(tx, escoped.tenantId);
     }, { timeout: 120_000, maxWait: 15_000 });
     await db.$executeRawUnsafe("ANALYZE impound_processes, impound_presentations, process_notifications");
   }
@@ -156,7 +162,20 @@ if (!connectionString) {
         seed.status === "ISSUED" ? issuedAt : null,
       );
     }
+    await linkSeedNotices(db, escoped.tenantId);
     return created;
+  }
+
+  async function linkSeedNotices(
+    db: Pick<ReturnType<typeof createPrismaClient>, "$executeRaw">,
+    tenantId: string,
+  ): Promise<void> {
+    await db.$executeRaw`
+      UPDATE impound_presentations p SET notification_id = n.id
+      FROM process_notifications n
+      WHERE p.tenant_id = ${tenantId}::uuid AND n.tenant_id = p.tenant_id
+        AND n.process_id = p.process_id AND n.due_at = p.due_at AND n.kind = ${PRESENTATION_KIND}
+    `;
   }
 
   async function fullOrderedIds(tenantId: string): Promise<string[]> {
@@ -173,7 +192,7 @@ if (!connectionString) {
       for (const tenantId of tenantIds) {
         await admin.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-          for (const table of ["process_notifications", "impound_presentations", "impound_releases", "impound_processes", "jurisdiction_profiles"]) {
+          for (const table of ["process_notifications", "impound_presentation_versions", "impound_presentations", "impound_releases", "custody_events", "impound_processes", "jurisdiction_profiles", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRaw`DELETE FROM tenants WHERE id = ${tenantId}::uuid`;
@@ -229,6 +248,49 @@ if (!connectionString) {
     assert.deepEqual(page401.items.map((item) => item.presentation.id), ordered.slice(10_000, 10_025));
     const union = new Set([...page400.items, ...page401.items].map((item) => item.presentation.id));
     assert.equal(union.size, 50);
+  });
+
+  test("M05-08a T-D08: corrigir o prazo retém os avisos vinculados e reagenda apenas DUE", async () => {
+    const { admin: db, role: dbRole } = await fixtures();
+    const { tenantId, profileId } = await createEscoped("td08");
+    const actorId = randomUUID();
+    await db.$executeRaw`
+      INSERT INTO users (id, tenant_id, name, email, status)
+      VALUES (${actorId}::uuid, ${tenantId}::uuid, 'Operador sintético', ${actorId + "@example.invalid"}, 'active')
+    `;
+    const dueAt = new Date("2026-12-01T00:00:00.000Z");
+    const issuedAt = new Date("2026-12-05T12:00:00.000Z");
+    const now = new Date("2026-12-10T00:00:00.000Z");
+    const future = new Date("2026-12-20T00:00:00.000Z");
+    await seedSmall({ tenantId, profileId }, dueAt, issuedAt);
+
+    const repository = new RlsPrismaPresentationRepository(dbRole.client);
+    const before = await repository.list({ tenantId, now, limit: 10, offset: 0 });
+    const issued = before.items.find((item) => item.notification?.status === "ISSUED")!;
+    const pending = before.items.find((item) => item.notification?.status === "DUE")!;
+    for (const { presentation } of [issued, pending]) {
+      await repository.correct({
+        tenantId, processId: presentation.processId, presentationId: presentation.id,
+        patch: { dueAt: future.toISOString() }, expectedVersion: 1, reason: "Novo prazo autorizado", actorId, occurredAt: now,
+      });
+    }
+    const result = await repository.list({ tenantId, now, limit: 10, offset: 0 });
+    const afterIssued = result.items.find((item) => item.presentation.id === issued.presentation.id)!;
+    const afterPending = result.items.find((item) => item.presentation.id === pending.presentation.id)!;
+    assert.deepEqual(afterIssued.notification, issued.notification);
+    assert.equal(afterIssued.state, "NOTIFIED");
+    assert.equal(afterIssued.overdue, false);
+    assert.deepEqual(afterPending.notification, pending.notification);
+    const dates = await withTenantRls(dbRole.client, tenantId, (tx) =>
+      tx.processNotification.findMany({
+        where: { tenant_id: tenantId, id: { in: [issued.notification!.id, pending.notification!.id] } },
+        select: { id: true, due_at: true },
+      }),
+    );
+    assert.deepEqual(new Map(dates.map((row) => [row.id, row.due_at])), new Map([
+      [issued.notification!.id, dueAt],
+      [pending.notification!.id, future],
+    ]));
   });
 
   test("T-DB3 item da lista -db traz veículo e notificação; notified=false + state combinam com total real", async () => {

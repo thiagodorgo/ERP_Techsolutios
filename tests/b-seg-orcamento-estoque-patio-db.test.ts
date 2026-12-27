@@ -471,9 +471,9 @@ if (!connectionString) {
       )) as Json[])[0]!.id as string;
 
     await t.test("rascunho sem OS: o autor vê, o colega do mesmo pátio não", async () => {
-      const semOs = await gravou(autor, "POST", "/service-quotes", { service_catalog_id: orc.catalogo, quantity: 1, price_source: "manual", unit_price: 100, currency: "BRL" });
-      assert.equal((await chamar(autor, "GET", `/service-quotes/${semOs.id}`)).status, 200);
-      assert.equal((await chamar(colega, "GET", `/service-quotes/${semOs.id}`)).status, 404, "colega do mesmo pátio não vê o rascunho sem OS");
+      const semOs = await inserir(null, autor.userId);
+      assert.equal((await chamar(autor, "GET", `/service-quotes/${semOs}`)).status, 200);
+      assert.equal((await chamar(colega, "GET", `/service-quotes/${semOs}`)).status, 404, "colega do mesmo pátio não vê o rascunho sem OS");
     });
 
     await t.test("orçamento de OS sem pátio: só o autor vê", async () => {

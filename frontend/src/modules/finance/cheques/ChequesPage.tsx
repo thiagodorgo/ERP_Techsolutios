@@ -10,7 +10,7 @@ import { useFinancialSummary } from "../dashboard/useFinancialSummary";
 import { getFinancialTitle } from "../titles/financial-titles.service";
 import { canRegisterCheque, chequeActionsFor, type PermissionSet } from "./cheque-actions";
 import { cashImpactFor } from "./cheque-cash-impact";
-import { chequeErrorMessage, chequeErrorReason, isChequeConflict } from "./cheque-errors";
+import { chequeErrorField, chequeErrorMessage, chequeErrorReason, isChequeConflict, type ChequeErrorField } from "./cheque-errors";
 import type { Cheque, ChequeAction } from "./cheques.types";
 import { ChequeClearConfirm, confirmTitle } from "./components/ChequeClearConfirm";
 import { ChequeFormModal, type ChequeFormSubmit } from "./components/ChequeFormModal";
@@ -58,7 +58,7 @@ export function ChequesPage() {
 
   const [details, setDetails] = useState<Readonly<Record<string, ChequeDetailState>>>({});
   const [confirm, setConfirm] = useState<{ readonly cheque: Cheque; readonly action: StateAction; readonly message: string | null } | null>(null);
-  const [form, setForm] = useState<{ readonly cheque: Cheque | null; readonly message: string | null } | null>(null);
+  const [form, setForm] = useState<{ readonly cheque: Cheque | null; readonly message: string | null; readonly field?: ChequeErrorField | null } | null>(null);
   const [message, setMessage] = useState<ChequesViewModel["message"]>(null);
 
   const refreshList = cheques.refresh;
@@ -129,6 +129,7 @@ export function ChequesPage() {
   }
 
   async function submitForm(submit: ChequeFormSubmit) {
+    setForm((current) => (current ? { ...current, message: null, field: null } : current));
     const result = submit.mode === "register" ? await actions.register(submit.payload) : await actions.edit(submit.chequeId, submit.payload);
     if (!result) return;
     if (result.ok) {
@@ -137,7 +138,7 @@ export function ChequesPage() {
       afterWrite(submit.mode === "edit" ? result.cheque : null);
       return;
     }
-    setForm((current) => (current ? { ...current, message: chequeErrorMessage(result.error) } : current));
+    setForm((current) => (current ? { ...current, message: chequeErrorMessage(result.error), field: chequeErrorField(result.error) } : current));
     if (isChequeConflict(result.error)) afterWrite(null);
   }
 
@@ -213,8 +214,8 @@ export function ChequesPage() {
       ) : null}
 
       {form ? (
-        <Modal title={form.cheque ? "Editar cheque" : "Registrar cheque"} open onClose={() => setForm(null)}>
-          <ChequeFormModal cheque={form.cheque} accounts={accounts.items} busy={actions.busy} message={form.message} onSubmit={(submit) => void submitForm(submit)} onCancel={() => setForm(null)} />
+        <Modal title={form.cheque ? "Editar cheque" : "Registrar cheque"} size="lg" open onClose={() => setForm(null)}>
+          <ChequeFormModal cheque={form.cheque} accounts={accounts.items} busy={actions.busy} message={form.message} field={form.field} onSubmit={(submit) => void submitForm(submit)} onCancel={() => setForm(null)} />
         </Modal>
       ) : null}
     </>

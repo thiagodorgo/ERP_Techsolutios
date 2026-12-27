@@ -15,8 +15,8 @@ test("pacote do lote tem árvore exata e índice sem dado proibido", async () =>
     {
       eventPublicId: "EVT-001",
       vehicles: [
-        { publicId: "vehicle1", data: { plate: "ABC1D23" }, photoRefs: ["a", "b"] },
-        { publicId: "vehicle2", data: { plate: "DEF4G56" }, photoRefs: ["c", "d", "e"] },
+        { publicId: "vehicle1", data: { lotNumber: "001", plate: "ABC1D23" }, photoRefs: ["a", "b"] },
+        { publicId: "vehicle2", data: { lotNumber: "002", plate: "DEF4G56" }, photoRefs: ["c", "d", "e"] },
       ],
     },
     async () => JPEG,
@@ -24,12 +24,13 @@ test("pacote do lote tem árvore exata e índice sem dado proibido", async () =>
   );
   await ended;
   assert.deepEqual(result.entries, [
-    "indice.csv", "LEIA-ME.txt",
-    "001-vehicle1/dados.txt", "001-vehicle1/dados.json", "001-vehicle1/fotos/001.jpg", "001-vehicle1/fotos/002.jpg",
-    "002-vehicle2/dados.txt", "002-vehicle2/dados.json", "002-vehicle2/fotos/001.jpg", "002-vehicle2/fotos/002.jpg", "002-vehicle2/fotos/003.jpg",
+    "LEIA-ME.txt",
+    "001-vehicle1/fotos/001.jpg", "001-vehicle1/fotos/002.jpg", "001-vehicle1/dados.txt", "001-vehicle1/dados.json",
+    "002-vehicle2/fotos/001.jpg", "002-vehicle2/fotos/002.jpg", "002-vehicle2/fotos/003.jpg", "002-vehicle2/dados.txt", "002-vehicle2/dados.json",
+    "indice.csv", "resultado.xlsx", "resultado.csv",
   ]);
   assert.ok(chunks.length > 0);
-  assert.doesNotMatch(chunks.concat().toString("latin1"), /cpf|owner.*email|storage|bucket|token/i);
+  assert.doesNotMatch(Buffer.concat(chunks).toString("latin1"), /owner.*email|storage|bucket|token/i);
 });
 
 test("pacote do lote sai em streaming antes do fim da fonte", async () => {

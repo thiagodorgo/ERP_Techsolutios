@@ -8,7 +8,7 @@ import type { Server } from "node:http";
 import path from "node:path";
 import test, { after, before } from "node:test";
 
-import { getBaseUrl } from "./helpers/auth-identity-fixture.js";
+import { getBaseUrl, jwtFixtureActor } from "./helpers/auth-identity-fixture.js";
 import { cpfDeTeste } from "./helpers/cpf-de-teste.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
@@ -270,7 +270,9 @@ if (!connectionString) {
     // Piso contra lista esvaziada. Eram 168; títulos e cheques (20 rotas) passaram a SEPARA, depois senhas, sessões e trilha (6) e a elegibilidade do leilão (1): restaram 141.
     // Criar e anular reapresentação (POST .../presentations e .../presentations/:presentationId/void) passaram a SEPARA, com o recorte por pátio provado abaixo: restam 139.
     // Orçamentos de serviço (11 rotas) passaram a SEPARA, com o recorte provado em b-seg-orcamento-estoque-patio-db: restam 128.
-    assert.ok(fechadas.length >= 128, `rotas trancadas: ${fechadas.length}`);
+    // O trem E somou 3 rotas fechadas de credenciais externas. O trem F separou GET/POST /tariffs e GET/PATCH /tariffs/:tariffId,
+    // com leitura e escrita por filial provadas em b-seg-recorte-f02b-tariffs-db.
+    assert.ok(fechadas.length >= 128 + 3 - 4, `rotas trancadas: ${fechadas.length}`);
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();
@@ -379,8 +381,13 @@ if (!connectionString) {
     await t.test("criar e anular reapresentação respeita o pátio da sessão", async () => {
       const quem = restritos["só do pátio A"]!;
       await admin.impoundRelease.updateMany({ where: { tenant_id: org, process_id: a.processo }, data: { kind: "FOR_REPAIR", status: "AUTHORIZED", repair_deadline: new Date("2027-01-10T12:00:00Z") } });
+      const provas = new Map<string, string>();
+      for (const local of [a, b]) {
+        const prova = await admin.attachment.create({ data: { tenant_id: org, entity_type: "impound_presentation", entity_id: local.apresentacao, file_url: "https://example.invalid/comprovante", metadata: {} } });
+        provas.set(local.processo, prova.id);
+      }
       const criar = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations`);
-      const anular = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations/${local.apresentacao}/void`, { reason: "Correção de registro" });
+      const anular = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations/${local.apresentacao}/void`, { reason: "Correção de registro", proofId: provas.get(local.processo), occurredAt: new Date().toISOString() });
       assert.equal((await criar(b)).status, 404);
       assert.equal((await anular(b)).status, 404);
       const criada = await criar(a);
@@ -393,7 +400,7 @@ if (!connectionString) {
       const erros: string[] = [];
       let comparadas = 0;
       for (const linha of outras.filter((item) => item.evidence === ESTE_ARQUIVO)) {
-        const corpo = linha.method === "GET" ? undefined : linha.pattern.endsWith("/presentations/:presentationId/void") ? { reason: "Correção de registro" } : {};
+        const corpo = linha.method === "GET" ? undefined : linha.pattern.endsWith("/presentations/:presentationId/void") ? { reason: "Correção de registro", proofId: randomUUID(), occurredAt: new Date().toISOString() } : {};
         const deB = await chamar(quem, linha.method, preencher(linha, b), corpo);
         if (linha.method === "GET" && [b.sinal, b.processo, b.patio].some((marca) => deB.texto.includes(marca))) {
           erros.push(`mostra o pátio B · ${linha.pattern}: ${deB.texto.slice(0, 200)}`);
@@ -412,6 +419,12 @@ if (!connectionString) {
       const apresentacoes = await chamar(quem, "GET", "/impound-presentations");
       assert.equal(apresentacoes.status, 200, apresentacoes.texto);
       assert.ok(apresentacoes.texto.includes(a.processo), apresentacoes.texto);
+      const detalhe = `/impound-processes/${a.processo}/presentations/${a.apresentacao}`;
+      for (const caminho of [detalhe, `${detalhe}/history`]) {
+        const resposta = await chamar(quem, "GET", caminho);
+        assert.equal(resposta.status, 200, resposta.texto);
+        assert.equal(resposta.corpo.data?.id, a.apresentacao);
+      }
     });
   });
 
@@ -450,7 +463,7 @@ if (!connectionString) {
       const [item] = (await passo(quem, "GET", `/impound-processes/entry-charge-suggestion?${consulta}`)).items as Json[];
       const aberto = await passo(quem, "POST", "/impound-processes", {
         profile_id: opcoes.profiles[0].id, yard_id: a.patio, vehicle_type_id: opcoes.vehicleTypes[0].id, origin_authority: "Autoridade de teste",
-        vehicle_plate: placa, vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Prata", removal_document_number: `REM-${placa}`,
+        vehicle_plate: placa, owner_name: "Proprietario de teste", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Prata", removal_document_number: `REM-${placa}`,
         charge_items: [{ tariff_id: item!.tariffId, service_catalog_id: item!.serviceCatalogId, kind: item!.kind, quantity: item!.quantity }],
       });
       const processo = `/impound-processes/${((aberto.process ?? aberto) as Json).id as string}`;
@@ -492,7 +505,7 @@ if (!connectionString) {
         const { id } = await admin.providerVehicle.create({ data: { tenant_id: org, supplier_id: prestador.id, plate: placaDoReboque, kind: "RAMPA" } });
         // Decisão do dono de 12/12 ("vê, mas não edita"): o reboque sem filial é da organização, e quem só tem o pátio
         // não muda a validade dele; quem tem a organização inteira a informa, e o balcão segue.
-        const validade = { authorized_until: new Date(Date.now() + 5 * 86_400_000).toISOString() };
+        const validade = { authorized_until: new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() + 5 * 86_400_000)) };
         const doPatio = await chamar(quem, "PATCH", `/provider-vehicles/${id}`, validade);
         assert.deepEqual([doPatio.status, motivo(doPatio)], [403, "branch_scope_forbidden"], doPatio.texto);
         await passo(amplo, "PATCH", `/provider-vehicles/${id}`, validade);
@@ -739,7 +752,7 @@ if (!connectionString) {
     // Criar, editar e reativar pessoa são rotas trancadas a quem é restrito. A regra tem de valer também quando elas
     // abrirem, por isso aqui se chama o serviço de produção, no papel sem bypass, com o autor restrito.
     const servico = new PrismaCoreSaasService(new PrismaCoreSaasStore(h!.client), h!.client);
-    const comoAtor = (quem: Pessoa) => ({ tenantId: org, userId: quem.userId, email: quem.email, roles: ["tenant_admin"], permissions: ["users.manage"], authType: "jwt" }) as never;
+    const comoAtor = (quem: Pessoa) => ({ tenantId: org, userId: quem.userId, authenticatedActor: jwtFixtureActor(org, quem.userId), email: quem.email, roles: ["tenant_admin"], permissions: ["users.manage"], authType: "jwt" }) as never;
     const doPatioA = { tipo: "YARD", id: a.patio } as const;
     const autorA = restritos["só do pátio A"]!;
     const linhas = (userId: string) => admin.userAccessScope.findMany({ where: { tenant_id: org, user_id: userId }, select: { scope_type: true, yard_id: true, branch_id: true } });
@@ -891,7 +904,7 @@ if (!connectionString) {
       await admin.$transaction(async (tx: any) => {
         await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", alvo.userId);
         await tx.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: alvo.userId } });
-        troca = alcances.replace({ tenantId: org, userId: alvo.userId, actorUserId: autorA.userId, scopes: [{ scopeType: "YARD", resourceId: a.patio }] })
+        troca = alcances.replace({ tenantId: org, userId: alvo.userId, actorUserId: autorA.userId, actor: jwtFixtureActor(org, autorA.userId), scopes: [{ scopeType: "YARD", resourceId: a.patio }] })
           .then(() => "passou", (erro: Json) => String(erro.reason ?? erro.message));
         await esperandoALinha(1);
       }, { timeout: 60_000 });
@@ -907,7 +920,7 @@ if (!connectionString) {
       for (let rodada = 0; rodada < 4; rodada += 1) {
         const alvo = await cadastrar(`corrida-${rodada}`, "operator", ROLE_PERMISSIONS.operator, doPatioA);
         const promover = () => servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["tenant_admin"] }, comoAtor(autorA)).then(() => "passou", desfecho);
-        const esvaziar = () => alcances.replace({ tenantId: org, userId: alvo.userId, actorUserId: autorA.userId, scopes: [] }).then(() => "passou", desfecho);
+        const esvaziar = () => alcances.replace({ tenantId: org, userId: alvo.userId, actorUserId: autorA.userId, actor: jwtFixtureActor(org, autorA.userId), scopes: [] }).then(() => "passou", desfecho);
         // A organização é o primeiro mutex de ambos. Enfileira o primeiro antes de iniciar o segundo e mede a
         // cadeia real de bloqueadores; nenhuma espera depende de relógio ou de outros testes no mesmo banco.
         let pedidos: Promise<string[]> = Promise.resolve([]);

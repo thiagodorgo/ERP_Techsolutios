@@ -48,6 +48,7 @@ export type Cheque = {
   readonly amount: number;
   readonly currency: string;
   readonly dueDate?: Date;
+  readonly isSight?: boolean | null;
   readonly status: string;
   readonly clearedEntryId?: string;
   readonly bounceEntryId?: string;
@@ -94,6 +95,7 @@ export const CHEQUE_FIELD_CLASS = {
   amount: "plain",
   currency: "plain",
   dueDate: "plain",
+  isSight: "plain",
   status: "plain",
   // As DUAS pontas: o lançamento pertence à máquina de estados do cheque (Ω6R-DIN-011).
   clearedEntryId: "entry_link",
@@ -146,6 +148,7 @@ export type CreateChequeInput = {
   readonly amount: number;
   readonly currency: string;
   readonly dueDate?: Date;
+  readonly isSight?: boolean | null;
   readonly notes?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
@@ -161,6 +164,7 @@ export type UpdateChequeInput = {
   readonly titleId?: string | null;
   readonly yardId?: string; // só no 1º vínculo: o cheque sem pátio herda o do título
   readonly dueDate?: Date | null;
+  readonly isSight?: boolean | null;
   readonly notes?: string | null;
   readonly updatedBy?: string;
   // B-SAN3-12a (A27, E1-bis) — CAS do vínculo LIDO: a PRESENÇA da chave liga o `WHERE title_id IS NOT DISTINCT FROM

@@ -115,9 +115,9 @@ if (!connectionString) {
         VALUES (${tenant.id}::uuid, ${yard.id}::uuid, 'YARD', 'MUNICIPAL', 'ISS', 5, '1', 'ACTIVE',
           ${user.id}::uuid, now(), ${user.id}::uuid) RETURNING id`;
       const [issuerSetting] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO tenant_fiscal_settings (tenant_id, scope_type, issuer_document, issuer_municipality_code,
+        INSERT INTO tenant_fiscal_settings (tenant_id, scope_type, issuer_document, issuer_municipality_code, dps_series,
           credential_secret_ref, status, approved_by, approved_at, created_by)
-        VALUES (${tenant.id}::uuid, 'TENANT', '12345678000190', '3550308', 'secret://fiscal/ensaio-lista-db', 'ACTIVE',
+        VALUES (${tenant.id}::uuid, 'TENANT', '12345678000190', '3550308', '00001', 'secret://fiscal/ensaio-lista-db', 'ACTIVE',
           ${user.id}::uuid, now(), ${user.id}::uuid) RETURNING id`;
 
       return {
@@ -156,7 +156,7 @@ if (!connectionString) {
   async function teardown(tenantId: string): Promise<void> {
     const tables = [
       "fiscal_documents", "process_charges", "process_party_roles", "impound_processes", "custody_events", "audit_logs",
-      "fiscal_service_classifications", "fiscal_tax_rules", "tenant_fiscal_settings",
+      "fiscal_service_classifications", "fiscal_tax_rules", "fiscal_dps_sequences", "tenant_fiscal_settings",
       "user_access_scopes", "yards", "jurisdiction_profiles", "parties", "users",
     ];
     await client.$transaction(async (tx: any) => {
@@ -228,9 +228,9 @@ if (!connectionString) {
     ({
       tenantId: ctx.tenantId, actorId: ctx.userId, clientActionId: `ca-${randomUUID()}`, processId: ctx.processId, chargeId, now: new Date(),
       recipient: recipient(),
-      classification: { id: ctx.classificationId, serviceCode: "06.04", description: "Remocao" },
+      classification: { id: ctx.classificationId, serviceCode: "06.04", description: "Remocao", status: "ACTIVE", effectiveFrom: "2020-01-01" },
       taxRule: { id: ctx.taxRuleId, status: "ACTIVE", approvedBy: ctx.userId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
-      issuerSetting: { id: ctx.issuerSettingId, issuerMunicipalityCode: "3550308" },
+      issuerSetting: { id: ctx.issuerSettingId, issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308" },
       ...extra,
     }) as never;
   const statuses = async (ctx: Ctx, chargeId: string) =>

@@ -1,3 +1,4 @@
+import { resolveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -210,7 +211,7 @@ if (process.env.DATABASE_URL) {
       const seededA = await seedPrismaContext(db);
       const seededB = await seedPrismaContext(db);
       const repo = new PrismaLetterCadastrosRepository(db);
-      const service = new LetterCadastrosService(repo);
+      const service = new LetterCadastrosService(repo, undefined, async () => resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]));
       const auctioneerA = await repo.createAuctioneer({
         tenantId: seededA.tenant.id,
         branchId: seededA.branchX.id,
@@ -277,7 +278,7 @@ if (process.env.DATABASE_URL) {
       const otherSeed = await seedPrismaContext(db);
       const repo = new PrismaLetterCadastrosRepository(db);
       const attachments = new PrismaAttachmentRepository(db);
-      const service = new LetterCadastrosService(repo, attachments);
+      const service = new LetterCadastrosService(repo, attachments, async () => resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]));
       const base = { tenantId: seeded.tenant.id, branchId: seeded.branchX.id, authorityUnitId: seeded.authorityX.id, signatoryRole: "AUTHORITY" as const, documentType: "NOTIFICATION_LETTER" as const, position: "Cargo", registrationNumber: null, functionalCard: null, attachmentId: null, status: "ACTIVE" as const, validFrom: new Date("2026-01-01Z"), validUntil: new Date("2027-12-31Z"), actorUserId: seeded.user.id };
       const signatory = await repo.createSignatory({ ...base, fullName: "Signatário alvo" });
       const h = routeHeaders(seeded.tenant.id, seeded.user.id, "tenant_admin");
@@ -402,7 +403,7 @@ if (process.env.DATABASE_URL) {
     try {
       const seeded = await seedPrismaContext(db);
       const repo = new PrismaLetterCadastrosRepository(db);
-      const service = new LetterCadastrosService(repo, new PrismaAttachmentRepository(db));
+      const service = new LetterCadastrosService(repo, new PrismaAttachmentRepository(db), async () => resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]));
       const existing = await repo.createSignatory({ tenantId: seeded.tenant.id, branchId: seeded.branchX.id, authorityUnitId: seeded.authorityX.id, signatoryRole: "AUTHORITY", documentType: "NOTIFICATION_LETTER", fullName: "Antes da falha", position: "Cargo", registrationNumber: null, functionalCard: null, attachmentId: null, status: "ACTIVE", validFrom: new Date("2026-01-01Z"), validUntil: new Date("2027-12-31Z"), actorUserId: seeded.user.id });
       const entities = ["official_auctioneer", "official_signatory", "official_authority_seal", "auction_edict_official_auctioneer"];
       const snapshot = async () => ({

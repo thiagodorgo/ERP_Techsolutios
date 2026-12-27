@@ -647,26 +647,31 @@ export class RlsPrismaFinancialYardAccess implements FinancialYardAccess {
       return [...new Set([...linked, ...stamped.map((row) => row.yard_id ?? LEGACY_WITHOUT_YARD)])];
     });
   }
-  async accountReach(actor: { readonly tenantId: string; readonly userId: string }): Promise<AccountReach> {
-    return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
-      const scope = UUID_RE.test(actor.userId) ? await readEffectiveReachInTx(tx, actor) : NO_FINANCIAL_REACH;
-      if (scope.organizationWide) {
-        const ids = await tx.financialAccount.findMany({ where: { tenant_id: actor.tenantId }, select: { id: true } });
-        // Organização inteira: todas as contas são alcançáveis e vistas por inteiro (saldo de abertura sempre sai).
-        return { organizationWide: true, reachable: new Set(ids.map((a) => a.id)), consolidated: new Set(ids.map((a) => a.id)) };
-      }
-      const links = await tx.$queryRaw<Array<{ account_id: string; yard_id: string }>>`
-        SELECT account_id, yard_id FROM financial_account_yards WHERE tenant_id = ${actor.tenantId}::uuid
-        UNION
-        SELECT financial_account_id AS account_id, id AS yard_id FROM yards WHERE tenant_id = ${actor.tenantId}::uuid AND financial_account_id IS NOT NULL
-      `;
-      const entries = await tx.financialEntry.groupBy({
-        by: ["account_id", "yard_id"],
-        where: { tenant_id: actor.tenantId, deleted_at: null },
-      });
-      return accountReachFromYards(links, entries, scope.yardIds);
-    });
+  accountReach(actor: { readonly tenantId: string; readonly userId: string }): Promise<AccountReach> {
+    return withTenantRls(this.prismaClient, actor.tenantId, (tx) => readAccountReachInTx(tx, actor));
   }
+}
+
+export async function readAccountReachInTx(
+  tx: Prisma.TransactionClient,
+  actor: { readonly tenantId: string; readonly userId: string },
+): Promise<AccountReach> {
+  const scope = UUID_RE.test(actor.userId) ? await readEffectiveReachInTx(tx, actor) : NO_FINANCIAL_REACH;
+  if (scope.organizationWide) {
+    const ids = await tx.financialAccount.findMany({ where: { tenant_id: actor.tenantId }, select: { id: true } });
+    // Organização inteira: todas as contas são alcançáveis e vistas por inteiro (saldo de abertura sempre sai).
+    return { organizationWide: true, reachable: new Set(ids.map((a) => a.id)), consolidated: new Set(ids.map((a) => a.id)) };
+  }
+  const links = await tx.$queryRaw<Array<{ account_id: string; yard_id: string }>>`
+    SELECT account_id, yard_id FROM financial_account_yards WHERE tenant_id = ${actor.tenantId}::uuid
+    UNION
+    SELECT financial_account_id AS account_id, id AS yard_id FROM yards WHERE tenant_id = ${actor.tenantId}::uuid AND financial_account_id IS NOT NULL
+  `;
+  const entries = await tx.financialEntry.groupBy({
+    by: ["account_id", "yard_id"],
+    where: { tenant_id: actor.tenantId, deleted_at: null },
+  });
+  return accountReachFromYards(links, entries, scope.yardIds);
 }
 
 export async function createPrismaFinancialEntryRepository(): Promise<RlsPrismaFinancialEntryRepository> {

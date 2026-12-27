@@ -54,6 +54,7 @@ export type AuctionAttemptDto = {
   readonly notes: string | null;
   readonly winnerRef: string | null; // já mascarado pelo backend (§2.8)
   readonly soldAmount: string | null;
+  readonly saleOrigin?: string | null;
   readonly saleNoteReference: string | null;
   readonly defaultedSaleRound: number | null;
   readonly createdAt: string;

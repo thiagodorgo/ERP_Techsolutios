@@ -366,6 +366,22 @@ if (!connectionString) {
       "o segundo reparo avisa cada autorizador novamente, apesar da marca anterior");
   });
 
+  // ── T-AV-04b ─────────────────────────────────────────────────────────────────────────────────────────────────────
+  test("T-AV-04b (banco): repetir a varredura do segundo reparo não duplica o aviso", async () => {
+    const who = people.supervisor;
+    const processId = await vehicle();
+    const first = await releaseForRepair(who, processId, 1);
+    await sweep(a.tenantId, new Date(new Date(first.deadline).getTime() + 3 * MS_PER_DAY));
+    await ok("volta", repairReturn(who, processId), 200);
+    const second = await releaseForRepair(who, processId, 1);
+    const late = new Date(new Date(second.deadline).getTime() + 3 * MS_PER_DAY);
+    await sweep(a.tenantId, late);
+    const once = (await noticesOf("impound.repair_overdue", a.tenantId, processId)).length;
+    await sweep(a.tenantId, late);
+    assert.equal((await noticesOf("impound.repair_overdue", a.tenantId, processId)).length, once);
+    assert.equal(once, 10, "cinco autorizadores, um aviso por reparo");
+  });
+
   // ── T-AV-06 ──────────────────────────────────────────────────────────────────────────────────────────────────────
   test("T-AV-06 (banco): mesma pessoa em `…/exits` avisa os outros, nunca o autor; pessoas diferentes, nenhum aviso", async () => {
     // Mesma pessoa: confere o antigo e autoriza, com motivo.

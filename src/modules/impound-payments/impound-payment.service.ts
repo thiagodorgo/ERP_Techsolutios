@@ -5,12 +5,14 @@ import { assertRowsBelongToTenant } from "../../database/rls.js";
 import { ChargeService, getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
 import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../impound/impound.types.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import { SplitAmountMismatchError, SplitDestinationInvalidError } from "../subscription-billing/providers/payment/payment-errors.js";
 import { ProviderTariffError } from "../subscription-billing/providers/provider-tariff.service.js";
+import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { ImpoundPaymentLedgerError, buildLedgerSnapshot, type ImpoundPaymentLedgerSnapshot } from "./impound-payment-ledger.service.js";
 import {
   InMemoryImpoundPaymentRepository,
@@ -41,6 +43,7 @@ export const ONLINE_PAYMENT_TTL_MS = 24 * 60 * 60 * 1000;
 export const OPEN_WATCH_INTERVAL_MS = 30 * 60 * 1000;
 
 const INTENTS_TABLE = "impound_payment_intents";
+const STRIPE_INTENT_METHODS = ["pix", "credit_card"] as const satisfies readonly PaymentMethod[];
 
 // Portas com PADRÃO FAIL-CLOSED (v3 §9.1): sem o REC-04, a organização não tem modo → 422 `payment_mode_unset`; sem o
 // REC-02a, o canal está desligado → 422 `channel_disabled`. O padrão RECUSA; não é "noop".
@@ -140,7 +143,12 @@ export class ImpoundPaymentService {
     const intentAccount: IntentAccount = { scope: "organization", connectionId: account.connectionId };
 
     // O corpo (pagador e meios) só é lido com o canal ligado e a conta resolvida.
-    const input = parseCreateIntentBody(body);
+    const stripe = resolution.provider === "stripe";
+    const requiredMethods = stripe ? STRIPE_INTENT_METHODS : PAYMENT_METHODS;
+    const input = parseCreateIntentBody(body, requiredMethods);
+    if (stripe && input.methods.includes("debit_card")) {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Debit is not available for Stripe online payments.");
+    }
     const now = this.clock();
     const created = await this.repository.withProcessLock(tenantId, normalizedId, async (scope) => {
       // (c0) idempotência (tenant, ator, client_action_id) — fluxo 017. A MESMA chave no MESMO processo devolve a
@@ -184,9 +192,15 @@ export class ImpoundPaymentService {
         throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "held_funds_pending", "Resolve the held funds of this process before charging again.");
       }
 
-      // (f) a conta resolvida tem os três meios (P-REC-1).
-      if (!PAYMENT_METHODS.every((method) => resolution.methods.includes(method))) {
-        throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "The payment account does not offer Pix, credit and debit.");
+      // (f) a conta resolvida tem os meios exigidos para o provedor.
+      if (!requiredMethods.every((method) => resolution.methods.includes(method))) {
+        throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient",
+          stripe ? "The payment account does not offer Pix and credit." : "The payment account does not offer Pix, credit and debit.");
+      }
+
+      const yardAccount = await scope.findYardAccount();
+      if (!yardAccount || !yardAccount.isActive || yardAccount.status !== "active" || yardAccount.currency !== "BRL") {
+        throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "yard_account_missing", "A conta financeira do pátio precisa estar apta a receber pagamentos on-line.");
       }
 
       // (g) intenção `pending` + referência global + linha da fila, no mesmo `tx`. Corpo da fila: só ids e a referência
@@ -384,6 +398,11 @@ function memorySources(): MemoryImpoundPaymentSources {
       return { processStatus: process.status, activeReleaseKind: view?.release.kind, yardId: process.yardId };
     },
     settleableDue: (tenantId, processId) => charges.getSettleableDueCents(tenantId, processId),
+    findYardAccount: async (tenantId, yardId) => {
+      const yard = await getMemoryYardRepositoryForTests().findYardById(tenantId, yardId);
+      if (!yard?.financialAccountId) return undefined;
+      return getMemoryFinancialAccountRepositoryForTests().findById(tenantId, yard.financialAccountId);
+    },
   };
 }
 

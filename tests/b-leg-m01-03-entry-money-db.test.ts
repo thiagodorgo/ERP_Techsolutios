@@ -89,6 +89,7 @@ if (!connectionString) {
       });
       const minimumEntry = {
         vehicle_brand: "Fiat",
+        owner_name: "Proprietario de teste",
         vehicle_model: "Uno",
         vehicle_color: "Prata",
         removal_document_number: "REM-2026-0001",
@@ -102,6 +103,7 @@ if (!connectionString) {
       };
       const process = await impound.create(actor, withSeededVehicleType(actor, {
         ...minimumEntry,
+        vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`,
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
         vehicle_unidentified: true,
@@ -188,6 +190,7 @@ if (!connectionString) {
 
       const fallbackProcess = await impound.create(actor, withSeededVehicleType(actor, {
         ...minimumEntry,
+        vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`,
         profile_id: profile.id,
         origin_authority: "Autoridade solicitante",
         vehicle_unidentified: true,
@@ -282,6 +285,7 @@ if (!connectionString) {
       tenantId = tenant.id;
       const requesterUser = await client.user.create({ data: { tenant_id: tenant.id, name: "Operador AT", email: `m01-03-at-req-${suffix}@example.com` } });
       const approverUser = await client.user.create({ data: { tenant_id: tenant.id, name: "Aprovador AT", email: `m01-03-at-apr-${suffix}@example.com` } });
+      await client.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: approverUser.id, scope_type: "ORGANIZATION", created_by: approverUser.id, updated_by: approverUser.id } });
       const serviceCatalog = await client.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Diária AT ${suffix}` } });
       const profile = await client.jurisdictionProfile.create({
         data: { tenant_id: tenant.id, name: `Perfil AT ${suffix}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: serviceCatalog.id },
@@ -297,7 +301,7 @@ if (!connectionString) {
 
       async function createProcessAt(entry: Date, asOf: Date): Promise<string> {
         const process = await impound.create(creator as never, withSeededVehicleType(creator, {
-          vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata", removal_document_number: `REM-AT-${randomUUID().slice(0, 8)}`,
+          owner_name: "Proprietario de teste", vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`, vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata", removal_document_number: `REM-AT-${randomUUID().slice(0, 8)}`,
           yard_id: yard.id, profile_id: profile.id, origin_authority: "Autoridade solicitante", vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria de recepção",
         }));
         await client.impoundProcess.updateMany({ where: { tenant_id: tenant.id, id: process.id }, data: { entered_at: entry, status: "ACTIVE_CUSTODY" } });
@@ -402,7 +406,7 @@ if (!connectionString) {
       if (tenantId) {
         await client.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-          for (const table of ["custody_events", "process_charges", "daily_accrual_runs", "impound_late_entry_grants", "impound_processes", "vehicle_types", "tariffs", "price_tables", "yards", "audit_logs", "jurisdiction_profiles", "service_catalog", "users"]) {
+          for (const table of ["custody_events", "process_charges", "daily_accrual_runs", "impound_late_entry_grants", "impound_processes", "vehicle_types", "tariffs", "price_tables", "yards", "audit_logs", "jurisdiction_profiles", "service_catalog", "user_access_scopes", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = '${tenantId}'::uuid`);
           }
           await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);

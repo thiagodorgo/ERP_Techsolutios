@@ -136,13 +136,14 @@ export const GROUPS_PAYLOAD: Json[] = [
 export const GROUP_DETAILS: Readonly<Record<string, Json>> = {
   g1: {
     ...GROUPS_PAYLOAD[0],
+    manager: { name: "Gestora Exemplo", organizationName: "Frota Vale Transportes" },
     members: [
       { tenantId: "t2", tenantName: "Frota Vale Transportes", validFrom: "2026-06-01", validTo: null, scheduled: false },
       { tenantId: "t3", tenantName: "Vale Taubaté", validFrom: "2026-06-01", validTo: null, scheduled: false },
       { tenantId: "t9", tenantName: "Reboque Rápido Norte", validFrom: "2026-12-01", validTo: null, scheduled: true },
     ],
   },
-  g2: { ...GROUPS_PAYLOAD[1], members: [] },
+  g2: { ...GROUPS_PAYLOAD[1], members: [], manager: null },
 };
 
 export const IMPORTS_PAYLOAD: Json[] = [
@@ -253,6 +254,7 @@ export function fixtureGroupDetails(): Readonly<Record<string, BackgroundRead<Ec
         name: String(detail.name),
         notes: null,
         memberCount: Number(detail.memberCount),
+        manager: (detail.manager as EconomicGroupDetail["manager"] | undefined) ?? null,
         members: (detail.members as Json[]).map((member) => ({ tenantId: String(member.tenantId), tenantName: String(member.tenantName), validFrom: String(member.validFrom), validTo: (member.validTo as string | null) ?? null, scheduled: member.scheduled === true })),
       },
     };

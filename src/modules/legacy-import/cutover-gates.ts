@@ -1,3 +1,4 @@
+import { provesM10Comparison } from "./reconciliation.types.js";
 import { createHash } from "node:crypto";
 import { LEGACY_IMPORT_ISSUE_CODES, LEGACY_IMPORT_ISSUE_SEVERITIES, LEGACY_IMPORT_ISSUE_STATES } from "./legacy-import-issues.types.js";
 import {
@@ -19,7 +20,6 @@ import {
 } from "./cutover-origins.js";
 
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
-import type { LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 
 export type { CutoverGateReport } from "./cutover-origins.js";
 
@@ -80,6 +80,13 @@ function evaluateCutoverOrigins(stage?: CutoverStage, origins?: CutoverOrigins, 
       blockers.push(reason);
     }
   }
+  const parity = origins?.m10Parity;
+  if (!parity) blockers.push("m10_parity_missing");
+  else if (!identity || !matchesCutoverIdentity(parity.identity, identity)) blockers.push("m10_parity_invalid");
+  else if (parity.content.map_integrity === "blocked" || parity.content.field_parity === "blocked") blockers.push("m10_parity_blocked");
+  else if ([parity.content.map_integrity, parity.content.field_parity].includes("nothing_compared") ||
+      !provesM10Comparison(parity.counts?.map_integrity) || !provesM10Comparison(parity.counts?.field_parity)) blockers.push("m10_nothing_compared");
+  else if (parity.content.map_integrity !== "ok" || parity.content.field_parity !== "ok") blockers.push("m10_parity_blocked");
   const status = blockers.length ? "blocked" : "ready";
   if (!stage) return { status, blockers, gates };
   const summary: PublicCutoverSummary = { schema_version: "1", stage, status, decision_refs: CUTOVER_DECISION_REFS, gates, ...counts, ...publicIdentity(identity) };
@@ -92,20 +99,41 @@ function publicIdentity(identity: CutoverIdentity | undefined): Omit<CutoverIden
   return { snapshot_sha256, manifest_sha256, approved_head, contract_version, transformer_version };
 }
 
-function collectReconciliation(identity: CutoverIdentity, snapshot: LegacyReconciliationSnapshot, evidence: Partial<Record<CutoverGateId, GateEvidence>>): PublicCutoverCounts | undefined {
+function collectReconciliation(
+  identity: CutoverIdentity,
+  origin: NonNullable<CutoverOrigins["reconciliation"]>,
+  evidence: Partial<Record<CutoverGateId, GateEvidence>>,
+): PublicCutoverCounts | undefined {
   const invalid = { valid: false, material: null };
   evidence.gate_03 = evidence.gate_04 = evidence.gate_05 = invalid;
-  if (snapshot.batchId !== identity.batch_ref) return;
+
+  const snapshots = "batchId" in origin ? [origin] : origin;
+  if (!snapshots.length || snapshots.some((snapshot) => snapshot.batchId !== identity.batch_ref)) return;
   try {
-    const report = reconcileLegacySnapshot(snapshot);
-    const moneyBalanced = !report.blockers.some(({ code }) => code === "MONEY_UNEXPLAINED");
-    const fiscalBalanced = !report.blockers.some(({ code }) => code === "FISCAL_UNEXPLAINED")
-      && snapshot.fiscal.every(({ sourceCount, targetCount }) => sourceCount === targetCount && targetCount <= 1);
-    const countsBalanced = report.counts.tables.length > 0 && report.counts.tables.every(({ closed }) => closed);
-    evidence.gate_03 = { valid: snapshot.money.length > 0 && moneyBalanced, material: report.money };
-    evidence.gate_04 = { valid: snapshot.fiscal.length > 0 && fiscalBalanced, material: report.fiscal };
-    evidence.gate_05 = { valid: countsBalanced, material: report.counts };
-    const tables = report.counts.tables;
+    const versions = snapshots.map((snapshot) => ({ snapshot, report: reconcileLegacySnapshot(snapshot) }));
+    if (new Set(versions.map(({ report }) => report.version)).size !== versions.length) return;
+
+    const money = versions.filter(({ snapshot }) => snapshot.money.length > 0);
+    const fiscal = versions.filter(({ snapshot }) => snapshot.fiscal.length > 0);
+    const single = versions.length === 1;
+    const first = versions[0]!.report;
+    evidence.gate_03 = {
+      valid: money.length > 0 && money.every(({ report }) => !report.blockers.some(({ code }) => code === "MONEY_UNEXPLAINED")),
+      material: single ? first.money : money.map(({ report }) => [report.version, report.money]),
+    };
+    evidence.gate_04 = {
+      valid: fiscal.length > 0 && fiscal.every(({ report, snapshot }) =>
+        !report.blockers.some(({ code }) => code === "FISCAL_UNEXPLAINED") &&
+        snapshot.fiscal.every(({ sourceCount, targetCount }) => sourceCount === targetCount && targetCount <= 1)),
+      material: single ? first.fiscal : fiscal.map(({ report }) => [report.version, report.fiscal]),
+    };
+    evidence.gate_05 = {
+      valid: versions.every(({ report }) => report.counts.tables.length > 0 && report.status === "ready"),
+      material: single ? first.counts : versions.map(({ report }) => [report.version, report.integritySha256]),
+    };
+
+    // A origem principal fornece os totais públicos. Somar versões contaria as mesmas linhas duas vezes.
+    const tables = first.counts.tables;
     return {
       source_count: tables.reduce((sum, table) => sum + BigInt(table.sourceCount), 0n).toString(),
       target_count: tables.reduce((sum, table) => sum + BigInt(table.preservedCount), 0n).toString(),
@@ -113,7 +141,7 @@ function collectReconciliation(identity: CutoverIdentity, snapshot: LegacyReconc
       structure_only_count: tables.reduce((sum, table) => sum + BigInt(table.structureOnlyCount), 0n).toString(),
     };
   } catch {
-    // Invalid or inconsistent origin data leaves the reconciliation gates blocked.
+    // Origem inválida ou inconsistente mantém os portões de conciliação bloqueados.
   }
 }
 

@@ -24,6 +24,7 @@ Object.defineProperty(globalThis, "fetch", {
 
     const res = (status: number, payload: unknown) => new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
 
+    if (method === "GET" && url.includes("/cep/")) return res(404, { error: { reason: "cep_not_found" } });
     if (method === "GET" && /\/me(?:\?|$)/.test(url)) {
       return new Promise<Response>((resolve) => { responderMe = resolve; });
     }

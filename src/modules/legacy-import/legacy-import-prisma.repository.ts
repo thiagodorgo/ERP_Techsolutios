@@ -47,7 +47,7 @@ import { persistLegacyGeographicProjection } from "./importers/geographic.import
 import type { LegacyGeographyCounters } from "./importers/geographic.js";
 import { AUTHORIZATION_GRANT_MODEL_PREFIX, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
-import { applyLegacyM01Projection } from "./importers/m01-projection.import.js";
+import { applyLegacyM01Projection, type LegacySaleWriter } from "./importers/m01-projection.import.js";
 import {
   decideStoredOutcome,
   lockHistoricalAttachmentByOrigin,
@@ -131,6 +131,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     private readonly clock: () => Date = () => new Date(),
     private readonly m05TaxReader?: LegacyM05TaxReader,
     private readonly geographicTxTimeoutMs = LEGACY_GEOGRAPHIC_TX_TIMEOUT_MS,
+    private readonly legacySaleWriter?: LegacySaleWriter,
   ) {}
 
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
@@ -1117,6 +1118,10 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey,
             target_model: { not: LEGACY_HISTORICAL_RECORD_TARGET_MODEL } }, select: { id: true },
         })),
+        hasRecord: async (sourceTable, sourceKey) => Boolean(await tx.historicalRecord.findFirst({
+          where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey },
+          select: { id: true },
+        })),
         archive: async (record) => {
           await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
           const previous = await tx.historicalRecord.findUnique({ where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } }, select: { id: true, source_system: true, branch_id: true } });
@@ -1392,7 +1397,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           select: { id: true },
         });
         if (existing) continue;
-        // Porta do B-LEG-M05-01 no MESMO tx: nasce DRAFT (nunca ACTIVE); a confirmação continua com o serviço de regras.
+        // A carga preserva o rascunho sem vigência. A confirmação no serviço exige a data informada pelo financeiro.
         await new PrismaPayoutRepository(tx).createDraftRuleFromProfile({
           tenantId,
           yardId: decision.yardId,
@@ -1997,7 +2002,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     input: ProjectLegacyM01ProcessesInput,
     lease: LegacyImportLeaseIdentity,
   ): Promise<LegacyM01ProjectionCounters> {
-    return applyLegacyM01Projection(this.client, tenantId, input, lease);
+    return applyLegacyM01Projection(this.client, tenantId, input, lease, this.legacySaleWriter);
   }
 
   listRecordMapsByNormalizedSource(

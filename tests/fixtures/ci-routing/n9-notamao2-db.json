@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-notamao2-db.test.ts",
+  "destination": "postgres",
+  "reason": "As rotas fiscais usam permissões gravadas, revalidam o pátio atual e persistem a trilha no Postgres."
+}

@@ -21,6 +21,7 @@ export type TechnicianPerformanceInput = {
   readonly tenantId: string;
   // B-SEG-OS-PATIO (F2) — o recorte da lista de OS para quem pede; `{}` = organização inteira.
   readonly readScope: WorkOrderListReadScope;
+  readonly readableUsers: (userIds: readonly string[]) => Promise<readonly string[]>;
   // Opcional: recorta para UM técnico. O serviço sintetiza a linha zerada quando o técnico pedido não
   // tem OS atribuída na janela (completionRate=null, nunca lista vazia enganosa).
   readonly operatorUserId?: string;

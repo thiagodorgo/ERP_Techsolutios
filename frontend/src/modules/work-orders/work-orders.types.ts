@@ -226,6 +226,9 @@ export type WorkOrdersApiContext = {
 
 export type WorkOrderCreatePayload = {
   readonly title: string;
+  readonly requestSource?: "whatsapp" | "telefone" | "presencial" | "portal_autoridade" | "outro";
+  readonly requestSourceDescription?: string;
+  readonly requesterPhone?: string;
   readonly description?: string;
   readonly customerName?: string;
   readonly customerPhone?: string;

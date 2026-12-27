@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-usuario-alvo-atribuicao-db.test.ts",
+  "destination": "postgres",
+  "reason": "A atribuição e os indicadores dependem dos pátios gravados e da leitura por organização no PostgreSQL."
+}

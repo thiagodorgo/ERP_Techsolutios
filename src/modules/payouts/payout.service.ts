@@ -1,5 +1,7 @@
 import type { PayoutRepository } from "./payout.repository.js";
-import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { assertCreationRequirements, creationRequirementMissing } from "../creation-requirements/creation-requirements.js";
+import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
+import { canAccessScopedResource, resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import {
   PayoutError,
   YARD_PAYOUT_RECEIPT_MODES,
@@ -12,10 +14,14 @@ import {
   type YardPayoutProfileShare,
   type YardPayoutReceiptMode,
 } from "./payout.types.js";
+import { HUNDRED_PERCENT_SCALED, assertPayoutProfileShares, carryProfileEntries, normalizePercentage, percentageToScaled } from "./payout-shares.js";
+
+export { assertPayoutProfileShares, carryProfileEntries, normalizePercentage, percentageToScaled };
 
 type RecipientInput = {
   readonly yardId: string;
   readonly displayName: string;
+  readonly effectiveFrom?: string | Date;
   readonly paymentAccountRef?: string;
 };
 
@@ -27,6 +33,7 @@ type DraftRuleInput = {
   readonly recipientId: string;
   readonly percentage: string;
   readonly reason: string;
+  readonly effectiveFrom?: string | Date;
 };
 
 type ActiveRuleQuery = {
@@ -46,44 +53,91 @@ type DraftRuleFromProfileInput = {
   readonly yardId: string;
   readonly profileId: string;
   readonly reason: string;
+  readonly effectiveFrom?: string | Date;
+};
+
+type ActivateRuleInput = {
+  readonly reason: string;
+  readonly effectiveFrom?: string | Date;
 };
 
 export class PayoutService {
   constructor(
     private readonly repository: PayoutRepository,
-    private readonly clock: () => Date,
-    private readonly scopes: UserAccessScopeReader,
+    private readonly clock: () => Date = () => new Date(),
+    private readonly scopes?: UserAccessScopeReader,
   ) {}
 
-  async listRecipients(actor: PayoutActor, rawYardId: string): Promise<PayoutRecipient[]> {
+  private actorReach(actor: PayoutActor) {
+    return this.scopes
+      ? resolveEffectiveActorAccessScope(this.scopes, actor)
+      : resolveActorReach({ tenantId: actor.tenantId, actorUserId: actor.userId });
+  }
+
+  async listDuplicateRecipients(actor: PayoutActor): Promise<PayoutRecipient[]> {
+    const reach = await this.actorReach(actor);
+    return this.repository.listDuplicateRecipients(actor.tenantId, reach.organizationWide ? undefined : [...reach.yardIds]);
+  }
+
+  async listRecipientsMissingVigency(actor: PayoutActor): Promise<PayoutRecipient[]> {
+    const reach = await this.actorReach(actor);
+    return this.repository.listRecipientsMissingVigency(actor.tenantId, reach.organizationWide ? undefined : [...reach.yardIds]);
+  }
+
+  async listRecipients(
+    actor: PayoutActor,
+    rawYardId: string,
+    filter?: "duplicates" | "missingVigency",
+  ): Promise<PayoutRecipient[]> {
     const yardId = requiredUuid(rawYardId, "yardId");
-    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) {
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) {
       throw notFound("not_found");
     }
+    if (filter === "duplicates") return this.repository.listDuplicateRecipients(actor.tenantId, [yardId]);
+    if (filter === "missingVigency") return this.repository.listRecipientsMissingVigency(actor.tenantId, [yardId]);
     return this.repository.listRecipientsForYard(actor.tenantId, yardId);
   }
 
   async createRecipient(actor: PayoutActor, input: RecipientInput): Promise<PayoutRecipient> {
     const yardId = requiredUuid(input.yardId, "yardId");
-    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) {
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) {
       throw notFound("not_found");
     }
     const displayName = requiredText(input.displayName, "displayName", 160);
+    const effectiveFrom = requireRecipientVigency(input.effectiveFrom);
+    assertCreationRequirements("payoutRecipient", {
+      yard_id: yardId,
+      display_name: displayName,
+      effective_from: effectiveFrom,
+      payment_account_ref: input.paymentAccountRef,
+    }, (model, field) => field === "payment_account_ref"
+      ? new PayoutError(422, "payment_account_required", "Informe a conta de repasse.", ["paymentAccountRef"])
+      : creationRequirementMissing(model, field));
+    if (await this.repository.recipientNameExists(actor.tenantId, yardId, displayName)) {
+      throw new PayoutError(409, "payout_recipient_name_exists", "Já existe um recebedor com este nome no pátio.");
+    }
     const paymentAccountRef = optionalOpaqueRef(input.paymentAccountRef);
     return this.repository.createRecipient({
       tenantId: actor.tenantId,
       yardId,
       displayName,
+      effectiveFrom,
       paymentAccountRef,
       actorId: actor.userId,
       occurredAt: this.clock(),
-    });
+    }, { requireUniqueActiveName: true });
   }
 
-  async confirmRecipientAccountInYard(actor: PayoutActor, rawYardId: string, recipientId: string, paymentAccountRef?: string): Promise<PayoutRecipient> {
+  async confirmRecipientAccountInYard(
+    actor: PayoutActor,
+    rawYardId: string,
+    recipientId: string,
+    paymentAccountRef?: string,
+    effectiveFrom?: string | Date,
+  ): Promise<PayoutRecipient> {
     const yardId = requiredUuid(rawYardId, "yardId");
-    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) throw notFound("not_found");
-    return this.confirmRecipientAccount(actor, recipientId, paymentAccountRef, yardId);
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) throw notFound("not_found");
+    return this.confirmRecipientAccount(actor, recipientId, paymentAccountRef, yardId, effectiveFrom);
   }
 
   async confirmRecipientAccount(
@@ -91,12 +145,17 @@ export class PayoutService {
     recipientId: string,
     paymentAccountRef?: string,
     expectedYardId?: string,
+    declaredEffectiveFrom?: string | Date,
   ): Promise<PayoutRecipient> {
     const id = requiredUuid(recipientId, "recipientId");
     const current = await this.repository.findRecipient(actor.tenantId, id);
     if (!current || (expectedYardId !== undefined && current.yardId !== expectedYardId)) throw notFound("not_found");
-    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId: current.yardId })) {
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId: current.yardId })) {
       throw notFound("not_found");
+    }
+    const effectiveFrom = current.effectiveFrom ? undefined : requireRecipientVigency(declaredEffectiveFrom);
+    if (await this.repository.recipientNameExists(actor.tenantId, current.yardId, current.displayName, current.id)) {
+      throw new PayoutError(409, "payout_recipient_name_exists", "Já existe um recebedor com este nome no pátio.");
     }
     const accountRef = optionalOpaqueRef(paymentAccountRef) ?? current.paymentAccountRef;
     if (!accountRef) {
@@ -109,14 +168,27 @@ export class PayoutService {
       actor.userId,
       this.clock(),
       expectedYardId,
+      { requireUniqueActiveName: true, effectiveFrom },
     );
     if (!confirmed) throw notFound("not_found");
     return confirmed;
   }
 
+  async updateRecipientVigency(actor: PayoutActor, recipientId: string, value: string | Date): Promise<PayoutRecipient> {
+    const id = requiredUuid(recipientId, "recipientId");
+    const effectiveFrom = requireRecipientVigency(value);
+    const current = await this.repository.findRecipient(actor.tenantId, id);
+    if (!current || !canAccessScopedResource(await this.actorReach(actor), { yardId: current.yardId })) {
+      throw notFound("recipient_not_found");
+    }
+    const updated = await this.repository.updateRecipientVigency(actor.tenantId, id, effectiveFrom, actor.userId, this.clock());
+    if (!updated) throw notFound("recipient_not_found");
+    return updated;
+  }
+
   async createDraftRule(actor: PayoutActor, input: DraftRuleInput): Promise<PayoutRule> {
     const yardId = requiredUuid(input.yardId, "yardId");
-    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) {
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) {
       throw notFound("not_found");
     }
     const recipientId = requiredUuid(input.recipientId, "recipientId");
@@ -126,6 +198,12 @@ export class PayoutService {
     assertScopeReferences(scope, yardPriceSheetId, priceSheetItemId);
     const recipient = await this.repository.findRecipient(actor.tenantId, recipientId);
     if (!recipient || recipient.yardId !== yardId) throw notFound("recipient_not_found");
+    const effectiveFrom = requireRuleVigency(input.effectiveFrom);
+    const percentage = normalizePercentage(input.percentage);
+    const reason = requiredText(input.reason, "reason", 500);
+    assertCreationRequirements("payoutRule", {
+      yard_id: yardId, recipient_id: recipientId, scope, percentage, reason, effective_from: effectiveFrom,
+    });
     return this.repository.createDraftRule({
       tenantId: actor.tenantId,
       yardId,
@@ -133,16 +211,17 @@ export class PayoutService {
       yardPriceSheetId,
       priceSheetItemId,
       recipientId,
-      percentage: normalizePercentage(input.percentage),
-      reason: requiredText(input.reason, "reason", 500),
+      percentage,
+      reason,
+      effectiveFrom,
       actorId: actor.userId,
       occurredAt: this.clock(),
     });
   }
 
-  async activateDraftRuleInYard(actor: PayoutActor, rawYardId: string, draftRuleId: string, input: { readonly reason: string }): Promise<PayoutRule> {
+  async activateDraftRuleInYard(actor: PayoutActor, rawYardId: string, draftRuleId: string, input: ActivateRuleInput): Promise<PayoutRule> {
     const yardId = requiredUuid(rawYardId, "yardId");
-    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) throw notFound("not_found");
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) throw notFound("not_found");
     const draft = await this.repository.findRule(actor.tenantId, requiredUuid(draftRuleId, "draftRuleId"));
     if (!draft || draft.yardId !== yardId) throw notFound("not_found");
     return this.activateDraftRule(actor, draftRuleId, input);
@@ -151,14 +230,15 @@ export class PayoutService {
   async activateDraftRule(
     actor: PayoutActor,
     draftRuleId: string,
-    input: { readonly reason: string },
+    input: ActivateRuleInput,
   ): Promise<PayoutRule> {
     const id = requiredUuid(draftRuleId, "draftRuleId");
     const draft = await this.repository.findRule(actor.tenantId, id);
     if (!draft || draft.status !== "DRAFT") throw notFound("draft_rule_not_found");
-    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId: draft.yardId })) {
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId: draft.yardId })) {
       throw notFound("not_found");
     }
+    const effectiveFrom = requireRuleVigency(draft.effectiveFrom ?? input.effectiveFrom);
     if (draft.profileId) {
       const profile = await this.repository.findActiveYardPayoutProfile(actor.tenantId, draft.yardId);
       if (profile?.id !== draft.profileId) throw notFound("payout_profile_not_found");
@@ -178,7 +258,14 @@ export class PayoutService {
       draftRuleId: id,
       reason: requiredText(input.reason, "reason", 500),
       actorId: actor.userId,
-      now: this.clock,
+      now: () => {
+        // A troca é contemporânea à confirmação e continua serializada pela trava existente.
+        const now = this.clock();
+        if (effectiveFrom > now) {
+          throw new PayoutError(422, "payout_rule_vigency_not_started", "A vigência da regra ainda não começou.");
+        }
+        return now;
+      },
     });
     if (!active) throw notFound("draft_rule_not_found");
     return active;
@@ -197,9 +284,15 @@ export class PayoutService {
     }
   }
 
+  async listDraftRulesMissingVigency(actor: PayoutActor, rawYardId: string): Promise<PayoutRule[]> {
+    const yardId = requiredUuid(rawYardId, "yardId");
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) throw notFound("not_found");
+    return this.repository.listDraftRulesMissingVigency(actor.tenantId, yardId);
+  }
+
   async getActiveRule(actor: PayoutActor, query: ActiveRuleQuery): Promise<PayoutRule | null> {
     const yardId = requiredUuid(query.yardId, "yardId");
-    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) {
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) {
       throw notFound("not_found");
     }
     const scope = parseScope(query.scope);
@@ -221,13 +314,22 @@ export class PayoutService {
   // a data de entrada/ordem de registro e grava a versão nova (arquivando a anterior) na mesma transação.
   async publishYardPayoutProfile(actor: PayoutActor, input: PublishProfileInput): Promise<YardPayoutProfile> {
     const yardId = requiredUuid(input.yardId, "yardId");
-    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) {
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) {
       throw notFound("not_found");
     }
     if (!YARD_PAYOUT_RECEIPT_MODES.includes(input.receiptMode)) {
       throw new PayoutError(422, "invalid_receipt_mode", "Modo de recebimento do perfil é inválido.");
     }
     if (input.receiptMode === "PLATFORM_ACCOUNT") {
+      for (const share of input.shares) {
+        const recipient = await this.repository.findRecipient(actor.tenantId, requiredUuid(share.recipientId, "recipientId"));
+        if (!recipient || recipient.yardId !== yardId) {
+          throw new PayoutError(422, "payout_share_recipient_out_of_yard", "O recebedor deve pertencer ao pátio do perfil.");
+        }
+        if (recipient.status !== "ACTIVE" || !recipient.paymentAccountRef || !recipient.accountConfirmedAt) {
+          throw new PayoutError(422, "payout_share_recipient_not_confirmed", "O recebedor deve estar ativo e ter conta confirmada.");
+        }
+      }
       assertPayoutProfileShares(input.shares);
     } else if (input.shares.length !== 0) {
       throw new PayoutError(422, "payout_profile_shares_forbidden", "Perfil de maquininha não aceita partes.");
@@ -247,7 +349,7 @@ export class PayoutService {
 
   async createDraftRuleFromProfile(actor: PayoutActor, input: DraftRuleFromProfileInput): Promise<PayoutRule> {
     const yardId = requiredUuid(input.yardId, "yardId");
-    if (!canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId })) {
+    if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) {
       throw notFound("not_found");
     }
     const profileId = requiredUuid(input.profileId, "profileId");
@@ -260,6 +362,7 @@ export class PayoutService {
       yardId,
       scope: "YARD",
       profileId,
+      effectiveFrom: requireRuleVigency(input.effectiveFrom),
       reason: requiredText(input.reason, "reason", 500),
       actorId: actor.userId,
       occurredAt: this.clock(),
@@ -267,36 +370,20 @@ export class PayoutService {
   }
 }
 
-export function normalizePercentage(value: string): string {
-  if (typeof value !== "string" || !/^(?:0|[1-9]\d{0,2})(?:\.\d{1,6})?$/.test(value)) {
-    throw new PayoutError(422, "invalid_percentage", "Percentage must be an exact decimal from 0 to 100.");
+function requireRecipientVigency(value: string | Date | undefined): Date {
+  const date = value ? new Date(value) : undefined;
+  if (!date || !Number.isFinite(date.getTime())) {
+    throw new PayoutError(422, "payout_recipient_vigency_required", "Informe o início da vigência do recebedor.");
   }
-  const [whole, fraction = ""] = value.split(".");
-  if (BigInt(whole) > 100n || (whole === "100" && /[1-9]/.test(fraction))) {
-    throw new PayoutError(422, "invalid_percentage", "Percentage must be an exact decimal from 0 to 100.");
-  }
-  return `${whole}.${fraction.padEnd(6, "0")}`;
+  return date;
 }
 
-const HUNDRED_PERCENT_SCALED = 100_000_000n;
-
-export function percentageToScaled(value: string): bigint {
-  const [whole, fraction] = normalizePercentage(value).split(".");
-  return BigInt(whole) * 1_000_000n + BigInt(fraction);
-}
-
-export function assertPayoutProfileShares(shares: readonly Pick<YardPayoutProfileShare, "recipientId" | "percentage">[]): void {
-  if (shares.length === 0) throw new PayoutError(422, "payout_profile_shares_empty", "Perfil de plataforma sem recebedor.");
-  if (new Set(shares.map((share) => share.recipientId)).size !== shares.length) {
-    throw new PayoutError(422, "payout_profile_recipient_repeated", "Recebedor repetido no perfil.");
+function requireRuleVigency(value: string | Date | undefined): Date {
+  const date = value ? new Date(value) : undefined;
+  if (!date || !Number.isFinite(date.getTime())) {
+    throw new PayoutError(422, "payout_rule_vigency_required", "Informe o início da vigência da regra de repasse.");
   }
-  let sum = 0n;
-  for (const share of shares) {
-    const scaled = percentageToScaled(share.percentage);
-    if (scaled <= 0n) throw new PayoutError(422, "payout_profile_share_not_positive", "Parte do perfil deve ser maior que zero.");
-    sum += scaled;
-  }
-  if (sum !== HUNDRED_PERCENT_SCALED) throw new PayoutError(422, "payout_profile_shares_not_100", "Partes do perfil não somam 100%.");
+  return date;
 }
 
 type ResidualCandidate = { readonly share: YardPayoutProfileShare; readonly scaled: bigint; cents: bigint };
@@ -325,29 +412,6 @@ export function allocatePayoutCents(totalCents: bigint, shares: readonly YardPay
   }
   if (remainingCents !== 0n) throw new PayoutError(500, "payout_allocation_residual_left", "Sobra de centavos não distribuída.");
   return candidates.map((candidate) => ({ recipientId: candidate.share.recipientId, cents: candidate.cents }));
-}
-
-export function carryProfileEntries(
-  previousShares: readonly YardPayoutProfileShare[],
-  input: readonly { readonly recipientId: string; readonly percentage: string }[],
-  occurredAt: Date,
-  lastEntrySeq: bigint,
-): YardPayoutProfileShare[] {
-  let nextEntrySeq = lastEntrySeq;
-  return input.map((share) => {
-    const percentage = normalizePercentage(share.percentage);
-    const previous = previousShares.find((candidate) => candidate.recipientId === share.recipientId);
-    if (previous) {
-      return {
-        recipientId: share.recipientId,
-        percentage,
-        enteredProfileAt: previous.enteredProfileAt,
-        entrySeq: previous.entrySeq,
-      };
-    }
-    nextEntrySeq += 1n;
-    return { recipientId: share.recipientId, percentage, enteredProfileAt: occurredAt, entrySeq: nextEntrySeq };
-  });
 }
 
 function parseScope(value: string): PayoutRuleScope {

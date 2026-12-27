@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-notamao1-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Cada prefixo da migração é aplicado dentro de uma transação PostgreSQL que termina em erro controlado, para comprovar rollback integral do DDL."
+}

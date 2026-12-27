@@ -99,6 +99,7 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
               : credentials.resetFailedAttempts(pair.credentialId, pair.tenantId));
           }),
       },
+      tx,
     );
 
   // B-SEG-2FA-PASSE — uma transação só para a entrada sem organização: trava as famílias dos candidatos em ordem
@@ -122,16 +123,23 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
           (await inTenant(tenantId)).verifyAnonymousCandidate({ tenant_id: tenantId, email, password }, verifyPasswordFn),
         registerFailure: async (tenantId, credentialId, email, auditContext) =>
           (await inTenant(tenantId)).registerAnonymousFailure(tenantId, credentialId, email, auditContext),
-        finalizeSuccess: async (tenantId, credentialId, user, roleCount, auditContext) =>
-          (await inTenant(tenantId)).finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext),
+        finalizeSuccess: async (tenantId, credentialId, user, roleCount, auditContext, auditGate) =>
+          (await inTenant(tenantId)).finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext, auditGate),
       });
     });
 
   const service = {
     runAnonymousLocked,
-    authenticateLocalCredential(input) {
+    recordSessionLogin(audit, success, tx) {
+      if (tx) return buildService(tx).recordSessionLogin(audit, success);
+      // O registro de falha roda depois que a transação da sessão já foi revertida.
+      return withTenantRls(prisma, audit.tenantId, async (tx) =>
+        buildService(tx).recordSessionLogin(audit, success),
+      );
+    },
+    authenticateLocalCredential(input, auditGate) {
       return withTenantRls(prisma, input.tenant_id, async (tx) =>
-        buildService(tx).authenticateLocalCredential(input),
+        buildService(tx).authenticateLocalCredential(input, auditGate),
       );
     },
     // B-O6R-01 — verificação anônima de UM candidato, na organização do candidato (withTenantRls
@@ -143,9 +151,9 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
     },
     // B-O6R-01 — finalização do sucesso anônimo único (contadores + auditoria na organização
     // que autenticou).
-    finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext) {
+    finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext, auditGate) {
       return withTenantRls(prisma, tenantId, async (tx) =>
-        buildService(tx).finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext),
+        buildService(tx).finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext, auditGate),
       );
     },
     // B-O6R-07a CICLO 2 (C2·3) — cobrança única pós-veredicto da falha anônima, na organização do
@@ -253,3 +261,36 @@ async function createAccountSecurityService(): Promise<AccountSecurityService> {
   );
 }
 
+
+let emailChangeServicePromise: Promise<import("./services/email-change.service.js").EmailChangeService> | undefined;
+export function getEmailChangeService(): Promise<import("./services/email-change.service.js").EmailChangeService> {
+  emailChangeServicePromise ??= createEmailChangeService();
+  return emailChangeServicePromise;
+}
+
+async function createEmailChangeService(): Promise<import("./services/email-change.service.js").EmailChangeService> {
+  const [{ prisma }, { env, getAccountSecurityRootSecret }, { PrismaEmailChangeRepository }, { EmailChangeService }, { createTransactionalEmailSender, emailDeliveryConfigFromEnv }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../../config/env.js"),
+    import("./repositories/email-change.repository.js"),
+    import("./services/email-change.service.js"),
+    import("../../infra/email/create-email-sender.js"),
+  ]);
+  const sender = createTransactionalEmailSender(emailDeliveryConfigFromEnv(env));
+  return new EmailChangeService(new PrismaEmailChangeRepository(prisma), {
+    async sendConfirmation(input) {
+      if (!sender.enabled) return false;
+      const link = `${env.EMAIL_LINK_BASE_URL}/confirm-email-change#t=${encodeURIComponent(input.token)}`;
+      await sender.send({ to: input.email, subject: "Confirmação de alteração de e-mail", text: `Abra o link para confirmar a alteração de e-mail: ${link}`, html: `<p>Abra o link para confirmar a alteração de e-mail:</p><p>${link}</p>` });
+      return true;
+    },
+    // B-USUARIO-TROCA-EMAIL (conserto n5): o aviso ao e-mail antigo é ENFILEIRADO pela fila existente
+    // (job `auth.email-change-notice`, que envia e marca a linha). O registro durável (previous_email) já foi
+    // gravado na MESMA transação do pedido; se a fila estiver fora do ar, o serviço ignora a falha aqui e a
+    // recuperação periódica do worker envia pela linha pendente — o aviso nunca se perde.
+    async sendPreviousNotice(input) {
+      const { getDefaultJobQueue } = await import("../../infra/jobs/job.queue.js");
+      await getDefaultJobQueue().enqueue("auth.email-change-notice", { email: input.email, tenantId: input.tenantId, changeId: input.changeId });
+    },
+  }, getAccountSecurityRootSecret());
+}

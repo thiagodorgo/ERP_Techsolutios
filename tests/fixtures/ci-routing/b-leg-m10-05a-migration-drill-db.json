@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m10-05a-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica os CHECKs de reconciliação M10 e a volta por DDL transacional no PostgreSQL."
+}

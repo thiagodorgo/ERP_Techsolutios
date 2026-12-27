@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { resolveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { InMemoryTeamRepository } from "../src/modules/teams/team.repository.js";
 import { TeamService } from "../src/modules/teams/team.service.js";
 import { TeamError, type TeamActorContext } from "../src/modules/teams/team.types.js";
@@ -17,7 +18,13 @@ function actor(): TeamActorContext {
 
 function montagem() {
   const repo = new InMemoryTeamRepository();
-  return { repo, svc: new TeamService(repo) };
+  const organization = resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]);
+  const unscoped = resolveUserAccessScope([]);
+  const svc = new TeamService(repo, undefined, async () => ({
+    actorScope: organization,
+    scopeOf: () => unscoped,
+  }));
+  return { repo, svc };
 }
 
 const recusa = (reason: string) => (e: unknown) => e instanceof TeamError && e.statusCode === 422 && e.reason === reason;

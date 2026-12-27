@@ -58,14 +58,24 @@ export class AuthorityRemovalQueueController {
   }
 
   async receive(request: Request) {
-    return { data: await (await this.resolveService()).receive(actorOf(request), callIdOf(request)) };
+    const service = await this.resolveService();
+    return { data: await service.receive(actorOf(request), callIdOf(request), optionalDate(bodyOf(request), "expectedUpdatedAt")) };
   }
 
   async merge(request: Request) {
     const service = await this.resolveService();
-    const targetCallId = bodyOf(request).targetCallId;
+    const body = bodyOf(request);
+    const { targetCallId } = body;
     if (typeof targetCallId !== "string" || !UUID_RE.test(targetCallId)) throw removalNotFound();
-    return { data: await service.merge(actorOf(request), callIdOf(request), targetCallId.toLowerCase()) };
+    return {
+      data: await service.merge(
+        actorOf(request),
+        callIdOf(request),
+        targetCallId.toLowerCase(),
+        optionalDate(body, "expectedUpdatedAt"),
+        optionalDate(body, "targetExpectedUpdatedAt"),
+      ),
+    };
   }
 }
 
@@ -129,6 +139,11 @@ function parseDate(value: unknown, name: string): Date {
   const date = typeof value === "string" ? new Date(value) : new Date(NaN);
   if (Number.isNaN(date.getTime())) throw invalid(`${name}_invalid`, `${name} must be a date.`);
   return date;
+}
+
+function optionalDate(body: RawRecord, name: string): Date | undefined {
+  const value = body[name];
+  return value === undefined ? undefined : parseDate(value, name);
 }
 
 function parseTriage(body: RawRecord): AuthorityRemovalTriagePatch {

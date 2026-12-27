@@ -43,7 +43,7 @@ function setup() {
 const MINIMUM_ENTRY = {
   vehicle_brand: "Fiat",
   vehicle_model: "Uno",
-  vehicle_color: "Prata",
+  vehicle_color: "Prata", owner_name: "Proprietario Teste",
   removal_document_number: "REM-2026-0001",
   yard_id: randomUUID(),
 };
@@ -75,7 +75,7 @@ test("create: processo nasce IN_REMOVAL com evento de abertura (seq=1, head coer
 test("create sem origin_authority → 400 required_field", async () => {
   const service = setup();
   await assert.rejects(
-    () => { const a = actor(); return service.create(a, withVehicleType(a, { profile_id: randomUUID(), vehicle_plate: "ABC1D23" })); },
+    () => { const a = actor(); return service.create(a, withVehicleType(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), vehicle_plate: "ABC1D23" })); },
     (e: unknown) => e instanceof ImpoundError && e.statusCode === 400 && e.reason === "required_field",
   );
 });
@@ -83,7 +83,7 @@ test("create sem origin_authority → 400 required_field", async () => {
 test("create sem profile_id → 400 (profile NOT NULL)", async () => {
   const service = setup();
   await assert.rejects(
-    () => { const a = actor(); return service.create(a, withVehicleType(a, { origin_authority: "X", vehicle_plate: "ABC1D23" })); },
+    () => { const a = actor(); return service.create(a, withVehicleType(a, { ...MINIMUM_ENTRY, origin_authority: "X", vehicle_plate: "ABC1D23" })); },
     (e: unknown) => e instanceof ImpoundError && e.statusCode === 400,
   );
 });
@@ -129,33 +129,40 @@ test("list: filtro por status e por placa; escopo por tenant", async () => {
 
 // ── D-Ω5P-09 — veículo não identificado (caso de negócio, não erro) ──────────────────────────────────────────
 
-test("unidentified=true + reason (sem placa) → OK", async () => {
+// D-DONO-2412-RECIBO-CRITERIOS: a placa é critério da abertura. Carro sem placa física usa a do registro, obtida pelo chassi.
+test("não identificado: sem placa → 422; com a placa do registro → abre", async () => {
   const service = setup();
   const a = actor();
-  const process = await service.create(a, withVehicleType(a, {
+  const entry = withVehicleType(a, {
     ...MINIMUM_ENTRY,
     profile_id: randomUUID(),
     origin_authority: "X",
     vehicle_unidentified: true,
     unidentified_reason: "Placa e chassi adulterados",
-  }));
+  });
+  await assert.rejects(
+    () => service.create(a, entry),
+    (e: unknown) => e instanceof ImpoundError && e.statusCode === 422 && e.reason === "creation_requirement_missing",
+  );
+  assert.equal((await service.list(a, {})).total, 0);
+  const process = await service.create(a, { ...entry, vehicle_plate: "ABC1D23" });
   assert.equal(process.vehicleUnidentified, true);
-  assert.equal(process.vehiclePlate, undefined);
+  assert.equal(process.vehiclePlate, "ABC1D23");
 });
 
 test("unidentified=true SEM reason → 400 unidentified_reason_required (CHECK identity no app)", async () => {
   const service = setup();
   await assert.rejects(
-    () => { const a = actor(); return service.create(a, withVehicleType(a, { profile_id: randomUUID(), origin_authority: "X", vehicle_unidentified: true })); },
+    () => { const a = actor(); return service.create(a, withVehicleType(a, { ...MINIMUM_ENTRY, profile_id: randomUUID(), origin_authority: "X", vehicle_plate: "ABC1D23", vehicle_unidentified: true })); },
     (e: unknown) => e instanceof ImpoundError && e.statusCode === 400 && e.reason === "unidentified_reason_required",
   );
 });
 
-test("identificado SEM nenhum identificador → 400 vehicle_identifier_required", async () => {
+test("identificado SEM nenhum identificador → 422 creation_requirement_missing", async () => {
   const service = setup();
   await assert.rejects(
     () => { const a = actor(); return service.create(a, withVehicleType(a, { profile_id: randomUUID(), origin_authority: "X" })); },
-    (e: unknown) => e instanceof ImpoundError && e.statusCode === 400 && e.reason === "vehicle_identifier_required",
+    (e: unknown) => e instanceof ImpoundError && e.statusCode === 422 && e.reason === "creation_requirement_missing",
   );
 });
 

@@ -149,6 +149,18 @@ if (!connectionString) {
     return false;
   }
 
+  async function esperarGrupoTravado(pendente: Promise<unknown>, grupoId: string): Promise<boolean> {
+    let terminou = false;
+    void pendente.then(() => { terminou = true; }, () => { terminou = true; });
+    while (!terminou) {
+      const livre = await h!.admin.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM yard_groups WHERE tenant_id = ${org}::uuid AND id = ${grupoId}::uuid FOR UPDATE SKIP LOCKED`;
+      if (livre.length === 0) return true;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    return false;
+  }
+
   for (const metodo of ["POST", "PATCH"] as const) {
     test(`${metodo} e desativação concorrente: grupo não fica inativo com pátio ativo`, { timeout: 90_000 }, async () => {
       const admin = h!.admin;
@@ -164,6 +176,8 @@ if (!connectionString) {
           ? chamar(amplo, "POST", "/yards", corpoBase(grupo.id))
           : chamar(amplo, "PATCH", `/yards/${patio!.id}`, { yardGroupId: grupo.id });
         assert.equal(await esperarTravaOuFim(gravar, metodo === "POST" ? "INSERT" : "UPDATE", "yards"), true, "gravação aguarda a barreira");
+        // Outro arquivo de teste no mesmo banco também espera a barreira; quem prova que é ESTA gravação é a trava no grupo dela.
+        assert.equal(await esperarGrupoTravado(gravar, grupo.id), true, "gravação segura o grupo escolhido");
         desativar = chamar(amplo, "PATCH", `/yard-groups/${grupo.id}`, { active: false });
         // Antes do conserto, desativar termina; depois dele, aguarda FOR UPDATE no grupo.
         await esperarTravaOuFim(desativar, "yard_groups", "FOR UPDATE");

@@ -8,8 +8,8 @@ import type {
 } from "./fiscal.types.js";
 import { FiscalError } from "./fiscal.types.js";
 
-export type CreateServiceClassificationInput = Omit<FiscalServiceClassification, "id" | "status" | "createdAt">;
-export type CreateTaxRuleInput = Omit<FiscalTaxRule, "id" | "status" | "approvedBy" | "approvedAt" | "createdAt">;
+export type CreateServiceClassificationInput = Omit<FiscalServiceClassification, "id" | "status" | "legacyDuplicate" | "createdAt">;
+export type CreateTaxRuleInput = Omit<FiscalTaxRule, "id" | "status" | "legacyDuplicate" | "approvedBy" | "approvedAt" | "createdAt">;
 export type CreateIssuerSettingInput = Omit<TenantFiscalSetting, "id" | "status" | "createdAt">;
 
 export interface FiscalRepository {
@@ -55,6 +55,9 @@ export class InMemoryFiscalRepository implements FiscalRepository {
   }
 
   async createServiceClassification(input: CreateServiceClassificationInput): Promise<FiscalServiceClassification> {
+    if (this.services.some((item) => item.tenantId === input.tenantId && item.status !== "RETIRED" && item.serviceCode === input.serviceCode)) {
+      throw new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "fiscal_service_code_exists", "A non-retired service classification already uses this code.");
+    }
     const record: FiscalServiceClassification = { ...input, id: randomUUID(), status: "DRAFT", createdAt: new Date() };
     this.services.push(record);
     return record;
@@ -62,6 +65,9 @@ export class InMemoryFiscalRepository implements FiscalRepository {
 
   async createTaxRule(input: CreateTaxRuleInput): Promise<FiscalTaxRule> {
     const tenantId = input.scopeType === "GROUP" ? this.resolveGroupSource(input.economicGroupId!, input.tenantId) : input.tenantId;
+    if (this.taxRules.some((item) => item.tenantId === tenantId && item.status !== "RETIRED" && item.taxCode === input.taxCode && item.scopeType === input.scopeType && (input.scopeType === "GROUP" ? item.economicGroupId === input.economicGroupId : item.yardId === input.yardId))) {
+      throw new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "fiscal_tax_rule_ambiguous", "A non-retired tax rule already uses this code and scope.");
+    }
     if (input.supersedesRuleId) this.assertPrevious(this.taxRules, tenantId, input.supersedesRuleId, "tax rule");
     const record: FiscalTaxRule = { ...input, tenantId, id: randomUUID(), status: "DRAFT", createdAt: new Date() };
     this.taxRules.push(record);

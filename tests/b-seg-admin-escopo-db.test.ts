@@ -30,6 +30,11 @@ if (!connectionString) {
   let harnessPromise: Promise<PlatOrgRealHarness> | undefined;
   const harness = () =>
     (harnessPromise ??= montarPlatOrgReal(connectionString).then(async (h) => {
+      await h.admin.tenant.upsert({
+        where: { slug: "platform" },
+        create: { slug: "platform", name: "Plataforma" },
+        update: {},
+      });
       await assegurarPapeisGlobais(h, ["tenant_admin", "operator"]);
       return h;
     }));
@@ -43,12 +48,14 @@ if (!connectionString) {
 
   async function criarOrganizacao(h: PlatOrgRealHarness, tag: string, comAdmin: boolean): Promise<string> {
     const s = sufixo();
+    const name = `Grupo ${tag} ${s}`;
+    const legacy = comAdmin ? null : await h.admin.economicGroup.create({ data: { name } });
     const response = await requestJson(h.baseUrl, "/api/v1/platform/tenants", {
       method: "POST",
       headers: h.platformHeaders,
       body: {
         name: `Filial ${tag} ${s}`,
-        group: { name: `Grupo ${tag} ${s}` },
+        group: legacy ? { id: legacy.id } : { name },
         ...(comAdmin ? { admin: { name: `Admin ${tag}`, email: `adm-${tag}-${s}@example.com`.toLowerCase() } } : {}),
       },
     });

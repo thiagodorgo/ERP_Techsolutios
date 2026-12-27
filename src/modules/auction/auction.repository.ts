@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canWriteBranchResource } from "../core-saas/access-scope/branch-resource-scope.js";
+import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type ScopedResource, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 
 import { isActiveRenajud, physicalExitBlockedError } from "../impound/impound-renajud.js";
 import type { ImpoundRepository, InMemoryImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
-import type { ImpoundStatus } from "../impound/impound.types.js";
+import type { ImpoundProcess, ImpoundStatus } from "../impound/impound.types.js";
 import {
   AuctionError,
   type AuctionAttempt,
@@ -108,6 +109,7 @@ export async function resolveSecondPerson(
     assertSecondPerson(attempts, actorId, refusal);
     return null;
   }
+  if (findActiveSale(attempts)?.origin === "LEGACY_IMPORT") throw samePersonError(refusal);
   if (!(await isGroupManager())) throw samePersonError(refusal);
   if (!request.reason) throw samePersonReasonRequiredError();
   return request.reason;
@@ -121,7 +123,7 @@ export function isSaleAuthor(attempts: readonly AuctionAttempt[], userId: string
   return userId !== undefined && findActiveSale(attempts)?.recordedBy === userId;
 }
 
-function findActiveSale(attempts: readonly AuctionAttempt[]): AuctionAttempt | undefined {
+export function findActiveSale(attempts: readonly AuctionAttempt[]): AuctionAttempt | undefined {
   const saleRound = findActiveSoldRound(attempts);
   return attempts.find((attempt) => attempt.outcome === "SOLD" && attempt.roundNumber === saleRound);
 }
@@ -146,6 +148,12 @@ export function lotNotInEventError(): AuctionError {
 // Referência a um lote do evento: pelo lote, pelo processo ou pelos dois.
 export type AuctionEventLotRef = { readonly lotId?: string; readonly processId?: string };
 
+type AuctionLotProcessScope = Pick<ScopedResource, "yardId" | "authorityId">;
+
+export function auctionLotProcessNotFound(): AuctionError {
+  return new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+}
+
 export interface AuctionEventRepository {
   create(tenantId: string, actorId: string, actionId: string, fields: AuctionEventFields): Promise<{ event: AuctionEventRecord; created: boolean }>;
   list(tenantId: string, query: AuctionEventListQuery): Promise<{ items: Array<{ event: AuctionEventRecord; lotCount: number }>; total: number }>;
@@ -156,12 +164,19 @@ export interface AuctionEventRepository {
   addLot(tenantId: string, eventId: string, processId: string, actorId: string, classification: AuctionLotRecord["classification"], legacyLabel: string | null): Promise<{ lot: AuctionLotRecord; created: boolean }>;
   // B-LEG-M06-02: inclusão em massa com snapshot de saldo — transacional, idempotente, lock em ordem
   addLots(tenantId: string, eventId: string, processIds: string[], actorId: string,
-    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>): Promise<{ items: Array<{ lot: AuctionLotRecord; created: boolean }>; created_count: number; skipped_count: number }>;
+    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>,
+    single?: { classification: AuctionLotRecord["classification"]; legacyLabel: string | null },
+    accessScopes?: UserAccessScopeReader): Promise<{ items: Array<{ lot: AuctionLotRecord; created: boolean }>; created_count: number; skipped_count: number }>;
   // B-LEG-M06-02: retorna evento + processos ACTIVE_CUSTODY para elegibilidade (leitura paginada, opcionalmente filtrada)
   getEventForEligible(tenantId: string, eventId: string): Promise<AuctionEventRecord | undefined>;
   listLots(tenantId: string, eventId: string, offset: number, limit: number): Promise<AuctionLotListResult>;
   // B-LEG-M06-02: processos com lote PLANNED em qualquer evento (para check de already_lotted)
   hasActiveLot(tenantId: string, processId: string): Promise<boolean>;
+  // P-ISOLAMENTO-LOTE: o processo pertence ao tenant do ator? (addLot avulso: cross-tenant responde 404, não 422)
+  processExists(tenantId: string, processId: string): Promise<boolean>;
+  findProcessScope(tenantId: string, processId: string): Promise<AuctionLotProcessScope | undefined>;
+  // Veículo em remoção entre pátios: 409 yard_transfer_in_transit. A inclusão avulsa confere antes da elegibilidade.
+  assertNoOpenYardTransfer(tenantId: string, processId: string): Promise<void>;
   summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean, scope: EffectiveUserAccessScope): Promise<AuctionEventSummary>;
   publishByEvent(tenantId: string, eventId: string, actorId: string, expectedVersion: number, edictOn: Date): Promise<AuctionEventRecord>;
   publish(tenantId: string, eventId: string, actorId: string, publishedAt: Date): Promise<void>;
@@ -182,12 +197,13 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
   private readonly events: AuctionEventRecord[] = [];
   private readonly changesRows: AuctionEventChangeRecord[] = [];
   private readonly lots: AuctionLotRecord[] = [];
-  constructor(private readonly processExists: (tenantId: string, processId: string) => Promise<boolean>,
+  constructor(private readonly processExistsFn: (tenantId: string, processId: string) => Promise<boolean>,
     private readonly hasSale: (tenantId: string, processId: string) => Promise<boolean>,
     private readonly branchExists: (tenantId: string, branchId: string) => Promise<boolean> = async () => false,
     private readonly processSnapshots?: (tenantId: string, processIds: readonly string[]) => Promise<Map<string, AuctionLotProcessSnapshot>>,
     private readonly branchNames?: (tenantId: string, branchIds: readonly string[]) => Promise<Map<string, string>>,
-    private readonly assertTransferClear: (tenantId: string, processId: string) => Promise<void> = assertMemoryTransferClear) {}
+    private readonly assertTransferClear: (tenantId: string, processId: string) => Promise<void> = assertMemoryTransferClear,
+    readonly findProcessScope: AuctionEventRepository["findProcessScope"] = async () => undefined) {}
 
   private async assertBranch(tenantId: string, branchId: string | null): Promise<void> {
     if (branchId && !await this.branchExists(tenantId, branchId))
@@ -262,7 +278,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     const event = await this.get(tenantId, eventId);
     if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
-    if (!await this.processExists(tenantId, processId)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    if (!await this.processExistsFn(tenantId, processId)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     await this.assertTransferClear(tenantId, processId);
     const existing = this.lots.find((row) => row.tenantId === tenantId && row.eventId === eventId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
     if (existing) return { lot: existing, created: false };
@@ -280,6 +296,14 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
 
   async hasActiveLot(tenantId: string, processId: string): Promise<boolean> {
     return this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
+  }
+
+  assertNoOpenYardTransfer(tenantId: string, processId: string): Promise<void> {
+    return this.assertTransferClear(tenantId, processId);
+  }
+
+  async processExists(tenantId: string, processId: string): Promise<boolean> {
+    return this.processExistsFn(tenantId, processId);
   }
 
   async findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined> {
@@ -304,15 +328,29 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
 
   // B-LEG-M06-02: inclusão em massa — tudo-ou-nada (transacional em memória: validação antes do insert)
   async addLots(tenantId: string, eventId: string, processIds: string[], actorId: string,
-    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>): Promise<{ items: Array<{ lot: AuctionLotRecord; created: boolean }>; created_count: number; skipped_count: number }> {
+    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>,
+    single?: { classification: AuctionLotRecord["classification"]; legacyLabel: string | null },
+    accessScopes?: UserAccessScopeReader): Promise<{ items: Array<{ lot: AuctionLotRecord; created: boolean }>; created_count: number; skipped_count: number }> {
     const event = await this.get(tenantId, eventId);
     if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
-    // Pre-flight: check all exist
     for (const pid of processIds) {
-      if (!await this.processExists(tenantId, pid)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", `Custody process ${pid} was not found.`);
-      await this.assertTransferClear(tenantId, pid);
+      if (!await this.processExistsFn(tenantId, pid)) throw auctionLotProcessNotFound();
     }
+    if (accessScopes) {
+      const scope = await resolveActorAccessScope(accessScopes, { tenantId, userId: actorId });
+      if (!scope.organizationWide) {
+        const processes = await Promise.all(processIds.map((pid) => this.findProcessScope(tenantId, pid)));
+        if (processes.some((process) => !process || !canAccessScopedResource(scope, {
+          yardId: process.yardId,
+          authorityId: process.authorityId,
+        }))) throw auctionLotProcessNotFound();
+      }
+      if (!canWriteBranchResource(scope, event.branchId)) {
+        throw new AuctionError(403, "FORBIDDEN", "branch_scope_forbidden", "The actor cannot change auction events of this branch.");
+      }
+    }
+    for (const pid of processIds) await this.assertTransferClear(tenantId, pid);
     // Determine created vs skipped (all-or-nothing: reject if any has lot in another event)
     const items: Array<{ lot: AuctionLotRecord; created: boolean }> = [];
     const toCreate: string[] = [];
@@ -320,14 +358,14 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
       const same = this.lots.find((r) => r.tenantId === tenantId && r.eventId === eventId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
       if (same) { items.push({ lot: same, created: false }); continue; }
       const other = this.lots.find((r) => r.tenantId === tenantId && r.processId === pid && r.status === "PLANNED" && !r.withdrawnAt);
-      if (other) throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} already has an active lot.`);
+      if (other) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", `Process ${pid} already has an active lot.`);
       toCreate.push(pid);
     }
     // Atomic: create all in one go
     const now = new Date();
     for (const pid of toCreate) {
       const snap = snapshots.get(pid);
-      const lot: AuctionLotRecord = { id: randomUUID(), tenantId, eventId, processId: pid, classification: null, legacyClassificationLabel: null,
+      const lot: AuctionLotRecord = { id: randomUUID(), tenantId, eventId, processId: pid, classification: single?.classification ?? null, legacyClassificationLabel: single?.legacyLabel ?? null,
         status: "PLANNED", createdBy: actorId, updatedBy: actorId,
         balanceSnapshot: snap?.balanceSnapshot ?? null, balanceAsOf: snap?.balanceAsOf ?? null, balanceAsOfSource: snap?.balanceAsOfSource ?? null,
         createdAt: now, updatedAt: now };
@@ -705,7 +743,7 @@ export interface AuctionRepository {
   findActiveLotInEvent(tenantId: string, eventId: string, ref: AuctionEventLotRef): Promise<AuctionLotRecord | undefined>;
   // B-LEG-M06-04 — resultado do certame e retirada de lote (optional para compatibilidade retroativa)
   getLotById?(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined>;
-  withdrawLotAtomic?(input: { tenantId: string; eventId: string; lotId: string; reason: string; actorId?: string; occurredAt: Date }): Promise<import("./auction.types.js").AuctionLotRecord>;
+  withdrawLotAtomic(input: WithdrawAuctionLotInput): Promise<AuctionLotRecord>;
   getResultImportBySha256?(tenantId: string, eventId: string, fileSha256: string): Promise<import("./auction.types.js").AuctionResultImportRecord | undefined>;
   // R2-1886 G2 — import por linha idempotente (recibos)
   createResultImport?(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void>;
@@ -785,6 +823,22 @@ export function buildAuctionSoldEventPayload(
 export function buildAuctionSaleClosedEventPayload(roundNumber: number): { readonly [key: string]: string | number } {
   return { event: "auction_closed", round: roundNumber, outcome: "SOLD" };
 }
+
+export function auctionLotNotFound(): AuctionError {
+  return new AuctionError(404, "AUCTION_LOT_NOT_FOUND", "lot_not_found", "Auction lot was not found.");
+}
+
+export type WithdrawAuctionLotInput = {
+  tenantId: string;
+  eventId: string;
+  lotId: string;
+  processId: string;
+  expectedProcessStatus: ImpoundStatus;
+  reclaimExpectedCustodySeq?: number;
+  reason: string;
+  actorId: string;
+  occurredAt: Date;
+};
 
 // ── B-LEG-M06-05a — retirada física pelo arrematante: política comum a memória e Prisma ──
 // Escopo do processo (G-01): pátio OU autoridade do processo dentro do alcance do ator; fora dele o MESMO 404 de
@@ -932,6 +986,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     // B-LEG-M03-CONFERENCIA-PERIODO: estado do livro relido na venda (espelha assertDailiesClosedTx no que a memória tem
     // de reproduzir: sem estado apurável, por conferência pendente, a venda recusa).
     private readonly readChargeState?: (tenantId: string, processId: string, now: Date) => Promise<unknown>,
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
   private async withSamePersonException<T>(record: MemorySamePersonException, work: () => Promise<T>): Promise<T> {
@@ -1528,10 +1583,27 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   // RECLAMADO antes da venda (LOTTED→ACTIVE_CUSTODY, art. 26 §1º): o reason (fundamento) é validado no serviço (guarda
   // PURA). setFrozenAt=false (nunca congelou). STATUS_CHANGE reclaimed_before_sale (reason CODIFICADO na cadeia).
   async reclaimAtomic(input: ReclaimAuctionInput): Promise<AuctionStateSnapshot> {
+    if (input.actorId && !this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    if (input.actorId) await this.assertReclaimYardScope(input.tenantId, input.actorId, process);
+    return this.reclaimInMemory(input, process);
+  }
+
+  private async assertReclaimYardScope(tenantId: string, actorId: string, process: ImpoundProcess): Promise<void> {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
+    const scope = await resolveActorAccessScope(this.accessScopes, { tenantId, userId: actorId });
+    // Este ato de custódia exige o pátio, como o portão externo de reclaim.
+    assertAuctionPickupScope(scope, { yardId: process.yardId });
+  }
+
+  private async reclaimInMemory(input: ReclaimAuctionInput, process: ImpoundProcess): Promise<AuctionStateSnapshot> {
     if (process.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
@@ -1713,10 +1785,42 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   }
 
   // B-LEG-M06-04 — in-memory withdrawLotAtomic
-  async withdrawLotAtomic(input: { tenantId: string; eventId: string; lotId: string; reason: string; actorId?: string; occurredAt: Date }): Promise<AuctionLotRecord> {
+  async withdrawLotAtomic(input: WithdrawAuctionLotInput): Promise<AuctionLotRecord> {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
+    if (!input.actorId) throw auctionLotNotFound();
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) throw auctionLotNotFound();
+    await this.assertReclaimYardScope(input.tenantId, input.actorId, process).catch((error: unknown) => {
+      if (error instanceof AuctionError && error.reason === "process_not_found") throw auctionLotNotFound();
+      throw error;
+    });
     const lot = this.lotsById.get(input.lotId);
-    if (!lot || lot.tenantId !== input.tenantId) throw new AuctionError(404, "AUCTION_LOT_NOT_FOUND", "lot_not_found", "Auction lot was not found.");
-    const updated: AuctionLotRecord = { ...lot, withdrawnAt: input.occurredAt, withdrawReason: input.reason, withdrawnBy: input.actorId, updatedAt: input.occurredAt };
+    if (!lot || lot.tenantId !== input.tenantId || lot.eventId !== input.eventId || lot.processId !== input.processId) {
+      throw auctionLotNotFound();
+    }
+    if (lot.withdrawnAt) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_withdrawn", "This lot was already withdrawn.");
+    }
+    if (process.status !== input.expectedProcessStatus) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
+    }
+    const updated: AuctionLotRecord = {
+      ...lot, withdrawnAt: input.occurredAt, withdrawReason: input.reason,
+      withdrawnBy: input.actorId, updatedAt: input.occurredAt,
+    };
+    // A marcação é preparada antes de devolver e publicada só quando a devolução termina.
+    if (input.reclaimExpectedCustodySeq !== undefined) {
+      await this.reclaimInMemory({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        expectedFrom: "LOTTED",
+        expectedCustodySeq: input.reclaimExpectedCustodySeq,
+        actorId: input.actorId,
+        occurredAt: input.occurredAt,
+      }, process);
+    }
     this.lotsById.set(input.lotId, updated);
     return updated;
   }

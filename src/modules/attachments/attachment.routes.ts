@@ -2,7 +2,10 @@ import type { Readable } from "node:stream";
 
 import { Router, type Response } from "express";
 
-import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import {
+  createPersistentRbacContextMiddleware,
+  type PersistentAuthorizationResolver,
+} from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
@@ -31,12 +34,13 @@ type ControllerResult = {
 export function createAttachmentsRouter(
   resolveService: AttachmentServiceResolver = createDefaultAttachmentService,
   resolveUserName?: UserNameResolver,
+  resolveAuthorization?: PersistentAuthorizationResolver,
 ): Router {
   const router = Router();
   const controller = new AttachmentController(resolveService, resolveUserName);
 
   router.use(tenantContextMiddleware);
-  router.use(createPersistentRbacContextMiddleware());
+  router.use(createPersistentRbacContextMiddleware({ resolveAuthorization }));
 
   router.get(
     "/attachments",

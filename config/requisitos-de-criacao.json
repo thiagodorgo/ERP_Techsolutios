@@ -17,6 +17,7 @@
     "agent_phone": "Telefone do agente",
     "area_id": "Área",
     "answer": "Resposta",
+    "aplicacao": "Todos os pátios ou pátios específicos",
     "authority_name": "Órgão",
     "authority_unit_id": "Unidade da autoridade",
     "authority_unit_name": "Unidade",
@@ -32,6 +33,8 @@
     "city_ibge_code": "Código IBGE do município",
     "company_document": "CNPJ da empresa",
     "contact": "Contato",
+    "credential_secret_ref": "Referência da credencial",
+    "description": "Descrição",
     "cost_center": "Centro de custo",
     "coverage": "Cobertura",
     "cpf": "CPF",
@@ -42,13 +45,17 @@
     "driver_or_responsible": "Condutor ou responsável",
     "edict_date": "Data do edital",
     "email": "E-mail",
+    "effective_from": "Início da vigência",
     "event_id": "Evento",
+    "environment": "Ambiente",
     "external_device_key": "Identificador do rastreador",
     "financial_account_id": "Conta financeira",
     "full_name": "Nome completo",
-    "good_for_date": "Bom para",
+    "is_sight ou due_date": "À vista ou data de bom para",
+    "cheque_number único por conta": "Número único por conta",
     "instance_key": "Instância do rastreador",
     "kind": "Tipo",
+    "label": "Nome da conexão",
     "leader_user_id": "Líder",
     "model": "Modelo",
     "month": "Mês",
@@ -56,26 +63,38 @@
     "number": "Número",
     "operator": "Operador",
     "party_id": "Pessoa",
+    "payment_account_ref": "Conta de repasse",
     "percentage": "Percentual",
+    "profile_id": "Perfil",
     "phone": "Telefone",
     "plate": "Placa",
     "billing_mode": "Modalidade de cobrança",
     "valid_from": "Início da vigência",
     "service_scope": "Escopo de serviços",
     "price": "Preço",
+    "provider": "Provedor",
     "published_at": "Data de publicação",
     "pricing_mode": "Modalidade de preço",
     "is_vehicle_service": "É serviço de veículo?",
     "price_table_id": "Tabela de preços",
     "process_id": "Processo",
+    "partnerName": "Nome do parceiro",
+    "partnerCnpj": "CNPJ do parceiro",
     "reason": "Motivo",
     "recipient_id": "Recebedor",
     "registration_number": "Número de registro",
     "responsible": "Responsável",
+    "regime": "Regime tributário",
+    "rate_percent": "Alíquota",
     "role_in_team": "Papel na equipe",
     "period_start": "Início do período",
     "period_end": "Fim do período",
     "origin": "Origem",
+    "destination": "Destino",
+    "vehicle_plate": "Placa",
+    "vehicle_model": "Modelo do veículo",
+    "vehicle_color": "Cor do veículo",
+    "owner_name": "Proprietário",
     "policy_terms": "Regras, limites ou Sem limites",
     "title": "Título",
     "message": "Mensagem",
@@ -85,10 +104,13 @@
     "roles": "Perfis de acesso",
     "scope": "Abrangência",
     "service_catalog_id": "Serviço",
+    "service_code": "Código do serviço",
+    "source": "Fonte",
     "sheet_id": "Planilha",
     "subject": "Assunto",
     "supplier_id": "Fornecedor",
     "team_id": "Equipe",
+    "tax_code": "Código do tributo",
     "template_id": "Modelo",
     "applicability_role": "Etapa da vistoria",
     "vehicle_inspection_type": "Tipo de vistoria na custódia",
@@ -98,6 +120,7 @@
     "type": "Tipo",
     "user_id": "Usuário",
     "validity": "Vigência",
+    "vertical": "Vertical",
     "vehicle_class": "Classe de veículo",
     "vehicle_id": "Veículo",
     "vehicle_type_id": "Tipo de veículo",
@@ -108,6 +131,27 @@
     "timezone": "Fuso horário"
   },
   "cadastros": {
+    "providerConnection": {
+      "classe": "CADASTRO",
+      "exige": ["kind", "provider", "environment", "label"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-connections.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f1-service.test.ts",
+      "rotas": ["POST /api/v1/provider-connections"],
+      "falta": null
+    },
+    "commissionPolicy": {
+      "classe": "CADASTRO",
+      "exige": ["name", "scope", "vertical", "effective_from"],
+      "conferidoEm": { "arquivo": "src/modules/commissions/commission.service.ts", "funcao": "createPolicy" },
+      "tela": null,
+      "teste": "tests/b-cadsem-comissao-escopo.test.ts",
+      "rotas": ["POST /api/v1/commissions/policies"],
+      "falta": null
+    },
     "impoundRelease": {
       "classe": "CADASTRO",
       "exige": [
@@ -133,7 +177,9 @@
       "classe": "FILHO",
       "exige": [
         "yard_id",
-        "display_name"
+        "display_name",
+        "effective_from",
+        "payment_account_ref"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/payouts/payout.service.ts",
@@ -144,10 +190,7 @@
       "rotas": [
         "POST /api/v1/payouts/yards/:yardId/recipients"
       ],
-      "falta": {
-        "bloco": "B-LEG-M05-01",
-        "nota": "a conta de pagamento é opcional ao criar: o recebedor nasce pendente e não recebe repasse até a confirmação, que a exige; falta o dono dizer se a conta passa a ser exigida já na criação"
-      }
+      "falta": null
     },
     "payoutRule": {
       "classe": "FILHO",
@@ -156,7 +199,8 @@
         "recipient_id",
         "scope",
         "percentage",
-        "reason"
+        "reason",
+        "effective_from"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/payouts/payout.service.ts",
@@ -432,6 +476,29 @@
       ],
       "naoCobrados": []
     },
+    "serviceQuote": {
+      "classe": "CADASTRO",
+      "exige": [
+        "vehicle_plate",
+        "vehicle_model",
+        "vehicle_color",
+        "owner_name",
+        "yard_id",
+        "origin",
+        "destination"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/service-quotes/service-quote.service.ts",
+        "funcao": "createOnce"
+      },
+      "tela": "frontend/src/modules/registry/service-quotes/components/ServiceQuoteFormModal.tsx",
+      "teste": "tests/b-orcamento-completo.test.ts",
+      "rotas": [
+        "POST /api/v1/service-quotes",
+        "POST /api/v1/service-quotes/:serviceQuoteId/reject"
+      ],
+      "falta": null
+    },
     "customer": {
       "classe": "CADASTRO",
       "exige": [
@@ -565,6 +632,18 @@
         "bloco": "F13",
         "nota": "o servidor cobra os cinco; faltam a tela e o NOT NULL no banco (linha 21)"
       }
+    },
+    "externalConsultationCredential": {
+      "classe": "CADASTRO",
+      "exige": ["partnerName", "partnerCnpj"],
+      "conferidoEm": {
+        "arquivo": "src/modules/external-vehicle-status/external-credential.validators.ts",
+        "funcao": "parseExternalCredentialIssue"
+      },
+      "tela": null,
+      "teste": "tests/n9-credencial-externa.test.ts",
+      "rotas": ["POST /api/v1/external-consultation-credentials"],
+      "falta": null
     },
     "officialAuctioneer": {
       "classe": "CADASTRO",
@@ -982,73 +1061,71 @@
         "nota": "exigido no título"
       }
     },
+    "jurisdiction_profile_yards": {
+      "classe": "FILHO",
+      "exige": ["profile_id", "yard_id"],
+      "conferidoEm": { "arquivo": "src/modules/jurisdiction/jurisdiction-prisma.repository.ts", "funcao": "writeApplication" },
+      "tela": null,
+      "teste": "tests/b-cadsem-convenio-aplicacao-db.test.ts",
+      "rotas": [],
+      "falta": null
+    },
     "jurisdictionProfile": {
       "classe": "CADASTRO",
       "exige": [
-        "yard_id"
+        "aplicacao"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/jurisdiction/jurisdiction.service.ts",
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-convenio-aplicacao.test.ts",
       "rotas": [
         "POST /api/v1/jurisdiction-profiles"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "vínculo com pátio (linha 38); ainda não cobrados pelo servidor: yard_id"
-      },
-      "naoCobrados": [
-        "yard_id"
-      ]
+      "falta": null,
+      "naoCobrados": []
     },
     "insurancePolicy": {
       "classe": "CADASTRO",
-      "exige": [
-        "coverage"
-      ],
+      "exige": ["coverage"],
       "conferidoEm": {
         "arquivo": "src/modules/insurance-policies/insurance-policy.service.ts",
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-seguro-cobertura.test.ts",
       "rotas": [
         "POST /api/v1/insurance-policies"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "cobertura + ≥1 bem (linha 35); ainda não cobrados pelo servidor: coverage"
-      },
-      "naoCobrados": [
-        "coverage"
-      ]
+      "falta": null
     },
     "tenantFiscalSetting": {
       "classe": "CADASTRO",
       "exige": [
-        "scope"
+        "scope",
+        "validity",
+        "credential_secret_ref"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/fiscal/fiscal.service.ts",
-        "funcao": "configureIssuer"
+        "funcao": "createIssuerSetting"
       },
       "tela": null,
       "teste": null,
       "rotas": [
         "POST /api/v1/fiscal/issuer-settings"
       ],
-      "falta": {
-        "bloco": "proposta-linha-51",
-        "nota": "escopo/pátio + responsável; regra com vigência"
-      }
+      "falta": null
     },
     "fiscalServiceClassification": {
       "classe": "CADASTRO",
       "exige": [
-        "name"
+        "service_code",
+        "description",
+        "scope",
+        "validity"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/fiscal/fiscal.service.ts",
@@ -1059,17 +1136,16 @@
       "rotas": [
         "POST /api/v1/fiscal/service-classifications"
       ],
-      "falta": {
-        "bloco": "proposta-linha-51",
-        "nota": "identificador único + responsável; ainda não cobrados pelo servidor: name (a rota não recebe nome)"
-      },
-      "naoCobrados": [
-        "name"
-      ]
+      "falta": null
     },
     "fiscalTaxRule": {
       "classe": "CADASTRO",
       "exige": [
+        "scope",
+        "tax_code",
+        "rate_percent",
+        "regime",
+        "source",
         "validity"
       ],
       "conferidoEm": {
@@ -1081,35 +1157,22 @@
       "rotas": [
         "POST /api/v1/fiscal/tax-rules"
       ],
-      "falta": {
-        "bloco": "proposta-linha-51",
-        "nota": "regra com vigência; ainda não cobrados pelo servidor: validity"
-      },
-      "naoCobrados": [
-        "validity"
-      ]
+      "falta": null
     },
     "cheque": {
       "classe": "CADASTRO",
-      "exige": [
-        "good_for_date"
-      ],
+      "exige": ["is_sight ou due_date","cheque_number único por conta"],
       "conferidoEm": {
         "arquivo": "src/modules/cheques/cheque.service.ts",
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-cheque.test.ts",
       "rotas": [
-        "POST /api/v1/cheques"
+        "POST /api/v1/cheques",
+        "POST /api/v1/financial-title-settlement-batches"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "data bom-para quando pré-datado (linha 29); ainda não cobrados pelo servidor: good_for_date"
-      },
-      "naoCobrados": [
-        "good_for_date"
-      ]
+      "falta": null
     },
     "financialTitle": {
       "classe": "CADASTRO",
@@ -1402,6 +1465,114 @@
     }
   },
   "internos": {
+    "impoundPresentationCorrection": {
+      "classe": "INTERNO",
+      "exige": ["reason", "expectedVersion"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.presentation.service.ts",
+        "funcao": "correct"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m05-08a-permissions.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/presentations/:presentationId/corrections"],
+      "falta": null,
+      "motivo": "Corrige uma apresentação existente, com motivo e versão esperada, sem abrir outro cadastro de apresentação."
+    },
+    "impoundPresentationNotification": {
+      "classe": "INTERNO",
+      "exige": ["notificationId", "occurredAt"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.presentation.service.ts",
+        "funcao": "notify"
+      },
+      "tela": null,
+      "teste": "tests/b-rap-reparo-reapresentacao-db.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/presentations/:presentationId/notify"],
+      "falta": null,
+      "motivo": "Emite o aviso vinculado a uma apresentação existente e registra a data do ato."
+    },
+    "legacyM10ParityReport": {
+      "classe": "INTERNO",
+      "exige": ["batchId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/reconciliation-m10-parity.service.ts",
+        "funcao": "generate"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m10-05a-reconciliation-db.test.ts",
+      "rotas": ["POST /api/v1/legacy-import/batches/:batchId/reconciliation/m10"],
+      "falta": null,
+      "motivo": "Gera um relatório de conferência de um lote de importação já existente, a partir dos dados desse lote."
+    },
+    "providerConnectionActivation": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [
+        "connectionId",
+        "api_token"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-store.ts",
+        "funcao": "activate"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f2-lifecycle.test.ts",
+      "rotas": [
+        "POST /api/v1/provider-connections/:connectionId/activate"
+      ],
+      "falta": null,
+      "motivo": "Ativa uma conexão existente em rascunho com credencial vigente e legível pela organização."
+    },
+    "providerConnectionDefault": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [
+        "connectionId"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-store.ts",
+        "funcao": "setDefault"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f2-lifecycle.test.ts",
+      "rotas": [
+        "POST /api/v1/provider-connections/:connectionId/default"
+      ],
+      "falta": null,
+      "motivo": "Define a conexão ativa existente como padrão da organização por tipo e ambiente."
+    },
+    "providerConnectionRetirement": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [
+        "connectionId",
+        "reason"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-store.ts",
+        "funcao": "retire"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f2-lifecycle.test.ts",
+      "rotas": [
+        "POST /api/v1/provider-connections/:connectionId/retire"
+      ],
+      "falta": null,
+      "motivo": "Aposenta uma conexão existente com justificativa registrada na auditoria."
+    },
+    "providerConnectionCredential": {
+      "classe": "INTERNO",
+      "exige": ["connectionId", "kind", "value"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-store.ts",
+        "funcao": "rotate"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f1-connections-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "A configuração da credencial grava uma versão cifrada vinculada à conexão existente, sem criar outro cadastro de conexão."
+    },
     "role": {
       "classe": "INTERNO", "door": "internal", "exige": ["key", "name", "scope"],
       "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
@@ -1431,6 +1602,60 @@
       "classe": "INTERNO", "door": "internal", "exige": ["name"],
       "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,
       "motivo": "Fluxo interno de organização permanece controlado pela plataforma e não abre nova porta pública."
+    },
+    "fiscalManualDocument": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["process_id", "yard_id", "client_action_id", "document_type", "document_number", "issue_date", "justification", "access_key_or_document_url"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-manual-document.repository.ts",
+        "funcao": "normalizeFiscalManualRegistration / authorizeFiscalManualProcess"
+      },
+      "tela": null,
+      "teste": "tests/n9-notamao1-db.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/manual-fiscal-documents"],
+      "falta": null,
+      "motivo": "Registro fiscal manual criado pelo repositório com processo da organização e pátio obrigatório. Exige tipo, número, data, justificativa, chave de ação e exatamente um entre chave de acesso e URL fiscal."
+    },
+    "fiscalManualDocumentVoid": {
+      "classe": "INTERNO",
+      "exige": ["process_id", "yard_id", "document_id", "client_action_id", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-manual-document.service.ts",
+        "funcao": "void"
+      },
+      "tela": null,
+      "teste": "tests/n9-notamao2.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/void"],
+      "falta": null,
+      "motivo": "Anula nota já vinculada ao processo e ao pátio alcançável. Exige chave de ação e motivo na trilha."
+    },
+    "fiscalManualDocumentAttachment": {
+      "classe": "INTERNO",
+      "exige": ["process_id", "yard_id", "document_id", "file"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-manual-document.controller.ts",
+        "funcao": "uploadFile / fileContext"
+      },
+      "tela": null,
+      "teste": "tests/n9-notamao3.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files"],
+      "falta": null,
+      "motivo": "Vincula o arquivo multipart à nota fiscal do processo da organização e ao pátio alcançável."
+    },
+    "fiscal_dps_sequences": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["tenant_id", "issuer_document", "issuer_municipality_code", "series", "last_number"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-document-prisma.repository.ts",
+        "funcao": "reserve"
+      },
+      "tela": null,
+      "teste": "tests/b-nfse-nacional-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Contador técnico criado na reserva da DPS, depois da validação fiscal. Cada organização, documento e município do emissor e série configurada começa em 1 e incrementa na transação que grava a nota."
     },
     "legacy_import_tenant_branch_bindings": {
       "classe": "INTERNO",
@@ -1700,7 +1925,7 @@
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
       },
-      "motivo": "cadastro da plataforma (grupo econômico); fora da trava de pátio da organização (linha 53)"
+      "motivo": "cadastro da plataforma (grupo econômico); exige organização e gestor pela primeira conta com administração integral. A sucessão exige o par elegível e o motivo. Fora da trava de pátio da organização (linha 53)"
     },
     "economicGroupMember": {
       "classe": "INTERNO",
@@ -2079,12 +2304,12 @@
         "funcao": "confirmRecipientAccount"
       },
       "tela": null,
-      "teste": "tests/leg-m05-01-rules.test.ts",
+      "teste": "tests/b-cadsem-recebedor-completar.test.ts",
       "rotas": [
         "POST /api/v1/payouts/yards/:yardId/recipients/:recipientId/confirm-account"
       ],
       "falta": null,
-      "motivo": "confirma a conta de um recebedor que já existe; sem conta informada o servidor recusa, e nenhum cadastro novo nasce aqui"
+      "motivo": "confirma a conta de um recebedor existente e exige a data se a vigência ainda está vazia. Nenhum cadastro novo nasce aqui."
     },
     "payoutRuleActivation": {
       "classe": "INTERNO",
@@ -2099,7 +2324,7 @@
         "POST /api/v1/payouts/yards/:yardId/rules/:ruleId/activate"
       ],
       "falta": null,
-      "motivo": "ativa uma regra de repasse já gravada como rascunho; exige o motivo e recebedor com conta confirmada, e não cria cadastro"
+      "motivo": "ativa um rascunho de repasse com vigência já iniciada, motivo e conta confirmada. Rascunho legado sem vigência requer data na confirmação."
     },
     "reenvioConviteAdministrador": {
       "classe": "INTERNO",
@@ -2112,6 +2337,19 @@
       ],
       "falta": null,
       "motivo": "reenvia o link de convite a um administrador que já existe; troca o convite anterior por um novo e não cria pessoa nem cadastro"
+    },
+    "externalConsultationCredentialRevoke": {
+      "classe": "INTERNO",
+      "exige": ["reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/external-vehicle-status/external-credential.validators.ts",
+        "funcao": "parseExternalCredentialRevokeReason"
+      },
+      "tela": null,
+      "teste": "tests/n9-credencial-externa.test.ts",
+      "rotas": ["POST /api/v1/external-consultation-credentials/:credentialId/revoke"],
+      "falta": null,
+      "motivo": "cancela uma credencial existente, registra o motivo e não cria outro cadastro"
     },
     "authorityCredentialAccessLink": {
       "classe": "INTERNO",
@@ -2142,6 +2380,22 @@
       ],
       "falta": null,
       "motivo": "movimento de dinheiro do caixa aberto, não cadastro: o servidor já recusa saída sem tipo, valor, destino, comprovante da despesa ou responsável da retirada, e as outras três rotas agem sobre a saída que já existe"
+    },
+    "userEmailChange": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/auth/repositories/email-change.repository.ts",
+        "funcao": "replace"
+      },
+      "tela": null,
+      "teste": "tests/n4trocaemail-confirm-db.test.ts",
+      "rotas": [
+        "POST /api/v1/users/:userId/email-change",
+        "POST /api/v1/auth/email-change/confirm"
+      ],
+      "falta": null,
+      "motivo": "linha de pedido da troca administrada de e-mail, não cadastro: só nasce pelo fluxo administrado (pedido sob users.manage, cancelamento e confirmação pelo portão único da redefinição de senha), nunca por cadastro direto; guarda só resumo do token, destino e e-mail anterior do aviso"
     }
   },
   "semCriterio": [
@@ -2163,7 +2417,6 @@
     "MODELO checklistRun",
     "MODELO checklistRunAnswer",
     "MODELO commissionBasisEvent",
-    "MODELO commissionPolicy",
     "MODELO commissionPolicyRule",
     "MODELO cycleCount",
     "MODELO cycleCountEntry",
@@ -2231,7 +2484,6 @@
     "MODELO purchaseQuoteItem",
     "MODELO releaseInternalApprovalUndo",
     "MODELO releaseRequirementCheck",
-    "MODELO serviceQuote",
     "MODELO serviceQuoteItem",
     "MODELO settlement",
     "MODELO settlementAllocation",
@@ -2294,7 +2546,6 @@
     "ROTA POST /api/v1/cheques/:chequeId/deposit",
     "ROTA POST /api/v1/cheques/:chequeId/unlink-title",
     "ROTA POST /api/v1/commissions/basis-events",
-    "ROTA POST /api/v1/commissions/policies",
     "ROTA POST /api/v1/commissions/reconcile",
     "ROTA POST /api/v1/commissions/settlements",
     "ROTA POST /api/v1/cycle-counts",
@@ -2472,7 +2723,6 @@
     "ROTA POST /api/v1/purchase-quotes",
     "ROTA POST /api/v1/purchase-quotes/:quoteId/approve",
     "ROTA POST /api/v1/purchase-quotes/:quoteId/reject",
-    "ROTA POST /api/v1/service-quotes",
     "ROTA POST /api/v1/service-quotes/:serviceQuoteId/approve",
     "ROTA POST /api/v1/service-quotes/:serviceQuoteId/items",
     "ROTA POST /api/v1/service-quotes/:serviceQuoteId/share",

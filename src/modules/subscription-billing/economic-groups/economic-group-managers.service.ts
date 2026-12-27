@@ -1,17 +1,20 @@
 import { SubscriptionBillingError } from "../plans/plan-types.js";
-import { GroupManagerRepositoryError, type EconomicGroupManagersRepository, type GroupManager } from "./economic-group-managers.repository.js";
+import { GroupManagerRepositoryError, type EconomicGroupManagersRepository, type GroupManager, type GroupManagerSelection } from "./economic-group-managers.repository.js";
+import { todayBusinessDate } from "./membership.rules.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class EconomicGroupManagersService {
   constructor(private readonly repository: EconomicGroupManagersRepository, private readonly clock: () => Date = () => new Date()) {}
 
   async list(groupId: string): Promise<GroupManager[]> {
-    const rows = await this.run(() => this.repository.list(groupId, businessDay(this.clock())));
+    const rows = await this.run(() => this.repository.list(groupId, todayBusinessDate(this.clock())));
     if (rows === null) throw error(404, "group_not_found");
     return rows;
   }
 
-  async grant(input: { groupId: string; organizationId: string; userId: string; actorTenantId: string; actorUserId: string | null }): Promise<GroupManager> {
-    return this.run(() => this.repository.grant({ ...input, today: businessDay(this.clock()) }));
+  async grant(input: { groupId: string; actorUserId: string | null; selection?: GroupManagerSelection }): Promise<GroupManager> {
+    return this.run(() => this.repository.grant({ ...input, today: todayBusinessDate(this.clock()) }));
   }
 
   async revoke(groupId: string, managerId: string, actorUserId: string | null): Promise<void> {
@@ -20,13 +23,48 @@ export class EconomicGroupManagersService {
   }
 
   private async run<T>(work: () => Promise<T>): Promise<T> {
-    try { return await work(); } catch (cause) {
-      if (!(cause instanceof GroupManagerRepositoryError)) throw cause;
-      const status = cause.reason === "platform_organization_missing" ? 503 : cause.reason === "manager_origin_missing" ? 500 : cause.reason === "already_group_manager" ? 409 : cause.reason === "organization_not_in_group" || cause.reason === "user_inactive" ? 422 : 404;
-      throw error(status, cause.reason);
+    try {
+      return await work();
+    } catch (cause) {
+      throw translateManagerError(cause);
     }
   }
 }
 
-function error(status: number, reason: string): SubscriptionBillingError { return new SubscriptionBillingError(status, "SUBSCRIPTION_BILLING_GROUP_MANAGER", reason, reason); }
-function businessDay(now: Date): string { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now); }
+export function parseGroupManagerBody(body: unknown): GroupManagerSelection | undefined {
+  if (body === undefined) return undefined;
+  if (body === null || typeof body !== "object" || Array.isArray(body)) throw error(422, "invalid_group_manager_body");
+  const fields = Object.keys(body);
+  if (fields.length === 0) return undefined;
+  if (fields.length !== 3 || !fields.every((key) => key === "organizationId" || key === "userId" || key === "reason")) {
+    throw error(422, "invalid_group_manager_body");
+  }
+  const { organizationId, userId, reason: rawReason } = body as Record<string, unknown>;
+  if (typeof organizationId !== "string" || !UUID.test(organizationId) || typeof userId !== "string" || !UUID.test(userId)) {
+    throw error(422, "invalid_group_manager_body");
+  }
+  const reason = typeof rawReason === "string" ? rawReason.trim() : "";
+  if (!reason) throw error(422, "invalid_group_manager_body");
+  return { organizationId: organizationId.toLowerCase(), userId: userId.toLowerCase(), reason };
+}
+
+const MANAGER_ERROR_STATUS = {
+  platform_organization_missing: 503,
+  group_not_found: 404,
+  already_group_manager: 409,
+  group_manager_required: 409,
+  group_manager_origin_invalid: 409,
+  group_manager_origin_ambiguous: 409,
+  group_without_account: 422,
+  first_account_inactive: 422,
+  first_account_not_admin: 422,
+} satisfies Record<GroupManagerRepositoryError["reason"], number>;
+
+export function translateManagerError(cause: unknown): unknown {
+  if (!(cause instanceof GroupManagerRepositoryError)) return cause;
+  return error(MANAGER_ERROR_STATUS[cause.reason], cause.reason);
+}
+
+function error(status: number, reason: string): SubscriptionBillingError {
+  return new SubscriptionBillingError(status, "SUBSCRIPTION_BILLING_GROUP_MANAGER", reason, reason);
+}

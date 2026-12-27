@@ -24,10 +24,14 @@ import { readChecklistStorageConfig } from "../checklists/storage/checklist-stor
 import {
   canAccessRequiredYard,
   canAccessScopedResource,
+  canManageUserTarget,
+  canReadUserTarget,
+  isSamePerson,
   resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evidence/upload-gate.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
 import { parseOptionalVehicleCategory } from "../price-tables/price-table.validators.js";
@@ -37,6 +41,7 @@ import type { Tariff } from "../tariffs/tariff.types.js";
 import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
 import type { OccupancyService } from "../yard/yard.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import { toYardScopeFilter, yardProcessInScope } from "./impound.checklist-link.repository.js";
 import { yardSyncClientRunKey } from "./impound.checklist-link.service.js";
 import { verifyChain, type VerifyChainResult } from "./impound.hashchain.js";
 import {
@@ -74,7 +79,7 @@ import {
   type InspectionReviewResult,
 } from "./impound.inspection-review.js";
 import { impoundOpenRequestHash, type OpenRequestParsers } from "./impound.open-request.js";
-import { SIMPLE_PREENTRY_MODE, normalizeSimplePreentry } from "./impound.preentry.js";
+import { SIMPLE_PREENTRY_MODE, assertOpeningRequirements, normalizeSimplePreentry } from "./impound.preentry.js";
 import { runEntryCorrection, type EntryCorrectionFacts } from "./impound-entry-correction.js";
 import {
   createDefaultEntryOptionReaders,
@@ -566,6 +571,7 @@ export class ImpoundService {
     private readonly closeLegacyDailies: LegacyExitDailiesCloser = closeLegacyDailiesByDefault,
     // B-FECHA-RECEPCAO-TELA F0 — DI opcional (testes); o padrão segue a persistência do processo.
     private readonly entryOptionReaders?: EntryOptionReaders,
+    private readonly resolveLateEntryReach: typeof resolveUsersReach = resolveUsersReach,
   ) {}
 
   // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
@@ -862,7 +868,8 @@ export class ImpoundService {
   // primeiro envio não transformam a repetição em erro.
   async openOrReplay(actor: ImpoundActorContext, body: RawRecord): Promise<{ readonly process: ImpoundProcess; readonly replayed: boolean }> {
     const mode = body.entry_mode;
-    if (mode === SIMPLE_PREENTRY_MODE) return this.createSimplePreentry(actor, body); // EM-M1003-B-R2:web-gate
+    if (mode === SIMPLE_PREENTRY_MODE) body = normalizeSimplePreentry(body); // EM-M1003-B-R2:web-gate
+    assertOpeningRequirements(body);
     const opening = await this.resolveOpening(actor, body);
     const openActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "clientActionId")?.toLowerCase();
     const key = openActionId === undefined ? undefined : { openActionId, openRequestHash: impoundOpenRequestHash(body, OPEN_REQUEST_PARSERS) };
@@ -877,12 +884,6 @@ export class ImpoundService {
       if (late === undefined) throw error;
       return { process: late, replayed: true };
     }
-  }
-
-  private async createSimplePreentry(actor: ImpoundActorContext, body: RawRecord): Promise<{ readonly process: ImpoundProcess; readonly replayed: boolean }> {
-    const input = normalizeSimplePreentry(body);
-    const opening = await this.resolveOpening(actor, input);
-    return { process: await this.createOnce(actor, input, opening, undefined), replayed: false };
   }
 
   // A chave só devolve o processo ao MESMO autor, com o MESMO pedido, com o pátio ainda ao alcance e se ele não foi anulado. Fora disso, 409; o
@@ -1038,7 +1039,7 @@ export class ImpoundService {
           to: "IN_REMOVAL",
           reason: simple ? "simple_preentry_created" : "process_opened",
           ...(simple ? { source: "RECEPTION_WEB" } : {}),
-          ...(!simple && entryDate.declaredAt
+          ...(entryDate.declaredAt
             ? {
                 entryDate: {
                   declaredAt: entryDate.declaredAt.toISOString(),
@@ -1456,6 +1457,18 @@ export class ImpoundService {
     }));
   }
 
+  /**
+   * F12 — alcance da VISTORIA de custódia: a mesma regra da porta que lista e cria (`yardProcessInScope`:
+   * filial, UOP, pátio ou órgão). Só a vistoria usa; `get` e as demais telas de custódia seguem em pátio ou órgão.
+   */
+  async assertYardChecklistReach(actor: ImpoundActorContext, processId: string): Promise<void> {
+    const process = await this.repository.findProcessById(actor.tenantId, parseRequiredUuid(processId, "processId"));
+    const scope = process && (await this.resolveScope(actor));
+    if (!process || !scope || (!scope.organizationWide && !yardProcessInScope(process, toYardScopeFilter(scope)))) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+  }
+
   private async getWithScope(
     actor: ImpoundActorContext,
     processId: string,
@@ -1634,6 +1647,17 @@ export class ImpoundService {
     if (current.status === "IN_REMOVAL") {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "process_not_confirmed", "Only a confirmed custody process can be corrected.");
     }
+    // Alterações parciais não podem apagar os critérios obrigatórios, inclusive via alias camelCase.
+    for (const [snake, camel] of [["owner_name", "ownerName"], ["vehicle_plate", "vehiclePlate"], ["vehicle_model", "vehicleModel"], ["vehicle_color", "vehicleColor"]] as const) {
+      for (const key of [snake, camel]) {
+        if (Object.prototype.hasOwnProperty.call(body, key)) {
+          const value = body[key];
+          if (typeof value !== "string" || value.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim() === "") {
+            throw new ImpoundError(422, "IMPOUND_INVALID", "creation_requirement_missing", "Informe o proprietário, a placa, o modelo e a cor do veículo.", snake, { missing: [snake] });
+          }
+        }
+      }
+    }
     const rawFinancialInstitution = Object.prototype.hasOwnProperty.call(body, "financial_institution_id")
       ? body.financial_institution_id
       : body.financialInstitutionId;
@@ -1739,8 +1763,21 @@ export class ImpoundService {
       throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "late_entry_grant_forbidden", "A autorização diária exige permissão específica.");
     }
     const requesterUserId = parseRequiredUuid(body.requester_user_id ?? body.requesterUserId, "requesterUserId");
-    if (requesterUserId === actor.userId) {
+    const sameUser = isSamePerson(requesterUserId, actor.userId);
+    if (sameUser) {
       throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "late_entry_self_approval", "O aprovador deve ser distinto do solicitante.");
+    }
+    const reach = await this.resolveLateEntryReach({
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      userIds: [requesterUserId],
+    });
+    const target = reach.scopeOf(requesterUserId);
+    if (!canReadUserTarget(reach.actorScope, target, sameUser)) { // usuario-alvo=liberacao-fora-hora
+      throw new ImpoundError(404, "NOT_FOUND", "user_not_found", "User was not found for this organization.");
+    }
+    if (!canManageUserTarget(reach.actorScope, target, sameUser)) {
+      throw new ImpoundError(403, "FORBIDDEN", "target_not_manageable", "Esta pessoa está fora do seu alcance.");
     }
     const validOn = deriveBusinessDate(parseOptionalDate(body.valid_on ?? body.validOn, "validOn") ?? new Date());
     if (validOn !== deriveBusinessDate(new Date())) {

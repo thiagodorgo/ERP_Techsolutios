@@ -37,7 +37,7 @@ import {
 type RawRecord = Record<string, unknown>;
 
 export class FinancialAccountService {
-  constructor(private readonly repository: FinancialAccountRepository, private readonly yardAccess?: FinancialYardAccess) {}
+  constructor(private readonly repository: FinancialAccountRepository, private readonly yardAccess?: Pick<FinancialYardAccess, "accountReach">) {}
 
   async list(actor: FinancialAccountActorContext, query: RawRecord): Promise<ListFinancialAccountView> {
     const reach = await this.accountReach(actor);
@@ -115,7 +115,9 @@ export class FinancialAccountService {
     if (hasMovements && (input.openingBalance !== undefined || input.currency !== undefined)) {
       throw accountHasMovementsError();
     }
-    const updated = await this.repository.update(input);
+    const updated = await this.repository.update(input, this.yardAccess && ((readReach) =>
+      this.assertAccountConsolidated(actor, current, readReach)
+    ));
     if (!updated) {
       throw accountNotFoundError();
     }
@@ -130,7 +132,9 @@ export class FinancialAccountService {
     }
     await this.assertAccountConsolidated(actor, current);
     // Delete LÓGICO: is_active=false + status='inactive'. Inexistente/já inativa/cross-tenant → 404.
-    const removed = await this.repository.softDelete(actor.tenantId, parsedId, actor.userId);
+    const removed = await this.repository.softDelete(actor.tenantId, parsedId, actor.userId, this.yardAccess && ((readReach) =>
+      this.assertAccountConsolidated(actor, current, readReach)
+    ));
     if (!removed) {
       throw accountNotFoundError();
     }
@@ -139,8 +143,12 @@ export class FinancialAccountService {
 
   // B-SEG-FINANCEIRO-PATIO (§4.5-1/§4.5-2) — conta que não serve a pátio nenhum do ator responde como a
   // inexistente (404); conta que ele vê em parte não se altera nem inativa (403).
-  private async assertAccountConsolidated(actor: FinancialAccountActorContext, account: { readonly id: string }): Promise<void> {
-    const reach = await this.accountReach(actor);
+  private async assertAccountConsolidated(
+    actor: FinancialAccountActorContext,
+    account: { readonly id: string },
+    readReach?: FinancialYardAccess["accountReach"],
+  ): Promise<void> {
+    const reach = await (readReach ? readReach(actor) : this.accountReach(actor));
     if (reach.organizationWide) return; // a organização inteira altera qualquer conta dela
     if (!reach.reachable.has(account.id)) throw accountNotFoundError(); // conta alheia = inexistente
     if (!reach.consolidated.has(account.id)) throw accountScopeForbiddenError(); // conta dividida

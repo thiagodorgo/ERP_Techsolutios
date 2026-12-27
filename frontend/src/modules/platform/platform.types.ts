@@ -70,6 +70,7 @@ export type CreatePlatformOrganizationResult = {
     readonly admin: ProvisioningStep;
   };
   readonly temporaryPassword?: string;
+  readonly adminUserId?: string;
   readonly invitation?: { readonly status: string };
 };
 

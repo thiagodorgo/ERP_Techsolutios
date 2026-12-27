@@ -25,7 +25,7 @@ before(async () => {
   tokenPlataforma = await gate.token({ tenantId: "platform", userId: "usr_platform_18", email: "platform-18@example.com", roles: ["platform_admin"] });
   const created = await gate.chamar("POST", "/api/v1/platform/tenants", {
     token: tokenPlataforma,
-    body: { name: "Organização Console A7", group: { name: "Grupo Console A7" } },
+    body: { name: "Organização Console A7", group: { name: "Grupo Console A7" }, admin: { name: "Admin A7", email: "a7@example.invalid" } },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   orgDoConsoleId = String(created.body.data.organization.id);

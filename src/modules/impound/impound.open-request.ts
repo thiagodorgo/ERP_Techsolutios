@@ -88,5 +88,6 @@ export function impoundOpenRequestHash(body: RawRecord, parsers: OpenRequestPars
     field,
     parse(body[field] ?? body[camelCase(field)], parsers) ?? null,
   ]);
+  if (body.entry_mode === "simple_preentry") normalized.push(["entry_mode", "simple_preentry"]);
   return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
 }

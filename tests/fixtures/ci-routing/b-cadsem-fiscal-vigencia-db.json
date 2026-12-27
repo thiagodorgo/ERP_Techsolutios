@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-fiscal-vigencia-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica a recusa no serviço fiscal, a persistência do alcance e a unicidade de rascunhos no banco migrado."
+}

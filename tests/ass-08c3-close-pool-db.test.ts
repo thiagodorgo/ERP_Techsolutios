@@ -7,6 +7,7 @@ import { openPrismaKit, type PrismaKit } from "./helpers/ass-08c3-prisma-kit.js"
 import { daysInPeriod } from "../src/modules/subscription-billing/statements/statement.engine.js";
 import { InMemoryStatementRepository } from "../src/modules/subscription-billing/statements/statement.repository.js";
 import { StatementService, type StatementInputs } from "../src/modules/subscription-billing/statements/statement.service.js";
+import { StatementError } from "../src/modules/subscription-billing/statements/statement.types.js";
 import { source } from "./helpers/ass-08c3-test-kit.js";
 
 const WHEN = new Date("2026-11-02T12:00:00Z");
@@ -146,8 +147,9 @@ if (!connectionString) {
   // Conserto da junta do #608 (fix-608c-cl): o CP1 no Prisma, o critério da `P-08C2-CLOSE-POOL-PRESO` (o CP1 acima roda no dublê,
   // sem pool, e não fica vermelho com a M-CP1). O provedor de entradas é o REAL (`RepositoryStatementInputsProvider` sobre o
   // cliente do papel efêmero), para que o `inputs.resolve` peça conexões ao MESMO pool das 10 transações. 3 rodadas, cada uma com
-  // um demonstrativo NOVO: 1 `closed`, 9 `already_closed`, 0 erro (nem 409 por expiração, nem 500).
-  test("CP1-db (P-08C2-CLOSE-POOL-PRESO): dez fechamentos concorrentes no Prisma, 3 rodadas → 1 closed e 9 already_closed, 0 erro", async () => {
+  // um demonstrativo NOVO: 1 `closed`, 9 `already_closed` ou 409 `statement_busy`.
+  // Cada 409 deve terminar em `already_closed` ao repetir. Erros de pool ou transação não são aceitos.
+  test("CP1-db (P-08C2-CLOSE-POOL-PRESO): dez fechamentos concorrentes no Prisma, 3 rodadas → 1 closed e 9 already_closed ou 409 repetível", async () => {
     const client = kit.role.client;
     const repository = new M.runtime.PrismaStatementRepository(client);
     const audit = new M.runtime.PrismaStatementAuditSink(client);
@@ -171,13 +173,30 @@ if (!connectionString) {
         OCT_1,
       );
       await kit.owner.$executeRawUnsafe(`INSERT INTO tenant_subscriptions (tenant_id, plan_id, valid_from) VALUES ($1::uuid, $2::uuid, $3::timestamptz)`, tenantId, planId, OCT_1);
-      const results = await Promise.allSettled(Array.from({ length: 10 }, () => service.close({ tenantId, period: "2026-10", now: WHEN, actorId: null, source: "job" })));
-      const tally: Record<string, number> = {};
+      const input = { tenantId, period: "2026-10", now: WHEN, actorId: null, source: "job" } as const;
+      const results = await Promise.allSettled(Array.from({ length: 10 }, () => service.close(input)));
+      let closed = 0;
+      let alreadyClosed = 0;
+      let busy = 0;
       for (const result of results) {
-        const key = result.status === "fulfilled" ? result.value.kind : `erro ${(result.reason as { statusCode?: number })?.statusCode ?? "?"} ${(result.reason as { reason?: string })?.reason ?? (result.reason as Error)?.message ?? ""}`;
-        tally[key] = (tally[key] ?? 0) + 1;
+        if (result.status === "rejected") {
+          const error: unknown = result.reason;
+          if (!(error instanceof StatementError)) throw error;
+          assert.equal(error.statusCode, 409, `rodada ${round}: ${error.message}`);
+          assert.equal(error.reason, "statement_busy", `rodada ${round}`);
+          busy += 1;
+        } else if (result.value.kind === "closed") {
+          closed += 1;
+        } else {
+          assert.equal(result.value.kind, "already_closed", `rodada ${round}`);
+          alreadyClosed += 1;
+        }
       }
-      assert.deepEqual(tally, { closed: 1, already_closed: 9 }, `rodada ${round}: ${JSON.stringify(tally)}`);
+      assert.equal(closed, 1, `rodada ${round}`);
+      assert.equal(alreadyClosed + busy, 9, `rodada ${round}`);
+      for (let attempt = 0; attempt < busy; attempt += 1) {
+        assert.equal((await service.close(input)).kind, "already_closed", `rodada ${round}, repetição ${attempt + 1}`);
+      }
       const statements = await kit.rows(`SELECT status, total_amount::text AS total FROM subscription_statements WHERE tenant_id = $1::uuid AND period = '2026-10'`, tenantId);
       assert.deepEqual(statements.map((row) => ({ status: row.status, total: Number(row.total) })), [{ status: "closed", total: 100 }], `rodada ${round}`);
     }

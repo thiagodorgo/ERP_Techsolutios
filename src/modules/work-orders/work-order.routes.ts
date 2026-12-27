@@ -123,7 +123,7 @@ export function createWorkOrderRouter(
   // B-REQUISITOS-DE-CRIACAO — quem cria a OS e quem aprova o orçamento (que também a cria) escolhem o pátio.
   router.get(
     "/work-orders/options/yards",
-    requireAnyPermission([WORK_ORDER_PERMISSIONS.create, "service_quotes:approve"]),
+    requireAnyPermission([WORK_ORDER_PERMISSIONS.create, "service_quotes:approve", "service_quotes:create", "service_quotes:update"]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.listYardOptions(request));
     }),

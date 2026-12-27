@@ -29,13 +29,13 @@ async function repositoryWithRules(): Promise<InMemoryFiscalRepository> {
     await repository.createTaxRule({
       tenantId,
       createdBy: userId,
-      ...parseTaxRule({ scopeType: "YARD", yardId, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1" }),
+      ...parseTaxRule({ scopeType: "YARD", yardId, taxLevel: "MUNICIPAL", taxCode: "ISS", ratePercent: "5", regime: "1", source: "Lei", effectiveFrom: "2026-01-01" }),
     });
   }
   await repository.createServiceClassification({
     tenantId,
     createdBy: userId,
-    ...parseServiceClassification({ serviceCode: "REMOCAO", description: "Remoção de veículo" }),
+    ...parseServiceClassification({ serviceCode: "REMOCAO", description: "Remoção de veículo", allBranches: true, effectiveFrom: "2026-01-01" }),
   });
   return repository;
 }

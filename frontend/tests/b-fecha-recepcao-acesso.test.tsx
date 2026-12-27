@@ -116,7 +116,7 @@ async function mount(asRole: string, state: Server = {}): Promise<Mounted> {
 
 function draft(overrides: Partial<typeof EMPTY_PROCESS_DRAFT> = {}): void {
   writeProcessDraft(processDraftKey(ORG), {
-    ...EMPTY_PROCESS_DRAFT, step: 2, plate: "ABC1D23", brand: "Fabricante", model: "Modelo", color: "Cor", profileId: PROFILE, yardId: YARD,
+    ...EMPTY_PROCESS_DRAFT, step: 2, plate: "ABC1D23", brand: "Fabricante", model: "Modelo", color: "Cor", ownerName: "Proprietário Sintético", profileId: PROFILE, yardId: YARD,
     vehicleTypeId: TYPE, originAuthority: "Autoridade Municipal", removalDocumentNumber: "REM-0001", ...overrides,
   });
 }

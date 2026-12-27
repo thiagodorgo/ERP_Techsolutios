@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-cheque-numero-unico-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica a migração e a unicidade de cheque no PostgreSQL."
+}

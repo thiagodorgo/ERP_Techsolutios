@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-pacote-identifica-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica a gravação dos números pelo preparo real, a preservação dos números históricos e a seleção de fotos legadas no ZIP."
+}

@@ -72,8 +72,8 @@ function splitStatements(sql: string): string[] {
   return statements.map((statement) => statement.trim()).filter(Boolean);
 }
 
-function migrationStatements(): string[] {
-  const executable = MIGRATION_SQL.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
+function migrationStatements(sql = MIGRATION_SQL): string[] {
+  const executable = sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
   return splitStatements(executable).filter((statement) => !/^(BEGIN|COMMIT)$/i.test(statement));
 }
 
@@ -127,6 +127,25 @@ if (!connectionString) {
     assert.equal(normalized(trigger.definition), "create trigger impound_presentation_versions_block_mutation before delete or update on public.impound_presentation_versions for each row execute function impound_presentation_versions_block_mutation()");
   });
 
+  test("M05-08a T-M01: índice de versões e vínculos compostos preservam o catálogo", async () => {
+    const [index] = await db.$queryRaw<Array<{ indexdef: string }>>`
+      SELECT indexdef FROM pg_indexes WHERE schemaname = 'public'
+        AND indexname = 'impound_presentation_versions_tenant_presentation_version_idx'
+    `;
+    assert.equal(normalized(index.indexdef),
+      "create index impound_presentation_versions_tenant_presentation_version_idx on public.impound_presentation_versions using btree (tenant_id, presentation_id, version desc)");
+    const constraints = await db.$queryRaw<Array<{ name: string; definition: string }>>`
+      SELECT conname AS name, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conrelid = 'impound_presentation_versions'::regclass
+        AND conname IN ('impound_presentation_versions_process_fk', 'impound_presentation_versions_previous_fk')
+      ORDER BY conname
+    `;
+    assert.deepEqual(constraints.map(({ name, definition }) => [name, normalized(definition)]), [
+      ["impound_presentation_versions_previous_fk", "foreign key (tenant_id, presentation_id, previous_version_id) references impound_presentation_versions(tenant_id, presentation_id, id) on update cascade on delete restrict"],
+      ["impound_presentation_versions_process_fk", "foreign key (tenant_id, process_id, presentation_id) references impound_presentations(tenant_id, process_id, id) on update cascade on delete restrict"],
+    ]);
+  });
+
   test("B-RAP-REPARO: todo prefixo quebrado reverte sem perder a migração aplicada", async () => {
     const body = migrationStatements();
     assert.equal(body.length, 8, "o drill acompanha exatamente as oito sentenças da migração");
@@ -169,6 +188,61 @@ if (!connectionString) {
         exercised.push(prefix);
       }
       assert.deepEqual(exercised, body.map((_statement, index) => index + 1));
+
+      const relationOids = () => drill!.$queryRaw<Array<{ name: string; oid: string }>>`
+        SELECT relname AS name, oid::text FROM pg_class
+        WHERE oid IN ('impound_presentations'::regclass, 'impound_presentation_versions'::regclass,
+                      'process_notifications'::regclass, 'attachments'::regclass)
+        ORDER BY relname
+      `;
+      const previousOids = await relationOids();
+      const additions = [
+        {
+          name: "20261231110000_link_impound_presentation_notice",
+          reverse: ["ALTER TABLE impound_presentations DROP COLUMN notification_id"],
+        },
+        {
+          name: "20261231110100_snapshot_impound_presentations",
+          reverse: [
+            "DROP TRIGGER impound_presentations_record_original ON impound_presentations",
+            "DROP FUNCTION impound_presentations_record_original()",
+            `ALTER TABLE impound_presentation_versions
+              DROP CONSTRAINT impound_presentation_versions_previous_fk,
+              DROP CONSTRAINT impound_presentation_versions_tenant_presentation_id_key,
+              DROP COLUMN process_id, DROP COLUMN version, DROP COLUMN kind,
+              DROP COLUMN snapshot, DROP COLUMN previous_version_id,
+              ALTER COLUMN reason SET NOT NULL, ALTER COLUMN recorded_by SET NOT NULL`,
+            "ALTER TABLE impound_presentations DROP CONSTRAINT impound_presentations_tenant_process_id_key",
+          ],
+        },
+        {
+          name: "20261231110200_require_impound_presentation_act_proof",
+          reverse: [
+            "DROP TRIGGER impound_presentations_require_closure_evidence ON impound_presentations",
+            "DROP FUNCTION impound_presentations_require_closure_evidence()",
+            "DROP TRIGGER impound_retain_presentation_proof ON attachments",
+            "DROP FUNCTION impound_retain_presentation_proof()",
+            "ALTER TABLE impound_presentations DROP COLUMN presented_reason, DROP COLUMN closure_proof_id",
+            "ALTER TABLE process_notifications DROP COLUMN issue_proof_id",
+          ],
+        },
+      ];
+      for (const migration of additions) {
+        const plan = migrationStatements(readFileSync(path.join(ROOT, "prisma", "migrations", migration.name, "migration.sql"), "utf8"));
+        assert.ok(plan.length > 1, migration.name);
+        for (let prefix = 1; prefix <= plan.length; prefix += 1) {
+          await assert.rejects(
+            drill.$transaction(async (tx) => {
+              for (const statement of migration.reverse) await tx.$executeRawUnsafe(statement);
+              for (const statement of plan.slice(0, prefix)) await tx.$executeRawUnsafe(statement);
+              await tx.$executeRawUnsafe(`SELECT * FROM m0508a_prefix_failure_${prefix}`);
+            }, { timeout: 15_000 }),
+            new RegExp(`m0508a_prefix_failure_${prefix}`),
+            `${migration.name} prefixo ${prefix}`,
+          );
+          assert.deepEqual(await relationOids(), previousOids, `${migration.name} prefixo ${prefix} restaura os OIDs`);
+        }
+      }
     } finally {
       await drill?.$disconnect();
       if (databaseName) await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);

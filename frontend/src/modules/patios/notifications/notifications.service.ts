@@ -62,7 +62,7 @@ export async function issueNotification(
   context: NotificationsApiContext,
   processId: string,
   notificationId: string,
-  input: Partial<DispatchInput> & { readonly channel: NotificationChannel; readonly issuedAt?: string; readonly note?: string },
+  input: Partial<DispatchInput> & { readonly channel: NotificationChannel; readonly issuedAt?: string; readonly note?: string; readonly reason?: string; readonly proofId?: string },
 ): Promise<void> {
   const body = {
     ...dispatchBody({ ...input, arNumber: input.arNumber?.trim() || undefined }),
@@ -70,8 +70,19 @@ export async function issueNotification(
     recipientRef: input.recipientRoleId ? undefined : input.recipientLabel?.trim() || undefined,
     issuedAt: input.issuedAt,
     note: input.note?.trim() || undefined,
+    reason: input.reason?.trim() || undefined,
+    proofId: input.proofId,
   };
   await apiRequest<unknown>(`/impound-processes/${processId}/notifications/${notificationId}/issue`, { ...context, method: "POST", body });
+}
+
+export async function notifyPresentation(
+  context: NotificationsApiContext, processId: string, presentationId: string,
+  input: { readonly notificationId: string; readonly occurredAt: string; readonly channel: NotificationChannel; readonly reason: string; readonly proofId: string },
+): Promise<void> {
+  await apiRequest<unknown>(`/impound-processes/${processId}/presentations/${presentationId}/notify`, {
+    ...context, method: "POST", body: input,
+  });
 }
 
 export async function registerPerformedNotification(

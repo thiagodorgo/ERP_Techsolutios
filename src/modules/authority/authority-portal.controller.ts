@@ -1,6 +1,7 @@
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import type { Request } from "express";
 
+import { CepError } from "../registry/geo/cep.types.js";
 import type { AuthorityAccessLinkRedeemService } from "./authority-access-link-redeem.service.js";
 import type { AuthorityPortalService } from "./authority-portal.service.js";
 import {
@@ -228,12 +229,15 @@ import {
 } from "./authority-portal-queue.service.js";
 import {
   toPortalDashboardDto,
+  toPortalPresentationHistoryDto,
+  toPortalPresentationItemDto,
   toPortalPresentationPageDto,
   toPortalQueuePageDto,
   toPortalQueuesMetadataDto,
   type PortalQueueMetadataDto,
 } from "./authority-portal.dto.js";
 import { parseQueuePagination } from "./authority-portal.validators.js";
+import { PORTAL_PRESENTATION_STATES } from "./authority-portal-queue.repository.js";
 
 export type AuthorityPortalQueueServiceResolver = () => Promise<AuthorityPortalQueueService>;
 
@@ -263,13 +267,50 @@ export class AuthorityPortalQueueController {
     return { status: 200, body: { data: toPortalQueuePageDto(result.value) } };
   }
 
-  async presentations(request: Request): Promise<ControllerResult> {
+  async cep(request: Request, lookup: (cep: string) => Promise<unknown>): Promise<ControllerResult> {
     const ctx = this.context(request);
     if ("status" in ctx) return ctx;
     const service = await this.resolveQueueService();
-    const result = await service.presentations(ctx);
+    const result = await service.allowCepLookup(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    try {
+      return { status: 200, body: { data: await lookup(String(request.params.cep ?? "")) } };
+    } catch (error) {
+      if (!(error instanceof CepError)) throw error;
+      return { status: error.statusCode, body: { error: { code: error.code, message: error.message } } };
+    }
+  }
+
+  async presentations(request: Request): Promise<ControllerResult> {
+    const ctx = this.context(request);
+    if ("status" in ctx) return ctx;
+    const requestedState = request.query.state;
+    const state = PORTAL_PRESENTATION_STATES.find(value => value === requestedState);
+    if (requestedState !== undefined && state === undefined) {
+      return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+    }
+    const service = await this.resolveQueueService();
+    const result = await service.presentations(ctx, state);
     if (result.kind !== "ok") return this.deny(result.kind);
     return { status: 200, body: { data: toPortalPresentationPageDto(result.value) } };
+  }
+
+  async presentation(request: Request, includeHistory = false): Promise<ControllerResult> {
+    const service = await this.resolveQueueService();
+    const result = await service.presentation({
+      authorization: authorization(request), ip: clientIp(request), userAgent: userAgent(request),
+    }, {
+      processId: String(request.params.processId ?? ""),
+      presentationId: String(request.params.presentationId ?? ""),
+    }, includeHistory);
+    if (result.kind === "not_found") {
+      return { status: 404, body: { error: { code: "NOT_FOUND", message: "Recurso não encontrado." } } };
+    }
+    if (result.kind !== "ok") return this.deny(result.kind);
+    const data = includeHistory
+      ? toPortalPresentationHistoryDto(result.value.history)
+      : toPortalPresentationItemDto(result.value.row);
+    return { status: 200, body: { data } };
   }
 
   async dashboard(request: Request): Promise<ControllerResult> {

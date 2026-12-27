@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute, sendRouteError } from "../core-saas/routes/http.js";
 import { ServiceQuoteController, type ServiceQuoteServiceResolver } from "./service-quote.controller.js";
@@ -41,9 +41,13 @@ export function createServiceQuoteRouter(
   router.post(
     "/service-quotes",
     requirePermission(SERVICE_QUOTE_PERMISSIONS.create),
-    handleAsyncRoute(async (request, response) => {
-      sendResult(response, await controller.create(request));
-    }),
+    handleQuoteRoute((request) => controller.create(request)),
+  );
+
+  router.get(
+    "/service-quotes/options/work-order-yard",
+    requireAnyPermission([SERVICE_QUOTE_PERMISSIONS.create, SERVICE_QUOTE_PERMISSIONS.update]),
+    handleQuoteRoute((request) => controller.workOrderYard(request)),
   );
 
   router.get(
@@ -57,9 +61,7 @@ export function createServiceQuoteRouter(
   router.patch(
     "/service-quotes/:serviceQuoteId",
     requirePermission(SERVICE_QUOTE_PERMISSIONS.update),
-    handleAsyncRoute(async (request, response) => {
-      sendResult(response, await controller.update(request));
-    }),
+    handleQuoteRoute((request) => controller.update(request)),
   );
 
   router.patch(
@@ -74,7 +76,13 @@ export function createServiceQuoteRouter(
   router.post(
     "/service-quotes/:serviceQuoteId/approve",
     requirePermission(SERVICE_QUOTE_PERMISSIONS.approve),
-    handleApproveRoute((request) => controller.approve(request)),
+    handleQuoteRoute((request) => controller.approve(request)),
+  );
+
+  router.post(
+    "/service-quotes/:serviceQuoteId/reject",
+    requirePermission(SERVICE_QUOTE_PERMISSIONS.approve), // ORC-COMPLETO:recusar
+    handleQuoteRoute((request) => controller.reject(request)),
   );
 
   // Ω3F-4b — compartilhar (gera/reusa token); reusa service_quotes:update (quem edita compartilha).
@@ -89,10 +97,8 @@ export function createServiceQuoteRouter(
   return router;
 }
 
-// B-O6R-09 · fatia 6 (emenda 1.1 EM1-02; molde: `financial-period-close.routes.ts`) — wrapper LOCAL da rota de aprovar:
-// um `ServiceQuoteError` com `details` (a repetição leva o `workOrderId` da OS já criada) é serializado com eles; o resto
-// cai no `sendRouteError` compartilhado, que descarta campos além de código, motivo e mensagem.
-function handleApproveRoute(handler: (request: Request) => Promise<ControllerResult>) {
+// Preserva os detalhes públicos de completude e da repetição de uma aprovação.
+function handleQuoteRoute(handler: (request: Request) => Promise<ControllerResult>) {
   return async (request: Request, response: Response): Promise<void> => {
     try {
       sendResult(response, await handler(request));

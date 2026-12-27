@@ -111,8 +111,10 @@ const ORG_PROCESS: ImpoundProcessScopePort = { get: async () => ({}) };
 test("T-DOM-27 · P-REC-22b: porta que devolve a conta da PLATAFORMA → 422 account_not_allowed, 0 intenção e 0 linha de fila", async () => {
   const tenantId = randomUUID();
   const processId = randomUUID();
+  const yardId = randomUUID();
   const repository = new InMemoryImpoundPaymentRepository({
-    processState: async () => ({ processStatus: "RELEASE_IN_PROGRESS", activeReleaseKind: "STANDARD" }),
+    findYardAccount: async () => ({ status: "active", isActive: true, currency: "BRL" }),
+    processState: async () => ({ processStatus: "RELEASE_IN_PROGRESS", activeReleaseKind: "STANDARD", yardId }),
     settleableDue: async () => ({ dueCents: 35_000, overAccruedUnreconciled: false, currency: "BRL" }),
   });
   const platformPort = {

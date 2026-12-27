@@ -8,11 +8,38 @@ export type ServiceQuoteActorContext = {
   readonly permissions: readonly Permission[];
 };
 
+export type QuoteCompletenessInput = {
+  readonly vehiclePlate?: string;
+  readonly vehicleModel?: string;
+  readonly vehicleColor?: string;
+  readonly ownerName?: string;
+  readonly yardId?: string;
+  readonly serviceAddress?: string;
+  readonly serviceCity?: string;
+  readonly serviceState?: string;
+  readonly serviceZipCode?: string;
+  readonly serviceLatitude?: number;
+  readonly serviceLongitude?: number;
+  readonly destinationAddress?: string;
+  readonly destinationCity?: string;
+  readonly destinationState?: string;
+  readonly destinationZipCode?: string;
+  readonly destinationLatitude?: number;
+  readonly destinationLongitude?: number;
+  readonly activationMode?: string;
+};
+
 // Ω3-a — ServiceQuote (orçamento). CONGELA (snapshot imutável) o preço unitário + total a partir da
 // Tarifa vigente numa Tabela de Valores PUBLICADA, no momento da criação. Reeditar/republicar a Tarifa
 // depois NÃO altera o quote (anti-refaturamento; resolve o deferral A4 de D-OMEGA2A).
 // Os campos `frozen_*` são server-derived no create e NUNCA recalculados relendo a Tarifa.
-export type ServiceQuote = {
+export type ServiceQuote = QuoteCompletenessInput & {
+  readonly version: number;
+  readonly rejectionReason?: string;
+  readonly rejectedBy?: string;
+  readonly rejectedAt?: Date;
+  readonly clientActionId?: string;
+  readonly clientActionHash?: string;
   readonly id: string;
   readonly tenantId: string;
   readonly workOrderId?: string;
@@ -66,17 +93,20 @@ export type ListServiceQuoteResult = {
 
 export type CreateServiceQuoteInput = Omit<
   ServiceQuote,
-  "id" | "isActive" | "createdAt" | "updatedAt"
+  "id" | "isActive" | "createdAt" | "updatedAt" | "version"
 > & {
   readonly isActive?: boolean;
 };
 
-// PATCH /:id — só `quantity`/`notes` enquanto `draft`. O `frozenTotal` é recomputado no service a
-// partir do `frozenUnitPrice` JÁ congelado (nunca relê a Tarifa). PATCH /:id/status muda `status`
-// (+ `isActive`). Preço/moeda/fonte NUNCA são mutáveis.
+// Edição e decisão condicionadas à situação e à versão lidas.
 export type UpdateServiceQuoteInput = {
   readonly tenantId: string;
   readonly serviceQuoteId: string;
+  readonly expectedStatus: string;
+  readonly expectedVersion: number;
+  readonly fields?: QuoteCompletenessInput;
+  readonly rejectionReason?: string;
+  readonly rejectedAt?: Date;
   readonly quantity?: number;
   readonly frozenTotal?: number;
   readonly notes?: string;
@@ -86,9 +116,8 @@ export type UpdateServiceQuoteInput = {
   readonly number?: string;
   readonly issuedAt?: Date;
   readonly validUntil?: Date;
-  // Ω3F-4b — setados internamente por approve/share (nunca pelo corpo do PATCH normal).
+  // Usado pelo repositório para vincular a OS; não faz parte do PATCH público.
   readonly createdWorkOrderId?: string;
-  readonly shareToken?: string;
   readonly updatedBy?: string;
 };
 

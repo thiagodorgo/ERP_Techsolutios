@@ -35,7 +35,7 @@ test("R2/R4/R8 — criação usa UUID, campos imutáveis recusam e módulos pela
   await withApi(async (baseUrl) => {
     const created = await request(baseUrl, "/api/v1/platform/tenants", {
       method: "POST",
-      body: { name: "Organização A", group: { name: "Grupo Teste A" } },
+      body: { name: "Organização A", group: { name: "Grupo Teste A" }, admin: { name: "Admin A", email: "console-a@example.invalid" } },
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     assert.match(created.body.data.organization.id, /^[0-9a-f-]{36}$/i);
@@ -142,10 +142,13 @@ test("C14 — criação intercalada com addMember não fecha vínculo de outra f
   let service!: InstanceType<typeof PlatformOrganizationsService>;
   let groupId!: string;
 
-  const decoratedGroupRepository: typeof baseGroupRepository = {
+  const decoratedGroupRepository: import("../src/modules/subscription-billing/economic-groups/economic-groups.repository.js").EconomicGroupsRepository = {
     listGroups: () => baseGroupRepository.listGroups(),
     getGroup: (id) => baseGroupRepository.getGroup(id),
     createGroup: (input) => baseGroupRepository.createGroup(input),
+    createGroupWithManager: (input) => baseGroupRepository.createGroupWithManager(input),
+    getManagerSummary: (id, today) => baseGroupRepository.getManagerSummary(id, today),
+    nominateIfFirst: (id, today, pair, actorId) => baseGroupRepository.nominateIfFirst(id, today, pair, actorId),
     updateGroup: (id, patch) => baseGroupRepository.updateGroup(id, patch),
     softDeleteGroup: (id, actorId, at) => baseGroupRepository.softDeleteGroup(id, actorId, at),
     applyMembershipChanges: (input) => baseGroupRepository.applyMembershipChanges(input),
@@ -176,7 +179,7 @@ test("C14 — criação intercalada com addMember não fecha vínculo de outra f
     new InMemoryBillingProfileRepository(),
   );
 
-  const group = await groups.createGroup({ name: "Grupo C14", actorId: "usr_platform_test" });
+  const group = await baseGroupRepository.createGroup({ name: "Grupo C14", notes: null, createdBy: "usr_platform_test" });
   groupId = group.id;
   const seed = await service.createTenant({ name: "Filial Semente", group: { id: groupId } }, "usr_platform_test");
   assert.equal(seed.provisioning.group.status, "done");
@@ -188,6 +191,47 @@ test("C14 — criação intercalada com addMember não fecha vínculo de outra f
   const detail = await groups.getGroup(groupId);
   const activeNames = detail.members.filter((m) => m.validTo === null).map((m) => m.tenantName).sort();
   assert.deepEqual(activeNames, ["Filial A Intercalada", "Filial B Intercalada", "Filial Semente"]);
+});
+
+test("C5 — detalhe mantém o grupo quando outro grupo é excluído após a listagem", async () => {
+  const { InMemoryPlatformOrganizationsRepository } = await import("../src/modules/platform/platform-organizations.repository.js");
+  const { PlatformOrganizationsService } = await import("../src/modules/platform/platform-organizations.service.js");
+  const { InMemoryEconomicGroupsRepository } = await import("../src/modules/subscription-billing/economic-groups/economic-groups.repository.js");
+  const { EconomicGroupsService } = await import("../src/modules/subscription-billing/economic-groups/economic-groups.service.js");
+  const { InMemoryBillingProfileRepository } = await import("../src/modules/subscription-billing/billing-profile/billing-profile.js");
+  const { createDefaultSubscriptionsService } = await import("../src/modules/subscription-billing/subscription-billing.service.js");
+
+  let groupToDelete: string | undefined;
+  const actorId = "usr_platform_test";
+  const repository = new InMemoryPlatformOrganizationsRepository();
+  const groupRepository = new class extends InMemoryEconomicGroupsRepository {
+    override async listGroups() {
+      const listed = await super.listGroups();
+      if (groupToDelete) {
+        await this.softDeleteGroup(groupToDelete, actorId, new Date());
+        groupToDelete = undefined;
+      }
+      return listed;
+    }
+  }();
+  const groups = new EconomicGroupsService(groupRepository, {
+    getTenant: async (id) => (await repository.findById(id)) ?? null,
+    listTenantIds: async () => (await repository.list()).map((row) => row.id),
+  });
+  const service = new PlatformOrganizationsService(
+    repository, groups, await createDefaultSubscriptionsService(), new InMemoryBillingProfileRepository(),
+  );
+  const unrelated = await groupRepository.createGroup({ name: "Grupo A temporário", notes: null, createdBy: actorId });
+  const related = await groupRepository.createGroup({ name: "Grupo Z da filial", notes: null, createdBy: actorId });
+  const { organization } = await service.createTenant(
+    { name: "Filial C5", group: { id: related.id } }, actorId,
+  );
+  assert.ok(organization.group);
+
+  groupToDelete = unrelated.id;
+  const detail = await service.getTenant(organization.id);
+  assert.equal((await groupRepository.getGroup(unrelated.id))?.deletedAt instanceof Date, true);
+  assert.deepEqual(detail.group, organization.group);
 });
 
 test("C16 — addMember recusa organização que já está em outro grupo com 422 tenant_in_another_group", async () => {
@@ -205,8 +249,8 @@ test("C16 — addMember recusa organização que já está em outro grupo com 42
     listTenantIds: async () => (await repository.list()).map((row) => row.id),
   };
   const groups = new EconomicGroupsService(groupRepository, directory);
-  const groupX = await groups.createGroup({ name: "Grupo C16 X", actorId: "usr_platform_test" });
-  const groupY = await groups.createGroup({ name: "Grupo C16 Y", actorId: "usr_platform_test" });
+  const groupX = await groupRepository.createGroup({ name: "Grupo C16 X", notes: null, createdBy: "usr_platform_test" });
+  const groupY = await groupRepository.createGroup({ name: "Grupo C16 Y", notes: null, createdBy: "usr_platform_test" });
   const created = await repository.create({ name: "Filial C16", group: { id: groupX.id }, actorUserId: "usr_platform_test" });
 
   await groups.addMember(groupX.id, { tenantId: created.organization.id, actorId: "usr_platform_test" });
@@ -267,9 +311,10 @@ test("C9: falha injetada na assinatura mantém organização e grupo íntegros c
     (row) => tenants.upsert({ id: row.id, slug: row.slug }),
   );
 
+  const existing = await groupRepository.createGroup({ name: "Grupo C9", notes: null, createdBy: null });
   const result = await service.createTenant({
     name: "Filial C9",
-    group: { name: "Grupo C9" },
+    group: { id: existing.id },
     plan: { code: plan.code },
   }, "usr_platform_test");
   assert.deepEqual(result.provisioning.subscription, { status: "failed", reason: "step_failed" });

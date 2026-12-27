@@ -15,6 +15,15 @@
 
 import { randomUUID } from "node:crypto";
 
+import { parseBusinessDate } from "../../../config/business-time.js";
+import { CoreSaasError, type Tenant, type User } from "../../core-saas/types/core-saas.types.js";
+import { membershipAuditBuilder, trailMetadata } from "../overview/overview.trail.js";
+import type { PlatformAuditEntry } from "../plans/platform-audit.js";
+import { SubscriptionBillingError } from "../plans/plan-types.js";
+import { InMemoryEconomicGroupManagersRepository, type GroupManager } from "./economic-group-managers.repository.js";
+import { requireEligibleFirstAccount, type GroupAccount } from "./first-group-account.js";
+import { isMemberOn } from "./membership.rules.js";
+
 export type EconomicGroup = {
   readonly id: string;
   readonly name: string;
@@ -45,6 +54,13 @@ export type CreateGroupRecord = {
   readonly notes: string | null;
   readonly createdBy: string | null;
 };
+
+export type CreateGroupWithManagerRecord = CreateGroupRecord & {
+  readonly tenantIds: readonly string[];
+  readonly today: string;
+};
+
+export type GroupManagerSummary = { readonly name: string; readonly organizationName: string };
 
 export type UpdateGroupRecord = {
   readonly name?: string;
@@ -94,6 +110,9 @@ export type MembershipChangesResult = {
 
 export interface EconomicGroupsRepository {
   createGroup(input: CreateGroupRecord): Promise<EconomicGroup>;
+  createGroupWithManager(input: CreateGroupWithManagerRecord): Promise<EconomicGroup>;
+  getManagerSummary(groupId: string, today: string): Promise<GroupManagerSummary | null>;
+  nominateIfFirst(groupId: string, today: string, pair: { tenantId: string; userId: string }, actorUserId: string): Promise<void>;
   /** O grupo pelo id, inclusive o excluído (o serviço decide o que fazer com `deletedAt`). */
   getGroup(id: string): Promise<EconomicGroup | null>;
   /** Os grupos não excluídos, por nome. */
@@ -205,13 +224,86 @@ export class InMemoryEconomicGroupsRepository implements EconomicGroupsRepositor
   private readonly groups = new Map<string, EconomicGroup>();
   private memberships: EconomicGroupMembership[] = [];
   private auditEvents: MembershipAuditEvent[] = [];
+  private readonly groupCreationTrails: PlatformAuditEntry[] = [];
+  private readonly accountReaders = new Map<string, MemoryAccountReader>();
+  private readonly seededAccounts = new Map<string, Omit<GroupAccount, "memberSince">[]>();
 
-  /** A trilha gravada pelas trocas que valeram (para o teste ler). */
+  readonly managers = new InMemoryEconomicGroupManagersRepository(
+    (id) => this.groups.get(id)?.deletedAt === null,
+    async (id, today) => {
+      const members = this.memberships.filter((row) => row.groupId === id && isMemberOn(row, today));
+      return (await Promise.all(members.map((member) => this.accountsForTenant(member.tenantId, member.validFrom)))).flat();
+    },
+  );
+
+  constructor(private readonly accountSource = memoryLinkedAccounts) {}
+
   listAuditEvents(): readonly MembershipAuditEvent[] {
     return this.auditEvents;
   }
 
+  listCreationTrails(): readonly PlatformAuditEntry[] {
+    return this.groupCreationTrails;
+  }
+
+  addAccount(account: Omit<GroupAccount, "memberSince">): void {
+    const accounts = this.seededAccounts.get(account.tenantId) ?? [];
+    this.seededAccounts.set(account.tenantId, [...accounts.filter((row) => row.userId !== account.userId), account]);
+  }
+
+  registerAccountReader(tenantId: string, reader: MemoryAccountReader): void {
+    this.accountReaders.set(tenantId, reader);
+  }
+
+  private async accountsForTenant(tenantId: string, validFrom: string): Promise<GroupAccount[]> {
+    const reader = this.accountReaders.get(tenantId) ?? this.accountSource;
+    const accounts = this.seededAccounts.get(tenantId) ?? await reader(tenantId);
+    return accounts.map((account) => ({ ...account, memberSince: parseBusinessDate(validFrom) }));
+  }
+
+  async createGroupWithManager(input: CreateGroupWithManagerRecord): Promise<EconomicGroup> {
+    const accounts = (await Promise.all(input.tenantIds.map((id) => this.accountsForTenant(id, input.today)))).flat();
+    const group = this.groupRecord(input);
+    const conflicts = input.tenantIds.filter((id) => this.memberships.some(
+      (row) => row.tenantId === id && (row.validTo === null || row.validTo > input.today),
+    ));
+    if (conflicts.length > 0) throw tenantInAnotherGroup(conflicts);
+    const origin = requireEligibleFirstAccount(accounts);
+    const opens = input.tenantIds.map((tenantId) => ({
+      tenantId, groupId: group.id, validFrom: input.today, createdBy: input.createdBy,
+    }));
+    const audit = opens.map((open) => membershipAuditBuilder({
+      kind: "joined", ...open, validTo: null, actorId: input.createdBy,
+    }));
+    const { memberships } = this.prepareMembershipChanges({ opens, closes: [], audit });
+    const creationTrail = {
+      action: "economic_group.created", entity: "economic_group", entityId: group.id,
+      metadata: trailMetadata({ actor_user_id: input.createdBy, group_id: group.id }),
+    };
+
+    this.managers.recordInitial(group.id, origin, input.createdBy);
+    this.groups.set(group.id, group);
+    this.memberships = memberships;
+    this.auditEvents = [...this.auditEvents, ...audit];
+    this.groupCreationTrails.push(creationTrail);
+    return group;
+  }
+
+  async getManagerSummary(groupId: string, today: string): Promise<GroupManagerSummary | null> {
+    return managerSummary(await this.managers.list(groupId, today));
+  }
+
+  async nominateIfFirst(groupId: string, today: string, pair: { tenantId: string; userId: string }, actorUserId: string): Promise<void> {
+    await this.managers.nominateIfFirst({ groupId, today, actorUserId }, pair);
+  }
+
   async createGroup(input: CreateGroupRecord): Promise<EconomicGroup> {
+    const group = this.groupRecord(input);
+    this.groups.set(group.id, group);
+    return group;
+  }
+
+  private groupRecord(input: CreateGroupRecord): EconomicGroup {
     this.assertNameFitsCheck(input.name);
     this.assertNameUnique(input.name, null);
     const now = new Date();
@@ -225,7 +317,6 @@ export class InMemoryEconomicGroupsRepository implements EconomicGroupsRepositor
       updatedAt: now,
       deletedAt: null,
     };
-    this.groups.set(group.id, group);
     return group;
   }
 
@@ -273,6 +364,13 @@ export class InMemoryEconomicGroupsRepository implements EconomicGroupsRepositor
   }
 
   async applyMembershipChanges(changes: MembershipChanges): Promise<MembershipChangesResult> {
+    const { memberships, ...result } = this.prepareMembershipChanges(changes);
+    this.memberships = memberships;
+    this.auditEvents = [...this.auditEvents, ...(changes.audit ?? [])];
+    return result;
+  }
+
+  private prepareMembershipChanges(changes: MembershipChanges): MembershipChangesResult & { memberships: EconomicGroupMembership[] } {
     // Tudo ou nada: aplica numa cópia e só troca o estado no fim, como a transação do caminho Prisma.
     assertAuditTenants(changes);
     const staged = [...this.memberships];
@@ -303,9 +401,7 @@ export class InMemoryEconomicGroupsRepository implements EconomicGroupsRepositor
       staged.push(row);
       opened.push(row);
     }
-    this.memberships = staged;
-    this.auditEvents = [...this.auditEvents, ...(changes.audit ?? [])];
-    return { closed, opened };
+    return { closed, opened, memberships: staged };
   }
 
   /** O CHECK e a exclusão da M6, contra as demais linhas. */
@@ -332,4 +428,62 @@ export class InMemoryEconomicGroupsRepository implements EconomicGroupsRepositor
       }
     }
   }
+}
+
+export function managerSummary(managers: readonly GroupManager[] | null): GroupManagerSummary | null {
+  for (const manager of managers ?? []) {
+    const account = manager.originTenantId === null
+      ? manager.accounts[0]
+      : manager.accounts.find((row) => row.organizationId === manager.originTenantId && row.userId === manager.originUserId);
+    if (account) return { name: account.userName, organizationName: account.organizationName };
+  }
+  return null;
+}
+
+export function tenantInAnotherGroup(tenantIds: readonly string[]): SubscriptionBillingError {
+  return Object.assign(new SubscriptionBillingError(
+    422, "SUBSCRIPTION_BILLING_INVALID", "tenant_in_another_group",
+    "Uma ou mais organizações já estão em outro grupo nesse período.",
+  ), { tenantIds: [...tenantIds] });
+}
+
+type MemoryAccountReader = (tenantId: string) => Promise<Omit<GroupAccount, "memberSince">[]>;
+
+type MemoryIdentityDirectory = {
+  getTenantForActor(tenantId: string, actorTenantId: string): Tenant | Promise<Tenant>;
+  listUsersForTenant(tenantId: string): User[] | Promise<User[]>;
+  findLinkedIdentityForUser(pair: { tenantId: string; userId: string }): string | null;
+};
+
+async function memoryLinkedAccounts(tenantId: string): Promise<Omit<GroupAccount, "memberSince">[]> {
+  const { coreSaasService } = await import("../../core-saas/core-saas-singleton.js");
+  return readMemoryLinkedAccounts(coreSaasService, tenantId);
+}
+
+export async function readMemoryLinkedAccounts(
+  directory: MemoryIdentityDirectory,
+  tenantId: string,
+): Promise<Omit<GroupAccount, "memberSince">[]> {
+  const { createDefaultUserAccessScopeStore } = await import("../../core-saas/services/user-access-scope.service.js");
+  let tenant;
+  try {
+    tenant = await directory.getTenantForActor(tenantId, tenantId);
+  } catch (cause) {
+    if (cause instanceof CoreSaasError && cause.statusCode === 404) return [];
+    throw cause;
+  }
+  const scopes = await createDefaultUserAccessScopeStore();
+  const accounts = [];
+  for (const user of await directory.listUsersForTenant(tenantId)) {
+    const identityId = directory.findLinkedIdentityForUser({ tenantId, userId: user.id });
+    if (!identityId) continue;
+    const access = await scopes.listByUserForTenant(user.id, tenantId);
+    accounts.push({
+      tenantId, userId: user.id, identityId, name: user.name, organizationName: tenant.name,
+      status: tenant.status === "active" ? user.status : "inactive",
+      organizationWideAdmin: user.roles.includes("tenant_admin") && (access.length === 0 || access.some((row) => row.scope_type === "ORGANIZATION")),
+      createdAt: user.createdAt,
+    });
+  }
+  return accounts;
 }

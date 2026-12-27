@@ -1,3 +1,4 @@
+import type { ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 
 export type TariffActorContext = {
@@ -39,6 +40,7 @@ export type Tariff = {
 export type ListTariffInput = {
   readonly tenantId: string;
   readonly incomplete?: boolean;
+  readonly readable?: ReadableBranchResourceScope;
   readonly priceTableId?: string;
   readonly isActive?: boolean;
   readonly search?: string;

@@ -1,10 +1,10 @@
-import { AlertTriangle, Building2, CalendarDays, Clock, Cloud, DollarSign, Layers, Play, Plus, Receipt, RefreshCw, Scale, Search, Server, TrendingUp, Upload, Users, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Building2, CalendarDays, Clock, Cloud, DollarSign, Layers, Play, Plus, Receipt, RefreshCw, Scale, Search, Server, TrendingUp, Upload, UserCog, Users, X, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { MonthSeriesChart, ProportionBar, ProportionBars, type MonthSeriesPoint, type ProportionBarItem } from "../../../../components/charts";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
-import type { CloudBillingAccess } from "../cloud-billing.access";
+import { canCreateGroup, type CloudBillingAccess } from "../cloud-billing.access";
 import {
   ALERT_LABEL,
   ALERT_RULE,
@@ -42,6 +42,7 @@ export type CloudBillingAction =
   | { readonly kind: "group-new" }
   | { readonly kind: "group-rename"; readonly groupId: string }
   | { readonly kind: "group-members"; readonly groupId: string }
+  | { readonly kind: "group-manager"; readonly groupId: string }
   | { readonly kind: "group-history"; readonly groupId: string }
   | { readonly kind: "group-delete"; readonly groupId: string }
   | { readonly kind: "move"; readonly tenantId: string }
@@ -737,6 +738,9 @@ export function GroupDetail({ model, row, access, onAction, onMode }: { readonly
           ) : (
             <Field label="Quem assina">{row.payers.length ? `${row.payers.map((item) => item.tenantName).join(", ")}${row.payers.length === 1 ? " (matriz)" : ""}` : "ninguém neste mês"}</Field>
           )}
+          {withoutGroup ? null : (
+            <Field label="Gestor do grupo">{row.manager === null ? (model.scheduled === "loading" ? "Carregando…" : "Não foi possível carregar o gestor.") : row.manager.value ? `${row.manager.value.name} · ${row.manager.value.organizationName}` : "Em formação"}</Field>
+          )}
           <Field label="Sem assinatura própria">{plural(line.membersWithoutSubscription, "organização", "organizações")}</Field>
         </div>
         <div className="pat-ab-detail-col">
@@ -790,7 +794,7 @@ export function GroupDetail({ model, row, access, onAction, onMode }: { readonly
       </div>
       <div className="pat-ab-detail-actions">
         {withoutGroup || groupId === null ? (
-          access.manageBilling ? (
+          canCreateGroup(access) ? (
             <button type="button" className="pat-btn" onClick={() => onAction({ kind: "group-new" })}>
               <Plus size={14} aria-hidden="true" />
               Novo grupo
@@ -806,6 +810,12 @@ export function GroupDetail({ model, row, access, onAction, onMode }: { readonly
               <button type="button" className="pat-btn" onClick={() => onAction({ kind: "group-members", groupId })}>
                 <Users size={14} aria-hidden="true" />
                 Editar membros
+              </button>
+            ) : null}
+            {access.createAdmin ? (
+              <button type="button" className="pat-btn" onClick={() => onAction({ kind: "group-manager", groupId })}>
+                <UserCog size={14} aria-hidden="true" />
+                {row.manager !== null && row.manager.value === null ? "Definir gestor" : "Trocar gestor"}
               </button>
             ) : null}
             <button type="button" className="pat-btn" onClick={() => onAction({ kind: "group-history", groupId })}>
@@ -1119,7 +1129,7 @@ export function ListPanel({ model, access, onTarget, onToggleRow, onClearTarget,
           <span className="sr-only">Buscar organização ou grupo</span>
           <input type="search" value={ui.busca} placeholder="Buscar organização ou grupo" onChange={(event) => onSearch(event.currentTarget.value)} />
         </label>
-        {ui.modo === "group" && access.manageBilling ? (
+        {ui.modo === "group" && canCreateGroup(access) ? (
           <button type="button" className="pat-btn cb-btn--compact" onClick={() => onAction({ kind: "group-new" })}>
             <Plus size={13} aria-hidden="true" />
             Novo grupo

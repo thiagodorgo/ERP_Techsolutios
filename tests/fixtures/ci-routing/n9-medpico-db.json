@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-medpico-db.test.ts",
+  "destination": "postgres",
+  "reason": "O pico faturável precisa ser validado no UPSERT real, com organizações distintas e papel sujeito a RLS."
+}

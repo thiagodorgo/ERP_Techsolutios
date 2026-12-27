@@ -1,3 +1,4 @@
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -82,18 +83,18 @@ if (!connectionString) {
       for (let i = 0; i < ORCAMENTOS; i += 1) {
         const tenant = await admin.tenant.create({ data: { name: `B-O6R-09 pool q ${i} ${sufixo}`, slug: `b-o6r-09-poolq-${i}-${sufixo}` } });
         const user = await admin.user.create({ data: { tenant_id: tenant.id, name: `Gestor ${i}`, email: `b-o6r-09-poolq-${i}-${sufixo}@example.com` } });
-        await garantirPatioDaOs(admin, tenant.id, { userId: user.id });
+        const { yardId } = await garantirPatioDaOs(admin, tenant.id, { userId: user.id });
         const [{ id: catalogId }] = (await admin.$queryRawUnsafe(
           "INSERT INTO service_catalog (tenant_id, name, requires_destination) VALUES ($1::uuid, $2, false) RETURNING id::text",
           tenant.id,
           `Serviço ${i}`,
         )) as Array<{ id: string }>;
-        const [{ id: quoteId }] = (await admin.$queryRawUnsafe(
-          `INSERT INTO service_quotes (tenant_id, service_catalog_id, frozen_unit_price, frozen_total, quantity, price_source, status)
-           VALUES ($1::uuid, $2::uuid, 100, 100, 1, 'manual', 'draft') RETURNING id::text`,
-          tenant.id,
-          catalogId,
-        )) as Array<{ id: string }>;
+        const { id: quoteId } = await admin.serviceQuote.create({
+          data: {
+            ...completeQuoteFields(yardId), tenant_id: tenant.id, service_catalog_id: catalogId,
+            frozen_unit_price: 100, frozen_total: 100, price_source: "manual", created_by: user.id,
+          },
+        });
         organizacoes.push({
           tenantId: tenant.id,
           quoteId,
@@ -102,7 +103,7 @@ if (!connectionString) {
       }
 
       const inicio = Date.now();
-      const desfechos = await Promise.allSettled(organizacoes.map((o) => svc.approve(o.ator, o.quoteId, {})));
+      const desfechos = await Promise.allSettled(organizacoes.map((o) => svc.approve(o.ator, o.quoteId, { expected_version: 1 })));
       const duracao = Date.now() - inicio;
       const recusas = desfechos
         .filter((d): d is PromiseRejectedResult => d.status === "rejected")

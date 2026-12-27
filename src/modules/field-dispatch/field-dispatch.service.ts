@@ -1,6 +1,8 @@
 import { parseOptionalMileage } from "../work-orders/work-order.validators.js";
 import { createLogger } from "../../infra/logging/logger.js";
 
+import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { env } from "../../config/env.js";
 import { publishDomainEvent } from "../../infra/events/domain-event.publisher.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
@@ -272,6 +274,7 @@ export class FieldDispatchService {
     // devolveria a qualquer operador o poder de alocar em qualquer OS do tenant (o furo que o bloco fecha);
     // `async () => false` bloquearia toda criação e ativação. Compor sem o autorizador é erro de compilação.
     private readonly allocationScopeAuthorizer: FieldDispatchAllocationScopeAuthorizer,
+    private readonly reachUsers: typeof resolveUsersReach = resolveUsersReach,
   ) {}
 
   async list(actor: FieldDispatchActorContext, query: RawRecord): Promise<ListFieldDispatchesResult> {
@@ -325,7 +328,7 @@ export class FieldDispatchService {
     if (!(await this.workOrderStillAssigned(actor, workOrderId))) throw dispatchWorkOrderNotFoundError(); // OS-PATIO:despacho-criar
     const workOrder = await this.assertWorkOrderBelongsToTenant(actor, workOrderId);
     await this.assertAllocationScope(actor, workOrder); // B-MAPA-OPERADOR-ALOCA:criar
-    await this.assertOperatorBelongsToTenant(actor.tenantId, operatorUserId);
+    await this.assertOperatorBelongsToTenant(actor, operatorUserId);
     // B-O6R-07c-b1 (crítica, ajuste 3) — o despacho que nasce `assigned` atribui a OS: OS encerrada é recusada
     // ANTES de qualquer escrita (freeze, vistoria, despacho). O rascunho não atribui e passa.
     if (status !== "draft") {
@@ -883,6 +886,7 @@ export class FieldDispatchService {
     // B-O6R-07c-b1 — ativar o rascunho atribui a OS: só quem despacha, e nunca numa OS encerrada.
     if (current.status === "draft" && nextStatus === "assigned") {
       this.assertMayActivateDraft(actor);
+      await this.assertOperatorBelongsToTenant(actor, current.operatorUserId);
       const workOrder = await this.assertWorkOrderBelongsToTenant(actor, current.workOrderId);
       await this.assertAllocationScope(actor, workOrder); // B-MAPA-OPERADOR-ALOCA:ativar
       this.assertWorkOrderNotTerminal(workOrder);
@@ -969,7 +973,7 @@ export class FieldDispatchService {
 
     const operatorUserId = parseRequiredUuid(body.operatorUserId ?? body.operatorId ?? body.userId, "operatorUserId");
     const towVehicleId = parseOptionalUuid(body.towVehicleId, "towVehicleId") ?? current.towVehicleId ?? undefined;
-    await this.assertOperatorBelongsToTenant(actor.tenantId, operatorUserId);
+    await this.assertOperatorBelongsToTenant(actor, operatorUserId);
     // B-O6R-07c-b1 — reatribuir o despacho reatribui a OS (`D1-07c` = (c)); OS encerrada é recusada antes.
     const workOrder = await this.assertWorkOrderBelongsToTenant(actor, current.workOrderId);
     this.assertWorkOrderNotTerminal(workOrder);
@@ -1500,6 +1504,7 @@ export class FieldDispatchService {
       const remaining = items.find((candidate) => candidate.id !== closed.id && ACTIVE_DISPATCH_STATUSES.has(candidate.status));
       if (!remaining || remaining.operatorUserId === closed.operatorUserId) return;
 
+      await this.assertOperatorBelongsToTenant(actor, remaining.operatorUserId);
       await this.assignWorkOrderForDispatch(actor, {
         workOrderId: remaining.workOrderId,
         operatorUserId: remaining.operatorUserId,
@@ -1543,7 +1548,10 @@ export class FieldDispatchService {
   // D1/D3 — valida que o ALVO (operatorUserId) existe no tenant (404) E é técnico de campo (422).
   // Existência é checada ANTES do papel (404 não é mascarado por 422). Guard único → cobre create E
   // reassign. Checa o CONJUNTO `roles` (plural), não só o primeiro (D1.a).
-  private async assertOperatorBelongsToTenant(tenantId: string, operatorUserId: string): Promise<void> {
+  private async assertOperatorBelongsToTenant(actor: FieldDispatchActorContext, operatorUserId: string): Promise<void> {
+    const { tenantId } = actor;
+    const reach = await this.reachUsers({ tenantId, actorUserId: actor.userId, userIds: [operatorUserId] });
+    if (!canReadUserTarget(reach.actorScope, reach.scopeOf(operatorUserId), isSamePerson(operatorUserId, actor.userId))) throw new FieldDispatchError(404, "FIELD_OPERATOR_NOT_FOUND", "not_found", "Field operator was not found."); // usuario-alvo=despacho-operador
     let user: Awaited<ReturnType<ICoreSaasService["getUserForTenant"]>>;
     try {
       user = await this.coreService.getUserForTenant(operatorUserId, tenantId);
@@ -1801,6 +1809,7 @@ function dispatchNotFoundError(): FieldDispatchError {
 export function createMemoryFieldDispatchService(
   coreService: ICoreSaasService,
   workOrderChecklistSet?: WorkOrderChecklistSetPort,
+  reachUsers = resolveUsersReach,
 ): FieldDispatchService {
   // Composição: injeta o resolver de snapshot E o provisioner de execução (arestas field-dispatch→checklists só
   // aqui, não na classe). O MESMO ChecklistService (repositório em memória singleton) serve os dois, para que a
@@ -1834,6 +1843,7 @@ export function createMemoryFieldDispatchService(
     // pergunta "esta vistoria foi ao campo?" seria feita a um repositório e respondida por outro.
     buildChecklistRunLookup(checklistService),
     allocationScopeAuthorizer,
+    reachUsers,
   );
 }
 

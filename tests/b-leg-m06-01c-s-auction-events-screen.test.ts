@@ -1,3 +1,4 @@
+import { seedEligibleProcess as seedProcess } from "./helpers/auction-eligible-memory.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -66,21 +67,6 @@ function reason(reply: Reply): unknown {
   return (reply.body.error as { reason?: unknown } | undefined)?.reason;
 }
 
-async function seedProcess(tenantId: string): Promise<string> {
-  const id = randomUUID();
-  getMemoryImpoundRepositoryForTests().seedProcessForTests({
-    id,
-    tenantId,
-    vehicleUnidentified: true,
-    profileId: randomUUID(),
-    status: "ACTIVE_CUSTODY",
-    originAuthority: "Autoridade",
-    custodySeqHead: 0,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  } as never);
-  return id;
-}
 
 async function seedDraft(tenantId: string, actorId: string, withLot = false): Promise<string> {
   const repo = getMemoryAuctionEventRepositoryForTests();
@@ -416,6 +402,9 @@ test("[T-01c-P-01][memory] results fora da filial ou organização devolve 404 e
 
   // Processo realmente LOTTED: sem a guarda, o SOLD gravaria um attempt (prova nominal, não "outro erro 4xx").
   const ctx = await makeLottedProcess(tenantId);
+  // B-SEG-RECORTE-PATIO F04a corte 2: a preparação do lote passa pelas ações de leilão com alcance — concessão
+  // ORGANIZATION antes do lotted; o restrictToBranchA abaixo recorta o ator para as asserções de isolamento.
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actorId, actorUserId: actorId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   await lotted(ctx, createMemoryAuctionService(), managerActor(tenantId, actorId));
 
   const branches = getMemoryBranchRepositoryForTests();
@@ -462,6 +451,9 @@ test("[T-01c-P-02][memory] result-import fora da filial ou organização devolve
   const actorId = randomUUID();
 
   const ctx = await makeLottedProcess(tenantId);
+  // B-SEG-RECORTE-PATIO F04a corte 2: concessão ORGANIZATION antes do preparo loteado (só preparação); o
+  // restrictToBranchA abaixo recorta o ator para as asserções de isolamento.
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actorId, actorUserId: actorId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   await lotted(ctx, createMemoryAuctionService(), managerActor(tenantId, actorId));
 
   const branches = getMemoryBranchRepositoryForTests();

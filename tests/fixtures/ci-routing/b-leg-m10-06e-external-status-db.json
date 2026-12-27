@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m10-06e-external-status-db.test.ts",
+  "destination": "postgres",
+  "reason": "Consulta da passagem vinculada e gravação da trilha no PostgreSQL com papel de runtime."
+}

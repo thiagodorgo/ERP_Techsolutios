@@ -41,10 +41,12 @@ function orgActor(tenantId = randomUUID()): ImpoundPaymentActorContext {
 }
 
 function spyRepository(spy: Spy): InMemoryImpoundPaymentRepository {
+  const yardId = randomUUID();
   const repository = new InMemoryImpoundPaymentRepository({
+    findYardAccount: async () => ({ status: "active", isActive: true, currency: "BRL" }),
     processState: async () => {
       spy.calls.push("repository.processState");
-      return { processStatus: "RELEASE_IN_PROGRESS", activeReleaseKind: "STANDARD" };
+      return { processStatus: "RELEASE_IN_PROGRESS", activeReleaseKind: "STANDARD", yardId };
     },
     settleableDue: async () => {
       spy.calls.push("repository.settleableDue");

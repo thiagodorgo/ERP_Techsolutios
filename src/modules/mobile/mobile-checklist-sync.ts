@@ -246,6 +246,17 @@ export async function syncMobileChecklistActions(
     const existingReceipt = syncReceipts.get(receiptKey);
 
     if (existingReceipt) {
+      try {
+        const result = existingReceipt.result;
+        if (result.server_state) {
+          await service.assertCustodyRunScope(actor, result.server_state.run); // segrecorte:F12:sync-receipt predicate
+        } else if (result.attachment && result.server_run_id) {
+          await service.assertCustodyAttachmentReceiptScope(actor, result.server_run_id);
+        }
+      } catch (error) {
+        rejected.push(actionErrorResult(action, error));
+        continue;
+      }
       if (existingReceipt.fingerprint === fingerprint) {
         alreadyApplied.push({
           ...existingReceipt.result,
@@ -513,6 +524,7 @@ async function handleYardRunCreate(
   // Mesmo `client_action_id` com alvo diferente: conflito de idempotência, NADA é mutado e a ação/blobs
   // continuam na fila do aparelho (A-03).
   if (outcome.kind === "payload_mismatch") {
+    await service.assertCustodyRunScope(actor, details.run); // segrecorte:F12:sync-yard-mismatch predicate
     return buildIdempotencyConflict(action, alreadyAppliedResult(action, details));
   }
 
@@ -758,6 +770,13 @@ async function handleComplete(
   // rebaixa o status — devolve o estado atual como already_applied.
   // D-07c-IDEMP: idempotência por ESTADO roda DEPOIS do escopo por objeto.
   if (current.run.status === "completed" || current.run.status === "completed_with_divergence") {
+    return alreadyAppliedResult(action, current);
+  }
+
+  // B-LEG-M02-04b-serv (E2.3, A-11): a saída LIGADA a uma liberação ativa termina SEMPRE em
+  // pending_acknowledgement (a ciência do retirante fecha). Replay do complete nesse estado não refaz nem
+  // rebaixa nada: already_applied — a ciência é ação própria, fora do replay offline da conclusão.
+  if (current.run.status === "pending_acknowledgement" && current.run.role === "custody_exit") {
     return alreadyAppliedResult(action, current);
   }
 

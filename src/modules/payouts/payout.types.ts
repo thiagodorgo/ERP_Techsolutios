@@ -17,6 +17,7 @@ export type PayoutRecipient = {
   readonly tenantId: string;
   readonly yardId: string;
   readonly displayName: string;
+  readonly effectiveFrom?: Date;
   readonly status: PayoutRecipientStatus;
   readonly paymentAccountRef?: string;
   readonly accountConfirmedAt?: Date;
@@ -66,6 +67,7 @@ export class PayoutError extends Error {
     readonly statusCode: number,
     readonly reason: string,
     message: string,
+    readonly missingFields?: readonly string[],
   ) {
     super(message);
     this.name = "PayoutError";

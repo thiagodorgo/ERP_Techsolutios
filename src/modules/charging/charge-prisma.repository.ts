@@ -641,7 +641,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       const head = await this.lockProcess(input.tenantId, input.processId);
       await this.appendChargeEventTx(input.tenantId, input.processId, head!, {
         type: "SETTLEMENT",
-        payload: buildSettlementEventPayload(settledTotal, chargeIds),
+        payload: buildSettlementEventPayload(settledTotal, chargeIds, input.origin),
         occurredAt: input.occurredAt,
         actorId: input.actorId,
       });
@@ -1440,6 +1440,11 @@ function dbDateToStr(value: Date): string {
 
 type SettlementRecord = {
   readonly id: string;
+  readonly origin: string;
+  readonly payment_intent_id: string | null;
+  readonly receipt_id: string | null;
+  readonly act_n: number | null;
+  readonly posting_date: Date | null;
   readonly tenant_id: string;
   readonly process_id: string;
   readonly actor_user_id: string;
@@ -1470,6 +1475,11 @@ function mapStoredSettlement(record: SettlementRecord, lines: readonly StoredMan
     amount: toMoneyString(Number(record.amount)),
     paidAt: record.paid_at,
     receipt: record.receipt_snapshot as unknown as ManualSettlementReceipt,
+    origin: record.origin === "online" ? "online" : "counter",
+    paymentIntentId: record.payment_intent_id,
+    receiptId: record.receipt_id,
+    actNumber: record.act_n,
+    postingDate: record.posting_date ? dbDateToStr(record.posting_date) : null,
     lines,
     createdAt: record.created_at,
   };
@@ -1497,6 +1507,13 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
           amount: input.amount,
           paid_at: input.paidAt,
           receipt_snapshot: input.receipt as unknown as Prisma.InputJsonValue,
+          origin: input.origin ?? "counter",
+          ...(input.origin === "online" ? {
+            payment_intent_id: input.paymentIntentId,
+            receipt_id: input.receiptId,
+            act_n: input.actNumber,
+            posting_date: new Date(input.postingDate + "T00:00:00.000Z"),
+          } : {}),
           created_by: input.createdBy,
           // F2b — o instante do ato é o MESMO copiado para `issuedAt` do recibo v2.
           ...(input.createdAt ? { created_at: input.createdAt } : {}),

@@ -26,6 +26,9 @@ export type ProfileItem = {
   readonly dailyCapLabel: string;
   readonly active: boolean;
   readonly createdAt: string;
+  /** A que pátios o convênio se aplica: todos, ou a lista escolhida. */
+  readonly appliesToAllYards: boolean;
+  readonly yardIds: string[];
 };
 
 // Detalhe completo (usado no formulário de edição — prazos + exigências).
@@ -95,6 +98,8 @@ export type ProfilesApiContext = {
 export type ProfileCreatePayload = {
   readonly name: string;
   readonly scope: ProfileScope;
+  readonly appliesToAllYards: boolean;
+  readonly yardIds: string[];
   readonly ownerNotifDays?: number;
   readonly noticeEdictDay?: number;
   readonly auctionEligibleDay?: number;
@@ -110,6 +115,8 @@ export type ProfileCreatePayload = {
 
 // Nome é chave natural IMUTÁVEL: fica FORA do payload de edição (input desabilitado — lição veto B2).
 export type ProfileUpdatePayload = {
+  readonly appliesToAllYards?: boolean;
+  readonly yardIds?: string[];
   readonly scope?: ProfileScope;
   readonly ownerNotifDays?: number;
   readonly noticeEdictDay?: number;

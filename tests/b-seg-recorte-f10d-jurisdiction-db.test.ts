@@ -141,9 +141,9 @@ if (!connectionString) {
     assertOrgScopeForbidden(await request(fixture.userYard, "PATCH", `/jurisdiction-profiles/${fixture.authority1}`, { notes: "x" }), "pátio");
   });
 
-  test("T-F10d-DB/read-org-catalog: ator só do pátio A, só da filial e só da autoridade 1 leem o perfil da autoridade 2, igual à organização", async () => {
+  test("T-F10d-DB/read-org-catalog: alcance de pátio ou filial lê os perfis legados aplicáveis a todos", async () => {
     const queries = ["", "?scope=PUBLIC_AGREEMENT", "?active=true", "?search=Autoridade%202", "?limit=1&offset=1", "?scope=PRIVATE_CONTRACT", "?active=false"];
-    for (const [label, user] of restricted()) {
+    for (const [label, user] of restricted().slice(0, 2)) {
       const one = await request(user, "GET", `/jurisdiction-profiles/${fixture.authority2}`);
       assert.equal(one.status, 200, `${label}: ${JSON.stringify(one.body)}`);
       assert.equal(one.body.data.id, fixture.authority2);
@@ -161,6 +161,11 @@ if (!connectionString) {
       }
       assert.equal((await request(user, "GET", "/jurisdiction-defaults?scope=PUBLIC_AGREEMENT")).status, 200, `${label}: defaults`);
     }
+    const semPatio = await request(fixture.userAuthority, "GET", `/jurisdiction-profiles/${fixture.authority2}`);
+    assert.equal(semPatio.status, 404);
+    const listaSemPatio = await request(fixture.userAuthority, "GET", "/jurisdiction-profiles");
+    assert.equal(listaSemPatio.status, 200);
+    assert.deepEqual(listaSemPatio.body.data?.items ?? (listaSemPatio.body as any).items, []);
   });
 
   test("T-F10d-DB/post-403: pátio, filial e autoridade, com a chave da rota, não criam perfil; nada é gravado", async () => {
@@ -206,7 +211,7 @@ if (!connectionString) {
 
   test("T-F10d-DB/org-write: ORGANIZATION cria e altera, com a linha e a auditoria gravadas", async () => {
     const before = await state();
-    const created = await request(fixture.userOrg, "POST", "/jurisdiction-profiles", { name: "Perfil da organização", scope: "PRIVATE_CONTRACT" });
+    const created = await request(fixture.userOrg, "POST", "/jurisdiction-profiles", { name: "Perfil da organização", scope: "PRIVATE_CONTRACT", appliesToAllYards: true });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const id = created.body.data.id as string;
     const updated = await request(fixture.userOrg, "PATCH", `/jurisdiction-profiles/${id}`, { owner_notif_days: 7 });
@@ -235,7 +240,7 @@ if (!connectionString) {
     assert.deepEqual(await state(), before);
   });
 
-  test("T-F10d-NO-READER-DB: serviço Prisma sem leitor responde 503 só na escrita, sem gravar; leitura e portal seguem", async () => {
+  test("T-F10d-NO-READER-DB: sem leitor, leitura e escrita respondem 503; portal segue", async () => {
     const [{ JurisdictionService }, { RlsPrismaJurisdictionRepository }] = await Promise.all([
       import("../src/modules/jurisdiction/jurisdiction.service.js"),
       import("../src/modules/jurisdiction/jurisdiction-prisma.repository.js"),
@@ -245,12 +250,12 @@ if (!connectionString) {
     const unavailable = (error: unknown) =>
       (error as { statusCode?: number }).statusCode === 503 && (error as { reason?: string }).reason === "scope_reader_unavailable";
     const before = await state();
-    await assert.rejects(service.create(actor, { name: "Sem leitor", scope: "PUBLIC_AGREEMENT" }), unavailable);
+    await assert.rejects(service.create(actor, { name: "Sem leitor", scope: "PUBLIC_AGREEMENT", appliesToAllYards: true }), unavailable);
     await assert.rejects(service.updateWithChanges(actor, fixture.authority1, { active: false }), unavailable);
     await assert.rejects(service.update(actor, fixture.authority1, { active: false }), unavailable);
     assert.deepEqual(await state(), before);
-    assert.equal((await service.get(actor, fixture.authority2)).id, fixture.authority2);
-    assert.ok((await service.list(actor, {})).total >= 2);
+    await assert.rejects(service.get(actor, fixture.authority2), unavailable);
+    await assert.rejects(service.list(actor, {}), unavailable);
     assert.equal((await service.getPortalProfile(fixture.tenant, fixture.authority1))?.ownerNotifDays !== undefined, true);
   });
 

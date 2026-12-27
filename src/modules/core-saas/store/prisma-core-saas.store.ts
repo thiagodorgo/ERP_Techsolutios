@@ -26,6 +26,7 @@ import {
 } from "../access-scope/effective-reach.js";
 import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } from "../../checklists/yard-checklist.provisioning.js";
 import { canManageUserTarget, isSamePerson, type UserAccessScopeRequest } from "../access-scope/user-access-scope.js";
+import { assertNotLiveGroupManager } from "../services/group-manager-guard.js";
 import { toPersistedScopeRow } from "../services/user-access-scope.service.js";
 import { ORGANIZATION_VIEW_ROLE, assertAssignableRole, isValidRole, validateRole, type Role } from "../permissions/catalog.js";
 import {
@@ -638,6 +639,14 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // autor. Vem depois das recusas por cargo e da recusa do último administrador, que têm motivo próprio.
       assertWriterMayTouchTarget(reach, input.userId); // USR-PATIO:cabe
 
+      const rolesChanged = input.roles !== undefined && !hasSameRoleKeys(currentRoles, input.roles);
+      const changesProfile = rolesChanged || nextState.status !== current.status ||
+        (input.name !== undefined && input.name !== current.name);
+      if (changesProfile || input.actor === undefined) {
+        const writer = { ...writerAndTarget, actor: input.actor, actorRoles: input.actorRoles };
+        await assertNotLiveGroupManager(tx, writer);
+      }
+
       // Step 1: update scalar profile fields (name/status) when provided.
       if (input.name !== undefined || input.status !== undefined) {
         await txUsers.updateProfile(input.userId, {
@@ -653,7 +662,6 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // B-USERS-SEG-DESATIVADO (P2 = a, A6): trocar o CONJUNTO de papéis também revoga — a pessoa entra de novo
       // e recebe o perfil novo, e o portão recusa o token antigo na próxima requisição. Renomear, ou mandar os
       // mesmos papéis em outra ordem (o formulário da web manda `roles` sempre), não revoga.
-      const rolesChanged = input.roles !== undefined && !hasSameRoleKeys(currentRoles, input.roles);
       const revokedSessions =
         input.status === "inactive" || rolesChanged
           ? (await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(input.userId, input.tenantId))
@@ -749,6 +757,15 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         throw new CoreSaasError(404, "NOT_FOUND", "user_not_found", `User not found: ${input.userId}`);
       }
 
+      const writer = {
+        tenantId: input.tenantId,
+        actor: input.actor,
+        actorUserId: input.actorUserId,
+        actorRoles: input.actorRoles,
+        targetUserId: current.id,
+      };
+      assertWriterSeesTarget(await readWriterAndTargetReach(tx, writer), current.id);
+
       // Passo 3-bis: a hierarquia, com o poder do alvo pelas mesmas duas fontes da redefinição de senha (as permissões dos
       // perfis dele e as concessões individuais não revogadas). As chaves de perfil vão CRUAS: a desconhecida falha fechada.
       const power = await tx.user.findFirst({
@@ -782,6 +799,7 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // Passo 6: defesa (papel de plataforma nunca se atribui por aqui) e o papel global pela chave. Banco sem o papel
       // provisionado → 503, fail-closed, nunca o 500 genérico.
       assertAssignableRole(ORGANIZATION_VIEW_ROLE);
+      await assertNotLiveGroupManager(tx, writer);
 
       if (input.granted) {
         const roleRecord = await txRoles.findByKeyForTenant(ORGANIZATION_VIEW_ROLE, input.tenantId);

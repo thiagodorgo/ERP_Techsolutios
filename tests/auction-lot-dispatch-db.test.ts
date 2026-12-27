@@ -287,8 +287,7 @@ test("segundo dispatch do mesmo par responde 409 sem escrita", async () => {
     const count1 = await dispatchCounts(role.client, org.tenantId, eventId);
     assert.deepEqual(count1, { dispatches: 1, items: 1, outboxes: 1 }, "1 cabeçalho + 1 item + 1 outbox");
 
-    // CA-01: mesmo par (evento, leiloeiro) repete o idempotency_key do outbox → único → falha e
-    // a transação inteira volta: ZERO linha nova de header/item/outbox.
+    // O índice de envio ativo do evento impede outro cabeçalho, item ou outbox.
     await assert.rejects(
       () => service.create(actor, eventId, { auctioneer_id: auctioneerId }),
       (error: unknown) => (error as { reason?: string; statusCode?: number }).reason === "lot_dispatch_already_exists"
@@ -428,6 +427,7 @@ test("dispatch só fica READY com artefato verificado", async () => {
     const repository = new PrismaAuctionLotDispatchRepository(role.client);
     const created = await repository.createDispatch({
       tenantId: org.tenantId, branchId: null, eventId, auctioneerId,
+      auctioneerSnapshot: { branchId: null, status: "ACTIVE" },
       recipientEmail: "prepare@test.invalid", actorId: org.userId,
     });
     let storedBytes = 0;

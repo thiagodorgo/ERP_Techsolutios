@@ -52,7 +52,7 @@ const settle = async () => {
   }
 };
 
-const FULL: Access = { importCosts: true, readImports: true, runAllocation: true, manageBilling: true };
+const FULL: Access = { importCosts: true, readImports: true, runAllocation: true, manageBilling: true, createAdmin: true };
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 // ---- o servidor de mentira: responde por método e caminho, registra tudo -------------------------------------------
@@ -209,10 +209,11 @@ test("T-ACT-1 (A5) sem a permissão de cada botão, o botão não está no HTML 
     await actions.importCsv("a,b\n1,2"),
     await actions.runAllocation("2026-10"),
     await actions.saveFxRate("2026-10", "5.41"),
-    await actions.createGroup("Grupo X", null),
+    await actions.createGroup("Grupo X", null, "t1"),
     await actions.renameGroup("g1", "Grupo Y", null),
     await actions.deleteGroup("g1"),
     await actions.putMembers("g1", { tenantIds: ["t1"], validFrom: "2026-11-14" }),
+    await actions.changeGroupManager("g1", { organizationId: "t1", userId: "u1", reason: "motivo" }),
   ];
   assert.equal(calls.length, 0, "nenhuma requisição sem permissão");
   for (const result of results) assert.deepEqual(result, { ok: false, reason: "sem_permissao" });
@@ -274,7 +275,7 @@ test("T-ACT-2 cada resposta do servidor vira a mensagem certa, e nenhum valor mu
     { dialog: { kind: "run" }, route: [on("POST", "/runs", { status: 201, data: { ...RUN, id: "run-9", status: "completed" } })], act: async (c) => click(button(c, /Rodar rateio de/)), expect: /concluído/, reread: true },
     { dialog: { kind: "fx" }, route: [on("PUT", "/fx-rates/", { status: 422, reason: "rate_invalid" })], act: async (c) => { await type(byData(c, "data-taxa"), "5,41"); await click(button(c, /Salvar nova versão/)); }, expect: /recusou a taxa/, reread: false },
     { dialog: { kind: "fx" }, route: [on("PUT", "/fx-rates/", { status: 422, reason: "fx_month_in_future" })], act: async (c) => { await type(byData(c, "data-taxa"), "5,41"); await click(button(c, /Salvar nova versão/)); }, expect: /ainda não começou/, reread: false },
-    { dialog: { kind: "group-new" }, route: [on("POST", "/economic-groups", { status: 409, reason: "group_name_exists" })], act: async (c) => { await type(byData(c, "data-nome"), "Grupo Vale"); await click(button(c, /Criar grupo/)); }, expect: /Já existe um grupo com esse nome/, reread: false },
+    { dialog: { kind: "group-new" }, route: [tenantOverviewRoute, on("POST", "/economic-groups", { status: 409, reason: "group_name_exists" })], act: async (c) => { await type(byData(c, "data-nome"), "Grupo Vale"); await type(byData(c, "data-primeira-org"), "t1"); await click(button(c, /Criar grupo/)); }, expect: /Já existe um grupo com esse nome/, reread: false },
     { dialog: { kind: "group-rename", groupId: "g1" }, route: [on("PATCH", "/economic-groups/g1", { data: { id: "g1", name: "Grupo Vale Novo", notes: null, memberCount: 2 } })], act: async (c) => { await type(byData(c, "data-nome"), "Grupo Vale Novo"); await click(button(c, /Salvar nome/)); }, expect: /Nome salvo/, reread: true },
     { dialog: { kind: "group-delete", groupId: "g2" }, route: [on("GET", "/economic-groups/g2", { data: { ...groupDetail([]), id: "g2", name: "Grupo Vazio" } }), on("DELETE", "/economic-groups/g2", { status: 422, reason: "group_has_members" })], act: async (c) => click(button(c, /^Excluir grupo$/)), expect: /Este grupo tem organizações/, reread: false },
     { dialog: { kind: "group-members", groupId: "g1" }, route: [on("GET", "/economic-groups/g1", { data: groupDetail(G1_MEMBERS) }), tenantOverviewRoute, on("PUT", "/members", { status: 422, reason: "tenant_in_another_group" })], act: async (c) => { await check(byData(c, "data-membro", "t1"), true); await click(button(c, /^Salvar$/)); }, expect: /já está em outro grupo/, reread: false },
@@ -349,7 +350,7 @@ test("T-ACT-2 a importação: 1.000.001 caracteres não são enviados; 413, 400 
 
 test("T-GRP-3 cada confirmação de janela de grupo faz no máximo 1 chamada que não é GET; 'Mudar de grupo' de quem tem grupo só oferece 'Sem grupo'", async () => {
   const flows: { readonly dialog: DialogAction; readonly route: Route[]; readonly act: (container: MiniDomElement) => Promise<void> }[] = [
-    { dialog: { kind: "group-new" }, route: [on("POST", "/economic-groups", { status: 201, data: { id: "g3", name: "Grupo Novo", notes: null, memberCount: 0 } })], act: async (c) => { await type(byData(c, "data-nome"), "Grupo Novo"); await click(button(c, /Criar grupo/)); } },
+    { dialog: { kind: "group-new" }, route: [tenantOverviewRoute, on("POST", "/economic-groups", { status: 201, data: { id: "g3", name: "Grupo Novo", notes: null, memberCount: 1 } })], act: async (c) => { await type(byData(c, "data-nome"), "Grupo Novo"); await type(byData(c, "data-primeira-org"), "t1"); await click(button(c, /Criar grupo/)); } },
     { dialog: { kind: "group-rename", groupId: "g1" }, route: [on("PATCH", "/economic-groups/g1", { data: { id: "g1", name: "Outro", notes: null, memberCount: 2 } })], act: async (c) => { await type(byData(c, "data-nome"), "Outro"); await click(button(c, /Salvar nome/)); } },
     { dialog: { kind: "group-delete", groupId: "g2" }, route: [on("GET", "/economic-groups/g2", { data: { ...groupDetail([]), id: "g2", name: "Grupo Vazio" } }), on("DELETE", "/economic-groups/g2", { data: { id: "g2", name: "Grupo Vazio", notes: null, memberCount: 0 } })], act: async (c) => click(button(c, /^Excluir grupo$/)) },
     { dialog: { kind: "group-members", groupId: "g1" }, route: [on("GET", "/economic-groups/g1", { data: groupDetail(G1_MEMBERS) }), tenantOverviewRoute, on("PUT", "/members", (call) => ({ data: groupDetail((call.body as { tenantIds: string[] }).tenantIds.map((id) => member(id, id, "2026-11-14"))) }))], act: async (c) => { await check(byData(c, "data-membro", "t1"), true); await click(button(c, /^Salvar$/)); } },

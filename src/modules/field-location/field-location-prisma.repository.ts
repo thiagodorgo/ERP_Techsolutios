@@ -75,6 +75,9 @@ export class PrismaFieldLocationRepository implements FieldLocationRepository {
       where: {
         tenant_id: input.tenantId,
         ...(input.since ? { recorded_at: { gte: input.since } } : {}),
+        // B-SEG-USUARIO-ALVO B1b — o alcance entra no WHERE, antes do `take`: filtrar depois do limite
+        // esconderia gente do próprio pátio atrás de pontos mais recentes de quem está fora.
+        ...(input.operatorUserIds ? { operator_user_id: { in: [...input.operatorUserIds] } } : {}),
       },
       orderBy: [
         { recorded_at: "desc" },
@@ -124,6 +127,21 @@ export class PrismaFieldLocationRepository implements FieldLocationRepository {
 
     return locations.map(mapFieldLocationRecord);
   }
+
+  // B-SEG-USUARIO-ALVO B1b — os operadores com algum ponto na janela, sem coordenada nenhuma: só os ids
+  // para o serviço resolver o alcance em lote antes da consulta com limite.
+  async listOperatorIds(input: { readonly tenantId: string; readonly since?: Date }): Promise<readonly string[]> {
+    const rows = await this.client.fieldOperatorLocation.findMany({
+      where: {
+        tenant_id: input.tenantId,
+        ...(input.since ? { recorded_at: { gte: input.since } } : {}),
+      },
+      distinct: ["operator_user_id"],
+      select: { operator_user_id: true },
+    });
+
+    return rows.map((row) => row.operator_user_id);
+  }
 }
 
 export class RlsPrismaFieldLocationRepository implements FieldLocationRepository {
@@ -161,6 +179,12 @@ export class RlsPrismaFieldLocationRepository implements FieldLocationRepository
   listHistory(input: ListFieldLocationHistoryInput): Promise<readonly FieldOperatorLocation[]> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
       new PrismaFieldLocationRepository(tx).listHistory(input),
+    );
+  }
+
+  listOperatorIds(input: { readonly tenantId: string; readonly since?: Date }): Promise<readonly string[]> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
+      new PrismaFieldLocationRepository(tx).listOperatorIds(input),
     );
   }
 }

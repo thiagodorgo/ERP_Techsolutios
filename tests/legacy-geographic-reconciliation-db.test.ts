@@ -39,9 +39,11 @@ test("T-R-04: geography persiste e isola organizações sob RLS", async () => {
     assert.deepEqual(await repository.list(tenants[1]!, batch.id), []);
     await assert.rejects(repository.save(tenants[1]!, null, report), /legacy_import_batch_not_found/);
     const oldReport = reconcileLegacySnapshot({ ...syntheticReconciliationSnapshot(), batchId: batch.id });
-    await assert.rejects(repository.save(tenants[0]!, null, oldReport), /reconciliation_version_mismatch/);
-    assert.equal((await repository.list(tenants[0]!, batch.id)).length, 6);
-    assert.ok((await repository.list(tenants[0]!, batch.id)).every((row) => row.report_version === report.version));
+    await repository.save(tenants[0]!, null, oldReport);
+    const both = await repository.list(tenants[0]!, batch.id);
+    assert.equal(both.length, 11);
+    assert.deepEqual(both.filter((row) => row.report_version === report.version), rows);
+    assert.equal(both.filter((row) => row.report_version === oldReport.version).length, 5);
   } finally {
     await admin.legacyReconciliationResult.deleteMany({ where: { tenant_id: { in: tenants } } });
     await admin.legacyImportBatch.deleteMany({ where: { tenant_id: { in: tenants } } });

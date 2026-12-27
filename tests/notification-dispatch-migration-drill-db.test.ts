@@ -124,6 +124,10 @@ if (!connectionString) {
             await tx.$executeRawUnsafe(
               `ALTER TABLE "party_contacts" DROP CONSTRAINT "party_contacts_tenant_party_id_key"`,
             );
+            // A migração de apresentações passou a referenciar a chave removida neste ensaio.
+            await tx.$executeRawUnsafe(
+              `ALTER TABLE "impound_presentations" DROP CONSTRAINT "impound_presentations_tenant_process_notification_fk"`,
+            );
             await tx.$executeRawUnsafe(
               `ALTER TABLE "process_notifications" DROP CONSTRAINT "process_notifications_tenant_process_id_key", DROP CONSTRAINT "process_notifications_issue_note_len_chk", DROP COLUMN "issue_note"`,
             );

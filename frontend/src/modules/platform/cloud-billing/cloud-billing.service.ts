@@ -1,6 +1,7 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError } from "../../../services/api/client";
 import {
+  changeGroupManagerFromApi,
   createEconomicGroupFromApi,
   deleteEconomicGroupFromApi,
   getEconomicGroupFromApi,
@@ -159,3 +160,4 @@ export const createEconomicGroup = createEconomicGroupFromApi;
 export const updateEconomicGroup = updateEconomicGroupFromApi;
 export const deleteEconomicGroup = deleteEconomicGroupFromApi;
 export const putEconomicGroupMembers = putEconomicGroupMembersFromApi;
+export const changeGroupManager = changeGroupManagerFromApi;

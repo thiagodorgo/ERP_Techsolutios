@@ -3,11 +3,15 @@ import type { ICoreSaasService } from "../core-saas/services/core-saas-service.i
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { sendCreationInvitation, withCreationInvitation, type CreationInvitationStatus } from "../auth/services/creation-invitation.js";
 import { InMemoryBillingProfileRepository, missingFields, type BillingProfileRepository } from "../subscription-billing/billing-profile/billing-profile.js";
-import { InMemoryEconomicGroupsRepository } from "../subscription-billing/economic-groups/economic-groups.repository.js";
-import { EconomicGroupsService, type GroupDetail } from "../subscription-billing/economic-groups/economic-groups.service.js";
+import { EconomicGroupsService, normalizeGroupName, type GroupDetail } from "../subscription-billing/economic-groups/economic-groups.service.js";
+import { SubscriptionBillingError } from "../subscription-billing/plans/plan-types.js";
 import type { SubscriptionsService } from "../subscription-billing/plans/subscriptions.service.js";
 import { createDefaultSubscriptionsService, getMemoryTenantLookupForTests } from "../subscription-billing/subscription-billing.service.js";
-import { getMemoryOverviewTenantListForTests } from "../subscription-billing/overview/overview.factory.js";
+import { getMemoryOverviewEconomicGroupsForTests, getMemoryOverviewTenantListForTests } from "../subscription-billing/overview/overview.factory.js";
+import { coreSaasService } from "../core-saas/core-saas-singleton.js";
+import { MemoryCoreSaasAdapter } from "../core-saas/services/memory-core-saas.adapter.js";
+import { readMemoryLinkedAccounts } from "../subscription-billing/economic-groups/economic-groups.repository.js";
+import { firstAccountRequired } from "./platform-tenants.validator.js";
 import { CANONICAL_MODULE_KEYS, PlatformModulesService } from "./platform-modules.service.js";
 import {
   InMemoryPlatformOrganizationsRepository,
@@ -52,11 +56,15 @@ export class PlatformOrganizationsService {
   async getTenant(id: string): Promise<PlatformOrganization> { return this.toOrganization(await this.requireTenant(id)); }
 
   async createTenant(input: CreatePlatformTenantDto, actorUserId: string): Promise<CreatePlatformOrganizationResult> {
-    const newGroupName = "name" in input.group ? input.group.name : null;
+    const organizationName = input.name.trim();
+    if (!organizationName) throw new CoreSaasError(400, "BAD_REQUEST", "invalid_field", "name is required.");
+    const newGroupName = "name" in input.group ? normalizeGroupName(input.group.name) : null;
+    if (newGroupName !== null && !input.admin) throw firstAccountRequired();
+    if (newGroupName !== null) await this.groups.assertNameAvailable(newGroupName);
     const existingGroup = "id" in input.group ? await this.requireGroup(input.group.id) : null;
-    await this.assertOrganizationNameAvailable(existingGroup, input.name);
+    await this.assertOrganizationNameAvailable(existingGroup, organizationName);
     if (input.plan) await this.assertPlanAvailable(input.plan.code);
-    const created = await this.createRecord(input.name, input.group, actorUserId);
+    const created = await this.createRecord(organizationName, existingGroup ? { id: existingGroup.id } : null, actorUserId);
     const row = created.organization;
     this.registerTenant(row);
 
@@ -68,48 +76,61 @@ export class PlatformOrganizationsService {
       costCenter = failed(error);
     }
 
-    let group: ProvisioningStep;
-    let resolvedGroup: OrganizationGroupRef | null = created.group ?? existingGroup;
-    try {
-      if (created.group) group = { status: "done" };
-      else {
-        if (!resolvedGroup) {
-          const memoryGroup = await this.groups.createGroup({ name: newGroupName!, actorId: actorUserId });
-          resolvedGroup = await this.groups.getGroup(memoryGroup.id);
-        }
-        resolvedGroup = await this.groups.addMember(resolvedGroup.id, { tenantId: row.id, actorId: actorUserId });
+    let resolvedGroup: OrganizationGroupRef | null = created.group;
+    let group: ProvisioningStep = resolvedGroup ? { status: "done" } : { status: "skipped" };
+    if (existingGroup && !resolvedGroup) {
+      try {
+        resolvedGroup = await this.groups.addMember(existingGroup.id, { tenantId: row.id, actorId: actorUserId });
         group = { status: "done" };
+      } catch (error) {
+        group = failed(error);
       }
-    } catch (error) { group = failed(error); }
+    }
 
     const profile = await this.runOptional(input.profile, async () => { await this.profiles.upsert(row.id, input.profile!, new Date()); });
     const subscription = await this.runOptional(input.plan, async () => { await this.subscriptions.putSubscription(row.id, { planCode: input.plan!.code, validFrom: new Date() }); });
     let temporaryPassword: string | undefined;
     let invitation: CreationInvitationStatus | undefined;
-    let admin: ProvisioningStep;
-    if (!input.admin) admin = { status: "skipped" };
-    else if (group.status === "failed") admin = { status: "skipped", reason: "group_step_failed" };
-    else {
+    let adminUserId: string | undefined;
+    let admin: ProvisioningStep = { status: "skipped" };
+    if (input.admin && group.status !== "failed") {
       try {
         if (!this.core) throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "core_saas_unavailable", "Core SaaS is unavailable.");
-        const created = await this.core.createUser({ tenantId: row.id, name: input.admin.name, email: input.admin.email, roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId) });
-        // B-USUARIO-CONVITE-EMAIL (CA-04) — o convite nasce na organização NOVA (`row.id`); no modo memória a
-        // criação não gera provisória e nada muda.
-        if (created.temporaryPassword !== undefined) {
-          const invited = withCreationInvitation(created, await sendCreationInvitation({ tenantId: row.id, userId: created.id, actorUserId, active: true }));
-          temporaryPassword = invited.temporaryPassword; invitation = invited.invitation.status;
+        const administrator = await this.core.createUser({
+          tenantId: row.id, name: input.admin.name, email: input.admin.email,
+          roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId),
+        });
+        if (newGroupName !== null) {
+          try {
+            resolvedGroup = await this.groups.createGroup({ name: newGroupName, tenantIds: [row.id], actorId: actorUserId });
+            group = { status: "done" };
+          } catch (error) {
+            group = failed(error);
+            throw error;
+          }
+        }
+        if (administrator.temporaryPassword !== undefined) {
+          const invited = withCreationInvitation(administrator, await sendCreationInvitation({ tenantId: row.id, userId: administrator.id, actorUserId, active: true }));
+          temporaryPassword = invited.temporaryPassword;
+          invitation = invited.invitation.status;
+          adminUserId = administrator.id;
         }
         admin = { status: "done" };
-      } catch (error) { admin = failed(error); }
+      } catch (error) {
+        admin = failed(error);
+        if (newGroupName !== null && group.status === "skipped") group = { status: "failed", reason: "first_account_required" };
+      }
+    } else if (input.admin && group.status === "failed") {
+      admin = { status: "skipped", reason: "group_step_failed" };
     }
     const organization = await this.toOrganization(row, resolvedGroup);
-    return { organization, provisioning: { group, costCenter, profile, subscription, admin }, ...(temporaryPassword ? { temporaryPassword } : {}), ...(invitation ? { invitation: { status: invitation } } : {}) };
+    return { organization, provisioning: { group, costCenter, profile, subscription, admin }, ...(temporaryPassword ? { temporaryPassword } : {}), ...(invitation ? { invitation: { status: invitation } } : {}), ...(adminUserId ? { adminUserId } : {}) };
   }
 
   async updateTenant(id: string, input: UpdatePlatformTenantDto, actorUserId: string): Promise<PlatformOrganization> {
     const current = await this.requireTenant(id); this.assertNotPlatform(current);
     const group = await this.groupOf(current.id); await this.assertOrganizationNameAvailable(group, input.name, current.id);
-    try { const changed = await this.organizations.rename(id, input.name, group?.id ?? null, actorUserId); return this.toOrganization(changed!); }
+    try { const changed = await this.organizations.rename(id, input.name, group?.id ?? null, actorUserId); this.registerTenant(changed!); return this.toOrganization(changed!); }
     catch (error) { throw translate(error); }
   }
   async updateTenantStatus(id: string, input: UpdateTenantStatusDto, actorUserId: string): Promise<PlatformOrganization> {
@@ -145,6 +166,7 @@ export class PlatformOrganizationsService {
     if (row.status !== "active") throw new CoreSaasError(400, "BAD_REQUEST", "inactive_tenant", "Organization is not active.");
     if (!this.core) throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "core_saas_unavailable", "Core SaaS is unavailable.");
     const user = await this.core.createUser({ tenantId: id, name: input.name, email: input.email, roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId) });
+    await this.groups.nominateIfFirst(row.id, user.id, actorUserId);
     const base = { user: { id: user.id, name: user.name, email: user.email } };
     if (user.temporaryPassword === undefined) return base;
     const invited = withCreationInvitation(user, await sendCreationInvitation({ tenantId: id, userId: user.id, actorUserId, active: true }));
@@ -154,14 +176,25 @@ export class PlatformOrganizationsService {
   // B-SEG-ADMIN-ESCOPO — os dois caminhos do console pedem o alcance do primeiro gestor; o store só o grava se a
   // organização ainda não tiver ninguém ativo com alcance total. O ator da plataforma segue para a auditoria.
   private firstManager(platformActorUserId: string) { return { firstManagerScope: "organization", platformActorUserId } as const; }
-  private async createRecord(name: string, group: CreatePlatformTenantDto["group"], actorUserId: string) { try { return await this.organizations.create({ name, group, actorUserId }); } catch (error) { throw translate(error); } }
+  private async createRecord(name: string, group: { readonly id: string } | null, actorUserId: string) { try { return await this.organizations.create({ name, group, actorUserId }); } catch (error) { throw translate(error); } }
   private async requireTenant(id: string) { const row = await this.organizations.findById(id); if (!row) throw new CoreSaasError(404, "NOT_FOUND", "platform_tenant_not_found", "Platform tenant not found."); return row; }
   private async requireGroup(id: string) { try { return await this.groups.getGroup(id); } catch { throw new CoreSaasError(404, "NOT_FOUND", "group_not_found", "Economic group not found."); } }
   private assertNotPlatform(row: PlatformOrganizationRecord) { if (row.slug === "platform") throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "platform_organization", "The platform organization cannot be changed here."); }
   private async assertPlanAvailable(code: string) { const row = (await this.subscriptions.getPlansSummary()).find((plan) => plan.code === code && plan.currentVersion); if (!row) throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "plan_not_found", "Plan is unavailable."); }
   private async assertOrganizationNameAvailable(group: GroupDetail | null, name: string, exceptId?: string) { if (!group) return; const wanted = normalizedOrganizationName(name); for (const member of group.members) { if (member.tenantId === exceptId) continue; const row = await this.organizations.findById(member.tenantId); if (row && normalizedOrganizationName(row.name) === wanted) throw new CoreSaasError(409, "CONFLICT", "organization_name_conflict", "Organization name already exists in this group."); } }
   private async runOptional<T>(value: T | undefined, run: () => Promise<void>): Promise<ProvisioningStep> { if (value === undefined) return { status: "skipped" }; try { await run(); return { status: "done" }; } catch (error) { return failed(error); } }
-  private async groupOf(id: string): Promise<GroupDetail | null> { for (const group of await this.groups.listGroups()) { const detail = await this.groups.getGroup(group.id); if (detail.members.some((member) => member.tenantId === id)) return detail; } return null; }
+  private async groupOf(id: string): Promise<GroupDetail | null> {
+    for (const group of await this.groups.listGroups()) {
+      try {
+        const detail = await this.groups.getGroup(group.id);
+        if (detail.members.some((member) => member.tenantId === id)) return detail;
+      } catch (error) {
+        // O grupo pode ter sido excluído depois de entrar na lista.
+        if (!(error instanceof SubscriptionBillingError && error.reason === "group_not_found")) throw error;
+      }
+    }
+    return null;
+  }
   private async toOrganization(row: PlatformOrganizationRecord, knownGroup?: OrganizationGroupRef | null): Promise<PlatformOrganization> {
     const group = knownGroup === undefined ? await this.groupOf(row.id) : knownGroup;
     const setup = await organizationSetup(row.id, this.subscriptions, this.profiles, this.core);
@@ -190,9 +223,36 @@ export async function createDefaultPlatformOrganizationsService(core?: ICoreSaas
   }
   if (!memoryService) {
     const repository = new InMemoryPlatformOrganizationsRepository();
-    const groupRepository = new InMemoryEconomicGroupsRepository();
-    const directory = { getTenant: async (id: string) => { const row = await repository.findById(id); return row ? { id: row.id, slug: row.slug, name: row.name } : null; }, listTenantIds: async () => (await repository.list()).map((row) => row.id) };
-    memoryService = new PlatformOrganizationsService(repository, new EconomicGroupsService(groupRepository, directory), await createDefaultSubscriptionsService(), new InMemoryBillingProfileRepository(), core, (row) => { getMemoryTenantLookupForTests().upsert({ id: row.id, slug: row.slug }); getMemoryOverviewTenantListForTests().upsert({ tenantId: row.id, tenantName: row.name, slug: row.slug }); });
+    const groupRepository = getMemoryOverviewEconomicGroupsForTests();
+    const registry = core instanceof MemoryCoreSaasAdapter ? core : coreSaasService;
+    const directory = {
+      async getTenant(id: string) {
+        const row = await repository.findById(id);
+        if (row) return { id: row.id, slug: row.slug, name: row.name };
+        const tenant = (await getMemoryOverviewTenantListForTests().listTenants()).find((item) => item.tenantId === id);
+        return tenant ? { id, slug: tenant.slug ?? "", name: tenant.tenantName } : null;
+      },
+      async listTenantIds() {
+        const tenants = await getMemoryOverviewTenantListForTests().listTenants();
+        return tenants.map((row) => row.tenantId);
+      },
+    };
+    memoryService = new PlatformOrganizationsService(
+      repository,
+      new EconomicGroupsService(groupRepository, directory),
+      await createDefaultSubscriptionsService(),
+      new InMemoryBillingProfileRepository(),
+      core,
+      (row) => {
+        registry.registerProvisionedTenant({
+          id: row.id, name: row.name, status: row.status === "active" ? "active" : "inactive",
+          modules: row.modules, createdAt: row.createdAt,
+        });
+        groupRepository.registerAccountReader(row.id, (tenantId) => readMemoryLinkedAccounts(registry, tenantId));
+        getMemoryTenantLookupForTests().upsert({ id: row.id, slug: row.slug });
+        getMemoryOverviewTenantListForTests().upsert({ tenantId: row.id, tenantName: row.name, slug: row.slug });
+      },
+    );
   }
   return memoryService;
 }

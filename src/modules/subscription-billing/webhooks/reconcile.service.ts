@@ -21,6 +21,7 @@ export type ReconcileDeps = {
   readonly refs: StatementRefRepository;
   /** Um adaptador por provedor de pagamento LIGADO (para a reconsulta). */
   readonly ports: Readonly<Record<string, PaymentProviderPort>>;
+  readonly patioPorts?: Readonly<Record<string, PaymentProviderPort>>;
   readonly settlement: StatementSettlementService;
   /** A perna da NOTA: um adaptador por provedor de nota LIGADO e o repositório da nota (c2). */
   readonly invoicePorts?: Readonly<Record<string, InvoiceProviderPort>>;
@@ -53,11 +54,15 @@ function rawCustomerId(raw: Readonly<Record<string, unknown>>): string | null {
   return typeof value === "string" && value ? value : null;
 }
 
-/** R4/E1 — a tarifa do PROVEDOR (distinta da margem da plataforma) vem da reconsulta, por `raw.providerFeeCents`. Só é aceita
+/** R4/E1 — a tarifa do PROVEDOR (distinta da margem da plataforma) vem da reconsulta, pela porta ou pelo legado `raw.providerFeeCents`. Só é aceita
  * quando inteiro seguro não-negativo; ausência NUNCA vira zero. */
-function providerFeeCentsOf(raw: Readonly<Record<string, unknown>>): number | undefined {
-  const value = raw.providerFeeCents;
+function validProviderFeeCents(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+export function paymentPortForEvent(deps: Pick<ReconcileDeps, "ports" | "patioPorts">, event: BillingWebhookEvent) {
+  const ports = event.externalReference?.startsWith("patio:") ? deps.patioPorts ?? deps.ports : deps.ports;
+  return ports[event.provider];
 }
 
 export async function reconcileWebhookEvent(deps: ReconcileDeps, input: { provider: string; externalEventId: string }): Promise<ReconcileOutcome> {
@@ -68,7 +73,7 @@ export async function reconcileWebhookEvent(deps: ReconcileDeps, input: { provid
   // Provedor de NOTA ligado: a referência é `<statement_id>:<seq>` e a reconsulta é da nota.
   if (deps.invoicePorts?.[input.provider]) return reconcileInvoiceEvent(deps, event);
 
-  const port = deps.ports[input.provider];
+  const port = paymentPortForEvent(deps, event);
   // Provedor não ligado: deixa `received` (o poll-pending retoma ao religar). Nada de baixa.
   if (!port) {
     await deps.events.markStatus(event.id, { error: "provider_not_enabled", incrementAttempts: true });
@@ -77,7 +82,7 @@ export async function reconcileWebhookEvent(deps: ReconcileDeps, input: { provid
 
   // B-LEG-M03-06a — a referência `patio:<intentId>` é a perna do PÁTIO (ingresso online da taxa de pátio). O MESMO orquestrador
   // global, mas a resolução é do índice do pátio e o efeito é o consumidor do pátio (ZERO efeito financeiro aqui).
-  if (event.externalReference?.startsWith("patio:")) return reconcileImpoundEvent(deps, event);
+  if (event.externalReference?.startsWith("patio:")) return reconcileImpoundEvent(deps, event, port);
 
   const statementId = event.externalReference;
   if (!statementId) {
@@ -115,7 +120,7 @@ export async function reconcileWebhookEvent(deps: ReconcileDeps, input: { provid
 /** A perna do PÁTIO (06a): `patio:<intentId>` → vínculo interno → reconsulta server-side → consumidor do pátio (R3.6/R4.5).
  * O corpo NUNCA decide (R-WH-4): o valor e a tarifa vêm da reconsulta; a organização vem do NOSSO índice (R-WH-5). Sem o
  * consumidor do pátio, o recibo fica `received` retomável (fail-closed), SEM efeito financeiro. */
-async function reconcileImpoundEvent(deps: ReconcileDeps, event: BillingWebhookEvent): Promise<ReconcileOutcome> {
+async function reconcileImpoundEvent(deps: ReconcileDeps, event: BillingWebhookEvent, port: PaymentProviderPort): Promise<ReconcileOutcome> {
   // Sem o consumidor do pátio (05b ainda ausente), nada a aplicar: fica `received` retomável (zero efeito financeiro).
   if (!deps.impoundPayments) return "pending_reconciliation";
   const reference = event.externalReference;
@@ -132,13 +137,9 @@ async function reconcileImpoundEvent(deps: ReconcileDeps, event: BillingWebhookE
     await deps.events.markStatus(event.id, { status: "ignored", error: "no_resource", incrementAttempts: true });
     return "ignored";
   }
-  const port = deps.ports[event.provider];
-  if (!port) {
-    await deps.events.markStatus(event.id, { error: "provider_not_enabled", incrementAttempts: true });
-    return "no_op";
-  }
   // R-WH-4: RECONSULTA — o corpo nunca decide (o provedor responde o estado e o valor que guardou).
   const lookup = await port.getCharge(event.externalResourceId);
+  const fee = validProviderFeeCents(lookup.providerFeeCents ?? lookup.raw.providerFeeCents);
   const trusted: TrustedImpoundPayment = {
     tenantId: resolved.tenantId,
     intentId: resolved.intentId,
@@ -146,7 +147,7 @@ async function reconcileImpoundEvent(deps: ReconcileDeps, event: BillingWebhookE
     externalEventId: event.externalEventId,
     externalResourceId: event.externalResourceId,
     ...(typeof lookup.paidCents === "number" ? { paidCents: lookup.paidCents } : {}),
-    ...(providerFeeCentsOf(lookup.raw) !== undefined ? { providerFeeCents: providerFeeCentsOf(lookup.raw) } : {}),
+    ...(fee === undefined ? {} : { providerFeeCents: fee }),
   };
   const impoundOutcome = await deps.impoundPayments.reconcileTrustedImpoundPayment(trusted);
   if (impoundOutcome === "pending_reconciliation") return "pending_reconciliation";

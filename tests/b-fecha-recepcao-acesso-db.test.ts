@@ -185,7 +185,7 @@ if (!connectionString) {
   const preview = (actor: Actor, org: Org, yardId: string) => call(actor, "GET", `/impound-processes/entry-charge-preview${query(org, yardId)}`, LIST_SCREEN);
   const entry = (org: Org, yardId: string, item?: Json): Json => ({
     profile_id: org.profile.id, yard_id: yardId, vehicle_type_id: org.vehicleType.id, origin_authority: "Autoridade Municipal",
-    vehicle_plate: `R${randomUUID().slice(0, 6).toUpperCase()}`, vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor",
+    vehicle_plate: `R${randomUUID().slice(0, 6).toUpperCase()}`, owner_name: "Proprietario de teste", vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor",
     removal_document_number: "REM-0001", ...(item ? { charge_items: [item] } : {}),
   });
   const suggestedItem = (org: Org): Json => ({ kind: "REMOVAL", tariff_id: org.removalTariffId, service_catalog_id: org.removalCatalogId, quantity: "1" });
@@ -370,7 +370,7 @@ if (!connectionString) {
       const [item] = (await step("item", 200, await call(actor, "GET", itemPath, LIST_SCREEN))).items;
       const created = await step("abertura", 201, await post(actor, {
         profile_id: profile.id, yard_id: yard.id, vehicle_type_id: type.id, origin_authority: "Autoridade Municipal",
-        vehicle_plate: `J${randomUUID().slice(0, 6).toUpperCase()}`, vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "REM-0005",
+        vehicle_plate: `J${randomUUID().slice(0, 6).toUpperCase()}`, owner_name: "Proprietario de teste", vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "REM-0005",
         charge_items: [{ kind: item.kind, tariff_id: item.tariffId, service_catalog_id: item.serviceCatalogId, quantity: item.quantity, ...(seesValues ? { unit_amount: item.unitAmount } : {}) }],
       }));
       const charges = await admin.$queryRaw<Json[]>`SELECT kind, quantity::text, unit_amount::text, total_amount::text FROM process_charges WHERE process_id = ${created.id}::uuid`;

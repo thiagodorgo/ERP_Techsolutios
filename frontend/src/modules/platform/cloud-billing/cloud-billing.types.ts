@@ -138,7 +138,14 @@ export type GroupMember = {
   readonly validTo: string | null;
   readonly scheduled: boolean;
 };
-export type EconomicGroupDetail = EconomicGroup & { readonly members: readonly GroupMember[] };
+/** Quem gere o grupo (F20): nome da pessoa e a organização da conta dela. */
+export type GroupManagerSummary = { readonly name: string; readonly organizationName: string };
+export type GroupManagerChange = { readonly organizationId: string; readonly userId: string; readonly reason: string };
+export type EconomicGroupDetail = EconomicGroup & {
+  readonly members: readonly GroupMember[];
+  /** `null` = o grupo ainda não tem gestor ("Em formação"). */
+  readonly manager: GroupManagerSummary | null;
+};
 
 export type CloudCostImportStatus = "pending" | "processing" | "completed" | "failed";
 export type CloudCostImport = {

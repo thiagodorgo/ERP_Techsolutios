@@ -477,12 +477,18 @@ export class PrismaCloudCostAllocationRepository implements CloudCostAllocationR
         }),
         tx.workOrderAttachment.groupBy({
           by: ["tenant_id"],
-          where: { ...storageWhere, deleted_at: null },
+          where: {
+            ...storageWhere,
+            OR: [{ deleted_at: null }, { deleted_at: { gt: periodEnd } }],
+          },
           _sum: { size_bytes: true },
         }),
         tx.attachment.groupBy({
           by: ["tenant_id"],
-          where: { ...storageWhere, deleted_at: null },
+          where: {
+            ...storageWhere,
+            OR: [{ deleted_at: null }, { deleted_at: { gt: periodEnd } }],
+          },
           _sum: { size_bytes: true },
         }),
         tx.damageAttachment.groupBy({
@@ -495,7 +501,10 @@ export class PrismaCloudCostAllocationRepository implements CloudCostAllocationR
         // de STORAGE_INVENTORY_MODELS, que o canário abaixo usa por índice.
         tx.mobileEvidence.groupBy({
           by: ["tenant_id"],
-          where: { ...storageWhere, deleted_at: null },
+          where: {
+            ...storageWhere,
+            OR: [{ deleted_at: null }, { deleted_at: { gt: periodEnd } }],
+          },
           _sum: { size_bytes: true },
         }),
         tx.historicalAttachment.groupBy({

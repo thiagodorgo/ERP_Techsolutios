@@ -55,11 +55,14 @@ export function quoteScopeLateralJoins(): Prisma.Sql {
   `;
 }
 
-// O predicado da lista para quem é restrito: só o que ele criou (sem OS, ou OS sem pátio) e o pátio da OS efetiva dele.
+// Antes dos ramos de OS e de autor, exige acesso ao pátio gravado quando há um.
 export function quoteVisibleSql(visibleTo: ServiceQuoteYardScope): Prisma.Sql {
   return Prisma.sql`(
-    (wo_eff.id IS NULL AND q.created_by = ${visibleTo.actorUserId}::uuid)
-    OR (wo_eff.id IS NOT NULL AND eff.yard_id = ANY(${[...visibleTo.yardIds]}::uuid[]))
-    OR (wo_eff.id IS NOT NULL AND eff.yard_id IS NULL AND q.created_by = ${visibleTo.actorUserId}::uuid)
+    (q.yard_id IS NULL OR q.yard_id = ANY(${[...visibleTo.yardIds]}::uuid[])) -- ORC-COMPLETO:patio-gravado
+    AND (
+      (wo_eff.id IS NULL AND (q.yard_id IS NOT NULL OR q.created_by = ${visibleTo.actorUserId}::uuid))
+      OR (wo_eff.id IS NOT NULL AND eff.yard_id = ANY(${[...visibleTo.yardIds]}::uuid[]))
+      OR (wo_eff.id IS NOT NULL AND eff.yard_id IS NULL AND q.created_by = ${visibleTo.actorUserId}::uuid)
+    )
   )`;
 }

@@ -11,6 +11,7 @@
 // fica vermelho. Na dúvida, ABERTA com dono; SEPARA exige o teste, com sessão real, em que o recurso de outro pátio
 // responde como o inexistente. Quem separa uma área muda a linha dela no mesmo PR.
 
+import { CEP_LOOKUP_PERMISSIONS } from "../registry/geo/cep.permissions.js";
 import { normalizeRoutePath } from "./route-modules.js";
 
 export type YardAreaClass = "SEPARA" | "FECHADA" | "DA_ORGANIZACAO" | "ABERTA" | "FORA_DA_TRAVA";
@@ -77,12 +78,17 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /payouts/yards/:yardId/rules/:ruleId/activate",
   ]),
 
+  // A busca de CEP devolve dado público, sem escrita e sem dado da organização: quem é restrito a pátio ou filial também
+  // cadastra endereço. A rota pede uma das permissões das telas com endereço.
+  { method: "GET", pattern: "/geo/cep/:cep", area: "busca-de-cep", class: "DA_ORGANIZACAO",
+    owner: null, reach: CEP_LOOKUP_PERMISSIONS, evidence: null },
+
   // ---- O caixa do pátio e a baixa agrupada (B-J4): cada rota confere o pátio pedido e responde 404 fora do alcance ----
   { method: "POST", pattern: "/financial-title-settlement-batches", area: "baixa-agrupada", class: "SEPARA",
     owner: null, reach: ["financial_entries:create"], evidence: "tests/b-j4-baixa-agrupada-caixa-db.test.ts" },
   // Os pátios em que a pessoa pode abrir OS: a mesma conta da criação, só id e nome.
   { method: "GET", pattern: "/work-orders/options/yards", area: "patios-da-os", class: "SEPARA",
-    owner: null, reach: ["work_orders:create", "service_quotes:approve"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
+    owner: null, reach: ["work_orders:create", "service_quotes:approve", "service_quotes:create", "service_quotes:update"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
   // Completar ou trocar o pátio da OS: o atual e o novo são conferidos sob trava; OS sem pátio, só a empresa inteira.
   { method: "PATCH", pattern: "/work-orders/:workOrderId/yard", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:update"], evidence: "tests/b-os-completar-patio-db.test.ts" },
@@ -225,6 +231,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /auth/password-recovery/request",
     "POST /auth/password-recovery/complete",
     "POST /auth/invitations/accept",
+    "POST /auth/email-change/confirm",
     "POST /auth/mfa/challenge/enroll",
     "POST /auth/mfa/challenge/confirm",
     "POST /auth/mfa/enroll",
@@ -565,8 +572,12 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-deploy-trava-area-db.test.ts",
   }, [
     "GET /impound-presentations",
+    "GET /impound-processes/:processId/presentations/:presentationId",
+    "GET /impound-processes/:processId/presentations/:presentationId/history",
     "PATCH /impound-processes/:processId/presentations/:presentationId",
     "POST /impound-processes/:processId/presentations/:presentationId/complete",
+    "POST /impound-processes/:processId/presentations/:presentationId/corrections",
+    "POST /impound-processes/:processId/presentations/:presentationId/notify",
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
@@ -648,6 +659,24 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /fiscal/documents/:documentId/refresh",
     "POST /fiscal/documents/:documentId/cancel",
     "POST /fiscal/documents/:documentId/archive",
+  ]),
+  ...area({
+    area: "notas-fiscais", class: "SEPARA", owner: null,
+    reach: ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse"],
+    evidence: "tests/n9-notamao2-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/manual-fiscal-documents",
+    "POST /impound-processes/:processId/manual-fiscal-documents",
+    "POST /impound-processes/:processId/manual-fiscal-documents/:documentId/void",
+  ]),
+  ...area({
+    area: "notas-fiscais", class: "SEPARA", owner: null,
+    reach: ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse"],
+    evidence: "tests/n9-notamao3-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/manual-fiscal-documents/:documentId/files",
+    "GET /impound-processes/:processId/manual-fiscal-documents/:documentId/files",
+    "GET /impound-processes/:processId/manual-fiscal-documents/:documentId/files/:attachmentId",
   ]),
   ...area({
     area: "regras-fiscais", class: "SEPARA", owner: null,
@@ -899,14 +928,21 @@ export const YARD_AREAS: readonly YardArea[] = [
     "DELETE /insurance-policies/:id/payable",
   ]),
   ...area({
-    area: "tarifas", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F02b",
+    area: "tarifas", class: "SEPARA", owner: null,
     reach: ["screen:billing_catalog", "tariffs:create", "tariffs:read", "tariffs:update"],
-    evidence: null,
+    evidence: "tests/b-seg-recorte-f02b-tariffs-db.test.ts",
   }, [
     "GET /tariffs",
     "POST /tariffs",
     "GET /tariffs/:tariffId",
     "PATCH /tariffs/:tariffId",
+  ]),
+  ...area({
+    area: "politicas-de-comissao", class: "SEPARA", owner: null,
+    reach: ["commissions:manage_policy"],
+    evidence: "tests/b-cadsem-patio-organizacao-db.test.ts",
+  }, [
+    "POST /commissions/policies",
   ]),
   ...area({
     area: "comissoes-e-extrato", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO",
@@ -924,7 +960,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /commissions/payees",
     "GET /commissions/payees/:userId/overview",
     "GET /commissions/policies",
-    "POST /commissions/policies",
     "GET /commissions/rates",
     "PUT /commissions/rates/payees/:userId",
     "GET /commissions/rates/payees/:userId/history",
@@ -955,8 +990,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /cycle-counts/:cycleCountId/close",
     "PATCH /cycle-counts/:cycleCountId/entries/:entryId",
   ]),
-  // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — o orçamento separa por pátio: o autor vê o que criou e o pátio da OS dele;
-  // o de outro pátio/outra organização responde 404 como o inexistente. As rotas de itens seguem o mesmo 404 do get.
+  // O alcance considera o pátio do orçamento e o pátio efetivo da OS quando ela existe.
   ...area({
     area: "orcamento-por-patio", class: "SEPARA", owner: "B-SEG-ORCAMENTO-ESTOQUE-PATIO",
     reach: ["service_quotes:approve", "service_quotes:create", "service_quotes:read", "service_quotes:update"],
@@ -965,8 +999,10 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /service-quotes",
     "POST /service-quotes",
     "GET /service-quotes/:serviceQuoteId",
+    "GET /service-quotes/options/work-order-yard",
     "PATCH /service-quotes/:serviceQuoteId",
     "POST /service-quotes/:serviceQuoteId/approve",
+    "POST /service-quotes/:serviceQuoteId/reject",
     "POST /service-quotes/:serviceQuoteId/share",
     "PATCH /service-quotes/:serviceQuoteId/status",
     "GET /service-quotes/:serviceQuoteId/items",
@@ -995,6 +1031,17 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "POST /users",
     "POST /users/access-grants",
+  ]),
+  // B-USUARIO-TROCA-EMAIL (conserto n5): pedir e cancelar a troca administrada de e-mail são irmãs da
+  // administração de usuários — o gestor de um só pátio usa dentro do alcance dele (a rota confere alcance e
+  // hierarquia e responde 404 fora dele); nenhum papel ganha poder novo (mesmo users.manage das irmãs).
+  ...area({
+    area: "usuarios", class: "SEPARA", owner: null,
+    reach: ["users.manage"],
+    evidence: "tests/b-usuarios-por-patio-db.test.ts",
+  }, [
+    "POST /users/:userId/email-change",
+    "DELETE /users/:userId/email-change",
   ]),
   ...area({
     area: "usuarios", class: "SEPARA", owner: null,
@@ -1029,13 +1076,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "importacao-do-antigo", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F13",
     reach: [
       "legacy_import:hold_resolve", "legacy_import:media_upload", "legacy_import:read",
-      "legacy_import:read_holds", "legacy_import:read_reconciliation",
+      "legacy_import:read_holds", "legacy_import:read_reconciliation", "legacy_import:write",
     ],
     evidence: null,
   }, [
     "GET /legacy-import/issues",
     "POST /legacy-import/issues/:issueId/resolve",
     "GET /legacy-import/batches/:batchId/reconciliation",
+    "POST /legacy-import/batches/:batchId/reconciliation/m10",
     "POST /legacy-import/media-uploads",
     "GET /legacy-import/media-uploads/:uploadId",
     "POST /legacy-import/media-uploads/:uploadId/abort",
@@ -1048,6 +1096,26 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: null,
   }, [
     "POST /fiscal/service-classifications",
+  ]),
+  // A conexão e a credencial são da empresa inteira; a transação também exige autoridade de organização.
+  ...area({
+    area: "provedores-de-pagamento-e-nota", class: "FECHADA", owner: "B-PROV-F1",
+    reach: ["provider_connections:manage", "provider_connections:read"],
+    evidence: null,
+  }, [
+    "GET /provider-connections",
+    "POST /provider-connections",
+    "PUT /provider-connections/:connectionId/credentials",
+  ]),
+  // As mudanças da conexão também exigem autoridade sobre a organização inteira.
+  ...area({
+    area: "provedores-de-pagamento-e-nota", class: "FECHADA", owner: "B-PROV-F2",
+    reach: ["provider_connections:manage"],
+    evidence: null,
+  }, [
+    "POST /provider-connections/:connectionId/activate",
+    "POST /provider-connections/:connectionId/default",
+    "POST /provider-connections/:connectionId/retire",
   ]),
   ...area({
     area: "criar-e-anular-apresentacao", class: "SEPARA", owner: null,
@@ -1144,7 +1212,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /geographic-codes",
     "GET /geographic-codes/:codeId",
     "PATCH /geographic-codes/:codeId",
-    "GET /geo/cep/:cep",
     "GET /financial-institutions",
     "GET /financial-institutions/:financialInstitutionId",
     "GET /expense-categories",
@@ -1193,6 +1260,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /authority-units",
     "GET /authority-units/:unitId",
     "PATCH /authority-units/:unitId",
+    "GET /external-consultation-credentials",
+    "POST /external-consultation-credentials",
+    "POST /external-consultation-credentials/:credentialId/revoke",
     "GET /authority-credentials",
     "POST /authority-credentials",
     "POST /authority-credentials/:credentialId/access-link",

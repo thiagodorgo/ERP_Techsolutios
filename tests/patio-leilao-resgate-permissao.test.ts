@@ -14,6 +14,7 @@ import { getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from ".
 import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 // B-PATIO-LEILAO-DIARIAS, fatias F1 e F1b, casos P1 a P6 da E7.3 e P2b da E9.3 (resgate depois da lista com a permissão `auction:reclaim`).
 // Pelo HTTP, no app real (rotas, `requirePermission`, contexto de organização), no molde de
@@ -25,11 +26,20 @@ import { getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from 
 const MS_PER_DAY = 86_400_000;
 const RECLAIM = "auction:reclaim";
 
+const headerUserIds = new Map<string, string>();
 function headers(tenantId: string, role: string, permissions?: readonly string[]): Record<string, string> {
+  let userId = headerUserIds.get(tenantId);
+  if (userId === undefined) {
+    userId = randomUUID();
+    headerUserIds.set(tenantId, userId);
+  }
+  // B-SEG-RECORTE-PATIO F04a corte 2: as ações de leilão aplicam o alcance do ator — concessão ORGANIZATION (só preparação;
+  // repetida a cada chamada para sobreviver aos resets entre testes).
+  void getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   return {
     "content-type": "application/json",
     "x-tenant-id": tenantId,
-    "x-user-id": randomUUID(),
+    "x-user-id": userId,
     "x-role": role,
     ...(permissions ? { "x-permissions": permissions.join(",") } : {}),
   };

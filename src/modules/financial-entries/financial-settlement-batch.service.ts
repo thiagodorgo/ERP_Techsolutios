@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { parseBank, parseChequeNumber, parseOptionalDueDate } from "../cheques/cheque.validators.js";
+import { parseBank, parseChequeNumber, parseOptionalDueDate, validateChequeSettlement } from "../cheques/cheque.validators.js";
+import { chequeNumberExistsError } from "../cheques/cheque.repository.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { assertTitleDirection } from "../financial-titles/financial-title.access.js";
 import { deriveCompetencia, titleNotFoundError as titleNotFound404, type FinancialTitle } from "../financial-titles/index.js";
@@ -40,7 +41,7 @@ export class FinancialSettlementBatchService {
   ) {}
 
   async settleBatch(actor: SettlementBatchActor, raw: Record<string, unknown>): Promise<SettlementBatchResult> {
-    const input = parseInput(raw);
+    const input = parseSettlementBatchInput(raw);
     assertChequeRules(input);
     const parts = input.titles.flatMap((title) => title.parts);
     if (parts.some((part) => part.paymentMethod === "check")) assertCanRegisterCheque(actor); // cheque no lote
@@ -129,6 +130,7 @@ export class FinancialSettlementBatchService {
               amount: part.amountCents / 100,
               currency: input.currency,
               dueDate: part.cheque.dueDate,
+              isSight: part.cheque.isSight,
               createdBy: actor.userId,
               updatedBy: actor.userId,
             });
@@ -178,7 +180,7 @@ function assertCanRegisterCheque(actor: SettlementBatchActor): void {
   }
 }
 
-function parseInput(raw: Record<string, unknown>): CreateSettlementBatchInput {
+export function parseSettlementBatchInput(raw: Record<string, unknown>): CreateSettlementBatchInput {
   const yardId = uuid(raw.yard_id ?? raw.yardId, "yard_id");
   const clientActionId = text(raw.client_action_id ?? raw.clientActionId, "client_action_id", 120);
   // Obrigatória: sem ela, "agora" mudaria a cada envio e a repetição do mesmo comando viraria outro pedido.
@@ -223,20 +225,24 @@ function parsePart(value: unknown): SettlementBatchPart {
     cheque: {
       bank: parseBank(cheque.bank),
       chequeNumber: parseChequeNumber(cheque.cheque_number ?? cheque.chequeNumber),
-      dueDate: parseOptionalDueDate(cheque.due_date ?? cheque.dueDate),
+      ...validateChequeSettlement(parseOptionalDueDate(cheque.due_date ?? cheque.dueDate), cheque.is_sight ?? cheque.isSight),
     },
   };
 }
 
 function assertChequeRules(input: CreateSettlementBatchInput): void {
   const seenCheques = new Set<string>();
+  const seenInstruments = new Set<string>();
   for (const title of input.titles) {
     if (title.parts.some((part) => part.paymentMethod === "check") && title.parts.length !== 1) throw checkMustCoverTitleAloneError();
     const part = title.parts[0]!;
     if (part.cheque === undefined) continue;
-    const chequeKey = JSON.stringify([part.accountId, part.cheque.bank.toLowerCase(), part.cheque.chequeNumber.toLowerCase()]);
-    if (seenCheques.has(chequeKey)) throw checkSharedAcrossTitlesError();
+    const chequeKey = JSON.stringify([part.accountId, part.cheque.chequeNumber]);
+    if (seenCheques.has(chequeKey)) throw chequeNumberExistsError();
     seenCheques.add(chequeKey);
+    const instrumentKey = JSON.stringify([part.accountId, part.cheque.bank.toLowerCase(), part.cheque.chequeNumber.toLowerCase()]);
+    if (seenInstruments.has(instrumentKey)) throw checkSharedAcrossTitlesError();
+    seenInstruments.add(instrumentKey);
   }
 }
 
@@ -256,7 +262,15 @@ export function batchTooLargeError(): FinancialSettlementBatchError {
 function fingerprint(input: CreateSettlementBatchInput): string {
   const titles = [...input.titles]
     .sort((left, right) => (left.financialTitleId < right.financialTitleId ? -1 : 1))
-    .map((title) => ({ id: title.financialTitleId, parts: title.parts.map((part) => JSON.stringify(part)).sort() }));
+    .map((title) => ({
+      id: title.financialTitleId,
+      parts: title.parts.map((part) => {
+        if (!part.cheque) return JSON.stringify(part);
+        // O pedido antigo de cheque bom para gravava a impressão sem isSight.
+        const { isSight, ...cheque } = part.cheque;
+        return JSON.stringify({ ...part, cheque: isSight ? { ...cheque, isSight } : cheque });
+      }).sort(),
+    }));
   return createHash("sha256")
     .update(JSON.stringify({ ...input, occurredAt: input.occurredAt.toISOString(), titles }))
     .digest("hex");

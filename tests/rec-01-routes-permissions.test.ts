@@ -5,6 +5,9 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
+
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
@@ -85,8 +88,15 @@ function resetAll(): void {
 async function processInRelease(tenantId: string): Promise<string> {
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
+  const account = await getMemoryFinancialAccountRepositoryForTests().create({
+    tenantId, name: "Conta de teste", kind: "cash", currency: "BRL", openingBalance: 0, status: "active",
+  });
+  const yard = await getMemoryYardRepositoryForTests().createYard({
+    tenantId, name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo", financialAccountId: account.id,
+  });
   const process = await impound.openFromRemovalAtomic({
     tenantId,
+    yardId: yard.id,
     serviceOrderId: randomUUID(),
     profileId,
     originAuthority: "Autoridade solicitante",

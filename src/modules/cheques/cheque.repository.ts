@@ -15,6 +15,8 @@ export interface ChequeRepository {
   create(input: CreateChequeInput): Promise<Cheque>;
   list(input: ListChequeInput): Promise<ListChequeResult>;
   findById(tenantId: string, chequeId: string): Promise<Cheque | undefined>;
+  /** Dentro da unidade, mantém a linha estável até o commit ou rollback. */
+  findByIdForUpdate(tenantId: string, chequeId: string): Promise<Cheque | undefined>;
   update(input: UpdateChequeInput): Promise<Cheque | undefined>;
   // B-SAN3-12a (A27) — `guard` liga o CAS do título lido (`title_id IS NOT DISTINCT FROM guard.expectedTitleId`).
   softDelete(tenantId: string, chequeId: string, deletedBy?: string, guard?: ChequeTitleGuard): Promise<Cheque | undefined>;
@@ -57,6 +59,10 @@ export interface ChequeTitleUnlinker {
 // Leitor da Conta financeira (moeda/atividade) para validar o cheque no REGISTRO — garante que o cheque
 // nasce compensável (conta existe+ativa, moeda casa). Reusa o contrato do módulo de lançamentos.
 export type { AccountReader, FinancialAccountRef } from "../financial-entries/financial-entry.repository.js";
+
+export function chequeNumberExistsError(): ChequeError {
+  return new ChequeError(409, "CHEQUE_CONFLICT", "cheque_number_exists", "Já existe um cheque ativo com este número nesta conta.");
+}
 
 export function chequeNotFoundError(): ChequeError {
   return new ChequeError(404, "CHEQUE_NOT_FOUND", "cheque_not_found", "Cheque was not found.");
@@ -165,6 +171,7 @@ export class InMemoryChequeRepository implements ChequeRepository, ChequeTitleUn
   private readonly cheques = new Map<string, Cheque>();
 
   async create(input: CreateChequeInput): Promise<Cheque> {
+    if ([...this.cheques.values()].some((c) => c.tenantId === input.tenantId && c.accountId === input.accountId && c.chequeNumber === input.chequeNumber)) throw chequeNumberExistsError();
     const now = new Date();
     const cheque: Cheque = {
       id: randomUUID(),
@@ -179,6 +186,7 @@ export class InMemoryChequeRepository implements ChequeRepository, ChequeTitleUn
       amount: input.amount,
       currency: input.currency,
       dueDate: input.dueDate,
+      isSight: input.isSight ?? null,
       // status nasce SEMPRE 'registered' (nunca vem do corpo).
       status: "registered",
       notes: input.notes,
@@ -216,6 +224,10 @@ export class InMemoryChequeRepository implements ChequeRepository, ChequeTitleUn
     return cheque?.tenantId === tenantId ? cheque : undefined;
   }
 
+  findByIdForUpdate(tenantId: string, chequeId: string): Promise<Cheque | undefined> {
+    return this.findById(tenantId, chequeId);
+  }
+
   // B-SAN3-20 (D1′) — check-and-set SÍNCRONO, como `transition`: nenhum await entre ler a linha e gravar.
   // Ler por `await this.findById(...)` abriria uma janela em que uma transição intercalada (deposit/clear)
   // seria sobrescrita pela cópia velha — o equivalente em memória do `WHERE status = 'registered'`.
@@ -225,6 +237,7 @@ export class InMemoryChequeRepository implements ChequeRepository, ChequeTitleUn
     if (current.status !== "registered") return undefined;
     if (!titleMatches(current, input)) return undefined;
 
+    if (input.chequeNumber !== undefined && [...this.cheques.values()].some((c) => c.id !== current.id && c.tenantId === current.tenantId && c.accountId === current.accountId && c.chequeNumber === input.chequeNumber)) throw chequeNumberExistsError();
     const updated: Cheque = {
       ...current,
       ...(input.chequeNumber !== undefined ? { chequeNumber: input.chequeNumber } : {}),
@@ -232,6 +245,7 @@ export class InMemoryChequeRepository implements ChequeRepository, ChequeTitleUn
       ...(input.titleId !== undefined ? { titleId: input.titleId ?? undefined } : {}),
       ...(input.yardId !== undefined ? { yardId: input.yardId } : {}),
       ...(input.dueDate !== undefined ? { dueDate: input.dueDate ?? undefined } : {}),
+      ...(input.isSight !== undefined ? { isSight: input.isSight } : {}),
       ...(input.notes !== undefined ? { notes: input.notes ?? undefined } : {}),
       ...(input.updatedBy !== undefined ? { updatedBy: input.updatedBy } : {}),
       updatedAt: new Date(),

@@ -230,7 +230,7 @@ export function NovoProcessoModal({
       uopId: form.uopId || undefined,
       vehicleUnidentified: form.unidentified || undefined,
       unidentifiedReason: form.unidentified ? form.unidentifiedReason.trim() || undefined : undefined,
-      vehiclePlate: !form.unidentified ? form.plate.trim() || undefined : undefined,
+      vehiclePlate: form.plate.trim() || undefined,
       vehicleChassis: !form.unidentified ? form.chassis.trim() || undefined : undefined,
       vehicleRenavam: !form.unidentified ? form.renavam.trim() || undefined : undefined,
       vehicleBrand: form.brand.trim() || undefined,
@@ -403,7 +403,7 @@ export function NovoProcessoModal({
     <div className="work-order-form-grid" style={gridStyle}>
       <h3 style={sectionTitle}>Veículo</h3>
       <div style={fullWidth}>
-        <Checkbox label="Bem não identificado (sem placa, chassi e RENAVAM legíveis)" checked={form.unidentified} onChange={(event) => set("unidentified", event.target.checked)} />
+        <Checkbox label="Bem não identificado (sem placa legível no veículo)" checked={form.unidentified} onChange={(event) => set("unidentified", event.target.checked)} />
       </div>
       {form.unidentified ? (
         <div style={fullWidth}>
@@ -417,17 +417,31 @@ export function NovoProcessoModal({
           />
           {fieldError("unidentifiedReason")}
         </div>
+      ) : null}
+      {form.unidentified ? (
+        <div>
+          <Input
+            label="Placa do registro *"
+            value={form.plate}
+            maxLength={10}
+            autoComplete="off"
+            onChange={(event) => set("plate", event.target.value.toUpperCase())}
+            aria-invalid={invalid("vehiclePlate")}
+            helper="A autoridade a obtém pelo chassi."
+          />
+          {fieldError("vehiclePlate")}
+        </div>
       ) : (
         <>
           <div>
             <Input
-              label="Placa"
+              label="Placa *"
               value={form.plate}
               maxLength={10}
               autoComplete="off"
               onChange={(event) => set("plate", event.target.value.toUpperCase())}
               aria-invalid={invalid("vehiclePlate")}
-              helper="Sem placa, chassi e RENAVAM legíveis: marque “Bem não identificado” e justifique."
+              helper="Sem placa legível no veículo: marque “Bem não identificado”, justifique e informe a placa do registro."
             />
             {fieldError("vehiclePlate")}
           </div>
@@ -459,7 +473,9 @@ export function NovoProcessoModal({
 
       <h3 style={sectionTitle}>Proprietário</h3>
       <div style={fullWidth}>
-        <Input label="Nome do proprietário" value={form.ownerName} maxLength={160} onChange={(event) => set("ownerName", event.target.value)} />
+        <Field error={fieldError("ownerName")}>
+          <Input label="Nome do proprietário *" value={form.ownerName} maxLength={160} onChange={(event) => set("ownerName", event.target.value)} aria-invalid={invalid("ownerName")} />
+        </Field>
       </div>
       <AddressFields value={form.ownerAddress} onChange={(value: AddressValue) => set("ownerAddress", value)} context={context} />
     </div>
@@ -597,7 +613,7 @@ export function NovoProcessoModal({
   const reviewStep = (
     <>
     <dl style={summaryGrid}>
-      <Summary label="Placa" value={form.unidentified ? "Bem não identificado" : form.plate || form.chassis || form.renavam} />
+      <Summary label="Placa" value={form.unidentified ? [form.plate, "Bem não identificado"].filter(Boolean).join(" · ") : form.plate || form.chassis || form.renavam} />
       <Summary label="Veículo" value={vehicleSummary} />
       <Summary label="Lacre · Motor" value={[form.sealNumber, form.engineNumber].filter(Boolean).join(" · ")} />
       <Summary label="Proprietário" value={form.ownerName} />
@@ -626,7 +642,7 @@ export function NovoProcessoModal({
 
   const bodies = [vehicleStep, originStep, reviewStep];
   const summaries = [
-    [form.unidentified ? "Bem não identificado" : form.plate || form.chassis || form.renavam, vehicleSummary].filter(Boolean).join(" · "),
+    [form.unidentified ? [form.plate, "Bem não identificado"].filter(Boolean).join(" · ") : form.plate || form.chassis || form.renavam, vehicleSummary].filter(Boolean).join(" · "),
     [form.removalDocumentNumber, yardName, sectorName, uopName, formatEntryDate(form.enteredAt)].filter(Boolean).join(" · "),
     "",
   ];

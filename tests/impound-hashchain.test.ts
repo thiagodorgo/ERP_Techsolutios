@@ -238,7 +238,7 @@ test("serviço: create + transições reais → verify.valid=true e seq/head coe
     // B-LEG-M12-12 — mínimo da entrada manual (RN-PP-016) exigido pelo servidor.
     vehicle_brand: "Fiat",
     vehicle_model: "Uno",
-    vehicle_color: "Prata",
+    vehicle_color: "Prata", owner_name: "Proprietario Teste",
     removal_document_number: "REM-2026-0001",
     yard_id: randomUUID(),
   }));

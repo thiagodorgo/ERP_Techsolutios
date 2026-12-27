@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 
 import { env } from "../../config/env.js";
+import { getMemoryChecklistRepositoryForTests } from "../checklists/checklist.service.js";
+import { evaluateYardExitProof, proofInputFromRunDetails } from "../checklists/yard-exit-proof.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
 import { reconcileRemovalToExit } from "../charging/charge.accrual.service.js";
 import { ownProcessIdentifiers } from "../charging/charge.comments.js";
@@ -30,7 +32,7 @@ import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/
 import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import { approvalProcessNotFound, parseApproval, releaseDocumentTypeFor } from "./release-approval.js";
 import { isVehicleInYard, mayUndoApproval, parseUndoApproval } from "./release-approval-undo.js";
-import { ALL_CONTENT, assertReleaseFresh, versionRequiredError } from "./release-version.js";
+import { ALL_CONTENT, assertReleaseFresh, releaseReplacedError, versionRequiredError } from "./release-version.js";
 import { createSamePersonNotice, createUndoNotice, readSamePersonAudience, type SamePersonNotice, type UndoApprovalNotice } from "./release-approval.notifications.js";
 import { renajudActiveError } from "./release-renajud-guard.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
@@ -450,8 +452,15 @@ export class ReleaseService {
 
   private async withDerivedYardExit(view: ReleaseView): Promise<ReleaseView> {
     if (!view.checks.some((check) => check.code === "YARD_EXIT_INSPECTION")) return view;
+    // B-LEG-M02-04b-serv (E2.7): o porto recebe A LIBERAÇÃO (id, abertura, retirante e versão) — a mesma
+    // entrada da prova pura usada pelo portão do consume e pelo GET de comparação (A5: mesmo veredito).
     const satisfied = this.yardExitProof
-      ? await this.yardExitProof(view.release.tenantId, view.release.processId)
+      ? await this.yardExitProof(view.release.tenantId, view.release.processId, {
+          id: view.release.id,
+          createdAt: view.release.createdAt,
+          recipientPartyId: view.release.recipientPartyId ?? null,
+          recipientVersion: view.release.recipientVersion ?? 0,
+        })
       : false;
     return {
       ...view,
@@ -925,6 +934,7 @@ export class ReleaseService {
 
     // (1) MONTAR: sem liberação em curso ⇒ cria o dossiê FOR_REPAIR (deadline validado ≤60d) SEM transicionar.
     if (!existing) {
+      if (expectedVersion !== undefined) throw releaseReplacedError();
       // Só a partir de ACTIVE_CUSTODY se pode preparar a saída — evita dossiê órfão (reason FSM invalid_transition).
       if (process.status !== "ACTIVE_CUSTODY") {
         throw new ReleaseError(409, "RELEASE_TRANSITION_INVALID", "invalid_transition", `Cannot start a repair release from status ${process.status}.`);
@@ -951,13 +961,13 @@ export class ReleaseService {
       return { view, transitioned: false };
     }
 
-    // Há liberação em curso: só a FOR_REPAIR habilita a SAÍDA. Uma STANDARD em curso ⇒ 409 (fluxo distinto).
+    assertReleaseFresh(existing.release, expectedVersion, ALL_CONTENT);
+    // Há liberação em curso: só a FOR_REPAIR habilita a SAÍDA.
     if (existing.release.kind !== "FOR_REPAIR") {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A standard release is already in progress for this process.");
     }
     // F1 — a SAÍDA exige a versão (na MONTAGEM não há versão).
     if (options.versionRequired && expectedVersion === undefined) throw versionRequiredError();
-    assertReleaseFresh(existing.release, expectedVersion, ALL_CONTENT);
 
     // (2) SAÍDA: gate PURO (deadline presente + autoridade + quem-transporta). resolveTransition barra a dupla-saída
     // (processo já RELEASED_FOR_REPAIR ⇒ from===to ⇒ 409 invalid_transition).
@@ -1085,7 +1095,13 @@ export function createMemoryReleaseService(): ReleaseService {
     (tenantId, processId, now, actorId) => memoryChargeService.accrueProcess(tenantId, processId, now, actorId),
     createMemoryProcessPartyService(),
     memoryReleaseTermReaders(),
-    undefined,
+    // B-LEG-M02-04b-serv (E2.7/A5): espelho memória do lambda prisma — a MESMA função pura decide.
+    async (tenantId, processId, release) => {
+      const exit = await getMemoryChecklistRepositoryForTests().getCurrentYardExitRun({ tenantId, processId });
+      if (!exit) return false;
+      const proof = evaluateYardExitProof(proofInputFromRunDetails(exit, release));
+      return proof.satisfied;
+    },
     async (tenantId, processId) => memoryReleaseRepository.readLegacyBilledPeriodForTests(tenantId, processId),
   );
 }
@@ -1129,27 +1145,14 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
     (tenantId, processId, now, actorId) => chargeService.accrueProcess(tenantId, processId, now, actorId),
     parties,
     buildPrismaReleaseTermReaders(prisma),
-    async (tenantId, processId) => {
+    async (tenantId, processId, releaseRef) => {
       const exit = await checklists.getCurrentYardExitRun({ tenantId, processId });
       if (!exit) return false;
-      if (exit.run.status === "completed") return true;
-      if (exit.run.status !== "completed_with_divergence") return false;
-      const latest = exit.acknowledgements
-        .slice()
-        .sort((a, b) => b.acknowledgedAt.getTime() - a.acknowledgedAt.getTime())[0];
-      if (!latest?.observation?.trim()) return false;
-      const meta = latest.metadata && typeof latest.metadata === "object" && !Array.isArray(latest.metadata)
-        ? latest.metadata as Record<string, unknown>
-        : {};
-      if (!meta.recipientPartyId || typeof meta.recipientPartyId !== "string") return false;
-      if (meta.refused === true) {
-        const reason = typeof meta.refusalReason === "string" ? (meta.refusalReason as string).trim() : "";
-        const witnesses = Array.isArray(meta.witnesses)
-          ? (meta.witnesses as unknown[]).filter((v): v is string => typeof v === "string" && v.trim().length > 0)
-          : [];
-        if (!reason || new Set(witnesses).size !== 2) return false;
-      }
-      return true;
+      // E2.10: a versão do retirante mora na cadeia de eventos (sem coluna nova); o portão do consume lê a
+      // MESMA fonte na sua transação — as duas portas não podem divergir (A5).
+      const recipientVersion = await repository.readRecipientVersion(tenantId, processId, releaseRef.id);
+      const release = { ...releaseRef, recipientVersion };
+      return evaluateYardExitProof(proofInputFromRunDetails(exit, release)).satisfied;
     },
     createPrismaLegacyBilledPeriodReader(prisma),
     createSamePersonNotice({

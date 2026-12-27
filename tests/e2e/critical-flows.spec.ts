@@ -293,7 +293,7 @@ test("E2 — create recusado preserva o digitado e não navega; aceito navega pa
   await loginAndActivateContext(page);
 
   await page.goto("/work-orders/new");
-  await expect(page.getByRole("heading", { name: /Nova OS/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Inserir chamado/i })).toBeVisible();
   const title = `E2E-SAN3-01 ${Date.now()}`;
   const description = "Descrição digitada pelo operador durante o E2E.";
   const titleField = page.getByLabel(/^T[ií]tulo$/);
@@ -303,6 +303,7 @@ test("E2 — create recusado preserva o digitado e não navega; aceito navega pa
   const descriptionField = page.getByRole("textbox", { name: /^Descri[çc][ãa]o$/ });
   await titleField.fill(title);
   await descriptionField.fill(description);
+  await fillCallRequirements(page);
 
   // Recusa forçada do servidor (422 destination_required): a web NÃO pode navegar nem perder o digitado.
   await page.route("**/api/v1/work-orders", async (route) => {
@@ -392,12 +393,22 @@ async function ensureWorkOrderId(page: Page): Promise<string> {
 
   await page.goto("/work-orders/new");
   await page.getByLabel(/^T[ií]tulo$/).fill(`E2E-SAN3-01 ${Date.now()} (E3)`);
+  await fillCallRequirements(page);
   const created = page.waitForResponse((response) => /\/api\/v1\/work-orders$/.test(response.url()) && response.request().method() === "POST");
   await page.getByRole("button", { name: "Salvar OS" }).click();
   const createdBody = (await (await created).json()) as { data?: { id?: string } };
   const id = createdBody.data?.id ?? "";
   expect(id).toMatch(UUID_RE);
   return id;
+}
+
+// O chamado só é aberto com a origem e com proprietário, placa, modelo e cor do veículo.
+async function fillCallRequirements(page: Page): Promise<void> {
+  await page.getByRole("combobox", { name: "Origem do chamado", exact: true }).selectOption("presencial");
+  await page.getByRole("textbox", { name: "Nome do cliente", exact: true }).fill("Cliente Sintético E2E");
+  await page.getByRole("textbox", { name: /^Placa do veículo/ }).fill("ABC1D23");
+  await page.getByRole("textbox", { name: "Modelo do veículo", exact: true }).fill("Modelo Sintético");
+  await page.getByRole("textbox", { name: "Cor do veículo", exact: true }).fill("Prata");
 }
 
 test.describe("administrador da plataforma pela tela", () => {

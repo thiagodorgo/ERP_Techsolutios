@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
+import { getEmailChangeService } from "../../auth/auth-runtime.js";
 
 import {
   canGrantUserAccessScopes,
@@ -14,6 +15,7 @@ import {
   withCreationInvitation,
 } from "../../auth/services/creation-invitation.js";
 import { requirePermission, requireRole, requireTenantContext } from "../middleware/rbac.middleware.js";
+import type { UserWriteActor } from "../services/group-manager-guard.js";
 import type { ICoreSaasService } from "../services/core-saas-service.interface.js";
 import {
   createDefaultUserAccessScopeStore,
@@ -83,7 +85,11 @@ async function assertMayGrantCreationScopes(
   }
 }
 
-export function createUsersRouter(service: ICoreSaasService): Router {
+function authenticatedWriter(request: Request): UserWriteActor {
+  return { ...requireTenantContext(request), authenticatedActor: request.actor };
+}
+
+export function createUsersRouter(service: ICoreSaasService, resolveEmailChangeService: typeof getEmailChangeService = getEmailChangeService): Router {
   const router = Router();
 
   // B-LEG-M09-02 / B-GRAVE-M02-404-ENTRE-ORGS — resolução do usuário-alvo com 404 UNIFORME
@@ -102,7 +108,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
 
   // B-USERS-CONCESSAO-PAINEL — a mesma régua de alcance do PUT de `access-scope`: pessoa fora do alcance é 404 uniforme;
   // visível e maior que quem age é 403; e quem não vê a empresa inteira não dá a visão da empresa inteira a ninguém.
-  const changeOrganizationView = async (actor: AuthenticatedActor & { readonly tenantId: string }, userId: string, granted: boolean) => {
+  const changeOrganizationView = async (actor: UserWriteActor, userId: string, granted: boolean) => {
     await requireUserInTenant(service, userId, actor.tenantId);
     const reach = await resolveUserTargetReach({ tenantId: actor.tenantId, actorUserId: actor.userId, targetUserId: userId });
     if (!canReadUserTarget(reach.actorScope, reach.targetScope, reach.sameUser)) throw userNotFound(); // B-USERS-CONCESSAO:alcance-le
@@ -233,11 +239,39 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     }),
   );
 
+  router.post(
+    "/:userId/email-change",
+    requirePermission("users.manage"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      const requestedId = readRouteParam(request.params.userId);
+      const target = await service.getUserForTenant(requestedId, actor.tenantId);
+      if (isSamePerson(target.id, actor.userId)) throw new CoreSaasError(403, "FORBIDDEN", "self_change_forbidden", "A pessoa não pode alterar o próprio e-mail.");
+      await assertManages(actor, target, requestedId);
+      const body = request.body as Record<string, unknown> | undefined;
+      const result = await (await resolveEmailChangeService()).request({ tenantId: actor.tenantId, userId: target.id, actorUserId: actor.userId, newEmail: readString(body?.email) });
+      response.status(202).json({ data: result });
+    }),
+  );
+
+  router.delete(
+    "/:userId/email-change",
+    requirePermission("users.manage"),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      const requestedId = readRouteParam(request.params.userId);
+      const target = await service.getUserForTenant(requestedId, actor.tenantId);
+      if (isSamePerson(target.id, actor.userId)) throw new CoreSaasError(403, "FORBIDDEN", "self_change_forbidden", "A pessoa não pode alterar o próprio e-mail.");
+      await assertManages(actor, target, requestedId);
+      await (await resolveEmailChangeService()).cancel(actor.tenantId, target.id, actor.userId);
+      response.status(204).end();
+    }),
+  );
   router.patch(
     "/:userId",
     requirePermission("users.manage"),
     handleAsyncRoute(async (request, response) => {
-      const actor = requireTenantContext(request);
+      const actor = authenticatedWriter(request);
       const body = request.body as Record<string, unknown>;
       // Antes de ler o corpo: um campo inválido responderia diferente para quem existe em outro pátio. Se a pessoa cabe no
       // alcance de quem edita, quem decide é a transação, sob a trava.
@@ -268,7 +302,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     "/:userId/organization-view",
     requirePermission("users:grant_organization_view"), // B-USERS-CONCESSAO:put-gate
     handleAsyncRoute(async (request, response) => {
-      const user = await changeOrganizationView(requireTenantContext(request), readRouteParam(request.params.userId), true); // B-USERS-CONCESSAO:put
+      const user = await changeOrganizationView(authenticatedWriter(request), readRouteParam(request.params.userId), true); // B-USERS-CONCESSAO:put
       response.status(200).json({ data: user });
     }),
   );
@@ -276,7 +310,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     "/:userId/organization-view",
     requirePermission("users:grant_organization_view"), // B-USERS-CONCESSAO:delete-gate
     handleAsyncRoute(async (request, response) => {
-      const user = await changeOrganizationView(requireTenantContext(request), readRouteParam(request.params.userId), false); // B-USERS-CONCESSAO:delete
+      const user = await changeOrganizationView(authenticatedWriter(request), readRouteParam(request.params.userId), false); // B-USERS-CONCESSAO:delete
       response.status(200).json({ data: user });
     }),
   );
@@ -299,7 +333,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     "/:userId/permission-grants",
     requireRole("tenant_admin"),
     handleAsyncRoute(async (request, response) => {
-      const actor = requireTenantContext(request);
+      const actor = authenticatedWriter(request);
       const requestedId = readRouteParam(request.params.userId);
       const target = await service.getUserForTenant(requestedId, actor.tenantId);
       await assertManages(actor, target, requestedId); // USR-PATIO:liberacoes-da
@@ -335,7 +369,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     "/:userId/permission-grants/:grantId",
     requireRole("tenant_admin"),
     handleAsyncRoute(async (request, response) => {
-      const actor = requireTenantContext(request);
+      const actor = authenticatedWriter(request);
       // CA-03 (M-03): o DELETE/restore exige motivo não branco no contrato da rota, igual ao upsert.
       const body = (request.body ?? {}) as Record<string, unknown>;
       const reason = readString(body.reason).trim();
@@ -399,7 +433,7 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     "/:userId/access-scope",
     requirePermission("users.manage"),
     handleAsyncRoute(async (request, response) => {
-      const actor = requireTenantContext(request);
+      const actor = authenticatedWriter(request);
       const { id: userId } = await requireUserInTenant(service, readRouteParam(request.params.userId), actor.tenantId); // usuario-alvo=escopo-put-existencia
       // B-GRV-USUARIO-ALVO-ESCOPO — escrita "só dentro do dele": o restrito não mexe no próprio escopo, alvo
       // invisível é 404 uniforme, alvo visível maior que o ator é 403, e só se concede o que o ator alcança.
@@ -418,7 +452,10 @@ export function createUsersRouter(service: ICoreSaasService): Router {
       if (!canGrantUserAccessScopes(reach.actorScope, scopesNotHeld(scopes, held))) {
         throw new CoreSaasError(403, "FORBIDDEN", "scope_not_grantable", "The requested access scope exceeds the actor's access scope.");
       }
-      const rows = await store.replace({ tenantId: actor.tenantId, userId, actorUserId: actor.userId, actorRoles: actor.roles, scopes });
+      const rows = await store.replace({
+        tenantId: actor.tenantId, userId, actor: actor.authenticatedActor,
+        actorUserId: actor.userId, actorRoles: actor.roles, scopes,
+      });
       response.status(200).json({
         data: { userId, scopes: rows.map(toUserAccessScopeEntry) },
       });

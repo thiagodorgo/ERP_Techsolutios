@@ -19,6 +19,7 @@ export type ChargeStatus =
   | "unknown";
 
 export type CustomerProfile = {
+  readonly idempotencyKey?: string;
   readonly name: string;
   /** cpfCnpj, como o provedor usa para localizar o cliente antes de criar. */
   readonly document: string;
@@ -27,6 +28,10 @@ export type CustomerProfile = {
 };
 
 export type CreateChargeInput = {
+  /** Vínculo interno do webhook, distinto da referência idempotente do livro. */
+  readonly reconciliationReference?: string;
+  /** A tentativa anterior pode ter criado a cobrança antes de gravar o retorno no ERP. */
+  readonly recoverFromReference?: boolean;
   readonly customerId: string;
   readonly amountCents: number;
   /** Data de vencimento, `YYYY-MM-DD`. */

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-nfse-nacional-dps",
+  "reason": "B-NFSE-NACIONAL F1 cria a tabela de numeração da DPS por organização, emissor e série, com RLS obrigatório.",
+  "decisionRef": "prisma/migrations/20270102103000_national_nfse_dps/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "fiscal_dps_sequences" }
+  ]
+}

@@ -43,6 +43,7 @@ export function adaptCheque(raw: unknown): Cheque | null {
     amount,
     currency: str(item, "currency") ?? "BRL",
     dueDate: str(item, "dueDate"),
+    isSight: item?.isSight === true,
     status: status as ChequeStatus,
     clearedEntryId: str(item, "clearedEntryId"),
     bounceEntryId: str(item, "bounceEntryId"),

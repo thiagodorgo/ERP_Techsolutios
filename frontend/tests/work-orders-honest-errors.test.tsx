@@ -1219,7 +1219,10 @@ const BOUNDARY_FILE = fileURLToPath(new URL("../src/modules/registry/service-quo
 // diálogo (importado pela aba Orçamento da OS) passava verde (sonda da crítica `crit-08-cl`, A8).
 const APPROVE_DIALOG_FILE = fileURLToPath(new URL("../src/modules/registry/service-quotes/components/ServiceQuoteApproveDialog.tsx", import.meta.url));
 const APPROVE_MODEL_FILE = fileURLToPath(new URL("../src/modules/registry/service-quotes/service-quote-approve.model.ts", import.meta.url));
-const GUARDED_FILES = [BOUNDARY_FILE, APPROVE_DIALOG_FILE, APPROVE_MODEL_FILE];
+// B-ORCAMENTO-COMPLETO — a aba Orçamento da OS também abre o formulário do orçamento: ele e o modelo dele entram nas raízes.
+const QUOTE_FORM_FILE = fileURLToPath(new URL("../src/modules/registry/service-quotes/components/ServiceQuoteFormModal.tsx", import.meta.url));
+const QUOTE_FORM_MODEL_FILE = fileURLToPath(new URL("../src/modules/registry/service-quotes/service-quote-form.model.ts", import.meta.url));
+const GUARDED_FILES = [BOUNDARY_FILE, APPROVE_DIALOG_FILE, APPROVE_MODEL_FILE, QUOTE_FORM_FILE, QUOTE_FORM_MODEL_FILE];
 // Sítio SABIDO (denominador de [G1]): `work-orders.service.ts` referencia `getMockWorkOrdersData` atrás de `isMockMode()`.
 const KNOWN_SITE = { file: "src/modules/work-orders/work-orders.service.ts", name: "getMockWorkOrdersData" };
 
@@ -1239,6 +1242,8 @@ test("[G1] alcance real: em work-orders/**, operations/dispatches/**, no arquivo
   assert.ok(scan.roots.includes(BOUNDARY_FILE), `arquivo de fronteira presente nas raízes: ${slash(relative(FRONTEND_ROOT, BOUNDARY_FILE))}`);
   assert.ok(scan.roots.includes(APPROVE_DIALOG_FILE), `diálogo de aprovação presente nas raízes: ${slash(relative(FRONTEND_ROOT, APPROVE_DIALOG_FILE))}`);
   assert.ok(scan.roots.includes(APPROVE_MODEL_FILE), `modelo da aprovação presente nas raízes: ${slash(relative(FRONTEND_ROOT, APPROVE_MODEL_FILE))}`);
+  assert.ok(scan.roots.includes(QUOTE_FORM_FILE), `formulário do orçamento presente nas raízes: ${slash(relative(FRONTEND_ROOT, QUOTE_FORM_FILE))}`);
+  assert.ok(scan.roots.includes(QUOTE_FORM_MODEL_FILE), `modelo do formulário presente nas raízes: ${slash(relative(FRONTEND_ROOT, QUOTE_FORM_MODEL_FILE))}`);
   assert.ok(scan.closure.length > 0, `fecho de import fora das raízes: ${scan.closure.length} arquivo(s)`);
   assert.ok(scan.rootRefs.length >= 10, `referências de origem mock vistas nas raízes: ${scan.rootRefs.length}`);
   const known = scan.rootRefs.find((ref) => ref.where.startsWith(`${KNOWN_SITE.file}:`) && ref.name === KNOWN_SITE.name);

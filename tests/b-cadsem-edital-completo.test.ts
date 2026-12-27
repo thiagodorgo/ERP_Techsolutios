@@ -9,7 +9,9 @@ function setup() {
   const writes: unknown[] = [];
   const repository = { registerEdictAtomic: async (input: unknown) => { writes.push(input); return { created: true }; } };
   const impound = { findProcessById: async () => ({ id: processId }) };
-  const service = new AuctionService(repository as never, impound as never, ...Array(7).fill(undefined) as [never, never, never, never, never, never, never, never]);
+  // F04a: o edital passa pelo portão de pátio; quem age aqui tem a organização inteira (só preparação).
+  const accessScopes = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION", branch_id: null, yard_id: null, team_id: null, jurisdiction_profile_id: null }] };
+  const service = new AuctionService(repository as never, impound as never, ...Array(9).fill(undefined) as [never, never, never, never, never, never, never, never, never], accessScopes as never);
   return { service, writes };
 }
 

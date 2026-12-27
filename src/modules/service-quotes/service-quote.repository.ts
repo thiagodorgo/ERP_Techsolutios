@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 
 import type { MemoryWorkOrderScope, WorkOrderWriteScope } from "../work-orders/work-order-scope.js";
@@ -17,19 +18,28 @@ export type ApproveWithWorkOrderInput = {
   readonly tenantId: string;
   readonly serviceQuoteId: string;
   readonly updatedBy: string;
+  readonly expectedVersion: number;
 };
 
 export type CreateWorkOrderInScope = (scope: WorkOrderWriteScope) => Promise<{ readonly id: string }>;
 
+export type ConfirmQuoteYard = (tx: Prisma.TransactionClient) => Promise<void>;
+export type RejectServiceQuoteInput = ApproveWithWorkOrderInput & {
+  readonly rejectionReason: string;
+  readonly rejectedAt: Date;
+};
+
 export interface ServiceQuoteRepository {
-  create(input: CreateServiceQuoteInput): Promise<ServiceQuote>;
+  create(input: CreateServiceQuoteInput, confirmYard?: ConfirmQuoteYard): Promise<ServiceQuote>;
+  findByClientActionId(tenantId: string, createdBy: string, clientActionId: string): Promise<ServiceQuote | undefined>;
+  setShareToken(tenantId: string, serviceQuoteId: string, token: string): Promise<ServiceQuote | undefined>;
+  reject(input: RejectServiceQuoteInput): Promise<ServiceQuote | undefined>;
   list(input: ListServiceQuoteInput): Promise<ListServiceQuoteResult>;
   findById(tenantId: string, serviceQuoteId: string): Promise<ServiceQuote | undefined>;
-  update(input: UpdateServiceQuoteInput): Promise<ServiceQuote | undefined>;
+  update(input: UpdateServiceQuoteInput, confirmYard?: ConfirmQuoteYard): Promise<ServiceQuote | undefined>;
   // Ω3F-4b (condição critico J-Ω3F-4B) — CAS: reserva o orçamento p/ aprovação (draft→approved) de forma
   // ATÔMICA, só se ainda draft E sem OS gerada. Fecha a janela TOCTOU (dois approve concorrentes criariam
   // 2 OSs). Retorna o orçamento reservado (vencedor) ou undefined (perdedor → 409, sem criar OS).
-  claimForApproval(tenantId: string, serviceQuoteId: string): Promise<ServiceQuote | undefined>;
   /**
    * B-O6R-09 · fatia 6 — a reserva (`draft→approved`, CAS), a OS (pelo escopo recebido) e o vínculo
    * `created_work_order_id`, juntos. Qualquer falha no meio desfaz tudo: sem OS, orçamento em `draft`. O perdedor de uma
@@ -48,7 +58,7 @@ export class InMemoryServiceQuoteRepository implements ServiceQuoteRepository {
   private readonly quotes = new Map<string, ServiceQuote>();
   // EM1-01 (emenda 1.1) — as aprovações em voo, por orçamento. A reserva e o registro acontecem no MESMO passo síncrono,
   // antes do 1º `await`; quem não reserva espera a promessa e tenta de novo. A promessa resolve, nunca rejeita.
-  private readonly approvalsInFlight = new Map<string, Promise<void>>();
+  private readonly approvalsInFlight = new Map<string, { done: Promise<void>; before: ServiceQuote }>();
 
   async approveWithWorkOrder(
     input: ApproveWithWorkOrderInput,
@@ -56,40 +66,41 @@ export class InMemoryServiceQuoteRepository implements ServiceQuoteRepository {
     openMemoryScope: () => MemoryWorkOrderScope,
   ): Promise<ServiceQuoteApprovalResult> {
     for (;;) {
-      const before = this.claimSync(input.tenantId, input.serviceQuoteId);
+      const before = this.claimSync(input.tenantId, input.serviceQuoteId, input.expectedVersion);
       if (before) {
         const gate = { release: () => {} };
         const inFlight = new Promise<void>((resolve) => {
           gate.release = resolve;
         });
-        this.approvalsInFlight.set(input.serviceQuoteId, inFlight);
-        const scope = openMemoryScope();
+        this.approvalsInFlight.set(input.serviceQuoteId, { done: inFlight, before });
+        let scope: MemoryWorkOrderScope | undefined;
         try {
+          scope = openMemoryScope();
           const workOrder = await createWorkOrder(scope);
           const linked = this.linkCreatedWorkOrderSync(input.tenantId, input.serviceQuoteId, workOrder.id, input.updatedBy);
           scope.commitStaged();
           return { kind: "approved", quote: linked, workOrderId: workOrder.id };
         } catch (error) {
-          scope.discardStaged();
+          scope?.discardStaged();
           this.unclaimSync(before);
           throw error;
         } finally {
-          if (this.approvalsInFlight.get(input.serviceQuoteId) === inFlight) this.approvalsInFlight.delete(input.serviceQuoteId);
+          if (this.approvalsInFlight.get(input.serviceQuoteId)?.done === inFlight) this.approvalsInFlight.delete(input.serviceQuoteId);
           gate.release();
         }
       }
       const pending = this.approvalsInFlight.get(input.serviceQuoteId);
       if (!pending) return { kind: "not_claimed" };
-      await pending;
+      await pending.done;
     }
   }
 
   // A reserva síncrona (o mesmo CAS de `claimForApproval`), devolvendo o orçamento como era ANTES dela.
-  private claimSync(tenantId: string, serviceQuoteId: string): ServiceQuote | undefined {
+  private claimSync(tenantId: string, serviceQuoteId: string, expectedVersion: number): ServiceQuote | undefined {
     const current = this.quotes.get(serviceQuoteId);
     if (!current || current.tenantId !== tenantId) return undefined;
-    if (current.status !== "draft" || current.createdWorkOrderId) return undefined;
-    this.quotes.set(current.id, { ...current, status: "approved", updatedAt: new Date() });
+    if (current.status !== "draft" || current.version !== expectedVersion || current.createdWorkOrderId) return undefined;
+    this.quotes.set(current.id, { ...current, status: "approved", version: current.version + 1, updatedAt: new Date() });
     return current;
   }
 
@@ -106,13 +117,12 @@ export class InMemoryServiceQuoteRepository implements ServiceQuoteRepository {
 
   // Desfaz a reserva: o orçamento volta ao estado de antes dela (draft, sem OS).
   private unclaimSync(before: ServiceQuote): void {
-    const current = this.quotes.get(before.id);
-    if (!current) return;
-    this.quotes.set(before.id, { ...current, status: before.status, createdWorkOrderId: before.createdWorkOrderId, updatedAt: new Date() });
+    this.quotes.set(before.id, before);
   }
 
   async create(input: CreateServiceQuoteInput): Promise<ServiceQuote> {
-    if (this.hasActiveNaturalKey(input)) {
+    if ((input.clientActionId && input.createdBy &&
+      this.findClientAction(input.tenantId, input.createdBy, input.clientActionId)) || this.hasActiveNaturalKey(input)) {
       throw new ServiceQuoteError(
         409,
         "SERVICE_QUOTE_CONFLICT",
@@ -124,6 +134,7 @@ export class InMemoryServiceQuoteRepository implements ServiceQuoteRepository {
     const now = new Date();
     const quote: ServiceQuote = {
       ...input,
+      version: 1,
       id: randomUUID(),
       isActive: input.isActive ?? true,
       createdAt: now,
@@ -151,28 +162,43 @@ export class InMemoryServiceQuoteRepository implements ServiceQuoteRepository {
   }
 
   async findById(tenantId: string, serviceQuoteId: string): Promise<ServiceQuote | undefined> {
-    const quote = this.quotes.get(serviceQuoteId);
+    const quote = this.approvalsInFlight.get(serviceQuoteId)?.before ?? this.quotes.get(serviceQuoteId);
     return quote?.tenantId === tenantId ? quote : undefined;
   }
 
-  // CAS atômico (JS single-thread: sem `await` entre o read e o write → duas chamadas concorrentes
-  // NÃO se intercalam aqui). Só o 1º vencedor transita draft→approved; os demais veem status já
-  // mudado e recebem undefined.
-  async claimForApproval(tenantId: string, serviceQuoteId: string): Promise<ServiceQuote | undefined> {
-    const current = this.quotes.get(serviceQuoteId);
-    if (!current || current.tenantId !== tenantId) return undefined;
-    if (current.status !== "draft" || current.createdWorkOrderId) return undefined;
-    const claimed: ServiceQuote = { ...current, status: "approved", updatedAt: new Date() };
-    this.quotes.set(claimed.id, claimed);
-    return claimed;
+  async findByClientActionId(tenantId: string, createdBy: string, clientActionId: string): Promise<ServiceQuote | undefined> {
+    return this.findClientAction(tenantId, createdBy, clientActionId);
+  }
+
+  private findClientAction(tenantId: string, createdBy: string, clientActionId: string): ServiceQuote | undefined {
+    return [...this.quotes.values()].find((quote) =>
+      quote.tenantId === tenantId && quote.createdBy === createdBy && quote.clientActionId === clientActionId);
+  }
+
+  async setShareToken(tenantId: string, serviceQuoteId: string, token: string): Promise<ServiceQuote | undefined> {
+    await this.approvalsInFlight.get(serviceQuoteId)?.done;
+    const quote = this.quotes.get(serviceQuoteId);
+    if (!quote || quote.tenantId !== tenantId || quote.status === "void" || quote.shareToken) return undefined;
+    const updated = { ...quote, shareToken: token, updatedAt: new Date() };
+    this.quotes.set(serviceQuoteId, updated);
+    return updated;
+  }
+
+  reject(input: RejectServiceQuoteInput): Promise<ServiceQuote | undefined> {
+    return this.update({ ...input, expectedStatus: "draft", status: "rejected" });
   }
 
   async update(input: UpdateServiceQuoteInput): Promise<ServiceQuote | undefined> {
-    const current = await this.findById(input.tenantId, input.serviceQuoteId);
-    if (!current) return undefined;
+    await this.approvalsInFlight.get(input.serviceQuoteId)?.done;
+    const current = this.quotes.get(input.serviceQuoteId);
+    if (!current || current.tenantId !== input.tenantId ||
+      current.status !== input.expectedStatus || current.version !== input.expectedVersion ||
+      (input.status === "rejected" && current.createdWorkOrderId)) return undefined;
 
     const updated: ServiceQuote = {
       ...current,
+      ...input.fields,
+      version: current.version + 1,
       ...definedFields({
         quantity: input.quantity,
         frozenTotal: input.frozenTotal,
@@ -183,7 +209,9 @@ export class InMemoryServiceQuoteRepository implements ServiceQuoteRepository {
         issuedAt: input.issuedAt,
         validUntil: input.validUntil,
         createdWorkOrderId: input.createdWorkOrderId,
-        shareToken: input.shareToken,
+        rejectionReason: input.rejectionReason,
+        rejectedAt: input.rejectedAt,
+        rejectedBy: input.rejectedAt ? input.updatedBy : undefined,
         updatedBy: input.updatedBy,
       }),
       updatedAt: new Date(),
@@ -216,7 +244,9 @@ export class InMemoryServiceQuoteRepository implements ServiceQuoteRepository {
   }
 
   private sorted(): ServiceQuote[] {
-    return [...this.quotes.values()].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+    return [...this.quotes.values()]
+      .map((quote) => this.approvalsInFlight.get(quote.id)?.before ?? quote)
+      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
   }
 }
 

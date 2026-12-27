@@ -118,7 +118,7 @@ function issueHarness() {
   const active = { status: "ACTIVE", approvedBy: who.userId, approvedAt: new Date() };
   const classification = { ...active, id: randomUUID(), serviceCode: "06.04", description: "Remoção", isCte: false };
   const taxRule = { ...active, id: randomUUID(), yardId, scopeType: "YARD", taxLevel: "MUNICIPAL", regime: "1", ratePercent: "5", taxCode: "ISS" };
-  const issuer = { ...active, id: randomUUID(), issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/ensaio" };
+  const issuer = { ...active, id: randomUUID(), issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/ensaio" };
   const role = {
     role: "OWNER", partyId: randomUUID(), effectiveAt: new Date(),
     snapshot: {

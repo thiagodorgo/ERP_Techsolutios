@@ -110,7 +110,7 @@ async function semear(tenantId: string, valor: number) {
     issue_date: "2026-01-10",
   });
   await financial.entries.createMemoryFinancialEntryService().create(ctx, { account_id: account.id, direction: "in", amount: valor / 4, payment_method: "pix" });
-  await financial.cheques.createMemoryChequeService().create(ctx, { direction: "received", cheque_number: "1", bank: "B", amount: valor / 2, account_id: account.id });
+  await financial.cheques.createMemoryChequeService().create(ctx, { direction: "received", cheque_number: "1", bank: "B", amount: valor / 2, account_id: account.id, is_sight: true });
 }
 
 async function gestorDeTres(c: Cenario) {

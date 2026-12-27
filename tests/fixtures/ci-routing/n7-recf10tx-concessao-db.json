@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-recf10tx-concessao-db.test.ts",
+  "destination": "postgres",
+  "reason": "A revogação, a desativação de pátio e as edições cruzadas usam transações distintas do PostgreSQL."
+}

@@ -8,7 +8,7 @@ export type SettlementBatchPart = {
   readonly paymentMethod: FinancialEntryPaymentMethod;
   readonly accountId: string;
   readonly financialCategoryId?: string;
-  readonly cheque?: { readonly bank: string; readonly chequeNumber: string; readonly dueDate?: Date };
+  readonly cheque?: { readonly bank: string; readonly chequeNumber: string; readonly dueDate?: Date; readonly isSight: boolean };
 };
 
 export type SettlementBatchTitle = {

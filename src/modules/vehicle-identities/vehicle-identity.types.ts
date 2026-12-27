@@ -179,8 +179,16 @@ export class VehicleIdentityError extends Error {
     readonly code: string,
     readonly reason: string,
     message: string,
+    readonly existingIdentityId?: string,
   ) {
     super(message);
     this.name = "VehicleIdentityError";
+  }
+}
+
+export class DuplicateVehicleIdentityError extends Error {
+  constructor(readonly existingIdentityId: string) {
+    super("duplicate vehicle identity");
+    this.name = "DuplicateVehicleIdentityError";
   }
 }

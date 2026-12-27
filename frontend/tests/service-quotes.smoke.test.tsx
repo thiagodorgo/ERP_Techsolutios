@@ -109,14 +109,14 @@ test("orçamentos esconde 'Novo orçamento' sem permissão de criação", async 
   assert.doesNotMatch(html, /Novo orçamento/);
 });
 
-test("modal de criação mostra origem do preço (Tarifa/Manual) e serviço obrigatório", async () => {
+test("modal de criação mostra origem do preço (Tarifa/Manual), serviço, veículo, pátio, origem e destino obrigatórios", async () => {
   const { ServiceQuoteFormModal } = await import("../src/modules/registry/service-quotes/components/ServiceQuoteFormModal");
   const html = renderToString(<ServiceQuoteFormModal context={{}} onClose={() => undefined} onSaved={() => undefined} />);
   assert.match(html, /Novo orçamento/);
   assert.match(html, /Origem do preço/);
   assert.match(html, /Tarifa publicada/);
   assert.match(html, /Manual/);
-  assert.match(html, /Serviço/);
+  for (const label of ["Serviço", "Placa", "Cor", "Modelo", "Proprietário", "Pátio responsável", "Endereço de origem", "Endereço de destino"]) assert.ok(html.includes(`${label} *`), label);
 });
 
 // Veto cognicao-visual (ciclo 1) — serviço/OS/cliente viram SELECTS de rótulo humano (mata o input de
@@ -155,7 +155,7 @@ test("getServiceQuoteStatusLabel/Tone traduz e colore por situação", async () 
   );
   assert.equal(getServiceQuoteStatusLabel("draft"), "Rascunho");
   assert.equal(getServiceQuoteStatusLabel("approved"), "Aprovado");
-  assert.equal(getServiceQuoteStatusLabel("rejected"), "Rejeitado");
+  assert.equal(getServiceQuoteStatusLabel("rejected"), "Recusado");
   assert.equal(getServiceQuoteStatusLabel("void"), "Anulado");
   assert.equal(getServiceQuoteStatusTone("approved"), "success");
   assert.equal(getServiceQuoteStatusTone("rejected"), "danger");
@@ -169,24 +169,52 @@ test("getServiceQuotePriceSourceLabel traduz origem", async () => {
   assert.equal(getServiceQuotePriceSourceLabel("manual"), "Manual");
 });
 
-test("validateServiceQuote exige serviço", async () => {
-  const { validateServiceQuote } = await import("../src/modules/registry/service-quotes/service-quotes.adapter");
-  const errors = validateServiceQuote({ serviceCatalogId: "", priceSource: "tariff" });
-  assert.equal(errors.some((e) => e.field === "serviceCatalogId"), true);
+const FORM_MODEL = "../src/modules/registry/service-quotes/service-quote-form.model";
+
+test("validateQuoteForm exige serviço", async () => {
+  const { validateQuoteForm, EMPTY_QUOTE_FORM } = await import(FORM_MODEL);
+  assert.ok(validateQuoteForm(EMPTY_QUOTE_FORM).serviceCatalogId);
+  assert.equal(validateQuoteForm({ ...EMPTY_QUOTE_FORM, serviceCatalogId: "svc" }).serviceCatalogId, undefined);
 });
 
-test("validateServiceQuote exige valor unitário no preço manual", async () => {
-  const { validateServiceQuote } = await import("../src/modules/registry/service-quotes/service-quotes.adapter");
-  const missing = validateServiceQuote({ serviceCatalogId: "svc", priceSource: "manual" });
-  assert.equal(missing.some((e) => e.field === "unitPrice"), true);
-  const ok = validateServiceQuote({ serviceCatalogId: "svc", priceSource: "manual", unitPrice: 10 });
-  assert.equal(ok.some((e) => e.field === "unitPrice"), false);
+test("validateQuoteForm exige valor unitário no preço manual, e o ponto de milhar não vira decimal", async () => {
+  const { validateQuoteForm, EMPTY_QUOTE_FORM, parseDecimal } = await import(FORM_MODEL);
+  const manual = { ...EMPTY_QUOTE_FORM, serviceCatalogId: "svc", priceSource: "manual" };
+  for (const unitPrice of ["", "abc", "-1", "10,999", "99999999999"]) assert.ok(validateQuoteForm({ ...manual, unitPrice }).unitPrice, unitPrice);
+  assert.equal(validateQuoteForm({ ...manual, unitPrice: "10" }).unitPrice, undefined);
+  assert.deepEqual(["1.500", "1.500,50", "1500,5", "1500.50"].map(parseDecimal), [1500, 1500.5, 1500.5, 1500.5]);
 });
 
-test("validateServiceQuote rejeita quantidade <= 0", async () => {
-  const { validateServiceQuote } = await import("../src/modules/registry/service-quotes/service-quotes.adapter");
-  const errors = validateServiceQuote({ serviceCatalogId: "svc", priceSource: "tariff", quantity: 0 });
-  assert.equal(errors.some((e) => e.field === "quantity"), true);
+test("validateQuoteForm rejeita quantidade <= 0", async () => {
+  const { validateQuoteForm, EMPTY_QUOTE_FORM } = await import(FORM_MODEL);
+  for (const quantity of ["0", "0,00", "-2", "x", ""]) assert.ok(validateQuoteForm({ ...EMPTY_QUOTE_FORM, quantity }).quantity, quantity);
+  assert.equal(validateQuoteForm({ ...EMPTY_QUOTE_FORM, quantity: "1,5" }).quantity, undefined);
+});
+
+test("[R-A4] origem e destino por ponto no mapa: vale o par dentro da faixa; 0/0, metade e fora da faixa não", async () => {
+  const { validateQuoteForm, buildServiceQuoteBody, EMPTY_QUOTE_FORM } = await import(FORM_MODEL);
+  const at = (destinationLatitude: string, destinationLongitude: string) => validateQuoteForm({ ...EMPTY_QUOTE_FORM, destinationLatitude, destinationLongitude });
+  const ok = at("-23,55", "-46.63");
+  assert.deepEqual([ok.destinationAddress, ok.destinationLatitude, ok.destinationLongitude], [undefined, undefined, undefined]);
+  const body = buildServiceQuoteBody({ ...EMPTY_QUOTE_FORM, destinationLatitude: "-23,55", destinationLongitude: "-46.63" }, { clientActionId: "k" });
+  assert.deepEqual([body.destination_latitude, body.destination_longitude], [-23.55, -46.63]);
+  assert.ok(at("0", "0").destinationAddress, "0/0 não é destino");
+  assert.ok(at("91", "-46.63").destinationLatitude);
+  assert.ok(at("-23.55", "").destinationLongitude, "meio ponto não vale");
+  assert.ok(validateQuoteForm({ ...EMPTY_QUOTE_FORM, serviceLatitude: "1", serviceLongitude: "181" }).serviceLongitude);
+});
+
+test("mergeQuoteForm: o que a pessoa digitou fica; o que ela não tocou passa a ser o valor relido", async () => {
+  const { mergeQuoteForm, EMPTY_QUOTE_FORM } = await import(FORM_MODEL);
+  const merged = mergeQuoteForm({ ...EMPTY_QUOTE_FORM, vehiclePlate: "ABC1D23" }, EMPTY_QUOTE_FORM, { ...EMPTY_QUOTE_FORM, vehiclePlate: "ZZZ9Z99", vehicleColor: "Preta" });
+  assert.deepEqual([merged.vehiclePlate, merged.vehicleColor], ["ABC1D23", "Preta"]);
+});
+
+test("adaptServiceQuoteResponse aceita resposta sem os campos do orçamento completo", async () => {
+  const { adaptServiceQuoteResponse, formatQuotePlace } = await import("../src/modules/registry/service-quotes/service-quotes.adapter");
+  const row = adaptServiceQuoteResponse({ data: { id: "q1", serviceCatalogId: "svc", destinationLatitude: "" } })!;
+  assert.deepEqual([row.vehiclePlate, row.yardId, row.destinationLatitude, row.missingFields, row.rejectionReason], [null, null, null, [], null]);
+  assert.equal(formatQuotePlace(row, "destination"), "Não informado");
 });
 
 test("adaptServiceQuotesResponse aceita snake_case e emite DTO completo (B1)", async () => {
@@ -278,21 +306,10 @@ test("shortRef encurta UUID e formatQuantity usa pt-BR", async () => {
   assert.equal(formatQuantity(2), "2");
 });
 
-// ---------- B-SAN3-08 (item 40) — aprovar com destino: diálogo único, regra de destino, desfechos ----------
+// ---------- a decisão do orçamento: diálogo único e desfechos ----------
 
 const APPROVE_MODEL = "../src/modules/registry/service-quotes/service-quote-approve.model";
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-/i;
-const DESTINO_OBRIGATORIO = "Endereço de destino obrigatório para este serviço.";
-
-type ApprovePayloadSeen = Record<string, unknown>;
-function spyApprove(workOrderId: string | null = "wo-criada-1") {
-  const calls: ApprovePayloadSeen[] = [];
-  const approve = async (payload: ApprovePayloadSeen) => {
-    calls.push(payload);
-    return { workOrderId };
-  };
-  return { calls, approve };
-}
 
 // CE-G1 (a) fonte GERADA (varre frontend/src/** inteiro), (b) membro não previsto = NEGAR (só o arquivo da definição e o
 // diálogo podem chamar), (c) mutações M10a/M10b/M10c do plano (acrescentadas ao fim de QuoteTab.tsx e OrcamentosPage.tsx).
@@ -366,165 +383,48 @@ test("[G-APPROVE] só o diálogo chama approveServiceQuote, e só o service mont
   assert.deepEqual(rotaFora.map((r) => `${r.file}:${r.line}`), [], "rota de aprovação do orçamento montada fora do service");
 });
 
-test("[P2] serviço exige destino e o destino está vazio: approve não é chamado; com destino, é chamado com ele", async () => {
-  const { submitApprove } = await import(APPROVE_MODEL);
-  const spy = spyApprove();
-  const blocked = await submitApprove({ approve: spy.approve }, { destinationRule: "required" });
-  assert.equal(spy.calls.length, 0);
-  assert.ok(blocked.kind === "invalid" && blocked.errors.includes(DESTINO_OBRIGATORIO), JSON.stringify(blocked));
-
-  const sent = await submitApprove({ approve: spy.approve }, { destinationRule: "required", destinationAddress: "Oficina Central, 200" });
-  assert.equal(spy.calls.length, 1);
-  assert.equal(spy.calls[0].destinationAddress, "Oficina Central, 200");
-  assert.deepEqual(sent, { kind: "approved", workOrderId: "wo-criada-1" });
-});
-
-test("[R-A4] destino por pino, 0/0 e faixa", async () => {
-  const { submitApprove, buildServiceQuoteApproveBody } = await import(APPROVE_MODEL);
-  const pino = spyApprove();
-  const ok = await submitApprove(
-    { approve: pino.approve },
-    { destinationRule: "required", destinationLatitude: "-23.55", destinationLongitude: "-46.63" },
-  );
-  assert.equal(ok.kind, "approved");
-  assert.equal(pino.calls.length, 1, "só o pino válido basta como destino");
-  const body = buildServiceQuoteApproveBody(pino.calls[0]);
-  assert.equal(body.destinationLatitude, -23.55);
-  assert.equal(body.destinationLongitude, -46.63);
-
-  const zero = spyApprove();
-  const sentinela = await submitApprove({ approve: zero.approve }, { destinationRule: "required", destinationLatitude: "0", destinationLongitude: "0" });
-  assert.equal(zero.calls.length, 0, "0/0 não é destino");
-  assert.equal(sentinela.kind, "invalid");
-
-  const faixa = spyApprove();
-  const fora = await submitApprove({ approve: faixa.approve }, { destinationRule: "required", destinationLatitude: "91", destinationLongitude: "-46.63" });
-  assert.equal(faixa.calls.length, 0);
-  assert.ok(fora.kind === "invalid" && fora.errors.includes("Latitude do destino inválida."), JSON.stringify(fora));
-
-  const origem = spyApprove();
-  const origemFora = await submitApprove({ approve: origem.approve }, { destinationRule: "optional", serviceLongitude: "181" });
-  assert.equal(origem.calls.length, 0);
-  assert.ok(origemFora.kind === "invalid" && origemFora.errors.includes("Longitude inválida."), JSON.stringify(origemFora));
-});
-
-test("[R-A5] derivação da regra de destino: lançar e null viram unknown; a flag do serviço vira required ou optional", async () => {
-  const { loadDestinationRule } = await import(APPROVE_MODEL);
-  assert.equal(
-    await loadDestinationRule(async () => {
-      throw new Error("falha de leitura");
-    }),
-    "unknown",
-  );
-  assert.equal(await loadDestinationRule(async () => null), "unknown");
-  assert.equal(await loadDestinationRule(async () => ({ requiresDestination: true })), "required");
-  assert.equal(await loadDestinationRule(async () => ({ requiresDestination: false })), "optional");
-});
-
-test("[R-A5] unknown não bloqueia: sem destino, o approve é chamado e o servidor decide", async () => {
-  const { submitApprove } = await import(APPROVE_MODEL);
-  const spy = spyApprove();
-  const result = await submitApprove({ approve: spy.approve }, { destinationRule: "unknown" });
-  assert.equal(spy.calls.length, 1);
-  assert.equal(result.kind, "approved");
-});
-
-test("[R-A5] required bloqueia: sem destino, 0 chamadas e a mensagem do destino obrigatório", async () => {
-  const { submitApprove } = await import(APPROVE_MODEL);
-  const spy = spyApprove();
-  const result = await submitApprove({ approve: spy.approve }, { destinationRule: "required", serviceAddress: "Rua da Coleta, 10" });
-  assert.equal(spy.calls.length, 0);
-  assert.ok(result.kind === "invalid" && result.errors.includes(DESTINO_OBRIGATORIO), JSON.stringify(result));
-});
-
-test("[P3] 422 por reason: destino obrigatório, vencido e sem itens têm cada um a sua mensagem; a recusa por destino mantém o diálogo aberto", async () => {
+test("[R-A2] desfechos por status e reason, numa função só para aprovar, recusar e salvar", async () => {
   const { ApiError } = await import("../src/services/api/client");
-  const { approveErrorOutcome, submitApprove } = await import(APPROVE_MODEL);
-  assert.deepEqual(approveErrorOutcome(new ApiError(422, "Dados inválidos.", "WORK_ORDER_UNPROCESSABLE", "destination_required")), {
-    message: "Este serviço exige endereço de destino.",
-    action: "keep_open_require_destination",
-  });
-  assert.deepEqual(approveErrorOutcome(new ApiError(422, "Dados inválidos.", "SERVICE_QUOTE_UNPROCESSABLE", "quote_expired")), {
-    message: "Este orçamento está vencido. Atualize a validade antes de aprovar.",
-    action: "close_and_reload",
-  });
-  assert.deepEqual(approveErrorOutcome(new ApiError(422, "Dados inválidos.", "SERVICE_QUOTE_UNPROCESSABLE", "quote_empty")), {
-    message: "Este orçamento não tem itens com valor para aprovar.",
-    action: "close_and_reload",
-  });
-  const refused = await submitApprove(
-    {
-      approve: async () => {
-        throw new ApiError(422, "Dados inválidos.", "WORK_ORDER_UNPROCESSABLE", "destination_required");
-      },
-    },
-    { destinationRule: "unknown" },
-  );
-  assert.ok(refused.kind === "failed" && refused.outcome.action === "keep_open_require_destination", JSON.stringify(refused));
-});
-
-test("[R-A2] desfechos por status e reason: 409, 403, 404, outro 422, 5xx e rede", async () => {
-  const { ApiError } = await import("../src/services/api/client");
-  const { approveErrorOutcome } = await import(APPROVE_MODEL);
-  const naoConfirmada = "Não foi possível confirmar a aprovação. Antes de tentar de novo, confira na lista de ordens de serviço se a OS foi criada.";
+  const { quoteErrorOutcome } = await import(APPROVE_MODEL);
+  const naoConfirmada = "Não foi possível confirmar. Feche e confira a situação do orçamento antes de tentar de novo.";
   const casos: Array<[Error, string, string]> = [
-    [new ApiError(422, "x", "WORK_ORDER_UNPROCESSABLE", "invalid_service_reference"), "keep_open", "Não foi possível criar a ordem de serviço. Confira os endereços."],
-    [new ApiError(409, "x", "SERVICE_QUOTE_CONFLICT", "quote_already_approved"), "close_and_reload_notice", "Este orçamento já foi aprovado e já gerou uma ordem de serviço. A lista foi atualizada."],
-    [new ApiError(409, "x", "SERVICE_QUOTE_CONFLICT", "quote_not_approvable"), "close_and_reload", "Este orçamento não está mais em rascunho. A lista foi atualizada."],
-    [new ApiError(409, "x"), "close_and_reload", "Este orçamento não está mais em rascunho. A lista foi atualizada."],
-    [new ApiError(403, "x", "FORBIDDEN", "permission_required"), "blocked", "Você não tem permissão para aprovar orçamentos nesta organização."],
-    [new ApiError(404, "x", "SERVICE_QUOTE_NOT_FOUND", "not_found"), "close_and_reload", "Este orçamento não foi encontrado nesta organização. A lista foi atualizada."],
+    [new ApiError(409, "x", "SERVICE_QUOTE_CONFLICT", "quote_changed"), "reload_here", "Este orçamento mudou depois que você abriu. Confira os dados atualizados."],
+    [new ApiError(422, "x", "SERVICE_QUOTE_UNPROCESSABLE", "quote_expired"), "keep_open", "Este orçamento está vencido. Recuse e crie outro."],
+    [new ApiError(422, "x", "SERVICE_QUOTE_UNPROCESSABLE", "quote_empty"), "keep_open", "Este orçamento não tem valor para aprovar."],
+    [new ApiError(422, "x", "WORK_ORDER_UNPROCESSABLE", "invalid_service_reference"), "keep_open", "Não foi possível concluir. Confira os dados do orçamento."],
+    [new ApiError(409, "x", "SERVICE_QUOTE_CONFLICT", "quote_already_approved"), "close_and_reload", "Este orçamento já foi aprovado e já gerou uma ordem de serviço."],
+    [new ApiError(409, "x", "SERVICE_QUOTE_CONFLICT", "quote_not_approvable"), "close_and_reload", "Este orçamento não está mais em rascunho."],
+    [new ApiError(409, "x", "SERVICE_QUOTE_CONFLICT", "duplicate_quote_for_service"), "keep_open", "Já existe um orçamento ativo para esta ordem de serviço e este serviço."],
+    [new ApiError(503, "x", "WORK_ORDER_BUSY", "work_order_create_busy"), "keep_open", "O pátio ou o seu acesso está sendo alterado neste momento. Nada foi gravado. Tente de novo em instantes."],
+    [new ApiError(403, "x", "FORBIDDEN", "permission_required"), "blocked", "Você não tem permissão para decidir orçamentos nesta organização."],
+    [new ApiError(404, "x", "SERVICE_QUOTE_NOT_FOUND", "not_found"), "close_and_reload", "Este orçamento não foi encontrado nesta organização."],
     [new ApiError(500, "x"), "keep_open", naoConfirmada],
     [new Error("rede"), "keep_open", naoConfirmada],
   ];
   for (const [error, action, message] of casos) {
-    const outcome = approveErrorOutcome(error);
-    const status = (error as { status?: number }).status ?? "rede";
-    assert.deepEqual(outcome, { action, message }, `${status}/${(error as { reason?: string }).reason ?? "-"} → ${JSON.stringify(outcome)}`);
+    const outcome = quoteErrorOutcome(error);
+    assert.deepEqual(outcome, { action, message }, `${(error as { status?: number }).status ?? "rede"}/${(error as { reason?: string }).reason ?? "-"}`);
   }
 });
 
 test("[R-A2] envio duplo: o segundo envio em voo é ignorado e não chega ao servidor", async () => {
-  const { createApproveSubmitter } = await import(APPROVE_MODEL);
-  const calls: ApprovePayloadSeen[] = [];
-  const pending: Array<(value: { workOrderId: string | null }) => void> = [];
-  const submit = createApproveSubmitter({
-    approve: (payload: ApprovePayloadSeen) => {
-      calls.push(payload);
-      return new Promise<{ workOrderId: string | null }>((resolve) => pending.push(resolve));
-    },
+  const { createSubmitter } = await import(APPROVE_MODEL);
+  let calls = 0;
+  const pending: Array<(value: string) => void> = [];
+  const submit = createSubmitter(() => {
+    calls += 1;
+    return new Promise<string>((resolve) => pending.push(resolve));
   });
-  const input = { destinationRule: "optional" as const };
-  const first = submit(input);
-  const second = submit(input);
-  assert.equal(calls.length, 1, "o segundo envio chegou ao servidor");
+  const first = submit();
+  const second = submit();
+  assert.equal(calls, 1, "o segundo envio chegou ao servidor");
   assert.deepEqual(await second, { kind: "ignored" });
-  pending[0]({ workOrderId: "wo-1" });
-  assert.deepEqual(await first, { kind: "approved", workOrderId: "wo-1" });
-
-  const third = submit(input);
-  assert.equal(calls.length, 2, "depois de concluído, um novo envio volta a chamar");
-  pending[1]({ workOrderId: "wo-2" });
-  assert.deepEqual(await third, { kind: "approved", workOrderId: "wo-2" });
-});
-
-test("[R-A9] modo de acionamento vazio não bloqueia e não vai no corpo", async () => {
-  const { submitApprove, buildServiceQuoteApproveBody } = await import(APPROVE_MODEL);
-  const spy = spyApprove();
-  const result = await submitApprove({ approve: spy.approve }, { destinationRule: "optional" });
-  assert.equal(result.kind, "approved");
-  assert.equal(spy.calls.length, 1);
-  assert.equal("activationMode" in spy.calls[0], false);
-  assert.equal("activationMode" in buildServiceQuoteApproveBody(spy.calls[0]), false);
-
-  const espacos = spyApprove();
-  await submitApprove({ approve: espacos.approve }, { destinationRule: "optional", activationMode: "   " });
-  assert.equal(espacos.calls.length, 1);
-  assert.equal("activationMode" in buildServiceQuoteApproveBody(espacos.calls[0]), false);
-
-  const preenchido = spyApprove();
-  await submitApprove({ approve: preenchido.approve }, { destinationRule: "optional", activationMode: " guincho " });
-  assert.equal(buildServiceQuoteApproveBody(preenchido.calls[0]).activationMode, "guincho");
+  pending[0]("os-1");
+  assert.deepEqual(await first, { kind: "done", value: "os-1" });
+  const third = submit();
+  assert.equal(calls, 2, "depois de concluído, um novo envio volta a chamar");
+  pending[1]("os-2");
+  assert.deepEqual(await third, { kind: "done", value: "os-2" });
 });
 
 test("[acabamento] o aviso de sucesso da tela Orçamentos não imprime o identificador da OS e traz o link abrir OS", async () => {

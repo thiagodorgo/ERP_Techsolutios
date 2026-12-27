@@ -283,3 +283,41 @@ test("preentrada exige placa com conteudo normalizado mesmo com chassi", async (
     error instanceof ImpoundError && error.statusCode === 422 && error.reason === "creation_requirement_missing" && error.field === "vehicle_plate");
   assert.equal((await service.list(actor, {})).total, 0);
 });
+
+test("abertura comum rejeita cada criterio ausente sem gravar", async () => {
+  resetImpoundRuntimeForTests();
+  const service = createMemoryImpoundService();
+  const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read"] };
+  const full = { profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Preta", owner_name: "Pessoa Teste", removal_document_number: "123", yard_id: randomUUID() };
+  for (const field of ["owner_name", "vehicle_plate", "vehicle_model", "vehicle_color"]) {
+    await assert.rejects(() => service.create(actor, { ...full, [field]: "" }), (error: unknown) => error instanceof ImpoundError && error.reason === "creation_requirement_missing", field);
+  }
+  assert.equal((await service.list(actor, {})).total, 0);
+});
+
+test("edicao recebida recusa apagar os quatro criterios", async () => {
+  resetImpoundRuntimeForTests();
+  const service = createMemoryImpoundService();
+  const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read", "impound:transition"] };
+  const body = { vehicle_type_id: memoryVehicleTypeId(actor.tenantId), entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID() };
+  const process = await service.create(actor, body);
+  await service.transition(actor, process.id, { to: "RECEPTION" });
+  for (const field of ["owner_name", "vehicle_plate", "vehicle_model", "vehicle_color", "ownerName", "vehiclePlate", "vehicleModel", "vehicleColor"]) {
+    await assert.rejects(() => service.update(actor, process.id, { [field]: null }), (error: unknown) => error instanceof ImpoundError && error.reason === "creation_requirement_missing", field);
+  }
+});
+
+test("preentrada rejeita invisiveis, registra motivo e aceita reenvio idempotente", async () => {
+  resetImpoundRuntimeForTests();
+  const service = createMemoryImpoundService();
+  const actor: ImpoundActorContext = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["impound:create", "impound:read"] };
+  const body = { vehicle_type_id: memoryVehicleTypeId(actor.tenantId), entry_mode: "simple_preentry", owner_name: "Pessoa Teste", profile_id: randomUUID(), origin_authority: "Autoridade", vehicle_unidentified: false, vehicle_plate: "ABC1D23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Cor", removal_document_number: "123", yard_id: randomUUID(), client_action_id: randomUUID(), declared_entered_at: new Date().toISOString(), entry_date_reason: "Justificativa" };
+  await assert.rejects(() => service.create(actor, { ...body, owner_name: "\u200b" }), (error: unknown) => error instanceof ImpoundError && error.reason === "creation_requirement_missing");
+  const first = await service.openOrReplay(actor, body);
+  const second = await service.openOrReplay(actor, body);
+  assert.equal(second.replayed, true);
+  assert.equal(second.process.id, first.process.id);
+  assert.equal((await service.list(actor, {})).total, 1);
+  const event = (await service.listEvents(actor, first.process.id))[0];
+  assert.equal((event?.payload as { entryDate?: { reason?: string } }).entryDate?.reason, "Justificativa");
+});

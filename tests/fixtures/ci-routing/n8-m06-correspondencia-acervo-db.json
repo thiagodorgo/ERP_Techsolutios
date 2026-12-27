@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-m06-correspondencia-acervo-db.test.ts",
+  "destination": "postgres",
+  "reason": "A correspondência do acervo e o isolamento entre organizações dependem do banco."
+}

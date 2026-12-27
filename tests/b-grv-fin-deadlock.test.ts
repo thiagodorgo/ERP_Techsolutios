@@ -30,7 +30,7 @@ const INVENTARIO: Readonly<Record<string, number>> = {
   // Baixa agrupada (B-J4): período → títulos por id → caixas por id → contas por id → INSERT.
   "modules/financial-entries/financial-settlement-batch.service.ts · baixa": 1,
   // Quitação do pátio: processo → pátio → usuário → título → conta → INSERT.
-  "modules/charging/charge.service.ts · baixa": 1,
+  "modules/charging/charge.settlement-core.ts · baixa": 1,
   // Compensar e devolver cheque: título → cheque → conta → INSERT.
   "modules/cheques/cheque.service.ts · unidade": 1,
   // Saída de caixa (B-CAIXA-SAIDAS): limite → usuário → período → caixa → pátio → pedido → conta → INSERT. O caixa vem antes do

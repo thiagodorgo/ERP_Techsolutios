@@ -2,6 +2,7 @@
 // reparo, a saída para outro destino, a reciclagem, a anulação do cadastro e a troca de pátio pela vaga. Passam a saída
 // por ordem judicial e a do veículo leiloado. Suíte em MEMÓRIA (lógica, HTTP e ordem das recusas); a prova da regra no
 // banco (SQL cru, papel sem bypass, corrida) mora em b-fecha-patio-renajud-db.test.ts.
+import { LEITOR_DA_EMPRESA_INTEIRA } from "./helpers/whole-company-access.js";
 import assert from "node:assert/strict";
 import { releaseRecipientStart } from "./helpers/f22-start-fixture.js";
 import { randomUUID } from "node:crypto";
@@ -26,6 +27,7 @@ import {
   type AuctionEligibilityCandidateData,
 } from "../src/modules/auction/auction.service.js";
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
@@ -346,6 +348,8 @@ test("RENAJUD-12: reciclagem por sucata e por inservibilidade com Renajud ativo 
   resetAll();
   const tenantId = randomUUID();
   const who: AuctionActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition"] };
+  // B-SEG-RECORTE-PATIO F04a corte 2: as ações de leilão aplicam o alcance do ator — concessão ORGANIZATION (só preparação).
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: who.userId, actorUserId: who.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const auction = createMemoryAuctionService();
   // Congelado de verdade e com diária vencida: reciclar descongela e lança diária. É o efeito que a recusa não pode deixar.
   const frozenAt = new Date(Date.now() - 2 * DAY);
@@ -482,8 +486,9 @@ test("RENAJUD-21: Renajud ativo é apto e entra em lote com o alerta", async () 
   resetAll();
   const tenantId = randomUUID();
   const actor: AuctionActorContext = { tenantId, userId: randomUUID(), roles: [], permissions: ["auction:manage", "impound:read", "charging:project"] };
+  const enteredAt = new Date(Date.now() - 61 * DAY);
   const candidate = (...alerts: string[]): AuctionEligibilityCandidateData => ({
-    processId: randomUUID(), enteredAt: new Date(Date.now() - 61 * DAY), branchId: null, auctionEligibleDay: 60,
+    processId: randomUUID(), yardId: null, authorityId: randomUUID(), enteredAt, ownerArAt: enteredAt, branchId: null, auctionEligibleDay: 60,
     plate: "ABC-1234", vehicleLabel: "Fiat Uno", timezone: "America/Sao_Paulo",
     restrictionAlerts: alerts.map((type) => ({ type, label: type })), notificationTrailComplete: true, chainOk: true, hasActiveRelease: false,
   });
@@ -499,7 +504,7 @@ test("RENAJUD-21: Renajud ativo é apto e entra em lote com o alerta", async () 
     branchId: null, name: "Leilão de teste", auctionOn: new Date(`${new Date(Date.now() + 2 * DAY).toISOString().slice(0, 10)}T00:00:00.000Z`),
     edictOn: null, classification: "SCRAP", legacyClassificationLabel: null,
   });
-  const service = new AuctionEventService(repo, undefined, async () => [renajud, ...refused.map(([item]) => item)],
+  const service = new AuctionEventService(repo, LEITOR_DA_EMPRESA_INTEIRA, async () => [renajud, ...refused.map(([item]) => item)],
     async () => ({ projectionBalance: "180.00", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" }));
 
   const { items } = await service.listEligible(actor, event.id, { offset: 0, limit: 50 });

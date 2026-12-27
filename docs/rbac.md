@@ -199,6 +199,8 @@ Matriz backend aplicada:
 
 Permissoes tenant-scoped:
 
+- O papel `operator` recebe `work_orders:read`, `work_orders:create` e `work_orders:update` por padrao.
+
 - `work_orders:read`: listar, detalhar e consultar timeline de Ordens de Servico do tenant.
 - `work_orders:create`: criar Ordens de Servico.
 - `work_orders:update`: atualizar campos editaveis, sem alterar status.

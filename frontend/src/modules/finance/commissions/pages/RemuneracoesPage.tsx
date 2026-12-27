@@ -24,6 +24,7 @@ import {
 import { buildCommissionsKpiDetails } from "../commissions-kpi-detail";
 import type { CommissionSummaryItem, CommissionSummaryScope, ConferenceProfessional } from "../commissions.types";
 import { CommissionDetailDrawer } from "../components/CommissionDetailDrawer";
+import { PolicyFormModal } from "../components/PolicyFormModal";
 import { ConferenciaRemuneracoesView } from "../components/ConferenciaRemuneracoesView";
 import { RemuneracoesFilterModal } from "../components/RemuneracoesFilterModal";
 import { useCommissionsSummary } from "../useCommissionsSummary";
@@ -67,6 +68,7 @@ export function RemuneracoesPage() {
   const canReadAll = can("commissions:read");
   const canReadOwn = can("commissions:read_own");
   const canSettle = can("commissions:settle");
+  const canManagePolicy = can("commissions:manage_policy");
   const scope: CommissionSummaryScope | null = canReadAll ? "all" : canReadOwn ? "own" : null;
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -81,6 +83,8 @@ export function RemuneracoesPage() {
   const [conferenceProfile, setConferenceProfile] = useState<ConferenceProfessional | null>(null);
   // D-Ω4C-REM-MODAL — SÓ em Remunerações: o filtro abre AO ENTRAR (aberto no 1º render do escopo total).
   const [filterOpen, setFilterOpen] = useState(true);
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [createdPolicy, setCreatedPolicy] = useState<string | null>(null);
 
   const { summary, source, loading, error, refresh } = useCommissionsSummary(scope, from, to, canReadAll ? payeeId : "");
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
@@ -305,7 +309,23 @@ export function RemuneracoesPage() {
           onOpenDetail={setSelected}
           periodControls={periodControls}
           onOpenConference={() => setFilterOpen(true)}
+          onNewPolicy={canManagePolicy ? () => { setCreatedPolicy(null); setPolicyOpen(true); } : undefined}
         >
+          {createdPolicy ? (
+            <Alert title="Política criada" tone="info">
+              A política "{createdPolicy}" foi salva como rascunho.
+            </Alert>
+          ) : null}
+          {policyOpen ? (
+            <PolicyFormModal
+              context={context}
+              onClose={() => setPolicyOpen(false)}
+              onCreated={(name) => {
+                setPolicyOpen(false);
+                setCreatedPolicy(name);
+              }}
+            />
+          ) : null}
           {selected ? (
             <CommissionDetailDrawer
               key={[selected.id ?? "proprio", from, to].join(":")}
@@ -336,6 +356,7 @@ function RemuneracoesAllView({
   onOpenDetail,
   periodControls,
   onOpenConference,
+  onNewPolicy,
   children,
 }: {
   readonly summary: { items: CommissionSummaryItem[]; total: number; from: string; to: string };
@@ -349,6 +370,7 @@ function RemuneracoesAllView({
   readonly onOpenDetail: (payee: SelectedPayee) => void;
   readonly periodControls: ReactNode;
   readonly onOpenConference: () => void;
+  readonly onNewPolicy?: () => void;
   readonly children: ReactNode;
 }) {
   const displayName = useCallback((id: string) => resolveName(id) ?? "Operador", [resolveName]);
@@ -439,6 +461,11 @@ function RemuneracoesAllView({
         </div>
         <div className="work-orders-actions">
           {periodControls}
+          {onNewPolicy ? (
+            <Button type="button" onClick={onNewPolicy}>
+              Nova política de comissão
+            </Button>
+          ) : null}
           <Button type="button" variant="secondary" onClick={onOpenConference}>
             <ClipboardCheck size={16} aria-hidden /> Conferir remunerações
           </Button>

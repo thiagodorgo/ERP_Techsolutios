@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { env } from "../src/config/env.js";
 import { AuctionService } from "../src/modules/auction/auction.service.js";
+
+// B-SEG-RECORTE-PATIO F04a corte 2 — o portão de processo das 14 ações de leilão. Reciclagem direta ligada:
+// a trava global (assertDirectRecyclingEnabled, sem dado de processo) vem antes do portão e não vaza alcance.
+env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
 
 const tenantId = randomUUID();
 const processId = randomUUID();
@@ -52,4 +58,204 @@ test("T-F04a-SVC/eligibility: alcance só da autoridade do processo não vale co
   const service = new AuctionService({} as never, impound as never, later as never, notifications as never, later as never, later as never, later as never, later as never, later as never, later as never, undefined, reader);
   await assert.rejects(service.markEligible(actor, processId), (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 404 && (error as { reason?: string }).reason === "process_not_found");
   assert.deepEqual(calls, ["process"]);
+});
+
+// ── Corte 2: as 14 ações de leilão do processo ────────────────────────────────────────────────────────────────
+// Arnês de serviço: o repositório é um Proxy que registra QUALQUER acesso pós-portão e lança; as portas registram
+// e devolvem undefined. Assim "pátio B = 404 e zero escrita" vira calls == ["process"] (nenhum acesso de cobrança,
+// notificação, evento ou repositório depois do portão), e "pátio A chega à regra de negócio" vira erro não-portão
+// com toque pós-portão (ou 400/409/422 de validação/guarda de negócio).
+
+const authorityProfileId = randomUUID();
+
+type ErrorShape = { statusCode?: number; code?: string; reason?: string; message?: string };
+
+const shapeOf = (error: unknown): ErrorShape => {
+  const shape = error as ErrorShape;
+  return { statusCode: shape.statusCode, code: shape.code, reason: shape.reason, message: shape.message };
+};
+
+const isGateShape = (shape: ErrorShape): boolean =>
+  (shape.statusCode === 404 && shape.reason === "process_not_found") ||
+  (shape.statusCode === 503 && shape.reason === "scope_reader_unavailable");
+
+const rejectionShape = async (promise: Promise<unknown>): Promise<ErrorShape> => {
+  try {
+    await promise;
+  } catch (error) {
+    return shapeOf(error);
+  }
+  throw new Error("esperava-se uma recusa");
+};
+
+const makeProcess = (yardId: string, status: string) => ({
+  id: processId,
+  tenantId,
+  yardId,
+  profileId: authorityProfileId,
+  status,
+  custodySeqHead: 0,
+  vehiclePlate: "AAA0A00",
+  enteredAt: new Date("2026-01-05T10:00:00.000Z"),
+});
+
+const makeService = (calls: string[], process: unknown | null, scopeRows: readonly unknown[] | undefined): AuctionService => {
+  const impound = {
+    findProcessById: async () => { calls.push("process"); return process; },
+    getIntakeState: async () => { calls.push("intake"); return undefined; },
+  };
+  const repository = new Proxy({}, {
+    get: (_target, property) => () => { calls.push(`repo:${String(property)}`); throw new Error("business-reached"); },
+  });
+  const port = (name: string) => async () => { calls.push(`port:${name}`); return undefined; };
+  const notifications = async () => { calls.push("port:notifications"); return [] as never[]; };
+  const reader = scopeRows === undefined ? undefined : { listByUserForTenant: async () => scopeRows };
+  return new AuctionService(
+    repository as never,
+    impound as never,
+    port("profile") as never,
+    notifications as never,
+    port("chain") as never,
+    port("release") as never,
+    port("closeDailies") as never,
+    port("chargeState") as never,
+    port("inspection") as never,
+    port("removal") as never,
+    undefined,
+    reader as never,
+    port("ownerAr") as never,
+  );
+};
+
+type ActorLike = { tenantId: string; userId?: string };
+type ActionCase = {
+  action: string;
+  status: string;
+  invoke: (service: AuctionService, act: ActorLike, id: string) => Promise<unknown>;
+};
+
+const edictBody = { round_number: 1, classification: "CONSERVED", edict_reference: "ED-0001", published_at: "2026-01-15T10:00:00.000Z", business_days: 15 };
+
+const ACTIONS: readonly ActionCase[] = [
+  { action: "registerEdict", status: "AUCTION_ELIGIBLE", invoke: (s, a, id) => s.registerEdict(a, id, edictBody) },
+  { action: "reclassifyScrap", status: "AUCTION_ELIGIBLE", invoke: (s, a, id) => s.reclassifyScrap(a, id) },
+  { action: "reclassifyUnrecoverable", status: "AUCTION_ELIGIBLE", invoke: (s, a, id) => s.reclassifyUnrecoverable(a, id, { classification: "SCRAP", reason: "laudo tecnico" }) },
+  { action: "recordAttempt", status: "AUCTION_ELIGIBLE", invoke: (s, a, id) => s.recordAttempt(a, id, { round_number: 1 }) },
+  { action: "setAppraisal", status: "AUCTION_ELIGIBLE", invoke: (s, a, id) => s.setAppraisal(a, id, { round_number: 1, appraisal_amount: "1000.00", min_bid_amount: "500.00" }) },
+  { action: "prepareForAuction", status: "AUCTION_ELIGIBLE", invoke: (s, a, id) => s.prepareForAuction(a, id, { round_number: 1 }) },
+  { action: "lotForAuction", status: "AUCTION_PREP", invoke: (s, a, id) => s.lotForAuction(a, id, { round_number: 1 }) },
+  { action: "recordSale", status: "LOTTED", invoke: (s, a, id) => s.recordSale(a, id, { round_number: 1, winner_ref: "W-1", sold_amount: "1000.00", sale_note_reference: "NF-1" }) },
+  { action: "closeAuction", status: "AUCTIONED", invoke: (s, a, id) => s.closeAuction(a, id, { round_number: 1, payment_confirmed: true }) },
+  { action: "defaultAuction", status: "AUCTIONED", invoke: (s, a, id) => s.defaultAuction(a, id, { round_number: 1 }) },
+  { action: "reclaim", status: "LOTTED", invoke: (s, a, id) => s.reclaim(a, id, { reason: "reclamado pelo orgao", custody_seq: 0 }) },
+  { action: "recordDesertedAfterLot", status: "LOTTED", invoke: (s, a, id) => s.recordDesertedAfterLot(a, id, { round_number: 1, custody_seq: 0 }) },
+  { action: "relotForResale", status: "LOTTED", invoke: (s, a, id) => s.relotForResale(a, id, { round_number: 2, custody_seq: 0 }) },
+  { action: "withdrawSettled", status: "AUCTION_ELIGIBLE", invoke: (s, a, id) => s.withdrawSettled(a, id, {}) },
+];
+
+const yardAGrant = [{ scope_type: "YARD", yard_id: yardA }];
+const authorityGrant = [{ scope_type: "AUTHORITY", jurisdiction_profile_id: authorityProfileId }];
+const organizationGrant = [{ scope_type: "ORGANIZATION" }];
+
+const assertBusinessReached = async (promise: Promise<unknown>, calls: readonly string[], label: string): Promise<void> => {
+  const shape = await rejectionShape(promise);
+  assert.ok(!isGateShape(shape), `${label}: pátio autorizado recebeu erro de portão ${JSON.stringify(shape)}`);
+  const touchedBusiness = calls.some((call) => call !== "process");
+  const businessStatus = shape.statusCode === 400 || shape.statusCode === 409 || shape.statusCode === 422;
+  assert.ok(touchedBusiness || businessStatus, `${label}: nenhuma regra de negócio alcançada depois do portão (calls=${JSON.stringify(calls)}, shape=${JSON.stringify(shape)})`);
+};
+
+for (const { action, status, invoke } of ACTIONS) {
+  test(`T-F04a-SVC/${action} pátio B: 404 e zero leitura ou escrita`, async () => {
+    const calls: string[] = [];
+    const service = makeService(calls, makeProcess(yardB, status), yardAGrant);
+    const shape = await rejectionShape(invoke(service, actor, processId));
+    assert.equal(shape.statusCode, 404, JSON.stringify(shape));
+    assert.equal(shape.reason, "process_not_found", JSON.stringify(shape));
+    assert.deepEqual(calls, ["process"]);
+  });
+
+  test(`T-F04a-SVC/${action} id inexistente: 404 idêntico ao de fora do alcance`, async () => {
+    const callsB: string[] = [];
+    const shapeB = await rejectionShape(invoke(makeService(callsB, makeProcess(yardB, status), yardAGrant), actor, processId));
+    assert.deepEqual(callsB, ["process"]);
+    const callsMissing: string[] = [];
+    const shapeMissing = await rejectionShape(invoke(makeService(callsMissing, null, yardAGrant), actor, processId));
+    assert.deepEqual(callsMissing, ["process"]);
+    assert.deepEqual(shapeMissing, shapeB);
+    assert.equal(shapeMissing.statusCode, 404);
+    assert.equal(shapeMissing.reason, "process_not_found");
+  });
+
+  test(`T-F04a-SVC/${action} sem leitor: 503 antes de qualquer consulta`, async () => {
+    const calls: string[] = [];
+    const service = makeService(calls, makeProcess(yardA, status), undefined);
+    const shape = await rejectionShape(invoke(service, actor, processId));
+    assert.equal(shape.statusCode, 503, JSON.stringify(shape));
+    assert.equal(shape.reason, "scope_reader_unavailable", JSON.stringify(shape));
+    assert.deepEqual(calls, []);
+  });
+
+  test(`T-F04a-SVC/${action} pátio A: alcança a regra de negócio`, async () => {
+    const calls: string[] = [];
+    const service = makeService(calls, makeProcess(yardA, status), yardAGrant);
+    await assertBusinessReached(invoke(service, actor, processId), calls, action);
+  });
+
+  test(`T-F04a-SVC/${action} só autoridade: 404, alcance de autoridade não substitui o pátio`, async () => {
+    const calls: string[] = [];
+    const service = makeService(calls, makeProcess(yardB, status), authorityGrant);
+    const shape = await rejectionShape(invoke(service, actor, processId));
+    assert.equal(shape.statusCode, 404, JSON.stringify(shape));
+    assert.equal(shape.reason, "process_not_found", JSON.stringify(shape));
+    assert.deepEqual(calls, ["process"]);
+  });
+
+  test(`T-F04a-SVC/${action} ORGANIZATION: alcance da organização inteira não muda`, async () => {
+    const calls: string[] = [];
+    const service = makeService(calls, makeProcess(yardB, status), organizationGrant);
+    await assertBusinessReached(invoke(service, actor, processId), calls, action);
+  });
+}
+
+// Fechamento: qualquer método público de AuctionService que recebe processId tem de passar por um portão de
+// alcance (o portão comum das 14 ações, o portão embutido do markEligible/get ou o portão da retirada).
+// Método novo sem portão = vermelho aqui.
+test("T-F04a-SVC/closure: todo método público que recebe processId passa pelo portão de alcance", () => {
+  const source = readFileSync(new URL("../src/modules/auction/auction.service.ts", import.meta.url), "utf8");
+  const start = source.indexOf("export class AuctionService");
+  const end = source.indexOf("export class AuctionEventService", start);
+  assert.ok(start >= 0 && end > start, "classe AuctionService não encontrada no fonte");
+  const classBody = source.slice(start, end);
+  const signature = /^ {2}(?:(?:private|public|static)\s+)*(?:async\s+)?([A-Za-z][A-Za-z0-9_]*)\s*\(/gm;
+  const keywords = new Set(["if", "for", "while", "switch", "catch", "try", "return", "constructor", "new", "do", "else"]);
+  const gateMarkers = ["assertAuctionProcessScope(", "requirePickupProcess(", "assertAuctionPickupScope(", "canAccessRequiredYard("];
+  const matches = [...classBody.matchAll(signature)].filter((match) => !keywords.has(match[1]!));
+  const publicWithProcess: string[] = [];
+  const ungated: string[] = [];
+  for (let index = 0; index < matches.length; index += 1) {
+    const match = matches[index]!;
+    const name = match[1]!;
+    const declaration = match[0];
+    const headerLine = classBody.slice(match.index, classBody.indexOf("\n", match.index!));
+    if (declaration.trimStart().startsWith("private") || !headerLine.includes("processId")) continue;
+    publicWithProcess.push(name);
+    const segmentEnd = index + 1 < matches.length ? matches[index + 1]!.index! : classBody.length;
+    const segment = classBody
+      .slice(match.index!, segmentEnd)
+      .split("\n")
+      .filter((line) => !/^\s*\/\//.test(line))
+      .join("\n");
+    if (!gateMarkers.some((marker) => segment.includes(marker))) ungated.push(name);
+  }
+  const expected = [
+    "get", "markEligible", "authorizePickup", "recordPickup", "replacePickupAuthorization",
+    "registerEdict", "reclassifyScrap", "reclassifyUnrecoverable", "recordAttempt", "setAppraisal",
+    "prepareForAuction", "lotForAuction", "recordSale", "closeAuction", "defaultAuction",
+    "reclaim", "recordDesertedAfterLot", "relotForResale", "withdrawSettled",
+  ];
+  for (const name of expected) {
+    assert.ok(publicWithProcess.includes(name), `método público com processId não enumerado: ${name} (encontrados: ${publicWithProcess.join(", ")})`);
+  }
+  assert.deepEqual(ungated, [], `métodos públicos com processId sem portão de alcance: ${ungated.join(", ")}`);
 });

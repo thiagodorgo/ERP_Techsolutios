@@ -19,6 +19,7 @@ import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.type
 // ausente na lista). Registro em `docs/revisoes/SAN3/B-SAN3-26-dev.md`.
 
 const PLACA = "ABC1D23";
+const VEICULO = { customerName: "Proprietário de teste", service_details: { plate: PLACA, vehicle: "Gol", color: "Prata" } };
 const DIGITOS_CERTOS = "23";
 // Sentinela de dígitos errados: letras que um UUID (hex) e uma data ISO nunca têm, para o teste de sigilo procurar
 // a cadeia no JSON inteiro sem falso positivo.
@@ -138,9 +139,13 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
       return id;
     },
     async osACaminho(corpo = { service_details: { plate: PLACA } }) {
-      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS SAN3-26", ...corpo } });
+      const detalhes = corpo.service_details as Record<string, unknown> | undefined;
+      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS SAN3-26", ...corpo, ...VEICULO, service_details: { ...VEICULO.service_details, ...detalhes } } });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       const id = criada.body.data.id as string;
+      // O chamado novo de reboque só nasce com placa; a OS sem placa é a antiga, e o cadastro dela fica como era no repositório.
+      const antiga = await workOrders.getMemoryWorkOrderRepositoryForTests().update({ tenantId: tenantA.id, workOrderId: id, serviceDetails: detalhes ?? {} } as never);
+      assert.ok(antiga, "a OS não foi encontrada no repositório de memória");
       const despacho = await req("/api/v1/operations/dispatches", {
         method: "POST",
         headers: hGestor,
@@ -783,7 +788,8 @@ test("L1b — o tipo do catálogo é resolvido UMA vez por catálogo distinto na
   const { InMemoryWorkOrderRepository } = await import("../src/modules/work-orders/work-order.repository.js");
   const catalogo = randomUUID();
   let chamadas = 0;
-  const service = new WorkOrderService(new InMemoryWorkOrderRepository(), {
+  const repositorio = new InMemoryWorkOrderRepository();
+  const service = new WorkOrderService(repositorio, {
     resolveServiceCatalog: async () => true,
     resolveServiceCatalogTypeInfo: async () => {
       chamadas += 1;
@@ -792,7 +798,12 @@ test("L1b — o tipo do catálogo é resolvido UMA vez por catálogo distinto na
   });
   const ator = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
   const itens = [];
-  for (let i = 0; i < 3; i += 1) itens.push(await service.create(ator, { title: `OS ${i}`, serviceCatalogId: catalogo }));
+  for (let i = 0; i < 3; i += 1) {
+    const criada = await service.create(ator, { ...VEICULO, title: `OS ${i}`, serviceCatalogId: catalogo });
+    const antiga = await repositorio.update({ tenantId: criada.tenantId, workOrderId: criada.id, serviceDetails: {} } as never);
+    assert.ok(antiga);
+    itens.push(antiga);
+  }
   chamadas = 0;
   const modos = await (service as any).describeCheckinForList(ator, itens);
   assert.equal(chamadas, 1, `o resolver foi chamado ${chamadas} vezes`);

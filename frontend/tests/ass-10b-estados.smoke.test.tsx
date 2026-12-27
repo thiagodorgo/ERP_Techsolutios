@@ -36,7 +36,7 @@ for (const letter of LETTERS) {
 }
 const noop = () => undefined;
 const handlers = { onTarget: noop, onToggleRow: noop, onClearTarget: noop, onMode: noop, onSearch: noop, onMonth: noop, onAction: noop, onRetrySeries: noop };
-const FULL = { importCosts: true, readImports: true, runAllocation: true, manageBilling: true };
+const FULL = { importCosts: true, readImports: true, runAllocation: true, manageBilling: true, createAdmin: true };
 
 /** O texto visível, sem o texto de escala dos eixos (`data-escala`, da biblioteca). */
 function visible(html: string): string {

@@ -14,7 +14,7 @@ import type {
   UpdateVehicleIdentityInput,
   VehicleIdentity,
 } from "./vehicle-identity.types.js";
-import { VehicleIdentityError } from "./vehicle-identity.types.js";
+import { DuplicateVehicleIdentityError, VehicleIdentityError } from "./vehicle-identity.types.js";
 
 export interface VehicleIdentityRepository {
   createIdentity(input: CreateVehicleIdentityInput): Promise<VehicleIdentity>;
@@ -62,6 +62,10 @@ export class InMemoryVehicleIdentityRepository implements VehicleIdentityReposit
   }> = [];
 
   async createIdentity(input: CreateVehicleIdentityInput): Promise<VehicleIdentity> {
+    if (!input.unidentified && input.plateKey) {
+      const existing = [...this.identities.values()].find((identity) => identity.tenantId === input.tenantId && identity.plateKey === input.plateKey && !identity.unidentified && identity.confidence !== "MERGED" && !identity.canonicalIdentityId);
+      if (existing) throw new DuplicateVehicleIdentityError(existing.id);
+    }
     const now = new Date();
     const identity: VehicleIdentity = {
       id: randomUUID(),
@@ -344,6 +348,11 @@ export class InMemoryVehicleIdentityRepository implements VehicleIdentityReposit
       updatedBy: input.seed?.updatedBy,
     });
     return { id: created.id, reused: false };
+  }
+
+  // Fixtures históricas podem conter duplicatas anteriores à validação de criação.
+  seedIdentityForTests(identity: VehicleIdentity): void {
+    this.identities.set(identity.id, identity);
   }
 
   // Helper SÓ de teste — simula um ImpoundProcess "linkado" a uma identidade (o módulo vehicle-identities não

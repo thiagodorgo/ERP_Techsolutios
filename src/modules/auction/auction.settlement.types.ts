@@ -135,6 +135,7 @@ export type DistributeSettlementInput = {
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // AUCTION_CLOSED
   readonly soldRound: number;
+  readonly saleOrigin?: string;
   readonly hammerCents: number;
   readonly allocations: readonly CascadeAllocation[]; // tiers (ordem §6º)
   readonly ownerBalanceCents: number;
@@ -180,4 +181,8 @@ export class AuctionSettlementError extends Error {
     super(message);
     this.name = "AuctionSettlementError";
   }
+}
+
+export function legacySaleSettlementError(): AuctionSettlementError {
+  return new AuctionSettlementError(409, "SETTLEMENT_GUARD_FAILED", "settlement_legacy_sale", "A venda importada não pode ser repartida.");
 }

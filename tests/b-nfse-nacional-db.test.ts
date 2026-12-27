@@ -1,0 +1,212 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import { Prisma } from "@prisma/client";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { PrismaFiscalDocumentRepository } from "../src/modules/fiscal/fiscal-document-prisma.repository.js";
+import type { ReserveFiscalDocumentInput } from "../src/modules/fiscal/fiscal-document.repository.js";
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { sweepTenant } from "./helpers/sweep-tenant.js";
+
+const connectionString = process.env.DATABASE_URL;
+
+const now = new Date("2026-12-27T12:00:00Z");
+
+
+async function seed(db: ReturnType<typeof createPrismaClient>, tenants: string[], count: number): Promise<ReserveFiscalDocumentInput[]> {
+  const tenant = await db.tenant.create({ data: { name: "Emissor sintético", slug: "dps-" + randomUUID() } });
+  const tenantId = tenant.id;
+  tenants.push(tenantId);
+  return withTenantRls(db, tenantId, async (tx) => {
+    const { id: actorId } = await tx.user.create({
+      data: { tenant_id: tenantId, name: "Operador sintético", email: randomUUID() + "@example.invalid", status: "active" },
+    });
+    const { id: yardId } = await tx.yard.create({
+      data: { tenant_id: tenantId, name: "Pátio sintético", address: "Rua Teste 1", city_ibge_code: "3550308" },
+    });
+    const profile = await tx.jurisdictionProfile.create({
+      data: { tenant_id: tenantId, name: "Perfil DPS", scope: "PUBLIC_AGREEMENT" },
+    });
+    const issuerSetting = await tx.tenantFiscalSetting.create({
+      data: {
+        tenant_id: tenantId, status: "ACTIVE", scope_type: "TENANT", issuer_document: "12345678000190",
+        issuer_municipality_code: "3550308", credential_secret_ref: "secret://fiscal/teste",
+        dps_series: "00023", created_by: actorId, approved_by: actorId, approved_at: now,
+      },
+    });
+    const classification = await tx.fiscalServiceClassification.create({
+      data: {
+        tenant_id: tenantId, description: "Remoção", service_code: "06.04", status: "ACTIVE",
+        is_withheld: false, is_cte: false, approved_by: actorId, approved_at: now, created_by: actorId, updated_by: actorId,
+      },
+    });
+    const rule = await tx.fiscalTaxRule.create({
+      data: {
+        tenant_id: tenantId, yard_id: yardId, scope_type: "YARD", tax_level: "MUNICIPAL", tax_code: "ISS",
+        rate_percent: new Prisma.Decimal(5), regime: "1", status: "ACTIVE",
+        approved_by: actorId, approved_at: now, created_by: actorId,
+      },
+    });
+    const inputs: ReserveFiscalDocumentInput[] = [];
+    for (let index = 0; index < count; index++) {
+      const [process] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason,
+          status, entered_at, yard_id, removal_document_number, custody_seq_head)
+        VALUES (${tenantId}::uuid, ${profile.id}::uuid, 'Autoridade sintética', true, 'Identificação pendente',
+          'RELEASED', ${now}, ${yardId}::uuid, ${"DPS-" + randomUUID()}, 0)
+        RETURNING id
+      `;
+      assert.ok(process);
+      const processId = process.id;
+      const { id: chargeId } = await tx.processCharge.create({
+        data: {
+          tenant_id: tenantId, process_id: processId, kind: "REMOVAL", description: "Remoção",
+          quantity: 1, unit_amount: "10.01", total_amount: "10.01", currency: "BRL", settled_at: now,
+        },
+      });
+      inputs.push({
+        tenantId, actorId, processId, chargeId, now, clientActionId: randomUUID(),
+        recipient: {
+          role: "OWNER", partyId: randomUUID(), displayName: "Tomador sintético", documentType: "CPF", documentKey: "39053344705",
+          street: "Rua Teste", number: "1", neighborhood: "Centro", city: "São Paulo", state: "SP", postalCode: "01001000", ibgeCode: "3550308",
+        },
+        classification: {
+          id: classification.id, tenantId, serviceCode: "06.04", description: "Remoção",
+          isWithheld: false, isCte: false, status: "ACTIVE", createdBy: actorId, createdAt: now,
+        },
+        taxRule: {
+          id: rule.id, tenantId, yardId, scopeType: "YARD", taxLevel: "MUNICIPAL", taxCode: "ISS",
+          ratePercent: "5", regime: "1", status: "ACTIVE", approvedBy: actorId, approvedAt: now, createdBy: actorId, createdAt: now,
+        },
+        issuerSetting: {
+          id: issuerSetting.id, tenantId, scopeType: "TENANT", issuerDocument: issuerSetting.issuer_document,
+          issuerMunicipalityCode: issuerSetting.issuer_municipality_code, credentialSecretRef: "secret://fiscal/teste",
+          dpsSeries: "00023", status: "ACTIVE", createdBy: actorId, createdAt: now,
+        },
+      });
+    }
+    return inputs;
+  });
+}
+
+test("T-NAC-02/07 PostgreSQL | vinte reservas simultâneas, replay, rollback e contadores por organização", {
+  skip: !connectionString && "Roda no job backend-postgres.",
+}, async () => {
+  assert.ok(connectionString);
+  const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
+  let role: EphemeralRole | undefined;
+
+  try {
+    const inputs = await seed(db, tenants, 21);
+    const firstBatch = inputs.slice(0, 20);
+    const [other] = await seed(db, tenants, 1);
+    assert.ok(other);
+    role = await createEphemeralRole(db, connectionString);
+    const repository = new PrismaFiscalDocumentRepository(role.client);
+    const results = await Promise.all(firstBatch.map((input) => repository.reserve(input)));
+    assert.equal(new Set(results.map(({ document }) => document.dpsId)).size, 20);
+    assert.deepEqual(results.map(({ document }) => Number(document.dpsNumber)).sort((a, b) => a - b),
+      Array.from({ length: 20 }, (_, index) => index + 1));
+    assert.ok(results.every(({ document, replayed }) => document.serviceSnapshot.amountCents === "1001" && !replayed));
+    assert.equal((await repository.reserve(other)).document.dpsNumber, "1");
+
+    const original = results[0]!;
+    const replay = await repository.reserve(firstBatch[0]!);
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.document.dpsId, original.document.dpsId);
+    assert.equal(replay.document.dpsNumber, original.document.dpsNumber);
+    assert.equal((await repository.findById(original.document.tenantId, original.document.id))?.dpsNumber, original.document.dpsNumber);
+    assert.equal(await repository.findById(other.tenantId, original.document.id), undefined);
+
+    const pending = inputs[20]!;
+    await assert.rejects(repository.reserve({
+      ...pending, classification: { ...pending.classification, id: randomUUID() },
+    }), { code: "P2003" });
+    assert.equal(await repository.findByCharge(pending.tenantId, pending.processId, pending.chargeId), undefined);
+    assert.equal((await repository.reserve(pending)).document.dpsNumber, "21");
+  } finally {
+    try {
+      await role?.drop();
+    } finally {
+      try {
+        for (const tenant of tenants) await sweepTenant(db, tenant, []);
+      } finally {
+        await db.$disconnect();
+      }
+    }
+  }
+});
+
+test("T-NAC-02 PostgreSQL | versão nova do emissor conserva a sequência fiscal 1, 2, 3", {
+  skip: !connectionString && "Roda no job backend-postgres.",
+}, async () => {
+  assert.ok(connectionString);
+  const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
+
+  try {
+    const [first, second, third, newSeries, newMunicipality, newIssuer] = await seed(db, tenants, 6);
+    assert.ok(first && second && third && newSeries && newMunicipality && newIssuer);
+    const { tenantId, actorId } = first;
+    const repository = new PrismaFiscalDocumentRepository(db);
+    let issuerSetting = first.issuerSetting;
+
+    async function replaceSetting(changes: Partial<Pick<typeof issuerSetting, "issuerDocument" | "issuerMunicipalityCode" | "dpsSeries">>) {
+      const next = { ...issuerSetting, ...changes };
+      const replacement = await withTenantRls(db, tenantId, async (tx) => {
+        await tx.tenantFiscalSetting.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: issuerSetting.id } },
+          data: { status: "RETIRED" },
+        });
+        return tx.tenantFiscalSetting.create({
+          data: {
+            tenant_id: tenantId, status: "ACTIVE", scope_type: "TENANT", supersedes_setting_id: issuerSetting.id,
+            issuer_document: next.issuerDocument, issuer_municipality_code: next.issuerMunicipalityCode,
+            dps_series: next.dpsSeries, credential_secret_ref: next.credentialSecretRef,
+            created_by: actorId, approved_by: actorId, approved_at: now,
+          },
+        });
+      });
+      issuerSetting = { ...next, id: replacement.id };
+      return issuerSetting;
+    }
+
+    const initial = await Promise.all([repository.reserve(first), repository.reserve(second)]);
+    assert.deepEqual(initial.map(({ document }) => document.dpsNumber).sort(), ["1", "2"]);
+    const replacement = await replaceSetting({});
+    const { document: continued } = await repository.reserve({ ...third, issuerSetting: replacement });
+    assert.equal(continued.dpsNumber, "3");
+    assert.equal(continued.issuerSettingId, replacement.id);
+    assert.equal(new Set([...initial.map(({ document }) => document.dpsId), continued.dpsId]).size, 3);
+
+    await assert.rejects(withTenantRls(db, tenantId, (tx) => tx.fiscalDocument.update({
+      where: { tenant_id_id: { tenant_id: tenantId, id: continued.id } },
+      data: { dps_id: initial[0]!.document.dpsId },
+    })), { code: "P2002" });
+
+    assert.equal((await repository.reserve({
+      ...newSeries, issuerSetting: await replaceSetting({ dpsSeries: "24" }),
+    })).document.dpsNumber, "1");
+    assert.equal((await repository.reserve({
+      ...newMunicipality, issuerSetting: await replaceSetting({ issuerMunicipalityCode: "3304557" }),
+    })).document.dpsNumber, "1");
+    assert.equal((await repository.reserve({
+      ...newIssuer, issuerSetting: await replaceSetting({ issuerDocument: "12345678000270" }),
+    })).document.dpsNumber, "1");
+
+    for (const { document } of initial) {
+      const stored = await repository.findById(tenantId, document.id);
+      assert.equal(stored?.dpsNumber, document.dpsNumber);
+      assert.equal(stored?.dpsId, document.dpsId);
+    }
+  } finally {
+    try {
+      for (const tenant of tenants) await sweepTenant(db, tenant, []);
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});

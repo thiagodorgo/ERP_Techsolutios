@@ -11,6 +11,7 @@ import { InMemoryStatementInvoiceRepository, type StatementInvoiceRepository } f
 import { billingHttpClientFromEnv } from "../providers/http/billing-http.client.js";
 import { createFocusNfeAdapter } from "../providers/invoice/focusnfe/index.js";
 import type { InvoiceProviderPort } from "../providers/invoice/invoice-provider.port.js";
+import { createStripeAdapter } from "../providers/payment/stripe/index.js";
 import { createAsaasAdapter } from "../providers/payment/asaas/index.js";
 import type { PaymentProviderPort } from "../providers/payment/payment-provider.port.js";
 import { missingFiscalFields } from "../providers/provider-config.service.js";
@@ -27,7 +28,9 @@ import { invoiceIntentsNow, invoiceProvidersOn, paymentProviderOn } from "./chan
 import { taxProfileFromSettings, type InvoiceIssueContextResolver } from "./invoice.dispatch.js";
 import { InMemoryOutboxRepository, type OutboxRepository } from "./outbox.repository.js";
 import { createPersistedDispatchAuditSink } from "./dispatch-audit.js";
+import { PATIO_CHARGE_PROVIDER } from "../../impound-payments/patio-charge.dispatch.js";
 import { createImpoundSettlementAdapter } from "../../impound-payments/impound-payment.provider-event.js";
+import { runImpoundPaymentExpiry } from "../../impound-payments/impound-payment.expiry.js";
 import { createPrismaImpoundPaymentRepository } from "../../impound-payments/impound-payment-prisma.repository.js";
 
 /** As portas dos provedores de PAGAMENTO ligados. Canal desligado ou cofre indisponível → nenhuma. B-ASS-08c1b (P4): o
@@ -37,6 +40,14 @@ export async function enabledPaymentPorts(vault: VaultRuntime): Promise<Record<s
   if (!on) return {};
   // Portão 1 + 1: só o Asaas tem adaptador ligado neste pacote (Mercado Pago é do B-ASS-15).
   return { asaas: createAsaasAdapter(billingHttpClientFromEnv(on.provider, on.environment), vault.vault) };
+}
+
+/** O pátio usa a conta Stripe da plataforma, com a configuração da rodada. */
+export async function enabledPatioPaymentPorts(vault: VaultRuntime): Promise<Record<string, PaymentProviderPort>> {
+  if (!env.BILLING_PROVIDERS_ENABLED || vault.vault.status() !== "available") return {};
+  const config = await vault.configs.get(PATIO_CHARGE_PROVIDER);
+  if (!config?.enabled) return {};
+  return { stripe: createStripeAdapter(billingHttpClientFromEnv(PATIO_CHARGE_PROVIDER, config.environment), vault.vault) };
 }
 
 /** B-ASS-08c1b (P4): o repositório do PEDIDO de cobrança, nos dois modos — a rota `/charge` chama só `requestChargeCreate`
@@ -194,10 +205,21 @@ async function listPlatformTenantIds(statements: StatementRepository): Promise<r
   return tenants.filter((tenant) => (tenant.slug ?? "").toLowerCase() !== "platform").map((tenant) => tenant.id);
 }
 
+async function createPatioDispatch(vault: VaultRuntime): Promise<ChannelDeps["patioDispatch"]> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return undefined;
+  const [{ prisma }, { PrismaPatioChargeRepository }, ports] = await Promise.all([
+    import("../../../database/prisma.js"),
+    import("../../impound-payments/patio-charge.prisma.js"),
+    enabledPatioPaymentPorts(vault),
+  ]);
+  return { repo: new PrismaPatioChargeRepository(prisma), ports };
+}
+
 /** Monta as dependências de UMA rodada de job (as portas refletem os provedores ligados AGORA). */
 export async function createChannelRuntime(): Promise<ChannelDeps> {
   const [vault, statements] = await Promise.all([createDefaultVaultRuntime(), createDefaultStatementRuntime()]);
   const repos = await repositories(statements.repository);
+  const patioDispatch = await createPatioDispatch(vault);
   const [ports, invoicePorts, invoiceIntents] = await Promise.all([enabledPaymentPorts(vault), enabledInvoicePorts(vault), invoiceIntentsNow(vault)]);
   // B-LEG-M03-06a — a perna do PÁTIO, só no modo `prisma` (na memória, ausente → `pending_reconciliation`). Fail-closed: o
   // adaptador resolve o vínculo interno, mas NÃO aplica enquanto a 05b não entregar `apply` — todo evento `patio:` validado
@@ -212,6 +234,7 @@ export async function createChannelRuntime(): Promise<ChannelDeps> {
   // predicado das portas (`invoiceIntentsNow`, `channel-state.ts`).
   return {
     ...repos,
+    ...(patioDispatch ? { patioDispatch } : {}),
     ports,
     invoicePorts,
     // R-PRF-1 + G12 (§11 (a) do conserto-c2): o cliente vem do PERFIL (`ensureCustomer`, fora de transação) e o id fica
@@ -230,6 +253,19 @@ export async function createChannelRuntime(): Promise<ChannelDeps> {
       ? createPersistedDispatchAuditSink((await import("../../../database/prisma.js")).prisma)
       : async () => {},
     // B-LEG-M03-06a — perna do pátio (fail-closed, só no modo prisma).
-    ...(impoundRepository ? { impoundPayments, resolveImpoundPaymentReference } : {}),
+    ...(impoundRepository ? {
+      impoundPayments,
+      resolveImpoundPaymentReference,
+      expireImpoundPayments: (tenantId, now) => runImpoundPaymentExpiry({
+        repo: impoundRepository,
+        resolvePort: async (intent) => {
+          if (intent.provider !== PATIO_CHARGE_PROVIDER || !env.BILLING_PROVIDERS_ENABLED || vault.vault.status() !== "available") return undefined;
+          const config = await vault.configs.get(PATIO_CHARGE_PROVIDER);
+          if (!config?.enabled) return undefined;
+          const { createStripeAdapter } = await import("../providers/payment/stripe/index.js");
+          return createStripeAdapter(billingHttpClientFromEnv(PATIO_CHARGE_PROVIDER, config.environment), vault.vault);
+        },
+      }, tenantId, now),
+    } : {}),
   };
 }

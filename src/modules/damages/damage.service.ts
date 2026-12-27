@@ -1,3 +1,4 @@
+import { responsibleAccess, type ResponsibleReferences } from "../operator-profiles/responsible-access.js";
 import { env } from "../../config/env.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { createDefaultOperatorProfileService } from "../operator-profiles/operator-profile.service.js";
@@ -14,6 +15,7 @@ import {
   type DamageAttachmentUpload,
 } from "./damage-attachment.storage.js";
 import { InMemoryDamageRepository, type DamageRepository } from "./damage.repository.js";
+import { assertDamageDiscountResponsibleAccess, damageNotFound } from "./damage-discount-access.js";
 import type {
   Damage,
   DamageActorContext,
@@ -78,15 +80,13 @@ export type DamageResponsibleStatementInput = {
  * - `resolveVehicle` validates the REQUIRED `vehicle_id` (400 invalid_vehicle_reference).
  * - `resolveWorkOrder` validates the OPTIONAL `work_order_id` (a WorkOrder). There is
  *   no hard FK: it is verified here as an in-tenant OS (400 invalid_work_order_reference).
- * - `resolveResponsible` (Ω4C PR-09) validates the OPTIONAL `responsible_operator_profile_id`
- *   (an operator_profile) → 400 invalid_operator_profile_reference cross-tenant.
+ * - responsibleAccess checks the owners of the current and proposed profiles together.
  * - the statement resolvers wire the INTERNAL PR-03 rail (createForSource/removeForSource/
  *   findActiveBySource) reused from the Multa (PR-07). No REST route is exposed for them.
  */
-export type DamageReferenceResolvers = {
+export type DamageReferenceResolvers = ResponsibleReferences & {
   readonly resolveVehicle?: (actor: DamageActorContext, id: string) => Promise<boolean>;
   readonly resolveWorkOrder?: (actor: DamageActorContext, id: string) => Promise<boolean>;
-  readonly resolveResponsible?: (actor: DamageActorContext, id: string) => Promise<boolean>;
   // B-FROTA-DANO-APROVACAO (CA-07) — retorna o `user_id` do PROFISSIONAL responsável (ou undefined quando
   // inexistente/cross-tenant): o motorista do próprio dano também não decide (403 damage_discount_own_debit).
   readonly resolveResponsibleUser?: (actor: DamageActorContext, id: string) => Promise<string | undefined>;
@@ -295,10 +295,12 @@ export class DamageService {
     const isSetOrChange = nextResponsible != null && nextResponsible !== current.responsibleOperatorProfileId;
     const isClear = nextResponsible === null && current.responsibleOperatorProfileId !== undefined;
 
-    // PRE-efeitos (antes de gravar): valida referência do motorista novo; NO LEGADO, limpar/trocar o motorista
+    // PRE-efeitos (antes de gravar): valida o alcance do motorista atual e do novo; NO LEGADO, limpar/trocar o motorista
     // retira o débito antigo sob a trava (settled → 409) mas NUNCA cria débito novo — débito só nasce na decisão.
+    if (isSetOrChange || isClear) {
+      await this.assertResponsibleReference(actor, nextResponsible ?? null, current.responsibleOperatorProfileId);
+    }
     if (isSetOrChange) {
-      await this.assertResponsibleReference(actor, nextResponsible as string);
       if (isLegacy && current.responsibleOperatorProfileId !== undefined) {
         await this.removeResponsibleStatementEffect(actor, current.id);
       }
@@ -406,8 +408,9 @@ export class DamageService {
     const decision = parseDiscountDecision(body.decision);
     const decidedStatus = decision === "charge" ? "approved" : "rejected";
 
-    // 2) 404 uniforme (outra organização ou inexistente).
+    // 2) Confere o alcance antes de expor o estado da decisão ou o extrato em um replay.
     const damage = await this.getEntity(actor, damageId);
+    await assertDamageDiscountResponsibleAccess(actor, this.references, damage.responsibleOperatorProfileId);
 
     // 3) Replay idempotente / conflito de ação (mesmo damageId já decidido).
     if (damage.discountStatus === "approved" || damage.discountStatus === "rejected") {
@@ -441,7 +444,6 @@ export class DamageService {
     }
 
     // 6/7) termos do cobrar ou motivo do não cobrar.
-    let operatorProfileId: string | undefined;
     let amount: number | undefined;
     let installmentTotal: number | undefined;
     let firstDueDate: Date | undefined;
@@ -462,7 +464,6 @@ export class DamageService {
       installmentTotal = parseResponsibleInstallmentTotal(rawInstallments);
       firstDueDate = parseResponsibleFirstDueDate(rawFirstDueDate) as Date;
       this.assertChargeable(damage.custoReal, amount);
-      operatorProfileId = damage.responsibleOperatorProfileId; // pending ⇒ motorista presente (CA-01/CA-02).
     } else {
       reason = parseDiscountReason(body.reason);
       if (reason.length < DAMAGE_DISCOUNT_REASON_MIN) {
@@ -480,7 +481,7 @@ export class DamageService {
       userId: actor.userId,
       actionId,
       decision,
-      operatorProfileId,
+      operatorProfileId: damage.responsibleOperatorProfileId,
       amount,
       installmentTotal,
       firstDueDate,
@@ -608,7 +609,7 @@ export class DamageService {
     const damage = await this.repository.findById(actor.tenantId, parseRequiredUuid(damageId, "damageId"));
 
     if (!damage) {
-      throw new DamageError(404, "DAMAGE_NOT_FOUND", "not_found", "Damage was not found.");
+      throw damageNotFound();
     }
 
     return damage;
@@ -662,13 +663,16 @@ export class DamageService {
     }
   }
 
-  // Ω4C PR-09 — o profissional responsável (operator_profile) deve existir no tenant (a FK composta RESTRICT
-  // é o backstop do banco → 23503; aqui é o pré-check → 400 cross-tenant, espelhando vehicle/work-order).
-  private async assertResponsibleReference(actor: DamageActorContext, operatorProfileId: string): Promise<void> {
-    const resolver = this.references.resolveResponsible;
-    const exists = resolver ? await resolver(actor, operatorProfileId) : false;
-
-    if (!exists) {
+  private async assertResponsibleReference(
+    actor: DamageActorContext,
+    next: string | null,
+    current?: string,
+  ): Promise<void> {
+    const access = await responsibleAccess(actor, this.references, next, current); // usuario-alvo=dano-responsavel
+    if (access === "visivel") {
+      throw new DamageError(403, "DAMAGE_FORBIDDEN", "target_not_manageable", "Esta pessoa está fora do seu alcance.");
+    }
+    if (access === "ausente") {
       throw new DamageError(
         400,
         "DAMAGE_INVALID",
@@ -921,16 +925,6 @@ function createDefaultReferenceResolvers(): DamageReferenceResolvers {
     resolveWorkOrder: async (actor, id) => {
       try {
         const service = await createDefaultWorkOrderService();
-        await service.get(actor, id);
-
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    resolveResponsible: async (actor, id) => {
-      try {
-        const service = await createDefaultOperatorProfileService();
         await service.get(actor, id);
 
         return true;

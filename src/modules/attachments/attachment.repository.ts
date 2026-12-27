@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import type { Attachment, CreateAttachmentInput, CustodyDocumentType } from "./attachment.types.js";
+import type { InMemoryFiscalManualDocumentRepository } from "../fiscal/fiscal-manual-document.repository.js";
 import {
   AttachmentError,
   CUSTODY_DOCUMENT_ENTITY_TYPE,
+  FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE,
   isCustodyDocumentType,
 } from "./attachment.types.js";
 import { selectStoredCustodyDocuments, type StoredCustodyDocument } from "../release/custody-document-proof.js";
@@ -20,6 +22,18 @@ export type CustodyDocumentMutationHandler = (mutation: CustodyDocumentMutation)
 /** O documento que sustenta uma autorização de saída fica enquanto ela valer. */
 export function attachmentSupportsRelease(): AttachmentError {
   return new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_supports_release", "This document supports a release approval and cannot be deleted.");
+}
+
+export function assertManualFiscalAttachmentStatus(status: string): void {
+  if (status !== "REGISTERED") {
+    throw new AttachmentError(409, "ATTACHMENT_CONFLICT", "entity_voided", "A nota anulada não pode receber arquivos.");
+  }
+}
+
+export function assertManualFiscalAttachmentCapacity(count: number): void {
+  if (count >= 4) {
+    throw new AttachmentError(409, "ATTACHMENT_CONFLICT", "attachment_limit_reached", "A nota aceita até quatro arquivos.");
+  }
 }
 
 export interface AttachmentRepository {
@@ -41,9 +55,27 @@ export interface AttachmentRepository {
 export class InMemoryAttachmentRepository implements AttachmentRepository {
   private readonly attachments = new Map<string, Attachment>();
 
-  constructor(private readonly onCustodyDocumentMutation?: CustodyDocumentMutationHandler) {}
+  constructor(
+    private readonly onCustodyDocumentMutation?: CustodyDocumentMutationHandler,
+    private readonly resolveManualDocuments = async (): Promise<InMemoryFiscalManualDocumentRepository> => {
+      const { getMemoryFiscalManualDocumentRepository } = await import("../fiscal/fiscal-manual-document.service.js");
+      return getMemoryFiscalManualDocumentRepository();
+    },
+  ) {}
 
   async createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined> {
+    if (input.entityType !== FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE) return this.insertAttachment(input);
+    const notes = await this.resolveManualDocuments();
+    return notes.withAttachmentTarget(input.tenantId, input.entityId, async (status) => {
+      if (!status) return undefined;
+      assertManualFiscalAttachmentStatus(status);
+      const files = await this.listAttachments(input.tenantId, input.entityType, input.entityId);
+      assertManualFiscalAttachmentCapacity(files.length);
+      return this.insertAttachment(input);
+    });
+  }
+
+  private async insertAttachment(input: CreateAttachmentInput): Promise<Attachment> {
     // Idempotência TENANT-SCOPED (§6 / RN-ANEXO-06): duplicado ativo com o mesmo client_action_id
     // (dentro do par entity_type/entity_id) → 409.
     if (

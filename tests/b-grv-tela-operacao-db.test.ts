@@ -281,12 +281,14 @@ if (!connectionString) {
     });
   }
 
-  test("T-TOP-03 tarifas: o gestor da filial A segue em 403 nas quatro rotas, com qualquer página, e o preço da filial B não muda", async () => {
+  test("T-TOP-03 tarifas: o gestor com a tela desligada recebe 403 nas quatro rotas, com qualquer página, e o preço da filial B não muda", async () => {
     const m = await mundo();
     const antes = await foto(m);
     for (const papel of GESTORES) {
       const quem = await pessoa(m, `tarifas-${papel.replaceAll("_", "-")}`, [papel], true);
       assert.ok(["tariffs:read", "tariffs:create", "tariffs:update", "screen:billing_catalog"].every((chave) => quem.permissoes.has(chave)));
+      await negar(m, quem, "screen:registry.tariffs");
+      await negar(m, quem, "screen:patios.tariffs");
       for (const local of [m.a, m.b, m.fora]) {
         for (const pagina of ["/cadastros/tarifas", "/patios/tarifas", undefined, "/pagina/que-nao-existe"]) {
           for (const [metodo, caminho, corpo] of [

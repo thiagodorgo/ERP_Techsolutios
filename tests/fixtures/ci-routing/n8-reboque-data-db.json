@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-reboque-data-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere no banco que a data esperada malformada impede a gravação da alteração."
+}

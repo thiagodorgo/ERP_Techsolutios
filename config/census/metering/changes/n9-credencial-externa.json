@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "n9-credencial-externa",
+  "reason": "Registra as credenciais de consulta externa, com tenant_id obrigatório e RLS forçado, no censo de medição.",
+  "decisionRef": "EMENDA-CONSULTA-EXTERNA-2612",
+  "operations": [
+    { "kind": "include", "table": "external_consultation_credentials" }
+  ]
+}

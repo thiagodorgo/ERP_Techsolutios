@@ -134,13 +134,15 @@ if (!connectionString) {
       };
       const newBranch = async (tenantId: string, code: string) =>
         (await admin.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, $2, $3) RETURNING id", tenantId, `Filial ${code}`, `${code}-${marca}`))[0]!.id;
-      const newYard = async (tenantId: string, branchId: string | null, label: string) =>
-        (await admin.$queryRawUnsafe<Array<{ id: string }>>(
-          "INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, $3, 'Rua Sintética, 1') RETURNING id",
-          tenantId,
-          branchId,
-          `Pátio ${label} ${marca}`,
-        ))[0]!.id;
+      const newYard = async (tenantId: string, branchId: string | null, label: string) => {
+        const account = await admin.financialAccount.create({ data: { tenant_id: tenantId, name: `Conta ${label} ${marca}` } });
+        const [yard] = await admin.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO yards (tenant_id, branch_id, name, address, financial_account_id)
+          VALUES (${tenantId}::uuid, ${branchId}::uuid, ${`Pátio ${label} ${marca}`}, 'Rua Sintética, 1', ${account.id}::uuid)
+          RETURNING id
+        `;
+        return yard!.id;
+      };
       // Processo em liberação STANDARD com uma remoção de R$ 100,00: devido 10_000 centavos (CA-05B-1).
       const newProcess = async (tenant: Tenant, yardId: string) => {
         const [proc] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
@@ -237,10 +239,11 @@ if (!connectionString) {
       );
       // `src/app.ts` monta o router de cobrança on-line sem resolvedor injetado (guarda T-F01-COMPOSE): o teste reproduz a
       // MESMA cadeia — JSON, ator + portão de módulo em /api/v1, ator + router — trocando só o resolvedor pelo serviço sobre o
-      // papel sem bypass. As três linhas são conferidas no fonte, para a réplica não divergir do app em silêncio.
+      // papel sem bypass. A rota de pagamento usa o parser estrito, assim como as outras rotas fora do POST de gestores.
       const appSource = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
       for (const line of [
-        'app.use(express.json({ limit: "2mb" }));',
+        'const strictJson = express.json({ limit: "2mb" });',
+        'return (isGroupManagerPost ? groupManagerJson : strictJson)(request, response, next);',
         'app.use("/api/v1", attachAuthenticatedActor(), createModuleGate(service));',
         'app.use("/api/v1", attachAuthenticatedActor(), createImpoundPaymentRouter());',
       ]) {

@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import type { AuthenticatedActor } from "../../src/modules/auth/types/auth.types.js";
 import { createPrismaClient } from "../../src/database/pg-connection.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -19,6 +20,14 @@ import { createPrismaClient } from "../../src/database/pg-connection.js";
 //     rodam FORA dela, onde a FK RESTRICT (links.identity_id → identities) IMPÕE a ordem
 //     (R-ciclo1, B-9: a frase anterior generalizava a disciplina para o teardown inteiro).
 // -----------------------------------------------------------------------------------------------
+
+export function jwtFixtureActor(
+  tenantId: string,
+  userId: string,
+  roles: readonly string[] = ["tenant_admin"],
+): AuthenticatedActor {
+  return { tenantId, userId, roles, email: userId + "@example.test", authType: "jwt" };
+}
 
 export type EphemeralRole = {
   readonly roleName: string;
@@ -330,6 +339,18 @@ export async function dropEphemeralRoleResilient(
   return { roleName, attempts, failures };
 }
 
+export async function grantRuntimeSequenceAccess(
+  tx: Prisma.TransactionClient,
+  roleName: string,
+  sequenceName?: string,
+): Promise<void> {
+  const identifier = (name: string) => `"${name.replaceAll('"', '""')}"`;
+  const target = sequenceName === undefined
+    ? "ALL SEQUENCES IN SCHEMA public"
+    : `SEQUENCE public.${identifier(sequenceName)}`;
+  await tx.$executeRawUnsafe(`GRANT USAGE, SELECT ON ${target} TO ${identifier(roleName)}`);
+}
+
 export async function createEphemeralRole(
   adminClient: PrismaClient,
   connectionString: string,
@@ -347,9 +368,7 @@ export async function createEphemeralRole(
     await tx.$executeRawUnsafe(
       `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${roleName}"`,
     );
-    await tx.$executeRawUnsafe(
-      `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${roleName}"`,
-    );
+    await grantRuntimeSequenceAccess(tx, roleName);
   });
 
   const client = criarCliente(

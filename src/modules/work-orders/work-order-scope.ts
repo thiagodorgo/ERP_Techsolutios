@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { PrismaWorkOrderRepository } from "./work-order-prisma.repository.js";
-import type { WorkOrderCreateUnit } from "./work-order-create-unit.js";
+import type { ConfirmCreationYardInput, WorkOrderCreateUnit } from "./work-order-create-unit.js";
 import type { WorkOrderRepository } from "./work-order.repository.js";
 
 // B-O6R-09 · fatia 6 (item fundido pelo dono, `D-PORTAO-3-RECOMENDACOES-1111` Q1 (c); emenda 1 §1.4 e emenda 1.1 EM1-07) —
@@ -42,4 +42,8 @@ export function workOrderRepositoryForScope(scope: WorkOrderWriteScope): WorkOrd
   }
 
   return scope.repository;
+}
+
+export function confirmYardInTx(tx: Prisma.TransactionClient, input: ConfirmCreationYardInput): Promise<void> {
+  return new PrismaWorkOrderRepository(tx).confirmCreationYard(input);
 }

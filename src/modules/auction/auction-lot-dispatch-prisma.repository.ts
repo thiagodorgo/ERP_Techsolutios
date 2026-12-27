@@ -5,15 +5,38 @@ import { RoleRepository } from "../core-saas/repositories/role.repository.js";
 import { UserPermissionGrantRepository } from "../core-saas/repositories/user-permission-grant.repository.js";
 import { UserRoleRepository } from "../core-saas/repositories/user-role.repository.js";
 import { PersistentAuthorizationService } from "../core-saas/services/persistent-authorization.service.js";
-import type {
-  AuctionLotDispatchCreateInput,
-  AuctionLotDispatchCreateResult,
-  AuctionLotDispatchListItem,
-  AuctionLotDispatchRecord,
-  AuctionLotSendAttemptInput,
-  AuctionLotSendAttemptResult,
+import {
+  auctioneerNotFound,
+  type AuctionLotDispatchCreateInput,
+  type AuctionLotDispatchCreateResult,
+  type AuctionLotDispatchListItem,
+  type AuctionLotDispatchRecord,
+  type AuctionLotSendAttemptInput,
+  type AuctionLotSendAttemptResult,
+  type DispatchAuctioneer,
 } from "./auction-lot-dispatch.types.js";
+import { AuctionError } from "./auction.types.js";
 import type { AuctionLotDispatchRepository } from "./auction-lot-dispatch.repository.js";
+
+function rethrowActiveDispatchConflict(error: unknown): never {
+  const failure = error as {
+    code?: string;
+    meta?: { code?: string; message?: string; driverAdapterError?: { cause?: {
+      originalCode?: string;
+      originalMessage?: string;
+      constraint?: { fields?: string[] };
+    } } };
+  } | null;
+  const meta = failure?.meta;
+  const cause = meta?.driverAdapterError?.cause;
+  const fields = cause?.constraint?.fields;
+  if (failure?.code === "P2010" && (cause?.originalCode ?? meta?.code) === "23505" &&
+      (fields?.length === 2 && fields.includes("tenant_id") && fields.includes("event_id") ||
+       (cause?.originalMessage ?? meta?.message)?.includes('"auction_lot_dispatches_active_event_key"'))) {
+    throw new AuctionError(409, "AUCTION_LOT_DISPATCH_EXISTS", "lot_dispatch_already_exists", "An active dispatch already exists for this event.");
+  }
+  throw error;
+}
 
 // B-LEG-M06-09 (F1) — implementação Prisma do repositório de dispatch.
 // Todos os acessos rodam dentro de `withTenantRls` (GUC `app.current_tenant_id` setado ANTES de
@@ -34,24 +57,33 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
     });
   }
 
-  async findAuctioneer(tenantId: string, auctioneerId: string): Promise<{ id: string; email: string | null } | undefined> {
+  async findAuctioneer(tenantId: string, auctioneerId: string): Promise<DispatchAuctioneer | undefined> {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const rows = await tx.$queryRaw<Array<{ id: string; email: string | null }>>`
-        SELECT a.id::text AS id, a.email AS email
+      const rows = await tx.$queryRaw<Array<{ id: string; branch_id: string | null; email: string | null; status: string }>>`
+        SELECT a.id::text AS id, a.branch_id::text AS branch_id, a.email, a.status
         FROM official_auctioneers a
         WHERE a.tenant_id = ${tenantId}::uuid AND a.id = ${auctioneerId}::uuid
       `;
       const row = rows[0];
-      return row ? { id: row.id, email: row.email } : undefined;
+      return row ? { id: row.id, branchId: row.branch_id, email: row.email, status: row.status } : undefined;
     });
   }
 
-  // Uma transação só: cabeçalho + itens (snapshot dos lotes ativos) + outbox atômico. O outbox
-  // carrega o `idempotency_key` = `${eventId}:${auctioneerId}` (UNIQUE real na migração), então um
-  // segundo dispatch para o mesmo par viola a constraint e a transação INTEIRA volta (nada é
-  // gravado) — é isso que o T-01 prova (counts ficam 1/1/1 após a rejeição P2002).
+  // Cabeçalho, itens ativos e outbox são gravados ou desfeitos juntos.
   async createDispatch(input: AuctionLotDispatchCreateInput): Promise<AuctionLotDispatchCreateResult> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
+      // O bloqueio mantém a filial e a situação conferidas até o commit do envio.
+      const [auctioneer] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT a.id::text AS id
+        FROM official_auctioneers a
+        WHERE a.tenant_id = ${input.tenantId}::uuid
+          AND a.id = ${input.auctioneerId}::uuid
+          AND a.branch_id IS NOT DISTINCT FROM ${input.auctioneerSnapshot.branchId}::uuid
+          AND a.status = ${input.auctioneerSnapshot.status}
+        FOR SHARE
+      `;
+      if (!auctioneer) throw auctioneerNotFound();
+
       const inserted = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO auction_lot_dispatches
           (tenant_id, branch_id, event_id, auctioneer_id, recipient_email, status, version, created_by, updated_by)
@@ -63,20 +95,23 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
       `;
       const dispatchId = inserted[0]!.id;
 
-      await tx.$executeRaw`
+      const itemCount = await tx.$executeRaw`
         INSERT INTO auction_lot_dispatch_items (tenant_id, dispatch_id, lot_id)
         SELECT ${input.tenantId}::uuid, ${dispatchId}::uuid, l.id
         FROM auction_lots l
-        WHERE l.tenant_id = ${input.tenantId}::uuid AND l.event_id = ${input.eventId}::uuid AND l.withdrawn_at IS NULL
+        WHERE l.tenant_id = ${input.tenantId}::uuid AND l.event_id = ${input.eventId}::uuid AND l.status = 'PLANNED' AND l.withdrawn_at IS NULL
       `;
+      if (itemCount === 0) {
+        throw new AuctionError(409, "AUCTION_CONFLICT", "lot_without_vehicles", "The event has no active lots.");
+      }
 
       await tx.$executeRaw`
         INSERT INTO auction_lot_dispatch_outboxes (tenant_id, dispatch_id, idempotency_key, event_type)
-        VALUES (${input.tenantId}::uuid, ${dispatchId}::uuid, ${`${input.eventId}:${input.auctioneerId}`}, 'auction.lot_dispatch.created')
+        VALUES (${input.tenantId}::uuid, ${dispatchId}::uuid, ${`${dispatchId}:created`}, 'auction.lot_dispatch.created')
       `;
 
       return { id: dispatchId };
-    });
+    }).catch(rethrowActiveDispatchConflict);
   }
 
   async listDispatches(tenantId: string, eventId: string): Promise<readonly AuctionLotDispatchListItem[]> {
@@ -229,7 +264,7 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
          WHERE tenant_id=${input.tenantId}::uuid AND id=${input.dispatchId}::uuid
       `;
       return { attemptId, attemptNo };
-    });
+    }).catch(rethrowActiveDispatchConflict);
   }
 }
 

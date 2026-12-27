@@ -1,3 +1,4 @@
+import { createProviderRouter } from "./modules/provider-connections/provider.routes.js";
 import cors from "cors";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import helmet from "helmet";
@@ -24,6 +25,7 @@ import { createUserNameResolver } from "./modules/core-saas/users/user-name-reso
 import { createChecklistRouter } from "./modules/checklists/index.js";
 import { createSubscriptionBillingTenantRouter } from "./modules/subscription-billing/subscription-billing.tenant.routes.js";
 import { createSubscriptionBillingWebhookRouterForApp } from "./modules/subscription-billing/webhooks/webhook-runtime.js";
+import { EXTERNAL_CREDENTIAL_HEADER } from "./modules/external-vehicle-status/external-status.auth.js";
 import { BILLING_WEBHOOK_MOUNT_PATH, WEBHOOK_SECRET_HEADERS } from "./modules/subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 import { createCommissionRouter } from "./modules/commissions/index.js";
 import { createCustomerRouter } from "./modules/customers/index.js";
@@ -60,6 +62,7 @@ import { rejectPlatformIdentities } from "./modules/payouts/payout-platform-iden
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
 import { createImpoundRouter } from "./modules/impound/index.js";
 import { createAuthorityCredentialRouter, createAuthorityRemovalQueueRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
+import { createExternalCredentialRouter } from "./modules/external-vehicle-status/index.js";
 import type { AuthorityMobileAuthService } from "./modules/authority/index.js";
 import { createLetterCadastrosRouter } from "./modules/letter-cadastros/index.js";
 import { createChargeRouter } from "./modules/charging/index.js";
@@ -175,7 +178,14 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // porque a assinatura exige o corpo cru, e o pedido termina aqui (nunca chega ao log). Composição lazy em
   // webhooks/webhook-runtime.ts. git add src/app.ts, senão CI route_not_found.
   app.use(BILLING_WEBHOOK_MOUNT_PATH, createSubscriptionBillingWebhookRouterForApp());
-  app.use(express.json({ limit: "2mb" }));
+  const strictJson = express.json({ limit: "2mb" });
+  const groupManagerJson = express.json({ limit: "2mb", strict: false });
+  function parseRequestJson(request: Request, response: Response, next: NextFunction) {
+    const isGroupManagerPost = request.method === "POST"
+      && /^\/api\/v1\/platform\/billing\/economic-groups\/[^/]+\/managers\/?$/i.test(request.path);
+    return (isGroupManagerPost ? groupManagerJson : strictJson)(request, response, next);
+  }
+  app.use(parseRequestJson);
   // B-ASS-05 (S10/F3) — JSON malformado NÃO ecoa o corpo. O tratador padrão do Express imprime o trecho do corpo no
   // stderr em desenvolvimento, e o corpo de `PUT …/credentials` é o segredo do provedor. Responde 400 no envelope da
   // casa, sem `err.body`, em qualquer NODE_ENV. git add src/app.ts.
@@ -184,7 +194,11 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   const logger = createHttpLogger({
     // B-ASS-08b — o router do webhook tira os cabeçalhos de segredo antes de passar o pedido adiante (R-WH-7); a redação
     // aqui é a segunda linha de defesa, para qualquer caminho que chegue ao log com esses nomes.
-    redact: ["req.headers.authorization", ...WEBHOOK_SECRET_HEADERS.map((name) => `req.headers["${name}"]`)],
+    redact: [
+      "req.headers.authorization",
+      `req.headers["${EXTERNAL_CREDENTIAL_HEADER}"]`,
+      ...WEBHOOK_SECRET_HEADERS.map((name) => `req.headers["${name}"]`),
+    ],
   });
 
   app.use(logger);
@@ -322,6 +336,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // admins; SoD: NÃO manager/operator). A credencial é PRÓPRIA (≠ User do ERP); a AUTENTICAÇÃO da autoridade é o
   // BFF isolado (portal-app, /portal/v1/authority), NUNCA aqui. Paths /authority-credentials não colidem.
   app.use("/api/v1", attachAuthenticatedActor(), createAuthorityCredentialRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createExternalCredentialRouter());
   // B-LEG-M09-02 — unidades da autoridade (órgão/delegacia/UOP/setor): router PRÓPRIO, montado aqui e não dentro do router de
   // credenciais, para que os censos de pilha o percorram no nível 2. Permissões authority_units:* (já existentes).
   app.use("/api/v1", attachAuthenticatedActor(), createAuthorityUnitRouter());
@@ -396,6 +411,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createTeamRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFaqRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createReferenceDocumentRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createProviderRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialInstitutionRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldDispatchRouter(service));
   // J-MAPAS-7 — Índice de conclusão de OS por técnico. GET /operations/technician-performance: agregado

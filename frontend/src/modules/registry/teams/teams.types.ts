@@ -10,6 +10,7 @@ export type Team = {
   readonly name: string;
   readonly type: string;
   readonly leaderUserId: string | null;
+  readonly leaderOutsideScope?: boolean;
   readonly branchId: string | null;
   readonly status: string;
   readonly notes: string | null;

@@ -55,7 +55,7 @@ function chaves(modulos: readonly PlatformModule[]): string[] {
 async function criarOrganizacao(baseUrl: string, rotulo: string): Promise<string> {
   const resposta = await request(baseUrl, "/api/v1/platform/tenants", {
     method: "POST",
-    body: { name: `Organização Teste ${rotulo}`, group: { name: `Grupo Teste ${rotulo}` } },
+    body: { name: `Organização Teste ${rotulo}`, group: { name: `Grupo Teste ${rotulo}` }, admin: { name: "Admin da fixture", email: `admin-${rotulo}@example.invalid` } },
   });
   assert.equal(resposta.status, 201, JSON.stringify(resposta.body));
   return String(resposta.body.data.organization.id);
@@ -205,8 +205,8 @@ test("T7 — itens repetidos gravam uma vez só e a lista fica na ordem do catá
     "../src/modules/platform/platform-organizations.repository.js"
   );
   const repository = new InMemoryPlatformOrganizationsRepository();
-  const { service } = await arnesDeServico(repository);
-  const { organization } = await criarOrganizacaoNoServico(service, "t7");
+  const { service, groupId } = await arnesDeServico(repository);
+  const { organization } = await criarOrganizacaoNoServico(service, groupId, "t7");
 
   const modulos = await service.updateTenantModules(
     organization.id,
@@ -337,8 +337,8 @@ test("T11 — a mesma lista duas vezes responde 200 nas duas e registra UMA muda
       return resultado;
     },
   };
-  const { service } = await arnesDeServico(repository);
-  const { organization } = await criarOrganizacaoNoServico(service, "t11");
+  const { service, groupId } = await arnesDeServico(repository);
+  const { organization } = await criarOrganizacaoNoServico(service, groupId, "t11");
 
   const primeira = await service.updateTenantModules(organization.id, { enabledModules: ["work_orders"] }, ATOR);
   const depoisDaPrimeira = (await repository.findById(organization.id))?.updatedAt;
@@ -366,10 +366,11 @@ test("T12 — organização inexistente e id que não é UUID recebem 404 platfo
 
 async function criarOrganizacaoNoServico(
   service: PlatformOrganizationsService,
+  groupId: string,
   rotulo: string,
 ): Promise<{ readonly organization: { readonly id: string } }> {
   const criado = await service.createTenant(
-    { name: `Organização Teste ${rotulo} ${sufixo()}`, group: { name: `Grupo Teste ${rotulo} ${sufixo()}` } },
+    { name: `Organização Teste ${rotulo} ${sufixo()}`, group: { id: groupId } },
     ATOR,
   );
   return { organization: { id: criado.organization.id } };
@@ -438,7 +439,9 @@ async function arnesDeServico(repository: PlatformOrganizationsRepository) {
     },
     listTenantIds: async () => (await repository.list()).map((row) => row.id),
   };
-  const groups = new EconomicGroupsService(new InMemoryEconomicGroupsRepository(), directory);
+  const groupRepository = new InMemoryEconomicGroupsRepository();
+  const { id: groupId } = await groupRepository.createGroup({ name: `Grupo Teste ${sufixo()}`, createdBy: null, notes: null });
+  const groups = new EconomicGroupsService(groupRepository, directory);
   const service = new PlatformOrganizationsService(
     repository,
     groups,
@@ -450,7 +453,7 @@ async function arnesDeServico(repository: PlatformOrganizationsRepository) {
     },
   );
 
-  return { service, tenants };
+  return { service, tenants, groupId };
 }
 
 async function withApi(run: (baseUrl: string) => Promise<void>): Promise<void> {

@@ -98,6 +98,7 @@ export interface FinancialUowContext {
   // B-O6R-02 F5 (Ω6R-DIN-003) — cheques na MESMA unidade: clear/bounce fazem transição (CAS) +
   // lançamento + vínculo juntos; falha → o cheque volta ao estado anterior PELO BANCO (rollback).
   readonly cheques: ChequeRepository;
+  linkedAccountYardIds?(accountId: string): Promise<readonly string[]>;
   // B-SAN3-02 (D4, D-SAN3-02-TITULO-COMPLEMENTAR (3)) — itens do Financeiro da OS na MESMA unidade: o faturamento
   // trava os itens faturáveis (FOR UPDATE), cria o título e carimba os itens juntos; falha → nada persiste.
   readonly workOrderItems: WorkOrderFinancialItemRepository;
@@ -343,6 +344,7 @@ export const CHEQUE_REPO_KIND = {
   attachBounceEntry: "write",
   list: "read",
   findById: "read",
+  findByIdForUpdate: "read",
   findActiveByLinkedEntry: "read",
   // B-SAN3-12a (§4.2, R2-07) — o conjunto pendente do título: leitura; o re-check da baixa lê pela unidade.
   findPendingByTitle: "read",
@@ -616,6 +618,7 @@ function journaledCheques(base: InMemoryChequeRepository, journal: TenantRowJour
     },
     list: (input) => base.list(input),
     findById: (tenantId, chequeId) => base.findById(tenantId, chequeId),
+    findByIdForUpdate: (tenantId, chequeId) => base.findByIdForUpdate(tenantId, chequeId),
     findActiveByLinkedEntry: (tenantId, entryId) => base.findActiveByLinkedEntry(tenantId, entryId),
     findPendingByTitle: (tenantId, titleId) => base.findPendingByTitle(tenantId, titleId),
   };

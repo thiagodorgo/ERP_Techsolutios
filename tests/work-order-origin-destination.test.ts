@@ -36,6 +36,9 @@ function actor(tenantId: string = randomUUID()) {
   return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
 }
 
+// Reboque só nasce com proprietário, placa, modelo e cor.
+const VEICULO = { customerName: "Proprietário de teste", service_details: { plate: "ABC1D23", vehicle: "Gol", color: "Prata" } };
+
 function expect422DestinationRequired(error: unknown): true {
   const err = error as { statusCode?: number; reason?: string };
   assert.equal(err.statusCode, 422);
@@ -58,6 +61,7 @@ test("Ω3F-2a: CREATE persiste origem (service_*) e destino (destination_*) junt
   const manager = actor();
 
   const reboque = await service.create(manager, {
+    ...VEICULO,
     title: "Reboque com destino",
     serviceCatalogId: reboqueId,
     serviceAddress: "Rua Origem, 100",
@@ -132,6 +136,7 @@ test("Ω3F-2a: UPDATE lê o tipo PERSISTIDO — apagar destino de OS que exige �
   const manager = actor();
 
   const reboque = await service.create(manager, {
+    ...VEICULO,
     title: "Reboque",
     serviceCatalogId: reboqueId,
     destinationAddress: "Rua Destino, 1",
@@ -184,6 +189,7 @@ test("Ω3F-2a (furo #2): apagar só o endereço de OS reboque com destino por PI
 
   // destino só por coordenada (pin) — hasDestination aceita coordenada válida.
   const os = await service.create(manager, {
+    ...VEICULO,
     title: "Reboque com pin",
     serviceCatalogId: reboqueId,
     destinationLatitude: -25.5,
@@ -212,7 +218,7 @@ test("Ω3F-2a (furo #2b): OS legada sem destino em catálogo que passa a exigir 
   const manager = actor();
 
   // criada quando o catálogo NÃO exigia destino (legado)
-  const os = await service.create(manager, { title: "Legada sem destino", serviceCatalogId: svcId });
+  const os = await service.create(manager, { ...VEICULO, title: "Legada sem destino", serviceCatalogId: svcId });
   // o dono liga requires_destination no catálogo depois
   flag.requiresDestination = true;
 
@@ -257,6 +263,7 @@ test("Ω3F-2a: wiring padrão (createDefaultReferenceResolvers) lê requires_des
     );
 
     const ok = await workOrders.create(manager, {
+      ...VEICULO,
       title: "OS reboque ok",
       serviceCatalogId: reboque.id,
       destinationAddress: "Rua Destino real, 1",

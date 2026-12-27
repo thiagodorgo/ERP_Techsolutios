@@ -46,7 +46,10 @@ const TARIFF = 40;
 type Ctx = { tenantId: string; processId: string; profileId: string };
 
 function actor(tenantId: string, extraPermissions: string[] = []): AuctionActorContext {
-  return { tenantId, userId: randomUUID(), roles: ["manager"],
+  const userId = randomUUID();
+  // B-SEG-RECORTE-PATIO F04a corte 2: as ações de leilão aplicam o alcance do ator — concessão ORGANIZATION (só preparação).
+  void getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  return { tenantId, userId, roles: ["manager"],
     permissions: ["impound:read", "impound:transition", "auction:manage", "auction:record_result", "auction:appraise", "auction:reclaim", "screen:patios.auctions", ...extraPermissions] };
 }
 
@@ -331,8 +334,8 @@ test("T-05: recordResults sem auction:record_result → erro; RBAC guards corret
   const ctx2 = await makeEligibleProcess(tenantId2);
   const auction2 = createMemoryAuctionService();
   const who2: AuctionActorContext = { ...whoManager, tenantId: tenantId2 };
-  await makeLotted(ctx2, auction2, who2);
   await grantOrg(tenantId2, who2.userId);
+  await makeLotted(ctx2, auction2, who2);
   const eventT05b = await seedEvent(tenantId2, who2.userId, ctx2.processId);
   // Importar round 1 DESERTED via CSV com process_id (não exige integration_manage). O ator manager NÃO tem
   // auction:reclaim → DESERTED sobre LOTTED deve ser linha REJECTED (AUC_PERMISSAO_INSUFICIENTE), não erro de guarda.

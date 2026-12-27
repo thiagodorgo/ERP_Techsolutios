@@ -64,6 +64,10 @@ export type ListLatestFieldLocationsInput = {
   readonly tenantId: string;
   readonly since?: Date;
   readonly limit?: number;
+  // B-SEG-USUARIO-ALVO B1b — só os operadores que quem pede alcança. O filtro roda DENTRO da consulta,
+  // ANTES do limite: filtrar depois esconderia gente do próprio pátio atrás de pontos mais recentes de
+  // quem está fora. Ausente (`undefined`) = sem filtro (chamadas internas do repositório/ingestão).
+  readonly operatorUserIds?: readonly string[];
 };
 
 export type ListFieldLocationHistoryInput = {

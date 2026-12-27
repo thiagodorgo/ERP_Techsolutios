@@ -17,6 +17,7 @@ import {
   type M08ProjectionTargetTx,
 } from "../src/modules/legacy-import/importers/m08.import.js";
 import type { LegacyM08Row, LegacyM08Table, PlannedParty } from "../src/modules/legacy-import/importers/m08.js";
+import { buildLegacySaleDraft } from "../src/modules/legacy-import/importers/m06-legacy-sale.js";
 import * as projection from "../src/modules/legacy-import/importers/m01-projection.js";
 import { buildLegM0808Fixture } from "./helpers/leg-m08-08-fixture.js";
 
@@ -251,6 +252,18 @@ test("carga: restricao pertence ao veiculo referenciado e nao ao id adicional", 
   assert.equal(result.has("2"), false);
 });
 
+test("leiloado: data do antigo, valor minimo e ausencia de pagamento", () => {
+  const draft = (ve_valor_pago: unknown) => buildLegacySaleDraft({ sourceKey: "V1", ve_valor_pago }, context.ceiling);
+  for (const amount of [null, undefined, "", "0.00", "-1", "invalido"]) {
+    assert.equal(draft(amount).soldAmount, null);
+  }
+  assert.equal(draft("0,01").soldAmount, "100.00");
+  assert.equal(draft("123.45").soldAmount, "123.45");
+  assert.equal(draft(null).soldAt, null);
+  const dated = buildLegacySaleDraft({ sourceKey: "V1", ve_leilao_data: "2026-03-10" }, context.ceiling);
+  assert.equal(dated.soldAt?.toISOString(), "2026-03-10T03:00:00.000Z");
+});
+
 test("carga: cada situacao nasce no estado certo", () => {
   for (const code of ["7", "9", "12", "15", "16"]) {
     const [step] = plan([{ ve_status: code }]);
@@ -261,8 +274,9 @@ test("carga: cada situacao nasce no estado certo", () => {
   const [auctioned, transit, exited] = plan([
     { ve_status: "8" }, { ve_status: "13" }, { ve_status: "5", ve_data_saida: "2020-01-01" },
   ]);
-  assert.equal(auctioned?.kind, "hold");
-  assert.equal((auctioned as unknown as { reason: string }).reason, "leiloado_no_antigo_aguarda_ato_de_venda");
+  assert.equal(auctioned?.kind, "process");
+  assert.equal(auctioned?.status, "AUCTION_CLOSED");
+  assert.ok(auctioned?.enteredAt);
   assert.equal(transit?.enteredAt, null);
   assert.ok(transit?.declaredEnteredAt);
   assert.equal(exited?.kind, "hold");

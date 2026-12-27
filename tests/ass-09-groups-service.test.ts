@@ -39,6 +39,17 @@ const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
 const C = "00000000-0000-4000-8000-00000000000c";
 const PLATFORM = "00000000-0000-4000-8000-0000000000ff";
+// Os testes de vínculos começam por um grupo legado vazio, sem usar a porta de nascimento.
+function legacyGroup(repository: EconomicGroupsRepository, name: string) {
+  return repository.createGroup({ name, notes: null, createdBy: null });
+}
+
+function seedAdmin(repository: InMemoryEconomicGroupsRepository, tenantId: string) {
+  repository.addAccount({
+    tenantId, userId: tenantId, identityId: tenantId, name: "Gestor", organizationName: "Organização",
+    createdAt: new Date("2026-01-01"), status: "active", organizationWideAdmin: true,
+  });
+}
 
 class TestDirectory implements GroupTenantDirectory {
   private readonly tenants = new Map<string, GroupTenantRef>([
@@ -89,9 +100,9 @@ async function expectError(
 
 test("T-GRP-5..7 · um grupo por vez: G2 com organização vigente em G1 → 422 com a lista; mover = sair de G1 e entrar em G2", async () => {
   // MUTAÇÃO QUE MATA: M-GRP-7 (sem a conferência do serviço, o espelho da exclusão responde 409 `membership_conflict`).
-  const { service } = setup(spNoon("2026-10-01"));
-  const g1 = await service.createGroup({ name: "Grupo 1", actorId: null });
-  const g2 = await service.createGroup({ name: "Grupo 2", actorId: null });
+  const { repository, service } = setup(spNoon("2026-10-01"));
+  const g1 = await legacyGroup(repository, "Grupo 1");
+  const g2 = await legacyGroup(repository, "Grupo 2");
   await service.putMembers(g1.id, { tenantIds: [A, C], actorId: null });
 
   const error = await expectError("G2 com C vigente em G1", () => service.putMembers(g2.id, { tenantIds: [C, B], actorId: null }), {
@@ -125,8 +136,8 @@ test("T-GRP-5..7 · um grupo por vez: G2 com organização vigente em G1 → 422
 
 test("T-GRP-8 · data de negócio em SP: 13/10 22:30 SP aceita validFrom 2026-10-13 e recusa 2026-10-12", async () => {
   // MUTAÇÃO QUE MATA: M-GRP-4 (`todayBusinessDate` em UTC daria 2026-10-14 e recusaria 2026-10-13).
-  const { service } = setup(() => new Date("2026-10-14T01:30:00.000Z"));
-  const g1 = await service.createGroup({ name: "Grupo 1", actorId: null });
+  const { repository, service } = setup(() => new Date("2026-10-14T01:30:00.000Z"));
+  const g1 = await legacyGroup(repository, "Grupo 1");
   await service.putMembers(g1.id, { tenantIds: [A], validFrom: "2026-10-13", actorId: null });
   assert.deepEqual((await service.history(g1.id)).map((row) => row.validFrom), ["2026-10-13"]);
   await expectError("validFrom de ontem em SP", () => service.putMembers(g1.id, { tenantIds: [A, B], validFrom: "2026-10-12", actorId: null }), {
@@ -147,17 +158,19 @@ test("T-GRP-8 · data de negócio em SP: 13/10 22:30 SP aceita validFrom 2026-10
 test("T-GRP-9..10 · nome sem diferenciar maiúsculas entre os não excluídos; excluir libera o nome; excluir com membro → 422", async () => {
   // MUTAÇÃO QUE MATA: M-GRP-8 (no dublê, o nome sem `toLowerCase()` → o duplicado em outra caixa passa).
   const { repository, service } = setup(spNoon("2026-10-01"));
-  const g1 = await service.createGroup({ name: "Grupo Um", actorId: null });
-  await expectError("mesmo nome em outra caixa", () => service.createGroup({ name: "  grupo um ", actorId: null }), {
+  seedAdmin(repository, A);
+  const g1 = await service.createGroup({ tenantIds: [A], name: "Grupo Um", actorId: null });
+  await expectError("mesmo nome em outra caixa", () => service.createGroup({ tenantIds: [A], name: "  grupo um ", actorId: null }), {
     statusCode: 409,
     reason: "group_name_exists",
   });
-  await expectError("nome vazio", () => service.createGroup({ name: "   ", actorId: null }), { statusCode: 422, reason: "name_invalid" });
-  await expectError("nome com 121 caracteres", () => service.createGroup({ name: "x".repeat(121), actorId: null }), {
+  await expectError("nome vazio", () => service.createGroup({ tenantIds: [A], name: "   ", actorId: null }), { statusCode: 422, reason: "name_invalid" });
+  await expectError("nome com 121 caracteres", () => service.createGroup({ tenantIds: [A], name: "x".repeat(121), actorId: null }), {
     statusCode: 422,
     reason: "name_invalid",
   });
-  const g2 = await service.createGroup({ name: "Grupo Dois", notes: " nota ", actorId: null });
+  const blank = await legacyGroup(repository, "Grupo Dois");
+  const g2 = await service.patchGroup(blank.id, { notes: " nota ", actorId: null });
   assert.equal(g2.notes, "nota");
   await expectError("renomear para nome ativo", () => service.patchGroup(g2.id, { name: "GRUPO UM", actorId: null }), {
     statusCode: 409,
@@ -173,7 +186,7 @@ test("T-GRP-9..10 · nome sem diferenciar maiúsculas entre os não excluídos; 
   const later = new EconomicGroupsService(repository, new TestDirectory(), spNoon("2026-10-02"));
   await later.deleteGroup(g1.id, null);
   await expectError("grupo excluído", () => later.getGroup(g1.id), { statusCode: 404, reason: "group_not_found" });
-  const again = await later.createGroup({ name: "grupo um", actorId: null });
+  const again = await later.createGroup({ tenantIds: [A], name: "grupo um", actorId: null });
   assert.equal(again.name, "grupo um", "o nome do grupo excluído volta a valer");
   assert.deepEqual(
     (await later.listGroups()).map((g) => g.name).sort(),
@@ -184,9 +197,9 @@ test("T-GRP-9..10 · nome sem diferenciar maiúsculas entre os não excluídos; 
 
 test("T-GRP-11 · vigência futura: a sequência do crítico no dublê", async () => {
   // MUTAÇÃO QUE MATA: M-GRP-11 (`overlaps` sem o fechado no futuro → a 3ª chamada cai no espelho da exclusão: 409).
-  const { service } = setup(spNoon("2026-10-01"));
-  const g1 = await service.createGroup({ name: "Grupo 1", actorId: null });
-  const g2 = await service.createGroup({ name: "Grupo 2", actorId: null });
+  const { repository, service } = setup(spNoon("2026-10-01"));
+  const g1 = await legacyGroup(repository, "Grupo 1");
+  const g2 = await legacyGroup(repository, "Grupo 2");
   await service.putMembers(g1.id, { tenantIds: [C], validFrom: "2026-10-01", actorId: null });
   await service.putMembers(g1.id, { tenantIds: [], validFrom: "2026-12-01", actorId: null });
   await expectError("G2 com C em 15/11", () => service.putMembers(g2.id, { tenantIds: [C], validFrom: "2026-11-15", actorId: null }), {
@@ -203,8 +216,8 @@ test("T-GRP-11 · vigência futura: a sequência do crítico no dublê", async (
 
 test("T-GRP-13 · fechar no dia do início → 422 membership_retroactive, nunca 500", async () => {
   // MUTAÇÃO QUE MATA: M-GRP-12 (`<` no lugar de `<=` → o fechamento chega ao CHECK espelhado: 422 membership_range_invalid).
-  const { service } = setup(spNoon("2026-11-20"));
-  const g1 = await service.createGroup({ name: "Grupo 1", actorId: null });
+  const { repository, service } = setup(spNoon("2026-11-20"));
+  const g1 = await legacyGroup(repository, "Grupo 1");
   await service.putMembers(g1.id, { tenantIds: [C], validFrom: "2026-11-20", actorId: null });
   await expectError("fechar no dia do início", () => service.putMembers(g1.id, { tenantIds: [], validFrom: "2026-11-20", actorId: null }), {
     statusCode: 422,
@@ -218,6 +231,9 @@ test("T-GRP-14 · o MembershipRangeError do repositório vira 422 membership_ran
   const inner = new InMemoryEconomicGroupsRepository();
   const failing: EconomicGroupsRepository = {
     createGroup: (input) => inner.createGroup(input),
+    createGroupWithManager: (input) => inner.createGroupWithManager(input),
+    getManagerSummary: (id, today) => inner.getManagerSummary(id, today),
+    nominateIfFirst: (id, today, pair, actorId) => inner.nominateIfFirst(id, today, pair, actorId),
     getGroup: (id) => inner.getGroup(id),
     listGroups: () => inner.listGroups(),
     updateGroup: (id, patch) => inner.updateGroup(id, patch),
@@ -228,7 +244,7 @@ test("T-GRP-14 · o MembershipRangeError do repositório vira 422 membership_ran
     },
   };
   const service = new EconomicGroupsService(failing, new TestDirectory(), spNoon("2026-10-01"));
-  const g1 = await service.createGroup({ name: "Grupo 1", actorId: null });
+  const g1 = await legacyGroup(inner, "Grupo 1");
   await expectError("CHECK do fim no repositório", () => service.putMembers(g1.id, { tenantIds: [A], actorId: null }), {
     statusCode: 422,
     reason: "membership_range_invalid",
@@ -319,6 +335,9 @@ test("T-GRP-15 · 40P01 no caminho de escrita (impasse na checagem da EXCLUDE) �
     const prisma = new PrismaEconomicGroupsRepository(failingPrismaClient(error));
     const racing: EconomicGroupsRepository = {
       createGroup: (input) => inner.createGroup(input),
+      createGroupWithManager: (input) => inner.createGroupWithManager(input),
+      getManagerSummary: (id, today) => inner.getManagerSummary(id, today),
+      nominateIfFirst: (id, today, pair, actorId) => inner.nominateIfFirst(id, today, pair, actorId),
       getGroup: (id) => inner.getGroup(id),
       listGroups: () => inner.listGroups(),
       updateGroup: (id, patch) => inner.updateGroup(id, patch),
@@ -327,7 +346,7 @@ test("T-GRP-15 · 40P01 no caminho de escrita (impasse na checagem da EXCLUDE) �
       applyMembershipChanges: (changes) => prisma.applyMembershipChanges(changes),
     };
     const service = new EconomicGroupsService(racing, new TestDirectory(), spNoon("2026-10-01"));
-    const g1 = await service.createGroup({ name: "Grupo 1", actorId: null });
+    const g1 = await legacyGroup(inner, "Grupo 1");
     const caught = await expectError(label, () => service.putMembers(g1.id, { tenantIds: [A], validFrom: "2026-11-01", actorId: null }), {
       statusCode: 409,
       reason: "membership_conflict",
@@ -353,8 +372,8 @@ test("T-GRP-15 · 40P01 no caminho de escrita (impasse na checagem da EXCLUDE) �
 });
 
 test("Os outros códigos do R9 e do R6: 404 do grupo e da organização, plataforma, limite de membros, data inválida", async () => {
-  const { service } = setup(spNoon("2026-10-01"));
-  const g1 = await service.createGroup({ name: "Grupo 1", actorId: null });
+  const { repository, service } = setup(spNoon("2026-10-01"));
+  const g1 = await legacyGroup(repository, "Grupo 1");
   await expectError("grupo inexistente", () => service.putMembers("00000000-0000-4000-8000-000000000999", { tenantIds: [A], actorId: null }), {
     statusCode: 404,
     reason: "group_not_found",
@@ -384,8 +403,8 @@ test("Os outros códigos do R9 e do R6: 404 do grupo e da organização, platafo
 
 test("Saída agendada e a mesma organização pedida de novo: o vínculo continua na data da saída, sem buraco", async () => {
   // Leitura do dev, declarada (§A6): o v2 não fixa este caso; o serviço não reabre linha, abre a continuação.
-  const { service } = setup(spNoon("2026-10-01"));
-  const g1 = await service.createGroup({ name: "Grupo 1", actorId: null });
+  const { repository, service } = setup(spNoon("2026-10-01"));
+  const g1 = await legacyGroup(repository, "Grupo 1");
   await service.putMembers(g1.id, { tenantIds: [A], actorId: null });
   await service.putMembers(g1.id, { tenantIds: [], validFrom: "2026-12-01", actorId: null });
   await service.putMembers(g1.id, { tenantIds: [A], validFrom: "2026-11-01", actorId: null });
@@ -402,8 +421,8 @@ test("Trilha da troca: um evento por entrada e por saída, gravado só quando a 
     return { tenantId: change.tenantId, actorId: change.actorId, action: `economic_group.member_${change.kind}`, entityId: change.groupId, metadata: { valid_from: change.validFrom } };
   };
   const { repository, service } = setup(spNoon("2026-10-01"), audit);
-  const g1 = await service.createGroup({ name: "Grupo 1", actorId: null });
-  const g2 = await service.createGroup({ name: "Grupo 2", actorId: null });
+  const g1 = await legacyGroup(repository, "Grupo 1");
+  const g2 = await legacyGroup(repository, "Grupo 2");
   await service.putMembers(g1.id, { tenantIds: [A, B], actorId: null });
   await service.putMembers(g1.id, { tenantIds: [B], validFrom: "2026-11-01", actorId: null });
   await expectError("B em G2 enquanto está em G1", () => service.putMembers(g2.id, { tenantIds: [B], actorId: null }), {

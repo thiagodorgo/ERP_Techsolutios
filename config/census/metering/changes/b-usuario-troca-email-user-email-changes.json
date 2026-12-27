@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "B-USUARIO-TROCA-EMAIL-user-email-changes",
+  "reason": "Inclui a tabela tenant-scoped com FORCE RLS acrescentada pelo B-USUARIO-TROCA-EMAIL (pedidos de troca administrada de e-mail).",
+  "decisionRef": "prisma/migrations/20270103100000_user_email_changes/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "user_email_changes"
+    }
+  ]
+}

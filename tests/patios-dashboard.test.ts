@@ -163,6 +163,10 @@ async function seedScenario(client: BootstrapClient, suffix: string) {
     `;
 
     // Settlement + 2 allocations no processo CLOSED (base de I7 — arrecadação do painel).
+    await tx.$executeRaw`
+      INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, sold_amount)
+      VALUES (${tenantId}::uuid, ${closedProcessId}::uuid, 1, 'SOLD', 1000.00)
+    `;
     const [settlement] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO settlements (tenant_id, process_id, sold_round, hammer_amount, status)
       VALUES (${tenantId}::uuid, ${closedProcessId}::uuid, 1, '1000.00'::numeric, 'DISTRIBUTED') RETURNING id
@@ -231,6 +235,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       await tx.$executeRawUnsafe(`DELETE FROM settlement_allocations WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM settlements WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM auction_attempts WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM yard_spots WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM impound_outbox_events WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM custody_events WHERE tenant_id = '${tenantId}'::uuid`);

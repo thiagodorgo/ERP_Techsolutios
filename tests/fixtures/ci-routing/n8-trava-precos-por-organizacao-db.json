@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-trava-precos-por-organizacao-db.test.ts",
+  "destination": "postgres",
+  "reason": "As transações do Postgres verificam que conferir cobrança preserva a publicação de outras organizações e protege o preço da própria."
+}

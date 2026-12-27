@@ -27,6 +27,31 @@ export type ServiceQuoteRow = {
   readonly issuedAt: string | null;
   readonly validUntil: string | null;
   readonly createdWorkOrderId: string | null;
+  // B-ORCAMENTO-COMPLETO — os dados que a OS herda. A lista não traz `notes`; o detalhe traz.
+  readonly notes: string | null;
+  readonly vehiclePlate: string | null;
+  readonly vehicleModel: string | null;
+  readonly vehicleColor: string | null;
+  readonly ownerName: string | null;
+  readonly yardId: string | null;
+  readonly serviceAddress: string | null;
+  readonly serviceCity: string | null;
+  readonly serviceState: string | null;
+  readonly serviceZipCode: string | null;
+  readonly serviceLatitude: number | null;
+  readonly serviceLongitude: number | null;
+  readonly destinationAddress: string | null;
+  readonly destinationCity: string | null;
+  readonly destinationState: string | null;
+  readonly destinationZipCode: string | null;
+  readonly destinationLatitude: number | null;
+  readonly destinationLongitude: number | null;
+  readonly activationMode: string | null;
+  readonly version: number;
+  /** O que falta para aprovar, nas chaves do servidor; vazio = completo. */
+  readonly missingFields: readonly string[];
+  readonly rejectionReason: string | null;
+  readonly rejectedAt: string | null;
 };
 
 export type ServiceQuotesPagination = {
@@ -67,28 +92,6 @@ export type ServiceQuoteLineList = {
   readonly currency: string;
 };
 
-// Ω3F-4b — corpo do POST /:id/approve: origem/destino + modo de ativação + prioridade/título da OS.
-// B-SAN3-08 (R-A4) — as coordenadas entram como texto, como no formulário de OS; o builder converte em número.
-export type ServiceQuoteApprovePayload = {
-  readonly serviceAddress?: string;
-  readonly serviceCity?: string;
-  readonly serviceState?: string;
-  readonly serviceZipCode?: string;
-  readonly serviceLatitude?: string;
-  readonly serviceLongitude?: string;
-  readonly destinationAddress?: string;
-  readonly destinationCity?: string;
-  readonly destinationState?: string;
-  readonly destinationZipCode?: string;
-  readonly destinationLatitude?: string;
-  readonly destinationLongitude?: string;
-  readonly activationMode?: string;
-  readonly priority?: string;
-  readonly title?: string;
-  // Pátio responsável da OS que a aprovação cria.
-  readonly yardId?: string;
-};
-
 export type ServiceQuoteApproveResult = {
   readonly quote: ServiceQuoteRow | null;
   readonly workOrderId: string | null;
@@ -117,33 +120,12 @@ export type ServiceQuotesApiContext = {
   readonly permissions?: string[];
 };
 
-// Criação — congela o preço. `serviceCatalogId` obrigatório. `priceSource=tariff` (default) resolve a
-// Tarifa vigente; `manual` exige `unitPrice`.
-export type ServiceQuoteCreatePayload = {
-  readonly serviceCatalogId: string;
-  readonly workOrderId?: string;
-  readonly customerId?: string;
-  readonly priceSource: ServiceQuotePriceSource;
-  readonly unitPrice?: number;
-  readonly quantity?: number;
-  readonly notes?: string;
-};
-
-export type ServiceQuoteUpdatePayload = {
-  readonly quantity?: number;
-  readonly notes?: string;
-};
+/** O pátio efetivo de uma ordem de serviço, que é o do orçamento dela. */
+export type WorkOrderYard = { readonly yardId: string; readonly yardName: string };
 
 // Opção de referência (id → rótulo humano) usada para resolver as colunas Serviço/OS/Cliente e
 // preencher os selects do modal — espelho de TariffReferenceOption.
 export type ServiceQuoteReferenceOption = {
   readonly id: string;
   readonly label: string;
-};
-
-export type ServiceQuoteField = "serviceCatalogId" | "workOrderId" | "customerId" | "unitPrice" | "quantity";
-
-export type ServiceQuoteFieldError = {
-  readonly field: ServiceQuoteField;
-  readonly message: string;
 };

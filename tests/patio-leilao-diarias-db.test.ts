@@ -74,10 +74,16 @@ if (!connectionString) {
 
   // B-GRV-LEILAO-SEGREGACAO — quem registrou o arremate não confirma o pagamento: outra pessoa da organização encerra.
   async function closer(ctx: Ctx): Promise<ReturnType<typeof actor>> {
-    const [user] = await withTenantRls(client, ctx.tenantId, (tx) =>
-      tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO users (tenant_id, name, email, status) VALUES (${ctx.tenantId}::uuid, 'Segunda Pessoa', ${`segunda-${randomUUID()}@leilao.invalid`}, 'active') RETURNING id`,
-    );
+    const [user] = await withTenantRls(client, ctx.tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO users (tenant_id, name, email, status) VALUES (${ctx.tenantId}::uuid, 'Segunda Pessoa', ${`segunda-${randomUUID()}@leilao.invalid`}, 'active') RETURNING id`;
+      // B-SEG-RECORTE-PATIO F04a corte 2: o portão do encerramento lê o alcance de quem age — a segunda
+      // pessoa age pela organização inteira (só preparação).
+      await tx.$executeRaw`
+        INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+        VALUES (${ctx.tenantId}::uuid, ${rows[0]!.id}::uuid, 'ORGANIZATION', ${rows[0]!.id}::uuid, ${rows[0]!.id}::uuid)`;
+      return rows;
+    });
     return { ...actor(ctx), userId: user!.id };
   }
 
@@ -1202,6 +1208,7 @@ if (!connectionString) {
 
   test("L11e · DIRECT_RECYCLING com uma liquidação semeada à mão (estado que o produto não gera): --aplicar não lança nada", async () => {
     const ctx = await frozenRecycling("L11e", true);
+    await seedSoldAttempt(ctx);
     await seedSettlementRow(ctx);
     const applied = runCure(true, ctx.tenantId);
     assert.deepEqual({ diarias: await count(ctx, "DAILY"), scriptExiste: !applied.out.includes("Cannot find module") }, { diarias: 0, scriptExiste: true }, `saída: código ${applied.code}; ${applied.out.slice(0, 300)}`);

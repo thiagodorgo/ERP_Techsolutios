@@ -1,8 +1,10 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import {
   CHEQUE_PENDING_STATUSES,
+  chequeNumberExistsError,
   invalidAccountReferenceError,
   invalidTitleReferenceError,
   type ChequeRepository,
@@ -26,6 +28,7 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
 
   async create(input: CreateChequeInput): Promise<Cheque> {
     try {
+      await this.assertUniqueNumber(input.tenantId, input.accountId, input.chequeNumber);
       const record = await this.client.cheque.create({
         data: {
           tenant_id: input.tenantId,
@@ -39,6 +42,7 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
           amount: input.amount,
           currency: input.currency,
           due_date: input.dueDate ?? null,
+          is_sight: input.isSight ?? null,
           // status nasce 'registered' (nunca vem do corpo).
           status: "registered",
           notes: input.notes ?? null,
@@ -50,6 +54,12 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
     } catch (error) {
       throw translatePersistenceError(error);
     }
+  }
+
+  private async assertUniqueNumber(tenantId: string, accountId: string, number: string, exceptId?: string): Promise<void> {
+    await acquireScopedTransactionLock(this.client, `${tenantId}:${accountId}`, "exclusive");
+    const duplicate = await this.client.cheque.findFirst({ where: { tenant_id: tenantId, account_id: accountId, cheque_number: number, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } });
+    if (duplicate) throw chequeNumberExistsError();
   }
 
   async list(input: ListChequeInput): Promise<ListChequeResult> {
@@ -72,8 +82,22 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
     return record ? mapRecord(record) : undefined;
   }
 
+  async findByIdForUpdate(tenantId: string, chequeId: string): Promise<Cheque | undefined> {
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM cheques
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${chequeId}::uuid
+      FOR UPDATE
+    `;
+    if (rows.length === 0) return undefined;
+    return this.findById(tenantId, chequeId);
+  }
+
   async update(input: UpdateChequeInput): Promise<Cheque | undefined> {
     try {
+      if (input.chequeNumber !== undefined) {
+        const current = await this.client.cheque.findFirst({ where: { tenant_id: input.tenantId, id: input.chequeId, deleted_at: null } });
+        if (current) await this.assertUniqueNumber(input.tenantId, current.account_id, input.chequeNumber, input.chequeId);
+      }
       const updated = await this.client.cheque.updateManyAndReturn({
         // B-SAN3-12a (A27) — com `expectedTitleId`, o vínculo LIDO entra no WHERE (`null` → `IS NULL`).
         where: { tenant_id: input.tenantId, id: input.chequeId, status: "registered", deleted_at: null, ...titleCas(input) },
@@ -83,6 +107,7 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
           title_id: input.titleId,
           yard_id: input.yardId,
           due_date: input.dueDate,
+          is_sight: input.isSight,
           notes: input.notes,
           updated_by: input.updatedBy,
         }),
@@ -197,6 +222,9 @@ export class RlsPrismaChequeRepository implements ChequeRepository, ChequeTitleU
   findById(tenantId: string, chequeId: string): Promise<Cheque | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChequeRepository(tx).findById(tenantId, chequeId));
   }
+  findByIdForUpdate(tenantId: string, chequeId: string): Promise<Cheque | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChequeRepository(tx).findByIdForUpdate(tenantId, chequeId));
+  }
   update(input: UpdateChequeInput): Promise<Cheque | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChequeRepository(tx).update(input));
   }
@@ -264,6 +292,7 @@ function mapRecord(record: {
   readonly amount: Prisma.Decimal;
   readonly currency: string;
   readonly due_date: Date | null;
+  readonly is_sight: boolean | null;
   readonly status: string;
   readonly cleared_entry_id: string | null;
   readonly bounce_entry_id: string | null;
@@ -288,6 +317,7 @@ function mapRecord(record: {
     amount: Number(record.amount),
     currency: record.currency,
     dueDate: record.due_date ?? undefined,
+    isSight: record.is_sight,
     status: record.status,
     clearedEntryId: record.cleared_entry_id ?? undefined,
     bounceEntryId: record.bounce_entry_id ?? undefined,
@@ -304,6 +334,12 @@ function mapRecord(record: {
 // P2003 → FK composta inválida (conta inexistente/de outro tenant) → 400 invalid_account_reference (paridade
 // com o serviço, que já valida a conta ANTES via accountReader; a FK é a rede final).
 function translatePersistenceError(error: unknown): unknown {
+  if (isPrismaError(error, "P2002")) {
+    // O adapter PostgreSQL pode guardar a constraint dentro de driverAdapterError, não em meta.target.
+    // O texto do P2002 também contém os campos quando o driver não expõe target diretamente.
+    const detail = `${JSON.stringify((error as { meta?: unknown }).meta) ?? ""} ${error instanceof Error ? error.message : ""}`;
+    if (detail.includes("cheques_account_number_key") || ["tenant_id", "account_id", "cheque_number"].every((field) => detail.includes(field))) return chequeNumberExistsError();
+  }
   if (isPrismaError(error, "P2003")) {
     const constraint = readPrismaConstraint(error);
     if (constraint === "cheques_tenant_id_title_id_fkey") return invalidTitleReferenceError();

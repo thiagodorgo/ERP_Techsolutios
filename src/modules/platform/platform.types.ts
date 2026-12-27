@@ -31,4 +31,6 @@ export type CreatePlatformOrganizationResult = {
   readonly provisioning: { readonly group: ProvisioningStep; readonly costCenter: ProvisioningStep; readonly profile: ProvisioningStep; readonly subscription: ProvisioningStep; readonly admin: ProvisioningStep };
   readonly temporaryPassword?: string;
   readonly invitation?: { readonly status: CreationInvitationStatus };
+  /** Só com convite: quem o reenvio alcança. */
+  readonly adminUserId?: string;
 };

@@ -9,10 +9,11 @@ import type {
   CreateServiceQuoteInput,
   ListServiceQuoteInput,
   ListServiceQuoteResult,
+  QuoteCompletenessInput,
   UpdateServiceQuoteInput,
 } from "./service-quote.types.js";
 import { ServiceQuoteError } from "./service-quote.types.js";
-import type { ApproveWithWorkOrderInput, CreateWorkOrderInScope, ServiceQuoteRepository } from "./service-quote.repository.js";
+import type { ApproveWithWorkOrderInput, ConfirmQuoteYard, CreateWorkOrderInScope, RejectServiceQuoteInput, ServiceQuoteRepository } from "./service-quote.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -24,6 +25,9 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
       const quote = await this.client.serviceQuote.create({
         data: {
           tenant_id: input.tenantId,
+          ...quoteFieldColumns(input),
+          client_action_id: input.clientActionId,
+          client_action_hash: input.clientActionHash,
           work_order_id: input.workOrderId ?? null,
           customer_id: input.customerId ?? null,
           service_catalog_id: input.serviceCatalogId,
@@ -55,7 +59,7 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
 
   async list(input: ListServiceQuoteInput): Promise<ListServiceQuoteResult> {
     // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — a lista para quem é restrito a pátio é SQL cru: o recorte precisa juntar a
-    // custódia e a unidade da OS, e o total sai do MESMO predicado (COUNT(*) OVER ()), contado antes do LIMIT. Sem recorte
+    // custódia e a unidade da OS. O total usa o mesmo predicado e continua disponível numa página vazia. Sem recorte
     // (organização inteira ou memória), o caminho de hoje fica intocado.
     if (input.visibleTo !== undefined) {
       return this.listScoped(input);
@@ -79,15 +83,24 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
       );
     }
     if (input.visibleTo !== undefined) filters.push(quoteVisibleSql(input.visibleTo)); // recorte lista
-    const rows = await this.client.$queryRaw<Array<ServiceQuoteRecord & { readonly row_total: number }>>`
-      SELECT q.*, COUNT(*) OVER ()::int AS row_total
-        FROM service_quotes q
-        ${quoteScopeLateralJoins()}
-       WHERE ${Prisma.join(filters, " AND ")}
-       ORDER BY q.created_at DESC
-       LIMIT ${input.limit} OFFSET ${input.offset}
+    type ScopedRow = { readonly row_total: number } & (ServiceQuoteRecord | { readonly id: null });
+    const rows = await this.client.$queryRaw<ScopedRow[]>`
+      WITH matching AS (
+        SELECT q.*
+          FROM service_quotes q
+          ${quoteScopeLateralJoins()}
+         WHERE ${Prisma.join(filters, " AND ")}
+      ), page AS (
+        SELECT * FROM matching ORDER BY created_at DESC, id DESC
+        LIMIT ${input.limit} OFFSET ${input.offset}
+      )
+      SELECT page.*, totals.row_total
+        FROM (SELECT COUNT(*)::int AS row_total FROM matching) totals
+        LEFT JOIN page ON true
+       ORDER BY page.created_at DESC, page.id DESC
     `;
-    return { items: rows.map(mapServiceQuoteRecord), total: rows[0]?.row_total ?? 0, limit: input.limit, offset: input.offset };
+    const items = rows.flatMap((row) => row.id === null ? [] : [mapServiceQuoteRecord(row)]);
+    return { items, total: rows[0]?.row_total ?? 0, limit: input.limit, offset: input.offset };
   }
 
   async findById(tenantId: string, serviceQuoteId: string): Promise<ServiceQuote | undefined> {
@@ -98,10 +111,10 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
   // CAS no banco: UPDATE ... WHERE status='draft' AND created_work_order_id IS NULL. A cláusula WHERE é
   // a guarda atômica — sob concorrência estrita só UMA transação afeta a linha; as demais recebem 0 e
   // retornam undefined (→ 409, sem criar OS). Fecha a janela TOCTOU do approve (condição critico J-Ω3F-4B).
-  async claimForApproval(tenantId: string, serviceQuoteId: string): Promise<ServiceQuote | undefined> {
+  async claimForApproval(tenantId: string, serviceQuoteId: string, expectedVersion: number): Promise<ServiceQuote | undefined> {
     const rows = await this.client.serviceQuote.updateManyAndReturn({
-      where: { tenant_id: tenantId, id: serviceQuoteId, status: "draft", created_work_order_id: null },
-      data: { status: "approved", updated_at: new Date() },
+      where: { tenant_id: tenantId, id: serviceQuoteId, status: "draft", version: expectedVersion, created_work_order_id: null },
+      data: { status: "approved", version: expectedVersion + 1, updated_at: new Date() },
     });
     return rows[0] ? mapServiceQuoteRecord(rows[0]) : undefined;
   }
@@ -124,11 +137,36 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
     throw new Error("approveWithWorkOrder precisa da transação do RlsPrismaServiceQuoteRepository.");
   }
 
+  async findByClientActionId(tenantId: string, createdBy: string, clientActionId: string): Promise<ServiceQuote | undefined> {
+    const quote = await this.client.serviceQuote.findFirst({
+      where: { tenant_id: tenantId, created_by: createdBy, client_action_id: clientActionId },
+    });
+    return quote ? mapServiceQuoteRecord(quote) : undefined;
+  }
+
+  async setShareToken(tenantId: string, serviceQuoteId: string, token: string): Promise<ServiceQuote | undefined> {
+    const rows = await this.client.serviceQuote.updateManyAndReturn({
+      where: { tenant_id: tenantId, id: serviceQuoteId, share_token: null, status: { not: "void" } },
+      data: { share_token: token },
+    });
+    return rows[0] ? mapServiceQuoteRecord(rows[0]) : undefined;
+  }
+
+  reject(input: RejectServiceQuoteInput): Promise<ServiceQuote | undefined> {
+    return this.update({ ...input, expectedStatus: "draft", status: "rejected" });
+  }
+
   async update(input: UpdateServiceQuoteInput): Promise<ServiceQuote | undefined> {
     try {
       const updated = await this.client.serviceQuote.updateManyAndReturn({
-        where: { tenant_id: input.tenantId, id: input.serviceQuoteId },
+        where: {
+          tenant_id: input.tenantId, id: input.serviceQuoteId,
+          status: input.expectedStatus, version: input.expectedVersion,
+          ...(input.status === "rejected" ? { created_work_order_id: null } : {}),
+        },
         data: compactRecord({
+          ...(input.fields ? quoteFieldColumns(input.fields) : {}),
+          version: { increment: 1 },
           quantity: input.quantity,
           frozen_total: input.frozenTotal,
           notes: nullable(input.notes),
@@ -138,7 +176,9 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
           issued_at: input.issuedAt,
           valid_until: input.validUntil,
           created_work_order_id: input.createdWorkOrderId,
-          share_token: input.shareToken,
+          rejection_reason: input.rejectionReason,
+          rejected_at: input.rejectedAt,
+          rejected_by: input.rejectedAt ? input.updatedBy : undefined,
           updated_by: nullable(input.updatedBy),
         }),
       });
@@ -152,8 +192,13 @@ export class PrismaServiceQuoteRepository implements ServiceQuoteRepository {
 export class RlsPrismaServiceQuoteRepository implements ServiceQuoteRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
-  create(input: CreateServiceQuoteInput): Promise<ServiceQuote> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaServiceQuoteRepository(tx).create(input));
+  create(input: CreateServiceQuoteInput, confirmYard?: ConfirmQuoteYard): Promise<ServiceQuote> {
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      if (confirmYard) {
+        await confirmYard(tx); // ORC-COMPLETO:patio-criar
+      }
+      return new PrismaServiceQuoteRepository(tx).create(input);
+    });
   }
 
   list(input: ListServiceQuoteInput): Promise<ListServiceQuoteResult> {
@@ -164,12 +209,25 @@ export class RlsPrismaServiceQuoteRepository implements ServiceQuoteRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaServiceQuoteRepository(tx).findById(tenantId, serviceQuoteId));
   }
 
-  update(input: UpdateServiceQuoteInput): Promise<ServiceQuote | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaServiceQuoteRepository(tx).update(input));
+  update(input: UpdateServiceQuoteInput, confirmYard?: ConfirmQuoteYard): Promise<ServiceQuote | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      if (confirmYard) {
+        await confirmYard(tx); // ORC-COMPLETO:patio-completar
+      }
+      return new PrismaServiceQuoteRepository(tx).update(input);
+    });
   }
 
-  claimForApproval(tenantId: string, serviceQuoteId: string): Promise<ServiceQuote | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaServiceQuoteRepository(tx).claimForApproval(tenantId, serviceQuoteId));
+  findByClientActionId(tenantId: string, createdBy: string, clientActionId: string): Promise<ServiceQuote | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaServiceQuoteRepository(tx).findByClientActionId(tenantId, createdBy, clientActionId));
+  }
+
+  setShareToken(tenantId: string, serviceQuoteId: string, token: string): Promise<ServiceQuote | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaServiceQuoteRepository(tx).setShareToken(tenantId, serviceQuoteId, token));
+  }
+
+  reject(input: RejectServiceQuoteInput): Promise<ServiceQuote | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaServiceQuoteRepository(tx).reject(input));
   }
 
   // B-O6R-09 · fatia 6 (item fundido pelo dono, `D-PORTAO-3-RECOMENDACOES-1111` Q1 (c); emenda 1 §1.4) — UMA transação,
@@ -182,7 +240,7 @@ export class RlsPrismaServiceQuoteRepository implements ServiceQuoteRepository {
   ): Promise<ServiceQuoteApprovalResult> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       const repo = new PrismaServiceQuoteRepository(tx);
-      const claimed = await repo.claimForApproval(input.tenantId, input.serviceQuoteId);
+      const claimed = await repo.claimForApproval(input.tenantId, input.serviceQuoteId, input.expectedVersion);
       if (!claimed) return { kind: "not_claimed" } as const;
       const workOrder = await createWorkOrder({ kind: "prisma", tx });
       const linked = await repo.linkCreatedWorkOrder(input.tenantId, input.serviceQuoteId, workOrder.id, input.updatedBy);
@@ -214,11 +272,58 @@ function buildWhere(input: ListServiceQuoteInput): Prisma.ServiceQuoteWhereInput
   };
 }
 
+function quoteFieldColumns(input: QuoteCompletenessInput) {
+  return {
+    vehicle_plate: input.vehiclePlate ?? null,
+    vehicle_model: input.vehicleModel ?? null,
+    vehicle_color: input.vehicleColor ?? null,
+    owner_name: input.ownerName ?? null,
+    yard_id: input.yardId ?? null,
+    service_address: input.serviceAddress ?? null,
+    service_city: input.serviceCity ?? null,
+    service_state: input.serviceState ?? null,
+    service_zip_code: input.serviceZipCode ?? null,
+    service_latitude: input.serviceLatitude ?? null,
+    service_longitude: input.serviceLongitude ?? null,
+    destination_address: input.destinationAddress ?? null,
+    destination_city: input.destinationCity ?? null,
+    destination_state: input.destinationState ?? null,
+    destination_zip_code: input.destinationZipCode ?? null,
+    destination_latitude: input.destinationLatitude ?? null,
+    destination_longitude: input.destinationLongitude ?? null,
+    activation_mode: input.activationMode ?? null,
+  };
+}
+
 // O registro cru da tabela, como o $queryRaw devolve (a forma que mapServiceQuoteRecord lê).
 type ServiceQuoteRecord = Parameters<typeof mapServiceQuoteRecord>[0];
 
 function mapServiceQuoteRecord(record: {
   readonly id: string;
+  readonly vehicle_plate: string | null;
+  readonly vehicle_model: string | null;
+  readonly vehicle_color: string | null;
+  readonly owner_name: string | null;
+  readonly yard_id: string | null;
+  readonly service_address: string | null;
+  readonly service_city: string | null;
+  readonly service_state: string | null;
+  readonly service_zip_code: string | null;
+  readonly service_latitude: Prisma.Decimal | null;
+  readonly service_longitude: Prisma.Decimal | null;
+  readonly destination_address: string | null;
+  readonly destination_city: string | null;
+  readonly destination_state: string | null;
+  readonly destination_zip_code: string | null;
+  readonly destination_latitude: Prisma.Decimal | null;
+  readonly destination_longitude: Prisma.Decimal | null;
+  readonly activation_mode: string | null;
+  readonly version: number;
+  readonly client_action_id: string | null;
+  readonly client_action_hash: string | null;
+  readonly rejection_reason: string | null;
+  readonly rejected_at: Date | null;
+  readonly rejected_by: string | null;
   readonly tenant_id: string;
   readonly work_order_id: string | null;
   readonly customer_id: string | null;
@@ -246,6 +351,30 @@ function mapServiceQuoteRecord(record: {
 }): ServiceQuote {
   return {
     id: record.id,
+    vehiclePlate: record.vehicle_plate ?? undefined,
+    vehicleModel: record.vehicle_model ?? undefined,
+    vehicleColor: record.vehicle_color ?? undefined,
+    ownerName: record.owner_name ?? undefined,
+    yardId: record.yard_id ?? undefined,
+    serviceAddress: record.service_address ?? undefined,
+    serviceCity: record.service_city ?? undefined,
+    serviceState: record.service_state ?? undefined,
+    serviceZipCode: record.service_zip_code ?? undefined,
+    serviceLatitude: record.service_latitude === null ? undefined : Number(record.service_latitude),
+    serviceLongitude: record.service_longitude === null ? undefined : Number(record.service_longitude),
+    destinationAddress: record.destination_address ?? undefined,
+    destinationCity: record.destination_city ?? undefined,
+    destinationState: record.destination_state ?? undefined,
+    destinationZipCode: record.destination_zip_code ?? undefined,
+    destinationLatitude: record.destination_latitude === null ? undefined : Number(record.destination_latitude),
+    destinationLongitude: record.destination_longitude === null ? undefined : Number(record.destination_longitude),
+    activationMode: record.activation_mode ?? undefined,
+    version: record.version,
+    clientActionId: record.client_action_id ?? undefined,
+    clientActionHash: record.client_action_hash ?? undefined,
+    rejectionReason: record.rejection_reason ?? undefined,
+    rejectedAt: record.rejected_at ?? undefined,
+    rejectedBy: record.rejected_by ?? undefined,
     tenantId: record.tenant_id,
     workOrderId: record.work_order_id ?? undefined,
     customerId: record.customer_id ?? undefined,

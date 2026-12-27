@@ -9,20 +9,27 @@ import {
 import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
 import type { RepairOverdueNotice } from "./impound-exit.notifications.js";
 import type { ImpoundRepository } from "./impound.repository.js";
+import { NotificationError } from "./impound.notifications.types.js";
 import {
   InMemoryPresentationRepository,
   type PresentationRepository,
 } from "./impound.presentation.repository.js";
 import {
   PresentationError,
+  PRESENTATION_PERSONAL_FIELDS,
+  PRESENTATION_SNAPSHOT_FIELDS,
+  presentationSnapshot,
+  type PresentationSnapshot,
   type ImpoundPresentation,
   type PresentationActorContext,
   type PresentationListResult,
   type PresentationState,
 } from "./impound.presentation.types.js";
+import { parseActDate, requirePresentationActEvidence, requirePresentationAuthor } from "./impound.presentation-proof.js";
 import { parseRequiredUuid } from "./impound.validators.js";
 import {
   createMemoryNotificationService,
+  getMemoryNotificationRepositoryForTests,
   type NotificationService,
 } from "./impound.notifications.service.js";
 
@@ -74,11 +81,37 @@ export class PresentationService {
     return this.repository.findById(tenantId, processId, presentationId);
   }
 
+  async findProofSubject(actor: PresentationActorContext, presentationId: string) {
+    const id = parseRequiredUuid(presentationId, "presentationId");
+    const subject = await this.repository.findProofSubject(actor.tenantId, id);
+    if (!subject) return undefined;
+    await this.assertProcessAccess(actor, subject.processId);
+    return { id: subject.id, closed: Boolean(subject.presentedAt || subject.voidedAt) };
+  }
+
+  async history(actor: PresentationActorContext, processId: string, presentationId: string) {
+    const parsedProcessId = parseRequiredUuid(processId, "processId");
+    const parsedPresentationId = parseRequiredUuid(presentationId, "presentationId");
+    await this.assertProcessAccess(actor, parsedProcessId);
+    const evidence = await this.repository.history(actor.tenantId, parsedProcessId, parsedPresentationId);
+    if (!evidence) {
+      throw new PresentationError(404, "PRESENTATION_NOT_FOUND", "presentation_not_found", "Presentation obligation was not found for this process.");
+    }
+    const allowPersonal = actor.permissions.includes("parties:read_personal");
+    return {
+      ...evidence,
+      versions: evidence.versions.map(version => ({
+        ...version,
+        snapshot: presentationSnapshot(version.snapshot, allowPersonal),
+      })),
+    };
+  }
+
   async create(
     actor: PresentationActorContext,
     processId: string,
   ): Promise<ImpoundPresentation> {
-    validatePresentationActActor(actor);
+    requirePresentationAuthor(actor.userId);
     const parsedProcessId = parseRequiredUuid(processId, "processId");
     await this.assertProcessAccess(actor, parsedProcessId);
     return this.repository.createFromForRepairRelease({
@@ -92,16 +125,23 @@ export class PresentationService {
     actor: PresentationActorContext,
     processId: string,
     presentationId: string,
-    now = new Date(),
+    body: RawRecord = {},
   ): Promise<ImpoundPresentation> {
-    validatePresentationActActor(actor);
+    const actorId = requirePresentationAuthor(actor.userId);
     await this.assertProcessAccess(actor, processId);
+    const parsedProcessId = parseRequiredUuid(processId, "processId");
+    const parsedPresentationId = parseRequiredUuid(presentationId, "presentationId");
+    if (!await this.repository.findById(actor.tenantId, parsedProcessId, parsedPresentationId)) {
+      throw new PresentationError(404, "PRESENTATION_NOT_FOUND", "presentation_not_found", "Presentation obligation was not found for this process.");
+    }
+    const evidence = requirePresentationActEvidence(body.reason ?? body.note, body.proofId);
     return this.repository.complete({
       tenantId: actor.tenantId,
-      processId: parseRequiredUuid(processId, "processId"),
-      presentationId: parseRequiredUuid(presentationId, "presentationId"),
-      presentedAt: now,
-      actorId: actor.userId,
+      processId: parsedProcessId,
+      presentationId: parsedPresentationId,
+      presentedAt: parseActDate(body.occurredAt),
+      actorId,
+      ...evidence,
     });
   }
 
@@ -112,15 +152,19 @@ export class PresentationService {
     body: RawRecord,
     now = new Date(),
   ): Promise<ImpoundPresentation> {
-    validatePresentationActActor(actor);
     const parsedProcessId = parseRequiredUuid(processId, "processId");
     const parsedPresentationId = parseRequiredUuid(presentationId, "presentationId");
-    const dueAt = parseDueAt(body.due_at);
+    requirePresentationAuthor(actor.userId);
+    const patch = parseCorrectionPatch(body);
+    if (!actor.permissions.includes("parties:read_personal")
+        && [...PRESENTATION_PERSONAL_FIELDS].some(field => Object.hasOwn(patch, field))) {
+      throw new PresentationError(403, "PRESENTATION_FORBIDDEN", "personal_data_permission_required", "Personal data permission is required.");
+    }
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (reason.length < 5 || reason.length > 500) {
       throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_correction_reason", "reason must contain between 5 and 500 characters.");
     }
-    const expectedVersion = body.expected_version;
+    const expectedVersion = Object.hasOwn(body, "patch") ? body.expectedVersion : body.expected_version;
     if (typeof expectedVersion !== "number" || !Number.isInteger(expectedVersion) || expectedVersion < 1) {
       throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_expected_version", "expected_version must be a positive integer.");
     }
@@ -129,11 +173,23 @@ export class PresentationService {
       tenantId: actor.tenantId,
       processId: parsedProcessId,
       presentationId: parsedPresentationId,
-      dueAt,
+      patch,
       reason,
       expectedVersion,
       actorId: actor.userId,
       occurredAt: now,
+    });
+  }
+
+  async notify(actor: PresentationActorContext, processId: string, presentationId: string, body: RawRecord) {
+    requirePresentationAuthor(actor.userId);
+    await this.assertProcessAccess(actor, processId);
+    if (!this.notificationService) throw new PresentationError(503, "PRESENTATION_UNAVAILABLE", "notification_unavailable", "Notification service is unavailable.");
+    const id = parseRequiredUuid(presentationId, "presentationId");
+    const notificationId = parseRequiredUuid(body.notificationId, "notificationId");
+    const issuedAt = parseActDate(body.occurredAt);
+    return this.notificationService.issueForPresentation(actor, processId, id, notificationId, {
+      ...body, issued_at: issuedAt.toISOString(),
     });
   }
 
@@ -142,25 +198,17 @@ export class PresentationService {
     processId: string,
     presentationId: string,
     body: RawRecord,
-    now = new Date(),
   ): Promise<ImpoundPresentation> {
-    validatePresentationActActor(actor);
-    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
-    if (reason.length < 1 || reason.length > 500)
-      throw new PresentationError(
-        400,
-        "PRESENTATION_INVALID",
-        "invalid_void_reason",
-        "reason must contain between 1 and 500 characters.",
-      );
+    const actorId = requirePresentationAuthor(actor.userId);
     await this.assertProcessAccess(actor, processId);
+    const evidence = requirePresentationActEvidence(body.reason, body.proofId, "invalid_void_reason");
     return this.repository.void({
       tenantId: actor.tenantId,
       processId: parseRequiredUuid(processId, "processId"),
       presentationId: parseRequiredUuid(presentationId, "presentationId"),
-      reason,
-      occurredAt: now,
-      actorId: actor.userId,
+      ...evidence,
+      occurredAt: parseActDate(body.occurredAt),
+      actorId,
     });
   }
 
@@ -189,19 +237,25 @@ export class PresentationService {
     let firstFailure: { processId: string; error: unknown } | undefined;
     for (const candidate of overdue) {
       try {
+        // B-SAIDA-SEM-AUTORIZACAO (avisos) — aviso por OBRIGAÇÃO (a marca é única por processo): o segundo reparo
+        // atrasado do mesmo veículo avisa de novo. Sai ANTES da marca, que recusa o segundo com conflito (o aviso legal
+        // do primeiro fica preservado). A fábrica engole a própria falha e a chave por obrigação não duplica.
+        if (this.repairOverdueNotice) {
+          await this.repairOverdueNotice({ tenantId, processId: candidate.processId, presentationId: candidate.id, dueAt: candidate.dueAt, now });
+        }
         const result =
           await this.notificationService.markRepairPresentationOverdue(
             tenantId,
             candidate.processId,
             candidate.dueAt,
             now,
-          );
+            undefined,
+            candidate.id,
+          ).catch((error: unknown) => {
+            if (error instanceof NotificationError && error.reason === "repair_presentation_notice_conflict") return false;
+            throw error;
+          });
         if (result) marked += 1;
-        // B-SAIDA-SEM-AUTORIZACAO (avisos) — aviso por OBRIGAÇÃO (a marca é única por processo): o segundo reparo
-        // atrasado do mesmo veículo avisa de novo. A fábrica engole a própria falha e não para a varredura.
-        if (this.repairOverdueNotice) {
-          await this.repairOverdueNotice({ tenantId, processId: candidate.processId, presentationId: candidate.id, dueAt: candidate.dueAt, now });
-        }
       } catch (error) {
         failed += 1; // isola a obrigação que lança; as demais seguem
         firstFailure ??= { processId: candidate.processId, error };
@@ -245,6 +299,8 @@ export class PresentationService {
 
 const memoryRepository = new InMemoryPresentationRepository(
   getMemoryImpoundRepositoryForTests(),
+  (tenantId, processId, notificationId, dueAt) =>
+    getMemoryNotificationRepositoryForTests().rescheduleRepairNotice(tenantId, processId, notificationId, dueAt),
 );
 let defaultServicePromise: Promise<PresentationService> | undefined;
 export function createMemoryPresentationService(
@@ -306,6 +362,27 @@ async function createPrismaPresentationService(): Promise<PresentationService> {
   );
 }
 
+function parseCorrectionPatch(body: RawRecord): PresentationSnapshot {
+  if (!Object.hasOwn(body, "patch")) return { dueAt: parseDueAt(body.due_at).toISOString() };
+  const raw = body.patch;
+  const invalid = () => new PresentationError(400, "PRESENTATION_INVALID", "invalid_correction_patch", "patch must contain valid presentation fields.");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw invalid();
+  const entries = Object.entries(raw);
+  if (entries.length === 0) throw invalid();
+  const patch: PresentationSnapshot = {};
+  for (const [key, value] of entries) {
+    const field = PRESENTATION_SNAPSHOT_FIELDS.find(candidate => candidate === key);
+    if (!field) throw invalid();
+    if (field === "dueAt" || (field === "releasedAt" && value !== null)) {
+      patch[field] = parseDueAt(value).toISOString();
+    } else {
+      if (value !== null && (typeof value !== "string" || value.length > 500)) throw invalid();
+      patch[field] = value;
+    }
+  }
+  return patch;
+}
+
 function parseDueAt(value: unknown): Date {
   if (typeof value !== "string" || value.trim() === "") {
     throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_due_at", "due_at must be a valid instant.");
@@ -321,6 +398,7 @@ function parseState(value: unknown): PresentationState | undefined {
   if (
     value === "OPEN" ||
     value === "OVERDUE" ||
+    value === "NOTIFIED" ||
     value === "PRESENTED" ||
     value === "VOIDED"
   )
@@ -370,14 +448,4 @@ function parseOverdue(value: unknown): boolean | undefined {
     "invalid_overdue",
     "overdue must be true or false.",
   );
-}
-
-function validatePresentationActActor(actor: PresentationActorContext): void {
-  requirePresentationAuthor(actor.userId);
-}
-
-function requirePresentationAuthor(userId: string): void {
-  if (typeof userId !== "string" || !userId.trim()) {
-    throw new PresentationError(401, "UNAUTHORIZED", "authentication_required", "Authentication required.");
-  }
 }

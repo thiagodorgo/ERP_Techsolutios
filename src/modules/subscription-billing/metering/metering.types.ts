@@ -41,6 +41,7 @@ export type TenantUsageDaily = {
 
 export type TenantUsageDailyMetadata = {
   readonly tablesTimedOut: readonly string[];
+  readonly usagePeak?: UsagePeakMetadata;
 };
 
 export type TenantUsageUpsert = {
@@ -83,3 +84,11 @@ export class TableMeasurementTimeoutError extends Error {
     this.name = "TableMeasurementTimeoutError";
   }
 }
+
+// Peak metadata records decimal byte counts to preserve bigint precision.
+export type UsagePeakMetadata = {
+  selectedAt: string;
+  kind: "complete" | "lower-bound";
+  dbMax: { bytes: string; measuredAt: string } | null;
+  filesMax: { bytes: string; measuredAt: string } | null;
+};

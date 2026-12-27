@@ -1,11 +1,20 @@
 import { createHash } from "node:crypto";
-import type { Writable } from "node:stream";
+import { Transform, type Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 import { ZipArchive } from "archiver";
 
+import { LegacyArchiveError } from "../legacy-archive/legacy-archive.service.js";
+import type { LegacyProcessPhotoGateway } from "../legacy-archive/legacy-process-photos.js";
+import { buildXlsx, csvCell } from "../reports/report.export.js";
+import { RESULT_COLUMNS, type AuctionResultColumnKey } from "./auction-result-columns.js";
+
 export const MAX_PHOTOS_PER_VEHICLE = 100;
 export const MAX_PACKAGE_BYTES = 500 * 1024 * 1024;
-const ALLOWED_ROOT_ENTRIES = ["indice.csv", "LEIA-ME.txt"];
+
+const VEHICLE_FIELDS = new Set([
+  "lotNumber", "plate", "chassis", "renavam", "brand", "model", "color", "year", "category", "daysInYard", "renajud",
+]);
 
 export type LotPackageSnapshot = {
   readonly eventPublicId: string;
@@ -13,6 +22,7 @@ export type LotPackageSnapshot = {
     readonly publicId: string;
     readonly data: Readonly<Record<string, unknown>>;
     readonly photoRefs: readonly string[];
+    readonly legacyProcessId?: string;
   }[];
 };
 
@@ -22,33 +32,106 @@ function safeVehicleId(value: string): string {
   return normalized;
 }
 
+type PhotoGateway = Pick<LegacyProcessPhotoGateway, "listServableProcessPhotos" | "openServableProcessPhoto">;
+
+export async function* readLegacyLotPhotos(gateway: PhotoGateway, tenantId: string, processId: string): AsyncGenerator<Buffer> {
+  const photos = await gateway.listServableProcessPhotos(tenantId, processId, "auction_package");
+  for (const photo of photos) {
+    if (photo.stage !== "ENTRY" || !photo.available) continue;
+    try {
+      const file = await gateway.openServableProcessPhoto(tenantId, processId, photo.id, "auction_package");
+      yield file.body;
+    } catch (error) {
+      if (!(error instanceof LegacyArchiveError) || !["not_found", "storage_unavailable"].includes(error.reason)) throw error;
+    }
+  }
+}
+
+function csvLine(cells: readonly string[]): string {
+  return cells.map(csvCell).join(";");
+}
+
 export async function buildLotPackage(
   snapshot: LotPackageSnapshot,
   readPhoto: (ref: string) => Promise<Buffer>,
   destination: Writable,
+  readLegacyPhotos?: (processId: string) => AsyncIterable<Buffer>,
 ): Promise<{ sha256: string; bytes: number; entries: string[] }> {
-  if (ALLOWED_ROOT_ENTRIES.length !== 2) throw new Error("invalid_package_root_contract");
   const archive = new ZipArchive({ zlib: { level: 0 } });
   const hash = createHash("sha256");
   let bytes = 0;
   const entries: string[] = [];
-  archive.on("data", (chunk: Buffer) => { bytes += chunk.length; hash.update(chunk); if (bytes > MAX_PACKAGE_BYTES) archive.abort(); });
-  archive.pipe(destination);
+  const meter = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      bytes += chunk.length;
+      if (bytes > MAX_PACKAGE_BYTES) return callback(new Error("lot_package_too_large"));
+      hash.update(chunk);
+      callback(null, chunk);
+    },
+  });
 
-  const append = (content: string | Buffer, name: string) => { entries.push(name); archive.append(content, { name }); };
-  append("ordem,id_publico,fotos\n" + snapshot.vehicles.map((vehicle, index) => `${index + 1},${safeVehicleId(vehicle.publicId)},${vehicle.photoRefs.length}`).join("\n"), ALLOWED_ROOT_ENTRIES[0]);
-  append(`Pacote do evento ${snapshot.eventPublicId}. Arquivos originais permanecem no sistema.\n`, ALLOWED_ROOT_ENTRIES[1]);
-  for (const [vehicleIndex, vehicle] of snapshot.vehicles.entries()) {
-    if (vehicle.photoRefs.length > MAX_PHOTOS_PER_VEHICLE) throw new Error("too_many_photos");
-    const directory = `${String(vehicleIndex + 1).padStart(3, "0")}-${safeVehicleId(vehicle.publicId)}`;
-    const safeData = Object.fromEntries(Object.entries(vehicle.data).filter(([key]) => !/cpf|email|storage|bucket|token|path/i.test(key)));
-    append(Object.entries(safeData).map(([key, value]) => `${key}: ${String(value)}`).join("\n"), `${directory}/dados.txt`);
-    append(JSON.stringify(safeData), `${directory}/dados.json`);
-    for (const [photoIndex, ref] of vehicle.photoRefs.entries()) {
-      append(await readPhoto(ref), `${directory}/fotos/${String(photoIndex + 1).padStart(3, "0")}.jpg`);
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+  function append(content: string | Buffer, name: string): void {
+    entries.push(name);
+    archive.append(content, { name });
   }
-  await archive.finalize();
+
+  async function writeEntries(): Promise<void> {
+    const headers = RESULT_COLUMNS.map(({ title }) => title);
+    const resultRows: string[][] = [];
+    const indexRows = [csvLine(["lote", "id_publico", "placa", "chassi", "renavam", "marca", "modelo", "cor", "ano", "tipo", "dias_no_patio", "fotos", "restricao"])];
+    append(`Pacote do evento ${snapshot.eventPublicId}. Arquivos originais permanecem no sistema.\n`, "LEIA-ME.txt");
+
+    for (const vehicle of snapshot.vehicles) {
+      if (vehicle.photoRefs.length > MAX_PHOTOS_PER_VEHICLE) throw new Error("too_many_photos");
+      const publicId = safeVehicleId(vehicle.publicId);
+      const data = Object.fromEntries(Object.entries(vehicle.data).filter(
+        ([key, value]) => VEHICLE_FIELDS.has(key) && (value === null || ["string", "number", "boolean"].includes(typeof value)),
+      ));
+      const field = (key: string) => String(data[key] ?? "");
+      const lotNumber = field("lotNumber");
+      const directory = /^\d{1,20}$/.test(lotNumber) ? `${lotNumber}-${publicId}` : publicId;
+      let photoCount = 0;
+      const appendPhoto = async (photo: Buffer) => {
+        if (photoCount >= MAX_PHOTOS_PER_VEHICLE) throw new Error("too_many_photos");
+        photoCount++;
+        append(photo, `${directory}/fotos/${String(photoCount).padStart(3, "0")}.jpg`);
+        await new Promise((resolve) => setImmediate(resolve));
+      };
+      for (const ref of vehicle.photoRefs) await appendPhoto(await readPhoto(ref));
+      if (vehicle.photoRefs.length === 0 && vehicle.legacyProcessId && readLegacyPhotos) {
+        for await (const photo of readLegacyPhotos(vehicle.legacyProcessId)) await appendPhoto(photo);
+      }
+
+      const photos = photoCount === 0 ? "sem foto" : String(photoCount);
+      const details = { ...data, photos };
+      append(Object.entries(details).map(([key, value]) => `${key}: ${String(value ?? "")}`).join("\n"), `${directory}/dados.txt`);
+      append(JSON.stringify(details), `${directory}/dados.json`);
+      indexRows.push(csvLine([
+        lotNumber, publicId, field("plate"), field("chassis"), field("renavam"), field("brand"), field("model"),
+        field("color"), field("year"), field("category"), field("daysInYard"), photos, data.renajud === true ? "Renajud ativo" : "",
+      ]));
+      const resultValues: Partial<Record<AuctionResultColumnKey, string>> = {
+        lot: lotNumber,
+        plate: field("plate"),
+        chassis: field("chassis"),
+        renavam: field("renavam"),
+        vehicle: [field("brand"), field("model")].filter(Boolean).join(" "),
+      };
+      resultRows.push(RESULT_COLUMNS.map(({ key }) => resultValues[key] ?? ""));
+    }
+
+    append(indexRows.join("\n"), "indice.csv");
+    append(buildXlsx(headers, resultRows), "resultado.xlsx");
+    append([csvLine(headers), ...resultRows.map(csvLine)].join("\n"), "resultado.csv");
+    await archive.finalize();
+  }
+
+  try {
+    await Promise.all([pipeline(archive, meter, destination), writeEntries()]);
+  } catch (error) {
+    archive.abort();
+    archive.destroy();
+    throw error;
+  }
   return { sha256: hash.digest("hex"), bytes, entries };
 }

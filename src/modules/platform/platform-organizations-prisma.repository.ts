@@ -12,8 +12,6 @@ import { hasYardModule, provisionYardChecklistTemplates, type YardProvisioner } 
 import { CANONICAL_MODULE_KEYS } from "./platform-modules.service.js";
 import {
   normalizedOrganizationName,
-  OrganizationGroupNameInvalidError,
-  OrganizationGroupNameTakenError,
   OrganizationGroupNotFoundError,
   OrganizationGroupTooManyMembersError,
   OrganizationNameConflictError,
@@ -29,7 +27,6 @@ import {
 import type { PlatformOrganizationRecord, UpdateTenantStatusDto } from "./platform.types.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const GROUP_NAME_MAX_LENGTH = 120;
 
 type GroupRow = {
   readonly id: string;
@@ -53,70 +50,66 @@ export class PrismaPlatformOrganizationsRepository implements PlatformOrganizati
   async create(input: CreateOrganizationRecord): Promise<CreatedOrganizationRecord> {
     const today = todayBusinessDate(new Date());
 
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        const group = await this.resolveAndLockGroup(tx, input.group, input.actorUserId);
+    return this.prisma.$transaction(async (tx) => {
+      const group = input.group ? await this.resolveAndLockGroup(tx, input.group.id) : null;
 
-        if ("id" in input.group) {
-          await this.assertOrganizationNameAvailable(tx, group.id, input.name);
-          await this.assertGroupCapacity(tx, group.id, today);
-        }
+      if (group) {
+        await this.assertOrganizationNameAvailable(tx, group.id, input.name);
+        await this.assertGroupCapacity(tx, group.id, today);
+      }
 
-        const tenant = await tx.tenant.create({
-          data: {
-            name: input.name,
-            slug: createTenantSlug(input.name),
-            status: "active",
-            modules: [],
-          },
-        });
-        await setTenantRlsContext(tx, tenant.id);
-        await new EnterpriseAuditLogService(new AuditLogRepository(tx)).record({
-          tenantId: tenant.id,
-          actorId: null,
-          actorType: "system",
-          action: "tenant.created",
-          resourceType: "tenant",
-          resourceId: tenant.id,
-          outcome: "success",
-          severity: "info",
-        });
-        await this.platformAudit(tx, tenant.id, input.actorUserId, "organization.created", {
-          status_to: "active",
-        });
+      const tenant = await tx.tenant.create({
+        data: {
+          name: input.name,
+          slug: createTenantSlug(input.name),
+          status: "active",
+          modules: [],
+        },
+      });
+      await setTenantRlsContext(tx, tenant.id);
+      await new EnterpriseAuditLogService(new AuditLogRepository(tx)).record({
+        tenantId: tenant.id,
+        actorId: null,
+        actorType: "system",
+        action: "tenant.created",
+        resourceType: "tenant",
+        resourceId: tenant.id,
+        outcome: "success",
+        severity: "info",
+      });
+      await this.platformAudit(tx, tenant.id, input.actorUserId, "organization.created", {
+        status_to: "active",
+      });
 
-        await tx.economicGroupMember.create({
-          data: {
-            tenant_id: tenant.id,
-            group_id: group.id,
-            valid_from: new Date(`${today}T00:00:00.000Z`),
-            created_by: actorColumn(input.actorUserId),
-          },
-        });
-        const membershipEvent = membershipAuditBuilder({
-          kind: "joined",
-          tenantId: tenant.id,
-          groupId: group.id,
-          validFrom: today,
-          validTo: null,
-          actorId: actorColumn(input.actorUserId),
-        });
-        await new EnterpriseAuditLogService(new AuditLogRepository(tx)).record({
-          tenantId: tenant.id,
-          actorId: membershipEvent.actorId,
-          actorType: membershipEvent.actorId === null ? "system" : "user",
-          action: membershipEvent.action,
-          resourceType: "economic_group",
-          resourceId: membershipEvent.entityId,
-          metadata: membershipEvent.metadata,
-        });
+      if (!group) return { organization: mapRow(tenant), group };
+      await tx.economicGroupMember.create({
+        data: {
+          tenant_id: tenant.id,
+          group_id: group.id,
+          valid_from: new Date(`${today}T00:00:00.000Z`),
+          created_by: actorColumn(input.actorUserId),
+        },
+      });
+      const membershipEvent = membershipAuditBuilder({
+        kind: "joined",
+        tenantId: tenant.id,
+        groupId: group.id,
+        validFrom: today,
+        validTo: null,
+        actorId: actorColumn(input.actorUserId),
+      });
+      await new EnterpriseAuditLogService(new AuditLogRepository(tx)).record({
+        tenantId: tenant.id,
+        actorId: membershipEvent.actorId,
+        actorType: membershipEvent.actorId === null ? "system" : "user",
+        action: membershipEvent.action,
+        resourceType: "economic_group",
+        resourceId: membershipEvent.entityId,
+        metadata: membershipEvent.metadata,
+      });
 
-        return { organization: mapRow(tenant), group };
-      }, { maxWait: 30_000, timeout: 30_000 });
-    } catch (error) {
-      if ("name" in input.group && isGroupNameTaken(error)) throw new OrganizationGroupNameTakenError();
-      throw error;
-    }
+      return { organization: mapRow(tenant), group };
+    }, { maxWait: 30_000, timeout: 30_000 });
   }
 
   async rename(
@@ -127,7 +120,7 @@ export class PrismaPlatformOrganizationsRepository implements PlatformOrganizati
   ): Promise<PlatformOrganizationRecord | null> {
     if (!UUID.test(id)) return null;
     return this.prisma.$transaction(async (tx) => {
-      if (groupId !== null) await this.lockExistingGroup(tx, groupId);
+      if (groupId !== null) await this.resolveAndLockGroup(tx, groupId);
       const current = await tx.tenant.findUnique({ where: { id } });
       if (!current) return null;
       if (groupId !== null) await this.assertOrganizationNameAvailable(tx, groupId, name, id);
@@ -237,39 +230,7 @@ export class PrismaPlatformOrganizationsRepository implements PlatformOrganizati
     return outcome;
   }
 
-  private async resolveAndLockGroup(
-    tx: Prisma.TransactionClient,
-    input: CreateOrganizationRecord["group"],
-    actorUserId: string,
-  ): Promise<OrganizationGroupRef> {
-    if ("id" in input) return this.lockExistingGroup(tx, input.id);
-
-    const name = input.name.trim();
-    if (name.length < 1 || name.length > GROUP_NAME_MAX_LENGTH) throw new OrganizationGroupNameInvalidError();
-    const group = await tx.economicGroup.create({
-      data: {
-        name,
-        notes: null,
-        created_by: actorColumn(actorUserId),
-        updated_by: actorColumn(actorUserId),
-      },
-      select: { id: true, name: true },
-    });
-    const metadata = pickBillingAuditMetadata({ actor_user_id: actorUserId, group_id: group.id });
-    await tx.platformAuditLog.create({
-      data: {
-        actor_user_id: actorColumn(actorUserId),
-        tenant_id: null,
-        action: "economic_group.created",
-        entity: "economic_group",
-        entity_id: group.id,
-        metadata: { ...metadata } as Prisma.InputJsonObject,
-      },
-    });
-    return group;
-  }
-
-  private async lockExistingGroup(tx: Prisma.TransactionClient, groupId: string): Promise<OrganizationGroupRef> {
+  private async resolveAndLockGroup(tx: Prisma.TransactionClient, groupId: string): Promise<OrganizationGroupRef> {
     if (!UUID.test(groupId)) throw new OrganizationGroupNotFoundError();
     const rows = await tx.$queryRaw<GroupRow[]>`
       SELECT id, name, deleted_at
@@ -366,23 +327,6 @@ function modulesTrailMetadata(change: ModuleChange): {
     modules_removed: only(change.removed),
     modules_removed_other: Number.isSafeInteger(change.removedOther) && change.removedOther > 0 ? change.removedOther : 0,
   };
-}
-
-function isGroupNameTaken(error: unknown): boolean {
-  const candidate = error as {
-    code?: unknown;
-    message?: unknown;
-    meta?: { target?: unknown; driverAdapterError?: { cause?: { originalCode?: unknown; originalMessage?: unknown } } };
-    cause?: { originalCode?: unknown; originalMessage?: unknown };
-  } | null;
-  const state = candidate?.cause?.originalCode ?? candidate?.meta?.driverAdapterError?.cause?.originalCode;
-  const text = `${String(candidate?.message ?? "")} ${String(candidate?.cause?.originalMessage ?? "")} ${String(candidate?.meta?.driverAdapterError?.cause?.originalMessage ?? "")}`;
-  const target = Array.isArray(candidate?.meta?.target) ? candidate.meta.target : [];
-  return (
-    text.includes("economic_groups_name_active_key") ||
-    (candidate?.code === "P2002" && target.includes("name")) ||
-    (state === "23505" && text.includes("economic_groups"))
-  );
 }
 
 function mapRow(row: {

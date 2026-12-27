@@ -6,7 +6,7 @@ import {
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
-import { InMemoryYardRepository, type YardRepository } from "./yard.repository.js";
+import { assertYardAccountOnUpdate, InMemoryYardRepository, type YardRepository } from "./yard.repository.js";
 import type {
   ListYardResult,
   Yard,
@@ -180,6 +180,8 @@ export class YardService {
       }
     }
     const financialAccountId = parseNullableUuid(rawFinancialAccount(body), "financialAccountId");
+    const active = readOptionalBoolean(body.active);
+    assertYardAccountOnUpdate(current, active, financialAccountId);
     const updated = await this.repository.updateYard({
       tenantId: actor.tenantId,
       yardId: parseRequiredUuid(yardId, "yardId"),
@@ -189,7 +191,7 @@ export class YardService {
       address: body.address === undefined ? undefined : parseOptionalAddress(body.address),
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint),
       timezone: parseOptionalTimezone(body.timezone),
-      active: readOptionalBoolean(body.active),
+      active,
       policeStationId: parseNullableUuid(body.police_station_id ?? body.policeStationId, "policeStationId"),
       financialAccountId,
       accountLink: accountLinkOf(actor, body, financialAccountId),

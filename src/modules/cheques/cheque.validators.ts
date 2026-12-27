@@ -107,7 +107,7 @@ export function parseOptionalDueDate(value: unknown): Date | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   const date = parseBusinessDate(value);
   if (Number.isNaN(date.getTime())) {
-    throw new ChequeError(400, "CHEQUE_INVALID", "invalid_due_date", "due_date must be a valid ISO date.");
+    throw new ChequeError(422, "CHEQUE_UNPROCESSABLE", "invalid_due_date", "Informe uma data válida para o bom para.");
   }
   return date;
 }
@@ -177,4 +177,18 @@ export function readOptionalBoolean(value: unknown, field: string): boolean | un
   if (value === "true") return true;
   if (value === "false") return false;
   throw new ChequeError(400, "CHEQUE_INVALID", "invalid_boolean", `${field} must be a boolean.`);
+}
+
+/** Liquidação explícita: nunca presumir que um cheque sem data é à vista. */
+export function validateChequeSettlement(dueDate: Date | null | undefined, sight: unknown, editing = false): { dueDate: Date | undefined; isSight: boolean } {
+  if (sight !== undefined && sight !== null && typeof sight !== "boolean") {
+    throw new ChequeError(422, "CHEQUE_UNPROCESSABLE", "cheque_settlement_invalid", "Informe se o cheque é à vista com um valor booleano.");
+  }
+  if (sight === true && dueDate) {
+    throw new ChequeError(422, "CHEQUE_UNPROCESSABLE", "cheque_settlement_conflict", "Escolha cheque à vista ou bom para, não ambos.");
+  }
+  if (sight !== true && !dueDate) {
+    throw new ChequeError(editing ? 409 : 422, editing ? "CHEQUE_CONFLICT" : "CHEQUE_UNPROCESSABLE", editing ? "cheque_settlement_locked" : "cheque_settlement_required", editing ? "O cheque registrado precisa manter uma forma de liquidação." : "Informe se o cheque é à vista ou uma data de bom para.");
+  }
+  return { dueDate: dueDate ?? undefined, isSight: sight === true };
 }

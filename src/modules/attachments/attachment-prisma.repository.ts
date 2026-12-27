@@ -3,13 +3,21 @@ import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import type { Attachment, AttachmentStatus, CreateAttachmentInput } from "./attachment.types.js";
+import { findManualFiscalAttachmentTarget, lockProcess as lockManualFiscalProcess } from "../fiscal/fiscal-manual-document-prisma.repository.js";
+import { PrismaFiscalYardAuthorizer, type FiscalYardAuthorizer } from "../fiscal/fiscal.service.js";
 import { AttachmentError } from "./attachment.types.js";
 import {
   CUSTODY_DOCUMENT_ENTITY_TYPE,
+  FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE,
   isCustodyDocumentType,
   type CustodyDocumentType,
 } from "./attachment.types.js";
-import { attachmentSupportsRelease, type AttachmentRepository } from "./attachment.repository.js";
+import {
+  assertManualFiscalAttachmentCapacity,
+  assertManualFiscalAttachmentStatus,
+  attachmentSupportsRelease,
+  type AttachmentRepository,
+} from "./attachment.repository.js";
 import {
   acceptedCustodyDocumentsWithName,
   custodyDocumentListSelect,
@@ -21,7 +29,10 @@ import { syncCustodyDocumentReleaseRequirements } from "../release/release-docum
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 export class PrismaAttachmentRepository implements AttachmentRepository {
-  constructor(private readonly client: PrismaExecutor) {}
+  constructor(
+    private readonly client: PrismaExecutor,
+    private readonly fiscalYards?: Pick<FiscalYardAuthorizer, "assertAccess">,
+  ) {}
 
   async createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined> {
     try {
@@ -35,6 +46,9 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
         if (sessions.length !== 1) {
           throw new AttachmentError(409, "ATTACHMENT_CONFLICT", "cash_session_closed", "O caixa está fechado.");
         }
+      }
+      if (input.entityType === FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE && !await this.lockManualFiscalAttachmentTarget(input)) {
+        return undefined;
       }
       const custodyDocumentType = readCustodyDocumentType(input.entityType, input.metadata);
       if (custodyDocumentType) {
@@ -75,6 +89,34 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
       }
       throw error;
     }
+  }
+
+  private async lockManualFiscalAttachmentTarget(input: CreateAttachmentInput): Promise<boolean> {
+    const { tenantId, entityId, entityType, actor } = input;
+    if (!actor || actor.tenantId !== tenantId || !this.fiscalYards) return false;
+    const target = await findManualFiscalAttachmentTarget(this.client, tenantId, entityId);
+    if (!target) return false;
+    const process = await lockManualFiscalProcess(this.client, tenantId, target.processId);
+    if (!process?.yardId) return false;
+    try {
+      await this.fiscalYards.assertAccess(actor, process.yardId, this.client);
+    } catch (error) {
+      if (error instanceof Error && "statusCode" in error && error.statusCode === 403) return false;
+      throw error;
+    }
+    // Outra anexação e a anulação esperam a mesma linha até o insert confirmar.
+    const [note] = await this.client.$queryRaw<Array<{ status: string }>>`
+      SELECT status FROM fiscal_manual_documents
+      WHERE tenant_id = ${tenantId}::uuid AND process_id = ${target.processId}::uuid AND id = ${entityId}::uuid
+      FOR UPDATE
+    `;
+    if (!note) return false;
+    assertManualFiscalAttachmentStatus(note.status);
+    const count = await this.client.attachment.count({
+      where: { tenant_id: tenantId, entity_type: entityType, entity_id: entityId, deleted_at: null },
+    });
+    assertManualFiscalAttachmentCapacity(count);
+    return true;
   }
 
   async listAttachments(tenantId: string, entityType: string, entityId: string): Promise<Attachment[]> {
@@ -197,10 +239,15 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
 }
 
 export class RlsPrismaAttachmentRepository implements AttachmentRepository {
-  constructor(private readonly prismaClient: PrismaClient) {}
+  private readonly fiscalYards: PrismaFiscalYardAuthorizer;
+
+  constructor(private readonly prismaClient: PrismaClient) {
+    this.fiscalYards = new PrismaFiscalYardAuthorizer(prismaClient);
+  }
 
   createAttachment(input: CreateAttachmentInput): Promise<Attachment | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAttachmentRepository(tx).createAttachment(input));
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
+      new PrismaAttachmentRepository(tx, this.fiscalYards).createAttachment(input));
   }
   listAttachments(tenantId: string, entityType: string, entityId: string): Promise<Attachment[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAttachmentRepository(tx).listAttachments(tenantId, entityType, entityId));

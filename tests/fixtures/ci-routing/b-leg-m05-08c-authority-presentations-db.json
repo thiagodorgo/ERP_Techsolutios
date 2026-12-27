@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m05-08c-authority-presentations-db.test.ts",
+  "destination": "postgres",
+  "reason": "Mede a proveniência da ordem de serviço, a jurisdição da credencial, os fatos de apresentação persistidos e a projeção pública com PostgreSQL e RLS."
+}

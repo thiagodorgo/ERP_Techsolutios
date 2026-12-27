@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -32,7 +33,7 @@ if (!connectionString) {
   });
 
   test("RLS-1/T-ORG-SIS · ator de pátio marca, lista e revoga somente pela organização platform", async () => {
-    const input = { groupId: ctx.group, organizationId: ctx.tenantA, userId: ctx.userA, actorTenantId: ctx.tenantA, actorUserId: ctx.userA, today: "2026-11-22" };
+    const input = { groupId: ctx.group, selection: { organizationId: ctx.tenantA, userId: ctx.userA, reason: "Fixture de nomeação" }, actorUserId: ctx.userA, today: "2026-11-22" };
     const manager = await ctx.repository.grant(input);
     assert.equal(manager.tenantId, ctx.platform);
     const physical = (await ctx.admin.$queryRawUnsafe(`SELECT tenant_id::text AS tenant_id FROM economic_group_managers WHERE id = $1::uuid`, manager.id)) as any[];
@@ -43,6 +44,7 @@ if (!connectionString) {
     });
     assert.equal((await ctx.repository.list(ctx.group, input.today))?.length, 1);
     await assert.rejects(ctx.repository.grant(input), (error: any) => error?.reason === "already_group_manager");
+    await ctx.addLegacyMark(ctx.identityY, ctx.userY);
     assert.equal(await ctx.repository.revoke(ctx.group, manager.id, ctx.userA), true);
     assert.deepEqual(await ctx.auditTrail(manager.id), {
       organization: ["economic_group.manager_granted", "economic_group.manager_revoked"],
@@ -56,7 +58,7 @@ if (!connectionString) {
     assert.deepEqual(posture, [{ bypass: true }], "T-ORG-SIS-CODIGO exige cliente que ignore RLS");
     const module = await import("../src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.js");
     const repository = new module.PrismaEconomicGroupManagersRepository(ctx.admin);
-    const manager = await repository.grant({ groupId: ctx.group, organizationId: ctx.tenantA, userId: ctx.userA, actorTenantId: ctx.tenantA, actorUserId: ctx.userA, today: "2026-11-22" });
+    const manager = await repository.grant({ groupId: ctx.group, selection: { organizationId: ctx.tenantA, userId: ctx.userA, reason: "Fixture de nomeação" }, actorUserId: ctx.userA, today: "2026-11-22" });
     const message = "T-ORG-SIS-CODIGO: a marca nasce na organização platform, nunca na do ator";
     assert.equal(manager.tenantId, ctx.platform, message);
     const physical = (await ctx.admin.$queryRawUnsafe("SELECT tenant_id::text AS tenant_id FROM economic_group_managers WHERE id = $1::uuid", manager.id)) as Array<{ tenant_id: string }>;
@@ -141,17 +143,19 @@ if (!connectionString) {
 
   test("GM-9: retirada grava trilha somente quando muda a marca, inclusive em corrida", async () => {
     await ctx.resetMarksAndAudit();
-    const input = { groupId: ctx.group, organizationId: ctx.tenantA, userId: ctx.userA, actorTenantId: ctx.tenantA, actorUserId: ctx.userA, today: "2026-11-22" };
+    const input = { groupId: ctx.group, selection: { organizationId: ctx.tenantA, userId: ctx.userA, reason: "Fixture de nomeação" }, actorUserId: ctx.userA, today: "2026-11-22" };
     const sequential = await ctx.repository.grant(input);
+    await ctx.addLegacyMark(ctx.identityY, ctx.userY);
     assert.equal(await ctx.repository.revoke(ctx.group, sequential.id, ctx.userA), true);
     assert.equal(await ctx.repository.revoke(ctx.group, sequential.id, ctx.userA), false);
     assert.equal(await ctx.admin.platformAuditLog.count({ where: { entity_id: sequential.id, action: "economic_group.manager_revoked" } }), 1);
     assert.equal(await ctx.admin.auditLog.count({ where: { tenant_id: ctx.tenantA, entity_id: ctx.group, action: "economic_group.manager_revoked" } }), 1);
 
     await ctx.resetMarksAndAudit();
+    await ctx.addLegacyMark(ctx.identityY, ctx.userY);
     let duplicateRounds = 0;
     for (let round = 0; round < 10; round += 1) {
-      const manager = await ctx.repository.grant(input);
+      const manager = await ctx.addLegacyMark(ctx.identityX, ctx.userA);
       const results = (await Promise.all([
         ctx.repository.revoke(ctx.group, manager.id, ctx.userA),
         ctx.repository.revoke(ctx.group, manager.id, ctx.userA),
@@ -182,7 +186,7 @@ if (!connectionString) {
       const repository = new module.PrismaEconomicGroupManagersRepository(client);
       const calls = [
         () => repository.list(group, "2026-11-22"),
-        () => repository.grant({ groupId: group, organizationId: randomUUID(), userId: randomUUID(), actorTenantId: randomUUID(), actorUserId: null, today: "2026-11-22" }),
+        () => repository.grant({ groupId: group, selection: { organizationId: randomUUID(), userId: randomUUID(), reason: "Fixture de nomeação" }, actorUserId: null, today: "2026-11-22" }),
         () => repository.revoke(group, randomUUID(), null),
       ];
       for (const call of calls) await assert.rejects(call, (error: any) => error?.reason === "platform_organization_missing");
@@ -223,6 +227,12 @@ async function bootstrap(connection: string) {
   const userA = (await admin.user.create({ data: { tenant_id: tenantA, name: "Gestor X A", email: `x-a-${suffix}@example.invalid` } })).id;
   const userB = (await admin.user.create({ data: { tenant_id: tenantB, name: "Gestor X B", email: `x-b-${suffix}@example.invalid` } })).id;
   const userY = (await admin.user.create({ data: { tenant_id: tenantA, name: "Gestor Y A", email: `y-a-${suffix}@example.invalid` } })).id;
+  const adminRole = await ensureSharedGlobalRole(admin, { key: "tenant_admin", name: "Administrator" });
+  await admin.userRoleAssignment.createMany({ data: [
+    { tenant_id: tenantA, user_id: userA, role_id: adminRole.id },
+    { tenant_id: tenantB, user_id: userB, role_id: adminRole.id },
+    { tenant_id: tenantA, user_id: userY, role_id: adminRole.id },
+  ] });
   const identityX = randomUUID();
   const identityY = randomUUID();
   await admin.authIdentity.createMany({ data: [{ id: identityX }, { id: identityY }] });
@@ -237,10 +247,15 @@ async function bootstrap(connection: string) {
   ] });
   const repository = new managerModule.PrismaEconomicGroupManagersRepository(role.client);
   const created: string[] = [];
+  async function addLegacyMark(identityId: string, userId: string) {
+    return admin.economicGroupManager.create({ data: {
+      tenant_id: platform, group_id: group, identity_id: identityId, origin_tenant_id: tenantA, origin_user_id: userId,
+    } });
+  }
   async function ensureActiveMark() {
     const rows = await admin.economicGroupManager.findMany({ where: { group_id: group, identity_id: identityX, revoked_at: null } });
     if (rows[0]) return rows[0];
-    const row = await repository.grant({ groupId: group, organizationId: tenantA, userId: userA, actorTenantId: tenantA, actorUserId: userA, today: "2026-11-22" });
+    const row = await repository.grant({ groupId: group, selection: { organizationId: tenantA, userId: userA, reason: "Fixture de nomeação" }, actorUserId: userA, today: "2026-11-22" });
     created.push(row.id);
     return row;
   }
@@ -254,7 +269,7 @@ async function bootstrap(connection: string) {
     await admin.auditLog.deleteMany({ where: { tenant_id: tenantA, entity_id: group } });
     await admin.$executeRawUnsafe(`DELETE FROM economic_group_managers WHERE group_id = $1::uuid`, group);
   }
-  return { admin, role, repository, platform, tenantA, tenantB, group, userA, userB, userY, identityX, identityY, ensureActiveMark, auditTrail, resetMarksAndAudit, async close() {
+  return { admin, role, repository, platform, tenantA, tenantB, group, userA, userB, userY, identityX, identityY, addLegacyMark, ensureActiveMark, auditTrail, resetMarksAndAudit, async close() {
     await admin.auditLog.deleteMany({ where: { tenant_id: tenantA, entity_id: group } });
     await admin.platformAuditLog.deleteMany({ where: { entity: "economic_group_manager", metadata: { path: ["group_id"], equals: group } } });
     await admin.$executeRawUnsafe(`DELETE FROM economic_group_managers WHERE group_id = $1::uuid`, group);

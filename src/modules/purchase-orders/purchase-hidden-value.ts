@@ -1,7 +1,7 @@
 /**
  * Pedido e cotação de compra, rascunho alterado por quem NÃO vê o valor (`costsVisible: false`): o valor já gravado nunca
- * é apagado, zerado nem trocado. O item recebido é casado com o gravado pelo id; sem id, pela posição e descrição iguais e,
- * por fim, só pela descrição (o item mudou de posição). O que não casa é item novo e leva o valor digitado.
+ * é apagado, zerado nem trocado. O id identifica o item gravado. Sem id, a descrição permite herdar um valor
+ * inequívoco. Sem item disponível com a mesma descrição, o item é novo e leva o valor digitado.
  */
 export type StoredPurchaseItem = { readonly id: string; readonly description: string; readonly unit_value: string };
 export type HiddenValuePurchaseItem = { readonly id: string | null; readonly description: string; readonly unitValue: string | null };
@@ -12,6 +12,8 @@ export type HiddenValueRefusals = {
   readonly valueForbidden: (index: number) => Error;
   /** 409: o id não é de um item do rascunho, ou veio repetido. */
   readonly itemNotInDraft: (index: number) => Error;
+  /** 409: não é possível escolher um item sem trocar seu valor. */
+  readonly itemAmbiguous: (index: number) => Error;
   /** 422: item novo sem valor, como na criação. */
   readonly valueRequired: (index: number) => Error;
 };
@@ -32,10 +34,12 @@ export function keepHiddenUnitValues<T extends HiddenValuePurchaseItem>(
     if (item.id !== null && !claim(index, stored.find((candidate) => candidate.id === item.id))) throw refuse.itemNotInDraft(index);
   });
   requested.forEach((item, index) => {
-    if (item.id === null && stored[index]?.description === item.description) claim(index, stored[index]);
-  });
-  requested.forEach((item, index) => {
-    if (item.id === null && !matches.has(index)) claim(index, [...free].find((candidate) => candidate.description === item.description));
+    if (item.id !== null) return;
+    const candidate = stored.find((entry) => free.has(entry) && entry.description === item.description);
+    if (!candidate) return;
+    const ambiguous = stored.some((entry) => entry.description === item.description && entry.unit_value !== candidate.unit_value);
+    if (ambiguous) throw refuse.itemAmbiguous(index);
+    claim(index, candidate);
   });
   return requested.map(({ id: _id, unitValue, ...rest }, index) => {
     const match = matches.get(index);

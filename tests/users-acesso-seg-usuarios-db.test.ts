@@ -9,6 +9,7 @@ import {
   closeServer,
   createEphemeralRole,
   getBaseUrl,
+  jwtFixtureActor,
   requestJson,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
@@ -345,6 +346,7 @@ if (!connectionString) {
     return {
       tenantId: org.tenantId,
       userId,
+      authenticatedActor: jwtFixtureActor(org.tenantId, userId),
       roles: ["tenant_admin" as const],
       permissions: [],
       explicitPermissions: false,

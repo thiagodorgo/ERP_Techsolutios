@@ -12,17 +12,6 @@ import {
 } from "../../navigation/screen-access.registry.js";
 import { readDeniedPermissions } from "./persistent-rbac-context.middleware.js";
 
-// B-GRV-TELA-OPERACAO-PATIO (F1) — EXCEÇÃO NOMEADA: as quatro rotas de /tariffs seguem fechadas para quem só tem a
-// permissão por perfil do sistema antigo (na prática, os dois perfis de gestor de unidade). Motivo: `tariff.service.ts`
-// não confere a filial, e o gestor da filial A alteraria o preço da filial B. Quem retira esta lista é a F02b (o recorte
-// das tarifas, B-SEG-RECORTE-PATIO), no mesmo PR do recorte. Guarda: T-TOP-07 em b-grv-tela-operacao-regra.test.ts.
-const TARIFF_OPERATIONS_WITHOUT_BRANCH_SCOPE: ReadonlySet<string> = new Set([
-  "GET /api/v1/tariffs",
-  "POST /api/v1/tariffs",
-  "GET /api/v1/tariffs/:tariffid",
-  "PATCH /api/v1/tariffs/:tariffid",
-]);
-
 const ALL_SCREEN_MODULES: readonly string[] = [...new Set(SCREEN_ACCESS_CATALOG.flatMap((screen) => screen.modules))];
 
 export function requirePermission(permission: Permission) {
@@ -69,9 +58,7 @@ export function requireAnyPermission(permissions: readonly Permission[]) {
       const operationScreens = screensForOperation(request.method, operationPath, {
         routeTemplate: routeTemplate !== undefined,
       });
-      const held =
-        (operationScreens.length === 0 || holdsLinkedScreen(tenantContext, permissions, operationScreens)) &&
-        !isTariffWithoutBranchScope(tenantContext, permissions, request.method, operationPath);
+      const held = operationScreens.length === 0 || holdsLinkedScreen(tenantContext, permissions, operationScreens);
       if (!held) {
         await recordPermissionDenied(
           request,
@@ -179,17 +166,6 @@ function accessFromModernRoles(actor: AuthenticatedActor): ModernAccess {
   };
   modernAccessByActor.set(actor, access);
   return access;
-}
-
-function isTariffWithoutBranchScope(
-  actor: AuthenticatedActor,
-  permissions: readonly Permission[],
-  method: string,
-  operationPath: string,
-): boolean {
-  if (!TARIFF_OPERATIONS_WITHOUT_BRANCH_SCOPE.has(`${method.toUpperCase()} ${operationPath.toLowerCase()}`)) return false;
-  const modern = accessFromModernRoles(actor);
-  return !permissions.some((permission) => modern.permissions.has(permission));
 }
 
 function recordPermissionDenied(

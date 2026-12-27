@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { presentationAct } from "./helpers/presentation-proof.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -64,7 +65,7 @@ test("foto de reparo exige obrigação aberta e fica vinculada à reapresentaç�
 
 test("foto de reparo recusa obrigação encerrada e associação de outra organização", async () => {
   const { impound, presentations, currentActor, row, presentation } = await setup();
-  await presentations.complete(currentActor, row.id, presentation.id);
+  await presentations.complete(currentActor, row.id, presentation.id, await presentationAct(currentActor.tenantId, presentation.id));
 
   await assert.rejects(
     () => impound.addInspectionPhoto(currentActor, row.id, {

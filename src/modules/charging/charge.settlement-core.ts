@@ -1,0 +1,412 @@
+import { randomUUID } from "node:crypto";
+
+import { BUSINESS_TIMEZONE, parseBusinessDate } from "../../config/business-time.js";
+import type { FinancialAccountRef } from "../financial-entries/financial-entry.repository.js";
+import { applyTitlePaymentInUnit } from "../financial-entries/financial-entry.service.js";
+import type { FinancialTitle } from "../financial-titles/financial-title.types.js";
+import { buildAccrualParams, computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
+import { dailyNetCents, dailyQueue, isRemovalExitAdjustment } from "./charge.repository.js";
+import type {
+  AccrualContext,
+  EstornoInstruction,
+  ManualSettlementActResult,
+  ManualSettlementReceiptLineV2,
+  ManualSettlementReceiptPayer,
+  ManualSettlementReceiptV2,
+  OnlineSettlementOrigin,
+  ProcessCharge,
+  ReleaseChargeState,
+  SettlementProcessRef,
+  SettlementReceiptSources,
+  SettlementUnitContext,
+} from "./charge.types.js";
+import { toMoneyString, type SettlementPaymentMethod } from "./charge.validators.js";
+
+const IMPOUND_SETTLEMENT_SOURCE_TYPE = "impound_process";
+const UNIDENTIFIED_PAYER = "Responsável não identificado";
+
+export type MoneySettlementSelection = {
+  readonly kind: "settlement";
+  readonly coversAll: boolean;
+  readonly currency: string;
+  readonly totalDueCents: number;
+  readonly lines: readonly { readonly charge: ProcessCharge; readonly amountCents: number }[];
+  // B-LEG-M03-04a — carimbo da quitação TOTAL: além das linhas pagáveis, as DAILYs sobre-acumuladas que o
+  // estorno zera. O gate de liberação exige settledAt em TODA linha exigível (debtsSettled) — mesmo efeito
+  // do ato legado. Na parcial explícita o carimbo é só a seleção.
+  readonly stampChargeIds: readonly string[];
+};
+
+type SettlementMoneyInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly process: SettlementProcessRef;
+  readonly accrual: AccrualContext;
+  readonly selection: MoneySettlementSelection;
+  readonly estornos: readonly EstornoInstruction[];
+  readonly suspendedFrom: Date | undefined;
+  readonly stoppedAt: Date | undefined;
+  readonly registeredAt: Date;
+  readonly account: FinancialAccountRef;
+  readonly competencia: string;
+  readonly actorUserId: string;
+  readonly occurredAt: Date;
+  readonly paymentMethod: SettlementPaymentMethod;
+  readonly clientActionId: string;
+  readonly requestFingerprint: string;
+  readonly amount: string;
+  readonly amountCents: number;
+  readonly note?: string;
+  readonly titleDescription: string;
+} & (
+  | { readonly origin: "counter"; readonly entryDescription: string }
+  | (OnlineSettlementOrigin & { readonly applyRecordedPayment: (title: FinancialTitle) => Promise<string> })
+);
+
+// Cada porta resolve as travas, o replay, o autor e o valor antes de chamar o miolo.
+export async function postSettlementMoneyInUnit(
+  unit: SettlementUnitContext,
+  input: SettlementMoneyInput,
+): Promise<ManualSettlementActResult> {
+  const { tenantId, processId, process, accrual, selection, account, competencia, actorUserId, estornos, suspendedFrom, stoppedAt } = input;
+  // (5) UM título POR ATO de quitação (Emenda P5b) — source_id = id do ato (gerado aqui e gravado em
+  // impound_manual_settlements no passo (8)); valor = o recebido NESTE ato. O título nasce e é pago na
+  // MESMA transação, pelo recebimento do passo (6). O vínculo processo ↔ título continua em
+  // impound_manual_settlements.title_id — o serviço NÃO procura título por processId. Paridade mínima
+  // com o legado (gravaConta.php): um processo pago em duas idas ao balcão tem duas contas. O índice de
+  // origem segue valendo sem predicado alterado: um source_id (ato) por título.
+  // (4d) F2b — FOTOGRAFIA do recibo v2, lida NESTA transação (depois das travas, antes de qualquer escrita do
+  // ato): processo/veículo, entrada efetiva, pátio/fuso, filial/timbre, pagador e limites do catálogo. Falha de
+  // leitura aborta a unidade inteira (nem título, nem recebimento, nem carimbo). Sem pátio ou sem filial a
+  // quitação SEGUE com o timbre nulo (EM-F2B-SEM-FILIAL — decisão do dono D-DONO-1812-QUITACAO-SEM-FILIAL-SEGUE).
+  const sources = await unit.loadReceiptSources(
+    tenantId,
+    processId,
+    [...new Set(selection.lines.map((line) => line.charge.serviceCatalogId).filter((id): id is string => Boolean(id)))],
+  );
+  // Pagador: snapshot ativo PAYER ?? snapshot ativo OWNER ?? nome congelado no processo (proprietário ?? condutor
+  // ?? placa ?? "Responsável não identificado"). O documento acompanha EXATAMENTE a pessoa escolhida.
+  const payer = resolveReceiptPayer(sources, process);
+  const partyName = payer.name;
+  const settlementId = randomUUID();
+  const titleDate = input.origin === "online" ? parseBusinessDate(input.postingDate) : input.occurredAt;
+  const title = await unit.fin.titles.create({
+    tenantId,
+    direction: "receivable",
+    partyType: "other",
+    partyName,
+    amount: input.amountCents / 100,
+    currency: selection.currency,
+    issueDate: titleDate,
+    dueDate: titleDate,
+    status: "open",
+    competencia,
+    yardId: process.yardId ?? undefined,
+    sourceType: IMPOUND_SETTLEMENT_SOURCE_TYPE,
+    sourceId: settlementId,
+    description: input.titleDescription,
+    createdBy: actorUserId,
+    updatedBy: actorUserId,
+  });
+  // (6) UM recebimento pelo miolo existente da unidade financeira (o MESMO do payTitle): lançamento com o
+  // client_action_id do ato (reusa a guarda financial_entries_title_client_action_active_key) + CAS do título.
+  // Para a internet, a porta aplica ingressos já registrados e devolve o vínculo com o primeiro deles.
+  const entryId = input.origin === "online"
+    ? await input.applyRecordedPayment(title)
+    : (await applyTitlePaymentInUnit(unit.fin, {
+      tenantId,
+      userId: actorUserId,
+      title,
+      account,
+      yardId: process.yardId ?? undefined,
+      amount: input.amountCents / 100,
+      direction: "in",
+      paymentMethod: input.paymentMethod,
+      occurredAt: input.occurredAt,
+      competencia,
+      description: input.entryDescription,
+      clientActionId: input.clientActionId,
+    })).id;
+  // (7) Carimbo SOMENTE nas linhas realmente pagas (alocação parcial explícita) + estorno das DAILYs
+  // sobre-acumuladas + 1 evento SETTLEMENT na cadeia (settleProcess, sob o MESMO lock reentrante).
+  const settleResult = await unit.charges.settleProcess({
+    tenantId,
+    processId,
+    estornos,
+    note: input.note,
+    actorId: actorUserId,
+    occurredAt: input.occurredAt,
+    onlyChargeIds: selection.stampChargeIds,
+    ...(input.origin === "online" ? { origin: "online" as const } : {}),
+  });
+  // B-LEI-RETIRADA-QUITADO — quitou tudo: o veículo sai do lote (NA MESMA transação). O recibo é a última escrita.
+  // AUCTION_WITHDRAW_PAID_IN_FULL (ato de dinheiro): só a quitação TOTAL retira; a parcial não.
+  if (selection.coversAll) {
+    await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt);
+  }
+  // (8) Ato append-only com o snapshot IMUTÁVEL do recibo — ÚLTIMA escrita da unidade: o P2002 de qualquer
+  // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx). Linha com líquido negativo
+  // (só por ADJUSTMENT de insider) é gravada como 0.00 — o CHECK amount >= 0 da migration não é afrouxado e o
+  // total recebido do recibo permanece o valor real do ato.
+  const receiptLines: ManualSettlementReceiptLineV2[] = selection.lines.map((line) => ({
+    chargeId: line.charge.id,
+    kind: line.charge.kind,
+    refDate: line.charge.refDate,
+    description: line.charge.description,
+    amount: toMoneyString(Math.max(0, line.amountCents) / 100),
+    // F2b — atributos congelados da própria linha quitada: nada aqui recalcula preço, total ou diária.
+    quantity: line.charge.quantity,
+    quantityCap: receiptQuantityCap(line.charge, accrual, sources),
+    unitAmount: line.charge.unitAmount,
+    billingMode: line.charge.billingMode ?? null,
+    periodSeq: line.charge.periodSeq ?? null,
+  }));
+  // (8a) F2b — logo congelado: a marca de retenção entra NESTA transação (rollback junto com o ato).
+  const letterhead = await freezeReceiptLetterhead(unit, tenantId, sources);
+  const issuedAt = new Date();
+  const receipt: ManualSettlementReceiptV2 = {
+    version: 2,
+    dailyGroupingVersion: 1,
+    ...(input.origin === "online" ? { origin: "online" } : {}),
+    settlementId,
+    processId,
+    titleId: title.id,
+    entryId,
+    accountId: account.id,
+    paymentMethod: input.paymentMethod,
+    amount: input.amount,
+    currency: selection.currency,
+    partyName,
+    paidAt: input.occurredAt.toISOString(),
+    lines: receiptLines,
+    settledTotal: settleResult.settledTotal,
+    settledCount: settleResult.settledCount,
+    estornoCount: settleResult.estornoCount,
+    chargeIds: settleResult.chargeIds,
+    note: input.note,
+    issuedAt: issuedAt.toISOString(),
+    letterhead,
+    payer,
+    entry: formatEntryInTimezone(sources.process.enteredAt, sources.yardTimezone ?? accrual.timezone ?? BUSINESS_TIMEZONE),
+    call: {
+      origin: sources.process.originAuthority,
+      removalDocumentNumber: sources.process.removalDocumentNumber,
+    },
+    vehicle: {
+      type: sources.process.vehicleTypeName ?? sources.process.vehicleCategory,
+      plate: sources.process.vehiclePlate,
+      brand: sources.process.vehicleBrand,
+      model: sources.process.vehicleModel,
+      color: sources.process.vehicleColor,
+      chassis: sources.process.vehicleChassis,
+      renavam: sources.process.vehicleRenavam,
+    },
+    billingPeriod: buildReceiptBillingPeriod(receiptLines),
+  };
+  await unit.settlements.insert({
+    id: receipt.settlementId,
+    tenantId,
+    processId,
+    actorUserId,
+    clientActionId: input.clientActionId,
+    requestFingerprint: input.requestFingerprint,
+    titleId: title.id,
+    entryId,
+    accountId: account.id,
+    paymentMethod: input.paymentMethod,
+    amount: input.amount,
+    paidAt: input.occurredAt,
+    receipt,
+    lines: receiptLines.map((line) => ({ chargeId: line.chargeId, amount: line.amount })),
+    createdBy: actorUserId,
+    createdAt: issuedAt,
+    ...(input.origin === "online" ? {
+      origin: input.origin,
+      paymentIntentId: input.paymentIntentId,
+      receiptId: input.receiptId,
+      actNumber: input.actNumber,
+      postingDate: input.postingDate,
+    } : { origin: input.origin }),
+  });
+  if (stoppedAt) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: issuedAt });
+  return { kind: "settlement", replayed: false, receipt };
+}
+
+// ── B-LEG-M03-04b (F2b) — funções PURAS da fotografia do recibo v2 ─────────────────────────────────────────────
+
+function resolveReceiptPayer(sources: SettlementReceiptSources, process: SettlementProcessRef): ManualSettlementReceiptPayer {
+  if (sources.payer) {
+    const snapshot = sources.payer.snapshot;
+    const hasDocument = snapshot.documentType !== "NONE" && Boolean(snapshot.documentKey);
+    return {
+      role: sources.payer.role,
+      name: snapshot.displayName,
+      documentType: hasDocument ? snapshot.documentType : null,
+      document: hasDocument ? snapshot.documentKey ?? null : null,
+    };
+  }
+  return {
+    role: null,
+    name: process.ownerName ?? process.driverName ?? process.vehiclePlate ?? UNIDENTIFIED_PAYER,
+    documentType: null,
+    document: null,
+  };
+}
+
+// Entrada EFETIVA (entered_at, nunca declared_entered_at) no fuso do pátio: data AAAA-MM-DD e hora HH:MM.
+function formatEntryInTimezone(enteredAt: Date | null, timezone: string): ManualSettlementReceiptV2["entry"] {
+  if (!enteredAt) {
+    return { date: null, time: null, timezone };
+  }
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(enteredAt);
+  // Mapa parte → valor (sem despacho por `type`: o censo do 07c trata `x.type ===` como ponto de despacho).
+  const byPart = new Map<string, string>(parts.map((item) => [item.type, item.value]));
+  const part = (name: Intl.DateTimeFormatPartTypes) => byPart.get(name) ?? "";
+  return { date: `${part("year")}-${part("month")}-${part("day")}`, time: `${part("hour")}:${part("minute")}`, timezone };
+}
+
+// Período de cobrança: do menor ao maior ref_date das linhas QUITADAS neste ato (sem relógio, sem catálogo).
+function buildReceiptBillingPeriod(lines: readonly ManualSettlementReceiptLineV2[]): ManualSettlementReceiptV2["billingPeriod"] {
+  const dates = lines.map((line) => line.refDate).filter((date): date is string => Boolean(date)).sort();
+  return { start: dates[0] ?? null, end: dates[dates.length - 1] ?? null };
+}
+
+// Limite congelado: DAILY usa o limite do regime do processo (regime_daily_quantity_cap); item de catálogo usa
+// o quantity_cap do catálogo; nulo quando não se aplica.
+function receiptQuantityCap(charge: ProcessCharge, accrual: AccrualContext, sources: SettlementReceiptSources): string | null {
+  if (charge.kind === "DAILY") {
+    return accrual.dailyItemCap === undefined || accrual.dailyItemCap === null ? null : String(accrual.dailyItemCap);
+  }
+  if (charge.serviceCatalogId) {
+    return sources.catalogQuantityCaps[charge.serviceCatalogId] ?? null;
+  }
+  return null;
+}
+
+// Timbre de UMA filial (a do pátio do processo). Sem filial ⇒ tudo nulo e o ato segue. O logo só é congelado se
+// o anexo for marcado como retido NESTA transação; senão o recibo sai sem logo.
+async function freezeReceiptLetterhead(
+  unit: SettlementUnitContext,
+  tenantId: string,
+  sources: SettlementReceiptSources,
+): Promise<ManualSettlementReceiptV2["letterhead"]> {
+  const branch = sources.branch;
+  if (!branch) {
+    return {
+      branchId: null,
+      logoAttachmentId: null,
+      legalName: null,
+      street: null,
+      number: null,
+      district: null,
+      city: null,
+      state: null,
+      phone: null,
+      email: null,
+      cnpj: null,
+    };
+  }
+  const retained = branch.logoAttachmentId ? await unit.retainReceiptLogo(tenantId, branch.logoAttachmentId) : false;
+  return { ...branch, logoAttachmentId: retained ? branch.logoAttachmentId : null };
+}
+
+// As datas das diárias devidas em `asOf`: é o que diz se a diária dispensada por pessoa ocupa vaga na fila. Sem data de
+// entrada não há diária devida.
+export function dueRefDates(ctx: AccrualContext, asOf: Date): ReadonlySet<string> {
+  if (!ctx.enteredAt) return new Set();
+  return new Set(computeDuePeriods(buildAccrualParams(ctx, asOf)).map((period) => period.refDate));
+}
+
+// Σ money (centavos, evita float). ADJUSTMENT pode ser negativo ⇒ soma assinada.
+export function sumMoney(values: readonly string[]): string {
+  const cents = values.reduce((acc, value) => acc + Math.round(Number(value) * 100), 0);
+  return toMoneyString(cents / 100);
+}
+
+// ── B-LEG-M03-04a — estado de liberação (extração PURA, sem mudança de comportamento) ────────────────────────
+// O ato de quitação recalcula o M03-03 SOB o lock do processo usando o ledger ligado ao tx: o MESMO contrato
+// do gate de liberação, agora como função pura (o getReleaseChargeState apenas carrega ctx/linhas e delega).
+export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly ProcessCharge[], now: Date): ReleaseChargeState {
+  const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line));
+  const debtsSettled = exigible.every((line) => line.settledAt !== undefined);
+  const exigibleCount = exigible.length;
+  // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
+  const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+  const dueDates = dueRefDates(ctx, freezeAsOf);
+  // Diária que o sistema estornou não conta, em veículo nenhum: contada, empurraria diária boa para "a mais".
+  // A fila é pelo DIA, não pela ordem de lançamento: o que passa do teto é o fim dela.
+  const dailies = dailyQueue(lines, dueDates); // QUEUE_BY_DAY
+  const persistedDailyCount = dailies.length;
+  let overAccruedDailyIds: string[] = [];
+  let nDueNow = 0;
+  let nAccrueAtFreezeValue = 0;
+  if (ctx.enteredAt) {
+    // freeze-retroactive (salto A): nDue (uncapped, time-based) AT now. Se < persistedDailyCount, congelar em now
+    // estranharia DAILYs já acumuladas (period termina depois de now) — MODEL-CORRECT p/ ROLLING e CALENDAR.
+    // Os dias que o sistema antigo já cobrou saem da conta: o livro do ERP só tem os dele.
+    // B-PAGOU-PARA-DIARIA — sem a parada do pagamento: esta conta só recusa abrir a liberação com data para trás.
+    const summaryNow = summarizeAccrual(buildAccrualParams({ ...ctx, dailyPaidStopAt: undefined, legacyPaidStopAt: undefined }, now)); // FREEZE_GUARD_IGNORES_PAID_STOP
+    nDueNow = summaryNow.nDue - summaryNow.legacyCoveredCount;
+    const freezeSummary = summarizeAccrual(buildAccrualParams(ctx, freezeAsOf));
+    const nAccrueAtFreeze = freezeSummary.nAccrue;
+    const overAccruedUnpaid = dailies.slice(nAccrueAtFreeze).filter((daily) => daily.settledAt === undefined);
+    overAccruedDailyIds = overAccruedUnpaid.map((daily) => daily.id);
+    nAccrueAtFreezeValue = nAccrueAtFreeze;
+  }
+  const nAccrueAtFreeze = nAccrueAtFreezeValue;
+  const dailyShortfall = Math.max(0, nAccrueAtFreeze - persistedDailyCount);
+  // M1 (invariante financeiro) — consistente ⟺ o LÍQUIDO de TODA DAILY sobre-acumulada é 0 (centavo EXATO):
+  // total_da_DAILY + Σ(ADJUSTMENTs que a apontam) == 0. Um ADJUSTMENT PARCIAL pré-existente (ex. −0,01 postado por
+  // um insider com charging:create) deixa líquido≠0 → NÃO consistente → 409 na consumação. Fecha o furo do gate
+  // por-existência (que liberaria o cidadão cobrado acima do teto CTB §10, imutável na cadeia).
+  const reconciliationConsistent = overAccruedDailyIds.every((id) => dailyNetCents(id, lines) === 0);
+  const settledTotal = sumMoney(lines.map((line) => line.totalAmount));
+  return {
+    debtsSettled,
+    reconciliationConsistent,
+    settledTotal,
+    overAccruedDailyIds,
+    persistedDailyCount,
+    nDueNow,
+    nAccrueAtFreeze,
+    dailyShortfall,
+    exigibleCount,
+    enteredAt: ctx.enteredAt,
+    frozenAt: ctx.frozenAt,
+  };
+}
+
+// ── B-LEG-M03-04a — ATO de quitação manual no balcão (dinheiro; plano B-LEG-M03-04 §3) ──────────────────────
+// B-LEI-RETIRADA-QUITADO — quitou tudo: o veículo sai do lote, na MESMA transação. Chamada depois do carimbo e dos estornos.
+// A conta é refeita com o livro que o ato deixou e com o período sem diária já encerrado: se algo for devido até o REGISTRO
+// (data informada para trás, diária estornada que volta, diária por lançar), o veículo fica no leilão.
+// A retirada vale no registro, não na data informada do pagamento, e nunca antes do início do período que ela encerra.
+export async function withdrawFromAuctionIfNothingDue(
+  unit: SettlementUnitContext,
+  input: { readonly tenantId: string; readonly processId: string; readonly actorId: string },
+  accrual: AccrualContext,
+  suspendedFrom: Date | undefined,
+  stoppedAt: Date | undefined,
+  registeredAt: Date,
+): Promise<void> {
+  // 1 ms depois: o banco guarda microssegundos, que se perdem na leitura.
+  const withdrawnAt = suspendedFrom && suspendedFrom >= registeredAt ? new Date(suspendedFrom.getTime() + 1) : registeredAt; // AUCTION_WITHDRAW_NOT_BEFORE_SUSPENSION
+  const after: AccrualContext = {
+    ...accrual,
+    dailyPaidStopAt: accrual.dailyPaidStopAt ?? stoppedAt,
+    suspensions: accrual.suspensions.map((suspension) =>
+      suspendedFrom && suspension.to === undefined ? { ...suspension, to: withdrawnAt } : suspension),
+  };
+  const ledger = await unit.charges.listCharges({ tenantId: input.tenantId, processId: input.processId });
+  const state = computeReleaseChargeState(after, ledger, registeredAt);
+  if (!state.debtsSettled || state.dailyShortfall > 0) return; // AUCTION_WITHDRAW_NOTHING_DUE_AFTER_ACT
+  await unit.withdrawFromAuctionAfterFullSettlement({ ...input, occurredAt: withdrawnAt });
+}

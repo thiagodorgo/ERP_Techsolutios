@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 
+import type { FinancialAccount } from "../financial-accounts/financial-account.types.js";
+import { withMemoryYardLock } from "../yard/yard.repository.js";
+
 import {
   ImpoundPaymentError,
+  LIVE_INTENT_STATUSES,
   LIVE_LINK_STATUSES,
   type ImpoundPaymentIntent,
   type ImpoundPaymentRef,
@@ -11,6 +15,8 @@ import {
   type ResolvedImpoundPayment,
   type SettleableDue,
 } from "./impound-payment.types.js";
+import { isExpiryDue } from "./impound-payment.expiry.js";
+import type { PatioChargeOutboxStatus } from "./patio-charge.repository.js";
 
 // B-PATIO-REC-01 (v3 §5.2, emenda §10.1 R-ISO) — a porta de persistência da intenção.
 // R-ISO: TODA consulta recebe `tenantId` e filtra por ele explicitamente (além da RLS no Prisma); a busca por id de outra
@@ -18,7 +24,10 @@ import {
 
 // O que se faz SOB a trava do processo (FOR UPDATE do processo no Prisma; fila por processo na memória). Tudo no mesmo
 // `tx`: a leitura do estado do processo, o devido capado, as irmãs, e as gravações da intenção, da referência e da fila.
+export type YardPaymentAccount = Pick<FinancialAccount, "currency" | "isActive" | "status">;
+
 export interface IntentWriteScope {
+  findYardAccount(): Promise<YardPaymentAccount | undefined>;
   loadReleaseState(): Promise<ProcessReleaseState | undefined>;
   settleableDue(): Promise<SettleableDue | undefined>;
   listByProcess(): Promise<readonly ImpoundPaymentIntent[]>;
@@ -27,6 +36,19 @@ export interface IntentWriteScope {
   insertIntent(input: NewIntentInput): Promise<ImpoundPaymentIntent>;
   insertRef(ref: ImpoundPaymentRef): Promise<void>;
   enqueue(line: PatioOutboxLine): Promise<void>;
+  readonly expiry?: ImpoundExpiryWriteScope;
+}
+
+export interface ImpoundExpiryWriteScope {
+  findIntent(intentId: string): Promise<ImpoundPaymentIntent | undefined>;
+  closeUnsentCharges(intentId: string, now: Date): Promise<"clear" | "leased" | "uncertain">;
+  requestCancellation(intent: ImpoundPaymentIntent, now: Date): Promise<ImpoundPaymentIntent>;
+  confirmCancellation(intent: ImpoundPaymentIntent, now: Date): Promise<void>;
+  recordRecoveredCharge(intent: ImpoundPaymentIntent, chargeId: string): Promise<void>;
+}
+
+export interface ImpoundExpiryRepository extends Pick<ImpoundPaymentRepository, "withProcessLock"> {
+  listExpiryCandidates(tenantId: string, now: Date, retryBefore: Date, limit: number): Promise<readonly ImpoundPaymentIntent[]>;
 }
 
 export interface ImpoundPaymentRepository {
@@ -45,16 +67,19 @@ export interface ImpoundPaymentRepository {
 
 // As leituras de OUTROS donos (processo e liberação: impound/release; devido: charging) que a memória usa.
 export type MemoryImpoundPaymentSources = {
+  readonly findYardAccount: (tenantId: string, yardId: string) => Promise<YardPaymentAccount | undefined>;
   readonly processState: (tenantId: string, processId: string) => Promise<ProcessReleaseState | undefined>;
   readonly settleableDue: (tenantId: string, processId: string) => Promise<SettleableDue | undefined>;
 };
 
 const LIVE_LINK = new Set<string>(LIVE_LINK_STATUSES);
+const LIVE_INTENT = new Set<string>(LIVE_INTENT_STATUSES);
 
-export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepository {
+export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepository, ImpoundExpiryRepository {
   private readonly intents = new Map<string, ImpoundPaymentIntent>();
   private readonly refs = new Map<string, ImpoundPaymentRef>();
   private readonly outbox: PatioOutboxLine[] = [];
+  private readonly outboxExpiry = new Map<string, { status: PatioChargeOutboxStatus; code?: string }>();
   private readonly locks = new Map<string, Promise<unknown>>();
 
   constructor(private sources: MemoryImpoundPaymentSources) {}
@@ -72,6 +97,19 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     return [...this.intents.values()]
       .filter((intent) => intent.tenantId === tenantId && intent.processId === processId)
       .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime());
+  }
+
+  async hasOutstandingForYard(tenantId: string, yardId: string): Promise<boolean> {
+    const processIds = new Set<string>();
+    for (const intent of this.intents.values()) {
+      if (intent.tenantId === tenantId && (LIVE_INTENT.has(intent.status) || intent.heldCents > 0)) {
+        processIds.add(intent.processId);
+      }
+    }
+    for (const processId of processIds) {
+      if ((await this.sources.processState(tenantId, processId))?.yardId === yardId) return true;
+    }
+    return false;
   }
 
   async findLiveByProcess(tenantId: string, processId: string): Promise<ImpoundPaymentIntent | undefined> {
@@ -96,10 +134,26 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     const run = previous.catch(() => undefined).then(async () => {
       const state = await this.sources.processState(tenantId, processId);
       if (!state) return undefined;
-      return work(this.scopeFor(tenantId, processId));
+      const scope = this.scopeFor(tenantId, processId, state.yardId);
+      return state.yardId ? withMemoryYardLock(tenantId, state.yardId, () => work(scope)) : work(scope);
     });
     this.locks.set(key, run);
     return run;
+  }
+
+  async listExpiryCandidates(tenantId: string, now: Date, retryBefore: Date, limit: number): Promise<readonly ImpoundPaymentIntent[]> {
+    return [...this.intents.values()]
+      .filter((intent) => intent.tenantId === tenantId && isExpiryDue(intent, now, retryBefore))
+      .sort((left, right) => left.updatedAt.getTime() - right.updatedAt.getTime() || left.id.localeCompare(right.id))
+      .slice(0, limit);
+  }
+
+  setExpiryOutboxForTests(intentId: string, status: PatioChargeOutboxStatus): void {
+    this.outboxExpiry.set(intentId, { status });
+  }
+
+  expiryOutboxForTests(intentId: string) {
+    return this.outboxExpiry.get(intentId);
   }
 
   // ── só testes ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -127,11 +181,55 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     this.intents.clear();
     this.refs.clear();
     this.outbox.length = 0;
+    this.outboxExpiry.clear();
     this.locks.clear();
   }
 
-  private scopeFor(tenantId: string, processId: string): IntentWriteScope {
+  private expiryScope(tenantId: string, processId: string): ImpoundExpiryWriteScope {
+    const findIntent = async (intentId: string) => {
+      const found = await this.findById(tenantId, intentId);
+      return found?.processId === processId ? found : undefined;
+    };
+    const ownsAttempt = async (intent: ImpoundPaymentIntent) => {
+      const current = await findIntent(intent.id);
+      return current?.status === "cancel_requested" && current.paidCents === 0 &&
+        current.updatedAt.getTime() === intent.updatedAt.getTime() && current.externalChargeId === intent.externalChargeId;
+    };
+
     return {
+      findIntent,
+      closeUnsentCharges: async (intentId) => {
+        const row = this.outboxExpiry.get(intentId);
+        if (row?.status === "PENDING") this.outboxExpiry.set(intentId, { status: "FAILED", code: "intent_expired" });
+        if (row?.status === "LEASED") return "leased";
+        if (row?.status === "DONE" || (row?.status === "FAILED" && !row.code)) return "uncertain";
+        return "clear";
+      },
+      requestCancellation: async (intent, now) => {
+        const claimed = { ...intent, status: "cancel_requested", cancelReason: intent.cancelReason ?? "expire", updatedAt: now } as const;
+        this.intents.set(intent.id, claimed);
+        return claimed;
+      },
+      confirmCancellation: async (intent, now) => {
+        if (!(await ownsAttempt(intent))) return;
+        this.intents.set(intent.id, { ...intent, status: "cancelled", updatedAt: now });
+        const ref = this.refs.get(intent.id);
+        if (ref) this.refs.set(intent.id, {
+          ...ref, externalChargeId: intent.externalChargeId, watch: "none", nextCheckAt: undefined, watchUntil: undefined,
+        });
+      },
+      recordRecoveredCharge: async (intent, chargeId) => {
+        if (!(await ownsAttempt(intent))) return;
+        this.intents.set(intent.id, { ...intent, externalChargeId: chargeId });
+        const ref = this.refs.get(intent.id);
+        if (ref) this.refs.set(intent.id, { ...ref, externalChargeId: chargeId });
+      },
+    };
+  }
+
+  private scopeFor(tenantId: string, processId: string, yardId: string | undefined): IntentWriteScope {
+    return {
+      findYardAccount: async () => yardId ? this.sources.findYardAccount(tenantId, yardId) : undefined,
       loadReleaseState: () => this.sources.processState(tenantId, processId),
       settleableDue: () => this.sources.settleableDue(tenantId, processId),
       listByProcess: () => this.listByProcess(tenantId, processId),
@@ -186,7 +284,9 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
       },
       enqueue: async (line) => {
         this.outbox.push(line);
+        this.outboxExpiry.set(line.intentId, { status: "PENDING" });
       },
+      expiry: this.expiryScope(tenantId, processId),
     };
   }
 }

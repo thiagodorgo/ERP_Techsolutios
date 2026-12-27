@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
+import { LoginSuccessAuditError, type LoginSuccessAuditDetails } from "./local-auth-login.service.js";
 import { hashPassword } from "./password.service.js";
 import {
   createOpaqueToken,
@@ -87,6 +88,7 @@ export interface AccountSecurityRepository {
     userId: string;
     tokenHash: string;
     requestHash?: string;
+    recipientEmail: string;
     expiresAt: Date;
   }): Promise<void>;
   consumePasswordRecoveryAndSetPassword(input: PasswordConsumptionInput): Promise<PasswordConsumptionResult | null>;
@@ -109,10 +111,13 @@ export interface AccountSecurityRepository {
   consumeTotpStep(tenantId: string, userId: string, step: bigint): Promise<boolean>;
   consumeRecoveryCode(tenantId: string, userId: string, codeHash: string): Promise<boolean>;
   listIndividualPermissionKeys?(tenantId: string, userId: string): Promise<readonly string[]>;
+  within?(tx: Prisma.TransactionClient): AccountSecurityRepository;
+  recordCompletedLogin?(challenge: StoredMfaLoginChallenge): Promise<void>;
   replaceLoginChallenge?(input: {
     tenantId: string;
     userId: string;
     tokenHash: string;
+    loginAudit?: LoginSuccessAuditDetails;
     purpose: "verify" | "enroll";
     origin: "login" | "tenant_switch";
     expiresAt: Date;
@@ -197,6 +202,7 @@ export type AccountSecurityFailureLogger = {
 type PasswordConsumptionInput = {
   readonly tenantId: string;
   readonly tokenHash: string;
+  readonly provenEmail: string;
   readonly passwordHash: string;
   readonly passwordAlgorithm: "scrypt-v1";
   readonly now: Date;
@@ -346,7 +352,8 @@ export class AccountSecurityService {
       return family;
     }
     const issuedAt = this.clock().getTime();
-    const token = sealActionToken(tenantId, user.email, this.rootSecret, issuedAt);
+    const recipientEmail = normalizeEmail(user.email);
+    const token = sealActionToken(tenantId, recipientEmail, this.rootSecret, issuedAt);
     const expiresAt = new Date(issuedAt + PASSWORD_RECOVERY_TTL_MS);
     // Pedido novo derruba os links pendentes das contas irmãs: cada uma recebe um desafio cujo segredo ninguém tem, o
     // que revoga os anteriores pelo mesmo caminho do pedido comum. Tudo numa unidade só: entre pedidos simultâneos,
@@ -358,6 +365,7 @@ export class AccountSecurityService {
           tenantId: pair.tenantId,
           userId: pair.userId,
           tokenHash: hashOpaqueValue(createOpaqueToken()),
+          recipientEmail,
           expiresAt,
         });
       }
@@ -365,6 +373,7 @@ export class AccountSecurityService {
         tenantId,
         userId: user.userId,
         tokenHash: hashOpaqueValue(token),
+        recipientEmail,
         ...(requestFingerprint ? { requestHash: hashOpaqueValue(requestFingerprint) } : {}),
         expiresAt,
       });
@@ -374,7 +383,7 @@ export class AccountSecurityService {
       : replaceFamily(this.repository));
     try {
       await this.delivery.deliverPasswordRecovery({
-        email: user.email, token, expiresAt, tenantId, userId: user.userId, personKeys, admitted: Boolean(this.delivery.admit),
+        email: recipientEmail, token, expiresAt, tenantId, userId: user.userId, personKeys, admitted: Boolean(this.delivery.admit),
       });
     } catch (error) {
       await this.recordDeliveryFailure(error, { tenantId, userId: user.userId, actorUserId: null, purpose: "password_recovery" });
@@ -494,18 +503,23 @@ export class AccountSecurityService {
     userId: string;
     roleKeys: readonly string[];
     rolePermissions: readonly string[];
-  }): Promise<SecondFactorRequirement> {
+  }, tx?: Prisma.TransactionClient): Promise<SecondFactorRequirement> {
+    const scoped = tx && this.repository.within?.(tx);
+    const repository = scoped ?? this.repository;
+    // O reset da senha já aconteceu. Uma falha na leitura da política não deve desfazê-lo.
+    if (tx && scoped) await tx.$executeRaw`SAVEPOINT login_second_factor`;
     try {
-      const enrollment = await this.repository.findEnrollment(input.tenantId, input.userId);
-      const individual = this.repository.listIndividualPermissionKeys
-        ? await this.repository.listIndividualPermissionKeys(input.tenantId, input.userId)
-        : [];
-      return resolveSecondFactorRequirement({
+      const enrollment = await repository.findEnrollment(input.tenantId, input.userId);
+      const individual = await repository.listIndividualPermissionKeys?.(input.tenantId, input.userId) ?? [];
+      const requirement = resolveSecondFactorRequirement({
         roles: input.roleKeys,
         permissions: [...new Set([...input.rolePermissions, ...individual])],
         enrollmentStatus: enrollment?.status ?? null,
       });
+      if (tx && scoped) await tx.$executeRaw`RELEASE SAVEPOINT login_second_factor`;
+      return requirement;
     } catch {
+      if (tx && scoped) await tx.$executeRaw`ROLLBACK TO SAVEPOINT login_second_factor`;
       throw new AccountSecurityError("second_factor_check_unavailable", 503);
     }
   }
@@ -515,6 +529,7 @@ export class AccountSecurityService {
     userId: string;
     purpose: "verify" | "enroll";
     origin: "login" | "tenant_switch";
+    loginAudit?: LoginSuccessAuditDetails;
     ipAddress?: string;
     userAgent?: string;
   }): Promise<{ readonly challengeToken: string; readonly expiresIn: number }> {
@@ -583,7 +598,7 @@ export class AccountSecurityService {
         ? await repository.countRemainingRecoveryCodes(challenge.tenantId, challenge.userId)
         : 0;
       await this.recheckChallengePassword(repository, challenge);
-      const session = await openSession?.(await this.readLoginPairForChallenge(challenge, repository), method, tx);
+      const session = await this.openCompletedLogin(challenge, repository, method, tx, openSession);
       return { method, recoveryCodesRemaining, session };
     });
     if ("error" in outcome) throw outcome.error;
@@ -631,10 +646,29 @@ export class AccountSecurityService {
           await consumeChallengeAndClearFailures(repository, challenge);
         },
       );
-      const session = await openSession?.(await this.readLoginPairForChallenge(challenge, repository), "enrollment", tx);
+      const session = await this.openCompletedLogin(challenge, repository, "enrollment", tx, openSession);
       return { recoveryCodes, session };
     });
     return { challenge, ...result };
+  }
+
+  private async openCompletedLogin<S>(
+    challenge: StoredMfaLoginChallenge,
+    repository: AccountSecurityRepository,
+    method: SecondFactorMethod,
+    tx: Prisma.TransactionClient | undefined,
+    openSession?: SecondFactorSessionOpener<S>,
+  ): Promise<S | undefined> {
+    if (!openSession) return undefined;
+    const pair = await this.readLoginPairForChallenge(challenge, repository);
+    if (challenge.origin === "login") {
+      try {
+        await repository.recordCompletedLogin?.(challenge);
+      } catch (error) {
+        throw new LoginSuccessAuditError("Unable to record login audit.", { cause: error });
+      }
+    }
+    return openSession(pair, method, tx);
   }
 
   async readLoginPairForChallenge(
@@ -674,6 +708,8 @@ export class AccountSecurityService {
   ): Promise<PasswordConsumptionResult> {
     const routing = openActionToken(token, this.rootSecret);
     if (!routing) throw new AccountSecurityError("invalid_or_expired_token", 400);
+    const provenEmail = normalizeEmail(routing.email);
+    if (!provenEmail) throw new AccountSecurityError("invalid_or_expired_token", 400);
     // Convites sem emissão autenticada não passam ao cálculo de senha nem ao repositório.
     if (kind === "invitation" && (routing.issuedAt === undefined || !Number.isFinite(routing.issuedAt)
       || this.clock().getTime() >= routing.issuedAt + INVITATION_TTL_MS)) {
@@ -682,7 +718,7 @@ export class AccountSecurityService {
     if (
       password.length < 8
       || password.length > 256
-      || password.trim().toLowerCase() === routing.email
+      || password.trim().toLowerCase() === provenEmail
     ) {
       throw new AccountSecurityError("invalid_password", 400);
     }
@@ -691,7 +727,7 @@ export class AccountSecurityService {
       if (this.clock().getTime() >= routing.issuedAt + PASSWORD_RECOVERY_TTL_MS) {
         throw new AccountSecurityError("invalid_or_expired_token", 400);
       }
-      const user = await this.repository.findSecurityUserByEmail(routing.tenantId, routing.email);
+      const user = await this.repository.findSecurityUserByEmail(routing.tenantId, provenEmail);
       if (user && await this.passwordChangedSince(routing.tenantId, user.userId, routing.issuedAt)) {
         throw new AccountSecurityError("invalid_or_expired_token", 400);
       }
@@ -700,6 +736,7 @@ export class AccountSecurityService {
     const input = {
       tenantId: routing.tenantId,
       tokenHash: hashOpaqueValue(token),
+      provenEmail,
       passwordHash: passwordHash.password_hash,
       passwordAlgorithm: passwordHash.password_algorithm,
       now: this.clock(),

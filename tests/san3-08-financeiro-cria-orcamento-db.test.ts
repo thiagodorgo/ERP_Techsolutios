@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
-import { buildServiceQuoteApproveBody } from "../frontend/src/modules/registry/service-quotes/service-quote-approve.model.js";
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
@@ -13,7 +13,7 @@ import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 
 // B-SAN3-08 (item 41 do portão, CE-5 e CE-G2) — o Financeiro monta e aprova orçamento com as permissões DO BANCO
 // (`CORE_SAAS_PERSISTENCE=prisma`), JWT real, papel `finance` resolvido pelo RBAC persistente. Fecha também, por HTTP real,
-// o item 40 no servidor: o corpo da web (`buildServiceQuoteApproveBody`) cria a OS com o destino, e sem destino a recusa
+// o item 40 no servidor: o orçamento fornece o destino, e a criação rejeita o envio sem destino
 // é `422 destination_required` com o orçamento de volta a rascunho.
 //
 // UM test() POR PASSO (emenda 1, §4.1), para uma mutação num passo não mascarar o seguinte:
@@ -21,7 +21,7 @@ import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 //         `SERVICE_QUOTE_PERMISSIONS` (não escritas à mão) — mais `customers:read`, `service_catalog:read` e `work_orders:read`;
 //   (ii)  GET /service-catalog, /customers e /work-orders → 200 (os rótulos do formulário);
 //   (iii) POST /service-quotes manual → 201 e por tarifa (tabela publicada semeada pela conexão administrativa) → 201;
-//   (iv)  POST /service-quotes/:id/approve com o corpo da web e destino → 200, e GET /work-orders/:id traz o destino;
+//   (iv)  POST /service-quotes/:id/approve com a versão vista → 200, e GET /work-orders/:id traz o destino;
 //   (v)   sem destino → 422 `destination_required`, e o orçamento volta a rascunho, sem OS.
 //
 // SEGREGAÇÃO SEM DECIDIR A POLÍTICA (emenda 1, §4.2; `P-SAN3-08-ORCAMENTO-SEM-ALCADA`): quem CRIA (iii) é `finance-A`; quem
@@ -124,7 +124,7 @@ if (!connectionString) {
         data: { name: `SAN3-08 Financeiro ${suffix}`, slug: `san3-08-fin-${suffix}`, modules: [...TODOS_OS_MODULOS] }, // B-SAN3-18: o gate de módulo exige as áreas que o teste usa
       });
       tenantId = tenant.id;
-      await garantirPatioDaOs(client, tenant.id);
+      const { yardId } = await garantirPatioDaOs(client, tenant.id);
 
       let financeRoleId: string;
       if (braco === 1) {
@@ -224,9 +224,10 @@ if (!connectionString) {
       });
 
       // ---- (iii) finance-A cria orçamento manual e por tarifa ----
-      const criados: { manual?: string; tarifa?: string } = {};
+      const criados: { manual?: string; tarifa?: string; versaoTarifa?: number } = {};
       await t.test(`${tag} (iii) finance-A cria orçamento manual (201) e por tarifa publicada (201)`, async () => {
         const manual = await post("A", "/api/v1/service-quotes", {
+          ...completeQuoteFields(yardId),
           service_catalog_id: reboqueManual.id,
           price_source: "manual",
           unit_price: 250,
@@ -236,17 +237,21 @@ if (!connectionString) {
         criados.manual = manual.body.data.id;
         assert.equal(manual.body.data.status, "draft");
 
-        const tarifa = await post("A", "/api/v1/service-quotes", { service_catalog_id: reboqueTarifa.id, quantity: 1 });
+        const tarifa = await post("A", "/api/v1/service-quotes", {
+          ...completeQuoteFields(yardId), service_catalog_id: reboqueTarifa.id, quantity: 1,
+          service_address: ORIGEM, destination_address: DESTINO, activation_mode: "guincho",
+        });
         assert.equal(tarifa.status, 201, `${tag} POST /service-quotes por tarifa → ${resumo(tarifa)}`);
         criados.tarifa = tarifa.body.data.id;
+        criados.versaoTarifa = tarifa.body.data.version;
         assert.equal(tarifa.body.data.priceSource ?? tarifa.body.data.price_source, "tariff");
         assert.equal(Number(tarifa.body.data.frozenTotal ?? tarifa.body.data.frozen_total), 380);
       });
 
-      // ---- (iv) finance-B aprova com o corpo da web e destino; a OS nasce com o destino ----
-      await t.test(`${tag} (iv) finance-B aprova com o corpo da web e destino (200) e a OS nasce com o destino`, async () => {
+      // ---- (iv) finance-B aprova com a versão do orçamento completo; a OS nasce com o destino ----
+      await t.test(`${tag} (iv) finance-B aprova com a versão do orçamento completo (200) e a OS nasce com o destino`, async () => {
         assert.ok(criados.tarifa, `${tag} sem o orçamento por tarifa do passo (iii)`);
-        const body = buildServiceQuoteApproveBody({ serviceAddress: ORIGEM, destinationAddress: DESTINO, activationMode: "guincho" });
+        const body = { expected_version: criados.versaoTarifa };
         const r = await post("B", `/api/v1/service-quotes/${criados.tarifa}/approve`, body);
         assert.equal(r.status, 200, `${tag} POST /approve → ${resumo(r)} · corpo=${JSON.stringify(body)}`);
         const workOrderId = r.body.data.workOrderId as string;
@@ -261,13 +266,18 @@ if (!connectionString) {
       });
 
       // ---- (v) sem destino: 422 destination_required e o orçamento volta a rascunho, sem OS ----
-      await t.test(`${tag} (v) sem destino → 422 destination_required e o orçamento volta a rascunho, sem OS`, async () => {
+      await t.test(`${tag} (v) criar sem destino → 422 quote_incomplete, sem orçamento novo nem OS`, async () => {
         assert.ok(criados.manual, `${tag} sem o orçamento manual do passo (iii)`);
         const antes = await client.workOrder.count({ where: { tenant_id: tenant.id } });
-        const body = buildServiceQuoteApproveBody({ serviceAddress: ORIGEM });
-        const r = await post("B", `/api/v1/service-quotes/${criados.manual}/approve`, body);
-        assert.equal(r.status, 422, `${tag} POST /approve sem destino → ${resumo(r)}`);
-        assert.equal(r.body.error.reason, "destination_required", `${tag} ${resumo(r)}`);
+        const antesOrcamentos = await client.serviceQuote.count({ where: { tenant_id: tenant.id } });
+        const r = await post("B", "/api/v1/service-quotes", {
+          ...completeQuoteFields(yardId), destination_address: "", service_catalog_id: reboqueManual.id,
+          price_source: "manual", unit_price: 250,
+        });
+        assert.equal(r.status, 422, resumo(r));
+        assert.equal(r.body.error.reason, "quote_incomplete", resumo(r));
+        assert.deepEqual(r.body.error.details.missing, ["destination"]);
+        assert.equal(await client.serviceQuote.count({ where: { tenant_id: tenant.id } }), antesOrcamentos);
 
         const depois = await get("B", `/api/v1/service-quotes/${criados.manual}`);
         assert.equal(depois.status, 200, `${tag} GET /service-quotes/:id → ${resumo(depois)}`);

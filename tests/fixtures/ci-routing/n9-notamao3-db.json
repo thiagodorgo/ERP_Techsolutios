@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-notamao3-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita os arquivos da nota manual no app completo com alcance de pátio persistido e a serialização real entre anexações e anulação."
+}

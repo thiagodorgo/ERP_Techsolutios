@@ -464,13 +464,15 @@ export class InventoryService {
     const item = await this.getItem(actor, itemId);
     const raw = await this.repository.getCustodySummary(actor.tenantId, item.id);
 
-    const professionals = await Promise.all(
-      raw.professionals.map(async (entry) => ({
-        operatorProfileId: entry.operatorProfileId,
-        name: (await this.resolveCustodyOperatorProfileInfo(actor, entry.operatorProfileId))?.label ?? null,
-        qty: entry.qty,
-      })),
-    );
+    const ids = raw.professionals.map(entry => entry.operatorProfileId);
+    const profiles = ids.length
+      ? await (await createDefaultOperatorProfileService()).readableProfiles(actor, ids)
+      : new Map<string, { fullName?: string | null }>();
+    const professionals = raw.professionals.flatMap(entry => {
+      const profile = profiles.get(entry.operatorProfileId);
+      if (!profile) return []; // usuario-alvo=estoque-custodia
+      return [{ operatorProfileId: entry.operatorProfileId, name: profile.fullName ?? null, qty: entry.qty }];
+    });
     const vehicles = await Promise.all(
       raw.vehicles.map(async (entry) => ({
         vehicleId: entry.vehicleId,

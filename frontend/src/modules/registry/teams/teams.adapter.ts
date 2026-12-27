@@ -60,8 +60,15 @@ export function filterUsersWithoutTeam(users: readonly TenantUser[]): TenantUser
 }
 
 // Critérios da equipe (espelho do servidor): líder e filial de atuação.
-export function teamMissingFields(team: { readonly leaderUserId?: string | null; readonly branchId?: string | null }): string[] {
-  return [team.leaderUserId ? null : "líder", team.branchId ? null : "filial de atuação"].filter((item): item is string => item !== null);
+export function teamMissingFields(team: Pick<Team, "leaderUserId" | "leaderOutsideScope" | "branchId">): string[] {
+  const missing = [];
+  if (!team.leaderUserId && !team.leaderOutsideScope) missing.push("líder");
+  if (!team.branchId) missing.push("filial de atuação");
+  return missing;
+}
+
+export function teamLeaderOutsideScopeLabel(team: Pick<Team, "leaderOutsideScope">): string | undefined {
+  return team.leaderOutsideScope ? "Líder de outro pátio" : undefined;
 }
 
 /** `requireAssignment: false` só na edição de equipe antiga, que segue editável sem líder ou filial. */
@@ -148,6 +155,7 @@ function adaptTeam(input: unknown): Team | null {
     name,
     type: readString(item, ["type"]) ?? "operational",
     leaderUserId: readNullableString(item, ["leaderUserId", "leader_user_id"]),
+    leaderOutsideScope: readBoolean(item, ["leaderOutsideScope", "leader_outside_scope"]) ?? false,
     branchId: readNullableString(item, ["branchId", "branch_id"]),
     status: readString(item, ["status"]) ?? "active",
     notes: readNullableString(item, ["notes"]),

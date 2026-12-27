@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m03-06-online-settlement-facts",
+  "reason": "Inclui no censo de uso os cinco registros financeiros da quitação on-line com RLS forçado e tenant_id obrigatório.",
+  "decisionRef": "B-LEG-M03-06 §2-A",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "impound_payment_receipts"
+    },
+    {
+      "kind": "include",
+      "table": "impound_payment_money_events"
+    },
+    {
+      "kind": "include",
+      "table": "impound_payment_money_links"
+    },
+    {
+      "kind": "include",
+      "table": "impound_online_settlement_allocations"
+    },
+    {
+      "kind": "include",
+      "table": "impound_online_settlement_unlinks"
+    }
+  ]
+}

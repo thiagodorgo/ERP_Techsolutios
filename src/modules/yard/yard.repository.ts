@@ -34,6 +34,36 @@ export function sharedAccountError(details: YardSharedAccountDetails): YardError
   );
 }
 
+export function yardAccountInUseByOnlinePayment(): YardError {
+  return new YardError(409, "YARD_ACCOUNT_IN_USE", "yard_account_in_use", "A conta do pátio está em uso por um pagamento on-line.");
+}
+
+export function assertYardAccountOnUpdate(
+  current: Pick<Yard, "active" | "financialAccountId">,
+  active: UpdateYardInput["active"],
+  financialAccountId: UpdateYardInput["financialAccountId"],
+): void {
+  const removingFromActive = financialAccountId === null && (active ?? current.active);
+  const reactivatingWithoutAccount = active === true && !current.active && financialAccountId === undefined && !current.financialAccountId;
+  if (removingFromActive || reactivatingWithoutAccount) {
+    throw new YardError(422, "YARD_INCOMPLETE", "yard_incomplete", "financial_account_id is required.");
+  }
+}
+
+const memoryYardLocks = new Map<string, Promise<unknown>>();
+
+export async function withMemoryYardLock<T>(tenantId: string, yardId: string, work: () => Promise<T>): Promise<T> {
+  const key = `${tenantId}:${yardId}`;
+  const previous = memoryYardLocks.get(key) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(work);
+  memoryYardLocks.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (memoryYardLocks.get(key) === run) memoryYardLocks.delete(key);
+  }
+}
+
 export interface YardRepository {
   createYard(input: CreateYardInput): Promise<Yard>;
   listYards(input: ListYardInput): Promise<ListYardResult>;
@@ -68,6 +98,13 @@ export class InMemoryYardRepository implements YardRepository {
   private readonly areas = new Map<string, YardArea>();
   private readonly spots = new Map<string, YardSpot>();
   private readonly branches = new Map<string, { readonly tenantId: string; readonly branch: YardBranchRef }>();
+
+  constructor(
+    private readonly hasOutstandingPayment: (tenantId: string, yardId: string) => Promise<boolean> = async (tenantId, yardId) => {
+      const { getMemoryImpoundPaymentRepositoryForTests } = await import("../impound-payments/impound-payment.service.js");
+      return getMemoryImpoundPaymentRepositoryForTests().hasOutstandingForYard(tenantId, yardId);
+    },
+  ) {}
 
   /** Teste: registra uma filial que o serviço do pátio enxerga no modo memória. */
   registerBranchForTests(tenantId: string, branch: YardBranchRef): void {
@@ -161,10 +198,18 @@ export class InMemoryYardRepository implements YardRepository {
     return yard?.tenantId === tenantId ? yard : undefined;
   }
 
-  async updateYard(input: UpdateYardInput): Promise<Yard | undefined> {
+  updateYard(input: UpdateYardInput): Promise<Yard | undefined> {
+    return withMemoryYardLock(input.tenantId, input.yardId, () => this.updateYardLocked(input));
+  }
+
+  private async updateYardLocked(input: UpdateYardInput): Promise<Yard | undefined> {
     const current = await this.findYardById(input.tenantId, input.yardId);
     if (!current) return undefined;
 
+    assertYardAccountOnUpdate(current, input.active, input.financialAccountId);
+    if (input.financialAccountId === null && current.financialAccountId && await this.hasOutstandingPayment(input.tenantId, current.id)) {
+      throw yardAccountInUseByOnlinePayment();
+    }
     this.assertSharedAccountConfirmed(input, current);
     const updated: Yard = {
       ...current,

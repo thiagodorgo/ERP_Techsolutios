@@ -15,6 +15,7 @@ import { getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from ".
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const MS_PER_DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -125,6 +126,9 @@ test("edital: classe canônica persistida, inválida recusada e preparo CONSERVE
   resetAll();
   const tenantId = randomUUID();
   const actorId = randomUUID();
+  // B-SEG-RECORTE-PATIO F04a corte 2: o portão das 14 ações lê o alcance de quem age — concessão
+  // ORGANIZATION (só preparação).
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actorId, actorUserId: actorId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const processId = await seedEligibleProcess(tenantId);
 
   await withApp(async (base) => {

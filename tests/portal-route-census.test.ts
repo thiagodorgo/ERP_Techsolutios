@@ -16,6 +16,9 @@ const CLOSED_PORTAL_ROTAS = [
   "GET /portal/v1/authority/official-justice",
   "GET /portal/v1/authority/other-destinations",
   "GET /portal/v1/authority/presentations",
+  "GET /portal/v1/authority/presentations/:processId/:presentationId",
+  "GET /portal/v1/authority/presentations/:processId/:presentationId/history",
+  "GET /portal/v1/authority/presentations/:processId/:presentationId/print",
   "GET /portal/v1/authority/presentations/:processId/:presentationId/repair-photos",
   "GET /portal/v1/authority/presentations/:processId/:presentationId/repair-photos/:opaqueRef",
   "GET /portal/v1/authority/queues",
@@ -39,9 +42,12 @@ const CLOSED_PORTAL_ROTAS = [
   "POST /portal/v1/authority-mobile/logout",
   "POST /portal/v1/authority-mobile/reject",
   "POST /portal/v1/authority-mobile/release",
+  "POST /portal/v1/external/vehicle-status",
   "POST /portal/v1/owner/challenge",
   "POST /portal/v1/owner/lookup",
   "POST /portal/v1/owner/release-request",
+  // B-CEP-EM-TODO-ENDERECO: busca de CEP da tela "Solicitar remoção"; exige a sessão do portal e não lê a organização.
+  "GET /portal/v1/authority/cep/:cep",
 ].sort();
 
 const CLOSED_SET = new Set(CLOSED_PORTAL_ROTAS);
@@ -57,8 +63,8 @@ before(async () => {
   rotas = [...new Set(percurso.rotas.map((route) => `${route.method} ${route.path}`))].sort();
 });
 
-test("B-M2: o portal monta exatamente as 36 rotas fechadas", () => {
-  assert.equal(rotas.length, 36, `rotas enumeradas: ${rotas.length}`);
+test("B-M2: o portal monta exatamente as 41 rotas fechadas", () => {
+  assert.equal(rotas.length, 41, `rotas enumeradas: ${rotas.length}`);
   assert.deepEqual(rotas, CLOSED_PORTAL_ROTAS);
 });
 

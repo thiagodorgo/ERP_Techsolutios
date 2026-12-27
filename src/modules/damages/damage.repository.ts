@@ -108,7 +108,7 @@ export class InMemoryDamageRepository implements DamageRepository {
   // efeito no extrato roda ANTES de gravar: se falhar, o dano segue `pending` (estado anterior preservado).
   async decideDiscount(input: DecideDamageDiscountInput): Promise<DecideDamageDiscountResult | undefined> {
     const current = await this.findById(input.tenantId, input.damageId);
-    if (!current) return undefined;
+    if (!current || current.responsibleOperatorProfileId !== input.operatorProfileId) return undefined;
 
     const decidedStatus = input.decision === "charge" ? "approved" : "rejected";
 

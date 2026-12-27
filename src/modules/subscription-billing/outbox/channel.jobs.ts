@@ -5,6 +5,7 @@
 // (c2): a perna da NOTA entra pelos mesmos 4 jobs — `invoice_issue`/`invoice_cancel` no dispatch, o webhook do provedor de
 // nota no reconcile, a nota `pending` sem retorno no poll-pending e a `cancel_pending` no poll-settled.
 
+import type { PatioChargeDispatchDeps } from "../../impound-payments/patio-charge.dispatch.js";
 import { createLogger } from "../../../infra/logging/logger.js";
 import type { InvoiceProviderPort } from "../providers/invoice/invoice-provider.port.js";
 import type { PaymentProviderPort } from "../providers/payment/payment-provider.port.js";
@@ -19,6 +20,7 @@ import type { ImpoundSettlementPort, ResolvedImpoundPayment } from "../../impoun
 import {
   applyReconsultedChargeState,
   applyReconsultedInvoiceState,
+  paymentPortForEvent,
   reconcileWebhookEvent,
   type ReconcileDeps,
   type ReconcileOutcome,
@@ -42,6 +44,7 @@ export type ChannelDeps = {
   readonly charges: StatementChargeRepository;
   /** SÓ as portas dos provedores de PAGAMENTO LIGADOS. */
   readonly ports: Readonly<Record<string, PaymentProviderPort>>;
+  readonly patioDispatch?: PatioChargeDispatchDeps;
   /** R-PRF-1 — OBRIGATÓRIO, como no `DispatcherDeps` (2º conserto do #522): o cliente no provedor vem do PERFIL
    * (`profileCustomerResolver`), nunca do payload; em produção, envolto em `persistingCustomerResolver` (G12). */
   readonly resolveCustomer: DispatcherDeps["resolveCustomer"];
@@ -58,6 +61,7 @@ export type ChannelDeps = {
    * perna de pátio (os eventos `patio:` ficam `received` retomáveis, `pending_reconciliation`). */
   readonly impoundPayments?: ImpoundSettlementPort;
   readonly resolveImpoundPaymentReference?: (ref: string) => Promise<ResolvedImpoundPayment | null>;
+  readonly expireImpoundPayments?: (tenantId: string, now: Date) => Promise<void>;
   /** B-ASS-08c2 (plano §4.5, §4.6): as organizações da plataforma (sem a de sistema), para a varredura da nota e o poll da
    * nota por organização. OBRIGATÓRIO: no caminho de produção a varredura sempre roda quando há perna de nota. */
   readonly listTenantIds: () => Promise<readonly string[]>;
@@ -74,6 +78,7 @@ function reconcileDepsOf(deps: ChannelDeps): ReconcileDeps {
     events: deps.events,
     refs: deps.refs,
     ports: deps.ports,
+    ...(deps.patioDispatch ? { patioPorts: deps.patioDispatch.ports } : {}),
     settlement: deps.settlement,
     ...(deps.invoicePorts ? { invoicePorts: deps.invoicePorts } : {}),
     ...(deps.invoices ? { invoices: deps.invoices } : {}),
@@ -113,7 +118,7 @@ export async function runBillingDispatch(deps: ChannelDeps): Promise<DispatchRun
   });
   // A falha da varredura também vai à trilha persistida pelo `onAudit` (o repasse acima, `dispatch-audit.ts`; a
   // `P-ASS08-TRILHA-DO-DESPACHO-SEM-DESTINO` fechou no B-ASS-08c3); o log continua mostrando a falha na hora.
-  for (const failure of result.invoiceSweep?.failures ?? []) logger.warn({ tenantId: failure.tenantId, code: failure.code }, "billing.dispatch-outbox: a varredura da nota falhou; as emissões da rodada ficam adiadas");
+  for (const failure of result.invoiceSweep?.failures ?? []) logger.warn({ code: failure.code }, "billing.dispatch-outbox: a varredura da nota falhou; as emissões da rodada ficam adiadas");
   return result;
 }
 
@@ -193,10 +198,26 @@ export async function runBillingPollPending(deps: ChannelDeps): Promise<PollResu
   const outcomes: Partial<Record<ReconcileOutcome, number>> = {};
   const count = (outcome: ReconcileOutcome) => (outcomes[outcome] = (outcomes[outcome] ?? 0) + 1);
 
+  const failures: Array<{ readonly tenantId: string | null; readonly code: string }> = [];
+  if (deps.expireImpoundPayments) {
+    try {
+      for (const tenantId of await deps.listTenantIds()) {
+        try {
+          await deps.expireImpoundPayments(tenantId, now);
+        } catch (error) {
+          failures.push({ tenantId, code: pollFailureCode(error) });
+        }
+      }
+    } catch (error) {
+      failures.push({ tenantId: null, code: pollFailureCode(error) });
+    }
+  }
+
   let events = 0;
+  const reconcile = reconcileDepsOf(deps);
   for (const event of await deps.events.listStale(POLL_PENDING_STALE_MS, now)) {
-    if (!deps.ports[event.provider] && !deps.invoicePorts?.[event.provider]) continue; // provedor desligado: o evento espera o canal religar
-    count(await reconcileWebhookEvent(reconcileDepsOf(deps), { provider: event.provider, externalEventId: event.externalEventId }));
+    if (!paymentPortForEvent(reconcile, event) && !deps.invoicePorts?.[event.provider]) continue; // provedor desligado: o evento espera o canal religar
+    count(await reconcileWebhookEvent(reconcile, { provider: event.provider, externalEventId: event.externalEventId }));
     events += 1;
   }
 
@@ -211,7 +232,6 @@ export async function runBillingPollPending(deps: ChannelDeps): Promise<PollResu
       charges += 1;
     }
   }
-  const failures: Array<{ readonly tenantId: string | null; readonly code: string }> = [];
   const invoices = await pollInvoicesByTenant(deps, await invoicePollTenants(deps, failures), "pending", staleCutoff, count, failures); // [POLL-NOTA-ORGS]
   return { events, charges, invoices, outcomes, failures };
 }

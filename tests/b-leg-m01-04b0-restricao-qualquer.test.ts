@@ -43,6 +43,7 @@ function setup(): ImpoundService {
 
 const ENTRY = {
   vehicle_brand: "Fiat",
+  owner_name: "Proprietario de teste",
   vehicle_model: "Uno",
   vehicle_color: "Prata",
   removal_document_number: "REM-2026-0001",
@@ -274,6 +275,7 @@ async function createProcess(baseUrl: string, headers: Record<string, string>, p
       origin_authority: "Autoridade Municipal",
       vehicle_plate: plate,
       vehicle_brand: "Fiat",
+      owner_name: "Proprietario de teste",
       vehicle_model: "Uno",
       vehicle_color: "Prata",
       removal_document_number: "REM-2026-0001",

@@ -341,7 +341,7 @@ async function seed(h: Harness, tag: string) {
 }
 
 function chequeBody(s: Seed, titleId: string) {
-  return { account_id: s.accountId, title_id: titleId, direction: "received", cheque_number: `M12A-${Math.random().toString(16).slice(2, 12)}`, bank: "Banco 12a", amount: 100 };
+  return { account_id: s.accountId, title_id: titleId, direction: "received", cheque_number: `M12A-${Math.random().toString(16).slice(2, 12)}`, bank: "Banco 12a", amount: 100, is_sight: true };
 }
 
 async function pendingCount(h: Harness, s: Seed): Promise<number> {

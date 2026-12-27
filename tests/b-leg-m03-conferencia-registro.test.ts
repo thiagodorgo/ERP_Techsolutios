@@ -277,7 +277,18 @@ test("revisao nunca mostra o valor do leilao", async () => {
     assert.equal(status, 200, JSON.stringify(body));
     assert.deepEqual(Object.keys(body.data).sort(), ["blockedReason", "canPostNewItems", "current", "currentPaidStop", "effect", "entryDay", "evidence", "history", "lastCapDay", "legacy", "otherCharges", "status", "suggestion", "today"]);
     assert.deepEqual(body.data.legacy, { paidOn: "2026-06-15", paidOnIssue: null, items: null });
-    assert.equal(JSON.stringify(body).includes("9999"), false);
+    const assertNoAuctionAmount = (value: unknown): void => {
+      if (typeof value === "string") {
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
+          assert.equal(value.includes("9999"), false);
+        }
+      } else if (typeof value === "number") {
+        assert.equal(String(value).includes("9999"), false);
+      } else if (value && typeof value === "object") {
+        for (const child of Object.values(value)) assertNoAuctionAmount(child);
+      }
+    };
+    assertNoAuctionAmount(body);
     assert.deepEqual(body.data.otherCharges, [{ id: removal.id, kind: "REMOVAL", kindLabel: "Reboque", description: "Reboque", amount: "150.00", settled: false }]);
     // O efeito é o do motor: 5 diárias de 15 a 19/06, R$ 225,00, e o que resta do teto de 180.
     assert.deepEqual(body.data.effect, {
@@ -326,6 +337,12 @@ function fakeTx(options: { mapped?: boolean; promoted?: boolean; enteredAt?: Dat
       }
       if (sql.includes("FROM impound_processes")) return [{ status: options.status ?? "ACTIVE_CUSTODY", entered_at: enteredAt, yard_id: YARD, profile_id: randomUUID() }];
       throw new Error(`consulta não prevista: ${sql}`);
+    },
+    $executeRaw: async (strings: TemplateStringsArray, tenantId: string, ids: string[]) => {
+      assert.match(strings.join("?"), /SELECT id FROM service_catalog[\s\S]+ORDER BY id FOR SHARE/);
+      assert.equal(tenantId, TENANT);
+      assert.deepEqual(ids, [CATALOG]);
+      return 0;
     },
     userAccessScope: { findMany: async () => [{ scope_type: "ORGANIZATION" }] },
     legacyRecordMap: { count: async () => (options.mapped === false ? 0 : 1) },

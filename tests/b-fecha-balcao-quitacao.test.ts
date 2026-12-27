@@ -556,14 +556,21 @@ test("previa: o valor mostrado e o valor aceito", async (t) => {
     assert.deepEqual(await picture(), before);
   });
 
-  await t.test("problema na conta do pátio: a conta não aparece e o valor continua", async () => {
+  await t.test("problema na conta do pátio: a conta não aparece e o valor continua", async (t) => {
     const yards = getMemoryYardRepositoryForTests();
     const accounts = getMemoryFinancialAccountRepositoryForTests();
     const withAccount = async (fields: { currency: string; isActive: boolean } | null) => {
       const w = await frozenFrom("2026-12-20T09:00");
       const yardId = (await getMemoryImpoundRepositoryForTests().findProcessById(w.tenantId, w.processId))!.yardId!;
-      const account = fields && (await accounts.create({ tenantId: w.tenantId, name: `Outra ${randomUUID()}`, kind: "bank", openingBalance: 0, status: "active", ...fields } as never));
-      await yards.updateYard({ tenantId: w.tenantId, yardId, financialAccountId: account ? account.id : null } as never);
+      if (fields) {
+        const account = await accounts.create({ tenantId: w.tenantId, name: `Outra ${randomUUID()}`, kind: "bank", openingBalance: 0, status: "active", ...fields } as never);
+        await yards.updateYard({ tenantId: w.tenantId, yardId, financialAccountId: account.id });
+      } else {
+        // Simula uma conta vinculada indisponível no leitor sem violar o cadastro do pátio.
+        const findById = accounts.findById.bind(accounts);
+        t.mock.method(accounts, "findById", (tenantId: string, accountId: string) =>
+          tenantId === w.tenantId && accountId === w.accountId ? Promise.resolve(undefined) : findById(tenantId, accountId));
+      }
       const preview = await w.preview();
       return [preview.account, preview.accountProblem, preview.amount];
     };

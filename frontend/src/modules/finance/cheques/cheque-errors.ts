@@ -15,9 +15,20 @@ export function chequeErrorStatus(error: unknown): number | undefined {
   return typeof status === "number" ? status : undefined;
 }
 
+/** O campo do formulário a que a recusa se refere; null = recusa do formulário inteiro. */
+export type ChequeErrorField = "number" | "settlement";
+
+export function chequeErrorField(error: unknown): ChequeErrorField | null {
+  const reason = chequeErrorReason(error);
+  if (reason === "cheque_number_exists") return "number";
+  return reason?.startsWith("cheque_settlement_") ? "settlement" : null;
+}
+
 /** O servidor mudou o cheque entre a leitura e a ação: a tela relê. */
 export function isChequeConflict(error: unknown): boolean {
   const reason = chequeErrorReason(error);
+  // Recusa de um campo (número repetido, liquidação) também é 409, mas não é o cheque que mudou.
+  if (chequeErrorField(error) !== null) return false;
   return reason === "transition_conflict" || reason === "invalid_transition" || reason === "cheque_write_conflict" || chequeErrorStatus(error) === 409;
 }
 
@@ -35,6 +46,16 @@ export function chequeErrorMessage(error: unknown, now: Date = new Date()): stri
       return "Este cheque está vinculado a um título. Para cancelar ou excluir, um administrador desvincula no título, no Financeiro.";
     case "unlink_requires_privilege":
       return "Trocar o título de um cheque exige o privilégio de desvincular, no Financeiro.";
+    case "cheque_number_exists":
+      return "Já existe um cheque com este número nesta conta.";
+    case "cheque_settlement_required":
+      return "Escolha À vista ou Bom para.";
+    case "cheque_settlement_conflict":
+      return "Escolha À vista ou Bom para, não os dois.";
+    case "cheque_settlement_invalid":
+      return "Escolha novamente entre À vista e Bom para.";
+    case "cheque_settlement_locked":
+      return "Um cheque registrado precisa continuar À vista ou com a data do Bom para.";
     case "bounce_reason_required":
       return "Informe o motivo da devolução: o cheque está vinculado a um título.";
     case "undo_reason_required":

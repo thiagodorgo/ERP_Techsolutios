@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-estoque-espera-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica 36 inclusões concorrentes no serviço da oficina com transações reais, o vínculo de cada baixa ao item e o saldo final."
+}

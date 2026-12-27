@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { createDefaultScheduledNotificationService } from "../notifications/scheduled-notification.service.js";
 import { createDefaultVehicleService } from "../vehicles/vehicle.service.js";
@@ -36,6 +37,14 @@ import {
 } from "./insurance-policy.validators.js";
 
 type RawRecord = Record<string, unknown>;
+
+function requireCoverage(value: unknown): string {
+  const coverage = parseOptionalCobertura(value);
+  if (!coverage || !coverage.trim()) {
+    throw new InsurancePolicyError(422, "INSURANCE_INVALID", "coverage_required", "Informe a cobertura da apólice.");
+  }
+  return coverage;
+}
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -129,6 +138,9 @@ export class InsurancePolicyService {
     // `vencida` is rejected (422) instead of being silently ignored.
     const status = parseOptionalInsuranceWriteStatus(body.status) ?? DEFAULT_INSURANCE_STATUS;
 
+    const coverage = requireCoverage(body.cobertura);
+    assertCreationRequirements("insurancePolicy", { coverage });
+
     const created = await this.repository.create({
       tenantId: actor.tenantId,
       vehicleId,
@@ -137,7 +149,7 @@ export class InsurancePolicyService {
       vigenciaInicio,
       vigenciaFim,
       valor: parseValor(body.valor),
-      cobertura: parseOptionalCobertura(body.cobertura),
+      cobertura: coverage,
       status,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
@@ -179,6 +191,8 @@ export class InsurancePolicyService {
       assertVigenciaRange(nextInicio ?? current.vigenciaInicio, nextFim ?? current.vigenciaFim);
     }
 
+    const coverage = requireCoverage(body.cobertura === undefined ? current.cobertura : body.cobertura);
+
     const input: UpdateInsurancePolicyInput = {
       tenantId: actor.tenantId,
       insurancePolicyId: parseRequiredUuid(insurancePolicyId, "insurancePolicyId"),
@@ -187,7 +201,7 @@ export class InsurancePolicyService {
       vigenciaInicio: nextInicio,
       vigenciaFim: nextFim,
       valor: parseOptionalValor(body.valor),
-      cobertura: parseOptionalCobertura(body.cobertura),
+      cobertura: coverage,
       status: nextStatus,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,

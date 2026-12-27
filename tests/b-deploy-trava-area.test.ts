@@ -153,12 +153,26 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
       "GET /users/x/access-scope": "SEPARA",
       "GET /commissions/calculations/mine": "DA_ORGANIZACAO",
       "GET /commissions/calculations": "FECHADA",
+      "POST /commissions/policies": "SEPARA",
     };
     for (const [chave, classe] of Object.entries(esperado)) {
       const [method, path] = chave.split(" ") as [string, string];
       assert.equal(areas.classifyYardArea(method, `${PREFIXO}${path}`).class, classe, chave);
     }
   });
+});
+
+test("nota fiscal manual tem classe SEPARA na área de notas fiscais", () => {
+  for (const [method, path] of [
+    ["GET", "/impound-processes/x/manual-fiscal-documents"],
+    ["POST", "/impound-processes/x/manual-fiscal-documents"],
+    ["POST", "/impound-processes/x/manual-fiscal-documents/y/void"],
+  ] as const) {
+    const linha = areas.classifyYardArea(method, `${PREFIXO}${path}`);
+    assert.deepEqual([linha.area, linha.class, linha.evidence], [
+      "notas-fiscais", "SEPARA", "tests/n9-notamao2-db.test.ts",
+    ], `${method} ${path}`);
+  }
 });
 
 // Decidir sobre outra pessoa (ver, gerir, dar alcance, convidar) usa UMA conta de alcance, para o autor e para o alvo. A
@@ -172,15 +186,26 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
   const PREDICADOS = /\b(canReadUserTarget|canManageUserTarget|canGrantUserAccessScopes|scopeFitsWithin)\b/;
   const CRUA = /\b(resolveActorAccessScope|resolveUserAccessScope|resolveCanonicalUserAccessScopes|RlsUserAccessScopeRepository|UserAccessScopeRepository|listByUserForTenant)\b/;
   assert.deepEqual(quemUsa(PREDICADOS), [
+    "src/modules/attachments/attachment-entity-resolver.ts", // assinatura e carteira da pessoa, alcance efetivo em lote
     "src/modules/auth/routes/auth.routes.ts", // convite
     "src/modules/auth/services/identity-link.service.ts", // resets, alcance efetivo na transação
     "src/modules/auth/services/session-admin.service.ts", // sessões, alcance efetivo na transação
+    "src/modules/commissions/commission.service.ts", // liquidar comissão de outra pessoa, alcance efetivo em lote
     "src/modules/core-saas/access-scope/effective-reach.ts", // a conta única e a conferência das escritas
     "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
     "src/modules/core-saas/routes/audit.routes.ts", // auditoria, alcance efetivo em lote
     "src/modules/core-saas/routes/users.routes.ts", // ler e gravar alcance
     "src/modules/core-saas/store/prisma-core-saas.store.ts", // gestor de unidade edita pelo cargo, com a conta única
+    "src/modules/field-dispatch/field-dispatch.service.ts", // escolher técnico no despacho, alcance efetivo em lote
+    "src/modules/field-location/field-location.service.ts", // consultar posição de operadores, alcance efetivo em lote
     "src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts", // tempo real, alcance efetivo em lote
+    "src/modules/impound/impound.service.ts", // liberação fora de hora, alcance efetivo em lote
+    "src/modules/operator-profiles/operator-profile.service.ts", // ler e editar o perfil de operador de outra pessoa
+    "src/modules/operator-profiles/responsible-access.ts", // ler e gerir responsáveis, alcance efetivo em lote
+    "src/modules/professional-statements/professional-statement.service.ts", // ler e montar o extrato de outra pessoa
+    "src/modules/teams/team.service.ts", // integrantes da equipe, alcance efetivo em lote
+    "src/modules/technician-performance/technician-performance.service.ts", // filtrar técnicos no desempenho, alcance efetivo em lote
+    "src/modules/work-orders/work-order.service.ts", // atribuir OS a outra pessoa, alcance efetivo em lote
   ]);
   for (const arquivo of ["src/modules/auth/services/identity-link.service.ts", "src/modules/auth/services/session-admin.service.ts"]) {
     assert.match(semComentario(arquivo), /\breadWriterAndTargetReach\(/, `${arquivo} usa alcance efetivo na transação`);
