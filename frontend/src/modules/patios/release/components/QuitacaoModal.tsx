@@ -1,5 +1,5 @@
 import { ArrowLeftRight, Banknote, CheckCircle2, CreditCard, FileText, Printer, QrCode, type LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { ApiError } from "../../../../services/api/client";
@@ -73,7 +73,7 @@ export function QuitacaoModal({
   readonly onChanged: (result: RegisteredSettlement | null) => void;
   readonly onClose: () => void;
 }) {
-  const { preview, phase, notice, remaining, form, patchForm, submit, check, reload } = useSettlement({ context, processId: process.id, onChanged });
+  const { preview, stale, phase, notice, remaining, form, patchForm, submit, check, reload, refresh } = useSettlement({ context, processId: process.id, onChanged });
   const online = useImpoundPayment(process.id, canSeeOnlinePayment);
   const [missing, setMissing] = useState<"method" | "date" | null>(null);
   // A janela do caixa toma o lugar desta. O que já foi preenchido mora em `useSettlement` e volta como estava.
@@ -107,7 +107,8 @@ export function QuitacaoModal({
     return () => opener?.focus?.();
   }, []);
   useEffect(() => {
-    rootRef.current?.querySelector<HTMLElement>("[data-foco]")?.focus();
+    // Enviando ou lendo não há campo livre: o foco fica na própria janela, para não cair na página de trás.
+    (rootRef.current?.querySelector<HTMLElement>("[data-foco]:not([disabled])") ?? rootRef.current)?.focus();
   }, [phase.name]);
   // Fechado o recibo, o foco volta para o botão que o abriu.
   const receiptSeen = useRef(false);
@@ -116,16 +117,23 @@ export function QuitacaoModal({
     receiptSeen.current = receiptWindow;
   }, [receiptWindow]);
 
-  function keepFocusInside(event: ReactKeyboardEvent<HTMLDivElement>): void {
-    if (event.key !== "Tab") return;
-    const dialog = rootRef.current?.closest("[role='dialog']");
-    const stops = [...(dialog?.querySelectorAll<HTMLElement>("button, input, textarea, a") ?? [])].filter((el) => !(el as HTMLButtonElement).disabled);
-    const edge = event.shiftKey ? stops[0] : stops[stops.length - 1];
-    if (stops.length > 0 && document.activeElement === edge) {
+  // O Tab dá a volta dentro da janela, inclusive a partir do X do cabeçalho, que fica fora deste miolo.
+  useEffect(() => {
+    const keepFocusInside = (event: Event) => {
+      const { key, shiftKey } = event as KeyboardEvent;
+      const root = rootRef.current;
+      const dialog = root?.closest<HTMLElement>("[role='dialog']");
+      if (key !== "Tab" || !root || !dialog) return;
+      const stops = [...dialog.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), textarea:not([disabled]), a")];
+      const active = document.activeElement;
+      const edge = shiftKey ? stops[0] : stops[stops.length - 1];
+      if (active !== edge && active !== null && active !== dialog && dialog.contains(active)) return;
       event.preventDefault();
-      (event.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
-    }
-  }
+      ((shiftKey ? stops[stops.length - 1] : stops[0]) ?? root).focus();
+    };
+    window.addEventListener("keydown", keepFocusInside);
+    return () => window.removeEventListener("keydown", keepFocusInside);
+  }, []);
 
   const paying = preview?.kind === "payment";
   const cashEnabled = preview !== null && preview.cashSessionOpen === true; // CASH_NEEDS_OPEN_SESSION
@@ -156,6 +164,7 @@ export function QuitacaoModal({
 
   function handleSubmit(event: FormEvent): void {
     event.preventDefault();
+    if (stale && !sending) return void refresh();
     if (!preview || accountMessage || cashSearch === "busy") return;
     if (paying && (!chosen || (cash && !cashEnabled))) return setMissing("method");
     if (paying && !validDate) return setMissing("date");
@@ -304,10 +313,15 @@ export function QuitacaoModal({
 
     const money = formatMoney(preview.amount, preview.currency);
     const extraDailies = preview.reversedDailyCount;
-    const actionLabel = sending ? "Registrando…" : paying ? `Registrar ${money}${chosen ? ` ${chosen.inButton}` : ""}` : "Registrar acerto";
+    const outdated = stale && !sending;
+    const actionLabel = sending ? "Registrando…" : outdated ? "Atualizar valor" : paying ? `Registrar ${money}${chosen ? ` ${chosen.inButton}` : ""}` : "Registrar acerto";
     return (
       <form className="quitacao" onSubmit={handleSubmit} noValidate aria-label="Registrar quitação">
-        {notice ? <Notice notice={notice} /> : null}
+        {outdated ? (
+          <Notice notice={{ tone: "warning", title: "Valor desatualizado", text: "Este valor foi lido há mais de 5 minutos e pode ter mudado. Atualize antes de registrar. O que você preencheu não se perde." }} />
+        ) : notice ? (
+          <Notice notice={notice} />
+        ) : null}
         {accountMessage ? <Notice notice={{ tone: "warning", title: "Não dá para receber neste pátio", text: accountMessage }} /> : null}
         {online.payment && LIVE_ONLINE_CHARGE.includes(online.payment.status) ? (
           <Notice notice={{ tone: "warning", title: "Há uma cobrança on-line aberta para este veículo", text: "Confira se ela não foi paga antes de registrar." }} />
@@ -315,7 +329,7 @@ export function QuitacaoModal({
         <div className="quitacao__colunas">
           <section className="quitacao__coluna">
             <h3>{paying ? "Total a receber" : "Sem valor a receber"}</h3>
-            {paying ? <p className="quitacao__valor">{money}</p> : null}
+            {paying ? <p className={outdated ? "quitacao__valor quitacao__valor--antigo" : "quitacao__valor"}>{money}</p> : null}
             <dl className="quitacao__fatos">
               {paying ? <Fact label="O que está sendo pago">{count(preview.chargeCount, "cobrança em aberto", "cobranças em aberto")}</Fact> : null}
               {paying && extraDailies > 0 ? (
@@ -340,7 +354,7 @@ export function QuitacaoModal({
                         value={value}
                         checked={form.paymentMethod === value}
                         disabled={sending || (value === "cash" && !cashEnabled)}
-                        data-foco={index === 0 ? "" : undefined}
+                        data-foco={(form.paymentMethod ? form.paymentMethod === value : index === 0) ? "" : undefined}
                         onChange={() => {
                           setMissing(null);
                           patchForm(value === "cash" ? { paymentMethod: value, occurredAt: preview.today } : { paymentMethod: value });
@@ -350,7 +364,7 @@ export function QuitacaoModal({
                     </label>
                   ))}
                   {!cashEnabled ? (
-                    <div className="quitacao__ajuda">
+                    <div className="quitacao__caixa">
                       <p id="quitacao-dinheiro" className="quitacao__ajuda">
                         {settlementRefusalMessage("cash_session_required")}
                       </p>
@@ -426,7 +440,7 @@ export function QuitacaoModal({
           <Button type="button" variant="secondary" onClick={close} disabled={sending}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={sending || accountMessage !== null}>
+          <Button type="submit" disabled={sending || (accountMessage !== null && !outdated)}>
             {actionLabel}
           </Button>
         </footer>
@@ -438,7 +452,7 @@ export function QuitacaoModal({
   if (receiptWindow) return <ReciboQuitacao processId={process.id} receiptId={receiptId} context={context} onClose={() => setReceiptOpen(false)} />;
   return (
     <Modal title={phase.name === "done" ? "Quitação" : "Registrar quitação"} open onClose={close} size="lg">
-      <div ref={rootRef} className="quitacao" data-quitacao={phase.name} onKeyDown={keepFocusInside}>
+      <div ref={rootRef} className="quitacao" data-quitacao={phase.name} tabIndex={-1}>
         <p className="quitacao__veiculo">
           Veículo <strong>{vehicle}</strong>
         </p>

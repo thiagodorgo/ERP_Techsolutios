@@ -187,7 +187,7 @@ const NOT_RECORDED = /não foi registrada|nada foi gravado|nada foi registrado|f
 const RECORDED = /Quitação registrada|já estava registrada/;
 const TECHNICAL = /[a-z]+_[a-z_]+|undefined|null|NaN|tenant|technical message|[0-9a-f]{8}-[0-9a-f]{4}/;
 
-test("tela: o corpo enviado e aceito pelo leitor do servidor", async () => {
+test("T-B-01: settleCharges envia payload snake_case completo e nunca body vazio (tela: o corpo enviado e aceito pelo leitor do servidor)", async () => {
   for (const [value, serverMethod] of [["pix", "pix"], ["card", "card"], ["transfer", "transfer"], ["boleto", "boleto"]] as const) {
     previews = [preview(PREVIEW), preview(NOTHING)];
     settles = [ok(settled())];
@@ -230,7 +230,7 @@ test("tela: dois cliques fazem um envio", async () => {
   await view.unmount();
 });
 
-test("tela: queda de rede nao afirma e reenvia a mesma chave", async (t) => {
+test("T-B-06: mesma abertura reutiliza client_action_id no erro/reenvio (tela: queda de rede nao afirma e reenvia a mesma chave)", async (t) => {
   await t.test("o mesmo valor segue em aberto: reenvia o mesmo pedido, e o servidor devolve o registro", async () => {
     for (const failure of ["offline", refusal(500, "unknown_error"), refusal(400, "invalid_request"), ok({ data: {} })] as Reply[]) {
       const view = await sendPix({ previews: [preview(PREVIEW)], settles: [failure, ok(settled({ replayed: true }))] });
@@ -371,7 +371,7 @@ test("tela: o cartao mostra o que falta, nao o total com o ja pago", async () =>
   await view.unmount();
 });
 
-test("tela: estados e recusas em portugues", async (t) => {
+test("T-B-05: contas loading, empty, error e sem acesso não permitem confirmar (tela: estados e recusas em portugues)", async (t) => {
   await t.test("cada recusa do ato tem frase própria, e a anterior não se perde na genérica", async () => {
     const reasons: readonly (readonly [number, string])[] = [
       [409, "settle_after_auction_list"], [409, "legacy_billed_period_unconfirmed"], [422, "fiscal_rito_required"], [422, "settlement_date_in_future"],

@@ -366,7 +366,7 @@ const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf
 
 // ============================================ T-QR-01 ============================================
 
-test("titleId atravessa o adaptador e conciliação devolve null", () => {
+test("T-B-02: adaptSettleResult lê agregados do topo e discrimina settlement objeto/null sem zerar dinheiro (titleId atravessa o adaptador e conciliação devolve null)", () => {
   const settled = adaptSettleResult({ data: MANUAL_SETTLEMENT });
   assert.equal(settled.titleId, TITLE_ID, "o id do recebimento criado chega à tela, exato");
   assert.deepEqual(settled.chargeIds, ["charge-1", "charge-2"], "chargeIds preservados");
@@ -387,7 +387,7 @@ test("titleId atravessa o adaptador e conciliação devolve null", () => {
 
 // ============================================ T-QR-03 ============================================
 
-test("origem Quitação de pátio aparece em A B e C", async () => {
+test("T-B-08: Pátios e Financeiro preservam três aparências (origem Quitação de pátio aparece em A B e C)", async () => {
   assert.equal(getTitleSourceLabel("impound_process"), "Quitação de pátio");
   assert.equal(getTitleSourceLabel("origem_que_ninguem_previu"), "Outra origem", "origem desconhecida é humanizada, nunca crua");
   assert.equal(getTitleSourceLabel(null), null, "sem origem, sem rótulo");
