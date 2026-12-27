@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
-import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 
 import {
   assertApplicationNamePropagated,
@@ -88,8 +87,12 @@ if (!rawConnection) {
         },
       });
     const adminUser = await mkUser("admin");
-    await concederEmpresaInteira(admin, tenant.id, adminUser.id);
     const financeUser = await mkUser("finance");
+    await admin.userAccessScope.createMany({
+      data: [adminUser.id, financeUser.id].map(user_id => ({
+        tenant_id: tenant.id, user_id, scope_type: "ORGANIZATION" as const, created_by: adminUser.id, updated_by: adminUser.id,
+      })),
+    });
     const payeeUser = await mkUser("payee");
     return { tenantId: tenant.id as string, adminUser, financeUser, payeeUser };
   }
@@ -620,6 +623,7 @@ async function cleanupTenant(client: any, tenantId: string): Promise<void> {
     await tx.$executeRawUnsafe(`DELETE FROM work_order_financial_items WHERE tenant_id = $1::uuid`, tenantId);
     await tx.$executeRawUnsafe(`DELETE FROM work_orders WHERE tenant_id = $1::uuid`, tenantId);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = $1::uuid`, tenantId);
+    await tx.$executeRawUnsafe(`DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid`, tenantId);
     await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = $1::uuid`, tenantId);
     await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, tenantId);
   });
