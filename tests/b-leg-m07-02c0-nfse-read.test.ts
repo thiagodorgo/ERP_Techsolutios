@@ -60,3 +60,29 @@ test("T-02C0-SEM-QUITACAO · distingue ausência, diferença de um centavo e zer
     reconciled: true,
   });
 });
+
+test("T-02C0-LEAD-TIME · agrupa dias civis de São Paulo e filtra o mês local", async () => {
+  const { buildNfseLeadTime } = await import("../src/modules/fiscal/nfse-read.service.js");
+  const confirmedAt = new Date("2027-01-01T02:30:00Z"); // 31 de dezembro, 23h30 em São Paulo
+  const confirmations = [
+    "2026-12-31T03:00:00Z", // 0 dias, meia-noite local
+    "2026-12-31T02:59:59Z", // 1 dia, antes da meia-noite local
+    "2026-12-29T15:00:00Z", // 2 dias
+    "2026-12-28T15:00:00Z", // 3 dias
+    "2026-12-27T15:00:00Z", // 4 dias
+  ].map((releasedAt) => ({ releasedAt: new Date(releasedAt), confirmedAt }));
+  confirmations.push({ releasedAt: new Date("2027-01-01T03:00:00Z"), confirmedAt: new Date("2027-01-01T03:00:00Z") });
+
+  assert.deepEqual(buildNfseLeadTime("2026-12", confirmations), [
+    { bucket: "same_day", count: 1 },
+    { bucket: "one_day", count: 1 },
+    { bucket: "two_days", count: 1 },
+    { bucket: "three_plus", count: 2 },
+  ]);
+  assert.deepEqual(buildNfseLeadTime("2026-11", confirmations), [
+    { bucket: "same_day", count: 0 },
+    { bucket: "one_day", count: 0 },
+    { bucket: "two_days", count: 0 },
+    { bucket: "three_plus", count: 0 },
+  ]);
+});
