@@ -503,7 +503,7 @@ export type ManualSettlementReceiptLine = {
   readonly kind: ChargeKind;
   readonly refDate?: string;
   readonly description?: string;
-  readonly amount: string; // líquido da linha cobrado neste ato (canônico "0.00")
+  readonly amount: string; // decimal canônico; negativo na linha de crédito do retrato
 };
 
 /**
@@ -558,9 +558,9 @@ export type ManualSettlementReceiptPayer = {
 };
 
 export type ManualSettlementReceiptLineV2 = ManualSettlementReceiptLine & {
-  readonly quantity: string;
+  readonly quantity: string | null;
   readonly quantityCap: string | null;
-  readonly unitAmount: string;
+  readonly unitAmount: string | null;
   readonly billingMode: string | null;
   readonly periodSeq: number | null;
 };

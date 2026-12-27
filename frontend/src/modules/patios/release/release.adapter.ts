@@ -890,9 +890,10 @@ function receiptText(input: Record<string, unknown> | undefined, key: string): s
   return value;
 }
 
-function receiptMoney(input: Record<string, unknown>, key: string): string {
+function receiptMoney(input: Record<string, unknown>, key: string, signed = false): string {
   const value = receiptText(input, key);
-  if (!RECEIPT_MONEY.test(value)) throw new ReceiptContractError();
+  const magnitude = signed && value.startsWith("-") ? value.slice(1) : value;
+  if (!RECEIPT_MONEY.test(magnitude)) throw new ReceiptContractError();
   return value;
 }
 
@@ -976,16 +977,19 @@ export function adaptSettlementReceipt(response: unknown): SettlementReceipt {
     lines: data.lines.map((raw) => {
       const line = readRecord(raw);
       if (!line) throw new ReceiptContractError();
+      const chargeId = receiptText(line, "chargeId");
+      const kind = optional(line, "kind") ?? undefined;
+      const amount = receiptMoney(line, "amount", kind === "ADJUSTMENT");
       return {
-        key: receiptText(line, "chargeId"),
-        kind: optional(line, "kind") ?? undefined,
+        key: amount.startsWith("-") ? `${chargeId}:credit` : chargeId,
+        kind,
         kindLabel: receiptText(line, "kindLabel"),
         description: optional(line, "description"),
         refDate: optional(line, "refDate"),
         quantity: optional(line, "quantity"),
         quantityCap: optional(line, "quantityCap"),
         unitAmount: optional(line, "unitAmount"),
-        amount: receiptMoney(line, "amount"),
+        amount,
       };
     }),
     reversedAt: reversal ? receiptInstant(reversal, "reversedAt") : null,

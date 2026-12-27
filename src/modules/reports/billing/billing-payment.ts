@@ -1,4 +1,5 @@
 import { deriveBusinessDate } from "../../../config/business-time.js";
+import { formatCents, parseCents } from "./billing.money.js";
 import type { BillingRow } from "./billing.types.js";
 
 export interface BillingSettlementEvent {
@@ -15,7 +16,8 @@ export interface BillingSettlementEvent {
 export function projectBillingPaymentEvents(settlements: readonly BillingSettlementEvent[], from: Date, to: Date): BillingRow[] {
   const events: { instant: Date; row: BillingRow }[] = [];
   for (const settlement of settlements) {
-    if (!/^(?:0|[1-9]\d*)\.\d{2}$/.test(settlement.amount) || !/^[A-Z]{3}$/.test(settlement.currency)) throw new Error("INVALID_MONEY");
+    const cents = parseCents(settlement.amount);
+    if (!/^[A-Z]{3}$/.test(settlement.currency)) throw new Error("INVALID_MONEY");
     const add = (instant: Date, amount: string, eventKind: "receipt" | "reversal") => {
       if (instant < from || instant >= to) return;
       const { details, processId, yardId, currency } = settlement;
@@ -30,7 +32,7 @@ export function projectBillingPaymentEvents(settlements: readonly BillingSettlem
     };
     add(settlement.paidAt, settlement.amount, "receipt");
     if (settlement.reversalAt) {
-      add(settlement.reversalAt, settlement.amount === "0.00" ? "0.00" : `-${settlement.amount}`, "reversal");
+      add(settlement.reversalAt, formatCents(-cents), "reversal");
     }
   }
   return events.sort((a, b) => a.instant.getTime() - b.instant.getTime() || a.row.processId.localeCompare(b.row.processId))

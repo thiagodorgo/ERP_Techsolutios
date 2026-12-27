@@ -30,3 +30,11 @@ test("projeção preserva a moeda do recibo e não inventa BRL", () => {
   const rows = projectBillingPaymentEvents([{ processId: "p", yardId: "y", amount: "4.00", currency: "USD", paidAt: new Date("2026-01-05T15:00:00Z"), reversalAt: null } as never], new Date("2026-01-01T03:00:00Z"), new Date("2026-02-01T03:00:00Z"));
   assert.equal(rows[0].currency, "USD");
 });
+
+test("T-N9-exportação: o estorno do crédito inverte o sinal uma vez", () => {
+  const paidAt = new Date("2026-01-05T15:00:00Z");
+  const reversalAt = new Date("2026-01-06T15:00:00Z");
+  const settlements = [{ processId: "p", yardId: "y", amount: "-10.01", currency: "BRL", paidAt, reversalAt }];
+  const rows = projectBillingPaymentEvents(settlements, paidAt, new Date("2026-01-07T15:00:00Z"));
+  assert.deepEqual(rows.map((row) => row.amount), ["-10.01", "10.01"]);
+});

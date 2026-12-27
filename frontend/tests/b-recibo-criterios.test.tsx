@@ -95,3 +95,23 @@ test("o total impresso é a soma das linhas e o valor pago, ao centavo", () => {
     }
   }
 });
+
+test("T-N9-impressão: o ajuste negativo mantém o sinal e fecha o total impresso", () => {
+  const snapshot = {
+    ...base, dailyGroupingVersion: 1, paidAmount: "89.99",
+    lines: [
+      { ...base.lines[4], amount: "0.00" },
+      { chargeId: "5", kind: "ADJUSTMENT", kindLabel: "Ajuste", description: "Ajuste a favor do cliente", amount: "-10.01" },
+      { ...base.lines[4], chargeId: "6", amount: "100.00" },
+    ],
+  };
+  const receipt = adaptSettlementReceipt({ data: snapshot });
+  assert.equal(new Set(receipt.lines.map((line) => line.key)).size, 3);
+  const result = rows(snapshot);
+  assert.deepEqual(result.map((row) => [row[0], row[4]]), [
+    ["Adicional", "R$ 0,00"], ["Ajuste a favor do cliente", "-R$ 10,01"], ["Adicional", "R$ 100,00"],
+  ]);
+  assert.equal(result.reduce((sum, row) => sum + (row[4].startsWith("-") ? -1 : 1) * cents(row[4]), 0), 8999);
+  assert.throws(() => adaptSettlementReceipt({ data: { ...snapshot, paidAmount: "-89.99" } }));
+  assert.throws(() => adaptSettlementReceipt({ data: { ...snapshot, lines: [{ ...snapshot.lines[0], amount: "-1.00" }] } }));
+});

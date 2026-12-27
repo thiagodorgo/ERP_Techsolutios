@@ -88,6 +88,68 @@ if (!connectionString) {
   });
 }
 
+if (connectionString) {
+  test("T-N9-db: o crédito persistido no recibo recompõe o recebimento exportado", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const seeded = await seedCustody(h);
+      const { tenantId, actor, processId } = seeded;
+      const accountId = await seedAccount(h, tenantId);
+      const entered = await h.charge.submitManual(actor, processId, {
+        kind: "ADDITIONAL", description: "Serviço", unit_amount: "20.00",
+      }, false);
+      await h.charge.submitManual(actor, processId, {
+        kind: "ADDITIONAL", description: "Outro serviço", unit_amount: "100.00",
+      }, false);
+      await h.charge.submitManual(actor, processId, {
+        kind: "ADJUSTMENT", adjustment_of_charge_id: entered.charge.id,
+        unit_amount: "30.01", total_amount: "-30.01",
+      }, false);
+      const payment = {
+        account_id: accountId, payment_method: "pix", amount: "89.99", client_action_id: randomUUID(),
+      };
+      const settlement = await h.charge.settle(actor, processId, payment);
+      assert.equal(settlement.kind, "settlement");
+      const { receipt } = settlement;
+      const reprinted = await h.charge.getSettlementReceipt(actor, processId, receipt.settlementId);
+      assert.deepEqual(reprinted, JSON.parse(JSON.stringify(receipt)));
+      const replay = await h.charge.settle(actor, processId, payment);
+      assert.deepEqual(replay, { kind: "settlement", replayed: true, receipt: reprinted });
+      assert.deepEqual(reprinted.lines.map(({ description, amount }) => [description, amount]), [
+        ["Serviço", "0.00"],
+        ["Ajuste a favor do cliente", "-10.01"],
+        ["Outro serviço", "100.00"],
+      ]);
+
+      await withChargeRouter(h.charge, async (baseUrl) => {
+        const path = `/api/v1/impound-processes/${processId}/settlement-receipt/${receipt.settlementId}`;
+        const response = await request(baseUrl, path, headers(seeded));
+        assert.equal(response.status, 200);
+        const dto = response.body.data as { paidAmount: string; lines: { amount: string }[] };
+        assert.equal(dto.paidAmount, "89.99");
+        assert.deepEqual(dto.lines.map((line) => line.amount), ["0.00", "-10.01", "100.00"]);
+      });
+
+      const [{ PrismaBillingSource }, { deriveBusinessDate }] = await Promise.all([
+        import("../src/modules/reports/billing/billing.repository.js"),
+        import("../src/config/business-time.js"),
+      ]);
+      const day = deriveBusinessDate(new Date(receipt.paidAt));
+      const exported = await new PrismaBillingSource(h.client).list(tenantId, {
+        organizationWide: true, yardIds: new Set(), branchIds: new Set(), teamIds: new Set(), authorityIds: new Set(),
+      }, { view: "vehicles", orderBy: "payment", from: day, to: day });
+      const credit = exported.find((row) => row.description === "Ajuste a favor do cliente");
+      assert.equal(credit?.amount, "-10.01");
+      assert.equal(exported.reduce((sum, row) => sum + Number(row.amount.replace(".", "")), 0), 8999);
+      const { buildBillingReport, exportBillingCsv } = await import("../src/modules/reports/billing/billing.report.js");
+      const csv = exportBillingCsv(buildBillingReport(exported, undefined, { groupBy: "vehicle" }));
+      assert.match(csv, /Recebimento Ajuste a favor do cliente -10\.01/);
+    } finally {
+      await teardown(h);
+    }
+  });
+}
+
 type Harness = Awaited<ReturnType<typeof bootstrap>>;
 type Seed = {
   tenantId: string;

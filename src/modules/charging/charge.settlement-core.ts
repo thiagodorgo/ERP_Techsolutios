@@ -145,22 +145,39 @@ export async function postSettlementMoneyInUnit(
     await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt);
   }
   // (8) Ato append-only com o snapshot IMUTÁVEL do recibo — ÚLTIMA escrita da unidade: o P2002 de qualquer
-  // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx). Linha com líquido negativo
-  // (só por ADJUSTMENT de insider) é gravada como 0.00 — o CHECK amount >= 0 da migration não é afrouxado e o
-  // total recebido do recibo permanece o valor real do ato.
-  const receiptLines: ManualSettlementReceiptLineV2[] = selection.lines.map((line) => ({
-    chargeId: line.charge.id,
-    kind: line.charge.kind,
-    refDate: line.charge.refDate,
-    description: line.charge.description,
-    amount: toMoneyString(Math.max(0, line.amountCents) / 100),
-    // F2b — atributos congelados da própria linha quitada: nada aqui recalcula preço, total ou diária.
-    quantity: line.charge.quantity,
-    quantityCap: receiptQuantityCap(line.charge, accrual, sources),
-    unitAmount: line.charge.unitAmount,
-    billingMode: line.charge.billingMode ?? null,
-    periodSeq: line.charge.periodSeq ?? null,
-  }));
+  // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx).
+  const receiptLines: ManualSettlementReceiptLineV2[] = [];
+  const settlementLines: { chargeId: string; amount: string }[] = [];
+  for (const { charge, amountCents } of selection.lines) {
+    const amount = toMoneyString(Math.max(0, amountCents) / 100);
+    settlementLines.push({ chargeId: charge.id, amount });
+    receiptLines.push({
+      chargeId: charge.id,
+      kind: charge.kind,
+      refDate: charge.refDate,
+      description: charge.description,
+      amount,
+      quantity: charge.quantity,
+      quantityCap: receiptQuantityCap(charge, accrual, sources),
+      unitAmount: charge.unitAmount,
+      billingMode: charge.billingMode ?? null,
+      periodSeq: charge.periodSeq ?? null,
+    });
+    if (amountCents < 0) {
+      // O crédito pertence ao retrato. O vínculo relacional com a cobrança continua único e não negativo.
+      receiptLines.push({
+        chargeId: charge.id,
+        kind: "ADJUSTMENT",
+        description: "Ajuste a favor do cliente",
+        amount: toMoneyString(amountCents / 100),
+        quantity: null,
+        quantityCap: null,
+        unitAmount: null,
+        billingMode: null,
+        periodSeq: null,
+      });
+    }
+  }
   // (8a) F2b — logo congelado: a marca de retenção entra NESTA transação (rollback junto com o ato).
   const letterhead = await freezeReceiptLetterhead(unit, tenantId, sources);
   const issuedAt = new Date();
@@ -217,7 +234,7 @@ export async function postSettlementMoneyInUnit(
     amount: input.amount,
     paidAt: input.occurredAt,
     receipt,
-    lines: receiptLines.map((line) => ({ chargeId: line.chargeId, amount: line.amount })),
+    lines: settlementLines,
     createdBy: actorUserId,
     createdAt: issuedAt,
     ...(input.origin === "online" ? {
