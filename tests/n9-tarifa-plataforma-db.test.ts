@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { once } from "node:events";
 import express from "express";
+import { env } from "../src/config/env.js";
 import { createProviderReconciliationPlatformRouter } from "../src/modules/subscription-billing/providers/provider-reconciliation.platform.routes.js";
 import { prisma as db } from "../src/database/prisma.js";
 import { withTenantRls } from "../src/database/rls.js";
@@ -275,6 +276,9 @@ test("T-1/T-3 db · desconstituição, reparação histórica e novo ato pelo me
 });
 
 test("T-2 db · porta global lê o recorte persistido e exige a chave da decisão", async t => {
+  const previousPersistence = env.CORE_SAAS_PERSISTENCE;
+  env.CORE_SAAS_PERSISTENCE = "prisma";
+  t.after(() => { env.CORE_SAAS_PERSISTENCE = previousPersistence; });
   const w = await scenario();
   await w.port.reconcileTrustedImpoundPayment(w.notice(10350, 70));
   const [row] = await w.report();
@@ -303,6 +307,7 @@ test("T-2 db · porta global lê o recorte persistido e exige a chave da decisã
     await call(path, settle, 403);
     const data = await call(path, read, 200);
     const line = Array.isArray(data) ? data.find(item => item.id === row.id) : data;
+    assert.ok(line, "a porta da plataforma encontra a conciliação gravada no Postgres");
     assert.equal(line.tenantId, w.tenantId);
     assert.equal(line.yardId, w.yard.id);
     assert.equal(line.intentId, w.input.intentId);
