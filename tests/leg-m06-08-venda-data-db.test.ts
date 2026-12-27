@@ -1,0 +1,147 @@
+// B-LEG-M06-08 08d (E2.4) — a data VERDADEIRA da venda antiga no banco real: `auctioned_on` guarda o dia civil do
+// leilão (nulo quando o antigo não informa), e o congelamento (`frozen_at`) cai no fim do dia do leilão no fuso do
+// pátio quando há data, ou na virada, só como trava, quando não há. Nos dois casos a diária não corre.
+// Molde: tests/leg-m06-08-legacy-sale-db.test.ts (mesma fixture de carga, papel sem superusuário e sem bypass de RLS).
+import "./fixtures/legacy-m01/prisma-mode.js";
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import test, { after, before, type TestContext } from "node:test";
+
+import type { PrismaClient } from "@prisma/client";
+
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { compileM01StatusMap, M01_STATUS_CSV_HEADER, parseM01Delimited } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
+import { applyLegacyM01Projection } from "../src/modules/legacy-import/importers/m01-projection.import.js";
+import { applyLegacySaleTx } from "../src/modules/legacy-import/importers/m06-legacy-sale.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+
+const statusMap = compileM01StatusMap(parseM01Delimited(
+  readFileSync("docs/migracao-legado/m01/estados.csv", "utf8"), M01_STATUS_CSV_HEADER,
+));
+const cutoverDate = "2026-11-18";
+let db: PrismaClient;
+let role: EphemeralRole;
+
+before(async () => {
+  assert.ok(process.env.DATABASE_URL, "backend-postgres exige banco descartável");
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  db = createPrismaClient(process.env.DATABASE_URL);
+  role = await createEphemeralRole(db, process.env.DATABASE_URL);
+  (globalThis as { prisma?: PrismaClient }).prisma = role.client;
+});
+
+after(async () => {
+  await role?.drop();
+  await db?.$disconnect();
+});
+
+async function fixture(t: TestContext, rows: Record<string, unknown>[] = [{}]) {
+  const name = "vda-" + randomUUID();
+  const email = name + "@example.invalid";
+  const { tenantId, userId, roleId } = await createOrgWithUser(db, {
+    name, slug: name, email, password: "Fixture-08d-123!", roleKey: "tenant_admin",
+  });
+  const where = { tenant_id: tenantId };
+  t.after(async () => {
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+      for (const table of [
+        "daily_accrual_runs", "legacy_billed_period_checks", "legacy_import_issues", "legacy_record_maps",
+        "historical_records", "legacy_import_tenant_leases", "legacy_import_batches",
+        "legacy_import_tenant_branch_bindings", "auction_attempts", "custody_events", "impound_processes",
+        "yards", "branches", "jurisdiction_profiles",
+      ]) {
+        await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
+      }
+    });
+    await cleanupIdentityFixture(db, [tenantId]);
+  });
+  await db.tenant.update({ where: { id: tenantId }, data: { modules: ["patios"] } });
+  for (const key of ["impound:read", "impound:transition"]) {
+    const permission = await ensurePermission(db, key);
+    await db.rolePermission.create({ data: { role_id: roleId, permission_id: permission.id } });
+  }
+  await db.userAccessScope.create({ data: { ...where, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId } });
+  const branch = await db.branch.create({ data: { ...where, name, code: "F1" } });
+  const yard = await db.yard.create({ data: { ...where, name, branch_id: branch.id, address: "Rua de teste" } });
+  const profile = await db.jurisdictionProfile.create({ data: { ...where, name, scope: "PUBLIC_AGREEMENT" } });
+  const repo = new PrismaLegacyImportRepository(role.client);
+  const { batch, lease } = await repo.createBatchAndAcquireLease(tenantId, {
+    sourceSnapshot: name, extractorVersion: "v1", transformerVersion: "v1", dictionaryVersion: "v1", scope: "archive",
+  });
+  const archive = {
+    ...where, source_system: "legacy-test", record_class: "historical", period_state: "open",
+    branch_id: branch.id, import_batch_id: batch.id,
+  };
+  await db.historicalRecord.create({ data: {
+    ...archive, source_table: "veiculos_adicional", source_key: "adicional",
+    payload_schema_version: "veiculos_adicional@2", payload: { vea_id: "adicional", vea_id_veic: "0" },
+  } });
+  for (const [index, overrides] of rows.entries()) {
+    await db.historicalRecord.create({ data: {
+      ...archive, source_table: "veiculos", source_key: String(index + 1), payload_schema_version: "veiculos@2",
+      payload: {
+        ve_status: "8", ve_apagado: "N", ve_confirmado: "S", ve_empresa: "E1", ve_patio: "P1", ve_origem: "O1",
+        ve_data_entrada: "2025-03-10", ve_hora_entrada: "14:05", ve_veic_placa: "ABC1D23", ...overrides,
+      } as never,
+    } });
+  }
+  const project = () => applyLegacyM01Projection(role.client, tenantId, {
+    sourceSystem: archive.source_system, importBatchId: batch.id, actorUserId: userId, cutoverDate, statusMap,
+    yardMap: new Map([["P1", yard.id]]), branchMap: new Map([["E1", branch.id]]),
+    originAuthorityMap: new Map([["O1", "Órgão de teste"]]), profileByYardMap: new Map([["P1", profile.id]]),
+    excludedSignals: new Map([["3", []]]), testYardKeys: new Set(),
+  }, lease, applyLegacySaleTx);
+  const sale = () => db.auctionAttempt.findFirstOrThrow({ where });
+  const process = () => db.impoundProcess.findFirstOrThrow({ where });
+  return { where, tenantId, project, sale, process };
+}
+
+async function financialSnapshot(where: { tenant_id: string }) {
+  return {
+    charges: await db.processCharge.count({ where }),
+    settlements: await db.settlement.count({ where }),
+    allocations: await db.settlementAllocation.count({ where }),
+    notifications: await db.processNotification.count({ where }),
+    outbox: await db.impoundOutboxEvent.count({ where }),
+    edicts: await db.auctionEdict.count({ where }),
+  };
+}
+
+test("datada perto da mudança de dia: auctioned_on civil e trava no fim do dia do pátio, sem diária", async () => {
+  // Leilão em 15/08/2025: a trava cai em 16/08 02:59:59.999Z (= 23:59:59.999 do dia 15 em São Paulo) — o dia
+  // civil gravado continua 15/08 apesar da virada de dia do UTC.
+  const fx = await fixture(t, [{ ve_leilao_data: "2025-08-15", ve_valor_pago: "125.55" }]);
+  const before = await financialSnapshot(fx.where);
+  assert.deepEqual(before, { charges: 0, settlements: 0, allocations: 0, notifications: 0, outbox: 0, edicts: 0 });
+  await fx.project();
+  const process = await fx.process();
+  assert.equal(process.status, "AUCTION_CLOSED");
+  assert.equal(process.frozen_at?.toISOString(), "2025-08-16T02:59:59.999Z");
+  const sale = await fx.sale();
+  assert.equal(sale.auctioned_on?.toISOString(), "2025-08-15T00:00:00.000Z");
+  // Passada noturna depois da trava: a diária não corre.
+  const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+  const charges = await createDefaultChargeService();
+  assert.equal((await charges.accrueTenantScan(fx.tenantId, new Date("2026-11-19T12:00:00Z"))).processed, 0);
+  assert.deepEqual(await financialSnapshot(fx.where), before);
+});
+
+test("sem data: trava da virada preservada e auctioned_on nulo — o dia da virada não é data de leilão", async () => {
+  const fx = await fixture(t, [{ ve_valor_pago: "100.00" }]);
+  await fx.project();
+  const process = await fx.process();
+  assert.equal(process.frozen_at?.toISOString(), "2026-11-18T03:00:00.000Z"); // trava contábil da virada
+  const sale = await fx.sale();
+  assert.equal(sale.auctioned_on, null); // livro com a data da venda em branco
+  const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+  const charges = await createDefaultChargeService();
+  assert.equal((await charges.accrueTenantScan(fx.tenantId, new Date("2026-11-19T12:00:00Z"))).processed, 0);
+  assert.deepEqual(await financialSnapshot(fx.where), { charges: 0, settlements: 0, allocations: 0, notifications: 0, outbox: 0, edicts: 0 });
+});
