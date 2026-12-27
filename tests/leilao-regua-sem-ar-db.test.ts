@@ -8,13 +8,14 @@ process.env.CORE_SAAS_PERSISTENCE = "prisma";
 process.env.LOG_LEVEL ??= "silent";
 if (!process.env.DATABASE_URL) throw new Error("T-E14 requer DATABASE_URL");
 
-const [{ prisma }, { env }, { createPrismaAuctionEligibilityPorts }, { RlsPrismaAuctionEventRepository }, { AuctionEventService }] =
+const [{ prisma }, { env }, { createPrismaAuctionEligibilityPorts }, { RlsPrismaAuctionEventRepository }, { AuctionEventService }, { RlsUserAccessScopeRepository }] =
   await Promise.all([
     import("../src/database/prisma.js"),
     import("../src/config/env.js"),
     import("../src/modules/auction/auction-eligibility-prisma.ports.js"),
     import("../src/modules/auction/auction-prisma.repository.js"),
     import("../src/modules/auction/auction.service.js"),
+    import("../src/modules/core-saas/repositories/user-access-scope.repository.js"),
   ]);
 const DAY = 86_400_000;
 
@@ -35,6 +36,7 @@ test("regua: sem AR so com aviso registrado", async (t) => {
         await tx.auctionEvent.deleteMany({ where: { tenant_id: tenantId } });
         await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
         await tx.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
+        await tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
         await tx.user.deleteMany({ where: { tenant_id: tenantId } });
         await tx.tenant.delete({ where: { id: tenantId } });
       });
@@ -44,6 +46,9 @@ test("regua: sem AR so com aviso registrado", async (t) => {
   });
 
   const user = await prisma.user.create({ data: { tenant_id: tenantId, name: "Operador", email: `${slug}@test.invalid` } });
+  await prisma.userAccessScope.create({
+    data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id },
+  });
   const actor = { tenantId, userId: user.id, roles: [], permissions: [] };
   const profile = await prisma.jurisdictionProfile.create({
     data: { tenant_id: tenantId, name: "Convênio", scope: "PUBLIC_AGREEMENT", auction_eligible_day: 60, owner_notif_days: 10, notice_edict_day: 30 },
@@ -57,7 +62,7 @@ test("regua: sem AR so com aviso registrado", async (t) => {
     client_action_id: randomUUID(), created_by: user.id, updated_by: user.id,
   } });
   const ports = await createPrismaAuctionEligibilityPorts();
-  const service = new AuctionEventService(repo, undefined, ports.candidates, async () => null);
+  const service = new AuctionEventService(repo, new RlsUserAccessScopeRepository(prisma), ports.candidates, async () => null);
 
   async function seed(days: number, notice?: Pick<ProcessNotification, "channel" | "status" | "reason">, arDays?: number) {
     const enteredAt = new Date(reference.getTime() - days * DAY);
