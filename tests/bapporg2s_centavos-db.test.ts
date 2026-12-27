@@ -63,8 +63,12 @@ if (!connectionString) {
     return { "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "field_technician" };
   }
 
-  function asFinance(tenantId: string): Record<string, string> {
-    return { "x-tenant-id": tenantId, "x-user-id": randomUUID(), "x-role": "finance" };
+  async function asFinance(tenantId: string): Promise<Record<string, string>> {
+    const userId = await seedUser(tenantId, "finance");
+    await db.userAccessScope.create({
+      data: { tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId },
+    });
+    return { "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "finance" };
   }
 
   async function seedTenant(tag: string): Promise<{ tenantId: string; policyId: string }> {
@@ -255,7 +259,7 @@ if (!connectionString) {
   });
 
   test("CS2b · statements/summary com dois beneficiários de 0.005000: itens 1 e 1, total 1 (soma exata arredondada uma vez)", async () => {
-    const response = await api("/api/v1/commissions/statements/summary", asFinance(halfCents.tenantId));
+    const response = await api("/api/v1/commissions/statements/summary", await asFinance(halfCents.tenantId));
     assert.equal(response.status, 200, JSON.stringify(response.body));
     const data = response.body.data as Json;
     const items = data.items as Json[];
@@ -266,7 +270,7 @@ if (!connectionString) {
 
   test("CS4 · o resumo não conta rejected nem reversed: totalCents 15000 e contagem 2, no my-summary e no summary", async () => {
     const mine = await mySummary(statuses);
-    const pasture = await api("/api/v1/commissions/statements/summary", asFinance(statuses.tenantId));
+    const pasture = await api("/api/v1/commissions/statements/summary", await asFinance(statuses.tenantId));
     assert.equal(pasture.status, 200, JSON.stringify(pasture.body));
     for (const [route, data] of [["my-summary", mine], ["summary", pasture.body.data as Json]] as const) {
       const items = data.items as Json[];

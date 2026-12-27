@@ -132,6 +132,7 @@ export type ListCommissionPoliciesInput = ListCommissionsInput & {
 };
 
 export type ListCommissionBasisEventsInput = ListCommissionsInput & {
+  readonly allowedPayeeIds?: readonly string[];
   readonly sourceType?: string;
   readonly sourceId?: string;
   readonly status?: CommissionBasisEventStatus;
@@ -141,6 +142,7 @@ export const COMMISSION_BUCKETS = ["to_receive", "forecast", "paid", "no_rule", 
 export type CommissionBucket = (typeof COMMISSION_BUCKETS)[number];
 
 export type ListCommissionCalculationsInput = ListCommissionsInput & {
+  readonly allowedPayeeIds?: readonly string[];
   readonly status?: CommissionCalculationStatus;
   readonly payeeId?: string;
   readonly from?: Date;
@@ -171,6 +173,7 @@ export type CommissionOverviewTopPayee = {
 };
 
 export type CommissionOverviewInput = {
+  readonly allowedPayeeIds?: readonly string[];
   readonly tenantId: string;
   readonly from?: Date;
   readonly to?: Date;
@@ -194,6 +197,7 @@ export type CommissionOverviewResult = {
 };
 
 export type ListCommissionPayeesInput = ListCommissionsInput & {
+  readonly allowedPayeeIds?: readonly string[];
   readonly from?: Date;
   readonly to?: Date;
   readonly bucket?: CommissionBucket;
@@ -231,11 +235,13 @@ export type CommissionPayeeOverviewResult = {
 };
 
 export type ListCommissionStatementsInput = ListCommissionsInput & {
+  readonly allowedPayeeIds?: readonly string[];
   readonly status?: CommissionStatementStatus;
   readonly payeeId?: string;
 };
 
 export type SummarizeCalculationsByPayeeInput = {
+  readonly allowedPayeeIds?: readonly string[];
   readonly tenantId: string;
   readonly payeeId?: string;
   readonly from?: Date;

@@ -78,6 +78,11 @@ if (!rawConnection) {
     };
     const adminUser = await mkUser("admin");
     const managerUser = await mkUser("manager");
+    await admin.userAccessScope.createMany({
+      data: [adminUser.id, managerUser.id].map(user_id => ({
+        tenant_id: tenant.id, user_id, scope_type: "ORGANIZATION" as const, created_by: adminUser.id, updated_by: adminUser.id,
+      })),
+    });
     const payeeP = await mkUser("payee-p");
     const payeeQ = await mkUser("payee-q");
     return { tenantId: tenant.id as string, adminUser, managerUser, payeeP, payeeQ };
@@ -464,6 +469,7 @@ async function cleanupTenant(client: any, tenantId: string): Promise<void> {
     await tx.$executeRawUnsafe(`DELETE FROM commission_policies WHERE tenant_id = $1::uuid`, tenantId);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = $1::uuid`, tenantId);
     await tx.$executeRawUnsafe(`DELETE FROM user_role_assignments WHERE tenant_id = $1::uuid`, tenantId);
+    await tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
     await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = $1::uuid`, tenantId);
     await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, tenantId);
   });

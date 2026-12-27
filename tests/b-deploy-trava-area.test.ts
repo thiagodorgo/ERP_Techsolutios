@@ -152,7 +152,25 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
       "POST /users/access-grants": "SEPARA",
       "GET /users/x/access-scope": "SEPARA",
       "GET /commissions/calculations/mine": "DA_ORGANIZACAO",
-      "GET /commissions/calculations": "FECHADA",
+      "GET /commissions/basis-events": "SEPARA",
+      "GET /commissions/calculations": "SEPARA",
+      "GET /commissions/overview": "SEPARA",
+      "GET /commissions/payees": "SEPARA",
+      "GET /commissions/payees/x/overview": "SEPARA",
+      "GET /commissions/rates": "SEPARA",
+      "PUT /commissions/rates/payees/x": "SEPARA",
+      "GET /commissions/rates/payees/x/history": "SEPARA",
+      "GET /commissions/statements": "SEPARA",
+      "GET /commissions/statements/summary": "SEPARA",
+      "POST /commissions/settlements": "SEPARA",
+      "POST /commissions/reconcile": "FECHADA",
+      "POST /commissions/basis-events": "FECHADA",
+      "GET /commissions/policies": "FECHADA",
+      "GET /professional-statements": "FECHADA",
+      "POST /professional-statements": "FECHADA",
+      "GET /professional-statements/x": "FECHADA",
+      "PATCH /professional-statements/x": "FECHADA",
+      "DELETE /professional-statements/x": "FECHADA",
       "POST /commissions/policies": "SEPARA",
     };
     for (const [chave, classe] of Object.entries(esperado)) {
@@ -190,6 +208,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/auth/routes/auth.routes.ts", // convite
     "src/modules/auth/services/identity-link.service.ts", // resets, alcance efetivo na transação
     "src/modules/auth/services/session-admin.service.ts", // sessões, alcance efetivo na transação
+    "src/modules/commissions/commission-rate.service.ts", // ler o historico e gerir a taxa de outra pessoa
     "src/modules/commissions/commission.service.ts", // liquidar comissão de outra pessoa, alcance efetivo em lote
     "src/modules/core-saas/access-scope/effective-reach.ts", // a conta única e a conferência das escritas
     "src/modules/core-saas/access-scope/user-access-scope.ts", // a definição
@@ -202,6 +221,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/impound/impound.service.ts", // liberação fora de hora, alcance efetivo em lote
     "src/modules/operator-profiles/operator-profile.service.ts", // ler e editar o perfil de operador de outra pessoa
     "src/modules/operator-profiles/responsible-access.ts", // ler e gerir responsáveis, alcance efetivo em lote
+    "src/modules/parties/external-lookup/external-lookup.service.ts", // ler e gerir o teto de outra pessoa
     "src/modules/professional-statements/professional-statement.service.ts", // ler e montar o extrato de outra pessoa
     "src/modules/teams/team.service.ts", // integrantes da equipe, alcance efetivo em lote
     "src/modules/technician-performance/technician-performance.service.ts", // filtrar técnicos no desempenho, alcance efetivo em lote

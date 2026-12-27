@@ -265,6 +265,7 @@ test("A01: falha ao PERSISTIR um sucesso externo não chama recordFailure nem de
     setDailyLimit: (tenantId, userId, dailyLimit, actorId) => base.setDailyLimit(tenantId, userId, dailyLimit, actorId),
     reserve: (tenantId, userId, now, processId) => base.reserve(tenantId, userId, now, processId),
     getQuotaState: (tenantId, userId, now) => base.getQuotaState(tenantId, userId, now),
+    listLimitUserIds: (tenantId) => base.listLimitUserIds(tenantId),
     listLimits: (tenantId, now, page) => base.listLimits(tenantId, now, page),
     listCallsByProcess: (tenantId, processId, page) => base.listCallsByProcess(tenantId, processId, page),
     async recordResult() { throw new Error("persistencia-indisponivel"); },

@@ -468,7 +468,16 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
     });
   }
 
-  async listCurrentPayeeRates(tenantId: string): Promise<CommissionPayeeRateRecord[]> {
+  async listTenantUserIds(tenantId: string): Promise<string[]> {
+    const users = await this.client.user.findMany({ where: { tenant_id: tenantId }, select: { id: true } });
+    return users.map((user) => user.id);
+  }
+
+  async listCurrentPayeeRates(tenantId: string, allowedPayeeIds?: readonly string[]): Promise<CommissionPayeeRateRecord[]> {
+    if (allowedPayeeIds?.length === 0) return [];
+    const payeeWhere = allowedPayeeIds
+      ? Prisma.sql`AND lower(r.conditions->>'payeeUserId') IN (${Prisma.join(allowedPayeeIds)})`
+      : Prisma.empty;
     const rows = await this.client.$queryRaw<PayeeRuleQueryRow[]>`
       SELECT r.id, r.tenant_id, r.policy_id, r.rule_type, r.basis_type, r.rate_type, r.rate_value::text AS rate_value_text, r.conditions, r.active, r.created_at
       FROM commission_policy_rules r
@@ -477,6 +486,7 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
         AND p.scope = 'engine'
         AND r.rule_type = 'engine_payee'
         AND r.active = true
+        ${payeeWhere}
       ORDER BY r.created_at DESC
     `;
     return rows.map(mapPayeeRuleRow);
@@ -993,11 +1003,13 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
     const baseTenantWhere: Prisma.CommissionCalculationWhereInput = {
       tenant_id: input.tenantId, // B-COMISSAO:tenant-explicito-leitura
     };
+    const payeeWhere = allowedCalculationPayees(input.allowedPayeeIds);
 
     const [toReceiveAgg, rejectedCount, reviewEventCount, activeRecords] = await Promise.all([
       this.client.commissionCalculation.aggregate({
         where: {
           ...baseTenantWhere,
+          ...payeeWhere,
           ...buildCommissionKindWhere(), // B-COMISSAO:classe-a-receber
           status: "approved",
           settled_at: null,
@@ -1008,6 +1020,7 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
       this.client.commissionCalculation.count({
         where: {
           ...baseTenantWhere,
+          ...payeeWhere,
           ...buildCommissionKindWhere(), // B-COMISSAO:classe-reprovadas
           status: "rejected",
           ...buildCreatedAtRange(input.from, input.to),
@@ -1018,6 +1031,7 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
           tenant_id: input.tenantId,
           idempotency_key: { startsWith: "engine:wo:" },
           status: "pending_review",
+          ...allowedBasisEventPayees(input.allowedPayeeIds),
           ...(input.from || input.to
             ? {
                 occurred_at: {
@@ -1031,6 +1045,7 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
       this.client.commissionCalculation.findMany({
         where: {
           ...baseTenantWhere,
+          ...payeeWhere,
           ...buildCommissionKindWhere(),
           status: { notIn: ["rejected", "reversed"] }, // B-COMISSAO:total-sem-estorno
         },
@@ -1103,12 +1118,13 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
   async listPayees(input: ListCommissionPayeesInput): Promise<ListResult<CommissionPayeeRow>> {
     const refDate = input.to ?? new Date();
     const currentMonth = toCommissionBusinessMonth(refDate);
-    const rates = await this.listCurrentPayeeRates(input.tenantId);
+    const rates = await this.listCurrentPayeeRates(input.tenantId, input.allowedPayeeIds);
     const rateByPayee = new Map(rates.map((r) => [r.payeeUserId, r]));
 
     const records = await this.client.commissionCalculation.findMany({
       where: {
         tenant_id: input.tenantId,
+        ...allowedCalculationPayees(input.allowedPayeeIds),
         ...buildCommissionKindWhere(),
         status: { notIn: ["rejected", "reversed"] },
         ...(input.serviceCatalogId
@@ -1332,8 +1348,12 @@ export class RlsPrismaCommissionRepository implements CommissionRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCommissionRepository(tx).readReconcileScope(tenantId));
   }
 
-  listCurrentPayeeRates(tenantId: string): Promise<CommissionPayeeRateRecord[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCommissionRepository(tx).listCurrentPayeeRates(tenantId));
+  listTenantUserIds(tenantId: string): Promise<string[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCommissionRepository(tx).listTenantUserIds(tenantId));
+  }
+
+  listCurrentPayeeRates(tenantId: string, allowedPayeeIds?: readonly string[]): Promise<CommissionPayeeRateRecord[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaCommissionRepository(tx).listCurrentPayeeRates(tenantId, allowedPayeeIds));
   }
 
   listPayeeRateHistory(tenantId: string, payeeUserId: string): Promise<CommissionPayeeRateRecord[] | null> {
@@ -1392,9 +1412,25 @@ function buildPolicyWhere(input: ListCommissionPoliciesInput): Prisma.Commission
   };
 }
 
+function allowedCalculationPayees(allowedPayeeIds?: readonly string[]): Prisma.CommissionCalculationWhereInput {
+  return allowedPayeeIds ? { payee_id: { in: [...allowedPayeeIds] } } : {};
+}
+
+// O evento é indivisível: sem cálculo identificado ou com favorecimento misto, fica fora do recorte.
+function allowedBasisEventPayees(allowedPayeeIds?: readonly string[]): Prisma.CommissionBasisEventWhereInput {
+  if (!allowedPayeeIds) return {};
+  return {
+    calculations: {
+      some: allowedCalculationPayees(allowedPayeeIds),
+      none: { OR: [{ payee_id: null }, { payee_id: { notIn: [...allowedPayeeIds] } }] },
+    },
+  };
+}
+
 function buildBasisEventWhere(input: ListCommissionBasisEventsInput): Prisma.CommissionBasisEventWhereInput {
   return {
     tenant_id: input.tenantId,
+    ...allowedBasisEventPayees(input.allowedPayeeIds),
     ...(input.sourceType ? { source_type: input.sourceType } : {}),
     ...(input.sourceId ? { source_id: input.sourceId } : {}),
     ...(input.status ? { status: input.status } : {}),
@@ -1445,7 +1481,7 @@ function buildCalculationWhere(input: ListCommissionCalculationsInput): Prisma.C
     ...(input.status ? { status: input.status } : {}),
     ...(input.payeeId ? { payee_id: input.payeeId } : {}),
     ...buildCreatedAtRange(input.from, input.to),
-    AND: andConditions,
+    AND: [...andConditions, allowedCalculationPayees(input.allowedPayeeIds)],
   };
 }
 
@@ -1454,6 +1490,7 @@ function buildSummaryWhere(input: SummarizeCalculationsByPayeeInput): Prisma.Com
     tenant_id: input.tenantId,
     ...buildCommissionKindWhere(), // B-COMISSAO:classe-resumo
     payee_id: input.payeeId ? input.payeeId : { not: null },
+    AND: allowedCalculationPayees(input.allowedPayeeIds),
     // B-APP-ORG-2S (S2e; Emenda 1.8.3.5 §1, D-DONO-2111-TELA-COMISSOES) / B-COMISSAO-MOTOR (R9, M18): o resumo não conta recusada nem estornada.
     status: { notIn: ["rejected", "reversed"] }, // B-COMISSAO:total-sem-estorno
     ...buildCreatedAtRange(input.from, input.to),
@@ -1480,6 +1517,7 @@ function buildCreatedAtRange(from?: Date, to?: Date): Prisma.CommissionCalculati
 function buildStatementWhere(input: ListCommissionStatementsInput): Prisma.CommissionStatementWhereInput {
   return {
     tenant_id: input.tenantId,
+    ...(input.allowedPayeeIds ? { AND: { payee_id: { in: [...input.allowedPayeeIds] } } } : {}),
     ...(input.status ? { status: input.status } : {}),
     ...(input.payeeId ? { payee_id: input.payeeId } : {}),
   };
