@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-retirante-primeira-escolha-db.test.ts",
+  "destination": "postgres",
+  "reason": "A versão do retirante e os eventos de custódia são persistidos no PostgreSQL e usados na prova de saída."
+}

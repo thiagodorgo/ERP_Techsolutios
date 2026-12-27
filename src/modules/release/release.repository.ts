@@ -1,3 +1,4 @@
+import { recipientWasChanged } from "./release-recipient-change.js";
 import { randomUUID } from "node:crypto";
 
 import { isActiveRenajud } from "../impound/impound-renajud.js";
@@ -414,12 +415,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     // anterior; trocar o retirante — inclusive só o nome — sobe a versão e marca a cadeia de custódia.
     const informsPerson = input.recipientPartyId !== undefined || input.recipientName !== undefined || input.recipientDocument !== undefined;
     const recipientPartyIdPatch = informsPerson ? (input.recipientPartyId ?? null) : undefined;
-    const nextPartyId = recipientPartyIdPatch === undefined ? (current.recipientPartyId ?? null) : recipientPartyIdPatch;
-    const recipientChanged = informsPerson && (
-      nextPartyId !== (current.recipientPartyId ?? null) ||
-      (input.recipientName !== undefined && input.recipientName !== current.recipientName) ||
-      (input.recipientDocument !== undefined && input.recipientDocument !== current.recipientDocument)
-    );
+    const recipientChanged = recipientWasChanged(current, input);
     const updated: ImpoundRelease = {
       ...current,
       recipientName: apply(current.recipientName, input.recipientName),

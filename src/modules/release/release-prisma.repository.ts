@@ -1,3 +1,4 @@
+import { recipientWasChanged } from "./release-recipient-change.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
@@ -318,12 +319,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     // texto nunca herda o vínculo de quem foi trocado); fora do grupo de pessoa, o vínculo não se toca.
     const informsPerson = input.recipientPartyId !== undefined || input.recipientName !== undefined || input.recipientDocument !== undefined;
     const recipientPartyIdPatch = informsPerson ? (input.recipientPartyId ?? null) : undefined;
-    const nextPartyId = recipientPartyIdPatch === undefined ? current.recipientPartyId : recipientPartyIdPatch;
-    const recipientChanged = informsPerson && (
-      nextPartyId !== current.recipientPartyId ||
-      (input.recipientName !== undefined && input.recipientName !== current.recipientName) ||
-      (input.recipientDocument !== undefined && input.recipientDocument !== current.recipientDocument)
-    );
+    const recipientChanged = recipientWasChanged(current, input);
     const updated = await this.client.impoundRelease.update({
       where: { id: input.releaseId },
       data: {
