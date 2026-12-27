@@ -2668,6 +2668,26 @@ A fonte financeira `conferencia_evidencia@1`, na tela `yard`, entrega `signals`,
   responde 403 `access_log_permission_required`.
 - O total do resumo e o `meta.total` da lista usam o mesmo filtro: todo número da tela sai de uma resposta do servidor.
 
+## 5-ter. Acervo do sistema velho — vistorias antigas do processo (B-LEG-M02-15c)
+
+Leitura só (GET): a vistoria do sistema antigo é prova histórica e não se edita nem se reabre por esta rota.
+A organização vem só do ator autenticado; o alcance de filial, pátio e órgão é o MESMO das consultas de
+processo já publicadas (predicado canônico do módulo impound), resolvido antes de ler o mapa histórico.
+
+- `GET /api/v1/legacy-archive/processes/:processId/inspections` — portões: `legacy_archive:read` +
+  `legacy_archive:read_yard` + `impound:read`. Resposta `{ data: { inspections: [{ id, run_id, epoch,
+  vehicle_kind, direction, role, completed_at, items: [{ label, value }] }] } }` em ordem estável (instante
+  de conclusão, data de negócio, id); `items` na ordem do modelo histórico, com o rótulo do componente e o
+  valor gravado (S/N/A ou texto). Época: `pre_2020`, `y2020`…`y2025` como no mapa; vistoria de 2026 em
+  diante (mapa `undetermined` com data válida) tem a época derivada da data civil (`y2026`, …), sem
+  reescrever o histórico (P-M02-15A-EPOCA-2026). Processo alcançável sem vistoria antiga → lista vazia.
+  Processo inexistente, de outra organização, fora do recorte do ator ou id malformado → o MESMO `404
+  LEGACY_ARCHIVE_NOT_FOUND` (`not_found`), sem revelar existência. Identidade de plataforma → `403
+  platform_identity_forbidden`; chave ausente → 403; sem leitor de escopo ou do histórico → `503`
+  (`scope_reader_unavailable` / `m02_reader_unavailable`), falha fechada, nunca organização inteira.
+  Allowlist: nunca payload bruto, `manifest_ref`, `source_key`, hash, `storage_key`, provedor, caminho,
+  URL antiga nem organização na resposta.
+
 ## 6. Nota de manutenção
 
 ### Documentos fiscais — catálogo de acesso (B-LEG-M07-07p)

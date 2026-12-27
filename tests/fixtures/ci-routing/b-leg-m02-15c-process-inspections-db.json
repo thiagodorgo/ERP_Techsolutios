@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m02-15c-process-inspections-db.test.ts",
+  "destination": "postgres",
+  "reason": "O GET de vistorias antigas le o mapa historico pelo vinculo da run ao processo sob RLS FORCE, com papel NOSUPERUSER NOBYPASSRLS e recorte de patio/organizacao, exigindo PostgreSQL."
+}
