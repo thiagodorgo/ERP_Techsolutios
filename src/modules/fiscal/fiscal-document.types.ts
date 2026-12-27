@@ -25,6 +25,14 @@ export type CTeIssueInput = {
   readonly destination: CTeMunicipality;
 };
 
+// Classifica apenas transporte com classificação CT-e ativa e trajeto confirmado.
+export function classifyConfirmedCteTransportRoute(
+  origin: CTeMunicipality,
+  destination: CTeMunicipality,
+): "NFSE" | "CTE" {
+  return origin.ibge === destination.ibge ? "NFSE" : "CTE";
+}
+
 export type FiscalDocumentRecipient = {
   readonly role: FiscalRecipientRole;
   readonly partyId: string;
