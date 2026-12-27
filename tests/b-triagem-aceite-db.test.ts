@@ -121,6 +121,8 @@ if (!databaseUrl) {
       assert.ok(antes.body.data.some((item: { id: string }) => item.id === pedido.id));
       const recebido = await noConsole(m, operador, "POST", `/${pedido.id}/receive`);
       assert.equal(recebido.status, 200, JSON.stringify(recebido.body));
+      assert.equal(recebido.body.data.id, pedido.id);
+      assert.equal(recebido.body.data.status, "RECEIVED");
       const gravado = await linha(m, pedido.id);
       assert.equal(gravado.status, "RECEIVED");
       assert.ok(gravado.work_order_id);
