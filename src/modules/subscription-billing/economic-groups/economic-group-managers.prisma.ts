@@ -4,11 +4,11 @@ import { SubscriptionBillingError } from "../plans/plan-types.js";
 import { setTenantRlsContext } from "../../../database/rls.js";
 import {
   GroupManagerRepositoryError,
-  PLATFORM_ORGANIZATION_SLUG,
   type EconomicGroupManagersRepository,
   type GrantGroupManagerInput,
   type GroupManager,
   type GroupManagerAccount,
+  type ManagerAccess,
 } from "./economic-group-managers.repository.js";
 import {
   accountsInOrganization,
@@ -20,14 +20,35 @@ import {
   type GroupAccount,
 } from "./first-group-account.js";
 
+import { assertGroupManagerOriginRemains, groupExitMemberIds, lockGroupExitMemberships, readGroupExitMemberships } from "./group-exit.projection.js";
+import { businessDayColumn, liveMarks, lockEconomicGroup, lockGroupTenants, resolvePlatformTenantId, UUID } from "./economic-group-manager-origin.js";
+
+import {
+  assertManagerAccessComplete,
+  assertManagerOriginStillEligible,
+  assertManagerRevocationKeepsAdmins,
+  completeInitialManagerAccess,
+  endManagerGrants,
+  ensureGroupManagerAccess,
+  groupAccessMembers,
+  readManagerGrants,
+  resumeInitialManagerAccess,
+} from "./economic-group-manager-access.js";
+
+export { businessDayColumn, lockEconomicGroup, lockGroupTenants, resolvePlatformTenantId };
+
 type ManagerTransition = (
   tx: Prisma.TransactionClient,
   previous: EconomicGroupManager | undefined,
   next: EconomicGroupManager,
-) => Promise<void>;
+  context: {
+    readonly today: string;
+    readonly actorId: string | null;
+    readonly previousAccounts: Awaited<ReturnType<typeof readManagerGrants>>;
+  },
+) => Promise<readonly ManagerAccess[] | void>;
 
 const TX_OPTIONS = { maxWait: 30_000, timeout: 60_000 };
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class PrismaEconomicGroupManagersRepository implements EconomicGroupManagersRepository {
   constructor(private readonly client: PrismaClient, private readonly onSuccession?: ManagerTransition) {}
@@ -52,7 +73,7 @@ export class PrismaEconomicGroupManagersRepository implements EconomicGroupManag
 
   async grant(input: GrantGroupManagerInput): Promise<GroupManager> {
     const { groupId, today } = input;
-    return this.client.$transaction(async (tx) => {
+    const result = await this.client.$transaction(async (tx) => {
       await lockEconomicGroup(tx, groupId);
       const platformTenantId = await resolvePlatformTenantId(tx);
       if (!input.selection) {
@@ -65,7 +86,16 @@ export class PrismaEconomicGroupManagersRepository implements EconomicGroupManag
       const marksBeforeTenantLocks = await liveMarks(tx, platformTenantId, groupId);
       const previous = singleManager(marksBeforeTenantLocks);
       const previousTenantId = previous ? await revocationTenant(tx, previous) : undefined;
-      const affected = await lockGroupTenants(tx, [organizationId, ...(previousTenantId ? [previousTenantId] : [])]);
+      const previousAccounts = previous && this.onSuccession ? await readManagerGrants(tx, previous) : [];
+      const membersToLock = this.onSuccession ? await groupAccessMembers(tx, groupId, today) : [];
+      const futureMemberIds = await groupExitMemberIds(tx, groupId, today);
+      const affected = await lockGroupTenants(tx, [
+        organizationId,
+        ...futureMemberIds,
+        ...(previousTenantId ? [previousTenantId] : []),
+        ...previousAccounts.map(({ tenantId }) => tenantId),
+        ...membersToLock.map(({ tenant }) => tenant.id),
+      ]);
       if (previousTenantId && !affected.some(({ id }) => id === previousTenantId)) {
         throw new GroupManagerRepositoryError("group_manager_origin_invalid");
       }
@@ -81,6 +111,9 @@ export class PrismaEconomicGroupManagersRepository implements EconomicGroupManag
       }
       if (liveManager?.identity_id === candidate.identityId) throw new GroupManagerRepositoryError("already_group_manager");
 
+      const after = await readGroupExitMemberships(tx, futureMemberIds);
+      await assertGroupManagerOriginRemains(tx, { groupId, today, after }, candidate.tenantId);
+
       const actorId = uuidOrNull(input.actorUserId);
       const now = new Date();
       if (liveManager && previousTenantId) {
@@ -92,19 +125,28 @@ export class PrismaEconomicGroupManagersRepository implements EconomicGroupManag
         await writeRevocationTrails(tx, liveManager, previousTenantId, actorId);
       }
       const nextManager = await createManagerMark(tx, { platformTenantId, groupId, origin: candidate, actorId, reason, previousManagerId: liveManager?.id });
-      await this.onSuccession?.(tx, liveManager, nextManager);
+      const access = await this.onSuccession?.(tx, liveManager, nextManager, { today, actorId, previousAccounts });
       const tenants = await tx.tenant.findMany({ where: { status: "active" }, select: { id: true, name: true, status: true }, orderBy: { id: "asc" } });
       const members = await currentGroupOrganizations(tx, groupId, day, tenants);
-      return mapManager(nextManager, await accountsForIdentity(tx, members, nextManager.identity_id, candidate.tenantId));
+      const manager = mapManager(nextManager, await accountsForIdentity(tx, members, nextManager.identity_id, candidate.tenantId));
+      return access ? { ...manager, access } : manager;
     }, TX_OPTIONS);
+    if (input.selection) return result;
+    return { ...result, ...await completeInitialManagerAccess(this.client, groupId, result.id, today) };
   }
 
-  async nominateIfFirst(input: GrantGroupManagerInput, firstPair: { tenantId: string; userId: string }): Promise<void> {
-    await this.client.$transaction(async (tx) => {
+  async nominateIfFirst(input: GrantGroupManagerInput, firstPair: { tenantId: string; userId: string }) {
+    const manager = await this.client.$transaction(async (tx) => {
       await lockEconomicGroup(tx, input.groupId);
       const platformTenantId = await resolvePlatformTenantId(tx);
-      await nominateInitial(tx, platformTenantId, input, firstPair);
+      return nominateInitial(tx, platformTenantId, input, firstPair);
     }, TX_OPTIONS);
+    if (!manager) return undefined;
+    return (await completeInitialManagerAccess(this.client, input.groupId, manager.id, input.today)).access;
+  }
+
+  resumeInitialManagerAccess(groupId: string, today: string) {
+    return resumeInitialManagerAccess(this.client, groupId, today);
   }
 
   async revoke(groupId: string, managerId: string, actorUserId: string | null): Promise<boolean> {
@@ -119,18 +161,32 @@ export class PrismaEconomicGroupManagersRepository implements EconomicGroupManag
       if (liveManagers <= 1) throw new GroupManagerRepositoryError("group_manager_required");
 
       const auditTenantId = await revocationTenant(tx, manager);
-      const [originTenant] = await lockGroupTenants(tx, [auditTenantId]);
-      if (!originTenant) throw new GroupManagerRepositoryError("group_manager_origin_invalid");
+      const accounts = await readManagerGrants(tx, manager);
+      const locked = await lockGroupTenants(tx, [auditTenantId, ...accounts.map(({ tenantId }) => tenantId)]);
+      if (!locked.some(({ id }) => id === auditTenantId)) throw new GroupManagerRepositoryError("group_manager_origin_invalid");
       const actorId = uuidOrNull(actorUserId);
+      await setTenantRlsContext(tx, platformTenantId);
       await tx.economicGroupManager.updateMany({
         where: { tenant_id: platformTenantId, group_id: groupId, id: managerId, revoked_at: null },
         data: { revoked_at: new Date(), revoked_by: actorId },
       });
       await writeRevocationTrails(tx, manager, auditTenantId, actorId);
+      const ended = await endManagerGrants(tx, accounts, actorId);
+      await assertManagerRevocationKeepsAdmins(tx, ended);
       return true;
     }, TX_OPTIONS);
   }
 }
+
+export const completeManagerSuccession: ManagerTransition = async (tx, _previousManager, row, context) => {
+  const nextManager = { ...row, today: context.today };
+  const access = await ensureGroupManagerAccess(tx, nextManager);
+  const ended = await endManagerGrants(tx, context.previousAccounts, context.actorId);
+  await assertManagerOriginStillEligible(tx, nextManager);
+  await assertManagerAccessComplete(tx, nextManager);
+  await assertManagerRevocationKeepsAdmins(tx, ended);
+  return access;
+};
 
 async function nominateInitial(
   tx: Prisma.TransactionClient,
@@ -139,11 +195,8 @@ async function nominateInitial(
   firstPair?: { tenantId: string; userId: string },
 ): Promise<GroupManager | undefined> {
   const { groupId, today } = input;
-  const tenants = await tx.tenant.findMany({ select: { id: true, name: true, status: true }, orderBy: { id: "asc" } });
   const day = businessDayColumn(today);
-  const membershipBeforeLocks = await currentGroupOrganizations(tx, groupId, day, tenants);
-  const lockedIds = membershipBeforeLocks.map(({ tenant }) => tenant.id);
-  const lockedTenants = await lockGroupTenants(tx, lockedIds);
+  const { organizations: lockedTenants, before } = await lockGroupExitMemberships(tx, groupId, today, []);
   const liveManager = (await liveMarks(tx, platformTenantId, groupId))[0];
   if (firstPair && liveManager) return;
   if (liveManager) throw error(409, "already_group_manager");
@@ -154,48 +207,14 @@ async function nominateInitial(
     if (first?.tenantId !== firstPair.tenantId || first.userId !== firstPair.userId) return;
   }
   const origin = requireEligibleFirstAccount(accounts);
+  await assertGroupManagerOriginRemains(tx, { groupId, today, after: before }, origin.tenantId);
   const row = await createManagerMark(tx, { platformTenantId, groupId, origin, actorId: uuidOrNull(input.actorUserId) });
   return mapManager(row, accounts.filter((account) => account.status === "active" && account.identityId === origin.identityId).map(accountDto));
-}
-
-async function liveMarks(tx: Prisma.TransactionClient, platformTenantId: string, groupId: string) {
-  await setTenantRlsContext(tx, platformTenantId);
-  return tx.economicGroupManager.findMany({
-    where: { tenant_id: platformTenantId, group_id: groupId, revoked_at: null },
-    orderBy: [{ granted_at: "asc" }, { id: "asc" }],
-  });
 }
 
 function singleManager(rows: readonly EconomicGroupManager[]): EconomicGroupManager | undefined {
   if (rows.length > 1) throw new GroupManagerRepositoryError("group_manager_origin_ambiguous");
   return rows[0];
-}
-
-export async function lockEconomicGroup(tx: Prisma.TransactionClient, groupId: string): Promise<void> {
-  if (!UUID.test(groupId)) throw new GroupManagerRepositoryError("group_not_found");
-  const [group] = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM economic_groups WHERE id = ${groupId}::uuid AND deleted_at IS NULL FOR UPDATE
-  `;
-  if (!group) throw new GroupManagerRepositoryError("group_not_found");
-}
-
-export async function lockGroupTenants(tx: Prisma.TransactionClient, tenantIds: readonly string[]) {
-  if (tenantIds.length === 0) return [];
-  return tx.$queryRaw<Array<{ id: string; name: string; status: string; slug: string }>>`
-    SELECT id, name, status, slug FROM tenants
-    WHERE id IN (${Prisma.join([...new Set(tenantIds)].map((id) => Prisma.sql`${id}::uuid`))})
-    ORDER BY id FOR NO KEY UPDATE
-  `;
-}
-
-export function businessDayColumn(today: string): Date {
-  return new Date(`${today}T00:00:00.000Z`);
-}
-
-export async function resolvePlatformTenantId(tx: Prisma.TransactionClient) {
-  const tenant = await tx.tenant.findUnique({ where: { slug: PLATFORM_ORGANIZATION_SLUG }, select: { id: true } });
-  if (!tenant) throw new GroupManagerRepositoryError("platform_organization_missing");
-  return tenant.id;
 }
 
 async function revocationTenant(tx: Prisma.TransactionClient, manager: EconomicGroupManager): Promise<string> {

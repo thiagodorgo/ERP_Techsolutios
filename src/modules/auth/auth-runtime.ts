@@ -3,6 +3,7 @@ import type { AuthSessionService } from "./services/auth-session.service.js";
 import type { SharedPasswordPair } from "./services/password-family.js";
 import type { AccountSecurityService } from "./services/account-security.service.js";
 
+import { grantEndedByGroupExit } from "../core-saas/services/grant-group-guard.js";
 import { ROLE_PERMISSIONS, resolvePermissionsForRoles, type Role } from "../core-saas/permissions/catalog.js";
 
 // B-LEG-M11-05F (E4-1) — a MESMA resolução de permissões de papel do login e da renovação. Chave fora do
@@ -138,9 +139,15 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
       );
     },
     authenticateLocalCredential(input, auditGate) {
-      return withTenantRls(prisma, input.tenant_id, async (tx) =>
-        buildService(tx).authenticateLocalCredential(input, auditGate),
-      );
+      return withTenantRls(prisma, input.tenant_id, async (tx) => {
+        let endedByGroupExit = false;
+        const login = await buildService(tx).authenticateLocalCredential(input, async (audit, roleKeys, auditTx) => {
+          endedByGroupExit = await grantEndedByGroupExit(tx, { tenantId: audit.tenantId, userId: audit.userId });
+          if (endedByGroupExit) return false;
+          return auditGate ? auditGate(audit, roleKeys, auditTx) : true;
+        });
+        return endedByGroupExit ? { ok: false, reason: "inactive" } as const : login;
+      });
     },
     // B-O6R-01 — verificação anônima de UM candidato, na organização do candidato (withTenantRls
     // por candidato, §6.2). Sem efeito colateral em falha (§6.4.3).

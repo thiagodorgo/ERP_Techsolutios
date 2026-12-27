@@ -711,7 +711,7 @@ if (!connectionString) {
     });
   }
 
-  test("X2-dir — login direcionado a Y depois da saída: o token sai (a lei aceita), a 1ª requisição com ele dá 401, o refresh dá 401 e o 2º login dá 403 user_inactive", async () => {
+  test("X2-dir — login direcionado recusa antes de emitir sessão ou desafio", async () => {
     const h = await harness();
     const fx = await seedConcessaoPair(h, "x2d");
     const service = await coreSaasService(h);
@@ -720,55 +720,37 @@ if (!connectionString) {
       import("./helpers/auth-identity-fixture.js"),
     ]);
 
-    const password = `Sc-${randomHex(8)}-senha`;
+    const password = "Sc-" + randomHex(8) + "-senha";
     await setKnownPassword(h, fx.originTenantId, fx.originUserId, password);
     await setKnownPassword(h, fx.destTenantId, fx.destUserId, password);
-
     const server = createApp(service).listen(0);
 
     try {
       const baseUrl = await getBaseUrl(server);
-
       await leaveGroup(h, fx.originTenantId);
-
       const login = await requestJson(baseUrl, "/api/v1/auth/login", {
         method: "POST",
         body: { email: fx.email, password, tenantId: fx.destTenantId },
       });
-      assert.equal(login.status, 200, "X2-dir: o token do login direcionado sai (1.8.2 §4.2)");
+      assert.equal(login.status, 403);
+      assert.equal(login.body.error?.reason, "user_inactive");
+      assert.equal(login.body.data, undefined);
+      assert.ok(login.body.error && !("challenge_token" in login.body.error));
+      assert.equal(await h.admin.mfaLoginChallenge.count({ where: { tenant_id: fx.destTenantId, user_id: fx.destUserId } }), 0);
 
-      const tokens = login.body.data as { access_token: string; refresh_token: string };
-
-      const me = await requestJson(baseUrl, "/api/v1/me", {
-        headers: { authorization: `Bearer ${tokens.access_token}` },
+      const destUser = await h.admin.user.findFirstOrThrow({
+        where: { id: fx.destUserId, tenant_id: fx.destTenantId }, select: { status: true },
       });
-      assert.equal(me.status, 401, "X2-dir: a 1ª requisição com o token de Y dá 401");
-
-      const refresh = await requestJson(baseUrl, "/api/v1/auth/refresh", {
-        method: "POST",
-        body: { refreshToken: tokens.refresh_token },
-      });
-      assert.equal(refresh.status, 401, "X2-dir: a renovação de Y dá 401");
-
-      const secondLogin = await requestJson(baseUrl, "/api/v1/auth/login", {
-        method: "POST",
-        body: { email: fx.email, password, tenantId: fx.destTenantId },
-      });
-      // B-LEG-M10-01m, P-01 = A: senha certa distingue o usuário desativado.
-      assert.equal(secondLogin.status, 403, "X2-dir: o 2º login direcionado a Y dá 403");
-      assert.equal(secondLogin.body.error?.reason, "user_inactive");
-
-      const destUser = await h.admin.user.findFirst({
-        where: { id: fx.destUserId, tenant_id: fx.destTenantId },
-        select: { status: true },
-      });
-      assert.equal(destUser?.status, "inactive");
-
-      assert.equal(await groupExitAudits(h, fx.destTenantId, fx.destUserId), 1, "X2-dir: uma queda, uma auditoria");
+      assert.equal(destUser.status, "inactive");
+      const sessions = await h.admin.authSession.findMany({ where: { tenant_id: fx.destTenantId, user_id: fx.destUserId } });
+      assert.deepEqual(sessions.map(({ id }) => id), [fx.destSessionId]);
+      assert.ok(sessions[0]?.revoked_at);
+      assert.equal(await groupExitAudits(h, fx.destTenantId, fx.destUserId), 1);
     } finally {
       await closeServer(server);
     }
   });
+
 
   test("X8 — P e Y os dois sem grupo (o grupo se desfaz): o acesso que Y recebeu de P cai", async () => {
     const h = await harness();
@@ -885,12 +867,16 @@ if (!connectionString) {
     );
   });
 
-  test("X11 — a saída do grupo não derruba o último administrador ativo da organização", async () => {
+  test("X11 — vínculo encerrado derruba inclusive a última conta administrativa concedida", async () => {
     const h = await harness();
     const fx = await seedConcessaoPair(h, "x11", { destAdmin: true });
     const { sessionLiveness } = await import("../src/modules/auth/services/session-liveness.service.js");
-
-    await leaveGroup(h, fx.originTenantId);
+    const { groupProbeClock } = await import("../src/modules/core-saas/services/group-peer-probe.js");
+    const { todayBusinessDate } = await import("../src/modules/subscription-billing/economic-groups/membership.rules.js");
+    await h.admin.economicGroupMember.updateMany({
+      where: { tenant_id: fx.originTenantId, group_id: fx.groupId },
+      data: { valid_to: new Date(todayBusinessDate(groupProbeClock.now())) },
+    });
 
     const verdict = await sessionLiveness.check({
       userId: fx.destUserId,
@@ -898,22 +884,19 @@ if (!connectionString) {
       sessionId: fx.destSessionId,
     });
 
-    assert.equal(verdict, "alive", "o último administrador segue com a sessão viva (a queda foi adiada)");
+    assert.equal(verdict, "inactive");
 
     const destUser = await h.admin.user.findFirst({
       where: { id: fx.destUserId, tenant_id: fx.destTenantId },
       select: { status: true },
     });
-    assert.equal(destUser?.status, "active", "o usuário continua ativo");
-
-    assert.equal(
-      await groupExitAudits(h, fx.destTenantId, fx.destUserId),
-      0,
-      "sem auditoria de queda: a queda não aconteceu",
-    );
+    assert.equal(destUser?.status, "inactive");
+    const session = await h.admin.authSession.findFirstOrThrow({ where: { tenant_id: fx.destTenantId, id: fx.destSessionId } });
+    assert.ok(session.revoked_at);
+    assert.equal(await groupExitAudits(h, fx.destTenantId, fx.destUserId), 1);
   });
 
-  test("X12 — duas quedas ao mesmo tempo: a organização nunca fica sem administrador ativo", async () => {
+  test("X12 — duas concessões encerradas preservam o administrador próprio", async () => {
     const h = await harness();
     const group = await newGroup(h, "x12");
     const origin = await newTenant(h, "x12p");
@@ -924,6 +907,7 @@ if (!connectionString) {
     const emailSuffix = `${Date.now()}-${randomHex(4)}`;
     const adminA = await newTenantAdmin(h, dest.id, `x12a-${emailSuffix}@example.com`);
     const adminB = await newTenantAdmin(h, dest.id, `x12b-${emailSuffix}@example.com`);
+    const ownAdmin = await newTenantAdmin(h, dest.id, `x12own-${emailSuffix}@example.com`);
 
     const identityA = await h.admin.authIdentity.create({ data: { id: randomUUID() } });
     const identityB = await h.admin.authIdentity.create({ data: { id: randomUUID() } });
@@ -950,6 +934,13 @@ if (!connectionString) {
       JOIN roles r ON r.id = ura.role_id AND r.key = 'tenant_admin'
       WHERE u.tenant_id = ${dest.id}::uuid AND u.status = 'active'
     `;
-    assert.equal(active?.count ?? 0, 1, "exatamente um dos dois administradores permanece ativo");
+    assert.equal(active?.count ?? 0, 1, "exatamente um administrador permanece ativo");
+    assert.deepEqual(await h.admin.user.findMany({
+      where: { tenant_id: dest.id, status: "active" }, select: { id: true },
+    }), [ownAdmin]);
+    for (const { id } of [adminA, adminB]) {
+      assert.equal(await h.admin.authSession.count({ where: { tenant_id: dest.id, user_id: id, revoked_at: null } }), 0);
+      assert.equal(await groupExitAudits(h, dest.id, id), 1);
+    }
   });
 }

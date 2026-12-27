@@ -44,6 +44,7 @@ import type { LocalAuthLoginResult } from "../types/auth.types.js";
 import type { verifyPassword } from "../services/password.service.js";
 import type { ICoreSaasService } from "../../core-saas/services/core-saas-service.interface.js";
 import { publishAuditLogCreated } from "../../core-saas/audit/audit-log.service.js";
+import { grantEndedByGroupExit } from "../../core-saas/services/grant-group-guard.js";
 import { CoreSaasError } from "../../core-saas/types/core-saas.types.js";
 import {
   createPersistentRbacContextMiddleware,
@@ -240,16 +241,22 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   // Abre a sessão DENTRO da unidade travada do 2º fator (`tx`): ela nasce junto com o consumo do passe ou não nasce.
   const secondFactorSessionOpener = async (request: Request): Promise<SecondFactorSessionOpener<SecondFactorSession>> => {
     const sessions = await resolveSessionService();
-    return async (pair, method, tx) => ({
-      pair,
-      login: await (tx ? sessions.within(tx) : sessions).createSession({
-        tenant_id: pair.tenant.id,
-        user_id: pair.user.id,
-        user_agent: readHeader(request.headers["user-agent"]),
-        ip_address: request.ip,
-        second_factor_method: method,
-      }),
-    });
+    return async (pair, method, tx) => {
+      if (tx && (await grantEndedByGroupExit(tx, { tenantId: pair.tenant.id, userId: pair.user.id }))) {
+        // A sessão, o consumo do desafio e a auditoria de sucesso compartilham a transação.
+        throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+      }
+      return {
+        pair,
+        login: await (tx ? sessions.within(tx) : sessions).createSession({
+          tenant_id: pair.tenant.id,
+          user_id: pair.user.id,
+          user_agent: readHeader(request.headers["user-agent"]),
+          ip_address: request.ip,
+          second_factor_method: method,
+        }),
+      };
+    };
   };
 
   const sendCompletedSecondFactorLogin = async (input: {

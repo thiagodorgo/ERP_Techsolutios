@@ -17,6 +17,10 @@ export class EconomicGroupManagersService {
     return this.run(() => this.repository.grant({ ...input, today: todayBusinessDate(this.clock()) }));
   }
 
+  async resumeInitialManagerAccess(groupId: string) {
+    return this.run(() => this.repository.resumeInitialManagerAccess(groupId, todayBusinessDate(this.clock())));
+  }
+
   async revoke(groupId: string, managerId: string, actorUserId: string | null): Promise<void> {
     const revoked = await this.run(() => this.repository.revoke(groupId, managerId, actorUserId));
     if (!revoked) throw error(404, "manager_not_found");
@@ -31,11 +35,16 @@ export class EconomicGroupManagersService {
   }
 }
 
-export function parseGroupManagerBody(body: unknown): GroupManagerSelection | undefined {
+type ManagerCommand = GroupManagerSelection | { readonly resumePendingAccess: true };
+
+export function parseGroupManagerBody(body: unknown): ManagerCommand | undefined {
   if (body === undefined) return undefined;
   if (body === null || typeof body !== "object" || Array.isArray(body)) throw error(422, "invalid_group_manager_body");
   const fields = Object.keys(body);
   if (fields.length === 0) return undefined;
+  if (fields.length === 1 && fields[0] === "resumePendingAccess" && (body as Record<string, unknown>).resumePendingAccess === true) {
+    return { resumePendingAccess: true };
+  }
   if (fields.length !== 3 || !fields.every((key) => key === "organizationId" || key === "userId" || key === "reason")) {
     throw error(422, "invalid_group_manager_body");
   }
@@ -55,6 +64,7 @@ const MANAGER_ERROR_STATUS = {
   group_manager_required: 409,
   group_manager_origin_invalid: 409,
   group_manager_origin_ambiguous: 409,
+  group_manager_access_incomplete: 409,
   group_without_account: 422,
   first_account_inactive: 422,
   first_account_not_admin: 422,

@@ -5,6 +5,7 @@ import { EnterpriseAuditLogService } from "../core-saas/audit/audit-log.service.
 import { AuditLogRepository } from "../core-saas/repositories/audit-log.repository.js";
 import { createTenantSlug } from "../core-saas/store/prisma-core-saas.store.js";
 import { GROUP_MEMBERS_MAX } from "../subscription-billing/economic-groups/economic-groups.service.js";
+import { assertGroupManagerOriginRemains, lockGroupExitMemberships, projectGroupExit } from "../subscription-billing/economic-groups/group-exit.projection.js";
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
 import { membershipAuditBuilder } from "../subscription-billing/overview/overview.trail.js";
 import { pickBillingAuditMetadata } from "../subscription-billing/platform-audit/audit-metadata.js";
@@ -82,6 +83,13 @@ export class PrismaPlatformOrganizationsRepository implements PlatformOrganizati
       });
 
       if (!group) return { organization: mapRow(tenant), group };
+      const locked = await lockGroupExitMemberships(tx, group.id, today, []);
+      const projection = projectGroupExit(locked, {
+        closes: [],
+        opens: [{ tenantId: tenant.id, groupId: group.id, validFrom: today, createdBy: input.actorUserId }],
+      });
+      await assertGroupManagerOriginRemains(tx, projection);
+      await setTenantRlsContext(tx, tenant.id);
       await tx.economicGroupMember.create({
         data: {
           tenant_id: tenant.id,

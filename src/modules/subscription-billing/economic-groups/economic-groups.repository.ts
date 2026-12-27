@@ -20,7 +20,7 @@ import { CoreSaasError, type Tenant, type User } from "../../core-saas/types/cor
 import { membershipAuditBuilder, trailMetadata } from "../overview/overview.trail.js";
 import type { PlatformAuditEntry } from "../plans/platform-audit.js";
 import { SubscriptionBillingError } from "../plans/plan-types.js";
-import { InMemoryEconomicGroupManagersRepository, type GroupManager } from "./economic-group-managers.repository.js";
+import { GroupManagerRepositoryError, InMemoryEconomicGroupManagersRepository, type GroupManager, type ManagerAccess } from "./economic-group-managers.repository.js";
 import { requireEligibleFirstAccount, type GroupAccount } from "./first-group-account.js";
 import { isMemberOn } from "./membership.rules.js";
 
@@ -95,7 +95,17 @@ export type MembershipAuditEvent = {
   readonly metadata: Readonly<Record<string, string | number | boolean | null>>;
 };
 
+export type MembershipReplacement = {
+  readonly groupId: string;
+  readonly tenantIds: readonly string[];
+  readonly validFrom: string;
+  readonly today: string;
+  readonly actorId: string | null;
+  readonly auditFor: (closes: readonly CloseMembershipRecord[], opens: readonly OpenMembershipRecord[]) => readonly MembershipAuditEvent[] | undefined;
+};
+
 export type MembershipChanges = {
+  readonly replacement?: MembershipReplacement;
   /** Aplicados ANTES das aberturas: fechar o vínculo antigo e abrir o novo no mesmo dia é uma troca válida. */
   readonly closes: readonly CloseMembershipRecord[];
   readonly opens: readonly OpenMembershipRecord[];
@@ -110,9 +120,11 @@ export type MembershipChangesResult = {
 
 export interface EconomicGroupsRepository {
   createGroup(input: CreateGroupRecord): Promise<EconomicGroup>;
-  createGroupWithManager(input: CreateGroupWithManagerRecord): Promise<EconomicGroup>;
+  createGroupWithManager(input: CreateGroupWithManagerRecord): Promise<EconomicGroup & { readonly managerId?: string }>;
+  completeInitialManagerAccess?(groupId: string, managerId: string, today: string): Promise<{ access: readonly ManagerAccess[] }>;
   getManagerSummary(groupId: string, today: string): Promise<GroupManagerSummary | null>;
-  nominateIfFirst(groupId: string, today: string, pair: { tenantId: string; userId: string }, actorUserId: string): Promise<void>;
+  getManagerAccessPending?(groupId: string, today: string): Promise<boolean>;
+  nominateIfFirst(groupId: string, today: string, pair: { tenantId: string; userId: string }, actorUserId: string): Promise<readonly ManagerAccess[] | void>;
   /** O grupo pelo id, inclusive o excluído (o serviço decide o que fazer com `deletedAt`). */
   getGroup(id: string): Promise<EconomicGroup | null>;
   /** Os grupos não excluídos, por nome. */
@@ -261,7 +273,7 @@ export class InMemoryEconomicGroupsRepository implements EconomicGroupsRepositor
     return accounts.map((account) => ({ ...account, memberSince: parseBusinessDate(validFrom) }));
   }
 
-  async createGroupWithManager(input: CreateGroupWithManagerRecord): Promise<EconomicGroup> {
+  async createGroupWithManager(input: CreateGroupWithManagerRecord) {
     const accounts = (await Promise.all(input.tenantIds.map((id) => this.accountsForTenant(id, input.today)))).flat();
     const group = this.groupRecord(input);
     const conflicts = input.tenantIds.filter((id) => this.memberships.some(
@@ -281,20 +293,36 @@ export class InMemoryEconomicGroupsRepository implements EconomicGroupsRepositor
       metadata: trailMetadata({ actor_user_id: input.createdBy, group_id: group.id }),
     };
 
-    this.managers.recordInitial(group.id, origin, input.createdBy);
+    const manager = this.managers.recordInitial(group.id, origin, input.createdBy);
     this.groups.set(group.id, group);
     this.memberships = memberships;
     this.auditEvents = [...this.auditEvents, ...audit];
     this.groupCreationTrails.push(creationTrail);
-    return group;
+    return { ...group, managerId: manager.id };
+  }
+
+  completeInitialManagerAccess(groupId: string, managerId: string, today: string) {
+    return this.managers.resumeInitialManagerAccess(groupId, today, managerId);
   }
 
   async getManagerSummary(groupId: string, today: string): Promise<GroupManagerSummary | null> {
     return managerSummary(await this.managers.list(groupId, today));
   }
 
-  async nominateIfFirst(groupId: string, today: string, pair: { tenantId: string; userId: string }, actorUserId: string): Promise<void> {
-    await this.managers.nominateIfFirst({ groupId, today, actorUserId }, pair);
+  async getManagerAccessPending(groupId: string, today: string): Promise<boolean> {
+    if (this.managers.listMarks(groupId).every(({ revokedAt }) => revokedAt !== null)) return false;
+    try {
+      const { access } = await this.managers.resumeInitialManagerAccess(groupId, today);
+      const memberCount = this.memberships.filter((member) => member.groupId === groupId && isMemberOn(member, today)).length;
+      return access.length !== memberCount || access.some(({ status }) => status !== "done");
+    } catch (cause) {
+      if (cause instanceof GroupManagerRepositoryError) return true;
+      throw cause;
+    }
+  }
+
+  async nominateIfFirst(groupId: string, today: string, pair: { tenantId: string; userId: string }, actorUserId: string) {
+    return this.managers.nominateIfFirst({ groupId, today, actorUserId }, pair);
   }
 
   async createGroup(input: CreateGroupRecord): Promise<EconomicGroup> {

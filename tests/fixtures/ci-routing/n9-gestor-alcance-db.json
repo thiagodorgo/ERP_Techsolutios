@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-gestor-alcance-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita as rotas de gestão econômica com o Prisma e o papel de aplicação no Postgres."
+}

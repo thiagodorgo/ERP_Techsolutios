@@ -13,5 +13,5 @@ export async function createDefaultEconomicGroupManagersService(): Promise<Econo
   if (override) return new EconomicGroupManagersService(override);
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") return new EconomicGroupManagersService(getMemoryEconomicGroupManagersForTests());
   const [{ prisma }, module] = await Promise.all([import("../../../database/prisma.js"), import("./economic-group-managers.prisma.js")]);
-  return new EconomicGroupManagersService(new module.PrismaEconomicGroupManagersRepository(prisma));
+  return new EconomicGroupManagersService(new module.PrismaEconomicGroupManagersRepository(prisma, module.completeManagerSuccession));
 }

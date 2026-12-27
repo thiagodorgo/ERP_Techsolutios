@@ -1,5 +1,9 @@
 import type { Prisma } from "@prisma/client";
 
+import { membershipBoundaries, todayBusinessDate, type MemberRow } from "../../subscription-billing/economic-groups/membership.rules.js";
+import { grantSharesGroupThrough, readGrantOrigin, readMembershipRows, readOriginMembershipRows } from "./grant-group-guard.js";
+import { groupProbeClock } from "./group-peer-probe.js";
+
 import { isPlatformRole, ORGANIZATION_VIEW_ROLE, RoleNotAssignableError, TENANT_ASSIGNABLE_ROLES, type TenantAssignableRole } from "../permissions/catalog.js";
 import { accessManagementPowers, minActorRoleRank, minTenantRoleRank, resetTargetRank, targetOfficeRank } from "../permissions/role-hierarchy.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
@@ -102,8 +106,8 @@ export async function countOtherActiveOrgWideAdmins(
 // B-DEVADMUNICO-2412 (P-VOTOS-2512-39) — derrubar pelo grupo a última pessoa que ainda administra a organização
 // (qualquer alcance) deixaria a empresa sem administrador ATIVO: a MESMA regra do updateUser (`last_tenant_admin`).
 // Responde `true` só quando o alvo é administrador ativo AGORA e nenhum outro administrador ativo sobra. A presença
-// do alvo e a contagem dos outros saem num único SELECT: o chamador (endGrant) já travou a linha da organização, e
-// as duas quedas ao mesmo tempo ficam em fila — a segunda relê o que a primeira gravou.
+// do alvo e a contagem dos outros saem num único SELECT. A revogação de marca já travou a organização e consulta
+// as contas na ordem em que desfaz as concessões.
 export async function isLastActiveTenantAdmin(
   tx: Prisma.TransactionClient,
   tenantId: string,
@@ -131,6 +135,103 @@ export async function isLastActiveTenantAdmin(
       ) AS others
   `;
   return row?.target_is_admin === true && row?.others === 0;
+}
+
+type GrantOrigin = { readonly tenantId: string | null; readonly grantedOn: string };
+
+export type GroupExitAccount = {
+  readonly userId: string;
+  readonly organizationWideAdmin: boolean;
+  readonly grant: GrantOrigin | null;
+};
+
+export async function readActiveGroupExitAccounts(tx: Prisma.TransactionClient, tenantId: string): Promise<GroupExitAccount[]> {
+  const users = await tx.user.findMany({
+    where: {
+      tenant_id: tenantId,
+      status: "active",
+      OR: [
+        { role_assignments: { some: { tenant_id: tenantId, role: { key: TENANT_ADMIN_ROLE } } } },
+        { auth_identity_links: { some: { tenant_id: tenantId, attached_via: "concessao" } } },
+      ],
+    },
+    select: {
+      id: true,
+      role_assignments: {
+        where: { tenant_id: tenantId, role: { key: TENANT_ADMIN_ROLE } },
+        select: { role_id: true },
+      },
+      access_scopes: { where: { tenant_id: tenantId }, select: { scope_type: true } },
+      auth_identity_links: {
+        where: { tenant_id: tenantId, attached_via: "concessao" }, select: { attached_via: true },
+      },
+    },
+  });
+  const accounts: GroupExitAccount[] = [];
+  for (const user of users) {
+    const organizationWide = user.access_scopes.length === 0 || user.access_scopes.some((scope) => scope.scope_type === "ORGANIZATION");
+    const grant = user.auth_identity_links.length > 0 ? await readGrantOrigin(tx, tenantId, user.id) : null;
+    accounts.push({
+      userId: user.id,
+      organizationWideAdmin: user.role_assignments.length > 0 && organizationWide,
+      grant: user.auth_identity_links.length === 0 ? null : {
+        tenantId: grant?.origin_tenant_id ?? null,
+        grantedOn: grant ? todayBusinessDate(grant.created_at) : "",
+      },
+    });
+  }
+  return accounts;
+}
+
+export function grantRemainsOn(account: GroupExitAccount, tenantId: string, day: string, rows: ReadonlyMap<string, readonly MemberRow[]>): boolean {
+  if (account.grant === null) return true;
+  const originId = account.grant.tenantId;
+  return originId !== null && grantSharesGroupThrough(
+    tenantId, originId, account.grant.grantedOn, day, rows.get(tenantId) ?? [], rows.get(originId) ?? [],
+  );
+}
+
+/** Com o tenant travado, compara cada perda futura usando os administradores do estado pretendido. */
+export async function assertScheduledExitAdminCoverage(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  removedUserIds: readonly string[],
+): Promise<void> {
+  const admins = (await readActiveGroupExitAccounts(tx, tenantId)).filter((user) => user.organizationWideAdmin);
+  const removed = new Set(removedUserIds);
+  const remaining = admins.filter((user) => !removed.has(user.userId));
+  if (remaining.length === admins.length || remaining.length === 0 || remaining.some(({ grant }) => grant === null)) return;
+
+  const today = todayBusinessDate(groupProbeClock.now());
+  const ownRows = await readMembershipRows(tx, tenantId);
+  const rows = new Map<string, MemberRow[]>([[tenantId, ownRows]]);
+  for (const { grant } of admins) {
+    if (grant?.tenantId && !rows.has(grant.tenantId)) {
+      rows.set(grant.tenantId, await readOriginMembershipRows(tx, tenantId, grant.tenantId, ownRows));
+    }
+  }
+  const futureLossDays = [...new Set(admins.flatMap((account) => {
+    const grant = account.grant;
+    if (!grant?.tenantId) return [];
+    const from = grant.grantedOn < today ? grant.grantedOn : today;
+    if (!grantRemainsOn(account, tenantId, from, rows)) return [];
+    const loss = membershipBoundaries([...ownRows, ...(rows.get(grant.tenantId) ?? [])], from)
+      .find((day) => !grantRemainsOn(account, tenantId, day, rows));
+    // A perda já vale na meia-noite SP, mesmo que a conta ainda aguarde o primeiro uso para registrar a baixa.
+    return loss ? [loss < today ? today : loss] : [];
+  }))].sort();
+
+  for (const day of futureLossDays) {
+    if (remaining.some((account) => grantRemainsOn(account, tenantId, day, rows))) continue;
+    if (!admins.some((account) => grantRemainsOn(account, tenantId, day, rows))) continue;
+    const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true } });
+    throw new CoreSaasError(
+      409,
+      "CONFLICT",
+      "last_admin_for_scheduled_group_exit",
+      `A organização ${tenant.name} precisa manter um administrador da empresa inteira após a saída agendada.`,
+    );
+  }
 }
 
 export function actorAssignsTenantAdmin(actorRoles: readonly string[]): boolean {

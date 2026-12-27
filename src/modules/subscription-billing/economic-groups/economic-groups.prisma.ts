@@ -14,6 +14,11 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { assertRowsBelongToTenant, forEachTenantRls, setTenantRlsContext } from "../../../database/rls.js";
+import { endMembershipExitGrants } from "../../core-saas/services/grant-group-guard.js";
+import { lockEconomicGroup } from "./economic-group-manager-origin.js";
+import { planMembershipReplacement } from "./economic-groups.service.js";
+import { assertGroupManagerOriginRemains, assertMembershipExitAdminCoverage, lockGroupExitMemberships, projectGroupExit } from "./group-exit.projection.js";
+import { completeInitialManagerAccess, managerAccessPending } from "./economic-group-manager-access.js";
 import { createManagerMark, lockGroupTenants, PrismaEconomicGroupManagersRepository, resolvePlatformTenantId } from "./economic-group-managers.prisma.js";
 import { readGroupAccounts, requireEligibleFirstAccount } from "./first-group-account.js";
 import { membershipAuditBuilder, trailMetadata } from "../overview/overview.trail.js";
@@ -96,9 +101,9 @@ export class PrismaEconomicGroupsRepository implements EconomicGroupsRepository 
     }
   }
 
-  async createGroupWithManager(input: CreateGroupWithManagerRecord): Promise<EconomicGroup> {
+  async createGroupWithManager(input: CreateGroupWithManagerRecord) {
     try {
-      const row = await this.client.$transaction(async (tx) => {
+      const { group, managerId } = await this.client.$transaction(async (tx) => {
         const { group, members } = await createGroupAndMembership(tx, input);
         const origin = requireEligibleFirstAccount(await readGroupAccounts(tx, members));
         for (const { tenant } of members) {
@@ -109,7 +114,7 @@ export class PrismaEconomicGroupsRepository implements EconomicGroupsRepository 
           }));
         }
         const platformTenantId = await resolvePlatformTenantId(tx);
-        await createManagerMark(tx, { platformTenantId, groupId: group.id, origin, actorId: actorColumn(input.createdBy) });
+        const manager = await createManagerMark(tx, { platformTenantId, groupId: group.id, origin, actorId: actorColumn(input.createdBy) });
         await tx.platformAuditLog.create({
           data: {
             action: "economic_group.created", entity: "economic_group", entity_id: group.id,
@@ -117,12 +122,16 @@ export class PrismaEconomicGroupsRepository implements EconomicGroupsRepository 
             metadata: trailMetadata({ actor_user_id: input.createdBy, group_id: group.id }),
           },
         });
-        return group;
+        return { group, managerId: manager.id };
       }, { maxWait: 30_000, timeout: 60_000 });
-      return mapGroup(row);
+      return { ...mapGroup(group), managerId };
     } catch (error) {
       throw mapGroupError(mapMembershipError(error, null));
     }
+  }
+
+  completeInitialManagerAccess(groupId: string, managerId: string, today: string) {
+    return completeInitialManagerAccess(this.client, groupId, managerId, today);
   }
 
   async getManagerSummary(groupId: string, today: string) {
@@ -135,8 +144,12 @@ export class PrismaEconomicGroupsRepository implements EconomicGroupsRepository 
     }
   }
 
-  async nominateIfFirst(groupId: string, today: string, pair: { tenantId: string; userId: string }, actorUserId: string): Promise<void> {
-    await new PrismaEconomicGroupManagersRepository(this.client).nominateIfFirst({ groupId, today, actorUserId }, pair);
+  getManagerAccessPending(groupId: string, today: string) {
+    return managerAccessPending(this.client, groupId, today);
+  }
+
+  async nominateIfFirst(groupId: string, today: string, pair: { tenantId: string; userId: string }, actorUserId: string) {
+    return new PrismaEconomicGroupManagersRepository(this.client).nominateIfFirst({ groupId, today, actorUserId }, pair);
   }
 
   async getGroup(id: string): Promise<EconomicGroup | null> {
@@ -191,35 +204,60 @@ export class PrismaEconomicGroupsRepository implements EconomicGroupsRepository 
 
   async applyMembershipChanges(changes: MembershipChanges): Promise<MembershipChangesResult> {
     assertAuditTenants(changes);
-    const tenants = uniqueSorted([...changes.closes.map((c) => c.tenantId), ...changes.opens.map((o) => o.tenantId)]);
     type Applied = { readonly kind: "closed" | "opened"; readonly index: number; readonly row: EconomicGroupMembership };
     let applied: Applied[];
     try {
-      applied = await forEachTenantRls(this.client, tenants, async (tx, tenantId) => {
-        const out: Applied[] = [];
-        try {
-          for (const [index, close] of indexed(changes.closes, tenantId)) {
-            const updated = await tx.economicGroupMember.updateMany({
-              where: { id: close.membershipId, tenant_id: tenantId },
-              data: { valid_to: dateColumn(close.validTo), closed_by: actorColumn(close.closedBy) },
-            });
-            if (updated.count !== 1) throw new MembershipNotFoundError(close.membershipId);
-            const row = await tx.economicGroupMember.findFirst({ where: { id: close.membershipId, tenant_id: tenantId } });
-            out.push({ kind: "closed", index, row: mapMembership(row!) });
+      applied = await this.client.$transaction(async (tx) => {
+        let planned = changes;
+        let endedGrants: Awaited<ReturnType<typeof assertMembershipExitAdminCoverage>> = [];
+        if (changes.replacement) {
+          const { groupId, today, tenantIds, auditFor } = changes.replacement;
+          try {
+            await lockEconomicGroup(tx, groupId);
+          } catch (error) {
+            if (error instanceof GroupManagerRepositoryError && error.reason === "group_not_found") throw new MembershipConflictError(null);
+            throw error;
           }
-          for (const [index, open] of indexed(changes.opens, tenantId)) {
-            const row = await openMembership(tx, open);
-            out.push({ kind: "opened", index, row: mapMembership(row) });
-          }
-          for (const event of changes.audit ?? []) {
-            if (event.tenantId === tenantId) await writeAuditInTx(tx, event);
-          }
-        } catch (error) {
-          throw mapMembershipError(error, tenantId);
+          const locked = await lockGroupExitMemberships(tx, groupId, today, tenantIds);
+          const { closes, opens } = planMembershipReplacement(locked.before, changes.replacement);
+          planned = { closes, opens, audit: auditFor(closes, opens) };
+          assertAuditTenants(planned);
+          if (closes.length === 0 && opens.length === 0) return [];
+          const projection = projectGroupExit(locked, planned);
+          await assertGroupManagerOriginRemains(tx, projection);
+          if (closes.length > 0) endedGrants = await assertMembershipExitAdminCoverage(tx, projection);
         }
-        assertRowsBelongToTenant(out.map((item) => item.row), tenantId, MEMBERS_TABLE);
+
+        const tenants = uniqueSorted([...planned.closes.map((close) => close.tenantId), ...planned.opens.map((open) => open.tenantId)]);
+        const out: Applied[] = [];
+        for (const tenantId of tenants) {
+          await setTenantRlsContext(tx, tenantId);
+          const tenantStart = out.length;
+          try {
+            for (const [index, close] of indexed(planned.closes, tenantId)) {
+              const updated = await tx.economicGroupMember.updateMany({
+                where: { id: close.membershipId, tenant_id: tenantId },
+                data: { valid_to: dateColumn(close.validTo), closed_by: actorColumn(close.closedBy) },
+              });
+              if (updated.count !== 1) throw new MembershipNotFoundError(close.membershipId);
+              const row = await tx.economicGroupMember.findFirst({ where: { id: close.membershipId, tenant_id: tenantId } });
+              out.push({ kind: "closed", index, row: mapMembership(row!) });
+            }
+            for (const [index, open] of indexed(planned.opens, tenantId)) {
+              const row = await openMembership(tx, open);
+              out.push({ kind: "opened", index, row: mapMembership(row) });
+            }
+            for (const event of planned.audit ?? []) {
+              if (event.tenantId === tenantId) await writeAuditInTx(tx, event);
+            }
+          } catch (error) {
+            throw mapMembershipError(error, tenantId);
+          }
+          assertRowsBelongToTenant(out.slice(tenantStart).map((item) => item.row), tenantId, MEMBERS_TABLE);
+        }
+        await endMembershipExitGrants(tx, endedGrants);
         return out;
-      });
+      }, { maxWait: 30_000, timeout: 60_000 });
     } catch (error) {
       throw mapMembershipError(error, null);
     }

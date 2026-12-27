@@ -40,6 +40,17 @@ export class MembershipRuleError extends Error {
   }
 }
 
+/** Datas em que a composição pode mudar a partir de `from`. */
+export function membershipBoundaries(rows: readonly MemberRow[], from: string, through?: string): string[] {
+  const days = new Set([from]);
+  for (const { validFrom, validTo } of rows) {
+    for (const boundary of [validFrom, validTo]) {
+      if (boundary !== null && from <= boundary && (through === undefined || boundary <= through)) days.add(boundary);
+    }
+  }
+  return [...days].sort();
+}
+
 /** O vínculo vale no dia `day` (`AAAA-MM-DD`). */
 export function isMemberOn(row: MemberRow, day: string): boolean {
   return row.validFrom <= day && (row.validTo === null || day < row.validTo);

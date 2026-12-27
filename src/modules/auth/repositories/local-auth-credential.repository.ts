@@ -188,6 +188,16 @@ export class LocalAuthCredentialRepository {
     return rows[0] ?? null;
   }
 
+  async findForShareByPair(tenantId: string, userId: string): Promise<ShareableLocalAuthCredential | null> {
+    const rows = await this.client.$queryRaw<Array<ShareableLocalAuthCredential>>`
+      SELECT email, password_hash, password_algorithm, password_updated_at,
+             must_change_password, failed_attempts, locked_until
+      FROM local_auth_credentials
+      WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid FOR SHARE
+    `;
+    return rows[0] ?? null;
+  }
+
   insertCopy(
     tenantId: string,
     userId: string,

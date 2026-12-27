@@ -53,10 +53,19 @@ export function createFieldOpsRealtimeRouter(mayReceive: EventGate = canReceiveE
 
       // B-SEG-OS-PATIO — cada evento é conferido para esta pessoa, na ordem de chegada (uma fila por conexão). O alcance é
       // lido a cada evento: perder o pátio vale no seguinte, sem reconectar. Falha na conferência descarta o evento.
+      const actor = request.actor;
+      const sessionAllowsDelivery = async (): Promise<boolean> => {
+        if (!actor) return true;
+        const verdict = await checkActorSession(actor);
+        if (verdict === "inactive") endSseStream(response, "session_inactive");
+        return verdict !== "inactive";
+      };
       let deliveries: Promise<void> = Promise.resolve();
       const unsubscribe = fieldOpsRealtimeBroker.subscribe(tenantContext.tenantId, (event) => {
         deliveries = deliveries.then(async () => { // usuario-alvo=sse-fila-ordem
           if (response.writableEnded || !(await mayReceive(tenantContext, event))) return; // OS-PATIO:tempo-real
+          if (!(await sessionAllowsDelivery())) return;
+          if (response.writableEnded) return;
           writeSseEvent(response, "field_ops_event", event);
         }).catch(() => undefined); // usuario-alvo=sse-fila-catch
       });
@@ -66,16 +75,11 @@ export function createFieldOpsRealtimeRouter(mayReceive: EventGate = canReceiveE
       // `event: session_check_unavailable`. Nenhuma falha escapa como rejeição sem tratamento (o processo da API não
       // cai), e com uma conferência pendente o tique não chama outra. O ator de cabeçalho legado (só dev e teste) não
       // é conferido. O vencimento do token NÃO encerra o stream (R7 do plano).
-      const actor = request.actor;
       let livenessInFlight = false;
       let livenessFailures = 0;
       const runLivenessTick = async (current: AuthenticatedActor): Promise<void> => {
         try {
-          const verdict = await sessionLiveness.check({
-            userId: current.userId,
-            tenantId: current.tenantId,
-            ...(current.sessionId ? { sessionId: current.sessionId } : {}),
-          });
+          const verdict = await checkActorSession(current);
           livenessFailures = 0;
           if (verdict === "inactive") {
             endSseStream(response, "session_inactive");
@@ -108,6 +112,14 @@ export function createFieldOpsRealtimeRouter(mayReceive: EventGate = canReceiveE
   );
 
   return router;
+}
+
+function checkActorSession(actor: AuthenticatedActor) {
+  return sessionLiveness.check({
+    userId: actor.userId,
+    tenantId: actor.tenantId,
+    ...(actor.sessionId ? { sessionId: actor.sessionId } : {}),
+  });
 }
 
 // Todo evento só vai a quem alcança as pessoas que ele cita. O de OS e o de despacho, além disso, só a quem lê a OS

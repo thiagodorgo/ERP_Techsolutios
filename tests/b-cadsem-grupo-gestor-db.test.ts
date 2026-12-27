@@ -32,11 +32,14 @@ let token: string;
 let limitedToken: string;
 let actorId: string;
 let core: ICoreSaasService;
+let credential: Awaited<ReturnType<typeof import("../src/modules/auth/services/password.service.js").hashPassword>>;
 
 before(async () => {
   assert.ok(process.env.DATABASE_URL);
   const { prisma } = await import("../src/database/prisma.js");
   db = prisma;
+  const { hashPassword } = await import("../src/modules/auth/services/password.service.js");
+  credential = await hashPassword("SenhaValidaParaFixture!123");
   platformId = (await db.tenant.upsert({
     where: { slug: "platform" }, update: {}, create: { name: "Plataforma", slug: "platform" },
   })).id;
@@ -99,6 +102,9 @@ async function seedAccount(tenantId: string, options: {
   if (!options.identityId) await db.authIdentity.create({ data: { id: identityId } });
   await db.authIdentityLink.create({ data: { tenant_id: tenantId, user_id: user.id, identity_id: identityId, attached_via: "backfill" } });
   await db.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: options.roleId ?? adminRoleId } });
+  await db.localAuthCredential.create({ data: { tenant_id: tenantId, user_id: user.id, email,
+    password_hash: credential.password_hash, password_algorithm: credential.password_algorithm,
+  } });
   if (options.restricted) {
     const branch = await db.branch.create({ data: { tenant_id: tenantId, name: "Filial da conta", code: user.id } });
     await db.userAccessScope.create({ data: {

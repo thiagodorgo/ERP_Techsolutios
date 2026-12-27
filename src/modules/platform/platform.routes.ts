@@ -1,3 +1,4 @@
+import { sendGroupExitConflict } from "../subscription-billing/economic-groups/economic-groups.routes.js";
 import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { resolveRequestActor } from "../auth/middleware/authenticated-actor.middleware.js";
@@ -131,12 +132,13 @@ export function createPlatformRouter(
     handleAsyncRoute(async (request, response) => {
       const service = await resolveOrganizationsService();
       const actor = resolveRequestActor(request)!;
-      const tenant = await service.createTenant(response.locals.tenantCreation as CreatePlatformTenantDto, actor.userId!);
-
-      response.setHeader("Cache-Control", "no-store");
-      response.status(201).json({
-        data: tenant,
-      });
+      try {
+        const tenant = await service.createTenant(response.locals.tenantCreation as CreatePlatformTenantDto, actor.userId!);
+        response.setHeader("Cache-Control", "no-store");
+        response.status(201).json({ data: tenant });
+      } catch (error) {
+        if (!sendGroupExitConflict(response, error)) throw error;
+      }
     }),
   );
 

@@ -24,7 +24,7 @@ import {
 } from "../access-scope/effective-reach.js";
 import { assertNotLiveGroupManager } from "./group-manager-guard.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
-import { assertTargetBelowActor, countOtherActiveOrgWideAdmins, lastOrgWideAdminError, permissionKeysByRole } from "./tenant-admin-guard.js";
+import { assertScheduledExitAdminCoverage, assertTargetBelowActor, countOtherActiveOrgWideAdmins, lastOrgWideAdminError, permissionKeysByRole } from "./tenant-admin-guard.js";
 
 // B-LEG-M09-02 — escrita/leitura do escopo de acesso do usuário (tabela user_access_scopes, linha-por-tipo,
 // já existente). A LEITURA efetiva (resolveActorAccessScope/resolveUserAccessScope) já existe em
@@ -301,6 +301,9 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
       }
       const writer = { ...writerAndTarget, actor: input.actor, actorRoles: input.actorRoles };
       await assertNotLiveGroupManager(tx, writer);
+      if (removesOrgWideAdmin) {
+        await assertScheduledExitAdminCoverage(tx, input.tenantId, [input.userId]);
+      }
       await tx.userAccessScope.deleteMany({ where: { tenant_id: input.tenantId, user_id: input.userId } });
       if (input.scopes.length > 0) {
         await tx.userAccessScope.createMany({

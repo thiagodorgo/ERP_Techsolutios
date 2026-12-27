@@ -152,6 +152,14 @@ export type GrantUserAccessInput = {
   readonly scopes?: readonly UserAccessScopeRequest[];
 };
 
+// Usado somente na transação da nomeação de gestor. A rota de concessão não recebe estes campos.
+export type InternalGroupManagerAccessInput = GrantUserAccessInput & {
+  readonly asGroupManager: true;
+  readonly groupManagerGrantId: string;
+  readonly groupId: string;
+  readonly today: string;
+};
+
 // B-APP-ORG-2S (S2a) — `identityId` e `originTenantId` sao de uso interno do processo: a rota
 // devolve so `user` (allowlist, G1/MS9).
 export type GrantedUserAccess = {
