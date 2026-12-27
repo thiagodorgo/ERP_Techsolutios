@@ -119,7 +119,7 @@ test("T-F2-P2d resposta fora do contrato vira erro, nunca zero", () => {
   assert.throws(() => adaptStockReport({ data: { ...RAW, total: undefined } }));
   assert.throws(() => adaptStockReport({ data: { ...RAW, over90: null } }));
   assert.throws(() => adaptStockReport({ data: null }));
-  assert.deepEqual(adaptYardOptions({ data: { yards: [{ id: YARD, name: "Pátio Norte" }, { id: "x" }] } }), [{ id: YARD, name: "Pátio Norte" }]);
+  assert.deepEqual(adaptYardOptions({ data: { yards: [{ id: YARD, label: "Pátio Norte", kind: "PATIO" }, { id: "x" }] } }), [{ id: YARD, name: "Pátio Norte" }], "o servidor manda o nome em label");
 });
 
 test("T-F2-P3 estados obrigatórios", () => {

@@ -22,7 +22,7 @@ export function adaptStockReport(input: unknown): StockReport {
   };
 }
 
-/** Pátios que a pessoa pode filtrar: a lista já vem do servidor recortada pelo acesso dela. */
+/** Pátios que a pessoa pode filtrar: a lista já vem do servidor recortada pelo acesso dela, com o nome em `label`. */
 export function adaptYardOptions(input: unknown): readonly StockOption[] {
   const envelope = record(input);
   const raw = record(envelope?.data) ?? envelope;
@@ -30,7 +30,7 @@ export function adaptYardOptions(input: unknown): readonly StockOption[] {
   return raw.yards.flatMap((item) => {
     const yard = record(item);
     const id = text(yard?.id);
-    const name = text(yard?.name);
+    const name = text(yard?.label);
     return id && name ? [{ id, name }] : [];
   });
 }
