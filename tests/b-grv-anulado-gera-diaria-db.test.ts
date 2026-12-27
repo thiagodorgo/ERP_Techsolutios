@@ -333,7 +333,8 @@ if (!connectionString) {
     await voidByRoute(org, corrected);
     const { deriveBusinessDate } = await import("../src/config/business-time.js");
     const approver = await admin.user.create({ data: { tenant_id: org.tenantId, name: "Quem autoriza", email: `autoriza-${org.tenantId}@example.invalid` } });
-    await admin.impoundLateEntryGrant.create({ data: { tenant_id: org.tenantId, requester_user_id: org.userId, approver_user_id: approver.id, scope: "impound_entry", reason: "Correção", valid_on: new Date(`${deriveBusinessDate(new Date())}T00:00:00.000Z`) } });
+    const grantDay = new Date(`${deriveBusinessDate(new Date())}T00:00:00.000Z`);
+    for (const offset of [0, 1]) await admin.impoundLateEntryGrant.create({ data: { tenant_id: org.tenantId, requester_user_id: org.userId, approver_user_id: approver.id, scope: "impound_entry", reason: "Correção", valid_on: new Date(grantDay.getTime() + offset * DAY) } });
     const { createDefaultImpoundService } = await import("../src/modules/impound/impound.service.js");
     const earlier = new Date(enteredAt.getTime() - 3 * DAY);
     const updated = await (await createDefaultImpoundService()).update(actor as never, corrected, { entered_at: earlier.toISOString(), entry_date_reason: "Data digitada errada" });

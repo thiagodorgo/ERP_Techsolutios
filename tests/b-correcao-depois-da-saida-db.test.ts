@@ -103,7 +103,7 @@ if (!connectionString) {
     // A autorização diária é dada por outra pessoa (a regra de quem pode dar não é deste teste).
     const approver = await admin.user.create({ data: { tenant_id, name: "Autoriza", email: `au-${randomUUID().slice(0, 8)}@correcao.test`, status: "active" } });
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
-    await admin.impoundLateEntryGrant.create({ data: { tenant_id, requester_user_id: user.id, approver_user_id: approver.id, scope: "impound_entry", reason: "Documento recebido depois", valid_on: new Date(`${today}T00:00:00.000Z`) } });
+    for (const offset of [0, 1]) await admin.impoundLateEntryGrant.create({ data: { tenant_id, requester_user_id: user.id, approver_user_id: approver.id, scope: "impound_entry", reason: "Documento recebido depois", valid_on: new Date(new Date(`${today}T00:00:00.000Z`).getTime() + offset * 86_400_000) } });
     const session = await admin.authSession.create({ data: { tenant_id, user_id: user.id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000) } });
     return { tenantId: tenant_id, userId: user.id, token: await signAccessToken({ user_id: user.id, tenant_id, email: user.email, roles: ["tenant_admin"], session_id: session.id }) };
   }
