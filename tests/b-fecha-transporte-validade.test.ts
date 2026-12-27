@@ -149,9 +149,12 @@ test("T-05 · CA-05: situação e filtro da validade no fuso de negócio", async
   const full = await service.update(ctx, endOfDay.id, { authorizedUntil: dto.authorizedUntil });
   assert.equal(full.authorizedUntil?.toISOString(), "2026-12-29T02:59:59.999Z");
 
-  // Data com hora: a hora é ignorada e vale até o fim daquele dia (leitura declarada).
-  const withTime = await service.create(ctx, { plate: plate(), kind: "RAMPA", supplier_id: ctx.supplierId, yard_id: ctx.yardId, authorizedUntil: "2026-12-30T05:00:00-03:00" });
-  assert.equal(withTime.authorizedUntil?.toISOString(), "2026-12-31T02:59:59.999Z");
+  // Data com hora é recusada sem criar reboque.
+  const before = (await service.list(ctx, { limit: "100" })).items.length;
+  await assert.rejects(() => service.create(ctx, { plate: plate(), kind: "RAMPA", supplier_id: ctx.supplierId, yard_id: ctx.yardId, authorizedUntil: "2026-12-30T05:00:00-03:00" }), isErr(400, "invalid_date"));
+  assert.equal((await service.list(ctx, { limit: "100" })).items.length, before);
+  const dayOnly = await service.create(ctx, { plate: plate(), kind: "RAMPA", supplier_id: ctx.supplierId, yard_id: ctx.yardId, authorizedUntil: "2026-12-30" });
+  assert.equal(dayOnly.authorizedUntil?.toISOString(), "2026-12-31T02:59:59.999Z");
 
   // Data impossível: 400 invalid_date, no cadastro e na edição.
   await assert.rejects(() => service.create(ctx, { plate: plate(), kind: "RAMPA", supplier_id: ctx.supplierId, yard_id: ctx.yardId, authorizedUntil: "2026-02-30" }), isErr(400, "invalid_date"));

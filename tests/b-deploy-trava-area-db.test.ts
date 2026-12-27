@@ -503,7 +503,7 @@ if (!connectionString) {
         const { id } = await admin.providerVehicle.create({ data: { tenant_id: org, supplier_id: prestador.id, plate: placaDoReboque, kind: "RAMPA" } });
         // Decisão do dono de 12/12 ("vê, mas não edita"): o reboque sem filial é da organização, e quem só tem o pátio
         // não muda a validade dele; quem tem a organização inteira a informa, e o balcão segue.
-        const validade = { authorized_until: new Date(Date.now() + 5 * 86_400_000).toISOString() };
+        const validade = { authorized_until: new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() + 5 * 86_400_000)) };
         const doPatio = await chamar(quem, "PATCH", `/provider-vehicles/${id}`, validade);
         assert.deepEqual([doPatio.status, motivo(doPatio)], [403, "branch_scope_forbidden"], doPatio.texto);
         await passo(amplo, "PATCH", `/provider-vehicles/${id}`, validade);

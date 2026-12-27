@@ -348,7 +348,7 @@ test("T-08 · validade com data lida velha não apaga a data gravada", async () 
       assert.deepEqual([rejected.status, rejected.body.error.reason], [409, "authorization_changed"]);
       assert.equal((await read(withDate)).authorizedUntil, original);
     }
-    const sameDay = await patch(withDate, { expected_authorized_until: "2099-01-10T17:30:00-03:00", authorized_until: "2099-02-12" });
+    const sameDay = await patch(withDate, { expected_authorized_until: "2099-01-10", authorized_until: "2099-02-12" });
     assert.equal(sameDay.status, 200, JSON.stringify(sameDay.body));
     assert.equal(sameDay.body.data.authorizedUntil.slice(0, 10), "2099-02-12");
     const oldClient = await patch(withDate, { authorized_until: "2099-03-01" });
