@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-deploy-acessos-iniciais-db.test.ts",
+  "destination": "postgres",
+  "reason": "A ferramenta de lote consulta o alcance efetivo e grava escopos com auditoria no PostgreSQL sob papel de runtime."
+}
