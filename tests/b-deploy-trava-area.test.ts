@@ -172,6 +172,7 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
   const PREDICADOS = /\b(canReadUserTarget|canManageUserTarget|canGrantUserAccessScopes|scopeFitsWithin)\b/;
   const CRUA = /\b(resolveActorAccessScope|resolveUserAccessScope|resolveCanonicalUserAccessScopes|RlsUserAccessScopeRepository|UserAccessScopeRepository|listByUserForTenant)\b/;
   assert.deepEqual(quemUsa(PREDICADOS), [
+    "src/modules/attachments/attachment-entity-resolver.ts", // assinatura e carteira da pessoa, alcance efetivo em lote
     "src/modules/auth/routes/auth.routes.ts", // convite
     "src/modules/auth/services/identity-link.service.ts", // resets, alcance efetivo na transação
     "src/modules/auth/services/session-admin.service.ts", // sessões, alcance efetivo na transação
