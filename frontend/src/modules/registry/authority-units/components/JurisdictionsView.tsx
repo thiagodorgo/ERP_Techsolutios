@@ -93,6 +93,7 @@ export function JurisdictionsView({ context, yardNames, canReadYards, canCreate,
       {editing && !source.denied ? <JurisdictionFormModal key={editing.profile?.id ?? "new"} context={context} profile={editing.profile} knownIds={rows.map((item) => item.id)} canReadYards={canReadYards} yardNames={yardNames} onClose={() => setEditing(null)} onConflict={() => void source.refresh()} onSaved={saved} /> : null}
       {changing && !source.denied ? (
         <ConfirmStatusModal
+          key={changing.id}
           title={`${changing.active ? "Desativar" : "Reativar"} ${changing.name}?`}
           danger={changing.active}
           confirmLabel={changing.active ? "Desativar jurisdição" : "Reativar jurisdição"}

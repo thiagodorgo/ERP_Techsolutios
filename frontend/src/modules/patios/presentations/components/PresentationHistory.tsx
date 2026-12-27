@@ -97,7 +97,7 @@ function Photos({ item, context, onRefused }: Props) {
           ))}
         </div>
       ) : null}
-      {open !== null && photos[open] ? <PhotoGallery photos={photos.map(asGalleryPhoto)} index={open} context={context} onIndex={setOpen} onClose={() => setOpen(null)} /> : null}
+      {open !== null && photos[open] ? <PhotoGallery key={item.id} photos={photos.map(asGalleryPhoto)} index={open} context={context} onIndex={setOpen} onClose={() => setOpen(null)} /> : null}
     </div>
   );
 }
