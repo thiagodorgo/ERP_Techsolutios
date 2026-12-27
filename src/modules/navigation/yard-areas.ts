@@ -867,6 +867,14 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "acervo-antigo", class: "SEPARA", owner: null,
+    reach: ["impound:read", "legacy_archive:read", "legacy_archive:read_media", "legacy_archive:read_yard"],
+    evidence: "tests/b-leg-m02-15c-process-media-db.test.ts",
+  }, [
+    "GET /legacy-archive/processes/:processId/media",
+    "GET /legacy-archive/processes/:processId/media/:attachmentId/file",
+  ]),
+  ...area({
+    area: "acervo-antigo", class: "SEPARA", owner: null,
     reach: ["legacy_archive:read", "legacy_archive:read_yard"],
     evidence: "tests/b-leg-m02-15b-fix-counters-route-db.test.ts",
   }, [

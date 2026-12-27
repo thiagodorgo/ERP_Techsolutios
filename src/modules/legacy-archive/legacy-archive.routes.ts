@@ -45,6 +45,11 @@ export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceR
   const m02ProcessGates = [requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read), requirePermission(LEGACY_ARCHIVE_PERMISSIONS.yard), requirePermission("impound:read")];
   router.get("/legacy-archive/processes/:processId/inspections", ...m02ProcessGates,
     handleAsyncRoute(async (request, response) => sendResult(response, await controller.listProcessInspections(request))));
+  const m02MediaGates = [...m02ProcessGates, requirePermission(LEGACY_ARCHIVE_PERMISSIONS.media)];
+  router.get("/legacy-archive/processes/:processId/media", ...m02MediaGates,
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.listProcessMedia(request))));
+  router.get("/legacy-archive/processes/:processId/media/:attachmentId/file", ...m02MediaGates,
+    handleAsyncRoute(async (request, response) => sendResult(response, await controller.downloadProcessMedia(request))));
   router.get(
     "/legacy-archive/export",
     requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read),

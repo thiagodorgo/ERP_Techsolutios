@@ -1,3 +1,5 @@
+import type { HistoricalAttachment } from "@prisma/client";
+
 import {
   assertLegacyArchiveProjection,
   isLegacyArchiveSourceTable,
@@ -8,7 +10,7 @@ import {
   payloadSchemaVersion,
 } from "./legacy-archive.types.js";
 import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
-import type { LegacyM02MediaCounterRow, LegacyM02ProcessInspectionRow } from "./legacy-archive-prisma.repository.js";
+import type { LegacyM02CounterRow, LegacyM02MediaCounterRow, LegacyM02ProcessInspectionRow } from "./legacy-archive-prisma.repository.js";
 
 export const LEGACY_CREDENTIAL_REMOVED = "credencial removida" as const;
 
@@ -93,10 +95,34 @@ export function toLegacyM02MediaCounterDto(source: LegacyM02MediaCounterRow): Le
     source_system: source.source_system,
     source_table: source.source_table,
     source_key: source.source_key,
-    counter_column: source.counter_column,
-    declared: source.declared_count,
-    found: source.found_count,
-    difference: source.declared_count - source.found_count,
+    ...toLegacyM02CounterDto(source),
+  };
+}
+
+export function toLegacyM02CounterDto(counter: LegacyM02CounterRow) {
+  return {
+    counter_column: counter.counter_column,
+    declared: counter.declared_count,
+    found: counter.found_count,
+    difference: counter.declared_count - counter.found_count,
+  };
+}
+
+function legacyM02Availability(attachment: HistoricalAttachment, verified: boolean): "disponivel" | "indisponivel" | "ausente" {
+  if (attachment.status === "missing") return "ausente";
+  return verified ? "disponivel" : "indisponivel";
+}
+
+export function toLegacyM02PieceDto(attachment: HistoricalAttachment, verified: boolean) {
+  return {
+    id: attachment.id,
+    kind: attachment.kind,
+    source_column: attachment.source_column,
+    stage: attachment.stage,
+    position: attachment.position,
+    availability: legacyM02Availability(attachment, verified),
+    size_bytes: verified && attachment.size_bytes !== null ? Number(attachment.size_bytes) : null,
+    ...(attachment.status === "pending_ingestion" ? { safe_message: "Arquivo indisponível." } : {}),
   };
 }
 

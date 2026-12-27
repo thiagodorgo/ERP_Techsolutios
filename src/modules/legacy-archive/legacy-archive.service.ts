@@ -16,7 +16,9 @@ import {
 import { legacyArchiveAuditMetadata, legacyArchiveSelectionHash } from "./legacy-archive.audit.js";
 import {
   toLegacyArchiveRecordDto,
+  toLegacyM02CounterDto,
   toLegacyM02InspectionDto,
+  toLegacyM02PieceDto,
   toLegacyM02MediaCounterDto,
   type LegacyArchiveRecordDto,
   type LegacyM02InspectionDto,
@@ -150,6 +152,31 @@ export class LegacyArchiveService {
     return { inspections: rows.map(toLegacyM02InspectionDto) };
   }
 
+  async listProcessMedia(actor: AuthenticatedActor, processId: string) {
+    this.assertTenantActor(actor);
+    await this.assertLegacyProcessReachable(actor, processId);
+    const reader = this.requireM02Reader();
+    if (!reader.listMediaForProcess || !reader.listCountersForProcess) throw legacyM02ReaderUnavailable();
+    const [attachments, counters] = await Promise.all([
+      reader.listMediaForProcess(actor.tenantId, processId),
+      reader.listCountersForProcess(actor.tenantId, processId),
+    ]);
+    return {
+      pieces: attachments.map((attachment) => toLegacyM02PieceDto(attachment, isVerifiedAttachment(attachment))),
+      media_counters: counters.map(toLegacyM02CounterDto),
+    };
+  }
+
+  async downloadProcessMedia(actor: AuthenticatedActor, processId: string, attachmentId: string): Promise<LegacyArchiveFile> {
+    this.assertTenantActor(actor);
+    await this.assertLegacyProcessReachable(actor, processId);
+    if (!LEGACY_PROCESS_UUID.test(attachmentId)) throw legacyArchiveNotFound();
+    const reader = this.requireM02Reader();
+    if (!reader.findMediaForProcess) throw legacyM02ReaderUnavailable();
+    const attachment = await reader.findMediaForProcess(actor.tenantId, processId, attachmentId);
+    return this.downloadVerifiedAttachment(actor.tenantId, attachment);
+  }
+
   async listAttachments(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveFilters) {
     await this.get(actor, recordId, filters);
     const attachments = await this.repository.listAttachments(actor.tenantId, recordId);
@@ -169,9 +196,12 @@ export class LegacyArchiveService {
   async downloadAttachment(actor: AuthenticatedActor, recordId: string, attachmentId: string, filters: LegacyArchiveFilters): Promise<LegacyArchiveFile> {
     await this.get(actor, recordId, filters);
     const attachment = await this.repository.findAttachment(actor.tenantId, recordId, attachmentId);
-    if (!attachment) throw legacyArchiveNotFound();
-    if (!isVerifiedAttachment(attachment)) throw legacyArchiveNotFound();
-    const body = await readVerifiedAttachmentFile(actor.tenantId, attachment, this.getStorageObject);
+    return this.downloadVerifiedAttachment(actor.tenantId, attachment);
+  }
+
+  private async downloadVerifiedAttachment(tenantId: string, attachment: HistoricalAttachment | null): Promise<LegacyArchiveFile> {
+    if (!attachment || !isVerifiedAttachment(attachment)) throw legacyArchiveNotFound();
+    const body = await readVerifiedAttachmentFile(tenantId, attachment, this.getStorageObject);
     return {
       body,
       fileName: `arquivo-legado-${attachment.id}`,
@@ -300,9 +330,7 @@ export class LegacyArchiveService {
   }
 
   private requireM02Reader(): LegacyM02ProcessReadRepository {
-    if (!this.m02Reader) {
-      throw new LegacyArchiveError(503, "LEGACY_ARCHIVE_UNAVAILABLE", "m02_reader_unavailable", "Acervo temporariamente indisponível.");
-    }
+    if (!this.m02Reader) throw legacyM02ReaderUnavailable();
     return this.m02Reader;
   }
 
@@ -395,6 +423,10 @@ export class LegacyArchiveError extends Error {
 
 export function legacyArchiveNotFound(): LegacyArchiveError {
   return new LegacyArchiveError(404, "LEGACY_ARCHIVE_NOT_FOUND", "not_found", "Registro não encontrado.");
+}
+
+function legacyM02ReaderUnavailable(): LegacyArchiveError {
+  return new LegacyArchiveError(503, "LEGACY_ARCHIVE_UNAVAILABLE", "m02_reader_unavailable", "Acervo temporariamente indisponível.");
 }
 
 export function legacyArchiveScopeUnavailable(): LegacyArchiveError {
