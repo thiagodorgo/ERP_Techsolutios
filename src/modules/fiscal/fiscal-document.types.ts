@@ -69,6 +69,11 @@ export type FiscalDocument = {
   readonly recipientSnapshot: FiscalDocumentRecipient;
   readonly classificationId: string;
   readonly taxRuleId: string;
+  readonly providerCode?: string | null;
+  readonly providerContractVersion?: string | null;
+  readonly dpsId?: string | null;
+  readonly dpsSeries?: string | null;
+  readonly dpsNumber?: string | null;
   readonly issuerSettingId: string;
   readonly serviceSnapshot: FiscalDocumentServiceSnapshot;
   readonly actorId: string;

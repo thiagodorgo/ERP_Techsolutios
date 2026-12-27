@@ -192,7 +192,7 @@ async function seedFiscalCatalog(tenantId: string, options: { isCte?: boolean; k
     isWithheld: false, isCte: options.isCte ?? false,
   });
   const issuerSetting = await fiscal.createIssuerSetting({
-    tenantId, createdBy: randomUUID(), scopeType: "TENANT", issuerDocument: "12345678000190",
+    tenantId, createdBy: randomUUID(), scopeType: "TENANT", issuerDocument: "12345678000190", dpsSeries: "00001",
     issuerMunicipalityCode: "3550308", credentialSecretRef: SECRET_REF,
   });
   if (options.keepDraft) return;

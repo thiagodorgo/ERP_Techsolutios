@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-nfse-nacional-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere o catálogo instalado e a compatibilidade da migração com documentos anteriores."
+}

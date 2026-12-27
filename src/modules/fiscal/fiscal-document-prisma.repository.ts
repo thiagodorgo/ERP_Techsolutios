@@ -24,6 +24,9 @@ import {
   buildFiscalDocumentRecord,
   canonicalLedgerAmount,
   computePayloadDigest,
+  configuredSeries,
+  matchesDpsRequest,
+  nationalDps,
   safeAmountCents,
   STUCK_AFTER_MS,
   toFiscalDocumentListRow,
@@ -56,6 +59,11 @@ export type DocumentRow = {
   recipient_snapshot: unknown;
   classification_id: string;
   tax_rule_id: string;
+  provider_code?: string | null;
+  provider_contract_version?: string | null;
+  dps_id?: string | null;
+  dps_series?: string | null;
+  dps_number?: bigint | null;
   issuer_setting_id: string;
   service_snapshot: unknown;
   actor_id: string;
@@ -120,6 +128,11 @@ export function mapDocumentRow(row: DocumentRow): FiscalDocument {
     recipientSnapshot: row.recipient_snapshot as FiscalDocumentRecipient,
     classificationId: row.classification_id,
     taxRuleId: row.tax_rule_id,
+    providerCode: row.provider_code,
+    providerContractVersion: row.provider_contract_version,
+    dpsId: row.dps_id,
+    dpsSeries: row.dps_series,
+    dpsNumber: row.dps_number?.toString() ?? null,
     issuerSettingId: row.issuer_setting_id,
     serviceSnapshot: row.service_snapshot as FiscalDocumentServiceSnapshot,
     actorId: row.actor_id,
@@ -382,23 +395,36 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     });
   }
 
+  async findDpsByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<FiscalDocument | undefined> {
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const row = await tx.fiscalDocument.findFirst({
+        where: { tenant_id: tenantId, actor_id: actorId, client_action_id: clientActionId, dps_id: { not: null } },
+      });
+      return row ? mapDocumentRow(row) : undefined;
+    });
+  }
+
   async reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult> {
     const digest = computePayloadDigest(input);
     try {
       return await withTenantRls(this.prisma, input.tenantId, async (tx) => {
-        const existingByKey = await tx.fiscalDocument.findFirst({
-          where: { tenant_id: input.tenantId, actor_id: input.actorId, client_action_id: input.clientActionId },
-        });
-        if (existingByKey) {
-          if (existingByKey.payload_digest === digest) return { document: mapDocumentRow(existingByKey), replayed: true };
-          throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
-        }
         const processRows = await tx.$queryRaw<Array<{ status: string; yard_id: string | null; removal_document_number: string | null }>>`
           SELECT status, yard_id, removal_document_number
           FROM impound_processes
           WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.processId}::uuid
           FOR UPDATE /* D7_PROCESS_LOCK */
         `;
+        // READ COMMITTED: uma reserva concorrente pode ter confirmado durante a espera da trava.
+        const existingByKey = await tx.fiscalDocument.findFirst({
+          where: { tenant_id: input.tenantId, actor_id: input.actorId, client_action_id: input.clientActionId },
+        });
+        if (existingByKey) {
+          const document = mapDocumentRow(existingByKey);
+          if (existingByKey.payload_digest === digest || matchesDpsRequest(document, input.processId, input.chargeId, input.recipient.role)) {
+            return { document, replayed: true };
+          }
+          throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
+        }
         const process = processRows[0];
         if (!process) {
           throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
@@ -449,6 +475,16 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             settledAt: charge.settled_at ?? null,
           },
         });
+        const series = configuredSeries(input.issuerSetting);
+        const [counter] = await tx.$queryRaw<Array<{ last_number: bigint }>>`
+          INSERT INTO fiscal_dps_sequences (tenant_id, issuer_document, issuer_municipality_code, series, last_number)
+          VALUES (${input.tenantId}::uuid, ${input.issuerSetting.issuerDocument}, ${input.issuerSetting.issuerMunicipalityCode}, ${series}, 1)
+          ON CONFLICT (tenant_id, issuer_document, issuer_municipality_code, series)
+          DO UPDATE SET last_number = fiscal_dps_sequences.last_number + 1
+          RETURNING last_number
+        `;
+        if (!counter) throw new Error("DPS sequence allocation did not return a number.");
+        const dps = nationalDps(input.issuerSetting, series, counter.last_number);
         await tx.fiscalDocument.create({
           data: {
             id: record.id,
@@ -464,6 +500,11 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             recipient_snapshot: record.recipientSnapshot as unknown as Prisma.InputJsonValue,
             classification_id: record.classificationId,
             tax_rule_id: record.taxRuleId,
+            provider_code: dps.providerCode,
+            provider_contract_version: dps.providerContractVersion,
+            dps_id: dps.dpsId,
+            dps_series: dps.dpsSeries,
+            dps_number: counter.last_number,
             issuer_setting_id: record.issuerSettingId,
             service_snapshot: record.serviceSnapshot as unknown as Prisma.InputJsonValue,
             actor_id: record.actorId,
@@ -474,7 +515,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             updated_by: record.actorId,
           },
         });
-        return { document: record, replayed: false };
+        return { document: { ...record, ...dps }, replayed: false };
       });
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
@@ -487,7 +528,13 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       const existingByKey = await tx.fiscalDocument.findFirst({
         where: { tenant_id: input.tenantId, actor_id: input.actorId, client_action_id: input.clientActionId },
       });
-      if (existingByKey && existingByKey.payload_digest === digest) return { document: mapDocumentRow(existingByKey), replayed: true };
+      if (existingByKey) {
+        const document = mapDocumentRow(existingByKey);
+        if (existingByKey.payload_digest === digest || matchesDpsRequest(document, input.processId, input.chargeId, input.recipient.role)) {
+          return { document, replayed: true };
+        }
+        throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
+      }
       const existingByCharge = await tx.fiscalDocument.findFirst({
         where: { tenant_id: input.tenantId, charge_id: input.chargeId, document_type: FISCAL_DOCUMENT_TYPE, status: { in: [...FISCAL_DOCUMENT_LIVE_STATUSES] } },
         select: { id: true },

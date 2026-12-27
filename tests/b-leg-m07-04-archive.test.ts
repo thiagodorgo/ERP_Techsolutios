@@ -21,7 +21,7 @@ test("T-05 archive — rejeitada sai da busca viva e replay mantém o mesmo arqu
     clientActionId: randomUUID(), now: new Date(), recipient: { role: "OWNER", partyId: randomUUID() },
     classification: { id: randomUUID(), serviceCode: "06.04", description: "Remoção" },
     taxRule: { id: randomUUID(), status: "ACTIVE", approvedBy: actorId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
-    issuerSetting: { id: randomUUID(), issuerMunicipalityCode: "3550308" },
+    issuerSetting: { id: randomUUID(), issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308" },
   } as unknown as ReserveFiscalDocumentInput);
   const leased = await repository.leaseNextPending(tenantId, new Date(), 30_000);
   assert.equal(leased?.id, reserved.document.id);

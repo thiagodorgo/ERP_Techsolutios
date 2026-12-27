@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-nfse-nacional-db.test.ts",
+  "destination": "postgres",
+  "reason": "Mede concorrência, rollback da reserva e contadores por organização no PostgreSQL."
+}

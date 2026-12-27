@@ -4,6 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import { calculateIssCents } from "./fiscal.service.js";
+import { CONTRACT_VERSION, formatNationalDpsIdentifier, NationalContractError } from "./providers/national/national-nfse.contract.js";
 import { getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
@@ -18,6 +19,7 @@ import {
   type FiscalDocumentRecipient,
   type FiscalDocumentServiceSnapshot,
   type FiscalDocumentStatus,
+  type FiscalRecipientRole,
 } from "./fiscal-document.types.js";
 import type { FiscalServiceClassification, FiscalTaxRule, TenantFiscalSetting } from "./fiscal.types.js";
 
@@ -53,6 +55,7 @@ export interface FiscalDocumentRepository {
   releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void>;
   listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]>;
   listPaginated(tenantId: string, query: FiscalDocumentListQuery): Promise<FiscalDocumentListPage>;
+  findDpsByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<FiscalDocument | undefined>;
   reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
   findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
@@ -418,7 +421,46 @@ export function buildFiscalDocumentRecord(
   };
 }
 
+export function matchesDpsRequest(
+  document: FiscalDocument,
+  processId: string,
+  chargeId: string,
+  recipientRole: FiscalRecipientRole,
+): boolean {
+  return Boolean(document.dpsId) &&
+    document.processId === processId &&
+    document.chargeId === chargeId &&
+    document.recipientRole === recipientRole;
+}
+
+export function configuredSeries(setting: TenantFiscalSetting): string {
+  const series = setting.dpsSeries;
+  if (!series || !/^[0-9]{1,5}$/.test(series)) {
+    throw new FiscalDocumentError(422, "FISCAL_SETTING_PENDING", "dps_series_required", "Configure a série da DPS no emissor.");
+  }
+  return series.padStart(5, "0");
+}
+
+export function nationalDps(setting: TenantFiscalSetting, series: string, sequence: bigint) {
+  const registration = setting.issuerDocument;
+  const number = sequence.toString();
+  try {
+    const dpsId = formatNationalDpsIdentifier({
+      municipalityCode: setting.issuerMunicipalityCode,
+      registrationType: registration.length === 11 ? "cpf" : "cnpj",
+      registration,
+      series,
+      number,
+    });
+    return { providerCode: "NATIONAL" as const, providerContractVersion: CONTRACT_VERSION, dpsId, dpsSeries: series, dpsNumber: number };
+  } catch (error) {
+    if (!(error instanceof NationalContractError)) throw error;
+    throw new FiscalDocumentError(422, "FISCAL_SETTING_PENDING", "invalid_dps", "Identificação da DPS inválida.");
+  }
+}
+
 export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepository {
+  private readonly sequences = new Map<string, bigint>();
   private readonly rows: FiscalDocument[] = [];
   private readonly events: Array<FiscalDocumentTransitionEvent & { tenantId: string; documentId: string }> = [];
 
@@ -544,15 +586,15 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     this.rows.push({ ...document });
   }
 
+  async findDpsByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<FiscalDocument | undefined> {
+    const document = this.findByClientAction(tenantId, actorId, clientActionId);
+    return document?.dpsId ? document : undefined;
+  }
+
   async reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult> {
     const digest = computePayloadDigest(input);
-    const existingByKey = this.rows.find(
-      (row) => row.tenantId === input.tenantId && row.actorId === input.actorId && row.clientActionId === input.clientActionId,
-    );
-    if (existingByKey) {
-      if (existingByKey.payloadDigest === digest) return { document: existingByKey, replayed: true };
-      throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
-    }
+    const replay = this.findReplay(input, digest);
+    if (replay) return replay;
     const process = await this.ledger.loadProcess(input.tenantId, input.processId);
     if (!process) {
       throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
@@ -562,12 +604,24 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       throw new FiscalDocumentError(404, "NOT_FOUND", "charge_not_found", "Process charge was not found.");
     }
     const yard = process.yardId ? await this.ledger.loadYard(input.tenantId, process.yardId) : undefined;
+    // A busca precisa ser repetida após as leituras assíncronas do ledger.
+    const concurrentReplay = this.findReplay(input, digest);
+    if (concurrentReplay) return concurrentReplay;
     assertLedgerEligibility({ process, yardCityIbgeCode: yard?.cityIbgeCode ?? null, charge });
     assertChargeAcceptsNewDocument(
       this.rows.filter((row) => row.tenantId === input.tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE),
       input.reissue === true,
     );
-    const document = buildFiscalDocumentRecord(input, { process, yardCityIbgeCode: yard!.cityIbgeCode, charge });
+    const series = configuredSeries(input.issuerSetting);
+    const key = JSON.stringify([
+      input.tenantId, input.issuerSetting.issuerDocument, input.issuerSetting.issuerMunicipalityCode, series,
+    ]);
+    const next = (this.sequences.get(key) ?? 0n) + 1n;
+    const document = {
+      ...buildFiscalDocumentRecord(input, { process, yardCityIbgeCode: yard!.cityIbgeCode, charge }),
+      ...nationalDps(input.issuerSetting, series, next),
+    };
+    this.sequences.set(key, next);
     this.rows.push(document);
     return { document, replayed: false };
   }
@@ -664,8 +718,22 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   }
 
   reset(): void {
+    this.sequences.clear();
     this.rows.length = 0;
     this.events.length = 0;
+  }
+
+  private findReplay(input: ReserveFiscalDocumentInput, digest: string): ReserveFiscalDocumentResult | undefined {
+    const existing = this.findByClientAction(input.tenantId, input.actorId, input.clientActionId);
+    if (!existing) return undefined;
+    if (existing.payloadDigest === digest || matchesDpsRequest(existing, input.processId, input.chargeId, input.recipient.role)) {
+      return { document: existing, replayed: true };
+    }
+    throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
+  }
+
+  private findByClientAction(tenantId: string, actorId: string, clientActionId: string): FiscalDocument | undefined {
+    return this.rows.find((row) => row.tenantId === tenantId && row.actorId === actorId && row.clientActionId === clientActionId);
   }
 
   private lease(row: FiscalDocument, now: Date, leaseMs: number): FiscalDocument {

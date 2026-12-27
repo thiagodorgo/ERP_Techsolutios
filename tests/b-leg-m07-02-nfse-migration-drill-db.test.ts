@@ -180,6 +180,8 @@ const LIFECYCLE_CATALOG: Catalog = {
     { name: "fiscal_documents_live_charge_type_key", definition: "CREATE UNIQUE INDEX fiscal_documents_live_charge_type_key ON public.fiscal_documents USING btree (tenant_id, charge_id, document_type) WHERE (status = ANY (ARRAY['DRAFT'::text, 'PROCESSING'::text, 'UNKNOWN'::text, 'CONFIRMED'::text, 'CANCELLING'::text]))" },
     ...EXPECTED_INDEXES.filter((index) => index.name !== "fiscal_documents_tenant_charge_type_key"),
     { name: "fiscal_documents_tenant_cancel_lease_idx", definition: "CREATE INDEX fiscal_documents_tenant_cancel_lease_idx ON public.fiscal_documents USING btree (tenant_id, cancel_dispatch_state, cancel_lease_until)" },
+    { name: "fiscal_documents_tenant_dps_idx", definition: "CREATE INDEX fiscal_documents_tenant_dps_idx ON public.fiscal_documents USING btree (tenant_id, dps_id)" },
+    { name: "fiscal_documents_tenant_issuer_dps_key", definition: "CREATE UNIQUE INDEX fiscal_documents_tenant_issuer_dps_key ON public.fiscal_documents USING btree (tenant_id, issuer_setting_id, dps_id)" },
     { name: "fiscal_documents_tenant_refresh_due_idx", definition: "CREATE INDEX fiscal_documents_tenant_refresh_due_idx ON public.fiscal_documents USING btree (tenant_id, refresh_lease_until, next_refresh_at)" },
   ].sort((a, b) => a.name.localeCompare(b.name)),
   constraints: [

@@ -476,7 +476,7 @@ async function seedActiveFiscalConfiguration(deps: Deps, tenantId: string, yardI
     taxCode: "ISS", ratePercent: "5", regime: "1",
   });
   const issuerSetting = await deps.fiscal.createIssuerSetting({
-    tenantId, createdBy: randomUUID(), scopeType: "TENANT", issuerDocument: "12345678000190",
+    tenantId, createdBy: randomUUID(), scopeType: "TENANT", issuerDocument: "12345678000190", dpsSeries: "00001",
     issuerMunicipalityCode: "3550308", credentialSecretRef: SECRET_REF,
   });
   activate(classification);

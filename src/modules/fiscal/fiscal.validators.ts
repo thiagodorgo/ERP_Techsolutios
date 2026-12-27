@@ -51,6 +51,8 @@ export function parseIssuerSetting(body: Raw) {
   const effectiveFrom = optionalDate(body.effective_from ?? body.effectiveFrom, "effectiveFrom");
   const effectiveTo = optionalDate(body.effective_to ?? body.effectiveTo, "effectiveTo");
   validateDateRange(effectiveFrom, effectiveTo);
+  const dpsSeries = optionalText(body.dps_series ?? body.dpsSeries, "dpsSeries", 5);
+  if (dpsSeries !== undefined && !/^\d{1,5}$/.test(dpsSeries)) invalid("dpsSeries", "one_to_five_digits_required");
   const credentialSecretRef = requiredText(body.credential_secret_ref ?? body.credentialSecretRef, "credentialSecretRef", 500);
   if (!credentialSecretRef.startsWith("secret://") && !credentialSecretRef.startsWith("arn:aws:secretsmanager:")) {
     invalid("credentialSecretRef", "secret_reference_required");
@@ -60,6 +62,7 @@ export function parseIssuerSetting(body: Raw) {
     supersedesSettingId: optionalUuid(body.supersedes_setting_id ?? body.supersedesSettingId, "supersedesSettingId"),
     scopeType: scopeType as FiscalIssuerScope,
     issuerDocument: requiredDigits(body.issuer_document ?? body.issuerDocument, "issuerDocument", 14),
+    ...(dpsSeries === undefined ? {} : { dpsSeries: dpsSeries.padStart(5, "0") }),
     issuerMunicipalityCode: requiredDigits(body.issuer_municipality_code ?? body.issuerMunicipalityCode, "issuerMunicipalityCode", 7),
     credentialSecretRef,
     effectiveFrom,

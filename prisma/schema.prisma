@@ -259,6 +259,7 @@ model Tenant {
   fiscal_service_classifications FiscalServiceClassification[]
   fiscal_tax_rules               FiscalTaxRule[]
   tenant_fiscal_settings         TenantFiscalSetting[]
+  fiscal_dps_sequences           FiscalDpsSequence[]
   fiscal_group_sources           EconomicGroupFiscalSource[] @relation("FiscalGroupSourceTenant")
   // B-LEG-M12-01 — relacao reversa exigida pelo Prisma para o catalogo geografico (cidades atendidas por organizacao).
   geographic_codes                GeographicCode[]
@@ -3700,6 +3701,7 @@ model TenantFiscalSetting {
   supersedes_setting_id    String?               @db.Uuid
   scope_type               String
   issuer_document          String
+  dps_series               String?
   issuer_municipality_code String
   credential_secret_ref    String
   status                   String                @default("DRAFT")
@@ -3718,7 +3720,20 @@ model TenantFiscalSetting {
   @@index([tenant_id, scope_type, status, effective_from], map: "tenant_fiscal_settings_tenant_scope_status_effective_idx")
   @@index([tenant_id, economic_group_id, effective_from], map: "tenant_fiscal_settings_tenant_group_effective_idx")
     fiscal_documents         FiscalDocument[]
-@@map("tenant_fiscal_settings")
+
+  @@map("tenant_fiscal_settings")
+}
+
+model FiscalDpsSequence {
+  tenant_id                String @db.Uuid
+  issuer_document          String
+  issuer_municipality_code String
+  series                   String
+  last_number              BigInt
+  tenant                   Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "fiscal_dps_sequences_tenant_fkey")
+
+  @@id([tenant_id, issuer_document, issuer_municipality_code, series])
+  @@map("fiscal_dps_sequences")
 }
 
 // Ω2-c — Profissional (perfil profissional do operador de campo). Extensão 1-1 de User (unique
@@ -3742,6 +3757,13 @@ model FiscalDocument {
   total_amount          Decimal  @db.Decimal(12, 2)
   currency              String   @default("BRL")
   recipient_role        String
+  provider_code             String?
+  provider_contract_version String?
+  dps_id                    String?
+  dps_series                String?
+  dps_number                BigInt?
+  provider_xml              Bytes?
+  provider_xml_sha256       String?
   recipient_snapshot    Json
   classification_id     String   @db.Uuid
   tax_rule_id           String   @db.Uuid
@@ -3787,6 +3809,7 @@ model FiscalDocument {
   @@index([tenant_id, dispatch_state, dispatch_lease_until], map: "fiscal_documents_tenant_dispatch_lease_idx")
   @@index([tenant_id, refresh_lease_until, next_refresh_at], map: "fiscal_documents_tenant_refresh_due_idx")
   @@index([tenant_id, cancel_dispatch_state, cancel_lease_until], map: "fiscal_documents_tenant_cancel_lease_idx")
+  @@unique([tenant_id, dps_id], map: "fiscal_documents_tenant_dps_key")
   @@map("fiscal_documents")
 }
 

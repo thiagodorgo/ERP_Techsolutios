@@ -61,6 +61,7 @@ export type TenantFiscalSetting = {
   readonly supersedesSettingId?: string;
   readonly scopeType: FiscalIssuerScope;
   readonly issuerDocument: string;
+  readonly dpsSeries?: string;
   readonly issuerMunicipalityCode: string;
   readonly credentialSecretRef: string;
   readonly status: FiscalStatus;

@@ -26,7 +26,7 @@ test("T-06 reemissão conserva a rejeitada e reserva uma nova nota viva para o m
     recipient: { role: "OWNER", partyId: randomUUID() },
     classification: { id: randomUUID(), serviceCode: "06.04", description: "Remoção" },
     taxRule: { id: randomUUID(), status: "ACTIVE", approvedBy: actorId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
-    issuerSetting: { id: randomUUID(), issuerMunicipalityCode: "3550308" },
+    issuerSetting: { id: randomUUID(), issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308" },
   } as unknown as ReserveFiscalDocumentInput;
   const first = (await repository.reserve(input)).document;
   assert.equal((await repository.findByCharge(tenantId, processId, chargeId))?.id, first.id);

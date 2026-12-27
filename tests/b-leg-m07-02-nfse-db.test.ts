@@ -75,7 +75,7 @@ if (!connectionString) {
         ratePercent: "5", regime: "1", status: "ACTIVE", approvedBy: ctx.userId, approvedAt: new Date(),
       },
       issuerSetting: {
-        id: ctx.issuerSettingId, scopeType: "TENANT", issuerDocument: "12345678000190",
+        id: ctx.issuerSettingId, scopeType: "TENANT", issuerDocument: "12345678000190", dpsSeries: "00001",
         issuerMunicipalityCode: "3550308", credentialSecretRef: SECRET_REF, status: "ACTIVE",
       },
     } as any;
@@ -165,9 +165,9 @@ if (!connectionString) {
         VALUES (${tenant.id}::uuid, ${yard.id}::uuid, 'YARD', 'MUNICIPAL', 'ISS', 5, '1', 'ACTIVE',
           ${user.id}::uuid, now(), ${user.id}::uuid) RETURNING id`;
       const [issuerSetting] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO tenant_fiscal_settings (tenant_id, scope_type, issuer_document, issuer_municipality_code,
+        INSERT INTO tenant_fiscal_settings (tenant_id, scope_type, issuer_document, issuer_municipality_code, dps_series,
           credential_secret_ref, status, approved_by, approved_at, created_by)
-        VALUES (${tenant.id}::uuid, 'TENANT', '12345678000190', '3550308', ${SECRET_REF}, 'ACTIVE',
+        VALUES (${tenant.id}::uuid, 'TENANT', '12345678000190', '3550308', '00001', ${SECRET_REF}, 'ACTIVE',
           ${user.id}::uuid, now(), ${user.id}::uuid) RETURNING id`;
 
       return {
@@ -190,7 +190,7 @@ if (!connectionString) {
   async function teardown(tenantId: string): Promise<void> {
     const tables = [
       "fiscal_documents", "process_charges", "process_party_roles", "impound_processes", "custody_events", "audit_logs",
-      "fiscal_service_classifications", "fiscal_tax_rules", "tenant_fiscal_settings",
+      "fiscal_service_classifications", "fiscal_tax_rules", "fiscal_dps_sequences", "tenant_fiscal_settings",
       "user_access_scopes", "yards", "jurisdiction_profiles", "parties", "users",
     ];
     await client.$transaction(async (tx: any) => {

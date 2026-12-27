@@ -122,6 +122,7 @@ export class PrismaFiscalRepository implements FiscalRepository {
         supersedes_setting_id: input.supersedesSettingId,
         scope_type: input.scopeType,
         issuer_document: input.issuerDocument,
+        dps_series: input.dpsSeries,
         issuer_municipality_code: input.issuerMunicipalityCode,
         credential_secret_ref: input.credentialSecretRef,
         status: "DRAFT",
@@ -338,7 +339,7 @@ function mapTaxRule(row: TaxRuleRow): FiscalTaxRule {
   return { id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, yardId: row.yard_id ?? undefined, supersedesRuleId: row.supersedes_rule_id ?? undefined, scopeType: taxScope(row.scope_type), taxLevel: taxLevel(row.tax_level), taxCode: row.tax_code, ratePercent: row.rate_percent.toString(), regime: row.regime, incidenceMunicipalityCode: row.incidence_municipality_code ?? undefined, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), source: row.source ?? undefined, approvedBy: row.approved_by ?? undefined, approvedAt: row.approved_at ?? undefined, createdBy: row.created_by, createdAt: row.created_at };
 }
 function mapSetting(row: SettingRow): TenantFiscalSetting {
-  return { id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, supersedesSettingId: row.supersedes_setting_id ?? undefined, scopeType: issuerScope(row.scope_type), issuerDocument: row.issuer_document, issuerMunicipalityCode: row.issuer_municipality_code, credentialSecretRef: row.credential_secret_ref, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), createdBy: row.created_by, createdAt: row.created_at };
+  return { id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, supersedesSettingId: row.supersedes_setting_id ?? undefined, scopeType: issuerScope(row.scope_type), issuerDocument: row.issuer_document, dpsSeries: row.dps_series ?? undefined, issuerMunicipalityCode: row.issuer_municipality_code, credentialSecretRef: row.credential_secret_ref, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), createdBy: row.created_by, createdAt: row.created_at };
 }
 function toDate(value?: string): Date | undefined { return value ? new Date(`${value}T00:00:00.000Z`) : undefined; }
 function dateText(value?: Date | null): string | undefined { return value ? value.toISOString().slice(0, 10) : undefined; }
