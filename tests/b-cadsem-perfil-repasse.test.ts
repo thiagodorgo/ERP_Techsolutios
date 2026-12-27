@@ -14,7 +14,7 @@ test("perfil exige recebedor confirmado do mesmo pátio", async () => {
   const service = new PayoutService(repository);
   const other = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: otherYard, displayName: "Outro", paymentAccountRef: "account" });
   await service.confirmRecipientAccount(actor, other.id);
-  const pending = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yard, displayName: "Pendente" });
+  const pending = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yard, displayName: "Pendente", paymentAccountRef: "conta-sintetica" });
   const valid = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yard, displayName: "Confirmado", paymentAccountRef: "account" });
   await service.confirmRecipientAccount(actor, valid.id);
   const publish = (recipientId: string) => service.publishYardPayoutProfile(actor, { yardId: yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId, percentage: "100" }] });

@@ -274,8 +274,8 @@ test("B-LEG-M05-05 T-22: sem perfil, dois recebedores soltos não viram DRAFT; r
   const payouts = new PayoutService(repository, () => new Date("2026-12-18T15:00:00Z"), {
     async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
   });
-  const first = await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId, displayName: "Recebedor solto 1" });
-  await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId, displayName: "Recebedor solto 2" });
+  const first = await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId, displayName: "Recebedor solto 1", paymentAccountRef: "conta-sintetica" });
+  await payouts.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId, displayName: "Recebedor solto 2", paymentAccountRef: "conta-sintetica" });
   const run = async () => {
     const issues: LegacyImportIssueDraft[] = [];
     const result = await archiveLegacyM05({

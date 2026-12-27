@@ -170,13 +170,13 @@ const CASOS: Record<string, Caso> = {
     campos: { name: ["name"], scope: ["scope"], vertical: ["vertical"], effective_from: ["effectiveFrom"] },
   },
   payoutRecipient: {
-    monta: async () => ({ rota: `/payouts/yards/${await patio()}/recipients`, corpo: { displayName: `Recebedor ${n()}`, effectiveFrom: "2026-01-01T00:00:00.000Z" } }),
-    campos: { yard_id: "no-endereco", display_name: ["displayName"], effective_from: ["effectiveFrom"] },
+    monta: async () => ({ rota: `/payouts/yards/${await patio()}/recipients`, corpo: { displayName: `Recebedor ${n()}`, effectiveFrom: "2026-01-01T00:00:00.000Z", paymentAccountRef: "conta-sintetica" } }),
+    campos: { yard_id: "no-endereco", display_name: ["displayName"], effective_from: ["effectiveFrom"], payment_account_ref: ["paymentAccountRef"] },
   },
   payoutRule: {
     monta: async () => {
       const raiz = `/payouts/yards/${await patio()}`;
-      const recipientId = await cria(`${raiz}/recipients`, { displayName: `Recebedor ${n()}`, effectiveFrom: "2026-01-01T00:00:00.000Z" });
+      const recipientId = await cria(`${raiz}/recipients`, { displayName: `Recebedor ${n()}`, effectiveFrom: "2026-01-01T00:00:00.000Z", paymentAccountRef: "conta-sintetica" });
       return { rota: `${raiz}/rules`, corpo: { scope: "YARD", recipientId, percentage: "10", reason: "Configuração", effectiveFrom: "2026-01-01T00:00:00.000Z" } };
     },
     campos: { yard_id: "no-endereco", recipient_id: ["recipientId"], scope: ["scope"], percentage: ["percentage"], reason: ["reason"], effective_from: ["effectiveFrom"] },

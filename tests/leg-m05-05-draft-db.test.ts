@@ -190,7 +190,7 @@ test("T-21 (e) -db: republicação persiste data de entrada e ordem herdadas; ve
   const org = await organization("t21", { profile: "none", confirmed: true });
   const firstAt = new Date("2026-03-01T10:00:00.000Z");
   const secondAt = new Date("2026-04-01T10:00:00.000Z");
-  const second = await payouts().createRecipient(org.actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: org.yard, displayName: "Sócia sintética" });
+  const second = await payouts().createRecipient(org.actor, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: org.yard, displayName: "Sócia sintética", paymentAccountRef: "conta-sintetica" });
   await payouts().confirmRecipientAccount(org.actor, second.id, "conta-opaca");
   const v1 = await new PayoutService(new RlsPrismaPayoutRepository(role.client as PrismaClient), () => firstAt, organizationScope)
     .publishYardPayoutProfile(org.actor, { yardId: org.yard, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: org.recipient.id, percentage: "100" }] });

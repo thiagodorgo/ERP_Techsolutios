@@ -1,5 +1,5 @@
 import type { PayoutRepository } from "./payout.repository.js";
-import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
+import { assertCreationRequirements, creationRequirementMissing } from "../creation-requirements/creation-requirements.js";
 import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
 import { canAccessScopedResource, resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import {
@@ -105,7 +105,14 @@ export class PayoutService {
     }
     const displayName = requiredText(input.displayName, "displayName", 160);
     const effectiveFrom = requireRecipientVigency(input.effectiveFrom);
-    assertCreationRequirements("payoutRecipient", { yard_id: yardId, display_name: displayName, effective_from: effectiveFrom });
+    assertCreationRequirements("payoutRecipient", {
+      yard_id: yardId,
+      display_name: displayName,
+      effective_from: effectiveFrom,
+      payment_account_ref: input.paymentAccountRef,
+    }, (model, field) => field === "payment_account_ref"
+      ? new PayoutError(422, "payment_account_required", "Informe a conta de repasse.", ["paymentAccountRef"])
+      : creationRequirementMissing(model, field));
     if (await this.repository.recipientNameExists(actor.tenantId, yardId, displayName)) {
       throw new PayoutError(409, "payout_recipient_name_exists", "Já existe um recebedor com este nome no pátio.");
     }

@@ -264,6 +264,7 @@ if (!connectionString) {
             { effectiveFrom: "2026-01-01T00:00:00Z",
               yardId: fixture.yardOther,
               displayName: "Recebedor do outro pátio",
+              paymentAccountRef: "conta-sintetica",
             },
           );
           await assert.rejects(
@@ -285,6 +286,7 @@ if (!connectionString) {
             { effectiveFrom: "2026-01-01T00:00:00Z",
               yardId: fixture.yardB,
               displayName: "Recebedor B",
+              paymentAccountRef: "conta-sintetica",
             },
           );
           await assert.rejects(
@@ -318,14 +320,18 @@ if (!connectionString) {
       );
 
       await t.test(
-        "T-06 PENDING sem conta persiste e somente conta confirmada permite ACTIVE",
+        "T-06 recebedor histórico sem conta continua pendente e só ativa após confirmação",
         async () => {
           const service = new PayoutService(
             new RlsPrismaPayoutRepository(role.client),
             () => new Date(),
             organizationScope,
           );
-          const pending = await service.createRecipient(fixture.actorA, { effectiveFrom: "2026-01-01T00:00:00Z",
+          const pending = await new RlsPrismaPayoutRepository(role.client).createRecipient({
+            tenantId: fixture.tenantA,
+            actorId: fixture.actorA.userId,
+            occurredAt: new Date(),
+            effectiveFrom: new Date("2026-01-01T00:00:00Z"),
             yardId: fixture.yardEligibility,
             displayName: "Recebedor pendente",
           });
@@ -433,6 +439,7 @@ if (!connectionString) {
           const recipient = await service.createRecipient(fixture.actorA, { effectiveFrom: "2026-01-01T00:00:00Z",
             yardId: fixture.yardOrder,
             displayName: "Recebedor da ordem de vigência",
+            paymentAccountRef: "conta-sintetica",
           });
           const from = new Date("2026-12-11T15:00:05.000Z");
           await assert.rejects(
@@ -527,6 +534,7 @@ if (!connectionString) {
           const loneRecipient = await service.createRecipient(fixture.actorA, { effectiveFrom: "2026-01-01T00:00:00Z",
             yardId: fixture.yardDelete,
             displayName: "Recebedor sem regra",
+            paymentAccountRef: "conta-sintetica",
           });
           const rulesBefore = await snapshotRules(
             admin,
@@ -697,6 +705,7 @@ async function createConfirmedRecipient(
   const recipient = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00Z",
     yardId,
     displayName: `Recebedor ${yardId.slice(0, 8)}`,
+    paymentAccountRef: "conta-sintetica",
   });
   return service.confirmRecipientAccount(
     actor,

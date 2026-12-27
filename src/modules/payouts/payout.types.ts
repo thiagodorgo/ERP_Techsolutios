@@ -67,6 +67,7 @@ export class PayoutError extends Error {
     readonly statusCode: number,
     readonly reason: string,
     message: string,
+    readonly missingFields?: readonly string[],
   ) {
     super(message);
     this.name = "PayoutError";

@@ -29,7 +29,7 @@ export function parseRecipientBody(body: unknown) {
   const value = validatedObject(body, ["displayName", "paymentAccountRef", "effectiveFrom"]);
   return {
     displayName: text(value.displayName),
-    paymentAccountRef: optionalText(value.paymentAccountRef),
+    paymentAccountRef: optionalText(value.paymentAccountRef ?? undefined),
     effectiveFrom: optionalText(value.effectiveFrom),
   };
 }

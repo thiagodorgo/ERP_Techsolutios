@@ -62,6 +62,7 @@
     "number": "Número",
     "operator": "Operador",
     "party_id": "Pessoa",
+    "payment_account_ref": "Conta de repasse",
     "percentage": "Percentual",
     "phone": "Telefone",
     "plate": "Placa",
@@ -175,7 +176,8 @@
       "exige": [
         "yard_id",
         "display_name",
-        "effective_from"
+        "effective_from",
+        "payment_account_ref"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/payouts/payout.service.ts",
@@ -186,10 +188,7 @@
       "rotas": [
         "POST /api/v1/payouts/yards/:yardId/recipients"
       ],
-      "falta": {
-        "bloco": "B-LEG-M05-01",
-        "nota": "a conta de pagamento é opcional ao criar: o recebedor nasce pendente e não recebe repasse até a confirmação, que a exige; falta o dono dizer se a conta passa a ser exigida já na criação"
-      }
+      "falta": null
     },
     "payoutRule": {
       "classe": "FILHO",

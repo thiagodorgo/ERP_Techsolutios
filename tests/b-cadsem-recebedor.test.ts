@@ -11,6 +11,6 @@ test.before(async () => { await getMemoryUserAccessScopeStoreForTests().replace(
 test("recebedor nasce com vigência explícita", async () => {
   const service = new PayoutService(new InMemoryPayoutRepository());
   await assert.rejects(service.createRecipient(actor, { yardId, displayName: "Recebedor" }), { reason: "payout_recipient_vigency_required", statusCode: 422 });
-  const recipient = await service.createRecipient(actor, { yardId, displayName: "Recebedor", effectiveFrom: "2026-01-01T00:00:00Z" });
+  const recipient = await service.createRecipient(actor, { yardId, displayName: "Recebedor", paymentAccountRef: "conta-sintetica", effectiveFrom: "2026-01-01T00:00:00Z" });
   assert.equal(recipient.effectiveFrom?.toISOString(), "2026-01-01T00:00:00.000Z");
 });

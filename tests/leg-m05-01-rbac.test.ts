@@ -12,7 +12,7 @@ test("T-19: escopo de pátio impede cadastro em outro pátio", async () => {
   const repository = new InMemoryPayoutRepository();
 
   const service = new PayoutService(repository, () => new Date(), reader);
-  const allowed = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, displayName: "Recebedor" });
+  const allowed = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, displayName: "Recebedor", paymentAccountRef: "conta-sintetica" });
   assert.equal(allowed.yardId, yardId);
   assert.equal(allowed.tenantId, tenantId);
   assert.equal(allowed.displayName, "Recebedor");
@@ -144,7 +144,7 @@ test("T-12 HTTP: erro de percentual conserva 422 e não expõe o percentual de e
   const service = new PayoutService(new InMemoryPayoutRepository(), () => new Date(), {
     async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
   });
-  const recipient = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, displayName: "Recebedor" });
+  const recipient = await service.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, displayName: "Recebedor", paymentAccountRef: "conta-sintetica" });
   const error = await service.createDraftRule(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, scope: "YARD", recipientId: recipient.id, percentage: "segredo", reason: "teste" }).then(() => null, (e: unknown) => e);
   assert.ok(error);
   let status = 0;
@@ -219,7 +219,7 @@ test("T-19: fábrica de memória usa concessão gravada e compartilha o reposit�
   await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: actor.tenantId, userId: actor.userId,
     actorUserId: actor.userId, scopes: [{ scopeType: "YARD", resourceId: yardId }] });
   const first = await createMemoryPayoutService();
-  const recipient = await first.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, displayName: "Recebedor" });
+  const recipient = await first.createRecipient(actor, { effectiveFrom: "2026-01-01T00:00:00.000Z", yardId, displayName: "Recebedor", paymentAccountRef: "conta-sintetica" });
   const second = await createMemoryPayoutService();
   assert.deepEqual((await second.listRecipients(actor, yardId)).map((row) => row.id), [recipient.id]);
   await assert.rejects(second.listRecipients(actor, otherYard), (error: unknown) =>

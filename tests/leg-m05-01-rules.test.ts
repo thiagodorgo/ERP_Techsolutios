@@ -82,6 +82,7 @@ test("T-08: campos mortos do legado não ativam nem importam regra operacional",
   const recipient = await service.createRecipient(user, { effectiveFrom: "2026-01-01T00:00:00Z",
     yardId,
     displayName: "Recebedor sintético",
+    paymentAccountRef: "conta-sintetica",
   });
 
   const draft = await service.createDraftRule(user, {

@@ -25,7 +25,7 @@ test("T-60/T-82: repasse com vigência e perfil com recebedor confirmado do pró
     const service = new PayoutService(new RlsPrismaPayoutRepository(role.client));
     await assert.rejects(service.createRecipient(actor, { yardId: yardA, displayName: "Sem vigência" }), { statusCode: 422, reason: "payout_recipient_vigency_required" });
     const other = await service.createRecipient(actor, { yardId: yardB, displayName: "Outro", effectiveFrom: "2026-01-01", paymentAccountRef: "conta" });
-    await assert.rejects(service.createRecipient(actor, { yardId: yardB, displayName: "Outro", effectiveFrom: "2026-01-01" }), { statusCode: 409, reason: "payout_recipient_name_exists" });
+    await assert.rejects(service.createRecipient(actor, { yardId: yardB, displayName: "Outro", paymentAccountRef: "conta-sintetica", effectiveFrom: "2026-01-01" }), { statusCode: 409, reason: "payout_recipient_name_exists" });
     await service.confirmRecipientAccount(actor, other.id);
     const ruleInput = { yardId: yardB, recipientId: other.id, scope: "YARD" as const, percentage: "10", reason: "Vigência expressa" };
     const noRules = { tenant_id: tenantId, yard_id: yardB };
@@ -36,7 +36,7 @@ test("T-60/T-82: repasse com vigência e perfil com recebedor confirmado do pró
     const stored = await db.payoutRule.findUniqueOrThrow({ where: { id: draft.id } });
     assert.equal(stored.status, "DRAFT");
     assert.deepEqual(stored.effective_from, date);
-    const pending = await service.createRecipient(actor, { yardId: yardA, displayName: "Pendente", effectiveFrom: "2026-01-01" });
+    const pending = await service.createRecipient(actor, { yardId: yardA, displayName: "Pendente", paymentAccountRef: "conta-sintetica", effectiveFrom: "2026-01-01" });
     const publish = (recipientId: string) => service.publishYardPayoutProfile(actor, { yardId: yardA, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId, percentage: "100" }] });
     await assert.rejects(publish(other.id), { reason: "payout_share_recipient_out_of_yard", statusCode: 422 });
     await assert.rejects(publish(pending.id), { reason: "payout_share_recipient_not_confirmed", statusCode: 422 });

@@ -61,19 +61,33 @@ test("T-12/T-19P: sessão real, pátio persistido e rollback de auditoria pela r
     const orgFinance = await novaPessoa(h, tenantId, "finance", "empresa");
     const call = (who: typeof finance, method: string, yardId: string, suffix: string, body?: Record<string, unknown>) =>
       requestJson(h.baseUrl, `/api/v1/payouts/yards/${yardId}${suffix}`, { method, headers: who.headers, ...(body ? { body } : {}) });
-    const snapshot = async () => ({
-      recipients: await h.admin.payoutRecipient.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
-      audits: await h.admin.auditLog.findMany({ where: { tenant_id: tenantId, action: { startsWith: "payout_" } }, orderBy: { id: "asc" } }),
+    const snapshot = async (organization = tenantId) => ({
+      recipients: await h.admin.payoutRecipient.findMany({ where: { tenant_id: organization }, orderBy: { id: "asc" } }),
+      audits: await h.admin.auditLog.findMany({ where: { tenant_id: organization, action: { startsWith: "payout_" } }, orderBy: { id: "asc" } }),
     });
     const initial = await snapshot();
+    const foreignInitial = await snapshot(otherTenant);
+    const missing = await call(finance, "POST", first, "/recipients", {
+      displayName: "Sem conta",
+      effectiveFrom: "2026-01-01",
+    });
+    assert.equal(missing.status, 422);
+    assert.equal(missing.body.error?.reason, "payment_account_required");
+    assert.ok(missing.body.error && "fields" in missing.body.error);
+    assert.deepEqual(missing.body.error.fields, ["paymentAccountRef"]);
     assert.equal((await call(manager, "GET", first, "/recipients")).status, 200);
     assert.equal((await call(operator, "GET", first, "/recipients")).status, 403);
     for (const yardId of [second, foreign]) {
-      const denied = await call(finance, "POST", yardId, "/recipients", { displayName: "Não gravar" });
+      const denied = await call(finance, "POST", yardId, "/recipients", {
+        displayName: "Não gravar",
+        effectiveFrom: "2026-01-01",
+        paymentAccountRef: "conta-sintetica",
+      });
       assert.equal(denied.status, 404);
       assert.equal(denied.body.error?.reason, "not_found");
     }
     assert.deepEqual(await snapshot(), initial);
+    assert.deepEqual(await snapshot(otherTenant), foreignInitial);
     assert.equal((await call(orgFinance, "GET", second, "/recipients")).status, 200);
     for (const mode of ["before", "after"] as const) {
       failure = mode;
