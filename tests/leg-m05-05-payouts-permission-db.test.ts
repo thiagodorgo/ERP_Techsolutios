@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -37,16 +38,18 @@ for (const role of AUTHORIZED_ROLES) {
   });
 }
 
-test("T-10 db: chave única e concessões nominais após migrate deploy", { timeout: 120_000 }, async () => {
+test("T-10 db: chave única após migrate deploy e concessões nominais após provisionar RBAC", { timeout: 120_000 }, async () => {
   const db = await connectMigratedDatabase();
   try {
     const keys = await db.permission.findMany({ where: { key: RECONCILE }, select: { key: true } });
     assert.deepEqual(keys, [{ key: RECONCILE }]);
-    const grants = await db.rolePermission.findMany({
-      where: { permission: { key: RECONCILE }, role: { tenant_id: null } },
-      select: { role: { select: { key: true } } },
-    });
-    assert.deepEqual(grants.map(({ role }) => role.key).sort(), [...AUTHORIZED_ROLES]);
+    const unexpectedRoles = (await reconcileRoleKeys(db)).filter(
+      (key) => !AUTHORIZED_ROLES.some((role) => role === key),
+    );
+    assert.deepEqual(unexpectedRoles, []);
+
+    provisionRbac();
+    assert.deepEqual(await reconcileRoleKeys(db), [...AUTHORIZED_ROLES]);
   } finally {
     await db.$disconnect();
   }
@@ -121,6 +124,7 @@ test("T-10 db: sessão persistida exige as duas permissões para decidir M05_E07
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
   process.env.LOG_LEVEL = "silent";
   process.env.JWT_SECRET ||= "dev-only-change-me";
+  provisionRbac();
   const h = await montarSessaoReal(databaseUrl());
   try {
     const { tenantId, userId: fixtureOwner } = await novaOrganizacao(h, "payouts-reconcile");
@@ -143,11 +147,7 @@ test("T-10 db: sessão persistida exige as duas permissões para decidir M05_E07
     });
     assert.equal(m14.length, 3);
     const reconcile = await h.admin.permission.findUniqueOrThrow({ where: { key: RECONCILE } });
-    const migratedGrants = await h.admin.rolePermission.findMany({
-      where: { permission_id: reconcile.id, role: { tenant_id: null } },
-      select: { role: { select: { key: true } } },
-    });
-    const migratedRoles = new Set(migratedGrants.map(({ role }) => role.key));
+    const provisionedRoles = new Set(await reconcileRoleKeys(h.admin));
     const scenarios = [
       { role: "tenant_admin", m14: true, status: 200 },
       { role: "finance", m14: true, status: 200 },
@@ -168,7 +168,7 @@ test("T-10 db: sessão persistida exige as duas permissões para decidir M05_E07
         const persistedRole = await h.admin.role.findFirstOrThrow({ where: { tenant_id: tenantId, key: role } });
         const inherited = m14.filter(({ key }) => key !== M14_RESOLVE || role !== "finance");
         const permissionIds = inherited.map(({ id }) => id);
-        if (migratedRoles.has(role)) permissionIds.push(reconcile.id);
+        if (provisionedRoles.has(role)) permissionIds.push(reconcile.id);
         await h.admin.rolePermission.createMany({
           data: permissionIds.map((permission_id) => ({ role_id: persistedRole.id, permission_id })),
           skipDuplicates: true,
@@ -246,6 +246,23 @@ test("T-10 db: sessão persistida exige as duas permissões para decidir M05_E07
 function databaseUrl(): string {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório para T-10 db");
   return process.env.DATABASE_URL;
+}
+
+function provisionRbac(): void {
+  execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], {
+    cwd: new URL("..", import.meta.url),
+    env: { ...process.env, DATABASE_URL: databaseUrl() },
+    stdio: "pipe",
+    timeout: 90_000,
+  });
+}
+
+async function reconcileRoleKeys(db: PrismaClient): Promise<string[]> {
+  const grants = await db.rolePermission.findMany({
+    where: { permission: { key: RECONCILE }, role: { tenant_id: null } },
+    select: { role: { select: { key: true } } },
+  });
+  return grants.map(({ role }) => role.key).sort();
 }
 
 async function connectMigratedDatabase() {
