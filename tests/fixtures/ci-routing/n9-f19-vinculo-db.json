@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-f19-vinculo-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica vínculos, publicação e autorização fiscal nas portas operadas pelo papel de aplicação."
+}

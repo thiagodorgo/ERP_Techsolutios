@@ -15,7 +15,7 @@ export function toFiscalConfigurationDto(configuration: FiscalConfiguration) {
 }
 
 export function toServiceDto(item: FiscalServiceClassification) {
-  return { id: item.id, branchId: item.branchId, allBranches: item.allBranches ?? !item.branchId, serviceCode: item.serviceCode, nationalServiceCode: item.nationalServiceCode, municipalServiceCode: item.municipalServiceCode, cnaeCode: item.cnaeCode, description: item.description, isWithheld: item.isWithheld, isCte: item.isCte, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, needsCompletion: (item.legacyDuplicate === true && item.status !== "RETIRED") || !item.serviceCode || !item.description || !item.effectiveFrom, createdBy: item.createdBy, createdAt: item.createdAt.toISOString() };
+  return { id: item.id, branchId: item.branchId, allBranches: item.allBranches ?? !item.branchId, serviceCode: item.serviceCode, nationalServiceCode: item.nationalServiceCode, municipalServiceCode: item.municipalServiceCode, serviceMunicipalityCode: item.serviceMunicipalityCode ?? null, municipalSourceRef: item.municipalSourceRef ?? null, approvedBy: item.approvedBy, approvedAt: item.approvedAt?.toISOString(), cnaeCode: item.cnaeCode, description: item.description, isWithheld: item.isWithheld, isCte: item.isCte, status: item.status, effectiveFrom: item.effectiveFrom, effectiveTo: item.effectiveTo, needsCompletion: (item.legacyDuplicate === true && item.status !== "RETIRED") || !item.serviceCode || !item.description || !item.effectiveFrom, createdBy: item.createdBy, createdAt: item.createdAt.toISOString() };
 }
 
 export function toTaxRuleDto(item: FiscalTaxRule) {

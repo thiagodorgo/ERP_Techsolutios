@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
 
 import type {
+  FiscalActor,
   FiscalConfiguration,
   FiscalServiceClassification,
   FiscalTaxRule,
   TenantFiscalSetting,
 } from "./fiscal.types.js";
 import { FiscalError } from "./fiscal.types.js";
+import type { ClassificationChange } from "./fiscal-charge-link.js";
 
-export type CreateServiceClassificationInput = Omit<FiscalServiceClassification, "id" | "status" | "legacyDuplicate" | "createdAt">;
+export type CreateServiceClassificationInput = Omit<FiscalServiceClassification, "id" | "status" | "legacyDuplicate" | "createdAt" | "approvedBy" | "approvedAt" | "serviceMunicipalityCode" | "municipalSourceRef">;
 export type CreateTaxRuleInput = Omit<FiscalTaxRule, "id" | "status" | "legacyDuplicate" | "approvedBy" | "approvedAt" | "createdAt">;
 export type CreateIssuerSettingInput = Omit<TenantFiscalSetting, "id" | "status" | "createdAt">;
 
@@ -31,6 +33,7 @@ export class InMemoryFiscalRepository implements FiscalRepository {
   private readonly taxRules: FiscalTaxRule[] = [];
   private readonly issuerSettings: TenantFiscalSetting[] = [];
   private readonly groupSources = new Map<string, string>();
+  private readonly linkAudit: Array<{ actor: FiscalActor; action: string; id: string; data: object }> = [];
 
   constructor(private readonly groupMemberships: readonly FiscalGroupMembership[] = []) {}
 
@@ -82,7 +85,25 @@ export class InMemoryFiscalRepository implements FiscalRepository {
     return record;
   }
 
+  changeMunicipalClassification(actor: FiscalActor, id: string, change: ClassificationChange): FiscalServiceClassification {
+    const index = this.services.findIndex((item) => item.tenantId === actor.tenantId && item.id === id);
+    const current = this.services[index];
+    if (!current) throw new FiscalError(404, "NOT_FOUND", "not_found", "Fiscal configuration resource was not found.");
+    const active = "approvedAt" in change;
+    const updated: FiscalServiceClassification = active
+      ? { ...current, status: "ACTIVE", approvedBy: actor.userId, approvedAt: change.approvedAt }
+      : { ...current, ...change };
+    this.recordLinkAudit(actor, active ? "fiscal.service_classification.activated" : "fiscal.service_classification.municipal_evidence_recorded", id, change);
+    this.services[index] = updated;
+    return updated;
+  }
+
+  recordLinkAudit(actor: FiscalActor, action: string, id: string, data: object): void {
+    this.linkAudit.push({ actor, action, id, data });
+  }
+
   reset(): void {
+    this.linkAudit.length = 0;
     this.services.length = 0;
     this.taxRules.length = 0;
     this.issuerSettings.length = 0;

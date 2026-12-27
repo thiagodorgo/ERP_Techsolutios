@@ -23,6 +23,10 @@ export type FiscalServiceClassification = {
   readonly serviceCode: string;
   readonly nationalServiceCode?: string;
   readonly municipalServiceCode?: string;
+  readonly serviceMunicipalityCode?: string;
+  readonly municipalSourceRef?: string;
+  readonly approvedBy?: string;
+  readonly approvedAt?: Date;
   readonly cnaeCode?: string;
   readonly description: string;
   readonly isWithheld: boolean;

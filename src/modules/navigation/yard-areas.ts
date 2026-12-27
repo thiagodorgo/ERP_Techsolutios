@@ -697,6 +697,16 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /fiscal/tax-rules",
   ]),
   ...area({
+    area: "regras-fiscais", class: "SEPARA", owner: null,
+    reach: ["fiscal_config:manage"],
+    evidence: "tests/n9-f19-vinculo-db.test.ts",
+  }, [
+    "GET /fiscal/yards/:yardId/charge-service-links",
+    "PUT /fiscal/yards/:yardId/charge-service-links",
+    "PUT /fiscal/service-classifications/:classificationId/municipal-evidence",
+    "POST /fiscal/service-classifications/:classificationId/activate",
+  ]),
+  ...area({
     area: "compras", class: "SEPARA", owner: null,
     reach: [
       "purchase_orders:approve", "purchase_orders:create", "purchase_orders:read", "purchase_orders:update",

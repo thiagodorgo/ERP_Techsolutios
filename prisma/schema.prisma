@@ -2447,6 +2447,7 @@ model CycleCountEntry {
 }
 
 model ServiceCatalog {
+  fiscal_charge_service_links FiscalChargeServiceLink[]
   id                                    String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                             String                @db.Uuid
   name                                  String
@@ -3687,6 +3688,7 @@ model TenantSetting {
 // B-LEG-M07-01 — classificação fiscal versionada de serviço. Linhas importadas nascem DRAFT;
 // nenhuma classificação antiga fica operacional sem aprovação fiscal explícita.
 model FiscalServiceClassification {
+  fiscal_charge_service_links FiscalChargeServiceLink[]
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String    @db.Uuid
   branch_id              String?   @db.Uuid
@@ -3695,6 +3697,8 @@ model FiscalServiceClassification {
   service_code           String
   national_service_code  String?
   municipal_service_code String?
+  service_municipality_code String?
+  municipal_source_ref   String?
   cnae_code              String?
   description            String
   is_withheld            Boolean   @default(false)
@@ -3716,6 +3720,23 @@ model FiscalServiceClassification {
   @@index([tenant_id, service_code, effective_from], map: "fiscal_service_classifications_tenant_service_effective_idx")
     fiscal_documents       FiscalDocument[]
 @@map("fiscal_service_classifications")
+}
+
+model FiscalChargeServiceLink {
+  id                 String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String                      @db.Uuid
+  yard_id            String                      @db.Uuid
+  kind               String
+  service_catalog_id String?                     @db.Uuid
+  classification_id  String                      @db.Uuid
+  yard               Yard                        @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_charge_service_links_tenant_yard_fkey")
+  service_catalog    ServiceCatalog?              @relation(fields: [tenant_id, service_catalog_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_charge_service_links_tenant_catalog_fkey")
+  classification     FiscalServiceClassification @relation(fields: [tenant_id, classification_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_charge_service_links_tenant_classification_fkey")
+
+  // As duas chaves únicas parciais são mantidas em SQL.
+  @@index([tenant_id, classification_id], map: "fiscal_charge_service_links_classification_idx")
+  @@index([tenant_id, service_catalog_id], map: "fiscal_charge_service_links_service_idx")
+  @@map("fiscal_charge_service_links")
 }
 
 // Saldo derivado mantido exclusivamente pelos gatilhos da F19.
@@ -4853,6 +4874,7 @@ model MobileEvidence {
 // no banco). tenant_id 1º em todo índice; RLS ENABLE+FORCE+policy na migração.
 model Yard {
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
+  fiscal_charge_service_links FiscalChargeServiceLink[]
   id                   String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id            String            @db.Uuid
   branch_id            String?           @db.Uuid
