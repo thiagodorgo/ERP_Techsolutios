@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -27,6 +28,7 @@ async function seedEligibleRepository() {
   resetImpoundRuntimeForTests();
   resetAuctionRuntimeForTests();
   const tenantId = randomUUID();
+  const enteredAt = new Date();
   const impound = getMemoryImpoundRepositoryForTests();
   const auction = getMemoryAuctionRepositoryForTests();
   const opened = await impound.openFromRemovalAtomic({
@@ -35,7 +37,7 @@ async function seedEligibleRepository() {
     profileId: randomUUID(),
     originAuthority: "Autoridade solicitante",
     unidentifiedReason: "Identificação em apuração",
-    completedAt: new Date("2026-01-01T12:00:00.000Z"),
+    completedAt: enteredAt,
     actorId: undefined,
   });
   await impound.applyTransition({
@@ -45,7 +47,7 @@ async function seedEligibleRepository() {
     to: "RECEPTION",
     setEnteredAt: true,
     setFrozenAt: false,
-    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date("2026-01-01T12:00:00.000Z"), actorId: undefined },
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
   });
   for (const [from, to] of [
     ["RECEPTION", "ACTIVE_CUSTODY"],
@@ -102,9 +104,10 @@ async function seedResaleRepository() {
   resetImpoundRuntimeForTests();
   resetAuctionRuntimeForTests();
   const tenantId = randomUUID();
+  const enteredAt = new Date();
   const impound = getMemoryImpoundRepositoryForTests();
   const auction = getMemoryAuctionRepositoryForTests();
-  const opened = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade solicitante", unidentifiedReason: "Identificação em apuração", completedAt: new Date("2026-01-01T12:00:00.000Z"), actorId: undefined });
+  const opened = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade solicitante", unidentifiedReason: "Identificação em apuração", completedAt: enteredAt, actorId: undefined });
   await impound.applyTransition({
     tenantId: tenantId,
     processId: opened.id,
@@ -112,7 +115,7 @@ async function seedResaleRepository() {
     to: "RECEPTION",
     setEnteredAt: true,
     setFrozenAt: false,
-    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: new Date("2026-01-01T12:00:00.000Z"), actorId: undefined },
+    event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
   });
   for (const [from, to] of [["RECEPTION", "ACTIVE_CUSTODY"], ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE"]] as const) {
     await impound.applyTransition({ tenantId, processId: opened.id, expectedFrom: from, to, setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from, to, reason: null }, occurredAt: new Date(), actorId: undefined } });
@@ -122,7 +125,7 @@ async function seedResaleRepository() {
   await auction.setAppraisalAtomic({ ...base, roundNumber: 1, appraisalAmount: "10000.00", minBidAmount: "5000.00" });
   await auction.prepareAuctionAtomic({ ...base, expectedFrom: "AUCTION_ELIGIBLE", roundNumber: 1, occurredAt: new Date() });
   await auction.lotAuctionAtomic({ ...base, expectedFrom: "AUCTION_PREP", roundNumber: 1, occurredAt: new Date() });
-  await auction.recordSaleAtomic({ ...base, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "8000.00", saleNoteReference: "NOTA-1", occurredAt: new Date() });
+  await auction.recordSaleAtomic({ ...base, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "8000.00", auctionOn: localDateStr(new Date(), "America/Sao_Paulo"), saleNoteReference: "NOTA-1", occurredAt: new Date() });
   await auction.defaultAuctionAtomic({ ...base, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
   await auction.registerEdictAtomic({ ...base, roundNumber: 3, classification: "CONSERVED", edictReference: "EDITAL-3", publishedAt: new Date("2026-02-02T12:00:00.000Z"), businessDays: 15, occurredAt: new Date() });
   await auction.setAppraisalAtomic({ ...base, roundNumber: 3, appraisalAmount: "9000.00", minBidAmount: "4500.00" });
@@ -261,6 +264,7 @@ test("RV24 · rodada deserta não pode ser reavaliada durante a revenda; a rodad
     winnerRef: "Arrematante",
     soldAmount: "8000.00",
     saleNoteReference: "NOTA-2",
+    auctionOn: localDateStr(new Date(), "America/Sao_Paulo"),
     occurredAt: new Date(),
   });
   await ctx.auction.defaultAuctionAtomic({
@@ -409,6 +413,7 @@ test("RV26 · avaliação de rodada com resultado é recusada no elegível, na p
     winnerRef: "Arrematante",
     soldAmount: "8000.00",
     saleNoteReference: "NOTA-2",
+    auctionOn: localDateStr(new Date(), "America/Sao_Paulo"),
     occurredAt: new Date(),
   });
   await ctx.auction.defaultAuctionAtomic({

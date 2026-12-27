@@ -208,6 +208,7 @@ export type AuctionAttempt = {
   readonly externalRef?: string;
   readonly debtSnapshotAmount?: string; // balance da dívida no instante do arremate (Decimal(12,2) string)
   readonly debtSnapshotAt?: Date;
+  readonly auctionedOn?: string;
   readonly recordedBy?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -396,9 +397,9 @@ export type RecordSaleInput = {
   readonly lotNumber?: string;
   readonly externalRef?: string;
   readonly origin?: string; // MANUAL|FILE_IMPORT|LEGACY_IMPORT; default MANUAL
-  readonly chargeBasis: ReleaseChargeBasis; // base de cobrança congelada no arremate
-  readonly debtSnapshotAmount: string; // fotografia do saldo no arremate (Decimal(12,2) string)
-  readonly debtSnapshotAt: Date; // = saleOccurredAt
+  readonly auctionOn?: string; // data informada; pode ser completada pelo evento
+  readonly acceptAuctionDate?: boolean;
+  readonly saleStopAt?: Date; // corte calculado no serviço e revalidado sob a trava
   readonly actorId?: string;
   readonly occurredAt: Date;
 };

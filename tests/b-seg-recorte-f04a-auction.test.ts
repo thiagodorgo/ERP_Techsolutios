@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -144,7 +145,7 @@ const ACTIONS: readonly ActionCase[] = [
   { action: "setAppraisal", status: "AUCTION_ELIGIBLE", invoke: (s, a, id) => s.setAppraisal(a, id, { round_number: 1, appraisal_amount: "1000.00", min_bid_amount: "500.00" }) },
   { action: "prepareForAuction", status: "AUCTION_ELIGIBLE", invoke: (s, a, id) => s.prepareForAuction(a, id, { round_number: 1 }) },
   { action: "lotForAuction", status: "AUCTION_PREP", invoke: (s, a, id) => s.lotForAuction(a, id, { round_number: 1 }) },
-  { action: "recordSale", status: "LOTTED", invoke: (s, a, id) => s.recordSale(a, id, { round_number: 1, winner_ref: "W-1", sold_amount: "1000.00", sale_note_reference: "NF-1" }) },
+  { action: "recordSale", status: "LOTTED", invoke: (s, a, id) => s.recordSale(a, id, { round_number: 1, winner_ref: "W-1", sold_amount: "1000.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NF-1" }) },
   { action: "closeAuction", status: "AUCTIONED", invoke: (s, a, id) => s.closeAuction(a, id, { round_number: 1, payment_confirmed: true }) },
   { action: "defaultAuction", status: "AUCTIONED", invoke: (s, a, id) => s.defaultAuction(a, id, { round_number: 1 }) },
   { action: "reclaim", status: "LOTTED", invoke: (s, a, id) => s.reclaim(a, id, { reason: "reclamado pelo orgao", custody_seq: 0 }) },

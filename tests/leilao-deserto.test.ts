@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -114,6 +115,8 @@ const pathFor = (processId: string) => `/api/v1/impound-processes/${processId}/a
 
 test("LD1/LD2 · leilão sem lance depois do lote grava DESERTED, retorna ao pátio e fecha o período", async () => {
   const ctx = await seedLotted();
+  // Simula um lote anterior à mudança de regra.
+  await ctx.impound.openDailySuspension(ctx.tenantId, ctx.processId, new Date("2026-01-01T12:00:00.000Z"), "AUCTION");
   const beforeEvents = await ctx.impound.listEvents(ctx.tenantId, ctx.processId);
   await withApp(async (baseUrl) => {
     const response = await call(baseUrl, pathFor(ctx.processId), ctx.tenantId, { round_number: 1, custody_seq: ctx.custodySeq, notes: "Sem lance" });
@@ -169,7 +172,7 @@ test("LD5/LD6 · recusa rodada diferente, resultado existente e leitura ausente/
 
 test("LD5 · revenda pendente recusa a rodada com resultado e uma rodada que não está em lote", async () => {
   const ctx = await seedLotted();
-  await ctx.auction.recordSaleAtomic({ ...ctx.base, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "REF-NEUTRA", soldAmount: "8000.00", saleNoteReference: "NOTA-1", occurredAt: new Date() });
+  await ctx.auction.recordSaleAtomic({ ...ctx.base, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "REF-NEUTRA", soldAmount: "8000.00", auctionOn: localDateStr(new Date(), "America/Sao_Paulo"), saleNoteReference: "NOTA-1", occurredAt: new Date() });
   await ctx.auction.defaultAuctionAtomic({ ...ctx.base, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
   const state = await ctx.auction.getState(ctx.tenantId, ctx.processId);
   await withApp(async (baseUrl) => {
@@ -231,7 +234,7 @@ test("LD15 · inadimplência tardia usa somente rodada nova", async () => {
   }
   await ctx.auction.prepareAuctionAtomic({ ...ctx.base, expectedFrom: "AUCTION_ELIGIBLE", roundNumber: 2, occurredAt: new Date() });
   await ctx.auction.lotAuctionAtomic({ ...ctx.base, expectedFrom: "AUCTION_PREP", roundNumber: 2, occurredAt: new Date() });
-  await ctx.auction.recordSaleAtomic({ ...ctx.base, expectedFrom: "LOTTED", roundNumber: 2, winnerRef: "REF-NEUTRA", soldAmount: "8000.00", saleNoteReference: "NOTA-2", occurredAt: new Date() });
+  await ctx.auction.recordSaleAtomic({ ...ctx.base, expectedFrom: "LOTTED", roundNumber: 2, winnerRef: "REF-NEUTRA", soldAmount: "8000.00", auctionOn: localDateStr(new Date(), "America/Sao_Paulo"), saleNoteReference: "NOTA-2", occurredAt: new Date() });
   await assert.rejects(
     () => ctx.auction.defaultAuctionAtomic({ ...ctx.base, expectedFrom: "AUCTIONED", roundNumber: 1, occurredAt: new Date() }),
     (error: unknown) => (error as { reason?: string }).reason === "default_round_not_new",

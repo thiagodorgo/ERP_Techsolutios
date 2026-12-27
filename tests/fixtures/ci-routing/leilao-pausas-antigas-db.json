@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-pausas-antigas-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere no PostgreSQL a correção das pausas de leilão por organização, a preservação do histórico e a repetição sem alterações."
+}

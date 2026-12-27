@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -28,7 +29,7 @@ if (!connectionString) {
   process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
 
   type Org = { tenantId: string; userId: string; profileId: string; yardId: string; headers: Record<string, string> };
-  type Sale = { round_number: number; sold_amount?: string; winner_ref?: string; sale_note_reference?: string };
+  type Sale = { round_number: number; auction_on?: string; sold_amount?: string; winner_ref?: string; sale_note_reference?: string };
   type Answer = { kind: "nova" | "repetida" | "recusada"; code?: string; changed?: string[]; text: string; file?: string };
   type Door = "venda" | "lista" | "arquivo";
 
@@ -40,7 +41,7 @@ if (!connectionString) {
     if (harness) await desmontarSessaoReal(harness);
   });
 
-  const sale = (change: Partial<Sale> = {}): Sale => ({ round_number: 1, sold_amount: "80000.00", winner_ref: WINNER, sale_note_reference: NOTE, ...change });
+  const sale = (change: Partial<Sale> = {}): Sale => ({ round_number: 1, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sold_amount: "80000.00", winner_ref: WINNER, sale_note_reference: NOTE, ...change });
 
   async function newOrg(label: string): Promise<Org> {
     const h = await mounted();
@@ -118,7 +119,7 @@ if (!connectionString) {
     const { admin } = await mounted();
     const [event] = await admin.$queryRaw<Array<{ id: string }>>`
       INSERT INTO auction_events (tenant_id, name, auction_on, status, version, client_action_id, created_by, updated_by)
-      VALUES (${org.tenantId}::uuid, 'Leilão Sintético', (now() + interval '10 day')::date, 'DRAFT', 1, gen_random_uuid(), ${org.userId}::uuid, ${org.userId}::uuid) RETURNING id`;
+      VALUES (${org.tenantId}::uuid, 'Leilão Sintético', ${localDateStr(new Date(), "America/Sao_Paulo")}::date, 'DRAFT', 1, gen_random_uuid(), ${org.userId}::uuid, ${org.userId}::uuid) RETURNING id`;
     await admin.$executeRaw`
       INSERT INTO auction_lots (tenant_id, event_id, process_id, status, created_by, updated_by)
       VALUES (${org.tenantId}::uuid, ${event!.id}::uuid, ${processId}::uuid, 'PLANNED', ${org.userId}::uuid, ${org.userId}::uuid)`;
@@ -129,7 +130,7 @@ if (!connectionString) {
   function csv(processId: string, outcome: string, body: Sale, extra: Record<string, string> = {}): string {
     const line: Record<string, string> = {
       outcome, round_number: String(body.round_number), sold_amount: body.sold_amount ?? "", winner_ref: body.winner_ref ?? "", sale_note_reference: body.sale_note_reference ?? "",
-      process_id: processId, lot_number: `L-${++files}`, ...extra,
+      process_id: processId, auction_on: body.auction_on ?? "", lot_number: `L-${++files}`, ...extra,
     };
     return `${Object.keys(line).join(",")}\n${Object.values(line).join(",")}\n`;
   }
@@ -293,15 +294,15 @@ if (!connectionString) {
     }
   });
 
-  test("resultado: data do leilao preenchida e recusada nas tres portas", async () => {
+  test("resultado: data diferente sem aceite e recusada nas tres portas", async () => {
     const org = await newOrg("v1-data");
     const processId = await lottedProcess(org);
     const eventId = await eventWith(org, processId);
     const before = await snapshot(org, processId);
     for (const door of ["venda", "lista", "arquivo"] as const) {
       for (const name of ["auction_on", "Data do leilão"]) {
-        const answer = await send(door, org, processId, eventId, sale(), "SOLD", { [name]: "2026-12-20" });
-        assert.deepEqual([answer.kind, answer.code], ["recusada", door === "venda" ? "422 auction_date_not_accepted" : "AUCTION_DATE_NOT_ACCEPTED"], answer.text);
+        const answer = await send(door, org, processId, eventId, sale({ auction_on: undefined }), "SOLD", { [name]: localDateStr(new Date(Date.now() - MS_PER_DAY), "America/Sao_Paulo") });
+        assert.deepEqual([answer.kind, answer.code], ["recusada", door === "venda" ? "422 auction_date_differs" : "AUCTION_DATE_DIFFERS"], answer.text);
       }
     }
     assert.deepEqual(await snapshot(org, processId), before, "nada gravado");

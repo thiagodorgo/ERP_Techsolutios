@@ -7,7 +7,7 @@ import { canReadBranchResource, canWriteBranchResource, resolveReadableBranchRes
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 import { getMemoryVehicleTypeRepositoryForTests } from "../vehicle-types/vehicle-types.service.js";
 import { ChargeError, type AccrueProcessResult, type ChargeStatement, type ReleaseChargeState } from "../charging/charge.types.js";
-import { createMemoryChargeService } from "../charging/charge.service.js";
+import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
 import { verifyChain, type VerifyChainResult } from "../impound/impound.hashchain.js";
 import { isNotificationTrailComplete } from "../impound/impound.notifications.js";
 import type { ProcessNotification } from "../impound/impound.notifications.types.js";
@@ -33,8 +33,9 @@ import { auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, is
 import { InMemoryAuctionEventRepository, auctionLotProcessNotFound, type AuctionEventRepository } from "./auction.repository.js";
 import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem } from "./auction.types.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
-import { assertNoAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
-import { assertSecondPerson, findActiveSale, isSaleAuthor, resolveSecondPerson, LOT_NOT_IN_EVENT_MESSAGE, type AuctionEventLotRef } from "./auction.repository.js";
+import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn } from "./auction-daily-stop.js";
+import { readAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
+import { assertSecondPerson, findActiveSale, isSaleAuthor, resolveSecondPerson, LOT_NOT_IN_EVENT_MESSAGE, saleDailiesUnpostable, type AuctionEventLotRef, type AuctionSaleAccrual } from "./auction.repository.js";
 import { parseSamePersonReason } from "../release/release-approval.js";
 import { createMemoryNotificationService as createMemoryRecipientNotificationService } from "../notifications/notification.service.js";
 import type { CreateNotificationInput } from "../notifications/notification.types.js";
@@ -77,7 +78,7 @@ export type AuctionProfilePort = (tenantId: string, processId: string) => Promis
 export type AuctionNotificationsPort = (tenantId: string, processId: string) => Promise<readonly ProcessNotification[]>;
 export type AuctionVerifyChainPort = (tenantId: string, processId: string) => Promise<VerifyChainResult | undefined>;
 export type AuctionActiveReleasePort = (tenantId: string, processId: string) => Promise<boolean>;
-export type AuctionCloseDailiesPort = (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<AccrueProcessResult>;
+export type AuctionCloseDailiesPort = AuctionSaleAccrual;
 export type AuctionChargeStatePort = (tenantId: string, processId: string, now: Date) => Promise<ReleaseChargeState | undefined>;
 export type AuctionGetStatementPort = (tenantId: string, processId: string, now: Date, userId: string) => Promise<ChargeStatement | undefined>;
 export type AuctionInspectionCompletePort = (tenantId: string, processId: string) => Promise<boolean>;
@@ -119,7 +120,7 @@ export class AuctionService {
     private readonly chargeState: AuctionChargeStatePort,
     private readonly inspectionComplete: AuctionInspectionCompletePort,
     private readonly removalPosted: AuctionRemovalPostedPort,
-    private readonly getStatement?: AuctionGetStatementPort,
+    _getStatement?: AuctionGetStatementPort,
     private readonly accessScopes?: UserAccessScopeReader,
     private readonly ownerArSummary?: AuctionOwnerArSummaryPort,
     private readonly notifySettledLots: SettledLotNotifier = notifySettledLotsAfterCommit,
@@ -553,7 +554,8 @@ export class AuctionService {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.assertAuctionProcessScope(actor, normalizedId);
     const roundNumber = parseRoundNumber(body.round_number ?? body.roundNumber);
-    assertNoAuctionDate(body);
+    const fileDate = readAuctionDate(body);
+    const acceptAuctionDate = body.accept_auction_date === true;
     const winnerRef = parseOptionalLabel(body.winner_ref ?? body.winnerRef, "winner_ref");
     const soldAmount = parseOptionalMoney(body.sold_amount ?? body.soldAmount, "sold_amount");
     const saleNoteReference = parseOptionalLabel(body.sale_note_reference ?? body.saleNoteReference, "sale_note_reference");
@@ -563,6 +565,12 @@ export class AuctionService {
     const existing = saved?.attempts.find((attempt) => attempt.roundNumber === roundNumber);
     if (saved && existing?.outcome === "SOLD") {
       assertSameSale(existing, saved.attempts, { soldAmount, winnerRef, saleNoteReference });
+      if (fileDate !== undefined && fileDate !== existing.auctionedOn) {
+        const linkedEvent = eventId ?? saved.edicts.find((edict) => edict.roundNumber === roundNumber)?.eventId;
+        const calendar = await this.repository.getSaleCalendar(actor.tenantId, normalizedId, linkedEvent);
+        const date = requireAuctionOn(calendar, fileDate, acceptAuctionDate, new Date());
+        assertSameRecordedAuctionDay(existing.auctionedOn, date);
+      }
       return { attempt: existing, created: false, status: saved.status };
     }
     const edict = await this.readRoundEdict(actor.tenantId, normalizedId, roundNumber);
@@ -580,34 +588,11 @@ export class AuctionService {
     if (saleCustodyGap) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", saleCustodyGap, "Custody documentation is incomplete for auction sale.");
     }
-    // Só em lote: se outra venda confirmou no meio, o congelamento já é o do arremate dela e não se desfaz.
-    const saleThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId, "LOTTED");
-    void saleThawed;
     const saleOccurredAt = new Date();
-    const saleClosing = await this.closeDailies(actor.tenantId, normalizedId, saleOccurredAt, actor.userId);
-    if (saleClosing.errors > 0) {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_daily_charges_unpostable", "Daily charges could not be posted for this process.");
-    }
-    const saleChargeState = await this.chargeState(actor.tenantId, normalizedId, saleOccurredAt);
-    if (!saleChargeState) {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_gate_unresolved", "Charge state could not be resolved for this process; retry.");
-    }
-    if (saleChargeState.dailyShortfall > 0) {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_daily_charges_missing", "Daily charges are still missing for this process; retry.");
-    }
-    // B-LEG-M06-04 §2.2: fotografia da dívida no arremate via getStatement(now=saleOccurredAt).
-    // Lido com o usuário REAL da requisição (nunca "system"): sem ator a cobrança recusa e a dívida
-    // seria gravada como 0,00 em silêncio — P-LEILAO-VENDA-DIVIDA-ZERO.
-    let debtSnapshotAmount = "0.00";
-    if (this.getStatement) {
-      const stmt = await this.getStatement(actor.tenantId, normalizedId, saleOccurredAt, actor.userId ?? "");
-      if (stmt) debtSnapshotAmount = stmt.balance;
-    }
-    const saleChargeBasis: ReleaseChargeBasis = {
-      expectedDailyCount: saleChargeState.nAccrueAtFreeze,
-      enteredAt: saleChargeState.enteredAt ?? null,
-      frozenAt: saleOccurredAt,
-    };
+    const calendar = await this.repository.getSaleCalendar(actor.tenantId, normalizedId, eventId ?? edict?.eventId);
+    const auctionOn = requireAuctionOn(calendar, fileDate, acceptAuctionDate, saleOccurredAt);
+    const { timezone } = calendar;
+    const saleStopAt = auctionDailyStop({ auctionOn, timezone });
     const lotNumber = typeof body.lot_number === "string" ? body.lot_number.trim() || undefined : undefined;
     const externalRef = typeof body.external_ref === "string" ? body.external_ref.trim() || undefined : undefined;
     const origin = typeof body.origin === "string" ? body.origin.trim() || "MANUAL" : "MANUAL";
@@ -623,11 +608,13 @@ export class AuctionService {
       lotNumber,
       externalRef,
       origin,
-      chargeBasis: saleChargeBasis,
-      debtSnapshotAmount,
-      debtSnapshotAt: saleOccurredAt,
+      auctionOn: fileDate,
+      acceptAuctionDate,
+      saleStopAt,
       actorId: actor.userId,
       occurredAt: saleOccurredAt,
+    }, this.closeDailies, (result) => {
+      if (result.errors > 0) throw saleDailiesUnpostable();
     });
   }
 
@@ -933,7 +920,6 @@ export class AuctionService {
           failedCount++;
           continue;
         }
-        assertNoAuctionDate(item);
         const roundNumber = parseRoundNumber(item.round_number ?? item.roundNumber);
         const lotId = typeof item.lot_id === "string" ? item.lot_id.trim() : undefined;
         const processId = typeof item.process_id === "string" ? item.process_id.trim() : typeof item.processId === "string" ? item.processId.trim() : undefined;
@@ -958,6 +944,8 @@ export class AuctionService {
           lot_number: item.lot_number,
           external_ref: item.external_ref,
           origin: item.origin ?? "MANUAL",
+          auction_on: readAuctionDate(item),
+          accept_auction_date: item.accept_auction_date,
         };
         await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
         let result: unknown;
@@ -1093,7 +1081,6 @@ export class AuctionService {
           await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: "OUTCOME_INVALID", errorReason: `Resultado inválido: "${outcome}"` });
           continue;
         }
-        assertNoAuctionDate(Object.fromEntries(headers.map((name, index) => [name, cols[index]])));
         const roundNumber = Number(getCol(cols, "round_number") ?? "0");
         if (!Number.isInteger(roundNumber) || roundNumber < 1) {
           rows.push({ row: lineNo, status: "REJECTED", code: "ROUND_INVALID", reason: "round_number deve ser inteiro >= 1." });
@@ -1123,6 +1110,8 @@ export class AuctionService {
           sold_amount: getCol(cols, "sold_amount"), winner_ref: getCol(cols, "winner_ref"),
           sale_note_reference: getCol(cols, "sale_note_reference"), lot_number: getCol(cols, "lot_number") || undefined,
           external_ref: externalRef || undefined, origin: "FILE_IMPORT",
+          auction_on: readAuctionDate(Object.fromEntries(headers.map((name, index) => [name, cols[index]]))),
+          accept_auction_date: getCol(cols, "accept_auction_date")?.toLowerCase() === "true",
         };
         targetProcessId = resolvedProcessId;
         await this.assertSameOutcome(actor.tenantId, resolvedProcessId, roundNumber, outcome as AuctionOutcome);
@@ -1328,6 +1317,11 @@ const memoryAuctionRepository = new InMemoryAuctionRepository(
   (tenantId, processId) => getMemoryReleaseRepositoryForTests().hasActiveRelease(tenantId, processId),
   (tenantId, processId, now) => memoryChargeService.getReleaseChargeState(tenantId, processId, now),
   getMemoryUserAccessScopeStoreForTests(),
+  {
+    repository: getMemoryChargeRepositoryForTests(),
+    accrue: (tenantId, processId, cutoff, actorId, excluded) =>
+      memoryChargeService.accrueProcess(tenantId, processId, cutoff, actorId, undefined, excluded),
+  },
 );
 const memoryChargeService = createMemoryChargeService();
 let defaultAuctionServicePromise: Promise<AuctionService> | undefined;
@@ -1354,18 +1348,14 @@ export function createMemoryAuctionService(): AuctionService {
     (tenantId, processId) => getMemoryNotificationRepositoryForTests().listNotifications({ tenantId, processId }),
     (tenantId, processId) => memoryVerifyChain(tenantId, processId),
     (tenantId, processId) => getMemoryReleaseRepositoryForTests().hasActiveRelease(tenantId, processId),
-    (tenantId, processId, now, actorId) => memoryChargeService.accrueProcess(tenantId, processId, now, actorId),
+    (tenantId, processId, now, actorId, excluded) => memoryChargeService.accrueProcess(tenantId, processId, now, actorId, undefined, excluded),
     (tenantId, processId, now) => memoryChargeService.getReleaseChargeState(tenantId, processId, now),
     createAuctionInspectionComplete(getMemoryImpoundRepositoryForTests(), getMemoryLegacyInspectionRepository()),
     async (tenantId, processId) => {
       const statement = await memoryChargeService.getStatement({ tenantId, userId: "system", roles: [], permissions: [] }, processId);
       return statement.lines.some((line) => line.kind === "REMOVAL");
     },
-    // B-LEG-M06-04: port para fotografia da dívida no arremate (memória)
-    async (tenantId, processId, now, userId) => {
-      const actor = { tenantId, userId, roles: [] as never[], permissions: [] as never[] };
-      return memoryChargeService.getStatement(actor, processId, now).catch(() => undefined);
-    },
+    undefined,
     getMemoryUserAccessScopeStoreForTests(),
     (tenantId, processId) => createMemoryNotificationService().dispatchService!.getOwnerArSummary(tenantId, processId),
   );
@@ -1445,12 +1435,7 @@ async function createPrismaAuctionService(): Promise<AuctionService> {
     (tenantId, processId, now) => charge.getReleaseChargeState(tenantId, processId, now),
     ports.inspectionComplete,
     ports.removalPosted,
-    // B-LEG-M06-04: port para fotografia da dívida no arremate — usuário REAL da requisição.
-    // Não engole o erro: sem ator a cobrança recusa e a venda gravaria 0,00 (P-LEILAO-VENDA-DIVIDA-ZERO).
-    async (tenantId, processId, now, userId) => {
-      const actor = { tenantId, userId, roles: [] as never[], permissions: [] as never[] };
-      return charge.getStatement(actor, processId, now);
-    },
+    undefined,
     new RlsUserAccessScopeRepository(prisma),
     (tenantId, processId) => notificationService.dispatchService!.getOwnerArSummary(tenantId, processId),
   );

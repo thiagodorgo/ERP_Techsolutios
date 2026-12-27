@@ -1,3 +1,4 @@
+import { endOfLocalDay, localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -416,17 +417,16 @@ if (!connectionString) {
     return hit ? new Date(hit.occurred_at).getTime() : undefined;
   }
 
-  // O instante do arremate de uma rodada (ocorred_at do AUCTION_SOLD) — no plano B-LEG-M06-04 (KPI_PR-13b.json L3)
-  // o arremate CONGELA a diária (frozen_at no arremate), então cada venda vira a BORDA de um período de suspensão.
-  async function soldAt(ctx: Ctx, round: number): Promise<number> {
-    const rows = await withTenantRls(client, ctx.tenantId, (tx) =>
-      tx.$queryRaw<Array<{ occurred_at: Date }>>`
-        SELECT occurred_at FROM custody_events
-        WHERE tenant_id = ${ctx.tenantId}::uuid AND process_id = ${ctx.processId}::uuid AND type = 'AUCTION_SOLD' AND (payload->>'round')::int = ${round}
-        ORDER BY seq LIMIT 1`,
+  // O fim da diária é 23:59:59,999 em São Paulo no dia civil informado na venda.
+  // A hora de AUCTION_SOLD registra quando a operação foi executada.
+  async function saleCutoff(ctx: Ctx, round: number): Promise<number> {
+    const attempt = await withTenantRls(client, ctx.tenantId, (tx) =>
+      tx.auctionAttempt.findFirst({
+        where: { tenant_id: ctx.tenantId, process_id: ctx.processId, round_number: round, outcome: "SOLD" },
+      }),
     );
-    assert.ok(rows[0], `AUCTION_SOLD da rodada ${round} existe`);
-    return new Date(rows[0].occurred_at).getTime();
+    assert.ok(attempt?.auctioned_on, `dia do arremate da rodada ${round} existe`);
+    return endOfLocalDay(attempt.auctioned_on.toISOString().slice(0, 10), "America/Sao_Paulo").getTime();
   }
 
   async function chainValid(ctx: Ctx): Promise<boolean> {
@@ -473,7 +473,7 @@ if (!connectionString) {
   // ───────────────────────── os caminhos do leilão ─────────────────────────
 
   const edictBody = (round: number) => ({ round_number: round, classification: "CONSERVED", edict_reference: `EDITAL-${round}/2026`, published_at: new Date(Date.now() - 30 * MS_PER_DAY).toISOString(), business_days: 15 });
-  const saleBody = (amount: string, round: number) => ({ round_number: round, winner_ref: `Arrematante ${round}`, sold_amount: amount, sale_note_reference: `NOTA-${round}` });
+  const saleBody = (amount: string, round: number) => ({ round_number: round, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: `Arrematante ${round}`, sold_amount: amount, sale_note_reference: `NOTA-${round}` });
 
   async function newRound(ctx: Ctx, round: number, minBid = "5000.00"): Promise<void> {
     const auction = await createDefaultAuctionService();
@@ -484,12 +484,24 @@ if (!connectionString) {
 
   // O cenário comum, pelo serviço: edital e avaliação da rodada 1, preparação, lote, arremate por 8.000,00 e a
   // inadimplência na rodada 2. `round2Edict` registra também o edital da rodada 2 antes do 1º lote (RV5).
+  async function seedLegacyPause(ctx: Ctx, prepAt: Date): Promise<void> {
+    // Lote antigo: a pausa já existia antes da contagem contínua.
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundDailySuspension.create({
+      data: { tenant_id: ctx.tenantId, process_id: ctx.processId, started_at: prepAt, reason: "AUCTION" },
+    }));
+  }
+
   async function resaleScenario(label: string, options: SeedOptions & { round2Edict?: boolean } = {}): Promise<Ctx> {
     const ctx = await seed(label, { status: "AUCTION_ELIGIBLE", ...options });
     const auction = await createDefaultAuctionService();
     await newRound(ctx, 1);
     if (options.round2Edict) await newRound(ctx, 2);
     await auction.prepareForAuction(actor(ctx), ctx.processId, { round_number: 1 });
+    if (["RV1", "RV10", "RV15b"].includes(label)) {
+      const prepAt = await lastEventAt(ctx, "AUCTION_PREP");
+      assert.ok(prepAt);
+      await seedLegacyPause(ctx, new Date(prepAt));
+    }
     await auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 1 });
     await auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 1));
     await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
@@ -530,7 +542,7 @@ if (!connectionString) {
     const occurredAt = new Date();
     const state = await (await createDefaultChargeService()).getReleaseChargeState(ctx.tenantId, ctx.processId, occurredAt);
     return {
-      occurredAt, debtSnapshotAmount: "0.00", debtSnapshotAt: occurredAt,
+      occurredAt, auctionOn: localDateStr(occurredAt, "America/Sao_Paulo"), debtSnapshotAmount: "0.00", debtSnapshotAt: occurredAt,
       chargeBasis: { expectedDailyCount: state?.nAccrueAtFreeze ?? 0, enteredAt: ctx.enteredAt, frozenAt: occurredAt },
     };
   }
@@ -549,7 +561,7 @@ if (!connectionString) {
     await auctionRepo.lotAuctionAtomic({ ...at, expectedFrom: "AUCTION_PREP", roundNumber: 1, occurredAt: new Date() });
     // O livro em dia é condição da venda; depois dela as diárias saem do livro, que volta vazio como os casos RV6 esperam.
     await (await createDefaultChargeService()).accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
-    await auctionRepo.recordSaleAtomic({ ...at, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante 1", soldAmount: "8000.00", saleNoteReference: "NOTA-1", ...await saleInstant(ctx) });
+    await auctionRepo.recordSaleAtomic({ ...at, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante 1", soldAmount: "8000.00", auctionOn: localDateStr(new Date(), "America/Sao_Paulo"), saleNoteReference: "NOTA-1", ...await saleInstant(ctx) });
     await withTenantRls(client, ctx.tenantId, (tx) => tx.processCharge.deleteMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, kind: "DAILY" } }));
     await auctionRepo.defaultAuctionAtomic({ ...at, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
     return ctx;
@@ -632,8 +644,8 @@ if (!connectionString) {
     const relote = res(await relot(ctx, 3, await readSeq(ctx)));
     const depoisDoRelote = { editais: await edicts(ctx), congelado: (await row(ctx)).frozen_at !== null };
     const fim = await sellCloseDistribute(ctx, "7000.00", 3);
-    const sold1 = await soldAt(ctx, 1);
-    const sold3 = await soldAt(ctx, 3);
+    const cutoff1 = await saleCutoff(ctx, 1);
+    const cutoff3 = await saleCutoff(ctx, 3);
     check(
       { edital3, avaliacao3, relote, depoisDoRelote, ...fim, diarias: await dailyCount(ctx), tentativas: await attempts(ctx), periodos: await suspensions(ctx), liquidacoes: await settlementCount(ctx), cadeiaValida: await chainValid(ctx) },
       {
@@ -647,7 +659,7 @@ if (!connectionString) {
         dist: { lance: "7000.00", creditoDoPatio: "3750.00", saldoDoExDono: "3250.00", somaDoRateioIgualAoLance: true },
         diarias: 90,
         tentativas: ["1:SOLD:8000.00", "2:NO_PAYMENT", "3:SOLD:7000.00"],
-        periodos: [{ from: prepAt, to: sold1 }, { from: sold1, to: sold3 }],
+        periodos: [{ from: prepAt, to: cutoff1 }, { from: cutoff1, to: cutoff3 }],
         liquidacoes: 1,
         cadeiaValida: true,
       },
@@ -663,6 +675,7 @@ if (!connectionString) {
     await charge.accrueProcess(ctx.tenantId, ctx.processId, prepAt, ctx.userId);
     await newRound(ctx, 1);
     await auctionRepo.prepareAuctionAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_ELIGIBLE", roundNumber: 1, actorId: ctx.userId, occurredAt: prepAt });
+    await seedLegacyPause(ctx, prepAt);
     await auctionRepo.lotAuctionAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_PREP", roundNumber: 1, actorId: ctx.userId, occurredAt: new Date(t0 + 92 * MS_PER_DAY) });
     await auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 1));
     await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
@@ -670,8 +683,8 @@ if (!connectionString) {
     await newRound(ctx, 3);
     const relote = res(await relot(ctx, 3, await readSeq(ctx)));
     const fim = await sellCloseDistribute(ctx, "7000.00", 3);
-    const sold1 = await soldAt(ctx, 1);
-    const sold3 = await soldAt(ctx, 3);
+    const cutoff1 = await saleCutoff(ctx, 1);
+    const cutoff3 = await saleCutoff(ctx, 3);
     check(
       { lancadasNaEspera: sweep.accrued, relote, ...fim, diarias: await dailyCount(ctx), periodos: await suspensions(ctx) },
       {
@@ -682,7 +695,7 @@ if (!connectionString) {
         encerramento: "aceito",
         dist: { lance: "7000.00", creditoDoPatio: "3750.00", saldoDoExDono: "3250.00", somaDoRateioIgualAoLance: true },
         diarias: 90,
-        periodos: [{ from: prepAt.getTime(), to: sold1 }, { from: sold1, to: sold3 }],
+        periodos: [{ from: prepAt.getTime(), to: cutoff1 }, { from: cutoff1, to: cutoff3 }],
       },
     );
   });
@@ -740,9 +753,9 @@ if (!connectionString) {
     await newRound(ctx, 5);
     const relote5 = res(await relot(ctx, 5, await readSeq(ctx)));
     const fim = await sellCloseDistribute(ctx, "6000.00", 5);
-    const sold1 = await soldAt(ctx, 1);
-    const sold3 = await soldAt(ctx, 3);
-    const sold5 = await soldAt(ctx, 5);
+    const cutoff1 = await saleCutoff(ctx, 1);
+    const cutoff3 = await saleCutoff(ctx, 3);
+    const cutoff5 = await saleCutoff(ctx, 5);
     check(
       { relote3, venda3, inadimplencia4, relote5, ...fim, tentativas: await attempts(ctx), liquidacoes: await settlementCount(ctx), periodos: await suspensions(ctx), diarias: await dailyCount(ctx), cadeiaValida: await chainValid(ctx) },
       {
@@ -756,7 +769,7 @@ if (!connectionString) {
         dist: { lance: "6000.00", creditoDoPatio: "3750.00", saldoDoExDono: "2250.00", somaDoRateioIgualAoLance: true },
         tentativas: ["1:SOLD:8000.00", "2:NO_PAYMENT", "3:SOLD:7000.00", "4:NO_PAYMENT", "5:SOLD:6000.00"],
         liquidacoes: 1,
-        periodos: [{ from: prepAt, to: sold1 }, { from: sold1, to: sold3 }, { from: sold3, to: sold5 }],
+        periodos: [{ from: prepAt, to: cutoff1 }, { from: cutoff1, to: cutoff3 }, { from: cutoff3, to: cutoff5 }],
         diarias: 90,
         cadeiaValida: true,
       },
@@ -785,6 +798,7 @@ if (!connectionString) {
     await charge.accrueProcess(ctx.tenantId, ctx.processId, prepAt, ctx.userId);
     await newRound(ctx, 1);
     await auctionRepo.prepareAuctionAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_ELIGIBLE", roundNumber: 1, actorId: ctx.userId, occurredAt: prepAt });
+    await seedLegacyPause(ctx, prepAt);
     await auctionRepo.lotAuctionAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_PREP", roundNumber: 1, actorId: ctx.userId, occurredAt: new Date(t0 + 172 * MS_PER_DAY) });
     await auction.recordSale(actor(ctx), ctx.processId, saleBody("8000.00", 1));
     await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
@@ -1119,7 +1133,7 @@ if (!connectionString) {
         const seq = await readSeq(ctx);
         const relotNow = () => auctionRepo.relotAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 3, expectedCustodySeq: seq, actorId: ctx.userId, occurredAt: new Date() });
         const instant = await saleInstant(ctx);
-        const saleNow = () => auctionRepo.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 3, winnerRef: "Arrematante 3", soldAmount: "7000.00", saleNoteReference: "NOTA-3", actorId: ctx.userId, ...sameInstant(instant) });
+        const saleNow = () => auctionRepo.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 3, winnerRef: "Arrematante 3", soldAmount: "7000.00", auctionOn: localDateStr(new Date(), "America/Sao_Paulo"), saleNoteReference: "NOTA-3", actorId: ctx.userId, ...sameInstant(instant) });
         const [first, second] = order === "relote-primeiro" ? await inLockOrder(ctx, relotNow, saleNow) : await inLockOrder(ctx, saleNow, relotNow);
         orders.push(`${order}:${first}/${second}`);
         if (order === "venda-primeiro") saleFirstOutcomes.add(first);
@@ -1246,7 +1260,10 @@ if (!connectionString) {
     await relot(ctx, 3, await readSeq(ctx));
     const gestor = res(await reclaim(ctx, await readSeq(ctx), "manager"));
     const reclaimAt = await lastEventAt(ctx, "STATUS_CHANGE", "reclaimed_before_sale");
-    const sold1 = await soldAt(ctx, 1);
+    assert.notEqual(reclaimAt, undefined);
+    const cutoff1 = await saleCutoff(ctx, 1);
+    // Se o resgate antecede o corte, a pausa anterior acaba no resgate e a futura tem duração zero.
+    const boundary = Math.min(cutoff1, reclaimAt!);
     const periodos = await suspensions(ctx);
     await shiftDays(ctx, 2);
     const sweep = await (await createDefaultChargeService()).accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
@@ -1256,7 +1273,7 @@ if (!connectionString) {
     const administrador = res(await reclaim(twin, await readSeq(twin), "tenant_admin"));
     check(
       { gestor, estado: (await row(ctx)).status, edital3: (await edicts(ctx))[3], periodos, lancadas: sweep.accrued, diarias: await dailyCount(ctx), administrador, estadoGemeo: (await row(twin)).status },
-      { gestor: "200", estado: "ACTIVE_CUSTODY", edital3: "CLOSED", periodos: [{ from: prepAt, to: sold1 }, { from: sold1, to: reclaimAt }], lancadas: 2, diarias: 92, administrador: "200", estadoGemeo: "ACTIVE_CUSTODY" },
+      { gestor: "200", estado: "ACTIVE_CUSTODY", edital3: "CLOSED", periodos: [{ from: prepAt, to: boundary }, { from: boundary, to: reclaimAt }], lancadas: 2, diarias: 92, administrador: "200", estadoGemeo: "ACTIVE_CUSTODY" },
     );
   });
 

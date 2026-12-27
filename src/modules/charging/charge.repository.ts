@@ -51,7 +51,7 @@ import {
   type StoredManualSettlement,
 } from "./charge.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { buildAccrualParams, computeDuePeriods, endOfLocalDay, localDateStr, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, effectiveAsOf, endOfLocalDay, localDateStr, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
@@ -240,11 +240,13 @@ export function dailyNetCents(dailyChargeId: string, lines: readonly ProcessChar
 // dispensa de pessoa e o dia deixaria de ser cobrado. Texto novo entra como item novo, e o antigo fica.
 export const SETTLEMENT_DAILY_REVERSAL_TEXT = "Estorno de diária sobre-acumulada (reconciliação de liberação)";
 export const ENTRY_CORRECTION_DAILY_REVERSAL_TEXT = "Estorno de diária sobre-acumulada (correção da data de entrada)";
+export const AUCTION_DAILY_REVERSAL_TEXT = "Estorno de diária posterior ao dia do leilão";
 export const SYSTEM_DAILY_REVERSAL_TEXTS: readonly string[] = [
   SETTLEMENT_DAILY_REVERSAL_TEXT,
   ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
   // Gravado pela conferência do sistema antigo (src/modules/release/legacy-billed-period-check-prisma.repository.ts).
   "Estorno: diária já cobrada pelo sistema antigo",
+  AUCTION_DAILY_REVERSAL_TEXT,
 ];
 
 export function isSystemDailyReversalText(text: string | null | undefined): boolean {
@@ -437,7 +439,8 @@ export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<str
 //   · a já paga cobre qualquer dia, primeiro os sem ajuste de pessoa (senão o dia com desconto seria pago cheio);
 //   · a não paga e sem ajuste cobre só dia sem ajuste;
 //   · a não paga e com ajuste não cobre dia nenhum: o desconto é do dia dela.
-export function dailyUncoveredPeriodSeqs(lines: readonly ProcessCharge[], periods: readonly DuePeriod[]): ReadonlySet<number> {
+export function dailyUncoveredPeriodSeqs(book: readonly ProcessCharge[], periods: readonly DuePeriod[], excludedDailyIds?: ReadonlySet<string>): ReadonlySet<number> {
+  const lines = excludedDailyIds?.size ? book.filter((line) => !excludedDailyIds.has(line.id)) : book;
   const exactCoverage = dailyCoverageByRefDate(lines);
   const occurrences = new Map<string, number>();
   const remaining: DuePeriod[] = [];
@@ -933,7 +936,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const periodSeq =
       input.duePeriodSeq === undefined
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
-        : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt);
+        : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt, input.excludedDailyIds);
     if (periodSeq === undefined) return { created: false };
     // B-GRV-DESCONTO-PARCIAL — lido ANTES de gravar a linha nova: depois dela, a última linha do dia seria ela mesma.
     const lines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
@@ -994,7 +997,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const memoryCtx = await this.loadAccrualContext(tenantId, processId);
     if (memoryCtx?.legacyHold) throw legacyHoldUnderLockError();
     if (memoryCtx?.enteredAt) {
-      const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
+      const memoryAsOf = effectiveAsOf(memoryCtx.frozenAt, occurredAt);
       const memoryDueCount = summarizeAccrual(buildAccrualParams(memoryCtx, memoryAsOf)).nAccrue;
       if (periodSeq > memoryDueCount) {
         throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
@@ -1013,13 +1016,14 @@ export class InMemoryChargeRepository implements ChargeRepository {
     refDate: string,
     refDateOccurrence: number,
     occurredAt: Date,
+    excludedDailyIds?: ReadonlySet<string>,
   ): Promise<number | undefined> {
     const memoryCtx = await this.loadAccrualContext(tenantId, processId);
     if (!memoryCtx?.enteredAt) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     if (memoryCtx.legacyHold) throw legacyHoldUnderLockError();
-    const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
+    const memoryAsOf = effectiveAsOf(memoryCtx.frozenAt, occurredAt);
     const periods = computeDuePeriods(buildAccrualParams(memoryCtx, memoryAsOf));
     const due = periods[duePeriodSeq - 1];
     const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
@@ -1027,7 +1031,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     const lines = await this.listCharges({ tenantId, processId });
-    if (!dailyUncoveredPeriodSeqs(lines, periods).has(duePeriodSeq)) return undefined;
+    if (!dailyUncoveredPeriodSeqs(lines, periods, excludedDailyIds).has(duePeriodSeq)) return undefined;
     return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 

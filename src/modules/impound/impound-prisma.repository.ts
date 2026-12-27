@@ -1183,7 +1183,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       data: compact({
         status: input.to,
         entered_at: enteredAt,
-        frozen_at: input.setFrozenAt ? input.event.occurredAt : undefined,
+        frozen_at: input.setFrozenAt ? input.freezeAt ?? input.event.occurredAt : undefined,
         seal_number: input.sealNumber,
       }),
     });

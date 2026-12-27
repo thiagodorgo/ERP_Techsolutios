@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -410,7 +411,7 @@ if (!connectionString) {
   }
 
   const edictBody = (round = 1) => ({ round_number: round, classification: "CONSERVED", edict_reference: `EDITAL-${round}/2026`, published_at: new Date(Date.now() - 30 * MS_PER_DAY).toISOString(), business_days: 15 });
-  const saleBody = (amount = "8000.00", round = 1) => ({ round_number: round, winner_ref: `Arrematante ${round}`, sold_amount: amount, sale_note_reference: `NOTA-${round}` });
+  const saleBody = (amount = "8000.00", round = 1) => ({ round_number: round, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: `Arrematante ${round}`, sold_amount: amount, sale_note_reference: `NOTA-${round}` });
 
   async function lotViaService(ctx: Ctx, minBid = "5000.00"): Promise<void> {
     const auction = await createDefaultAuctionService();
@@ -795,6 +796,7 @@ if (!connectionString) {
     const ctx = await seed("L9", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await lotViaService(ctx);
+    assert.deepEqual(await suspensionsOfDb(ctx), []);
     const first = await auction.recordSale(actor(ctx), ctx.processId, saleBody());
     const afterFirst = await count(ctx, "DAILY");
     const second = await auction.recordSale(actor(ctx), ctx.processId, saleBody());
@@ -1680,7 +1682,7 @@ ${thaw.out}`;
     );
   });
 
-  // ───────────────────── E11.1-E/E11.2: período na preparação, teto 180 e legado (G1) ─────────────────────
+  // ───────────────────── E11.1-E/E11.2: diárias corridas no preparo, teto 180 e legado (G1) ─────────────────────
 
   async function suspensionsOfDb(ctx: Ctx): Promise<Array<{ from: number; to?: number }>> {
     const rows = await withTenantRls(client, ctx.tenantId, (tx) =>
@@ -1698,7 +1700,7 @@ ${thaw.out}`;
     if (lotAt) await auctionRepo.lotAuctionAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_PREP", roundNumber: round, actorId: ctx.userId, occurredAt: lotAt });
   }
 
-  test("S1 · (E11.1-E) preparação abre o período; varredura em leilão lança 0; o arremate fecha com 90; crédito 3750.00, saldo 4250.00", async () => {
+  test("S1 · preparo e lote contam até a venda, 95 diárias e crédito 3950.00", async () => {
     const ctx = await seed("S1", { status: "AUCTION_ELIGIBLE", enteredAt: ago(95) });
     const charge = await createDefaultChargeService();
     const t0 = ctx.enteredAt.getTime();
@@ -1711,15 +1713,14 @@ ${thaw.out}`;
     await auction.recordSale(actor(ctx), ctx.processId, saleBody());
     const afterSale = { diarias: await count(ctx, "DAILY"), congelado: (await row(ctx)).frozen_at !== null };
     await auction.closeAuction(await closer(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
-    const frozenAtMs = (await frozenMs(ctx)) ?? undefined;
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual(
       { afterSweep, afterSale, periodos: await suspensionsOfDb(ctx), ...cascadeOf(dist) },
-      { afterSweep: { lancadas: 0, diarias: 90 }, afterSale: { diarias: 90, congelado: true }, periodos: [{ from: prepAt.getTime(), to: frozenAtMs }], creditoDoPatio: "3750.00", saldoDoExDono: "4250.00", somaDoRateioIgualAoLance: true },
+      { afterSweep: { lancadas: 5, diarias: 95 }, afterSale: { diarias: 95, congelado: true }, periodos: [], creditoDoPatio: "3950.00", saldoDoExDono: "4050.00", somaDoRateioIgualAoLance: true },
     );
   });
 
-  test("S5 · (E11.1-E) o arremate fecha o período da preparação; a inadimplência descongela; varredura lança 0; 90 diárias; frozen_at nulo", async () => {
+  test("S5 · inadimplência preserva só a pausa do arremate, 95 diárias", async () => {
     const ctx = await seed("S5", { status: "AUCTION_ELIGIBLE", enteredAt: ago(95) });
     const charge = await createDefaultChargeService();
     const t0 = ctx.enteredAt.getTime();
@@ -1733,11 +1734,11 @@ ${thaw.out}`;
     const sweep = await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     assert.deepEqual(
       { lancadas: sweep.accrued, diarias: await count(ctx, "DAILY"), congelado: (await row(ctx)).frozen_at !== null, periodos: (await suspensionsOfDb(ctx)).map((s) => ({ from: s.from, aberto: s.to === undefined })) },
-      { lancadas: 0, diarias: 90, congelado: false, periodos: [{ from: prepAt.getTime(), aberto: false }, { from: frozenAtSale, aberto: true }] },
+      { lancadas: 0, diarias: 95, congelado: false, periodos: [{ from: frozenAtSale, aberto: true }] },
     );
   });
 
-  test("S2 · (E11.1-E) 30 dias em leilão param a diária; retirada volta a cobrar; 120 diárias com seq 1..120; depois 180 (teto)", async () => {
+  test("S2 · resgate mantém a sequência de 150 diárias até o teto de 180", async () => {
     const ctx = await seed("S2", { status: "AUCTION_ELIGIBLE", enteredAt: ago(250) });
     const charge = await createDefaultChargeService();
     const t0 = ctx.enteredAt.getTime();
@@ -1754,7 +1755,7 @@ ${thaw.out}`;
     const afterSecond = { diarias: await count(ctx, "DAILY"), seqs: await dailySeqs(ctx) };
     assert.deepEqual(
       { afterFirst, legenda101, afterSecond },
-      { afterFirst: { diarias: 120, seqs: Array.from({ length: 120 }, (_, index) => index + 1) }, legenda101: new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(reclaimAt), afterSecond: { diarias: 180, seqs: Array.from({ length: 180 }, (_, index) => index + 1) } },
+      { afterFirst: { diarias: 150, seqs: Array.from({ length: 150 }, (_, index) => index + 1) }, legenda101: new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(prepAt), afterSecond: { diarias: 180, seqs: Array.from({ length: 180 }, (_, index) => index + 1) } },
     );
   });
 
@@ -1775,7 +1776,7 @@ ${thaw.out}`;
     );
   });
 
-  test("S8 · (E11.1-E) retirada do quitado a partir da preparação fecha o período; 2 dias depois a varredura lança 92", async () => {
+  test("S8 · retirada após o preparo mantém as 96 diárias", async () => {
     const ctx = await seed("S8", { status: "AUCTION_ELIGIBLE", enteredAt: ago(96) });
     const charge = await createDefaultChargeService();
     const t0 = ctx.enteredAt.getTime();
@@ -1788,7 +1789,7 @@ ${thaw.out}`;
     await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     assert.deepEqual(
       { diarias: await count(ctx, "DAILY"), seqs: await dailySeqs(ctx), periodos: await suspensionsOfDb(ctx) },
-      { diarias: 92, seqs: Array.from({ length: 92 }, (_, index) => index + 1), periodos: [{ from: prepAt.getTime(), to: withdrawAt.getTime() }] },
+      { diarias: 96, seqs: Array.from({ length: 96 }, (_, index) => index + 1), periodos: [] },
     );
   });
 
@@ -1834,7 +1835,7 @@ ${thaw.out}`;
     );
   });
 
-  test("S11 · (E11.1-E) resgate fecha o 1º período; re-preparação abre o 2º; 105 diárias, dois períodos", async () => {
+  test("S11 · resgate e novo preparo mantêm 125 diárias sem pausa", async () => {
     const ctx = await seed("S11", { status: "AUCTION_ELIGIBLE", enteredAt: ago(125) });
     const charge = await createDefaultChargeService();
     const t0 = ctx.enteredAt.getTime();
@@ -1850,13 +1851,18 @@ ${thaw.out}`;
     await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     assert.deepEqual(
       { diarias: await count(ctx, "DAILY"), periodos: await suspensionsOfDb(ctx) },
-      { diarias: 105, periodos: [{ from: prep1At.getTime(), to: reclaimAt.getTime() }, { from: eligibleAt.getTime(), to: undefined }] },
+      { diarias: 125, periodos: [] },
     );
   });
 
   test("DB-11 · (E11.1-E) processo em preparação com período aberto e 90 diárias: accrueDailyCharge direto da 91 → 409 daily_not_due_under_lock; 90 diárias", async () => {
     const ctx = await seed("DB-11", { status: "AUCTION_ELIGIBLE", enteredAt: ago(90) });
-    await prepBackdated(ctx, new Date());
+    const prepAt = new Date();
+    await prepBackdated(ctx, prepAt);
+    // DB-11 mede a trava com uma pausa histórica ainda aberta.
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundDailySuspension.create({
+      data: { tenant_id: ctx.tenantId, process_id: ctx.processId, started_at: prepAt, reason: "AUCTION" },
+    }));
     await seedDailies(ctx, 90);
     const repo = await createPrismaChargeRepository();
     const result = await outcome(() => repo.accrueDailyCharge({ tenantId: ctx.tenantId, processId: ctx.processId, periodSeq: 91, refDate: "2026-02-01", unitAmount: "40.00", currency: "BRL", actorId: ctx.userId, occurredAt: new Date(Date.now() + 2 * MS_PER_DAY) }));

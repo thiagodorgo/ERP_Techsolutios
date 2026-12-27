@@ -15,7 +15,11 @@ import type { DailyCap, DailyModel } from "../jurisdiction/jurisdiction.types.js
 //   SIX_MONTHS (CTB 271 §10 / 328 §5º): cap = count(model, t0, t0+6meses-de-calendário-no-TZ). Acumulação PARA.
 //   THIRTY_DAYS_LEGACY (Tema 124/STJ): cap = 30 (fixo).
 //   UNLIMITED (privado): sem teto.
-// Congelamento (RN-DIA-04): asOf = min(now, frozen_at) — passado pelo chamador.
+// Congelamento (RN-DIA-04): asOf = frozen_at ?? now — passado pelo chamador.
+
+export function effectiveAsOf(frozenAt: Date | null | undefined, now: Date): Date {
+  return frozenAt ?? now;
+}
 
 const MS_PER_DAY = 86_400_000;
 
@@ -30,7 +34,7 @@ export type LocalWallClock = {
 
 export type AccrualParams = {
   readonly t0: Date; // entered_at
-  readonly asOf: Date; // min(now, frozen_at)
+  readonly asOf: Date; // frozen_at ?? now
   readonly timezone: string; // yard.timezone
   readonly model: DailyModel;
   readonly cap: DailyCap;

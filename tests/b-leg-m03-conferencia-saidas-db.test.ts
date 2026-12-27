@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -224,7 +225,7 @@ if (!url) {
         exit: (s) => auction.reclassifyScrapAtomic({ ...act(s), expectedFrom: "AUCTION_ELIGIBLE", maxAttempts: 2 }) },
       { name: "venda", from: "LOTTED", to: "AUCTIONED", refusal: "auction_gate_unresolved",
         prepare: async (s) => { await edict(s, 1, "LOTTED"); await place(s, "LOTTED"); },
-        exit: (s) => auction.recordSaleAtomic({ ...act(s), expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "8000.00", saleNoteReference: "NOTA-1", debtSnapshotAmount: "270.00", debtSnapshotAt: now }) },
+        exit: (s) => auction.recordSaleAtomic({ ...act(s), expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "8000.00", saleNoteReference: "NOTA-1", auctionOn: localDateStr(now, "America/Sao_Paulo") }) },
       { name: "fechamento", from: "AUCTIONED", to: "AUCTION_CLOSED", refusal: "auction_gate_unresolved",
         prepare: async (s) => { await edict(s, 1, "LOTTED"); await attempt(s, 1, "SOLD"); await place(s, "AUCTIONED", true); },
         exit: (s) => auction.closeAuctionAtomic({ ...act(s), expectedFrom: "AUCTIONED", roundNumber: 1 }) },

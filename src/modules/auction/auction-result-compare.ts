@@ -94,19 +94,33 @@ export function assertSameSale(attempt: AuctionAttempt, attempts: readonly Aucti
   if (!sameResult(saved, received)) throw resultDiffersError(saved, received);
 }
 
-// O sistema ainda não guarda a data do leilão. Data preenchida é recusada: aceitar e ignorar seria outro silêncio.
-export function assertNoAuctionDate(record: Readonly<Record<string, unknown>>): void {
+// A planilha também pode trazer o título da coluna visível ao operador.
+export function readAuctionDate(record: Readonly<Record<string, unknown>>): string | undefined {
+  let date: string | undefined;
   for (const [name, value] of Object.entries(record)) {
     if (value === undefined || value === null || String(value).trim() === "") continue;
     const words = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-    if (words.some((word) => word === "date" || word === "data" || word === "dt") || words.at(-1) === "on" || words.at(-1) === "at") {
-      throw new AuctionError(422, "AUCTION_INVALID", AUCTION_DATE_REASON, "O sistema ainda não registra a data do leilão. Retire a data e envie de novo. Nada foi alterado.");
+    const field = words.join("_");
+    if (field === "accept_auction_date") continue;
+    if (["auction_on", "auction_date", "data_do_leilao", "data_leilao"].includes(field)) {
+      const received = String(value).trim();
+      if (date !== undefined && date !== received) {
+        throw new AuctionError(422, "AUCTION_INVALID", "auction_date_invalid", "A linha informa duas datas de leilão diferentes.");
+      }
+      date = received;
+    } else if (words.some((word) => word === "date" || word === "data" || word === "dt") || words.at(-1) === "on" || words.at(-1) === "at") {
+      throw new AuctionError(422, "AUCTION_INVALID", AUCTION_DATE_REASON, "Use a coluna de data do leilão para informar a data.");
     }
   }
+  return date;
 }
 
 // Código e campos da linha (lista e importação) a partir do erro; os demais motivos saem como sempre saíram.
 export function resultLineCode(reason: string | undefined): string | undefined {
   if (reason === RESULT_DIFFERS_REASON) return RESULT_DIFFERS_LINE_CODE;
-  return reason === AUCTION_DATE_REASON ? AUCTION_DATE_LINE_CODE : reason;
+  if (reason === AUCTION_DATE_REASON) return AUCTION_DATE_LINE_CODE;
+  if (reason === "auction_date_invalid" || reason === "auction_date_differs" || reason === "auction_date_required") {
+    return reason.toUpperCase();
+  }
+  return reason;
 }

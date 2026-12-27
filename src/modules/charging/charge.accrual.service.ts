@@ -10,6 +10,7 @@ import type { ReconcileRemovalExitInput, ReconcileRemovalExitResult } from "./ch
 export async function closeDailiesInReleaseTransaction(
   input: Pick<ConsumeReleaseInput, "tenantId" | "processId" | "occurredAt" | "actorId">,
   client: Prisma.TransactionClient | PrismaClient,
+  excludedDailyIds?: ReadonlySet<string>,
 ): Promise<AccrueProcessResult> {
   const [
     { PrismaChargeRepository },
@@ -40,6 +41,8 @@ export async function closeDailiesInReleaseTransaction(
     input.processId,
     input.occurredAt,
     input.actorId,
+    undefined,
+    excludedDailyIds,
   );
 }
 

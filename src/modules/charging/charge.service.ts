@@ -25,7 +25,7 @@ import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tarif
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
 import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
 import { ChargeEntryItemError, canonicalEntryRequestHash, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
-import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, effectiveAsOf, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
   computeReleaseChargeState,
@@ -716,13 +716,11 @@ export class ChargeService {
 
     let cap: ChargeStatementCap | undefined;
     const reference = requested ?? now;
-    const frozenWins = ctx.frozenAt !== undefined && ctx.frozenAt.getTime() < reference.getTime();
-    const asOfSource: ChargeStatement["asOfSource"] = frozenWins ? "frozen" : requested ? "requested" : "now";
-    let asOf = reference;
+    const asOfSource: ChargeStatement["asOfSource"] = ctx.frozenAt ? "frozen" : requested ? "requested" : "now";
+    const asOf = effectiveAsOf(ctx.frozenAt, reference);
     let overAccruedDailies = 0;
     let projection: ChargeStatement["projection"];
     if (ctx.enteredAt) {
-      asOf = frozenWins && ctx.frozenAt ? ctx.frozenAt : reference;
       const params = buildAccrualParams(ctx, asOf);
       const summary = summarizeAccrual(params);
       cap = { model: ctx.model, cap: ctx.cap, capCount: summary.capCount, nDue: summary.nDue, nCharged: summary.nCharged, nAccrue: summary.nAccrue, capReached: summary.capReached, dailyFreeAllowance: params.dailyFreeAllowance ?? null, dailyItemCap: params.dailyItemCap ?? null };
@@ -966,7 +964,7 @@ export class ChargeService {
           paidAt: settlement.paidAt,
           origin: settlement.origin,
           now: new Date(),
-          duePeriods: (accrual, now) => computeDuePeriods(buildAccrualParams(accrual, accrual.frozenAt && accrual.frozenAt < now ? accrual.frozenAt : now)),
+          duePeriods: (accrual, now) => computeDuePeriods(buildAccrualParams(accrual, effectiveAsOf(accrual.frozenAt, now))),
         }),
         parsed.vehicleLocation === "IN_YARD" ? normalizedProcessId : undefined,
       ));
@@ -1133,7 +1131,7 @@ export class ChargeService {
     let capReached = false;
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (ctx?.enteredAt) {
-      const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+      const asOf = effectiveAsOf(ctx.frozenAt, now);
       capReached = summarizeAccrual(buildAccrualParams(ctx, asOf)).capReached;
     }
     return { currency, items, capReached, totalDueCents, ...(underReview ? { underReview } : {}) };
@@ -1150,7 +1148,7 @@ export class ChargeService {
     const lines = await this.repository.listCharges({ tenantId, processId });
     let dailyItemCap = 0;
     if (ctx.enteredAt) {
-      const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+      const asOf = effectiveAsOf(ctx.frozenAt, now);
       dailyItemCap = buildAccrualParams(ctx, asOf).dailyItemCap ?? 0;
     }
     return { lines, dailyItemCap };
@@ -1263,7 +1261,7 @@ export class ChargeService {
     now: Date,
   ): Promise<number> {
     if (ctx.legacyHold) return 0; // em conferência: a correção da entrada não falha nem lança; a diária sai depois
-    const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+    const asOf = effectiveAsOf(ctx.frozenAt, now);
     const params = buildAccrualParams(ctx, asOf);
     const newPeriods = computeDuePeriods(params);
     const pad = (n: number): string => String(n).padStart(2, "0");
@@ -1313,7 +1311,7 @@ export class ChargeService {
 
   // ── Motor de diárias (I4) — acumulação de UM processo. Usado pelo SWEEP e (futuro PR-10/14) pelo congelamento
   // com asOf=frozen_at. Idempotente/DST-safe/fail-closed. Recalculabilidade (RN-DIA-05): só CRIA faltantes.
-  async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string, warn: AccrualWarn = warnAccrual): Promise<AccrueProcessResult> {
+  async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string, warn: AccrualWarn = warnAccrual, excludedDailyIds?: ReadonlySet<string>): Promise<AccrueProcessResult> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx) return { examined: false, accrued: 0, errors: 0 };
     // Do sistema antigo e ainda não "conferido": nada é lançado. É ERRO, e não "nada a fazer", porque é o erro que faz a
@@ -1322,7 +1320,7 @@ export class ChargeService {
     // DEPOIS da conferência: sem data de entrada não há diária, mas o veículo em conferência também não sai.
     if (!ctx.enteredAt) return { examined: false, accrued: 0, errors: 0 };
 
-    const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now; // congelamento RN-DIA-04
+    const asOf = effectiveAsOf(ctx.frozenAt, now); // congelamento RN-DIA-04
     const params = buildAccrualParams(ctx, asOf);
     const periods = computeDuePeriods(params);
     const maxExisting = await this.repository.maxDailyPeriodSeq(tenantId, processId);
@@ -1330,7 +1328,7 @@ export class ChargeService {
     // uma DAILY estornada (líquido zero) deixa o período devido outra vez. Sem DAILY persistida (max=0) não há
     // cobertura e a leitura do ledger é dispensável. A autoridade da idempotência segue no repo, sob a trava.
     const ledgerLines = maxExisting === 0 ? [] : await this.repository.listCharges({ tenantId, processId });
-    const uncoveredPeriodSeqs = dailyUncoveredPeriodSeqs(ledgerLines, periods);
+    const uncoveredPeriodSeqs = dailyUncoveredPeriodSeqs(ledgerLines, periods, excludedDailyIds);
 
     let accrued = 0;
     let errors = 0;
@@ -1364,6 +1362,7 @@ export class ChargeService {
           tenantId,
           processId,
           duePeriodSeq: period.periodSeq,
+          excludedDailyIds,
           refDateOccurrence: occurrence,
           refDate: period.refDate,
           unitAmount: toMoneyString(tariff.unitPrice),

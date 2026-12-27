@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-diaria-dia-do-leilao-db.test.ts",
+  "destination": "postgres",
+  "reason": "Corte, estorno e fotografia do saldo dependem da mesma transação do PostgreSQL."
+}

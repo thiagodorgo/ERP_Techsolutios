@@ -6,8 +6,11 @@ import type { AuctionEventRepository } from "./auction.repository.js";
 import { auctionLotProcessNotFound, AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, createAuctionInspectionComplete, publicEventFields } from "./auction.repository.js";
 import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
 
-import { setIdentityRlsContext, withTenantRls } from "../../database/rls.js";
+import { setIdentityRlsContext, setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
+import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
+import { closeDailiesInReleaseTransaction } from "../charging/charge.accrual.service.js";
+import { assertSameRecordedAuctionDay, requireAuctionOn, type AuctionSaleCalendar } from "./auction-daily-stop.js";
 import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
 import { verifyChain, type VerifyChainResult } from "../impound/impound.hashchain.js";
 import { YardTransferReader } from "../impound/impound-yard-transfer.js";
@@ -17,6 +20,13 @@ import type { ImpoundStatus, LegalRestrictionType } from "../impound/impound.typ
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import {
   assertSecondPerson,
+  assertSaleChargeContext,
+  assertSaleDailiesAccrued,
+  auctionDailiesAfterStop,
+  auctionSuspensionEnd,
+  checkedSaleStop,
+  reverseAuctionDailies,
+  saleDebtSnapshot,
   resolveSecondPerson,
   buildAuctionClosedEventPayload,
   buildAuctionLotEventPayload,
@@ -32,6 +42,8 @@ import {
   lotNotInEventError,
   APPRAISAL_EDITABLE_STATES,
   EDICT_REGISTRABLE_STATES,
+  type AuctionSaleAccrual,
+  type AuctionSaleAccrualCheck,
   type AuctionEventLotRef,
   type AuctionRepository,
 } from "./auction.repository.js";
@@ -554,8 +566,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "prep_appraisal_missing", "Auction preparation requires the confidential appraisal amount (> 0, art. 28).");
     }
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "AUCTION_PREP" } });
-    const prepSuspensionOpened = await this.openDailySuspensionTx(input.tenantId, input.processId, input.occurredAt, "AUCTION");
-    void prepSuspensionOpened;
+    // DAILY_COUNT_CONTINUES: o preparo nao abre pausa
     await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "AUCTION_PREP",
       payload: buildAuctionPrepEventPayload(input.roundNumber),
@@ -649,7 +660,49 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
 
   // ARREMATE (LOTTED→AUCTIONED): idempotente por round_number (partial-unique). Re-verifica sob FOR UPDATE (winner +
   // sold>=min_bid + nota) + INSERT SOLD (winner/sold_amount/sale_note_reference) + AUCTION_SOLD; o congelamento ocorre no fechamento.
-  async recordSaleAtomic(input: RecordSaleInput): Promise<RecordSaleResult> {
+  async getSaleCalendar(tenantId: string, processId: string, eventId?: string, lockEvent = false): Promise<AuctionSaleCalendar> {
+    const charges = new PrismaChargeRepository(this.client);
+    const context = await charges.loadAccrualContext(tenantId, processId);
+    const lot = await this.client.auctionLot.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, event_id: eventId, status: "PLANNED", withdrawn_at: null },
+      select: { id: true, event_id: true },
+    });
+    const linkedEventId = eventId ?? lot?.event_id;
+    let eventDate: string | undefined;
+    if (linkedEventId) {
+      const rows = await this.client.$queryRaw<Array<{ auction_on: Date }>>`
+        SELECT auction_on FROM auction_events
+        WHERE tenant_id = ${tenantId}::uuid AND id = ${linkedEventId}::uuid
+        ${lockEvent ? Prisma.sql`FOR SHARE` : Prisma.empty}
+      `;
+      eventDate = rows[0]?.auction_on.toISOString().slice(0, 10);
+    }
+    const sent = lot ? await this.client.auctionLotDispatchAttempt.findFirst({
+      where: {
+        tenant_id: tenantId, status: "SENT", completed_at: { not: null },
+        dispatch: { tenant_id: tenantId, event_id: lot.event_id, items: { some: { tenant_id: tenantId, lot_id: lot.id } } },
+      },
+      orderBy: { completed_at: "asc" },
+      select: { completed_at: true },
+    }) : undefined;
+    return {
+      timezone: context?.timezone ?? "America/Sao_Paulo",
+      enteredAt: context?.enteredAt,
+      eventDate,
+      sentAt: sent?.completed_at ?? undefined,
+    };
+  }
+
+  private async reverseDailiesAfterStopTx(input: RecordSaleInput, saleStopAt: Date): Promise<void> {
+    const charges = new PrismaChargeRepository(this.client);
+    const context = await charges.loadAccrualContext(input.tenantId, input.processId);
+    const pending = await auctionDailiesAfterStop(charges, input, saleStopAt, context);
+    await reverseAuctionDailies(charges, input, pending);
+  }
+
+  async recordSaleAtomic(
+    input: RecordSaleInput, _accrue?: AuctionSaleAccrual, checkAccrual = assertSaleDailiesAccrued,
+  ): Promise<RecordSaleResult> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -660,6 +713,11 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       const existing = mapAttempt(existingRows[0]);
       if (existing.outcome === "SOLD") {
         assertSameSale(existing, await this.listAttempts(input.tenantId, input.processId), input);
+        if (input.auctionOn !== undefined && input.auctionOn !== existing.auctionedOn) {
+          const edict = await this.readEdictForRound(input.tenantId, input.processId, input.roundNumber);
+          const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict?.eventId, true);
+          assertSameRecordedAuctionDay(existing.auctionedOn, requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt));
+        }
         return { attempt: existing, created: false, status: locked.status as ImpoundStatus };
       }
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_conflict", "This round already has a recorded outcome; the sale cannot overwrite it.");
@@ -689,9 +747,24 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (!input.saleNoteReference) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_note_missing", "The sale requires the auction note reference (art. 34).");
     }
-    // B-LEG-M03-CONFERENCIA-PERIODO: relê o livro sob a trava, como o fechamento. O veículo do sistema antigo cuja
-    // conferência virou "divergente" depois da checagem do serviço não é vendido.
-    await this.assertDailiesClosedTx(input.tenantId, input.processId, locked, input.occurredAt, input.chargeBasis); // LEGACY_HOLD_SALE
+    await this.lockYardTimezoneTx(input.tenantId, input.processId);
+    const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict.eventId, true);
+    const auctionedOn = requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt);
+    const saleStopAt = checkedSaleStop(input, auctionedOn, calendar.timezone);
+    await this.thawLegacyFreezeAtomic(input.tenantId, input.processId, "LOTTED");
+
+    const charges = new PrismaChargeRepository(this.client);
+    const context = await charges.loadAccrualContext(input.tenantId, input.processId);
+    assertSaleChargeContext(context);
+    const pending = await auctionDailiesAfterStop(charges, input, saleStopAt, context);
+    const excluded = new Set(pending.map((line) => line.id));
+    checkAccrual(await closeDailiesInReleaseTransaction({ ...input, occurredAt: saleStopAt }, this.client, excluded));
+    await this.reverseDailiesAfterStopTx(input, saleStopAt);
+    await this.assertDailiesClosedTx(input.tenantId, input.processId, locked, saleStopAt);
+    const book = await charges.listCharges(input);
+    const debtSnapshotAmount = saleDebtSnapshot(context, book, saleStopAt);
+    // Cada diária e cada estorno avançaram a cadeia. O evento de venda parte da cabeça já atualizada.
+    const saleHead = (await this.lockProcess(input.tenantId, input.processId))!;
     let attemptRow;
     try {
       attemptRow = await this.client.auctionAttempt.create({
@@ -707,8 +780,9 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
           lot_number: input.lotNumber ?? null,
           origin: input.origin ?? "MANUAL",
           external_ref: input.externalRef ?? null,
-          debt_snapshot_amount: input.debtSnapshotAmount,
-          debt_snapshot_at: input.debtSnapshotAt,
+          auctioned_on: dateOnly(auctionedOn),
+          debt_snapshot_amount: debtSnapshotAmount,
+          debt_snapshot_at: input.occurredAt,
           recorded_by: input.actorId ?? null,
         },
       });
@@ -720,13 +794,12 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     }
     const attempt = mapAttempt(attemptRow);
     // B-LEG-M06-04 §2.2: fecha suspensão AUCTION e seta frozen_at no arremate (não no fechamento)
-    const saleSuspensionClosed = await this.closeDailySuspensionTx(input.tenantId, input.processId, input.occurredAt);
-    void saleSuspensionClosed;
+    await this.closeDailySuspensionTx(input.tenantId, input.processId, auctionSuspensionEnd(saleStopAt, context.suspensions));
     await this.client.impoundProcess.update({
-      where: { id: input.processId },
-      data: { status: "AUCTIONED", frozen_at: input.occurredAt },
+      where: { id: input.processId, tenant_id: input.tenantId },
+      data: { status: "AUCTIONED", frozen_at: saleStopAt },
     });
-    const appended = await this.appendEventTx(input.tenantId, input.processId, locked, {
+    const appended = await this.appendEventTx(input.tenantId, input.processId, saleHead, {
       type: "AUCTION_SOLD",
       payload: buildAuctionSoldEventPayload(attempt, soldAmount, maskEdictReference(input.saleNoteReference)),
       occurredAt: input.occurredAt,
@@ -852,8 +925,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     }
     await this.closeLottedEdicts(input.tenantId, input.processId);
     await this.convertLegacyFreezeTx(input.tenantId, input.processId, locked.status, locked.frozen_at);
-    const reclaimSuspensionClosed = await this.closeDailySuspensionTx(input.tenantId, input.processId, input.occurredAt);
-    void reclaimSuspensionClosed;
+    await this.closeDailySuspensionTx(input.tenantId, input.processId, input.occurredAt, { cancelFutureLegacyFreeze: true });
     await this.client.impoundProcess.update({
       where: { id: input.processId, tenant_id: input.tenantId },
       data: { status: "ACTIVE_CUSTODY", frozen_at: null },
@@ -1180,7 +1252,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     processId: string,
     locked: LockedProcessRow,
     effectiveFrozenAt: Date,
-    basis: CloseAuctionInput["chargeBasis"],
+    basis?: CloseAuctionInput["chargeBasis"],
   ): Promise<void> {
     await this.lockYardTimezoneTx(tenantId, processId);
     const lockedState = await createLockedChargeReader(this.client).getReleaseChargeState(tenantId, processId, effectiveFrozenAt);
@@ -1189,10 +1261,10 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     }
     // B-LEG-M06-04 §2.2: frozen_at é setado no arremate; o close re-verifica que o frozen_at armazenado casa com o basis.
     // A verificação anterior ("frozen_at !== null → erro") foi alterada: agora é obrigatório estar frozen (setado no arremate).
-    if (!auctionChargeBasisMatches(locked, effectiveFrozenAt, basis)) {
+    if (basis && !auctionChargeBasisMatches(locked, effectiveFrozenAt, basis)) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The charge basis changed concurrently; retry.");
     }
-    if (lockedState.nAccrueAtFreeze !== basis.expectedDailyCount) {
+    if (basis && lockedState.nAccrueAtFreeze !== basis.expectedDailyCount) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The expected daily count changed concurrently; retry.");
     }
     if (lockedState.dailyShortfall > 0) {
@@ -1222,7 +1294,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
   private async readAttemptForRound(tenantId: string, processId: string, roundNumber: number): Promise<AttemptRecord[]> {
     return this.client.$queryRaw<AttemptRecord[]>`
       SELECT id, tenant_id, process_id, round_number, outcome, notes, winner_ref, sold_amount, sale_note_reference,
-             defaulted_sale_round, lot_number, origin, external_ref, debt_snapshot_amount, debt_snapshot_at,
+             defaulted_sale_round, lot_number, origin, external_ref, debt_snapshot_amount, debt_snapshot_at, auctioned_on,
              recorded_by, created_at, updated_at
       FROM auction_attempts
       WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND round_number = ${roundNumber}
@@ -1666,8 +1738,16 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).lotAuctionAtomic(input));
   }
 
-  recordSaleAtomic(input: RecordSaleInput): Promise<RecordSaleResult> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).recordSaleAtomic(input));
+  getSaleCalendar(tenantId: string, processId: string, eventId?: string): Promise<AuctionSaleCalendar> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).getSaleCalendar(tenantId, processId, eventId));
+  }
+
+  recordSaleAtomic(input: RecordSaleInput, _accrue?: AuctionSaleAccrual, checkAccrual?: AuctionSaleAccrualCheck): Promise<RecordSaleResult> {
+    // A primeira venda pode lançar até 180 diárias, com os eventos correspondentes, na mesma transação.
+    return this.prismaClient.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, input.tenantId);
+      return new PrismaAuctionRepository(tx).recordSaleAtomic(input, undefined, checkAccrual);
+    }, { maxWait: 5_000, timeout: 60_000 });
   }
 
   async closeAuctionAtomic(input: CloseAuctionInput): Promise<AuctionStateSnapshot> {

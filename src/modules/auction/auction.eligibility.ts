@@ -69,8 +69,8 @@ function tzOffsetMs(instant: Date, timezone: string): number {
   return asUtc - instant.getTime();
 }
 
-export function auctionReferenceInstant(auctionOn: string, now: Date, timezone: string): Date {
-  const wall = localWallClock(now, timezone);
+export function auctionReferenceInstant(auctionOn: string, reference: Date | { hour: number; minute: number; second: number }, timezone: string): Date {
+  const wall = reference instanceof Date ? localWallClock(reference, timezone) : reference;
   const [aYear, aMonth, aDay] = auctionOn.split("-").map(Number);
   const asUtc = Date.UTC(aYear, aMonth - 1, aDay, wall.hour, wall.minute, wall.second);
   let offset = tzOffsetMs(new Date(asUtc), timezone);

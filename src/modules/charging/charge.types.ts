@@ -151,6 +151,7 @@ export class RemovalDuplicateActionError extends Error {
 }
 
 type AccrueDailyChargeBase = {
+  readonly excludedDailyIds?: ReadonlySet<string>; // linhas que a venda estorna na mesma transação
   readonly tenantId: string;
   readonly processId: string;
   readonly refDate: string; // "YYYY-MM-DD"

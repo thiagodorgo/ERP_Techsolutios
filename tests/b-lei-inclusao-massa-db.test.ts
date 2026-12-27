@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -262,6 +263,7 @@ if (!connectionString) {
     const guia = await charge.getStatement(actor(ctx), ctx.processId, new Date());
     assert.ok(Number(guia.balance) > 0, "guia deve ter dívida positiva");
     await auction.recordSale(actor(ctx), ctx.processId, {
+      auction_on: localDateStr(new Date(), "America/Sao_Paulo"),
       round_number: 1, winner_ref: "Arrematante", sold_amount: "8000.00", sale_note_reference: "NF-A",
     });
 

@@ -16,7 +16,7 @@ import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.r
 import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
 import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, effectiveAsOf, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { assertChargeProcessInScopeInTx } from "./charge.process-access.js";
@@ -785,7 +785,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     const periodSeq =
       input.duePeriodSeq === undefined
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
-        : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt);
+        : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt, input.excludedDailyIds);
     if (periodSeq === undefined) return { created: false };
     // B-GRV-DESCONTO-PARCIAL — lido sob a trava e ANTES de gravar a linha nova: depois dela, a última linha do dia seria ela mesma.
     const lines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
@@ -847,7 +847,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     const lockedCtx = await this.loadAccrualContext(tenantId, processId);
     if (lockedCtx?.legacyHold) throw legacyHoldUnderLockError();
     if (lockedCtx?.enteredAt) {
-      const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
+      const lockedAsOf = effectiveAsOf(lockedCtx.frozenAt, occurredAt);
       const lockedDueCount = summarizeAccrual(buildAccrualParams(lockedCtx, lockedAsOf)).nAccrue;
       if (periodSeq > lockedDueCount) {
         throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
@@ -865,13 +865,14 @@ export class PrismaChargeRepository implements ChargeRepository {
     refDate: string,
     refDateOccurrence: number,
     occurredAt: Date,
+    excludedDailyIds?: ReadonlySet<string>,
   ): Promise<number | undefined> {
     const lockedCtx = await this.loadAccrualContext(tenantId, processId);
     if (!lockedCtx?.enteredAt) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     if (lockedCtx.legacyHold) throw legacyHoldUnderLockError(); // LEGACY_HOLD_LOCK
-    const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
+    const lockedAsOf = effectiveAsOf(lockedCtx.frozenAt, occurredAt);
     const periods = computeDuePeriods(buildAccrualParams(lockedCtx, lockedAsOf));
     const due = periods[duePeriodSeq - 1];
     const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
@@ -879,7 +880,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     const lines = await this.listCharges({ tenantId, processId });
-    if (!dailyUncoveredPeriodSeqs(lines, periods).has(duePeriodSeq)) return undefined;
+    if (!dailyUncoveredPeriodSeqs(lines, periods, excludedDailyIds).has(duePeriodSeq)) return undefined;
     return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 

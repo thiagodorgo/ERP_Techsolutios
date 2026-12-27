@@ -1,3 +1,10 @@
+import { buildAccrualParams, computeDuePeriods, localDateStr, type AccrualSuspension } from "../charging/charge.accrual.js";
+import { AUCTION_DAILY_REVERSAL_TEXT, dailyNetCents, type ChargeRepository } from "../charging/charge.repository.js";
+import { computeReleaseChargeState, publicDueCents } from "../charging/charge.service.js";
+import type { AccrueProcessResult, AccrualContext, ProcessCharge } from "../charging/charge.types.js";
+import { centsToMoney } from "../charging/charge.validators.js";
+import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
+import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn, type AuctionSaleCalendar } from "./auction-daily-stop.js";
 import { randomUUID } from "node:crypto";
 import { canWriteBranchResource } from "../core-saas/access-scope/branch-resource-scope.js";
 import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type ScopedResource, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -698,16 +705,101 @@ export function evaluateScrapEdictGate(
   };
 }
 
+export function checkedSaleStop(input: RecordSaleInput, auctionedOn: string, timezone: string): Date {
+  const stop = auctionDailyStop({ auctionOn: auctionedOn, timezone });
+  if (input.saleStopAt && input.saleStopAt.getTime() !== stop.getTime()) {
+    throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "Auction date or yard timezone changed; retry.");
+  }
+  return input.saleStopAt ?? stop;
+}
+
+export function auctionSuspensionEnd(stop: Date, suspensions: readonly AccrualSuspension[]): Date {
+  const open = suspensions.find((period) => period.to === undefined);
+  // Se houver inadimplência, LEGACY_FREEZE começa no corte. O período anterior não pode se sobrepor a ele.
+  return open && open.from > stop ? open.from : stop;
+}
+
+export async function auctionDailiesAfterStop(
+  charges: ChargeRepository, input: RecordSaleInput, stop: Date, context: AccrualContext | undefined,
+): Promise<readonly ProcessCharge[]> {
+  if (!context?.enteredAt || context.legacyHold) return [];
+  // A quitação para a emissão, mas não muda os dias da venda usados para identificar pagamentos posteriores.
+  const periods = computeDuePeriods(buildAccrualParams({ ...context, dailyPaidStopAt: undefined }, stop));
+  const lastDueDate = periods.at(-1)?.refDate ?? localDateStr(stop, context.timezone);
+  const allowedOnLastDate = periods.filter((period) => period.refDate === lastDueDate).length;
+  const book = await charges.listCharges(input);
+  const active = book.filter((line) => line.kind === "DAILY" && dailyNetCents(line.id, book) !== 0);
+  // A data civil determina a cobertura. Quando o relógio repete uma hora, duas ocorrências
+  // podem ter a mesma data: o ordinal só desempata essa data, sem favorecer a linha quitada.
+  const lastDay = active.filter((line) => line.refDate === lastDueDate).sort((left, right) =>
+    (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
+  return [
+    ...lastDay.slice(allowedOnLastDate),
+    ...active.filter((line) => line.refDate === undefined
+      ? (line.periodSeq ?? 0) > periods.length
+      : line.refDate > lastDueDate),
+  ];
+}
+
+export async function reverseAuctionDailies(
+  charges: ChargeRepository, input: RecordSaleInput, lines: readonly ProcessCharge[], fiscalCheck?: () => Promise<void>,
+): Promise<void> {
+  if (lines.length === 0) return;
+  const blocked = () => new AuctionError(409, "AUCTION_CONFLICT", "auction_daily_reversal_blocked", "Uma diária posterior ao leilão está paga ou tem documento fiscal que impede o estorno.");
+  if (lines.some((line) => line.settledAt !== undefined)) throw blocked();
+  try {
+    await fiscalCheck?.();
+    await charges.reverseDailyCharges({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      actorId: input.actorId,
+      occurredAt: input.occurredAt,
+      description: AUCTION_DAILY_REVERSAL_TEXT,
+      estornos: lines.map((line) => ({ dailyChargeId: line.id, currency: line.currency })),
+    });
+  } catch (error) {
+    if (error && typeof error === "object" && "reason" in error && error.reason === "fiscal_rito_required") throw blocked();
+    throw error;
+  }
+}
+
+export function saleDailiesUnpostable(): AuctionError {
+  return new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_daily_charges_unpostable", "Daily charges could not be posted for this process.");
+}
+
+export function assertSaleDailiesAccrued(result: AccrueProcessResult): void {
+  if (result.errors > 0) throw saleDailiesUnpostable();
+}
+
+export type AuctionSaleAccrualCheck = typeof assertSaleDailiesAccrued;
+
+export function assertSaleChargeContext(context: AccrualContext | undefined): asserts context is AccrualContext {
+  if (!context || context.legacyHold) {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_gate_unresolved", "Charge state could not be resolved for this process; retry.");
+  }
+}
+
+export function saleDebtSnapshot(context: AccrualContext, book: readonly ProcessCharge[], saleStopAt: Date): string {
+  if (computeReleaseChargeState(context, book, saleStopAt).dailyShortfall > 0) {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_daily_charges_missing", "Daily charges are still missing for this process; retry.");
+  }
+  return centsToMoney(publicDueCents(book));
+}
+
 // Deps compostas (auction DEPENDE de impound; jamais o contrário). Só os métodos usados — sem acoplar o resto. O
 // auction encadeia o CustodyEvent na cadeia EXISTENTE via impound.appendEvent/applyTransition (reusa o código
 // probatório mergeado — NÃO duplica a lógica de hash).
 export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent"> & MemoryImpoundAuctionDep
   & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>
-  & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer">>;
+  & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer" | "runEntryCorrection">>;
 
 // Port da checagem de liberação em curso (dono = release), re-verificada sob o lock em markEligibleAtomic (anti-TOCTOU
 // do for-repair-montar, que cria dossiê SEM transicionar o processo). Injetado por DI (testável).
 export type AuctionActiveReleaseCheck = (tenantId: string, processId: string) => Promise<boolean>;
+
+export type AuctionSaleAccrual = (
+  tenantId: string, processId: string, cutoff: Date, actorId?: string, excludedDailyIds?: ReadonlySet<string>,
+) => Promise<AccrueProcessResult>;
 
 export interface AuctionRepository {
   isActiveGroupManager(tenantId: string, userId: string, at: Date): Promise<boolean>;
@@ -741,7 +833,8 @@ export interface AuctionRepository {
   setAppraisalAtomic(input: SetAppraisalInput): Promise<AuctionEdict>;                 // UPDATE edital: appraisal+min_bid (sigilosos)
   prepareAuctionAtomic(input: PrepareAuctionInput): Promise<AuctionStateSnapshot>;     // AUCTION_ELIGIBLE→AUCTION_PREP
   lotAuctionAtomic(input: LotAuctionInput): Promise<AuctionStateSnapshot>;             // AUCTION_PREP→LOTTED
-  recordSaleAtomic(input: RecordSaleInput): Promise<RecordSaleResult>;                 // LOTTED→AUCTIONED (grava SOLD)
+  getSaleCalendar(tenantId: string, processId: string, eventId?: string): Promise<AuctionSaleCalendar>;
+  recordSaleAtomic(input: RecordSaleInput, accrue?: AuctionSaleAccrual, checkAccrual?: AuctionSaleAccrualCheck): Promise<RecordSaleResult>;                 // LOTTED→AUCTIONED (grava SOLD)
   closeAuctionAtomic(input: CloseAuctionInput): Promise<AuctionStateSnapshot>;         // AUCTIONED→AUCTION_CLOSED
   defaultAuctionAtomic(input: DefaultAuctionInput): Promise<DefaultAuctionResult>;     // AUCTIONED→LOTTED (NO_PAYMENT)
   desertAfterLotAtomic(input: DesertAfterLotInput): Promise<AuctionStateSnapshot>;     // LOTTED→ACTIVE_CUSTODY (DESERTED)
@@ -1002,6 +1095,10 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     // de reproduzir: sem estado apurável, por conferência pendente, a venda recusa).
     private readonly readChargeState?: (tenantId: string, processId: string, now: Date) => Promise<unknown>,
     private readonly accessScopes?: UserAccessScopeReader,
+    private readonly saleCharges?: {
+      repository: ChargeRepository;
+      accrue: AuctionSaleAccrual;
+    },
   ) {}
 
   private async withSamePersonException<T>(record: MemorySamePersonException, work: () => Promise<T>): Promise<T> {
@@ -1375,7 +1472,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (!isPositiveMoney(edict.appraisalAmount)) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "prep_appraisal_missing", "Auction preparation requires the confidential appraisal amount (> 0, art. 28).");
     }
-    await this.impound.openDailySuspension(input.tenantId, input.processId, input.occurredAt, "AUCTION");
+    // DAILY_COUNT_CONTINUES: o preparo nao abre pausa
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -1426,7 +1523,31 @@ export class InMemoryAuctionRepository implements AuctionRepository {
 
   // ARREMATE (LOTTED→AUCTIONED): idempotente por round_number (SOLD). Re-verifica sob o lock (winner + sold>=min_bid +
   // nota) + GRAVA a linha SOLD (winner/soldAmount/noteRef) + AUCTION_SOLD na cadeia + setFrozenAt=TRUE (T_stop §5).
-  async recordSaleAtomic(input: RecordSaleInput): Promise<RecordSaleResult> {
+  async getSaleCalendar(tenantId: string, processId: string, eventId?: string): Promise<AuctionSaleCalendar> {
+    const context = await this.saleCharges?.repository.loadAccrualContext(tenantId, processId);
+    const process = await this.impound.findProcessById(tenantId, processId);
+    const seededLot = [...this.lotsById.values()].find((lot) =>
+      lot.tenantId === tenantId && lot.processId === processId && lot.status === "PLANNED" && !lot.withdrawnAt);
+    const linked = await this.eventRepository?.findActiveLotForProcess(tenantId, processId);
+    const linkedEventId = eventId ?? linked?.eventId ?? seededLot?.eventId;
+    const event = linkedEventId ? await this.getEvent(tenantId, linkedEventId) : undefined;
+    return {
+      timezone: context?.timezone ?? "America/Sao_Paulo",
+      enteredAt: context?.enteredAt ?? process?.enteredAt,
+      eventDate: event?.auctionOn.toISOString().slice(0, 10),
+    };
+  }
+
+  async recordSaleAtomic(input: RecordSaleInput, accrue?: AuctionSaleAccrual, checkAccrual = assertSaleDailiesAccrued): Promise<RecordSaleResult> {
+    const work = () => this.recordSaleInMemory(input, accrue, checkAccrual);
+    return this.impound.runEntryCorrection
+      ? this.impound.runEntryCorrection(input.tenantId, input.processId, work)
+      : work();
+  }
+
+  private async recordSaleInMemory(
+    input: RecordSaleInput, accrue: AuctionSaleAccrual | undefined, checkAccrual: AuctionSaleAccrualCheck,
+  ): Promise<RecordSaleResult> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -1436,6 +1557,11 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (existing) {
       if (existing.outcome === "SOLD") {
         assertSameSale(existing, this.attemptsFor(input.tenantId, input.processId), input);
+        if (input.auctionOn !== undefined && input.auctionOn !== existing.auctionedOn) {
+          const linkedEvent = input.eventId ?? this.edictFor(input.tenantId, input.processId, input.roundNumber)?.eventId;
+          const calendar = await this.getSaleCalendar(input.tenantId, input.processId, linkedEvent);
+          assertSameRecordedAuctionDay(existing.auctionedOn, requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt));
+        }
         return { attempt: existing, created: false, status: process.status };
       }
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_conflict", "This round already has a recorded outcome; the sale cannot overwrite it.");
@@ -1465,8 +1591,25 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (!input.saleNoteReference) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_note_missing", "The sale requires the auction note reference (art. 34).");
     }
-    if (this.readChargeState && !await this.readChargeState(input.tenantId, input.processId, input.occurredAt)) {
+    const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict.eventId);
+    const auctionedOn = requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt);
+    const saleStopAt = checkedSaleStop(input, auctionedOn, calendar.timezone);
+    if (this.readChargeState && !await this.readChargeState(input.tenantId, input.processId, saleStopAt)) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_gate_unresolved", "Charge state could not be resolved for this process; retry.");
+    }
+    await this.thawLegacyFreezeAtomic(input.tenantId, input.processId, "LOTTED");
+    let debtSnapshotAmount = "0.00";
+    if (this.saleCharges) {
+      const { tenantId, processId, actorId } = input;
+      const charges = this.saleCharges.repository;
+      const context = await charges.loadAccrualContext(tenantId, processId);
+      assertSaleChargeContext(context);
+      const pending = await auctionDailiesAfterStop(charges, input, saleStopAt, context);
+      const closeDailies = accrue ?? this.saleCharges.accrue;
+      checkAccrual(await closeDailies(tenantId, processId, saleStopAt, actorId, new Set(pending.map((line) => line.id))));
+      await reverseAuctionDailies(charges, input, pending, () => assertMemoryFiscalRito(tenantId, processId));
+      const book = await charges.listCharges({ tenantId, processId });
+      debtSnapshotAmount = saleDebtSnapshot(context, book, saleStopAt);
     }
     const now = new Date();
     const attempt: AuctionAttempt = {
@@ -1482,25 +1625,28 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       lotNumber: input.lotNumber ?? undefined,
       origin: input.origin ?? "MANUAL",
       externalRef: input.externalRef ?? undefined,
-      debtSnapshotAmount: input.debtSnapshotAmount ?? "0.00",
-      debtSnapshotAt: input.debtSnapshotAt,
+      auctionedOn,
+      debtSnapshotAmount,
+      debtSnapshotAt: input.occurredAt,
       recordedBy: input.actorId,
       createdAt: now,
       updatedAt: now,
     };
-    this.attempts.push(attempt);
     // B-LEG-M06-04 §2.2: fecha a suspensão AUCTION no arremate (espelha o repo Prisma recordSaleAtomic) — a diária
     // deixa de ser suspensa no mesmo instante em que a dívida congela (não no fechamento).
-    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
+    const suspensions = await this.impound.listDailySuspensions(input.tenantId, input.processId);
+    await this.impound.closeDailySuspension(input.tenantId, input.processId, auctionSuspensionEnd(saleStopAt, suspensions));
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
       expectedFrom: input.expectedFrom,
       to: "AUCTIONED",
       setEnteredAt: false,
-      setFrozenAt: true, // B-LEG-M06-04 §2.2: congelamento no instante do arremate (não na consumação)
+      setFrozenAt: true,
+      freezeAt: saleStopAt,
       event: { type: "AUCTION_SOLD", payload: buildAuctionSoldEventPayload(attempt, soldAmount, maskEdictReference(input.saleNoteReference)), occurredAt: input.occurredAt, actorId: input.actorId },
     });
+    this.attempts.push(attempt);
     return { attempt, created: true, status: "AUCTIONED" };
   }
 
@@ -1638,7 +1784,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     // A transição pode falhar. Só depois dela encerre o edital lotado e a suspensão de diárias.
     this.closeLottedEdicts(input.tenantId, input.processId);
     await this.impound.clearLegacyFreeze(input.tenantId, input.processId);
-    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
+    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt, { cancelFutureLegacyFreeze: true });
     return { status: "ACTIVE_CUSTODY", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
   }
 

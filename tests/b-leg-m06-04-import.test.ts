@@ -1,5 +1,6 @@
 // B-LEG-M06-04 — importação de arquivo + congelamento (fatia 04a)
 // T-08..T-10: memória (CORE_SAAS_PERSISTENCE=memory, node --test --import tsx)
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -120,7 +121,7 @@ async function seedEvent(tenantId: string, actorId: string, processId?: string):
   const created = await getMemoryAuctionEventRepositoryForTests().create(tenantId, actorId, randomUUID(), {
     branchId: null,
     name: "Certame de teste",
-    auctionOn: new Date("2026-12-20T03:00:00.000Z"),
+    auctionOn: new Date(localDateStr(new Date(), "America/Sao_Paulo")),
     edictOn: null,
     classification: "CONSERVED",
     legacyClassificationLabel: null,
@@ -190,7 +191,7 @@ test("T-09: recordSale seta frozen_at no instante do arremate; closeAuction reus
   // Arremate
   const saleResult = await auction.recordSale(who, ctx.processId, {
     round_number: 1, outcome: "SOLD", sold_amount: "9000.00",
-    winner_ref: "ARREMATANTE-001", sale_note_reference: "NF-2026/001",
+    auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: "ARREMATANTE-001", sale_note_reference: "NF-2026/001",
   });
   assert.equal(saleResult.status, "AUCTIONED", "processo deve estar AUCTIONED após arremate");
 
@@ -226,7 +227,7 @@ test("T-10: defaultAuction preserva SOLD imutável + defaulted_sale_round; relot
   // Arremate
   const saleResult = await auction.recordSale(who, ctx.processId, {
     round_number: 1, outcome: "SOLD", sold_amount: "9000.00",
-    winner_ref: "ARREMATANTE-001", sale_note_reference: "NF-2026/001",
+    auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: "ARREMATANTE-001", sale_note_reference: "NF-2026/001",
   });
   assert.equal(saleResult.attempt.outcome, "SOLD", "attempt deve ter outcome SOLD");
 

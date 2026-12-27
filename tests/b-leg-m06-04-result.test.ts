@@ -1,5 +1,6 @@
 // B-LEG-M06-04 — resultado do certame e congelamento (fatia 04a)
 // T-01..T-07: memória+rota (CORE_SAAS_PERSISTENCE=memory, node --test --import tsx)
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 // Cobertura: manual SOLD por lote, dinheiro, identidade, retirada, RBAC, DTO/allowlist, sem efeito proibido.
 
 import assert from "node:assert/strict";
@@ -121,7 +122,7 @@ async function seedEvent(tenantId: string, actorId: string, processId?: string):
   const created = await getMemoryAuctionEventRepositoryForTests().create(tenantId, actorId, randomUUID(), {
     branchId: null,
     name: "Certame de teste",
-    auctionOn: new Date("2026-12-20T03:00:00.000Z"),
+    auctionOn: new Date(localDateStr(new Date(), "America/Sao_Paulo")),
     edictOn: null,
     classification: "CONSERVED",
     legacyClassificationLabel: null,
@@ -289,7 +290,7 @@ test("T-04b: withdrawLot após venda efetiva bloqueia com 409 effective_sale", a
   await makeLotted(ctx, auction, who);
 
   // Registrar venda
-  await auction.recordSale(who, ctx.processId, { round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", sale_note_reference: "NF" });
+  await auction.recordSale(who, ctx.processId, { round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NF" });
 
   // Adicionar lote para retirada (após venda efetiva)
   const lotId = randomUUID();
@@ -426,7 +427,7 @@ test("T-R1a: NO_PAYMENT sobre processo AUCTIONED NÃO exige auction:reclaim (seg
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
   // Arremate → AUCTIONED
-  await auction.recordSale(who, ctx.processId, { round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", sale_note_reference: "NF" });
+  await auction.recordSale(who, ctx.processId, { round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NF" });
 
   const whoNoReclaim = actorWithoutReclaim(tenantId);
   await grantOrg(tenantId, whoNoReclaim.userId);

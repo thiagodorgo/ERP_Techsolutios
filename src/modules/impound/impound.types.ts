@@ -921,6 +921,7 @@ export type ApplyTransitionInput = {
   readonly to: ImpoundStatus;
   readonly setEnteredAt: boolean;
   readonly setFrozenAt: boolean;
+  readonly freezeAt?: Date;
   readonly event: CustodyEventDraft;
   readonly sealNumber?: string;
 };

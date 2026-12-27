@@ -9,7 +9,7 @@ import {
   allocateOnlineIngress, onlineDate,
 } from "../impound-payments/impound-payment.online-money.js";
 import { ChargeError } from "./charge.types.js";
-import { buildAccrualParams, computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
+import { buildAccrualParams, effectiveAsOf, computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
 import { dailyNetCents, dailyQueue, isRemovalExitAdjustment } from "./charge.repository.js";
 import type {
   AccrualContext,
@@ -436,8 +436,8 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line));
   const debtsSettled = exigible.every((line) => line.settledAt !== undefined);
   const exigibleCount = exigible.length;
-  // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
-  const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+  // Reconcilia as diárias além do teto no instante do congelamento.
+  const freezeAsOf = effectiveAsOf(ctx.frozenAt, now);
   const dueDates = dueRefDates(ctx, freezeAsOf);
   // Diária que o sistema estornou não conta, em veículo nenhum: contada, empurraria diária boa para "a mais".
   // A fila é pelo DIA, não pela ordem de lançamento: o que passa do teto é o fim dela.

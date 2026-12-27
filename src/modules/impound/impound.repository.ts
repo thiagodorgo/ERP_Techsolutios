@@ -1272,7 +1272,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       ...process,
       status: input.to,
       enteredAt: input.setEnteredAt ? process.enteredAt ?? process.declaredEnteredAt ?? this.arrivalEnteredAt(process, input.event.occurredAt) : process.enteredAt,
-      frozenAt: input.setFrozenAt ? input.event.occurredAt : process.frozenAt,
+      frozenAt: input.setFrozenAt ? input.freezeAt ?? input.event.occurredAt : process.frozenAt,
       sealNumber: input.sealNumber ?? process.sealNumber,
     };
     const eventCount = this.events.length;
@@ -1961,12 +1961,24 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return true;
   }
 
-  async closeDailySuspension(tenantId: string, processId: string, endedAt: Date): Promise<boolean> {
+  async closeDailySuspension(
+    tenantId: string, processId: string, endedAt: Date, options?: { cancelFutureLegacyFreeze: true },
+  ): Promise<boolean> {
     const index = this.dailySuspensions.findIndex(
       (suspension) => suspension.tenantId === tenantId && suspension.processId === processId && suspension.endedAt === undefined,
     );
     if (index < 0) return false;
-    this.dailySuspensions[index] = { ...this.dailySuspensions[index], endedAt };
+    const open = this.dailySuspensions[index]!;
+    const cancelled = options?.cancelFutureLegacyFreeze && open.reason === "LEGACY_FREEZE" && endedAt < open.startedAt;
+    if (cancelled) {
+      for (const [position, period] of this.dailySuspensions.entries()) {
+        if (period.tenantId === tenantId && period.processId === processId && period.reason === "AUCTION"
+          && period.startedAt <= endedAt && period.endedAt?.getTime() === open.startedAt.getTime()) {
+          this.dailySuspensions[position] = { ...period, endedAt };
+        }
+      }
+    }
+    this.dailySuspensions[index] = { ...open, startedAt: cancelled ? endedAt : open.startedAt, endedAt };
     return true;
   }
 
@@ -2675,9 +2687,15 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const process = this.processes.get(processId);
     const events = new Set(this.events);
     const anchors = new Set(this.anchors);
+    const suspensions = this.dailySuspensions.filter((row) => row.tenantId === tenantId && row.processId === processId);
     return () => {
       if (process) this.processes.set(processId, process);
       else this.processes.delete(processId);
+      for (let index = this.dailySuspensions.length - 1; index >= 0; index -= 1) {
+        const row = this.dailySuspensions[index]!;
+        if (row.tenantId === tenantId && row.processId === processId) this.dailySuspensions.splice(index, 1);
+      }
+      this.dailySuspensions.push(...suspensions);
       for (let index = this.events.length - 1; index >= 0; index -= 1) {
         const event = this.events[index]!;
         if (event.tenantId === tenantId && event.processId === processId && !events.has(event)) this.events.splice(index, 1);
