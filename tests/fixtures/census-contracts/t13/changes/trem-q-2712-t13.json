@@ -23,6 +23,31 @@
       "kind": "add",
       "key": "L1\tsrc/modules/reports/report.cash-flow.repository.ts\t-.projectionScope\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
       "reason": "ITENSPROJECAO: o recorte de contas e pátios da projeção saiu para uma função própria, usada também pela lista de itens; mesmo filtro de organização, mesma transação protegida e mesmo alcance de quem consulta. Autorizado em 27/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/impound/impound.document-prisma.repository.ts\t-.prismaTransactionForwarders\texecutor.user\tuser.findFirstOrThrow\tusers\tPARAMETRO(executor)\t×1",
+      "reason": "TERMOINSPECAOSAIDA: o termo da vistoria de saída lê, na transação da emissão e depois de conferir o alcance do processo, a vistoria, a liberação e o nome de quem emite, sempre com o filtro de organização. Autorizado em 27/12. A chave ×2 substitui esta."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.document-prisma.repository.ts\t-.prismaTransactionForwarders\texecutor.user\tuser.findFirstOrThrow\tusers\tPARAMETRO(executor)\t×2",
+      "reason": "TERMOINSPECAOSAIDA: o termo da vistoria de saída lê, na transação da emissão e depois de conferir o alcance do processo, a vistoria, a liberação e o nome de quem emite, sempre com o filtro de organização. Autorizado em 27/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaChecklistRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "TERMOINSPECAOSAIDA: o termo da vistoria de saída lê, na transação da emissão e depois de conferir o alcance do processo, a vistoria, a liberação e o nome de quem emite, sempre com o filtro de organização. Autorizado em 27/12. A chave ×2 substitui esta."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaChecklistRepository(executor)\tPARAMETRO(executor)\t×2",
+      "reason": "TERMOINSPECAOSAIDA: o termo da vistoria de saída lê, na transação da emissão e depois de conferir o alcance do processo, a vistoria, a liberação e o nome de quem emite, sempre com o filtro de organização. Autorizado em 27/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaReleaseRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "TERMOINSPECAOSAIDA: o termo da vistoria de saída lê, na transação da emissão e depois de conferir o alcance do processo, a vistoria, a liberação e o nome de quem emite, sempre com o filtro de organização. Autorizado em 27/12."
     }
   ]
 }
