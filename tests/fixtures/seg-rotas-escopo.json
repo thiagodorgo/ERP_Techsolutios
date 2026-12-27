@@ -1,4 +1,7 @@
 {
+  "POST /api/v1/provider-connections/:connectionId/activate": {"escopo":"ORGANIZACAO","motivo":"REVISADO: ciclo de vida da conexão limitado à organização da sessão na transação."},
+  "POST /api/v1/provider-connections/:connectionId/default": {"escopo":"ORGANIZACAO","motivo":"REVISADO: ciclo de vida da conexão limitado à organização da sessão na transação."},
+  "POST /api/v1/provider-connections/:connectionId/retire": {"escopo":"ORGANIZACAO","motivo":"REVISADO: ciclo de vida da conexão limitado à organização da sessão na transação."},
   "GET /api/v1/provider-connections": {"escopo":"ORGANIZACAO","motivo":"REVISADO: cadastro da organização exige autoridade organizacional na transação."},
   "POST /api/v1/provider-connections": {"escopo":"ORGANIZACAO","motivo":"REVISADO: cadastro da organização exige autoridade organizacional na transação."},
   "PUT /api/v1/provider-connections/:connectionId/credentials": {"escopo":"ORGANIZACAO","motivo":"REVISADO: cadastro da organização exige autoridade organizacional na transação."},

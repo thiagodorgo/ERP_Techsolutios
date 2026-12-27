@@ -2943,6 +2943,7 @@ A organização vem da sessão autenticada. O cadastro é da organização. As a
 - POST `/api/v1/provider-connections/:connectionId/default` exige conexão ativa e troca o padrão do mesmo tipo e ambiente em uma transação. Responde 422 `connection_not_active` ou 409 `default_conflict` se outra operação ocupar o padrão ao mesmo tempo.
 - POST `/api/v1/provider-connections/:connectionId/retire` recebe `{ reason }`, registra o motivo na trilha, mantém as credenciais e retira o padrão sem promover outra conexão. Responde 422 `invalid_reason` se faltar um motivo em texto ou 422 `invalid_transition` para uma conexão já aposentada.
 - As três rotas POST de ciclo de vida exigem autoridade de gestão (`provider_connections:manage` ou gestor do grupo reconhecido), retornam 200 com `{ id, status, isDefault }` e usam 404 `connection_not_found` para identificador inválido, inexistente ou de outra organização. Ativação e padrão de pagamento em produção pela rota direta respondem 422 `second_confirmation_required`, inclusive para o gestor do grupo.
+- O cadastro recusa rótulo que contenha credencial com 422 `invalid_label`. A aposentadoria recusa motivo que contenha credencial com 422 `invalid_reason`, sem gravar o motivo.
 
 ### Credenciais de consulta externa
 
@@ -2958,3 +2959,21 @@ Cheque: POST aceita is_sight true sem due_date, ou due_date válida com is_sight
 Nas seis escritas em /users/:userId (PATCH, PUT access-scope, POST permission-grants, DELETE permission-grants/:grantId, PUT e DELETE organization-view): diante de alvo visível com marca vigente de gestor do grupo econômico ao qual a organização está atualmente vinculada, outro administrador recebe 403 FORBIDDEN target_not_manageable antes da escrita. O próprio alvo e a plataforma seguem sujeitos às guardas existentes. Alvo invisível conserva o 404. Alcance idêntico conserva as linhas. Marca revogada, grupo removido, vínculo encerrado ou marca de outro grupo não acionam esta proteção.
 
 PATCH e DELETE de /financial-accounts/:id reavaliam o alcance dos pátios depois de travar a conta na transação de escrita. Se deixou de alcançar a conta, o ator recebe 404 account_not_found. Se passou a vê-la parcialmente, recebe 403 account_scope_forbidden. Para conta ainda integralmente acessível, a inativação mantém 409 account_in_use_by_yard quando há pátio ativo vinculado, e a edição mantém a guarda de saldo de abertura e moeda. As permissões da rota permanecem as mesmas.
+
+
+### Consulta externa de veículo
+
+No portal público, `POST /portal/v1/external/vehicle-status`. Um cabeçalho x-consulta-externa-chave no formato id.segredo. Corpo JSON de até 16 KiB exclusivamente com workOrderCode (string de 1 a 256 caracteres depois de aparar, preserva caixa, prefixo e zeros) e plate (string com sete alfanuméricos após normalização). Credencial válida até cancelamento, vinculada a PORTAL_TENANT_ID. A consulta seguinte ao cancelamento recebe 401.
+- 200 {"found":false} se o par não comprovar uma passagem elegível ou faltar a placa no corpo. Positivo {"found":true,"situation":"…","yardName":"…","enteredAt":"AAAA-MM-DD"}; yardName pode ser null e enteredAt é a data no fuso de negócio.
+- 400 {"error":{"code":"invalid_request"}} para corpo inválido de pedido autenticado dentro da cota.
+- 401 {"error":{"code":"unauthorized"}} para credencial inválida ou tenant ausente.
+- 429 {"error":{"code":"rate_limited"}} após 60 consultas por credencial autenticada ou 30 falhas de autenticação por endereço da conexão. São janelas de cinco minutos, por processo, independentes e iniciadas no primeiro pedido da respectiva chave. Nenhuma leitura de OS no 429.
+- 500 {"error":{"code":"internal_error"}} para falha interna, inclusive na escrita de trilha obrigatória. Respostas POST com Cache-Control: no-store.
+
+### Retirada do lote e devolução à custódia
+
+- `POST /api/v1/auction-events/:eventId/lots/:lotId/withdraw` exige alcance sobre o evento e sobre o pátio do processo. Um lote inexistente ou com processo fora do alcance retorna `404 AUCTION_LOT_NOT_FOUND` com `reason: lot_not_found`, inclusive se já vendido ou retirado. A devolução de um processo LOTTED à custódia, quando autorizada por `auction:reclaim`, e a marcação do lote são confirmadas na mesma transação.
+- `POST /api/v1/impound-processes/:processId/auction/reclaim` exige o pátio do processo e relê a concessão depois de travar o processo. Processo inexistente ou fora do alcance retorna `404 AUCTION_PROCESS_NOT_FOUND` com `reason: process_not_found`.
+- Para as duas operações, sem leitor de alcance o servidor retorna `503 AUCTION_SCOPE_UNAVAILABLE` com `reason: scope_reader_unavailable` antes de consultar os recursos.
+
+As rotas e chaves RBAC existentes são as mesmas. Sem alteração de instantâneo de rotas nesta fatia.

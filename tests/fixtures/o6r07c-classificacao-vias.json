@@ -3363,6 +3363,18 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/provider-connections/:connectionId/activate": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/provider-connections/:connectionId/default": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/provider-connections/:connectionId/retire": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/provider-vehicles": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

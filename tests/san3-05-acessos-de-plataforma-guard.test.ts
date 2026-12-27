@@ -1724,6 +1724,26 @@ const NOVAS_B_FROTA_TRACCAR_KM: ReadonlyMap<string, string> = new Map([
 ]);
 
 const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
+  [k("L2", "src/modules/subscription-billing/outbox/channel.runtime.ts", "new PrismaPatioChargeRepository(prisma)", "CRU", "×1"), "STRIBASE: composição autorizada do job, cujo repositório abre withTenantRls para a organização."],
+  [k("L1", "src/modules/impound-payments/patio-charge.prisma.ts", "PrismaPatioChargeRepository.#claim", "tx", "RAW-SQL($executeRaw)", "patio_charge_outbox", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
+  [k("L1", "src/modules/impound-payments/patio-charge.prisma.ts", "PrismaPatioChargeRepository.#claim", "tx", "RAW-SQL($queryRaw)", "patio_charge_outbox", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
+  [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.prismaExpiryScope", "tx.impoundPaymentIntent", "impoundPaymentIntent.findFirst", "impound_payment_intents", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
+  [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.prismaExpiryScope", "tx", "RAW-SQL($queryRaw)", "patio_charge_outbox", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
+  [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.prismaExpiryScope", "tx", "RAW-SQL($queryRaw)", "impound_payment_ledgers", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
+  [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.prismaExpiryScope", "tx.patioChargeOutbox", "patioChargeOutbox.updateMany", "patio_charge_outbox", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
+  [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.prismaExpiryScope", "tx.patioChargeOutbox", "patioChargeOutbox.updateMany.where.ledger", "impound_payment_ledgers", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
+  [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.prismaExpiryScope", "tx.impoundPaymentIntent", "impoundPaymentIntent.update", "impound_payment_intents", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
+  [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.prismaExpiryScope", "tx.impoundPaymentIntent", "impoundPaymentIntent.updateMany", "impound_payment_intents", "PARAMETRO(tx)", "×2"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
+  [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.lockConnection", "tx", "RAW-SQL($queryRaw)", "provider_connections", "PARAMETRO(tx)", "×1"), "PROVF2: ciclo de vida da conexão com filtro por organização na transação do provedor."],
+  [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.activate", "tx", "RAW-SQL($queryRaw)", "provider_connection_credentials", "PARAMETRO(tx de callback de run)", "×1"), "PROVF2: ciclo de vida da conexão com filtro por organização na transação do provedor."],
+  [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.activate", "tx", "RAW-SQL($executeRaw)", "provider_connections", "PARAMETRO(tx de callback de run)", "×1"), "PROVF2: ciclo de vida da conexão com filtro por organização na transação do provedor."],
+  [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.setDefault", "tx", "RAW-SQL($executeRaw)", "provider_connections", "PARAMETRO(tx de callback de run)", "×2"), "PROVF2: ciclo de vida da conexão com filtro por organização na transação do provedor."],
+  [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.setDefault", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx de callback de run)", "×1"), "PROVF2: ciclo de vida da conexão com filtro por organização na transação do provedor."],
+  [k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.retire", "tx", "RAW-SQL($executeRaw)", "provider_connections", "PARAMETRO(tx de callback de run)", "×1"), "PROVF2: ciclo de vida da conexão com filtro por organização na transação do provedor."],
+  [k("L2", "src/modules/fuel-logs/fuel-log-unit.ts", "new PrismaFuelLogRepository(tx)", "PARAMETRO(tx de callback de runStockTransaction)", "×1"), "ESTOQESPERA: repositório ligado ao tx de runStockTransaction, com contexto da organização."],
+  [k("L2", "src/modules/fuel-logs/fuel-log-unit.ts", "new PrismaInventoryRepository(tx)", "PARAMETRO(tx de callback de runStockTransaction)", "×1"), "ESTOQESPERA: repositório ligado ao tx de runStockTransaction, com contexto da organização."],
+  [k("L2", "src/modules/maintenance-orders/maintenance-order-item-unit.ts", "new PrismaInventoryRepository(tx)", "PARAMETRO(tx de callback de runStockTransaction)", "×1"), "ESTOQESPERA: repositório ligado ao tx de runStockTransaction, com contexto da organização."],
+  [k("L2", "src/modules/maintenance-orders/maintenance-order-item-unit.ts", "new PrismaMaintenanceOrderItemRepository(tx)", "PARAMETRO(tx de callback de runStockTransaction)", "×1"), "ESTOQESPERA: repositório ligado ao tx de runStockTransaction, com contexto da organização."],
   [k("L2", "src/modules/work-orders/work-order-scope.ts", "new PrismaWorkOrderRepository(tx)", "PARAMETRO(tx)", "×2"), "N8-ORCSERV: confirmação do pátio na transação do orçamento, por organização."],
   [k("L1", "src/modules/financial-entries/financial-entry-prisma.repository.ts", "-.readAccountReachInTx", "tx.financialAccount", "financialAccount.findMany", "financial_accounts", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto clcontacorr-2712, limitado ao escopo da operação."],
   [k("L1", "src/modules/financial-entries/financial-entry-prisma.repository.ts", "-.readAccountReachInTx", "tx", "RAW-SQL($queryRaw)", "financial_account_yards", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto clcontacorr-2712, limitado ao escopo da operação."],
@@ -2057,6 +2077,12 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     const indiceEscopo = congelado.indexOf(escopoAnterior);
     assert.notEqual(indiceEscopo, -1);
     congelado.splice(indiceEscopo, 1);
+    // PROVF2: rotate passou a ler a conexão pelo helper lockConnection.
+    const conexaoAnterior = k("L1", "src/modules/provider-connections/provider-store.ts", "ProviderStore.rotate", "tx", "RAW-SQL($queryRaw)", "provider_connections", "PARAMETRO(tx de callback de run)", "×1");
+    assert.ok(NOVAS.has(conexaoAnterior));
+    const indiceConexaoAnterior = congelado.indexOf(conexaoAnterior);
+    assert.notEqual(indiceConexaoAnterior, -1);
+    congelado.splice(indiceConexaoAnterior, 1);
     congelado.push(...NOVAS_APOS_CONVERSAO.keys());
     congelado.sort();
     const semMotivoNovas = setDiff(headKeys, congelado);
