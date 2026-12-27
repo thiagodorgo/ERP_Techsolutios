@@ -17,6 +17,7 @@
     "agent_phone": "Telefone do agente",
     "area_id": "Área",
     "answer": "Resposta",
+    "aplicacao": "Todos os pátios ou pátios específicos",
     "authority_name": "Órgão",
     "authority_unit_id": "Unidade da autoridade",
     "authority_unit_name": "Unidade",
@@ -64,6 +65,7 @@
     "party_id": "Pessoa",
     "payment_account_ref": "Conta de repasse",
     "percentage": "Percentual",
+    "profile_id": "Perfil",
     "phone": "Telefone",
     "plate": "Placa",
     "billing_mode": "Modalidade de cobrança",
@@ -1059,27 +1061,31 @@
         "nota": "exigido no título"
       }
     },
+    "jurisdiction_profile_yards": {
+      "classe": "FILHO",
+      "exige": ["profile_id", "yard_id"],
+      "conferidoEm": { "arquivo": "src/modules/jurisdiction/jurisdiction-prisma.repository.ts", "funcao": "writeApplication" },
+      "tela": null,
+      "teste": "tests/b-cadsem-convenio-aplicacao-db.test.ts",
+      "rotas": [],
+      "falta": null
+    },
     "jurisdictionProfile": {
       "classe": "CADASTRO",
       "exige": [
-        "yard_id"
+        "aplicacao"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/jurisdiction/jurisdiction.service.ts",
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-convenio-aplicacao.test.ts",
       "rotas": [
         "POST /api/v1/jurisdiction-profiles"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "vínculo com pátio (linha 38); ainda não cobrados pelo servidor: yard_id"
-      },
-      "naoCobrados": [
-        "yard_id"
-      ]
+      "falta": null,
+      "naoCobrados": []
     },
     "insurancePolicy": {
       "classe": "CADASTRO",
@@ -1837,7 +1843,7 @@
         "bloco": "internos/plataforma",
         "nota": "classe INTERNO (linhas 52-53 ou infra)"
       },
-      "motivo": "cadastro da plataforma (grupo econômico); fora da trava de pátio da organização (linha 53)"
+      "motivo": "cadastro da plataforma (grupo econômico); exige organização e gestor pela primeira conta com administração integral. A sucessão exige o par elegível e o motivo. Fora da trava de pátio da organização (linha 53)"
     },
     "economicGroupMember": {
       "classe": "INTERNO",

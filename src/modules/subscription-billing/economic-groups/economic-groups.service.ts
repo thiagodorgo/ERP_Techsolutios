@@ -13,16 +13,20 @@
 // o conteúdo vem montado de fora (`MembershipAuditBuilder`, F6, já pela allowlist) e o repositório só o grava.
 
 import { SubscriptionBillingError } from "../plans/plan-types.js";
+import { translateManagerError } from "./economic-group-managers.service.js";
 import {
   GroupNameCheckError,
   GroupNameTakenError,
   MembershipConflictError,
+  groupNameKey,
   MembershipNotFoundError,
   MembershipRangeError,
   type CloseMembershipRecord,
   type EconomicGroup,
   type EconomicGroupMembership,
   type EconomicGroupsRepository,
+  tenantInAnotherGroup,
+  type GroupManagerSummary,
   type MembershipAuditEvent,
   type OpenMembershipRecord,
 } from "./economic-groups.repository.js";
@@ -79,7 +83,7 @@ export type GroupMemberView = {
   readonly scheduled: boolean;
 };
 
-export type GroupDetail = GroupView & { readonly members: readonly GroupMemberView[] };
+export type GroupDetail = GroupView & { readonly members: readonly GroupMemberView[]; readonly manager: GroupManagerSummary | null };
 
 export type PutMembersInput = {
   readonly tenantIds: readonly string[];
@@ -109,12 +113,44 @@ export class EconomicGroupsService {
     return groups.map((group) => viewOf(group, memberships, today));
   }
 
-  /** R5: 201; 409 `group_name_exists`; 422 `name_invalid`. */
-  async createGroup(input: { readonly name: string; readonly notes?: string | null; readonly actorId: string | null }): Promise<GroupView> {
-    const name = normalizeName(input.name);
+  async createGroup(input: {
+    readonly name: string;
+    readonly notes?: string | null;
+    readonly actorId: string | null;
+    readonly tenantIds?: readonly string[];
+  }): Promise<GroupView> {
+    const tenantIds = [...new Set(input.tenantIds ?? [])];
+    if (tenantIds.length === 0) {
+      throw new SubscriptionBillingError(422, "SUBSCRIPTION_BILLING_INVALID", "first_organization_required", "Informe a primeira organização do grupo.");
+    }
+    const name = normalizeGroupName(input.name);
+    await this.assertMemberTenants(tenantIds);
+    const today = todayBusinessDate(this.clock());
     try {
-      const group = await this.repository.createGroup({ name, notes: normalizeNotes(input.notes), createdBy: input.actorId });
-      return viewOf(group, [], todayBusinessDate(this.clock()));
+      const group = await this.repository.createGroupWithManager({
+        name, notes: normalizeNotes(input.notes), createdBy: input.actorId, tenantIds, today,
+      });
+      return { ...viewOf(group, [], today), memberCount: tenantIds.length };
+    } catch (error) {
+      if (error instanceof MembershipConflictError) throw membershipConflict();
+      if (error instanceof MembershipRangeError) throw rangeInvalid();
+      throw translateGroupError(error);
+    }
+  }
+
+  async assertNameAvailable(name: string): Promise<void> {
+    const key = groupNameKey(name);
+    const groups = await this.repository.listGroups();
+    if (groups.some((group) => groupNameKey(group.name) === key)) throw translateGroupError(new GroupNameTakenError());
+  }
+
+  async nominateIfFirst(tenantId: string, userId: string, actorUserId: string): Promise<void> {
+    const today = todayBusinessDate(this.clock());
+    const memberships = await this.repository.listMembershipsOfTenants([tenantId]);
+    const current = memberships.find((row) => isMemberOn(row, today));
+    if (!current) return;
+    try {
+      await this.repository.nominateIfFirst(current.groupId, today, { tenantId, userId }, actorUserId);
     } catch (error) {
       throw translateGroupError(error);
     }
@@ -131,6 +167,7 @@ export class EconomicGroupsService {
     const names = await this.tenantNames(members.map((row) => row.tenantId));
     return {
       ...viewOf(group, memberships, today),
+      manager: await this.repository.getManagerSummary(groupId, today),
       members: members.map((row) => ({
         tenantId: row.tenantId,
         tenantName: names.get(row.tenantId) ?? null,
@@ -149,7 +186,7 @@ export class EconomicGroupsService {
     await this.requireGroup(groupId);
     try {
       const updated = await this.repository.updateGroup(groupId, {
-        ...(patch.name === undefined ? {} : { name: normalizeName(patch.name) }),
+        ...(patch.name === undefined ? {} : { name: normalizeGroupName(patch.name) }),
         ...(patch.notes === undefined ? {} : { notes: normalizeNotes(patch.notes) }),
         updatedBy: patch.actorId,
       });
@@ -214,28 +251,7 @@ export class EconomicGroupsService {
   async putMembers(groupId: string, input: PutMembersInput): Promise<GroupDetail> {
     const group = await this.requireGroup(groupId);
     const desired = [...new Set(input.tenantIds)];
-    if (desired.length > GROUP_MEMBERS_MAX) {
-      throw new SubscriptionBillingError(
-        422,
-        "SUBSCRIPTION_BILLING_INVALID",
-        "too_many_members",
-        `Um grupo tem no máximo ${GROUP_MEMBERS_MAX} organizações.`,
-      );
-    }
-    for (const tenantId of desired) {
-      const tenant = await this.tenants.getTenant(tenantId);
-      if (!tenant) {
-        throw new SubscriptionBillingError(404, "NOT_FOUND", "tenant_not_found", "Organização não encontrada.");
-      }
-      if (tenant.slug === PLATFORM_ORGANIZATION_SLUG) {
-        throw new SubscriptionBillingError(
-          422,
-          "SUBSCRIPTION_BILLING_INVALID",
-          "platform_organization",
-          "A organização da plataforma não entra em grupo.",
-        );
-      }
-    }
+    await this.assertMemberTenants(desired);
     const today = todayBusinessDate(this.clock());
     const validFrom = input.validFrom ?? today;
     if (typeof validFrom !== "string" || !BUSINESS_DATE_PATTERN.test(validFrom)) {
@@ -299,6 +315,31 @@ export class EconomicGroupsService {
     }));
   }
 
+  private async assertMemberTenants(tenantIds: readonly string[]): Promise<void> {
+    if (tenantIds.length > GROUP_MEMBERS_MAX) {
+      throw new SubscriptionBillingError(
+        422,
+        "SUBSCRIPTION_BILLING_INVALID",
+        "too_many_members",
+        `Um grupo tem no máximo ${GROUP_MEMBERS_MAX} organizações.`,
+      );
+    }
+    for (const tenantId of tenantIds) {
+      const tenant = await this.tenants.getTenant(tenantId);
+      if (!tenant) {
+        throw new SubscriptionBillingError(404, "NOT_FOUND", "tenant_not_found", "Organização não encontrada.");
+      }
+      if (tenant.slug === PLATFORM_ORGANIZATION_SLUG) {
+        throw new SubscriptionBillingError(
+          422,
+          "SUBSCRIPTION_BILLING_INVALID",
+          "platform_organization",
+          "A organização da plataforma não entra em grupo.",
+        );
+      }
+    }
+  }
+
   private async requireGroup(groupId: string): Promise<EconomicGroup> {
     const group = await this.repository.getGroup(groupId);
     if (!group || group.deletedAt !== null) throw groupNotFound();
@@ -352,7 +393,7 @@ function viewOf(group: EconomicGroup, memberships: readonly EconomicGroupMembers
   };
 }
 
-function normalizeName(raw: string): string {
+export function normalizeGroupName(raw: string): string {
   const name = typeof raw === "string" ? raw.trim() : "";
   if ([...name].length < 1 || [...name].length > GROUP_NAME_MAX_LENGTH) throw nameInvalid();
   return name;
@@ -369,7 +410,7 @@ function translateGroupError(error: unknown): unknown {
     return new SubscriptionBillingError(409, "CONFLICT", "group_name_exists", "Já existe um grupo com esse nome.");
   }
   if (error instanceof GroupNameCheckError) return nameInvalid();
-  return error;
+  return translateManagerError(error);
 }
 
 function nameInvalid(): SubscriptionBillingError {
@@ -383,16 +424,6 @@ function nameInvalid(): SubscriptionBillingError {
 
 function groupNotFound(): SubscriptionBillingError {
   return new SubscriptionBillingError(404, "NOT_FOUND", "group_not_found", "Grupo não encontrado.");
-}
-
-function tenantInAnotherGroup(tenantIds: readonly string[]): SubscriptionBillingError {
-  const error = new SubscriptionBillingError(
-    422,
-    "SUBSCRIPTION_BILLING_INVALID",
-    "tenant_in_another_group",
-    "Uma ou mais organizações já estão em outro grupo nesse período.",
-  );
-  return Object.assign(error, { tenantIds: [...tenantIds] });
 }
 
 function membershipConflict(): SubscriptionBillingError {

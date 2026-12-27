@@ -11,6 +11,7 @@ export interface PlatformTenantDetailRepository {
 
 // Seed do usuário para dev/teste do caminho memória. `roles` são TÉCNICOS (o DTO deriva o rótulo).
 export type InMemoryPlatformTenantDetailUserSeed = {
+  readonly id: string;
   readonly name: string;
   readonly email: string;
   readonly roles?: readonly string[];
@@ -43,6 +44,7 @@ export class InMemoryPlatformTenantDetailRepository implements PlatformTenantDet
 
     const modules = mapTenantModuleFlags(seed.modules ?? []);
     const users: PlatformTenantDetailUser[] = (seed.users ?? []).map((user) => ({
+      id: user.id,
       name: user.name,
       email: user.email,
       roles: user.roles ?? [],

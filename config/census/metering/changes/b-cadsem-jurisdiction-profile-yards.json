@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-cadsem-jurisdiction-profile-yards",
+  "reason": "A F20 registra a aplicação do convênio por pátio em tabela com tenant_id obrigatório e RLS forçado. O censo exige todas as tabelas com essas propriedades.",
+  "decisionRef": "CA-F20-1",
+  "operations": [
+    { "kind": "include", "table": "jurisdiction_profile_yards" }
+  ]
+}

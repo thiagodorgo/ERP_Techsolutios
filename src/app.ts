@@ -178,7 +178,13 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // porque a assinatura exige o corpo cru, e o pedido termina aqui (nunca chega ao log). Composição lazy em
   // webhooks/webhook-runtime.ts. git add src/app.ts, senão CI route_not_found.
   app.use(BILLING_WEBHOOK_MOUNT_PATH, createSubscriptionBillingWebhookRouterForApp());
-  app.use(express.json({ limit: "2mb" }));
+  const strictJson = express.json({ limit: "2mb" });
+  const groupManagerJson = express.json({ limit: "2mb", strict: false });
+  app.use((request, response, next) => {
+    const isGroupManagerPost = request.method === "POST"
+      && /^\/api\/v1\/platform\/billing\/economic-groups\/[^/]+\/managers\/?$/i.test(request.path);
+    return (isGroupManagerPost ? groupManagerJson : strictJson)(request, response, next);
+  });
   // B-ASS-05 (S10/F3) — JSON malformado NÃO ecoa o corpo. O tratador padrão do Express imprime o trecho do corpo no
   // stderr em desenvolvimento, e o corpo de `PUT …/credentials` é o segredo do provedor. Responde 400 no envelope da
   // casa, sem `err.body`, em qualquer NODE_ENV. git add src/app.ts.

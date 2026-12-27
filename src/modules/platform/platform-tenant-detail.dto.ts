@@ -12,6 +12,7 @@ export type PlatformTenantDetailModuleDto = {
 };
 
 export type PlatformTenantDetailUserDto = {
+  readonly id: string;
   readonly name: string;
   readonly email: string;
   readonly roleLabel?: string;
@@ -48,7 +49,7 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 // §2.8 (allowlist): o DTO expõe SÓ metadados da org (id/name/slug/status/createdAt) + catálogo de
-// módulos (key/label/enabled) + usuários DELA (name/email/roleLabel/status — PII by-design p/ o
+// módulos (key/label/enabled) + usuários DELA (id/name/email/roleLabel/status — PII by-design p/ o
 // platform_admin que administra a org). NUNCA token/path/bucket/storage key/base64/binário, nem
 // tenant_id de terceiros. SEM mrr/uptime/health — não têm fonte, então OMITIDOS (não zerados-fingindo).
 export function toPlatformTenantDetailDto(detail: PlatformTenantDetail): PlatformTenantDetailDto {
@@ -77,6 +78,7 @@ function toUserDto(user: PlatformTenantDetailUser): PlatformTenantDetailUserDto 
   const roleLabel = formatRoleLabel(user.roles);
 
   return {
+    id: user.id,
     name: user.name,
     email: user.email,
     ...(roleLabel ? { roleLabel } : {}),

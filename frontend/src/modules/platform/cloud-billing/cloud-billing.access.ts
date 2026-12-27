@@ -8,6 +8,7 @@ export const CLOUD_BILLING_PERMISSIONS = {
   readImports: "platform:cloud-costs:read",
   runAllocation: "platform:cloud-cost-allocation:run",
   manageBilling: "platform:billing:manage",
+  createAdmin: "platform:users:create_admin",
 } as const;
 
 export type CloudBillingAccess = {
@@ -15,6 +16,8 @@ export type CloudBillingAccess = {
   readonly readImports: boolean;
   readonly runAllocation: boolean;
   readonly manageBilling: boolean;
+  /** Criar administradores: pedida para escolher o gestor do grupo (e, junto da cobrança, para criar grupo). */
+  readonly createAdmin: boolean;
 };
 
 export function cloudBillingAccess(permissions: readonly string[]): CloudBillingAccess {
@@ -23,7 +26,13 @@ export function cloudBillingAccess(permissions: readonly string[]): CloudBilling
     readImports: permissions.includes(CLOUD_BILLING_PERMISSIONS.readImports),
     runAllocation: permissions.includes(CLOUD_BILLING_PERMISSIONS.runAllocation),
     manageBilling: permissions.includes(CLOUD_BILLING_PERMISSIONS.manageBilling),
+    createAdmin: permissions.includes(CLOUD_BILLING_PERMISSIONS.createAdmin),
   };
 }
 
-export const NO_WRITE_ACCESS: CloudBillingAccess = { importCosts: false, readImports: false, runAllocation: false, manageBilling: false };
+/** F20: o grupo nasce com gestor, por isso criar grupo pede as duas permissões, como no servidor. */
+export function canCreateGroup(access: CloudBillingAccess): boolean {
+  return access.manageBilling && access.createAdmin;
+}
+
+export const NO_WRITE_ACCESS: CloudBillingAccess = { importCosts: false, readImports: false, runAllocation: false, manageBilling: false, createAdmin: false };

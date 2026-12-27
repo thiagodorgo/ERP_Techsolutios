@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
+import { useUserYardOptions } from "../../../users/useUserYardOptions";
 import { validateProfileName } from "../profiles.adapter";
 import { createProfile, FEDERAL_RELEASE_REQUIREMENTS, fetchJurisdictionDefaults, resolveLocalDefaults, updateProfile } from "../profiles.service";
 import type {
@@ -34,9 +35,22 @@ const DAILY_CAP_OPTIONS: readonly { value: DailyCap; label: string }[] = [
   { value: "UNLIMITED", label: "180 diárias (contrato particular)" },
 ];
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+// O rodapé fica pregado no pé da janela: o botão de salvar aparece sem rolar.
+const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", position: "sticky", bottom: 0, background: "var(--surface-panel)", padding: "var(--space-8) 0", zIndex: 1 };
+const fieldsetStyle: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-6)", padding: "var(--space-8) var(--space-12)", margin: "var(--space-12) 0 0", minWidth: 0 };
+const yardListStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", columnGap: "var(--space-12)", maxHeight: 176, overflowY: "auto" };
+const yardOptionStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minHeight: 44, fontSize: "var(--text-sm)" };
+const SCOPE_REQUIRED = "Marque ao menos um pátio ou “Vale para todos os pátios”.";
+const YARD_REFUSALS: Readonly<Record<string, string>> = {
+  jurisdiction_scope_required: SCOPE_REQUIRED,
+  invalid_yard_reference: "Um pátio escolhido não existe mais nesta organização. Reabra a janela e escolha de novo.",
+};
+const SAVE_REFUSALS: Readonly<Record<string, string>> = {
+  org_scope_forbidden: "Só quem tem acesso à organização inteira cria ou altera convênios.",
+  scope_reader_unavailable: "Não foi possível conferir o seu acesso agora. Tente de novo.",
+};
 const reqRowStyle: CSSProperties = { display: "grid", gridTemplateColumns: "minmax(0, 1fr) 140px auto auto", gap: 8, alignItems: "center", marginBottom: 8 };
 const sectionTitleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 800, color: "#0F172A", margin: "var(--space-16) 0 var(--space-8)" };
 
@@ -72,6 +86,14 @@ export function PerfilFormModal({
   const [active, setActive] = useState(profile?.active ?? true);
   const [nameError, setNameError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  // Nada vem marcado ao criar; o registro existente abre com o que está gravado.
+  const [allYards, setAllYards] = useState(profile?.appliesToAllYards === true);
+  const [yardIds, setYardIds] = useState<readonly string[]>(profile?.yardIds ?? []);
+  const [yardsError, setYardsError] = useState<string | null>(null);
+  const [yardSearch, setYardSearch] = useState("");
+  const yardOptions = useUserYardOptions(context);
+  const search = yardSearch.trim().toLowerCase();
+  const visibleYards = search ? yardOptions.yards.filter((yard) => yard.name.toLowerCase().includes(search)) : yardOptions.yards;
   const [saving, setSaving] = useState(false);
 
   // Ao escolher o Escopo num perfil NOVO, consome GET /jurisdiction-defaults?scope= e pré-preenche prazos/modelo/teto.
@@ -103,6 +125,11 @@ export function PerfilFormModal({
       .filter((requirement) => requirement.code && requirement.label);
   }
 
+  function toggleYard(yardId: string) {
+    setYardsError(null);
+    setYardIds((current) => (current.includes(yardId) ? current.filter((id) => id !== yardId) : [...current, yardId]));
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setServerError(null);
@@ -113,6 +140,16 @@ export function PerfilFormModal({
       return;
     }
     setNameError(null);
+
+    if (!allYards && yardIds.length === 0) {
+      setYardsError(SCOPE_REQUIRED);
+      return;
+    }
+    setYardsError(null);
+    const application = { appliesToAllYards: allYards, yardIds: allYards ? [] : [...yardIds] };
+    // Na edição, a aplicação só vai quando a pessoa a mudou.
+    const applicationChanged =
+      !profile || allYards !== profile.appliesToAllYards || (!allYards && [...yardIds].sort().join() !== [...profile.yardIds].sort().join());
 
     setSaving(true);
     try {
@@ -133,15 +170,20 @@ export function PerfilFormModal({
 
       if (isEdit && profile) {
         // Nome é chave natural IMUTÁVEL — fica FORA do payload de edição (lição veto B2).
-        const patch: ProfileUpdatePayload = { ...shared, active };
+        const patch: ProfileUpdatePayload = { ...shared, ...(applicationChanged ? application : {}), active };
         await updateProfile(context, profile.id, patch);
       } else {
-        const payload: ProfileCreatePayload = { name: name.trim(), ...shared };
+        const payload: ProfileCreatePayload = { name: name.trim(), ...shared, ...application };
         await createProfile(context, payload);
       }
       onSaved();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
+      const reason = err instanceof ApiError ? (err.reason ?? "") : "";
+      if (YARD_REFUSALS[reason]) {
+        setYardsError(YARD_REFUSALS[reason]);
+      } else if (SAVE_REFUSALS[reason]) {
+        setServerError(SAVE_REFUSALS[reason]);
+      } else if (err instanceof ApiError && err.status === 409) {
         setServerError("Já existe um perfil normativo com este nome nesta organização. Informe outro nome.");
       } else {
         setServerError(err instanceof Error ? err.message : "Não foi possível salvar o perfil normativo.");
@@ -152,7 +194,7 @@ export function PerfilFormModal({
   }
 
   return (
-    <Modal title={isEdit ? "Editar perfil normativo" : "Novo perfil normativo"} open onClose={onClose}>
+    <Modal title={isEdit ? "Editar perfil normativo" : "Novo perfil normativo"} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
@@ -206,6 +248,34 @@ export function PerfilFormModal({
             ))}
           </Select>
         </div>
+
+        <fieldset style={fieldsetStyle} aria-invalid={yardsError ? true : undefined} aria-describedby={yardsError ? "perfil-yards-error" : undefined}>
+          <legend style={sectionTitleStyle}>A que pátios se aplica *</legend>
+          <label style={yardOptionStyle}>
+            <input id="perfil-field-all-yards" type="checkbox" checked={allYards} onChange={(event) => { setYardsError(null); setAllYards(event.target.checked); }} />
+            <span>Vale para todos os pátios</span>
+          </label>
+          {yardOptions.yards.length > 8 ? (
+            <Input id="perfil-field-yard-search" label="Buscar pátio" placeholder="Digite para filtrar" value={yardSearch} disabled={allYards} onChange={(event) => setYardSearch(event.target.value)} />
+          ) : null}
+          <div style={yardListStyle} role="group" aria-label="Pátios">
+            {visibleYards.map((yard) => (
+              <label key={yard.id} style={yardOptionStyle}>
+                <input id={`perfil-field-yard-${yard.id}`} type="checkbox" checked={yardIds.includes(yard.id)} disabled={allYards} onChange={() => toggleYard(yard.id)} />
+                <span>{yard.name}</span>
+              </label>
+            ))}
+          </div>
+          {yardOptions.loading ? <small role="status">Carregando pátios…</small> : null}
+          {yardOptions.error ? (
+            <div style={yardOptionStyle}>
+              <small className="form-error">{yardOptions.error}</small>
+              <Button type="button" size="sm" variant="secondary" onClick={yardOptions.retry}>Tentar novamente</Button>
+            </div>
+          ) : null}
+          {!yardOptions.loading && !yardOptions.error && visibleYards.length === 0 ? <small>{search ? "Nenhum pátio encontrado." : "Nenhum pátio cadastrado."}</small> : null}
+          {yardsError ? <small id="perfil-yards-error" className="form-error" role="alert">{yardsError}</small> : null}
+        </fieldset>
 
         <p style={sectionTitleStyle}>Prazos legais (dias)</p>
         <div style={gridStyle}>

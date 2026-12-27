@@ -46,9 +46,11 @@ function adaptUser(raw: unknown): PlatformTenantDetailUser | null {
   const email = nonEmptyString(row.email);
   if (!name || !email) return null; // sem nome/e-mail honesto → descartado (D-007)
 
-  // Projeção EXPLÍCITA: só os campos do DTO real (name/email/roleLabel/status). roleLabel é opcional;
+  // Projeção EXPLÍCITA: só os campos do DTO real (id/name/email/roleLabel/status). roleLabel é opcional;
   // status vira "" quando ausente (a UI mostra rótulo neutro, nunca inventa "Ativo").
+  const id = nonEmptyString(row.id);
   return {
+    ...(id ? { id } : {}),
     name,
     email,
     roleLabel: optionalString(row.roleLabel),

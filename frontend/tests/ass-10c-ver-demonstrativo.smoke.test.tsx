@@ -19,7 +19,7 @@ import * as ops from "./helpers/billing-ops.fixture";
 // que abre a tela de cobrança no mês e filtrada na organização.
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FULL = { importCosts: true, readImports: true, runAllocation: true, manageBilling: true };
+const FULL = { importCosts: true, readImports: true, runAllocation: true, manageBilling: true, createAdmin: true };
 
 function renderTenant(tenantId: string, onAction: (action: CloudBillingAction) => void = () => undefined) {
   const model = cloud.fixtureModel({ ...INITIAL_UI, aberta: `t:${tenantId}` });

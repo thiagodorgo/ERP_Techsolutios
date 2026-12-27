@@ -6,7 +6,7 @@ export type OrganizationGroupInput = { readonly id: string } | { readonly name: 
 export type OrganizationGroupRef = { readonly id: string; readonly name: string };
 export type CreateOrganizationRecord = {
   readonly name: string;
-  readonly group: OrganizationGroupInput;
+  readonly group: { readonly id: string } | null;
   readonly actorUserId: string;
 };
 export type CreatedOrganizationRecord = {

@@ -1,13 +1,13 @@
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { resolveRequestActor } from "../auth/middleware/authenticated-actor.middleware.js";
 import { getAccountSecurityService } from "../auth/auth-runtime.js";
 import { sendAccountSecurityError } from "../auth/routes/auth.routes.js";
 import type { AccountSecurityService } from "../auth/services/account-security.service.js";
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
-import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
+import { handleAsyncRoute, readRouteParam, sendRouteError } from "../core-saas/routes/http.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
-import { requirePlatformPermission } from "./platform-permissions.js";
+import { requirePlatformPermission, resolvePlatformWriteContext } from "./platform-permissions.js";
 import { createCloudCostAllocationPlatformRouter } from "../cloud-cost-allocation/cloud-cost-allocation.routes.js";
 import { createSubscriptionBillingPlatformRouter } from "../subscription-billing/subscription-billing.platform.routes.js";
 import { createCloudCostsPlatformRouter } from "../cloud-costs/aws-cur.routes.js";
@@ -27,12 +27,15 @@ import {
   type PlatformOrganizationsServiceResolver,
 } from "./platform-organizations.service.js";
 import {
+  firstAccountRequired,
   parseCreatePlatformTenantDto,
   parseCreateTenantAdminDto,
   parseUpdatePlatformTenantDto,
   parseUpdatePlatformTenantModulesDto,
   parseUpdateTenantStatusDto,
 } from "./platform-tenants.validator.js";
+
+import type { CreatePlatformTenantDto } from "./platform.types.js";
 
 // `coreSaasService` (injetado em app.ts) alimenta a contagem de usuários REAL por organização no
 // caminho Prisma — cada contagem passa por listUsersForTenant (withTenantRls por org). O agregado é
@@ -106,13 +109,29 @@ export function createPlatformRouter(
     }),
   );
 
+  const requireCreateAdmin = requirePlatformPermission("platform:users:create_admin");
+  function validateTenantCreation(request: Request, response: Response, next: NextFunction): void {
+    try {
+      const input = parseCreatePlatformTenantDto(request.body as Record<string, unknown>);
+      const isNewGroup = "name" in input.group;
+      if (isNewGroup && !input.admin) throw firstAccountRequired();
+      response.locals.tenantCreation = input;
+      if (isNewGroup) return requireCreateAdmin(request, response, next);
+      next();
+    } catch (error) {
+      sendRouteError(response, error);
+    }
+  }
+
   router.post(
     "/tenants",
+    resolvePlatformWriteContext,
     requirePlatformPermission("platform:tenants:create"),
+    validateTenantCreation,
     handleAsyncRoute(async (request, response) => {
       const service = await resolveOrganizationsService();
       const actor = resolveRequestActor(request)!;
-      const tenant = await service.createTenant(parseCreatePlatformTenantDto(request.body as Record<string, unknown>), actor.userId!);
+      const tenant = await service.createTenant(response.locals.tenantCreation as CreatePlatformTenantDto, actor.userId!);
 
       response.setHeader("Cache-Control", "no-store");
       response.status(201).json({

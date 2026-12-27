@@ -13,7 +13,12 @@
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 
-import { assertRowsBelongToTenant, forEachTenantRls } from "../../../database/rls.js";
+import { assertRowsBelongToTenant, forEachTenantRls, setTenantRlsContext } from "../../../database/rls.js";
+import { createManagerMark, lockGroupTenants, PrismaEconomicGroupManagersRepository, resolvePlatformTenantId } from "./economic-group-managers.prisma.js";
+import { readGroupAccounts, requireEligibleFirstAccount } from "./first-group-account.js";
+import { membershipAuditBuilder, trailMetadata } from "../overview/overview.trail.js";
+import { SubscriptionBillingError } from "../plans/plan-types.js";
+import { GroupManagerRepositoryError, PLATFORM_ORGANIZATION_SLUG } from "./economic-group-managers.repository.js";
 import {
   assertAuditTenants,
   GroupNameCheckError,
@@ -24,9 +29,12 @@ import {
   MembershipRangeError,
   type CloseMembershipRecord,
   type CreateGroupRecord,
+  type CreateGroupWithManagerRecord,
   type EconomicGroup,
   type EconomicGroupMembership,
   type EconomicGroupsRepository,
+  managerSummary,
+  tenantInAnotherGroup,
   type MembershipAuditEvent,
   type MembershipChanges,
   type MembershipChangesResult,
@@ -86,6 +94,49 @@ export class PrismaEconomicGroupsRepository implements EconomicGroupsRepository 
     } catch (error) {
       throw mapGroupError(error);
     }
+  }
+
+  async createGroupWithManager(input: CreateGroupWithManagerRecord): Promise<EconomicGroup> {
+    try {
+      const row = await this.client.$transaction(async (tx) => {
+        const { group, members } = await createGroupAndMembership(tx, input);
+        const origin = requireEligibleFirstAccount(await readGroupAccounts(tx, members));
+        for (const { tenant } of members) {
+          await setTenantRlsContext(tx, tenant.id);
+          await writeAuditInTx(tx, membershipAuditBuilder({
+            kind: "joined", tenantId: tenant.id, groupId: group.id, validFrom: input.today,
+            validTo: null, actorId: input.createdBy,
+          }));
+        }
+        const platformTenantId = await resolvePlatformTenantId(tx);
+        await createManagerMark(tx, { platformTenantId, groupId: group.id, origin, actorId: actorColumn(input.createdBy) });
+        await tx.platformAuditLog.create({
+          data: {
+            action: "economic_group.created", entity: "economic_group", entity_id: group.id,
+            actor_user_id: actorColumn(input.createdBy), tenant_id: null,
+            metadata: trailMetadata({ actor_user_id: input.createdBy, group_id: group.id }),
+          },
+        });
+        return group;
+      }, { maxWait: 30_000, timeout: 60_000 });
+      return mapGroup(row);
+    } catch (error) {
+      throw mapGroupError(mapMembershipError(error, null));
+    }
+  }
+
+  async getManagerSummary(groupId: string, today: string) {
+    try {
+      const managers = await new PrismaEconomicGroupManagersRepository(this.client).list(groupId, today);
+      return managerSummary(managers);
+    } catch (cause) {
+      if (cause instanceof GroupManagerRepositoryError && cause.reason === "platform_organization_missing") return null;
+      throw cause;
+    }
+  }
+
+  async nominateIfFirst(groupId: string, today: string, pair: { tenantId: string; userId: string }, actorUserId: string): Promise<void> {
+    await new PrismaEconomicGroupManagersRepository(this.client).nominateIfFirst({ groupId, today, actorUserId }, pair);
   }
 
   async getGroup(id: string): Promise<EconomicGroup | null> {
@@ -157,14 +208,7 @@ export class PrismaEconomicGroupsRepository implements EconomicGroupsRepository 
             out.push({ kind: "closed", index, row: mapMembership(row!) });
           }
           for (const [index, open] of indexed(changes.opens, tenantId)) {
-            const row = await tx.economicGroupMember.create({
-              data: {
-                tenant_id: tenantId,
-                group_id: open.groupId,
-                valid_from: dateColumn(open.validFrom),
-                created_by: actorColumn(open.createdBy),
-              },
-            });
+            const row = await openMembership(tx, open);
             out.push({ kind: "opened", index, row: mapMembership(row) });
           }
           for (const event of changes.audit ?? []) {
@@ -186,6 +230,52 @@ export class PrismaEconomicGroupsRepository implements EconomicGroupsRepository 
         .map((item) => item.row);
     return { closed: pick("closed"), opened: pick("opened") };
   }
+}
+
+async function createGroupAndMembership(tx: Prisma.TransactionClient, input: CreateGroupWithManagerRecord) {
+  const { tenantIds, today, createdBy } = input;
+  if (tenantIds.some((id) => !UUID_PATTERN.test(id))) {
+    throw new SubscriptionBillingError(404, "NOT_FOUND", "tenant_not_found", "Organização não encontrada.");
+  }
+  const group = await tx.economicGroup.create({
+    data: { name: input.name, notes: input.notes, created_by: actorColumn(createdBy), updated_by: actorColumn(createdBy) },
+  });
+  const tenants = await lockGroupTenants(tx, tenantIds);
+  if (tenants.length !== tenantIds.length) {
+    throw new SubscriptionBillingError(404, "NOT_FOUND", "tenant_not_found", "Organização não encontrada.");
+  }
+  if (tenants.some((tenant) => tenant.slug === PLATFORM_ORGANIZATION_SLUG)) {
+    throw new SubscriptionBillingError(422, "SUBSCRIPTION_BILLING_INVALID", "platform_organization", "A organização da plataforma não entra em grupo.");
+  }
+
+  const memberSince = dateColumn(today);
+  const conflicts: string[] = [];
+  for (const tenant of tenants) {
+    await setTenantRlsContext(tx, tenant.id);
+    const existing = await tx.economicGroupMember.findFirst({
+      where: { tenant_id: tenant.id, OR: [{ valid_to: null }, { valid_to: { gt: memberSince } }] },
+      select: { id: true },
+    });
+    if (existing) conflicts.push(tenant.id);
+  }
+  if (conflicts.length > 0) throw tenantInAnotherGroup(tenantIds.filter((id) => conflicts.includes(id)));
+
+  for (const tenant of tenants) {
+    await setTenantRlsContext(tx, tenant.id);
+    await openMembership(tx, { tenantId: tenant.id, groupId: group.id, validFrom: today, createdBy });
+  }
+  return { group, members: tenants.map((tenant) => ({ tenant, memberSince })) };
+}
+
+function openMembership(tx: Prisma.TransactionClient, open: OpenMembershipRecord) {
+  return tx.economicGroupMember.create({
+    data: {
+      tenant_id: open.tenantId,
+      group_id: open.groupId,
+      valid_from: dateColumn(open.validFrom),
+      created_by: actorColumn(open.createdBy),
+    },
+  });
 }
 
 /** A linha de `audit_logs` da organização dentro do `tx` da troca (molde `statement.prisma-runtime.ts`, `writeAuditInTx`). */

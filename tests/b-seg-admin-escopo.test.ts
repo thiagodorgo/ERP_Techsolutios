@@ -16,7 +16,7 @@ import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.
 import { PlatformOrganizationsService } from "../src/modules/platform/platform-organizations.service.js";
 import { InMemoryPlatformOrganizationsRepository } from "../src/modules/platform/platform-organizations.repository.js";
 import { InMemoryBillingProfileRepository } from "../src/modules/subscription-billing/billing-profile/billing-profile.js";
-import { InMemoryEconomicGroupsRepository } from "../src/modules/subscription-billing/economic-groups/economic-groups.repository.js";
+import { InMemoryEconomicGroupsRepository, readMemoryLinkedAccounts } from "../src/modules/subscription-billing/economic-groups/economic-groups.repository.js";
 import { EconomicGroupsService } from "../src/modules/subscription-billing/economic-groups/economic-groups.service.js";
 import { createDefaultSubscriptionsService } from "../src/modules/subscription-billing/subscription-billing.service.js";
 import { closeServer, getBaseUrl, requestJson } from "./helpers/auth-identity-fixture.js";
@@ -31,7 +31,8 @@ async function montar() {
   const registry = new CoreSaasRegistry(store);
   const core = new MemoryCoreSaasAdapter(registry, async () => undefined);
   const organizations = new InMemoryPlatformOrganizationsRepository();
-  const groups = new EconomicGroupsService(new InMemoryEconomicGroupsRepository(), {
+  const groupsRepository = new InMemoryEconomicGroupsRepository((id) => readMemoryLinkedAccounts(registry, id));
+  const groups = new EconomicGroupsService(groupsRepository, {
     getTenant: async (id: string) => {
       const row = await organizations.findById(id);
       return row ? { id: row.id, slug: row.slug, name: row.name } : null;
@@ -51,7 +52,7 @@ async function montar() {
     undefined,
     async () => undefined,
   );
-  return { core, registry, platform, store };
+  return { core, registry, platform, store, groupsRepository };
 }
 
 const escopos = async (tenantId: string, userId: string) =>
@@ -73,7 +74,7 @@ async function comServidor(core: MemoryCoreSaasAdapter, run: (baseUrl: string) =
 }
 
 test("B-SEG-ADMIN-ESCOPO CA-01 em memória: o primeiro administrador nasce com a organização inteira, nos dois caminhos", async () => {
-  const { core, platform, registry } = await montar();
+  const { core, platform, registry, groupsRepository } = await montar();
 
   const comAdmin = await platform.createTenant(
     { name: "Filial Um", group: { name: "Grupo Um" }, admin: { name: "Admin Um", email: "um@example.invalid" } },
@@ -84,7 +85,8 @@ test("B-SEG-ADMIN-ESCOPO CA-01 em memória: o primeiro administrador nasce com a
   assert.ok(adminUm);
   assert.deepEqual(await escopos(comAdmin.organization.id, adminUm.id), ["ORGANIZATION"]);
 
-  const semAdmin = await platform.createTenant({ name: "Filial Dois", group: { name: "Grupo Dois" } }, PLATAFORMA);
+  const legacy = await groupsRepository.createGroup({ name: "Grupo Dois", notes: null, createdBy: null });
+  const semAdmin = await platform.createTenant({ name: "Filial Dois", group: { id: legacy.id } }, PLATAFORMA);
   const { user: adminDois } = await platform.createTenantAdminUser(
     semAdmin.organization.id,
     { name: "Admin Dois", email: "dois@example.invalid" },

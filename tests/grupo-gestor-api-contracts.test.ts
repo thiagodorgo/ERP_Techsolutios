@@ -69,8 +69,8 @@ async function call(baseUrl: string, method: string, pathName: string, role: str
 test("GM-6-HTTP: billing manage sem users create admin lê, mas não marca nem retira", async () => {
   const factory = await import("../src/modules/subscription-billing/economic-groups/economic-group-managers.factory.js");
   factory.resetEconomicGroupManagersForTests();
-  const groupId = randomUUID();
-  factory.getMemoryEconomicGroupManagersForTests().addGroup(groupId);
+  const { getMemoryOverviewEconomicGroupsForTests } = await import("../src/modules/subscription-billing/overview/overview.factory.js");
+  const { id: groupId } = await getMemoryOverviewEconomicGroupsForTests().createGroup({ name: randomUUID(), notes: null, createdBy: null });
   await withApi(async (baseUrl) => {
     const root = `/api/v1/platform/billing/economic-groups/${groupId}/managers`;
     const headers = ["super_admin", "platform:billing:read,platform:billing:manage"] as const;

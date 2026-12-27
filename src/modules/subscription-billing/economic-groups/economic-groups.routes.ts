@@ -3,11 +3,11 @@
 // renomear e excluir grupo gravam a trilha de plataforma; entrar e sair gravam a trilha da organização dentro da troca
 // (o serviço recebe o montador pela fábrica). Tudo pela allowlist (§4.3): o nome do grupo nunca entra.
 
-import { Router, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { resolveRequestActor } from "../../auth/middleware/authenticated-actor.middleware.js";
 import { handleAsyncRoute, readRouteParam } from "../../core-saas/routes/http.js";
-import { requirePlatformPermission } from "../../platform/platform-permissions.js";
+import { requirePlatformPermission, resolvePlatformWriteContext, type PlatformGate } from "../../platform/platform-permissions.js";
 import { createDefaultOverviewRuntime } from "../overview/overview.factory.js";
 import { trailMetadata } from "../overview/overview.trail.js";
 import { SubscriptionBillingError } from "../plans/plan-types.js";
@@ -22,13 +22,22 @@ export function createEconomicGroupsPlatformRouter(): Router {
     response.status(200).json({ data: (await runtime.groups.listGroups()).map(groupDto) });
   }));
 
-  router.post("/economic-groups", requirePlatformPermission("platform:billing:manage"), handleAsyncRoute(async (request, response) => {
+  router.post("/economic-groups", resolvePlatformWriteContext, requireGroupCreationPermissions(), handleAsyncRoute(async (request, response) => {
     const runtime = await createDefaultOverviewRuntime();
     const body = bodyOf(request);
     const actorId = actorOf(request);
-    const group = await runtime.groups.createGroup({ name: textOf(body.name), notes: notesOf(body.notes), actorId });
-    await recordGroupTrail(runtime.platformAudit, "economic_group.created", group, actorId);
-    response.status(201).json({ data: groupDto(group) });
+    if (body.tenantIds !== undefined && (!Array.isArray(body.tenantIds) || !body.tenantIds.every((id) => typeof id === "string"))) {
+      throw new SubscriptionBillingError(400, "SUBSCRIPTION_BILLING_INVALID", "invalid_tenant_ids", "tenantIds é uma lista de ids de organização.");
+    }
+    try {
+      const group = await runtime.groups.createGroup({
+        name: textOf(body.name), notes: notesOf(body.notes), actorId, tenantIds: (body.tenantIds ?? []) as string[],
+      });
+      response.status(201).json({ data: groupDto(group) });
+    } catch (error) {
+      if (sendTenantInAnotherGroup(response, error)) return;
+      throw error;
+    }
   }));
 
   router.get("/economic-groups/:groupId", requirePlatformPermission("platform:billing:read"), handleAsyncRoute(async (request, response) => {
@@ -86,6 +95,24 @@ export function createEconomicGroupsPlatformRouter(): Router {
 }
 
 /**
+ * F20 (CA-F20-2, item 2 do orquestrador de 26/12) — criar grupo COM gestor exige AS DUAS permissões: a do grupo
+ * (`platform:billing:manage`, desta rota desde a F6) e a de nomear gestor (`platform:users:create_admin`, a mesma do
+ * POST de gestores existente). Nenhuma permissão nova, nenhum papel ampliado; quem tem só uma recebe 403
+ * `platform_permission_required` e nada grava. É UM portão (o censo R1 exige "uma rota, um portão"): confere a
+ * primeira e, só se ela passa, a segunda — cada 403 nomeia a permissão que falta, falha fechada. A propriedade lida
+ * pelo censo expõe a permissão primária, a que o instantâneo registra desde o B-ASS-09.
+ */
+function requireGroupCreationPermissions(): PlatformGate {
+  const billing = requirePlatformPermission("platform:billing:manage");
+  const managers = requirePlatformPermission("platform:users:create_admin");
+  const handler = (request: Request, response: Response, next: NextFunction): void => {
+    billing(request, response, () => managers(request, response, next));
+  };
+  Object.defineProperty(handler, "platformPermission", { value: "platform:billing:manage", enumerable: true, writable: false, configurable: false });
+  return handler as PlatformGate;
+}
+
+/**
  * O 422 `tenant_in_another_group` leva a lista `tenantIds` no envelope de erro, como o contrato diz (`API_CONTRACTS.md`,
  * R9; plano v2 P9, "com a lista"). Wrapper local, no molde do `handlePeriodRoute` de `financial-period-close.routes.ts`:
  * só este erro ganha um campo, e só o do contrato. Todo o resto segue pelo `sendRouteError` da casa, que não muda
@@ -133,7 +160,7 @@ function memberDto(member: GroupMemberView) {
 }
 
 function detailDto(detail: GroupDetail) {
-  return { ...groupDto(detail), members: detail.members.map(memberDto) };
+  return { ...groupDto(detail), members: detail.members.map(memberDto), manager: detail.manager };
 }
 
 function bodyOf(request: Request): Record<string, unknown> {

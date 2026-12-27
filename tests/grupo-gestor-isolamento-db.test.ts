@@ -817,14 +817,26 @@ async function bootstrap(connection: string) {
       };
     }
 
-    /** A marca pelo repositório REAL da FM, sob o papel (a organização de sistema é a dona). */
+    /** A marca é a fixture do fluxo de isolamento; a validação da nomeação fica na suíte da FM. */
     async function marcar(p: { readonly users: Map<string, string> }, groupId: string, viaTenantId: string): Promise<string> {
-      const manager = await managerRepository.grant({ groupId, organizationId: viaTenantId, userId: p.users.get(viaTenantId)!, actorTenantId: platform, actorUserId: null, today });
+      const userId = p.users.get(viaTenantId)!;
+      const link = await db.authIdentityLink.findUniqueOrThrow({ where: { tenant_id_user_id: { tenant_id: viaTenantId, user_id: userId } } });
+      const manager = await db.economicGroupManager.create({ data: {
+        tenant_id: platform, group_id: groupId, identity_id: link.identity_id,
+        origin_tenant_id: viaTenantId, origin_user_id: userId,
+      } });
       return manager.id;
     }
 
     async function retirar(groupId: string, managerId: string): Promise<void> {
-      assert.equal(await managerRepository.revoke(groupId, managerId, null), true);
+      const identity = await db.authIdentity.create({ data: { id: randomUUID() } });
+      const legacy = await db.economicGroupManager.create({ data: { tenant_id: platform, group_id: groupId, identity_id: identity.id } });
+      try {
+        assert.equal(await managerRepository.revoke(groupId, managerId, null), true);
+      } finally {
+        await db.economicGroupManager.delete({ where: { id: legacy.id } });
+        await db.authIdentity.delete({ where: { id: identity.id } });
+      }
     }
 
     async function fecharVinculo(tenantId: string, validTo: string): Promise<void> {

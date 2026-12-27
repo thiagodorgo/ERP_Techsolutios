@@ -497,6 +497,14 @@ export class CoreSaasRegistry {
 
   // Normalização preguiçosa do par (tenant, user) — cria identidade + vínculo + evento
   // 'backfill' quando o par ainda não tem vínculo. Par inexistente → null (fail-closed).
+  registerProvisionedTenant(tenant: Tenant): void {
+    this.store.saveTenant(tenant);
+  }
+
+  findLinkedIdentityForUser(pair: { readonly tenantId: string; readonly userId: string }): string | null {
+    return this.identityLinksByPair.get(pairKey(pair.tenantId, pair.userId))?.identityId ?? null;
+  }
+
   resolveIdentityForUser(actor: { readonly tenantId: string; readonly userId: string }): string | null {
     const user = this.store.findUserById(actor.userId);
 

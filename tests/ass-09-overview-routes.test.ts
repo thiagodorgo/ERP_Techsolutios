@@ -66,7 +66,7 @@ const NOV_2 = new Date("2026-11-02T12:00:00.000Z");
 const DEC_2 = new Date("2026-12-02T12:00:00.000Z");
 const GROUP_ID = "00000000-0000-4000-8000-000000000001";
 
-/** O inventário fechado das 10 rotas (plano v2 §4.1), relativo a `/api/v1/platform/billing`. */
+/** O inventário fechado das 10 rotas (visão de cobrança e grupos), relativo a `/api/v1/platform/billing`. */
 const INVENTORY = [
   "GET /overview",
   "GET /fx-rates",
@@ -125,7 +125,13 @@ function freshRuntime(clock: Date): void {
 }
 
 function seedTenant(tenantId: string, slug: string = `org-${tenantId}`): void {
-  getMemoryOverviewTenantListForTests().upsert({ tenantId, tenantName: `Organização ${tenantId.toUpperCase()}`, slug });
+  const name = `Organização ${tenantId.toUpperCase()}`;
+  getMemoryOverviewTenantListForTests().upsert({ tenantId, tenantName: name, slug });
+  getMemoryOverviewEconomicGroupsForTests().addAccount({
+    tenantId, userId: `user-${tenantId}`, identityId: `identity-${tenantId}`,
+    name: "Gestor", organizationName: name,
+    createdAt: new Date("2026-01-01"), status: "active", organizationWideAdmin: true,
+  });
 }
 
 /** Uma run concluída do rateio na janela exata do mês, com o custo de cada organização. */
@@ -398,13 +404,13 @@ test("T-GRP-HTTP · os grupos pela rota: criar, nome repetido, membros, históri
   await seedAllocation("2026-11", "BRL", [["a", 30], ["b", 20]]);
   setOverviewRuntimeOverridesForTests({ clock: () => DEC_2 });
   await withApi(async (baseUrl) => {
-    const created = await call(baseUrl, "POST", "/economic-groups", { body: { name: "Grupo 1", notes: "nota sintética" } });
+    const created = await call(baseUrl, "POST", "/economic-groups", { body: { tenantIds: ["a"], name: "Grupo 1", notes: "nota sintética" } });
     assert.equal(created.status, 201, created.text);
     const id = created.body.data.id as string;
-    assert.deepEqual([created.body.data.name, created.body.data.memberCount], ["Grupo 1", 0]);
-    const twin = await call(baseUrl, "POST", "/economic-groups", { body: { name: "  grupo 1 " } });
+    assert.deepEqual([created.body.data.name, created.body.data.memberCount], ["Grupo 1", 1]);
+    const twin = await call(baseUrl, "POST", "/economic-groups", { body: { tenantIds: ["a"], name: "  grupo 1 " } });
     assert.deepEqual([twin.status, twin.body.error.reason], [409, "group_name_exists"]);
-    assert.deepEqual((await call(baseUrl, "POST", "/economic-groups", { body: { name: "" } })).body.error.reason, "name_invalid");
+    assert.deepEqual((await call(baseUrl, "POST", "/economic-groups", { body: { tenantIds: ["a"], name: "" } })).body.error.reason, "name_invalid");
 
     const notArray = await call(baseUrl, "PUT", `/economic-groups/${id}/members`, { body: { tenantIds: "a" } });
     assert.deepEqual([notArray.status, notArray.body.error.reason], [400, "invalid_tenant_ids"]);
@@ -443,8 +449,8 @@ test("T-GRP-HTTP-2 · o 422 tenant_in_another_group leva a lista (tenantIds) no 
   seedTenant("b");
   seedTenant("c");
   await withApi(async (baseUrl) => {
-    const g1 = (await call(baseUrl, "POST", "/economic-groups", { body: { name: "Grupo 1" } })).body.data.id as string;
-    const g2 = (await call(baseUrl, "POST", "/economic-groups", { body: { name: "Grupo 2" } })).body.data.id as string;
+    const g1 = (await getMemoryOverviewEconomicGroupsForTests().createGroup({ name: "Grupo 1", notes: null, createdBy: null })).id;
+    const g2 = (await getMemoryOverviewEconomicGroupsForTests().createGroup({ name: "Grupo 2", notes: null, createdBy: null })).id;
     const inG1 = await call(baseUrl, "PUT", `/economic-groups/${g1}/members`, { body: { tenantIds: ["a", "c"] } });
     assert.equal(inG1.status, 200, inG1.text);
 
@@ -508,6 +514,9 @@ test("T-GRP-HTTP-3 · 40P01 no INSERT do vínculo (impasse na checagem da EXCLUD
     const prisma = new PrismaEconomicGroupsRepository(prismaClientWhoseInsertThrows(deadlock));
     const racing: EconomicGroupsRepository = {
       createGroup: (input) => memory.createGroup(input),
+      createGroupWithManager: (input) => memory.createGroupWithManager(input),
+      getManagerSummary: (id, today) => memory.getManagerSummary(id, today),
+      nominateIfFirst: (id, today, pair, actorId) => memory.nominateIfFirst(id, today, pair, actorId),
       getGroup: (id) => memory.getGroup(id),
       listGroups: () => memory.listGroups(),
       updateGroup: (id, patch) => memory.updateGroup(id, patch),
@@ -517,9 +526,8 @@ test("T-GRP-HTTP-3 · 40P01 no INSERT do vínculo (impasse na checagem da EXCLUD
     };
     setOverviewRuntimeOverridesForTests({ clock: () => NOV_2, groupsRepository: racing });
     await withApi(async (baseUrl) => {
-      const created = await call(baseUrl, "POST", "/economic-groups", { body: { name: `Grupo ${label}` } });
-      assert.equal(created.status, 201, created.text);
-      const response = await call(baseUrl, "PUT", `/economic-groups/${created.body.data.id}/members`, { body: { tenantIds: ["a"] } });
+      const created = await memory.createGroup({ name: `Grupo ${label}`, notes: null, createdBy: null });
+      const response = await call(baseUrl, "PUT", `/economic-groups/${created.id}/members`, { body: { tenantIds: ["a"] } });
       assert.equal(response.status, 409, `${label}: ${response.text}`);
       assert.deepEqual(response.body, {
         error: {
@@ -529,7 +537,7 @@ test("T-GRP-HTTP-3 · 40P01 no INSERT do vínculo (impasse na checagem da EXCLUD
         },
       });
       assert.doesNotMatch(response.text, /deadlock|40P01|DriverAdapterError|ShareLock|exclusion|economic_group_members/i, `${label}: nada do driver no corpo`);
-      const history = await call(baseUrl, "GET", `/economic-groups/${created.body.data.id}/history`);
+      const history = await call(baseUrl, "GET", `/economic-groups/${created.id}/history`);
       assert.deepEqual(history.body.data, [], `${label}: a troca perdida não gravou vínculo`);
     });
   }
@@ -542,14 +550,14 @@ test("T-ACC-3 · a trilha do câmbio e dos grupos só leva as chaves da allowlis
   const groups = getMemoryOverviewEconomicGroupsForTests();
   await withApi(async (baseUrl) => {
     assert.equal((await call(baseUrl, "PUT", "/fx-rates/2026-11", { body: { currencyFrom: "USD", rate: "5.1" } })).status, 200);
-    const created = await call(baseUrl, "POST", "/economic-groups", { body: { name: "Grupo Sintético Ômega", notes: "nota" } });
+    const created = await call(baseUrl, "POST", "/economic-groups", { body: { tenantIds: ["a"], name: "Grupo Sintético Ômega", notes: "nota" } });
     const id = created.body.data.id as string;
     assert.equal((await call(baseUrl, "PATCH", `/economic-groups/${id}`, { body: { name: "Grupo Sintético Ípsilon" } })).status, 200);
     assert.equal((await call(baseUrl, "PUT", `/economic-groups/${id}/members`, { body: { tenantIds: ["a"] } })).status, 200);
     assert.equal((await call(baseUrl, "PUT", `/economic-groups/${id}/members`, { body: { tenantIds: [], validFrom: "2026-12-10" } })).status, 200);
     assert.equal((await call(baseUrl, "DELETE", `/economic-groups/${id}`)).status, 422);
   });
-  const platformEntries = audit.list();
+  const platformEntries = [audit.list()[0]!, ...groups.listCreationTrails(), ...audit.list().slice(1)];
   const membershipEvents = groups.listAuditEvents();
   assert.deepEqual(
     platformEntries.map((entry) => entry.action),
@@ -601,6 +609,13 @@ class OverlappingGroupsRepository implements EconomicGroupsRepository {
   }
 
   async createGroup(): Promise<EconomicGroup> {
+    throw new Error("não usado");
+  }
+
+  async getManagerSummary() { return null; }
+  async nominateIfFirst() { throw new Error("não usado"); }
+
+  async createGroupWithManager(): Promise<EconomicGroup> {
     throw new Error("não usado");
   }
 

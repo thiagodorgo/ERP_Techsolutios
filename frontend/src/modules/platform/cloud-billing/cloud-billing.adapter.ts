@@ -18,6 +18,8 @@ import {
   type GlobalJson,
   type GlobalOverview,
   type GroupLineJson,
+  type GroupManagerChange,
+  type GroupManagerSummary,
   type GroupMember,
   type GroupOverview,
   type OverviewCostJson,
@@ -100,10 +102,10 @@ export function putFxRateFromApi(month: string, rate: string): Promise<FxPutResu
   }).then((response) => mapFxPut(response.data));
 }
 
-export function createEconomicGroupFromApi(input: { readonly name: string; readonly notes: string | null }): Promise<EconomicGroup> {
+export function createEconomicGroupFromApi(input: { readonly name: string; readonly notes: string | null; readonly firstOrganizationId: string }): Promise<EconomicGroup> {
   return apiRequest<ApiResponse<Json>>("/platform/billing/economic-groups", {
     method: "POST",
-    body: { name: input.name, notes: input.notes },
+    body: { name: input.name, notes: input.notes, tenantIds: [input.firstOrganizationId] },
   }).then((response) => mapGroup(response.data));
 }
 
@@ -125,6 +127,14 @@ export function putEconomicGroupMembersFromApi(groupId: string, body: { readonly
     method: "PUT",
     body: { tenantIds: [...body.tenantIds], validFrom: body.validFrom },
   }).then((response) => mapGroupDetail(response.data));
+}
+
+/** Troca o gestor do grupo; o corpo é exato (o servidor recusa campo a mais). */
+export function changeGroupManagerFromApi(groupId: string, input: GroupManagerChange): Promise<void> {
+  return apiRequest<ApiResponse<Json>>(`/platform/billing/economic-groups/${enc(groupId)}/managers`, {
+    method: "POST",
+    body: { organizationId: input.organizationId, userId: input.userId, reason: input.reason },
+  }).then(() => undefined);
 }
 
 // ---- mapeamento (o dinheiro é marcado aqui) ------------------------------------------------------------------------
@@ -272,8 +282,13 @@ function mapMember(data: Json): GroupMember {
   };
 }
 
-function mapGroupDetail(data: Json): EconomicGroupDetail {
-  return { ...mapGroup(data), members: readArray(data.members).map(mapMember).filter((member) => member.tenantId) };
+function mapGroupManager(data: unknown): GroupManagerSummary | null {
+  const name = isRecord(data) ? readString(data.name) : undefined;
+  return isRecord(data) && name ? { name, organizationName: readString(data.organizationName) ?? "Organização sem nome" } : null;
+}
+
+export function mapGroupDetail(data: Json): EconomicGroupDetail {
+  return { ...mapGroup(data), members: readArray(data.members).map(mapMember).filter((member) => member.tenantId), manager: mapGroupManager(data.manager) };
 }
 
 function mapCostImport(data: Json): CloudCostImport {

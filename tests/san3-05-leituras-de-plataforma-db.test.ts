@@ -124,7 +124,7 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`GET ${P}/billing/fx-rates`, S("SEM-FORCE", ["platform_fx_rates"], "câmbio do mês: tabela global (M6)")],
   [`PUT ${P}/billing/fx-rates/:month`, S("SEM-FORCE", ["platform_fx_rates", "platform_audit_logs"], "versão nova do câmbio sob LOCK TABLE e trilha de plataforma (M6)")],
   [`GET ${P}/billing/economic-groups`, S("FORCE-POR-TENANT", ["economic_group_members"], "a contagem de membros lê os vínculos de cada organização sob forEachTenantRls (B-ASS-09)")],
-  [`POST ${P}/billing/economic-groups`, S("SEM-FORCE", ["economic_groups", "platform_audit_logs"], "o grupo é global (M6); nenhum vínculo é lido")],
+  [`POST ${P}/billing/economic-groups`, S("FORCE-POR-TENANT", ["auth_identity_links", "users", "economic_group_managers", "audit_logs"], "F20: valida a conta de origem, registra a trilha da organização e concede a gestão no contexto da plataforma; economic_groups e platform_audit_logs são globais")],
   [`GET ${P}/billing/economic-groups/:groupId`, S("FORCE-POR-TENANT", ["economic_group_members"], "membros vigentes e agendados sob forEachTenantRls (B-ASS-09)")],
   [`PATCH ${P}/billing/economic-groups/:groupId`, S("FORCE-POR-TENANT", ["economic_group_members"], "renomeia o grupo global e relê a contagem de membros sob forEachTenantRls (B-ASS-09)")],
   [`DELETE ${P}/billing/economic-groups/:groupId`, S("FORCE-POR-TENANT", ["economic_group_members"], "a exclusão confere membro vigente ou agendado sob forEachTenantRls (B-ASS-09)")],
@@ -244,7 +244,7 @@ if (!connectionString) {
       grupoT: "",
     };
     let server: Server | undefined;
-    let managerIdentityId: string | undefined;
+    let identityF20: string | undefined;
 
     try {
       const postura = await efemera.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
@@ -360,13 +360,17 @@ if (!connectionString) {
       // B-USERS-SEG-DESATIVADO (Emenda 1, E1.6): o portão confere, por requisição, que o usuário do token existe e
       // está ativo (token sem `sid`); o ator de plataforma passa a existir no banco, como o do demonstrativo abaixo.
       const atorPlataforma = await admin.user.create({
-        data: { tenant_id: cenario.tenantA, name: "Ator de plataforma", email: `plataforma-${suffix}@san3-05.test` },
+        data: { tenant_id: cenario.tenantA, name: `Ator de plataforma ${suffix}`, email: `plataforma-${suffix}@san3-05.test` },
       });
-      managerIdentityId = randomUUID();
-      await admin.authIdentity.create({ data: { id: managerIdentityId } });
+      identityF20 = randomUUID();
+      await admin.authIdentity.create({ data: { id: identityF20 } });
       await admin.authIdentityLink.create({
-        data: { identity_id: managerIdentityId, tenant_id: cenario.tenantA, user_id: atorPlataforma.id, attached_via: "backfill" },
+        data: { identity_id: identityF20, tenant_id: cenario.tenantA, user_id: atorPlataforma.id, attached_via: "backfill" },
       });
+      for (const key of ["super_admin", "tenant_admin"]) {
+        const role = await admin.role.findFirstOrThrow({ where: { key, tenant_id: null } });
+        await admin.userRoleAssignment.create({ data: { tenant_id: cenario.tenantA, user_id: atorPlataforma.id, role_id: role.id } });
+      }
       const token = await signAccessToken({
         user_id: atorPlataforma.id,
         tenant_id: cenario.tenantA,
@@ -531,9 +535,48 @@ if (!connectionString) {
           select: { id: true, name: true },
         });
         const platformPropria = platformTenant.name === platformMarker;
+        const tenantF20 = await admin.tenant.create({ data: { name: "Organização F20", slug: randomUUID() } });
+        const userF20 = await admin.user.create({ data: { tenant_id: tenantF20.id, name: "Admin F20", email: `${randomUUID()}@example.invalid` } });
+        const roleAdmin = await admin.role.findFirstOrThrow({ where: { key: "tenant_admin", tenant_id: null } });
+        await admin.userRoleAssignment.create({ data: { tenant_id: tenantF20.id, user_id: userF20.id, role_id: roleAdmin.id } });
+        await admin.authIdentityLink.create({ data: { tenant_id: tenantF20.id, user_id: userF20.id, identity_id: identityF20!, attached_via: "backfill" } });
+
+        const nomeGrupoF20 = `SAN3-05 F20 ${papel} ${suffix}`;
+        try {
+          const criadoF20 = await http("POST", `${P}/billing/economic-groups`, { name: nomeGrupoF20, tenantIds: [tenantF20.id] });
+          assert.equal(criadoF20.status, 201, JSON.stringify(criadoF20.body));
+          const grupoF20 = criadoF20.body.data as { id: string; name: string; memberCount: number };
+          assert.equal(grupoF20.name, nomeGrupoF20);
+          const gestorF20 = await admin.economicGroupManager.findFirstOrThrow({
+            where: { group_id: grupoF20.id, identity_id: identityF20 },
+            select: { tenant_id: true, origin_tenant_id: true, origin_user_id: true },
+          });
+          assert.deepEqual([gestorF20.tenant_id, gestorF20.origin_tenant_id, gestorF20.origin_user_id], [platformTenant.id, tenantF20.id, userF20.id]);
+          registrarRota(`POST ${P}/billing/economic-groups`, { memberCount: grupoF20.memberCount, originPersisted: true });
+        } finally {
+          const grupoF20 = await admin.economicGroup.findFirst({ where: { name: nomeGrupoF20 }, select: { id: true } });
+          if (grupoF20) {
+            const gestoresF20 = await admin.economicGroupManager.findMany({
+              where: { group_id: grupoF20.id }, select: { id: true },
+            });
+            await admin.platformAuditLog.deleteMany({
+              where: { entity_id: { in: [grupoF20.id, ...gestoresF20.map(({ id }) => id)] } },
+            });
+            await admin.auditLog.deleteMany({
+              where: { tenant_id: tenantF20.id, entity: "economic_group", entity_id: grupoF20.id },
+            });
+            await admin.economicGroupManager.deleteMany({ where: { group_id: grupoF20.id } });
+            await admin.economicGroupMember.deleteMany({ where: { group_id: grupoF20.id, tenant_id: tenantF20.id } });
+            await admin.economicGroup.delete({ where: { id: grupoF20.id } });
+          }
+        }
+          await admin.authIdentityLink.deleteMany({ where: { tenant_id: tenantF20.id, user_id: userF20.id } });
+          await admin.user.delete({ where: { id: userF20.id } });
+          await admin.tenant.delete({ where: { id: tenantF20.id } });
         const gestorCriado = await http("POST", `${P}/billing/economic-groups/${cenario.grupoS}/managers`, {
           organizationId: cenario.tenantA,
           userId: atorPlataforma.id,
+          reason: "Regularização da fixture",
         });
         assert.equal(gestorCriado.status, 201, JSON.stringify(gestorCriado.body));
         const gestorData = gestorCriado.body.data as {
@@ -551,6 +594,11 @@ if (!connectionString) {
           projetarGestores(gestores.body.data as Array<{ accounts: Array<{ organizationName: string; userName: string }> }>),
         );
 
+        const identityLegada = (await admin.authIdentity.create({ data: { id: randomUUID() } })).id;
+        const legacy = await admin.economicGroupManager.create({ data: {
+          tenant_id: platformTenant.id, group_id: cenario.grupoS, identity_id: identityLegada,
+          origin_tenant_id: cenario.tenantA, origin_user_id: atorPlataforma.id,
+        } });
         const gestorRemovido = await fetch(
           `${baseUrl}${P}/billing/economic-groups/${cenario.grupoS}/managers/${gestorData.managerId}`,
           { method: "DELETE", headers: { authorization: `Bearer ${token}` } },
@@ -560,7 +608,8 @@ if (!connectionString) {
         await admin.platformAuditLog.deleteMany({
           where: { entity: "economic_group_manager", entity_id: gestorData.managerId },
         });
-        await admin.$executeRawUnsafe(`DELETE FROM economic_group_managers WHERE id = $1::uuid`, gestorData.managerId);
+        await admin.economicGroupManager.deleteMany({ where: { id: { in: [gestorData.managerId, legacy.id] } } });
+        await admin.authIdentity.delete({ where: { id: identityLegada } });
         await admin.auditLog.deleteMany({
           where: {
             tenant_id: cenario.tenantA,
@@ -1505,19 +1554,19 @@ if (!connectionString) {
     } finally {
       if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
       // B-USERS-SEG-DESATIVADO (E1.6) — o ator de plataforma criado para o portão sai antes da organização.
-      if (managerIdentityId) {
+      if (identityF20) {
         const managerIds = (await admin.economicGroupManager.findMany({
-          where: { identity_id: managerIdentityId },
+          where: { identity_id: identityF20 },
           select: { id: true },
         })).map(({ id }) => id);
         if (managerIds.length > 0) {
           await admin.platformAuditLog.deleteMany({ where: { entity: "economic_group_manager", entity_id: { in: managerIds } } });
         }
-        await admin.$executeRawUnsafe(`DELETE FROM economic_group_managers WHERE identity_id = $1::uuid`, managerIdentityId);
-        await admin.authIdentityLink.deleteMany({ where: { identity_id: managerIdentityId } });
+        await admin.$executeRawUnsafe(`DELETE FROM economic_group_managers WHERE identity_id = $1::uuid`, identityF20);
+        await admin.authIdentityLink.deleteMany({ where: { identity_id: identityF20 } });
       }
       await admin.user.deleteMany({ where: { tenant_id: cenario.tenantA, email: `plataforma-${suffix}@san3-05.test` } });
-      if (managerIdentityId) await admin.authIdentity.deleteMany({ where: { id: managerIdentityId } });
+      if (identityF20) await admin.authIdentity.deleteMany({ where: { id: identityF20 } });
       await limpar(admin, cenario);
       await efemera.drop();
       await admin.$disconnect();

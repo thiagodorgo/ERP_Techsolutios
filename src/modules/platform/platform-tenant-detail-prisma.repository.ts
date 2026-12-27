@@ -50,6 +50,7 @@ export class PrismaPlatformTenantDetailRepository implements PlatformTenantDetai
     // materializa a lista; migrar p/ contagem/paginação sob RLS quando o nº de usuários por org crescer.
     const tenantUsers = await this.coreSaasService.listUsersForTenant(tenant.id);
     const users: PlatformTenantDetailUser[] = tenantUsers.map((user) => ({
+      id: user.id,
       name: user.name,
       email: user.email,
       roles: [...user.roles],

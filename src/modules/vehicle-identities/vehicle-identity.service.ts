@@ -8,7 +8,7 @@ import type {
   VehicleIdentity,
   VehicleIdentityActorContext,
 } from "./vehicle-identity.types.js";
-import { VehicleIdentityError } from "./vehicle-identity.types.js";
+import { DuplicateVehicleIdentityError, VehicleIdentityError } from "./vehicle-identity.types.js";
 import {
   assertIdentityCoherence,
   assertReason,
@@ -55,12 +55,16 @@ export class VehicleIdentityService {
     const chassis = optionalString(body.chassis, 32, "chassis");
     const renavamRaw = optionalString(body.renavam ?? body.renavamKey, 32, "renavam");
     const unidentifiedReason = optionalString(body.unidentifiedReason, 500, "unidentifiedReason");
+    if (unidentified && !["plate_illegible", "vehicle_without_plate", "mercosul_plate_legibility"].includes(unidentifiedReason ?? "")) {
+      throw new VehicleIdentityError(422, "VEHICLE_IDENTITY_INVALID", "provisional_reason_required", "Informe um motivo válido para a identidade provisória.");
+    }
     const plateKey = plateRaw ? normalizePlateKey(plateRaw) : undefined;
     const renavamKey = renavamRaw ? normalizeRenavamKey(renavamRaw) : undefined;
 
     assertIdentityCoherence({ unidentified, unidentifiedReason, plateKey, chassis, renavamKey });
 
-    return this.repository.createIdentity({
+    try {
+      return await this.repository.createIdentity({
       tenantId: actor.tenantId,
       plateRaw,
       plateKey,
@@ -75,7 +79,13 @@ export class VehicleIdentityService {
       confidence: parseOptionalConfidence(body.confidence),
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+      });
+    } catch (error) {
+      if (error instanceof DuplicateVehicleIdentityError) {
+        throw new VehicleIdentityError(409, "VEHICLE_IDENTITY_CONFLICT", "identity_duplicate", "Já existe uma identidade para esta placa.", error.existingIdentityId);
+      }
+      throw error;
+    }
   }
 
   async get(actor: VehicleIdentityActorContext, identityId: string): Promise<VehicleIdentity> {

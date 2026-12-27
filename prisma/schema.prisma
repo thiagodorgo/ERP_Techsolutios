@@ -4883,6 +4883,7 @@ model Yard {
   payment_ledgers      ImpoundPaymentLedger[]
   user_access_scopes UserAccessScope[]
   supplier_access_scopes SupplierAccessScope[]
+  jurisdiction_profile_yards JurisdictionProfileYard[]
   tow_drivers        TowDriver[]
   vehicles           Vehicle[]
   // B-LEG-M09-01 — pátio padrão de uma unidade da autoridade (FK composta no filho).
@@ -5182,6 +5183,7 @@ model JurisdictionProfile {
   daily_date_midnight_rule    Boolean          @default(false)
   daily_date_overnight_rule   Boolean          @default(false)
   entry_composition_required  Boolean          @default(false)
+  applies_to_all_yards        Boolean          @default(true)
   release_requirements        Json             @default("[]")
   // Ω5P PR-06 (D-Ω5P-REC-09) — conjuntos fotográficos OBRIGATÓRIOS da vistoria de recepção (I3), PARAMETRIZADOS
   // por perfil (não hardcode). Json array de SET codes (subconjunto de FRONT|REAR|LEFT|RIGHT|ROOF|DASH_PANEL|
@@ -5205,6 +5207,7 @@ model JurisdictionProfile {
   daily_service_catalog       ServiceCatalog?  @relation("JurisdictionProfileDailyService", fields: [tenant_id, daily_service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
   user_access_scopes          UserAccessScope[]
   supplier_access_scopes      SupplierAccessScope[]
+  application_yards           JurisdictionProfileYard[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
@@ -5213,6 +5216,17 @@ model JurisdictionProfile {
   @@index([tenant_id, active])
   @@index([tenant_id, daily_service_catalog_id]) // Ω5P PR-07 — declara o índice que a migração cria (drift-zero, C2)
   @@map("jurisdiction_profiles")
+}
+
+model JurisdictionProfileYard {
+  tenant_id  String              @db.Uuid
+  profile_id String              @db.Uuid
+  yard_id    String              @db.Uuid
+  profile    JurisdictionProfile @relation(fields: [tenant_id, profile_id], references: [tenant_id, id], onDelete: Cascade, onUpdate: NoAction)
+  yard       Yard                @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([tenant_id, profile_id, yard_id])
+  @@map("jurisdiction_profile_yards")
 }
 
 // Ω5P PR-05 — Processo de custódia: agregado-raiz do domínio (ESTUDO §4.1). Identidade do bem de TERCEIRO
@@ -8578,6 +8592,8 @@ model EconomicGroupManager {
   granted_at  DateTime  @default(now()) @db.Timestamptz(6)
   revoked_by  String?   @db.Uuid
   revoked_at  DateTime? @db.Timestamptz(6)
+  origin_tenant_id String? @db.Uuid
+  origin_user_id   String? @db.Uuid
 
   @@index([tenant_id, group_id], map: "economic_group_managers_tenant_group_idx")
   @@index([identity_id], map: "economic_group_managers_identity_id_idx")

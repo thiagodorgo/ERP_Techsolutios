@@ -34,6 +34,14 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
     private readonly provisionDefaultCostCenter: (tenantId: string, actorUserId?: string) => Promise<unknown> = provisionDefaultCostCenterInMemory,
   ) {}
 
+  registerProvisionedTenant(tenant: Tenant): void {
+    this.registry.registerProvisionedTenant(tenant);
+  }
+
+  findLinkedIdentityForUser(pair: { readonly tenantId: string; readonly userId: string }): string | null {
+    return this.registry.findLinkedIdentityForUser(pair);
+  }
+
   async createTenant(input: CreateTenantInput, actor?: AuthenticatedActor): Promise<Tenant> {
     const tenant = this.registry.createTenant(input, actor);
     await this.provisionDefaultCostCenter(tenant.id, actor?.userId);

@@ -1,8 +1,9 @@
 import { Router, type Request } from "express";
 
-import { resolveRequestActor } from "../../auth/middleware/authenticated-actor.middleware.js";
+import { SubscriptionBillingError } from "../plans/plan-types.js";
+import { parseGroupManagerBody } from "./economic-group-managers.service.js";
 import { handleAsyncRoute, readRouteParam } from "../../core-saas/routes/http.js";
-import { requirePlatformPermission } from "../../platform/platform-permissions.js";
+import { requirePlatformPermission, resolvePlatformWriteContext } from "../../platform/platform-permissions.js";
 import { createDefaultEconomicGroupManagersService } from "./economic-group-managers.factory.js";
 import type { GroupManager } from "./economic-group-managers.repository.js";
 
@@ -14,15 +15,19 @@ export function createEconomicGroupManagersPlatformRouter(): Router {
     response.status(200).json({ data: (await service.list(readRouteParam(request.params.groupId))).map(dto) });
   }));
 
-  router.post("/economic-groups/:groupId/managers", requirePlatformPermission("platform:users:create_admin"), handleAsyncRoute(async (request, response) => {
+  router.post("/economic-groups/:groupId/managers", resolvePlatformWriteContext, requirePlatformPermission("platform:users:create_admin"), handleAsyncRoute(async (request, response) => {
     const service = await createDefaultEconomicGroupManagersService();
     const actor = actorOf(request);
-    const body = objectBody(request.body);
-    const manager = await service.grant({ groupId: readRouteParam(request.params.groupId), organizationId: requiredText(body.organizationId), userId: requiredText(body.userId), actorTenantId: actor.tenantId, actorUserId: actor.userId });
+    const selection = parseGroupManagerBody(request.body);
+    const manager = await service.grant({
+      groupId: readRouteParam(request.params.groupId),
+      actorUserId: actor.userId,
+      ...(selection ? { selection } : {}),
+    });
     response.status(201).json({ data: dto(manager) });
   }));
 
-  router.delete("/economic-groups/:groupId/managers/:managerId", requirePlatformPermission("platform:users:create_admin"), handleAsyncRoute(async (request, response) => {
+  router.delete("/economic-groups/:groupId/managers/:managerId", resolvePlatformWriteContext, requirePlatformPermission("platform:users:create_admin"), handleAsyncRoute(async (request, response) => {
     const service = await createDefaultEconomicGroupManagersService();
     await service.revoke(readRouteParam(request.params.groupId), readRouteParam(request.params.managerId), actorOf(request).userId);
     response.status(204).end();
@@ -32,6 +37,9 @@ export function createEconomicGroupManagersPlatformRouter(): Router {
 }
 
 function dto(manager: GroupManager) { return { managerId: manager.id, grantedAt: manager.grantedAt.toISOString(), accounts: manager.accounts }; }
-function objectBody(value: unknown): Record<string, unknown> { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
-function requiredText(value: unknown): string { const text = typeof value === "string" ? value.trim() : ""; if (!text) throw new Error("invalid_group_manager_body"); return text; }
-function actorOf(request: Request): { tenantId: string; userId: string | null } { const actor = resolveRequestActor(request); if (!actor?.tenantId) throw new Error("platform_actor_context_missing"); return { tenantId: actor.tenantId, userId: actor.userId ?? null }; }
+function actorOf(request: Request) {
+  if (!request.actor?.userId) {
+    throw new SubscriptionBillingError(403, "SUBSCRIPTION_BILLING_GROUP_MANAGER", "platform_actor_required", "Authenticated platform actor is required.");
+  }
+  return request.actor;
+}

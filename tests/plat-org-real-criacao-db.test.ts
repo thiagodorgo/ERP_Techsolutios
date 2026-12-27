@@ -303,7 +303,7 @@ test("C12: só nome e grupo — 201 com missing plano, administrador e perfil", 
   const suffix = uniqueSuffix();
   const created = await criarOrganizacaoPelaPlataforma(h, {
     name: `Filial C12 ${suffix}`,
-    group: { name: `Grupo C12 ${suffix}` },
+    group: { id: (await criarGrupo(h, `Grupo C12 ${suffix}`)).id },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const organization = organizationOf(created.body);
@@ -322,7 +322,7 @@ test("C13: completar cada passo pela rota própria tira o item de missing", asyn
   const suffix = uniqueSuffix();
   const created = await criarOrganizacaoPelaPlataforma(h, {
     name: `Filial C13 ${suffix}`,
-    group: { name: `Grupo C13 ${suffix}` },
+    group: { id: (await criarGrupo(h, `Grupo C13 ${suffix}`)).id },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const organization = organizationOf(created.body);
@@ -443,7 +443,7 @@ test("C18: falha forçada na atribuição do papel não grava usuário em nenhum
     const suffix = uniqueSuffix();
     const seed = await criarOrganizacaoPelaPlataforma(h2, {
       name: `Filial C18 base ${suffix}`,
-      group: { name: `Grupo C18 base ${suffix}` },
+      group: { id: (await criarGrupo(h2, `Grupo C18 base ${suffix}`)).id },
     });
     assert.equal(seed.status, 201, JSON.stringify(seed.body));
     const seedOrganization = organizationOf(seed.body);

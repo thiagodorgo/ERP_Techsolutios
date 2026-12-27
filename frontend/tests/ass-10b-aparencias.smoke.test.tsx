@@ -53,7 +53,7 @@ for (const letter of LETTERS) {
 
 const plain = (value: string) => value.replace(/\s/g, " ");
 const noop = () => undefined;
-const FULL_ACCESS = { importCosts: true, readImports: true, runAllocation: true, manageBilling: true };
+const FULL_ACCESS = { importCosts: true, readImports: true, runAllocation: true, manageBilling: true, createAdmin: true };
 
 function props(model: import("../src/modules/platform/cloud-billing/cloud-billing.state").CloudBillingView, over: Partial<ViewProps> = {}): ViewProps {
   return { model, access: FULL_ACCESS, onTarget: noop, onToggleRow: noop, onClearTarget: noop, onMode: noop, onSearch: noop, onMonth: noop, onAction: noop, onRetrySeries: noop, ...over };
