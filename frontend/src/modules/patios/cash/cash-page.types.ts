@@ -24,6 +24,8 @@ export type CashMovement = {
 };
 
 export type CashDayTotals = {
+  /** Dia civil (AAAA-MM-DD) que o servidor somou: a tela só diz "hoje" quando ele é o dia de agora. */
+  readonly day: string;
   readonly received: string;
   readonly byMethod: Readonly<Record<CashMethod, string>>;
 };

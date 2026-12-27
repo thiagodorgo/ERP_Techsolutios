@@ -714,6 +714,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["charging:settle"], // CASH_PAGE_GATE
     actionPermissions: ["screen:patios.cash"],
     requiredScreenPermissions: ["screen:patios.cash"], // CASH_PAGE_OWN_KEY
+    requiredAllPermissions: ["screen:impound_settlement"], // a tranca dupla da quitação, como a página e as rotas
     requiredModules: ["patios"],
     tenantOnly: true,
     relatedEndpoints: [

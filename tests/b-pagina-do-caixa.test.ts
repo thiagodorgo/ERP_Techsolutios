@@ -177,6 +177,21 @@ test("pagina do caixa: a tela so nasce por concessao e vai so a quem ja quita", 
   }
 });
 
+test("pagina do caixa: o menu do servidor so oferece Caixa a quem a pagina aceita", async () => {
+  const [{ getMenuForCurrentUser }, { canAccessYardCash }] = await Promise.all([
+    import("../src/modules/navigation/navigation.service.js"),
+    import("../frontend/src/layouts/appSidebarNav.js"),
+  ]);
+  const chaves = ["charging:settle", "screen:impound_settlement", "screen:patios.cash"];
+  for (let soma = 0; soma < 2 ** chaves.length; soma += 1) {
+    const permissions = chaves.filter((_, indice) => soma & (1 << indice));
+    const menu = getMenuForCurrentUser({ tenantId: "org-teste", roles: ["manager"], permissions, enabledModules: ["patios"], scope: "tenant" });
+    const noMenu = menu.some((item) => item.id === "patios.cash");
+    assert.equal(noMenu, permissions.length === chaves.length, `menu com ${permissions.join(" + ") || "nenhuma chave"}`);
+    assert.equal(noMenu, canAccessYardCash(permissions), `página com ${permissions.join(" + ") || "nenhuma chave"}`);
+  }
+});
+
 const TESTE = "pagina do caixa: so quem quita ve movimentos e historico";
 
 if (!connectionString) {

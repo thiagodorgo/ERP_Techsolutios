@@ -8,6 +8,7 @@ import { Skeleton } from "../../../../components/ui";
 import { normalizePlate } from "../../../stock-custody/stock-custody.service";
 import { formatMoney } from "../../charges/charges.adapter";
 import { cashDay, cashTime } from "../../release/cash/yard-cash-session.adapter";
+import { pastCashDay } from "../cash-page.adapter";
 import { CASH_PAGE_SIZES } from "../cash-page.service";
 import type { CashDayReport, CashFilters, CashMovement } from "../cash-page.types";
 import { CASH_METHOD_ICONS, CASH_METHOD_LABELS, OUTSIDE_DRAWER } from "./CaixaBlocos";
@@ -16,6 +17,7 @@ const ELSEWHERE = "Veículo hoje em outro pátio";
 
 export type MovimentoDoDiaProps = {
   readonly report: CashDayReport | null;
+  readonly now: Date;
   /** A leitura falhou e não há nada para mostrar destes filtros. */
   readonly failed: boolean;
   readonly filters: CashFilters;
@@ -36,11 +38,12 @@ export type MovimentoDoDiaProps = {
 
 export function MovimentoDoDia(props: MovimentoDoDiaProps) {
   const { report, filters, onFilters } = props;
+  const past = pastCashDay(report?.totals.day, props.now);
   const filtered = filters.method !== undefined || filters.plate !== undefined;
   const clear = () => onFilters({ method: undefined, plate: undefined });
   return (
     <section className="ui-card cx-movimento" aria-labelledby="cx-movimento-titulo">
-      <h2 id="cx-movimento-titulo" className="cx-movimento__titulo">Movimento de hoje</h2>
+      <h2 id="cx-movimento-titulo" className="cx-movimento__titulo">{past ? `Movimento de ${past}` : "Movimento de hoje"}</h2>
       <div className="cx-movimento__barra">
         <PlateSearch value={filters.plate ?? ""} onChange={(plate) => onFilters({ plate: plate || undefined })} />
         {report ? <span className="cx-movimento__conta" aria-live="polite">{countLabel(report.total)}</span> : null}
@@ -59,6 +62,7 @@ export function MovimentoDoDia(props: MovimentoDoDiaProps) {
 
 function Lista(props: MovimentoDoDiaProps & { readonly filtered: boolean; readonly onClear: () => void }) {
   const { report, filters, onPage } = props;
+  const past = pastCashDay(report?.totals.day, props.now);
   if (!report) {
     return props.failed ? (
       <StatePanel embedded tone="error" title="Não foi possível carregar o movimento de hoje" detail="O servidor não respondeu como esperado. O que já foi recebido continua registrado." actions={<StatePanelAction label="Tentar de novo" onClick={props.onRetry} />} />
@@ -71,7 +75,7 @@ function Lista(props: MovimentoDoDiaProps & { readonly filtered: boolean; readon
     return props.filtered ? (
       <StatePanel embedded tone="empty" title="Nenhum lançamento com este filtro" detail="Tire o filtro para ver o dia inteiro." actions={<StatePanelAction label="Tirar o filtro" variant="secondary" onClick={props.onClear} />} />
     ) : (
-      <StatePanel embedded tone="empty" title="Nada entrou hoje ainda" detail="Pix, cartão, transferência e boleto podem ser recebidos com o caixa fechado. Para dinheiro, abra o caixa." />
+      <StatePanel embedded tone="empty" title={past ? `Nada entrou em ${past}` : "Nada entrou hoje ainda"} detail="Pix, cartão, transferência e boleto podem ser recebidos com o caixa fechado. Para dinheiro, abra o caixa." />
     );
   }
   const last = filters.offset + report.items.length;

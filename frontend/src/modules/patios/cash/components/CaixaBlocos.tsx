@@ -5,6 +5,7 @@ import { KpiStatCard } from "../../../../components/patterns";
 import { formatMoney } from "../../charges/charges.adapter";
 import { cashDay, cashMoment, isOtherDay } from "../../release/cash/yard-cash-session.adapter";
 import type { YardCashLine, YardCashProblem } from "../../release/cash/yard-cash-session.types";
+import { pastCashDay } from "../cash-page.adapter";
 import { CASH_METHODS, type CashDayTotals, type CashMethod, type CashToReview } from "../cash-page.types";
 
 // B-PAGINA-DO-CAIXA F2 — os quatro blocos e a faixa por forma de pagamento. Nenhum número nasce aqui: o que o servidor não
@@ -33,12 +34,15 @@ export type CaixaBlocosProps = {
   readonly review: CashToReview | null;
   readonly method: CashMethod | undefined;
   readonly now: Date;
+  /** Quando o quadro (situação e gaveta) foi lido. */
+  readonly boardAt?: string | null;
   /** Ausente quando a janela não pode abrir agora (sem conexão, por exemplo). */
   readonly onOpenCash?: () => void;
   readonly onMethod: (method: CashMethod | undefined) => void;
 };
 
-export function CaixaBlocos({ lines, line, totals, review, method, now, onOpenCash, onMethod }: CaixaBlocosProps) {
+export function CaixaBlocos({ lines, line, totals, review, method, now, boardAt, onOpenCash, onMethod }: CaixaBlocosProps) {
+  const received = receivedLabel(totals, now);
   const cashOnly = method === "cash";
   return (
     <div className="cx-blocos">
@@ -49,15 +53,15 @@ export function CaixaBlocos({ lines, line, totals, review, method, now, onOpenCa
           iconColor="var(--color-status-info)"
           iconBg={tint("--color-status-info")}
           value={formatMoney(totals.received)} // FROM_SERVER
-          label="Entrou hoje"
+          label={received}
           hint={`${formatMoney(totals.byMethod.cash)} em dinheiro`}
-          ariaLabel={`Entrou hoje: ${formatMoney(totals.received)}. Ver o dia inteiro`}
+          ariaLabel={`${received}: ${formatMoney(totals.received)}. Ver o dia inteiro`}
           pressed={method === undefined}
           border={ring(method === undefined)}
           onClick={() => onMethod(undefined)}
         />
       ) : (
-        <KpiStatCard icon={ArrowDownLeft} iconColor="var(--color-status-info)" iconBg={tint("--color-status-info")} value="—" label="Entrou hoje" />
+        <KpiStatCard icon={ArrowDownLeft} iconColor="var(--color-status-info)" iconBg={tint("--color-status-info")} value="—" label={received} />
       )}
       <KpiStatCard
         icon={Banknote}
@@ -65,7 +69,7 @@ export function CaixaBlocos({ lines, line, totals, review, method, now, onOpenCa
         iconBg={tint("--color-status-success")}
         value={line?.current ? formatMoney(line.current.expected) : "—"}
         label="Deve ter na gaveta"
-        hint={drawerHint(lines, line)}
+        hint={line?.current && boardAt && isOtherDay(boardAt, now) ? `Valor lido ${cashMoment(boardAt, now)}` : drawerHint(lines, line)}
         ariaLabel={`Deve ter na gaveta${line?.current ? `: ${formatMoney(line.current.expected)}` : ""}. Ver só o que entrou em dinheiro`}
         pressed={cashOnly}
         border={ring(cashOnly)}
@@ -103,6 +107,12 @@ function Situacao({ lines, line, now, onOpenCash }: Pick<CaixaBlocosProps, "line
   return <KpiStatCard {...idle} value="Fechado" label="Situação do caixa" hint={onOpenCash ? "Clique para abrir" : undefined} ariaLabel="Caixa fechado. Abrir caixa" onClick={onOpenCash} />;
 }
 
+/** O total de um dia que já passou (a atualização falhou na virada) sai com a data dele, nunca como "hoje". */
+function receivedLabel(totals: CashDayTotals | null, now: Date): string {
+  const past = pastCashDay(totals?.day, now);
+  return past ? `Entrou em ${past}` : "Entrou hoje";
+}
+
 function drawerHint(lines: readonly YardCashLine[] | null, line: YardCashLine | null): string | undefined {
   if (lines === null) return undefined;
   if (line === null) return "Escolha um pátio para ver o valor";
@@ -116,11 +126,11 @@ function reviewHint({ count, short, over }: CashToReview): string {
 }
 
 /** Clicar filtra a lista; clicar de novo tira o filtro. A barra compara as formas entre si, sem criar número. */
-export function FaixaPorForma({ totals, method, onMethod }: { readonly totals: CashDayTotals; readonly method: CashMethod | undefined; readonly onMethod: (method: CashMethod | undefined) => void }) {
+export function FaixaPorForma({ totals, method, now, onMethod }: { readonly totals: CashDayTotals; readonly now: Date; readonly method: CashMethod | undefined; readonly onMethod: (method: CashMethod | undefined) => void }) {
   const amounts = CASH_METHODS.map((key) => Math.max(0, Number(totals.byMethod[key])));
   const largest = Math.max(...amounts);
   return (
-    <div className="cx-formas" role="group" aria-label="Entrou hoje por forma de pagamento">
+    <div className="cx-formas" role="group" aria-label={`${receivedLabel(totals, now)} por forma de pagamento`}>
       {CASH_METHODS.map((key, index) => {
         const Icon = CASH_METHOD_ICONS[key];
         const selected = method === key;

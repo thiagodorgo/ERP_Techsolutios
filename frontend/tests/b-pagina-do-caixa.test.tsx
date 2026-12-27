@@ -28,7 +28,8 @@ const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage"
 const { mockSession } = await import("../src/mocks/auth/context");
 const { CaixaPage } = await import("../src/modules/patios/cash/pages/CaixaPage");
 const { adaptCashDay } = await import("../src/modules/patios/cash/cash-page.adapter");
-const { canAccessYardCash, computeHiddenNavPaths, buildSidebarNav, MODULE_NAV } = await import("../src/layouts/appSidebarNav");
+const { canAccessYardCash, computeHiddenNavPaths, buildSidebarNav, MODULE_NAV, YARD_CASH_PERMISSIONS } = await import("../src/layouts/appSidebarNav");
+const { buildCommandDestinations } = await import("../src/components/command-palette/logic");
 
 const h = React.createElement;
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
@@ -49,7 +50,8 @@ const movement = (over: Record<string, unknown> = {}) => ({
 });
 // O total não é a soma das linhas de propósito: a tela mostra o do servidor, com o dia inteiro, e não o da página.
 const TOTALS = { received: "5235.00", byMethod: { cash: "1105.00", pix: "2140.00", card: "640.00", transfer: "1350.00", boleto: "0.00" } };
-const day = (over: Record<string, unknown> = {}) => ({ day: "2026-12-27", totals: TOTALS, total: 1, items: [movement()], ...over });
+const SP_DAY = (at: Date) => new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(at);
+const day = (over: Record<string, unknown> = {}) => ({ day: SP_DAY(new Date()), totals: TOTALS, total: 1, items: [movement()], ...over });
 const history = (over: Record<string, unknown> = {}) => ({ total: 0, people: [], toReview: { count: 0, short: "0.00", over: "0.00" }, items: [], ...over });
 
 type Reply = { readonly status: number; readonly body: unknown } | "offline" | "never";
@@ -272,6 +274,54 @@ test("sem conexão: os últimos dados ficam, com a hora, e os botões de caixa d
   await view.unmount();
 });
 
+// Relógio parado só para o teste da virada: `new Date()` sem argumento devolve a hora escolhida.
+const RealDate = Date;
+function setClock(iso: string | null) {
+  globalThis.Date = iso === null ? RealDate : (class extends RealDate {
+    constructor(...args: unknown[]) { super(...((args.length > 0 ? args : [iso]) as [string])); }
+  } as DateConstructor);
+}
+
+test("virada do dia: o que é de ontem sai com a data dele, nunca como hoje, até o servidor responder", async () => {
+  setClock("2026-12-28T02:57:00.000Z"); // 23:57 de 27/12 em São Paulo
+  try {
+    const at = new Date().toISOString();
+    const view = await mountPage({ board: ok([line({ current: current({ openedAt: at }) })]), day: ok(day({ total: 0, items: [] })) });
+    assert.match(plain(view.container), /Entrou hoje.*Movimento de hoje.*Nada entrou hoje ainda/s);
+    const tick = async () => { await act(async () => { for (const run of intervals) run(); }); await idle(); };
+
+    // 00:02 de 28/12, com o servidor ainda sem responder: basta o relógio virar.
+    setClock("2026-12-28T03:02:00.000Z");
+    for (const reply of ["never", "offline"] as const) {
+      boards = reply; days = () => reply; reviews = reply;
+      await tick();
+      const said = plain(view.container);
+      assert.match(cards(view.container)[1]!, /R\$ 5\.235,00.*Entrou em 27\/12/s, reply);
+      assert.match(cards(view.container)[2]!, /Valor lido em 27\/12, às 23:57/, reply);
+      assert.match(said, /Movimento de 27\/12.*Nada entrou em 27\/12/s, reply);
+      assert.doesNotMatch(said, /hoje/i, reply);
+      assert.equal(elements(view.container, (el) => /hoje/i.test(el.getAttribute("aria-label") ?? "")).length, 0, `${reply}: nem no nome acessível`);
+    }
+    // Trocar o filtro com o servidor fora mantém o total guardado, e a data dele.
+    await press(button(view.container, /^Pix/), "a forma Pix");
+    assert.match(cards(view.container)[1]!, /R\$ 5\.235,00.*Entrou em 27\/12/s);
+
+    boards = ok([line()]); days = () => ok(day({ totals: { ...TOTALS, received: "0.00" } })); reviews = ok(history());
+    await tick();
+    assert.match(cards(view.container)[1]!, /R\$ 0,00.*Entrou hoje/s);
+    assert.match(plain(view.container), /Movimento de hoje/);
+    await view.unmount();
+  } finally {
+    setClock(null);
+  }
+});
+
+test("busca do sistema: Caixa só aparece para quem tem as três chaves", () => {
+  const found = (keys: readonly string[]) => buildCommandDestinations(["Gestor Operacional"], (key) => keys.includes(key)).some((item) => item.path === "/patios/caixa");
+  assert.equal(found(YARD_CASH_PERMISSIONS), true);
+  for (const missing of YARD_CASH_PERMISSIONS) assert.equal(found(YARD_CASH_PERMISSIONS.filter((key) => key !== missing)), false, missing);
+});
+
 test("menu: só quem tem as três chaves vê Caixa, logo depois de Liberações", () => {
   const all = ["charging:settle", "screen:impound_settlement", "screen:patios.cash"];
   assert.equal(canAccessYardCash(all), true);
@@ -287,4 +337,5 @@ test("contrato: forma ou valor desconhecido é recusado, nunca vira zero", () =>
   assert.equal(adaptCashDay({ data: day() }).totals.received, "5235.00");
   for (const bad of [{ method: "cheque" }, { amount: "300" }, { kind: "x" }, { at: "ontem" }]) assert.throws(() => adaptCashDay({ data: day({ items: [movement(bad)] }) }));
   assert.throws(() => adaptCashDay({ data: day({ totals: { received: "1.00", byMethod: {} } }) }));
+  for (const bad of [undefined, "ontem"]) assert.throws(() => adaptCashDay({ data: day({ day: bad }) }), "sem a data do dado, a tela não sabe de que dia ele é");
 });

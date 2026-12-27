@@ -4,6 +4,7 @@ import { CASH_METHODS, type CashDayReport, type CashMethod, type CashMovement, t
 // Resposta fora do contrato nunca vira zero nem lista vazia: a tela diz que não sabe.
 
 const MONEY = /^-?\d+\.\d{2}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const KINDS: readonly CashMovementKind[] = ["settlement", "reversal", "other_in", "other_out"];
 
 function record(value: unknown): Record<string, unknown> {
@@ -16,6 +17,10 @@ function text(value: unknown): string {
 }
 function money(value: unknown): string {
   if (typeof value !== "string" || !MONEY.test(value)) throw new YardCashContractError();
+  return value;
+}
+function civilDay(value: unknown): string {
+  if (typeof value !== "string" || !DAY.test(value)) throw new YardCashContractError();
   return value;
 }
 function count(value: unknown): number {
@@ -35,6 +40,14 @@ function oneOf<T extends string>(value: unknown, options: readonly T[]): T {
   return found;
 }
 
+const businessDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
+/** O dia de agora no fuso dos pátios, no mesmo formato do servidor. */
+export const cashToday = (now: Date): string => businessDay.format(now);
+/** A data do dado em "dd/mm", ou `null` quando ele é de hoje (ou ainda não há dado). */
+export function pastCashDay(day: string | undefined, now: Date): string | null {
+  return day === undefined || day === cashToday(now) ? null : `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+}
+
 export function adaptCashDay(payload: unknown): CashDayReport {
   const data = record(record(payload).data);
   const totals = record(data.totals);
@@ -42,6 +55,7 @@ export function adaptCashDay(payload: unknown): CashDayReport {
   if (!Array.isArray(data.items)) throw new YardCashContractError();
   return {
     totals: {
+      day: civilDay(data.day),
       received: money(totals.received),
       byMethod: Object.fromEntries(CASH_METHODS.map((method) => [method, money(byMethod[method])])) as Record<CashMethod, string>,
     },

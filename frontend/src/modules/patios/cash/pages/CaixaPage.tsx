@@ -12,6 +12,7 @@ import { cashDay, cashRefusalMessage, isOtherDay } from "../../release/cash/yard
 import type { YardCashLine, YardCashOther } from "../../release/cash/yard-cash-session.types";
 import { ReciboQuitacao } from "../../release/components/ReciboQuitacao";
 import type { ReleaseApiContext } from "../../release/release.types";
+import { cashToday } from "../cash-page.adapter";
 import { cashFiltersFromSearch, searchFromCashFilters } from "../cash-page.service";
 import type { CashDayReport, CashDayTotals, CashFilters, CashMovement, CashSource, CashToReview } from "../cash-page.types";
 import { CaixaBlocos, FaixaPorForma } from "../components/CaixaBlocos";
@@ -48,6 +49,7 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   const [opened, setOpened] = useState<YardCashLine | null>(null);
   const [receipt, setReceipt] = useState<{ readonly processId: string; readonly receiptId: string } | null>(null);
   const compact = useNarrowScreen();
+  useDayTurn();
   const { board, day, review, totals, refresh } = useCashPage(context, filters);
 
   const go = useCallback((next: CashFilters) => { setExpandedId(null); setParams(searchFromCashFilters(next), { replace: true }); }, [setParams]);
@@ -68,6 +70,15 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
       {receipt ? <ReciboQuitacao processId={receipt.processId} receiptId={receipt.receiptId} context={context} onClose={() => setReceipt(null)} /> : null}
     </>
   );
+}
+
+/** Redesenha na virada do dia, sem esperar a próxima leitura: o que é de ontem deixa de se chamar "hoje". */
+function useDayTurn(): void {
+  const [, setToday] = useState(() => cashToday(new Date()));
+  useEffect(() => {
+    const id = window.setInterval(() => setToday(cashToday(new Date())), 1_000);
+    return () => window.clearInterval(id);
+  }, []);
 }
 
 const NARROW = "(max-width: 1180px)";
@@ -156,14 +167,14 @@ export function CaixaContent(props: CaixaContentProps) {
           {!lines && !board.failed ? (
             <div className="cx-blocos" aria-busy="true">{[0, 1, 2, 3].map((item) => <div key={item} className="pat-kpi pat-skel"><Skeleton lines={3} /></div>)}</div>
           ) : (
-            <CaixaBlocos lines={lines} line={line} totals={totals} review={review.data} method={filters.method} now={now} onOpenCash={openCash} onMethod={(method) => onFilters({ method })} />
+            <CaixaBlocos lines={lines} line={line} totals={totals} review={review.data} method={filters.method} now={now} boardAt={board.updatedAt} onOpenCash={openCash} onMethod={(method) => onFilters({ method })} />
           )}
           {review.failed && !review.data ? (
             <p className="cx-falha" role="status">Não foi possível carregar as diferenças a conferir. <button type="button" className="pat-link" onClick={onRetry}>Tentar de novo</button></p>
           ) : null}
-          {totals ? <FaixaPorForma totals={totals} method={filters.method} onMethod={(method) => onFilters({ method })} /> : null}
+          {totals ? <FaixaPorForma totals={totals} now={now} method={filters.method} onMethod={(method) => onFilters({ method })} /> : null}
           <MovimentoDoDia
-            report={day.data} failed={day.failed} filters={filters} yardNames={yardNames} showYard={line === null && (lines?.length ?? 0) > 1} compact={props.compact} expandedId={props.expandedId}
+            report={day.data} now={now} failed={day.failed} filters={filters} yardNames={yardNames} showYard={line === null && (lines?.length ?? 0) > 1} compact={props.compact} expandedId={props.expandedId}
             canSeeReceipt={props.canSeeReceipt} canOpenProcess={props.canOpenProcess} onFilters={onFilters} onPage={props.onPage} onExpand={props.onExpand} onRetry={onRetry} onReceipt={props.onReceipt}
           />
         </>

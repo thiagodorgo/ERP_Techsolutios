@@ -511,6 +511,7 @@ export const PROCESS_REPORT_ACCESS: Readonly<Record<ProcessReportKey, { readonly
 };
 
 /** Caixa do pátio: quem quita no balcão (as duas chaves da quitação) e tem a tela. Sem uma delas o servidor nega a leitura. */
+export const YARD_CASH_PATH = "/patios/caixa";
 export const YARD_CASH_PERMISSIONS = ["charging:settle", "screen:impound_settlement", "screen:patios.cash"] as const;
 export function canAccessYardCash(permissions: readonly string[]): boolean {
   return YARD_CASH_PERMISSIONS.every((permission) => permissions.includes(permission));
@@ -582,7 +583,7 @@ export function computeHiddenNavPaths(
     hidden.add(ESTOQUE_CUSTODIA.path);
   }
   if (permissions && !canAccessYardCash(permissions)) {
-    hidden.add("/patios/caixa");
+    hidden.add(YARD_CASH_PATH);
   }
   if (permissions && !canAccessGuincheiros(permissions)) {
     hidden.add(GUINCHEIROS.path);
