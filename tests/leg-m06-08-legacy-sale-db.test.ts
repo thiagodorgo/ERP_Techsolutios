@@ -161,10 +161,12 @@ test("leiloado: processo, venda e vinculo num ato so", async (t) => {
   assert.deepEqual([process.status, process.vehicle_plate, process.yard_id, process.branch_id, process.profile_id],
     ["AUCTION_CLOSED", "ABC1D23", fx.yard.id, fx.branch.id, fx.profile.id]);
   assert.equal(process.entered_at?.toISOString(), "2025-03-10T17:05:00.000Z");
-  assert.equal(process.frozen_at?.toISOString(), "2025-08-15T03:00:00.000Z");
+  // E2.4: com data antiga válida, o congelamento cai no FIM do dia do leilão no fuso do pátio (23:59:59.999 -03),
+  // e o livro guarda o DIA CIVIL do leilão em auctioned_on.
+  assert.equal(process.frozen_at?.toISOString(), "2025-08-16T02:59:59.999Z");
   const sale = await db.auctionAttempt.findFirstOrThrow({ where: fx.where });
-  assert.deepEqual([sale.process_id, sale.round_number, sale.outcome, sale.origin, sale.recorded_by, sale.winner_ref, sale.sold_amount?.toFixed(2)],
-    [process.id, 1, "SOLD", "LEGACY_IMPORT", fx.userId, "não informado no sistema antigo", "125.55"]);
+  assert.deepEqual([sale.process_id, sale.round_number, sale.outcome, sale.origin, sale.recorded_by, sale.winner_ref, sale.sold_amount?.toFixed(2), sale.auctioned_on?.toISOString()],
+    [process.id, 1, "SOLD", "LEGACY_IMPORT", fx.userId, "não informado no sistema antigo", "125.55", "2025-08-15T00:00:00.000Z"]);
   const map = await db.legacyRecordMap.findFirstOrThrow({ where: fx.where });
   assert.deepEqual([map.source_table, map.source_key, map.target_model, map.target_id], ["veiculos", "1", "ImpoundProcess", process.id]);
   const chain = await readChain(db, fx.tenantId, process.id);

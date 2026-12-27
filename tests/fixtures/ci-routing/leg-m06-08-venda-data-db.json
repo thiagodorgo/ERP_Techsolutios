@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m06-08-venda-data-db.test.ts",
+  "destination": "postgres",
+  "reason": "A data civil gravada da venda importada (auctioned_on @db.Date), a trava de congelamento no fim do dia do pátio e a ausência de diária dependem de sessão real no banco, sob papel sem superusuário e sem bypass de RLS."
+}
