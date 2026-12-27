@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-p-2712-t13",
+  "reason": "Acessos autorizados dos vagões do trem P de 27/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-document-prisma.repository.ts\t-.countStuckNfseInTx\texecutor.fiscalDocument\tfiscalDocument.count\tfiscal_documents\tPARAMETRO(executor)\t×1",
+      "reason": "TRAVANOTAFILA: conta as notas presas do próprio pátio e organização, dentro da transação do balcão. Autorizado em 27/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.custody-chain-tx.ts\t-.appendLegacyImportEventOnce\tclient.custodyEvent\tcustodyEvent.findFirst\tcustody_events\tPARAMETRO(client)\t×1",
+      "reason": "CARGAVENDA: o núcleo da cadeia de custódia mudou de arquivo; mesmo filtro de organização e mesma transação de quem chama. Autorizado em 27/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.custody-chain-tx.ts\t-.insertCustodyEventTx\tclient.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(client)\t×1",
+      "reason": "CARGAVENDA: o núcleo da cadeia de custódia mudou de arquivo; mesmo filtro de organização e mesma transação de quem chama. Autorizado em 27/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.custody-chain-tx.ts\t-.insertCustodyEventTx\tclient.custodyEvent\tcustodyEvent.create\tcustody_events\tPARAMETRO(client)\t×1",
+      "reason": "CARGAVENDA: o núcleo da cadeia de custódia mudou de arquivo; mesmo filtro de organização e mesma transação de quem chama. Autorizado em 27/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.custody-chain-tx.ts\t-.insertCustodyEventTx\tclient.impoundProcess\timpoundProcess.update\timpound_processes\tPARAMETRO(client)\t×1",
+      "reason": "CARGAVENDA: o núcleo da cadeia de custódia mudou de arquivo; mesmo filtro de organização e mesma transação de quem chama. Autorizado em 27/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.custody-chain-tx.ts\t-.insertCustodyEventTx\tclient.impoundProcess\timpoundProcess.update.include.financial_institution\tfinancial_institutions\tPARAMETRO(client)\t×1",
+      "reason": "CARGAVENDA: o núcleo da cadeia de custódia mudou de arquivo; mesmo filtro de organização e mesma transação de quem chama. Autorizado em 27/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.custody-chain-tx.ts\t-.lockCustodyProcessTx\tclient\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(client)\t×1",
+      "reason": "CARGAVENDA: o núcleo da cadeia de custódia mudou de arquivo; mesmo filtro de organização e mesma transação de quem chama. Autorizado em 27/12."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/legacy-import/importers/m06-legacy-sale.ts\tnew PrismaImpoundRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "CARGAVENDA: a carga de vendas chama o núcleo da cadeia de custódia direto, sem instanciar o repositório do pátio."
+    }
+  ]
+}
