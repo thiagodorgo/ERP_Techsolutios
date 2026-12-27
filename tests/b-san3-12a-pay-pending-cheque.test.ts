@@ -135,7 +135,7 @@ async function seed(amount = 100, direction: "receivable" | "payable" = "receiva
 }
 
 function chequeBody(accountId: string, titleId: string | undefined, amount = 100, direction: "received" | "issued" = "received") {
-  return { account_id: accountId, title_id: titleId, direction, cheque_number: `S312A-${randomUUID().slice(0, 10)}`, bank: "Banco 12a", amount };
+  return { account_id: accountId, title_id: titleId, direction, cheque_number: `S312A-${randomUUID().slice(0, 10)}`, bank: "Banco 12a", amount, is_sight: true };
 }
 
 function domain(error: unknown, statusCode: number, reason: string): boolean {

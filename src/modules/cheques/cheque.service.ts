@@ -76,6 +76,7 @@ import {
   parseOptionalNotes,
   parseRequiredUuid,
   readOptionalBoolean,
+  validateChequeSettlement,
   resolveCurrency,
 } from "./cheque.validators.js";
 
@@ -186,6 +187,7 @@ export class ChequeService {
     const direction = parseDirection(body.direction);
     const amount = parseAmount(body.amount);
     const titleId = parseNullableUuid(body.title_id ?? body.titleId, "titleId") ?? undefined;
+    const settlement = validateChequeSettlement(parseOptionalDueDate(body.due_date ?? body.dueDate), body.is_sight ?? body.isSight);
     const input = {
       tenantId: actor.tenantId,
       accountId: account.id,
@@ -195,7 +197,7 @@ export class ChequeService {
       bank: parseBank(body.bank),
       amount,
       currency,
-      dueDate: parseOptionalDueDate(body.due_date ?? body.dueDate),
+      ...settlement,
       notes: parseOptionalNotes(body.notes),
       createdBy: actor.userId,
       updatedBy: actor.userId,
@@ -231,6 +233,11 @@ export class ChequeService {
     // due_date é NULÁVEL (null explícito limpa): escolher a chave por PRESENÇA, não por `??` — senão
     // {due_date: null} colapsaria para o alias camel undefined e o "limpar" seria silenciosamente ignorado.
     const dueDateRaw = body.due_date !== undefined ? body.due_date : body.dueDate;
+    const sightRaw = body.is_sight !== undefined ? body.is_sight : body.isSight;
+    const settlementChanged = dueDateRaw !== undefined || sightRaw !== undefined;
+    const settlement = settlementChanged
+      ? validateChequeSettlement(dueDateRaw !== undefined ? parseNullableDueDate(dueDateRaw) : current.dueDate, sightRaw !== undefined ? sightRaw : current.isSight, true)
+      : validateChequeSettlement(current.dueDate, current.isSight, true);
     const titleIdRaw = body.title_id !== undefined ? body.title_id : body.titleId;
     const parsedTitleId = parseNullableUuid(titleIdRaw, "titleId");
     // O mesmo título que já está lá não é mudança de vínculo (nada a validar nem a privilegiar).
@@ -249,7 +256,8 @@ export class ChequeService {
       chequeNumber: body.cheque_number !== undefined || body.chequeNumber !== undefined ? parseChequeNumber(body.cheque_number ?? body.chequeNumber) : undefined,
       bank: body.bank !== undefined ? parseBank(body.bank) : undefined,
       titleId,
-      dueDate: parseNullableDueDate(dueDateRaw),
+      dueDate: settlementChanged ? settlement.dueDate ?? null : undefined,
+      isSight: settlementChanged ? settlement.isSight : undefined,
       notes: parseNullableNotes(body.notes),
       updatedBy: actor.userId,
     };

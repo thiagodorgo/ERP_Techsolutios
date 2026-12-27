@@ -257,7 +257,7 @@ if (!connectionString) {
     return { ...rest, total_amount: 100, installments: { count: 3, first_due_date: `${month}-28` } };
   };
   const rawCheque = (account_id: string, extra: Record<string, unknown> = {}) => ({
-    account_id, direction: "received", amount: 100, cheque_number: "7", bank: "001", ...extra,
+    account_id, direction: "received", amount: 100, cheque_number: randomUUID().slice(0, 8), bank: "001", is_sight: true, ...extra,
   });
 
   /** Segura uma trava numa conexão externa enquanto `body` roda, e solta no fim (ou quando `release` for chamado). */

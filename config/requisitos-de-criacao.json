@@ -50,7 +50,8 @@
     "external_device_key": "Identificador do rastreador",
     "financial_account_id": "Conta financeira",
     "full_name": "Nome completo",
-    "good_for_date": "Bom para",
+    "is_sight ou due_date": "À vista ou data de bom para",
+    "cheque_number único por conta": "Número único por conta",
     "instance_key": "Instância do rastreador",
     "kind": "Tipo",
     "label": "Nome da conexão",
@@ -1163,25 +1164,18 @@
     },
     "cheque": {
       "classe": "CADASTRO",
-      "exige": [
-        "good_for_date"
-      ],
+      "exige": ["is_sight ou due_date","cheque_number único por conta"],
       "conferidoEm": {
         "arquivo": "src/modules/cheques/cheque.service.ts",
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-cheque.test.ts",
       "rotas": [
-        "POST /api/v1/cheques"
+        "POST /api/v1/cheques",
+        "POST /api/v1/financial-title-settlement-batches"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "data bom-para quando pré-datado (linha 29); ainda não cobrados pelo servidor: good_for_date"
-      },
-      "naoCobrados": [
-        "good_for_date"
-      ]
+      "falta": null
     },
     "financialTitle": {
       "classe": "CADASTRO",

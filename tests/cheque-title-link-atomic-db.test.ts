@@ -567,6 +567,7 @@ function body(seed: Awaited<ReturnType<typeof seed>>, titleId: string) {
     cheque_number: `S320-${Math.random().toString(16).slice(2, 12)}`,
     bank: "Banco SAN320",
     amount: 100,
+    is_sight: true,
   };
 }
 

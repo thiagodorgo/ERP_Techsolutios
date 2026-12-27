@@ -1143,7 +1143,7 @@ test("[rota][C2] reverse do lançamento de COMPENSAÇÃO → 422 cheque_entry_im
     const cheque = await requestJson(baseUrl, "/api/v1/cheques", {
       method: "POST",
       headers,
-      body: { direction: "received", cheque_number: "000999", bank: "Banco Ataque", amount: 100, account_id: account.id },
+      body: { direction: "received", cheque_number: "000999", bank: "Banco Ataque", amount: 100, account_id: account.id, is_sight: true },
     });
     assert.equal(cheque.status, 201);
     const chequeId = cheque.body.data.id as string;

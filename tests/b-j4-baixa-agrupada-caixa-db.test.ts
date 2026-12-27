@@ -183,7 +183,7 @@ if (!connectionString) {
   }
 
   const part = (amount: number, account_id: string, payment_method = "pix", extra: Record<string, unknown> = {}) => ({ amount, account_id, payment_method, ...extra });
-  const cheque = (amount: number, account_id: string) => part(amount, account_id, "check", { cheque: { bank: "001", cheque_number: randomUUID().slice(0, 8) } });
+  const cheque = (amount: number, account_id: string) => part(amount, account_id, "check", { cheque: { bank: "001", cheque_number: randomUUID().slice(0, 8), is_sight: true } });
   const item = (financial_title_id: string, ...parts: unknown[]) => ({ financial_title_id, parts });
   const settle = (actor: Actor, yard_id: string, titles: unknown[], extra: Record<string, unknown> = {}) =>
     call(actor, "POST", "/financial-title-settlement-batches", {
@@ -707,7 +707,7 @@ if (!connectionString) {
     const pay = (who: Actor, titleId: string, account_id: string, extra: Record<string, unknown> = {}) =>
       call(who, "POST", `/financial-titles/${titleId}/pay`, { account_id, amount: 40, payment_method: "pix", ...extra });
     const byCheque = (who: Actor, account_id: string, extra: Record<string, unknown> = {}) =>
-      call(who, "POST", "/cheques", { account_id, direction: "received", amount: 100, cheque_number: "1", bank: "001", ...extra });
+      call(who, "POST", "/cheques", { account_id, direction: "received", amount: 100, cheque_number: randomUUID().slice(0, 8), bank: "001", is_sight: true, ...extra });
     const was = await o.rows();
     for (const who of [only1, nobody]) {
       for (const account of [a1, a2, both, office]) assert.deepEqual(reason(await pay(who, old, account)), [404, "title_not_found"]);
@@ -934,7 +934,7 @@ if (!connectionString) {
       return [bounced.body.data.clearedEntryId, bounced.body.data.bounceEntryId] as string[];
     };
     const loose = (extra: Record<string, unknown>) =>
-      call(wide, "POST", "/cheques", { account_id: a, direction: "received", amount: 100, cheque_number: "1", bank: "001", ...extra });
+      call(wide, "POST", "/cheques", { account_id: a, direction: "received", amount: 100, cheque_number: randomUUID().slice(0, 8), bank: "001", is_sight: true, ...extra });
     const fromBatch = async (yardId: string) => (await settle(wide, yardId, [item(await o.title(yardId), cheque(100, a))])).body.data.chequeIds[0] as string;
 
     const mine = [...(await cycle(await fromBatch(y1))), ...(await cycle((await loose({ yard_id: y1 })).body.data.id))];

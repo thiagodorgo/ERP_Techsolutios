@@ -162,7 +162,7 @@ function world() {
 }
 
 const part = (amount: unknown, payment_method = "pix", extra: Record<string, unknown> = {}) => ({ amount, payment_method, account_id: ACCOUNT, ...extra });
-const chequePart = (amount: number, cheque_number: string) => part(amount, "check", { cheque: { bank: "001", cheque_number } });
+const chequePart = (amount: number, cheque_number: string) => part(amount, "check", { cheque: { bank: "001", cheque_number, is_sight: true } });
 const item = (financial_title_id: string, ...parts: unknown[]) => ({ financial_title_id, parts });
 const body = (titles: unknown[], extra: Record<string, unknown> = {}) => ({
   yard_id: YARD_1,
@@ -197,6 +197,8 @@ describe("B-J4 baixa agrupada", () => {
       ].sort(),
     );
     const [cheque] = w.cheques.snapshotTenantForUow(TENANT);
+    assert.equal(cheque!.isSight, true);
+    assert.equal(cheque!.dueDate, undefined);
     assert.deepEqual(
       [cheque!.status, cheque!.titleId, cheque!.yardId, cheque!.settlementBatchId, cheque!.amount],
       ["registered", byCheque, YARD_1, result.id, 50],
@@ -205,6 +207,20 @@ describe("B-J4 baixa agrupada", () => {
     const pending = await w.titles.findById(TENANT, byCheque);
     assert.deepEqual([settled!.paidAmount, settled!.status], [100, "paid"]);
     assert.deepEqual([pending!.paidAmount, pending!.status], [0, "open"], "cheque não paga antes de compensar");
+  });
+
+  it("F17 lote aceita bom para e desfaz tudo ao repetir número de cheque ativo", async () => {
+    const w = world();
+    const one = await w.title(100);
+    const dated = part(100, "check", { cheque: { bank: "001", cheque_number: "lote-data", due_date: "2027-01-02" } });
+    const result = await w.service.settleBatch(FULL, body([item(one, dated)]));
+    const first = w.cheques.snapshotTenantForUow(TENANT).find(c => c.id === result.chequeIds[0]);
+    assert.equal(first?.isSight, false);
+    assert.equal(first?.dueDate?.toISOString().slice(0, 10), "2027-01-02");
+    const two = await w.title(100);
+    const before = w.snapshot();
+    await assert.rejects(() => w.service.settleBatch(FULL, body([item(two, chequePart(100, "lote-data"))], { client_action_id: "f17-outro" })), { statusCode: 409, reason: "cheque_number_exists" });
+    assert.equal(w.snapshot(), before);
   });
 
   it("T-J4-01 falha na última escrita desfaz o lote inteiro", async () => {
@@ -238,7 +254,7 @@ describe("B-J4 baixa agrupada", () => {
     const withBad = (id: string, ...parts: unknown[]) => body([item(good, part(100)), item(id, ...parts)]);
 
     await refused(w, FULL, withBad(await w.title(100), part(100, "pix", { account_id: INACTIVE })), 422, "account_inactive");
-    const inactiveCheque = part(100, "check", { account_id: INACTIVE, cheque: { bank: "1", cheque_number: "1" } });
+    const inactiveCheque = part(100, "check", { account_id: INACTIVE, cheque: { bank: "1", cheque_number: "1", is_sight: true } });
     await refused(w, FULL, withBad(await w.title(100), inactiveCheque), 422, "account_inactive");
     await refused(w, FULL, withBad(await w.title(100), part(100, "pix", { account_id: randomUUID() })), 422, "account_not_linked_to_yard");
     await refused(w, FULL, withBad(await w.title(100, { status: "cancelled" }), part(100)), 422, "title_cancelled");
@@ -518,7 +534,7 @@ describe("B-J4 pátio na baixa, no avulso, no extrato e no cheque", () => {
   it("T-J4-32 título sem pátio só se paga por quem vê a organização inteira, em baixa e em cheque", async () => {
     const other = randomUUID();
     const accounts = { [ACCOUNT]: [YARD_1], [other]: [YARD_2] };
-    const raw = { direction: "received", amount: 100, cheque_number: "1", bank: "001" };
+    const raw = { direction: "received", amount: 100, cheque_number: "1", bank: "001", is_sight: true };
     for (const reach of [scope([YARD_1]), scope([])]) {
       const w = entryWorld(reach, accounts);
       const old = await w.title(100, { yardId: undefined });
@@ -606,14 +622,14 @@ describe("B-J4 pátio na baixa, no avulso, no extrato e no cheque", () => {
 
   it("T-J4-29 compensar e devolver cheque gravam o pátio; pátios diferentes não se vinculam", async () => {
     const w = entryWorld(scope([], true));
-    const raw = { account_id: ACCOUNT, direction: "received", amount: 100, cheque_number: "1", bank: "001" };
+    const raw = { account_id: ACCOUNT, direction: "received", amount: 100, cheque_number: "1", bank: "001", is_sight: true };
     const fromTitle = await w.chequeService.create(who, { ...raw, title_id: await w.title(100, { yardId: YARD_2 }) });
     assert.equal(fromTitle.yardId, YARD_2, "o cheque vinculado herda o pátio do título");
     await assert.rejects(async () => w.chequeService.create(who, { ...raw, yard_id: YARD_1, title_id: await w.title(100, { yardId: YARD_2 }) }), {
       reason: "invalid_title_reference",
     });
 
-    for (const cheque of [fromTitle, await w.chequeService.create(who, { ...raw, yard_id: YARD_1 })]) {
+    for (const cheque of [fromTitle, await w.chequeService.create(who, { ...raw, cheque_number: "2", yard_id: YARD_1 })]) {
       await w.chequeService.deposit(who, cheque.id);
       const cleared = await w.chequeService.clear(who, cheque.id);
       const bounced = await w.chequeService.bounce(who, cheque.id, { reason: "sem fundos" });
@@ -624,7 +640,7 @@ describe("B-J4 pátio na baixa, no avulso, no extrato e no cheque", () => {
 
     // B-SEG-FINANCEIRO-PATIO (§4.2-3): conta de dois pátios sem escolha é recusada; o cheque antigo sem pátio ganha o do título.
     await assert.rejects(() => w.chequeService.create(who, raw), { statusCode: 400, reason: "yard_id_required" });
-    const late = await w.cheques.create({ tenantId: TENANT, accountId: ACCOUNT, direction: "received", chequeNumber: "1", bank: "001", amount: 100, currency: "BRL" });
+    const late = await w.cheques.create({ tenantId: TENANT, accountId: ACCOUNT, direction: "received", chequeNumber: "3", bank: "001", amount: 100, currency: "BRL", isSight: true });
     const linked = await w.chequeService.update(who, late.id, { title_id: await w.title(100) });
     assert.equal(linked.yardId, YARD_1);
   });

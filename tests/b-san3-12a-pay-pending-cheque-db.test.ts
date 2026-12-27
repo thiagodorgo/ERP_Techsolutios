@@ -270,7 +270,7 @@ async function seed(h: Harness, tag: string) {
 }
 
 function chequeBody(s: Awaited<ReturnType<typeof seed>>, titleId: string | undefined) {
-  return { account_id: s.accountId, title_id: titleId, direction: "received", cheque_number: `P12A-${randomUUID().slice(0, 10)}`, bank: "Banco 12a", amount: 100 };
+  return { account_id: s.accountId, title_id: titleId, direction: "received", cheque_number: `P12A-${randomUUID().slice(0, 10)}`, bank: "Banco 12a", amount: 100, is_sight: true };
 }
 
 const pix = (s: Awaited<ReturnType<typeof seed>>) => ({ account_id: s.accountId, amount: 100, payment_method: "pix" });

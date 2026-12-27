@@ -112,7 +112,7 @@ test("quitacao: os outros lancamentos seguem iguais", async () => {
 
     // Cheque compensado: recusa pelo motivo de hoje, nas duas rotas.
     const cheque = await created(baseUrl, h, "/cheques", {
-      direction: "received", cheque_number: "000777", bank: "Banco Teste", amount: 80, account_id: accountId,
+      direction: "received", cheque_number: "000777", bank: "Banco Teste", amount: 80, account_id: accountId, is_sight: true,
     });
     assert.equal((await call(baseUrl, "POST", `/cheques/${cheque.id}/deposit`, h)).status, 200);
     const cleared = await call(baseUrl, "POST", `/cheques/${cheque.id}/clear`, h);

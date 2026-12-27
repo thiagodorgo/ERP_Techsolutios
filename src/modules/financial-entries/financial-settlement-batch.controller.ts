@@ -3,7 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { readDeniedPermissions } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
-import type { FinancialSettlementBatchService } from "./financial-settlement-batch.service.js";
+import { parseSettlementBatchInput, type FinancialSettlementBatchService } from "./financial-settlement-batch.service.js";
 
 export type FinancialSettlementBatchServiceResolver = () => Promise<FinancialSettlementBatchService>;
 
@@ -11,8 +11,9 @@ export class FinancialSettlementBatchController {
   constructor(private readonly resolveService: FinancialSettlementBatchServiceResolver) {}
 
   async create(request: Request) {
-    const service = await this.resolveService();
     const context = requireTenantContext(request);
+    parseSettlementBatchInput((request.body ?? {}) as Record<string, unknown>);
+    const service = await this.resolveService();
     // As negações individuais vão junto: quem tem a chave geral mas "a pagar" negado não paga pelo lote.
     const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
     const result = await service.settleBatch(actor, (request.body ?? {}) as Record<string, unknown>);

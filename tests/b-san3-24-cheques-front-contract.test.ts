@@ -113,7 +113,7 @@ async function newTitle(api: Api, direction: "receivable" | "payable", amount: n
 }
 
 function registerBody(accountId: string, direction: "received" | "issued", amount: number, titleId?: string) {
-  return { account_id: accountId, direction, cheque_number: `B24-${randomUUID().slice(0, 8)}`, bank: "Banco B24", amount, ...(titleId ? { title_id: titleId } : {}) };
+  return { account_id: accountId, direction, cheque_number: `B24-${randomUUID().slice(0, 8)}`, bank: "Banco B24", amount, is_sight: true, ...(titleId ? { title_id: titleId } : {}) };
 }
 
 async function accountEntries(api: Api, accountId: string): Promise<Array<{ id: string; direction: string; amount: number }>> {

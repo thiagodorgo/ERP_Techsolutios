@@ -256,7 +256,7 @@ function gatedFreshReadRepository<T extends { findById(tenantId: string, financi
 async function linkedDepositedCheque(h: Harness, s: Seed): Promise<string> {
   const cheque = await h.chequeService.create(s.actor, {
     account_id: s.accountId, title_id: s.titleId, direction: "received", cheque_number: `K11-${Math.random().toString(16).slice(2, 10)}`,
-    bank: "Banco K11", amount: 100,
+    bank: "Banco K11", amount: 100, is_sight: true,
   });
   await h.chequeService.deposit(s.actor, cheque.id);
   return cheque.id;

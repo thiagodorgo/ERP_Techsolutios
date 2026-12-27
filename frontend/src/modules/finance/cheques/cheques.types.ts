@@ -24,6 +24,8 @@ export type Cheque = {
   readonly currency: string;
   /** "Bom para" (data de calendário `AAAA-MM-DD`); memo, nunca decide a competência. */
   readonly dueDate: string | null;
+  /** "À vista". Cheque antigo pode não ter nem data nem esta marca (false/null): a tela não presume nada. */
+  readonly isSight?: boolean | null;
   readonly status: ChequeStatus;
   readonly clearedEntryId: string | null;
   readonly bounceEntryId: string | null;
@@ -64,6 +66,8 @@ export type RegisterChequePayload = {
   readonly cheque_number: string;
   readonly bank: string;
   readonly amount: number;
+  /** A liquidação vai por UM dos dois: `is_sight` (à vista) ou `due_date` (bom para). O servidor recusa nenhum e os dois. */
+  readonly is_sight?: true;
   readonly due_date?: string;
   readonly notes?: string;
   readonly title_id?: string;
@@ -78,6 +82,7 @@ export type EditChequePayload = {
   readonly cheque_number?: string;
   readonly bank?: string;
   readonly due_date?: string | null;
+  readonly is_sight?: boolean;
   readonly notes?: string | null;
   readonly title_id?: string;
 };

@@ -175,12 +175,12 @@ test("registro issued: happy path", async () => {
   assert.equal(cheque.amount, 800);
 });
 
-test("registro: due_date omitido → undefined (opcional/memo)", async () => {
+test("registro: sem bom para ou à vista é recusado", async () => {
   const { cheques, accounts } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  const cheque = await cheques.create(ctx, chequeBody(account.id, { due_date: undefined }));
-  assert.equal(cheque.dueDate, undefined);
+  await assert.rejects(() => cheques.create(ctx, chequeBody(account.id, { due_date: undefined })), (e: unknown) => isDomainError(e, 422, "cheque_settlement_required"));
+  assert.equal((await cheques.list(ctx, {})).total, 0);
 });
 
 test("registro: amount <= 0 → 400 invalid_amount", async () => {
@@ -216,11 +216,11 @@ test("registro: cheque_number/bank ausentes → 400 required_field", async () =>
   await assert.rejects(() => cheques.create(ctx, chequeBody(account.id, { bank: "" })), (e: unknown) => isDomainError(e, 400, "required_field"));
 });
 
-test("registro: due_date inválida → 400 invalid_due_date", async () => {
+test("registro: due_date inválida → 422 invalid_due_date", async () => {
   const { cheques, accounts } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
-  await assert.rejects(() => cheques.create(ctx, chequeBody(account.id, { due_date: "2026-13-40" })), (e: unknown) => isDomainError(e, 400, "invalid_due_date"));
+  await assert.rejects(() => cheques.create(ctx, chequeBody(account.id, { due_date: "2026-13-40" })), (e: unknown) => isDomainError(e, 422, "invalid_due_date"));
 });
 
 test("registro: conta inexistente → 400 invalid_account_reference", async () => {
@@ -286,15 +286,15 @@ test("update: edita notes/due_date enquanto 'registered'", async () => {
   assert.equal(updated.dueDate?.getUTCFullYear(), 2026);
 });
 
-// pós-análise #1: limpar due_date via null explícito (campo canônico snake_case) — o `??` colapsava null.
-test("update: due_date=null (snake) LIMPA a data; ausente não mexe", async () => {
+// O null explícito não pode apagar a liquidação de um cheque registrado.
+test("update: due_date=null (snake) é recusado; ausente não mexe", async () => {
   const { cheques, accounts } = setup();
   const ctx = actor();
   const account = await activeAccount(accounts, ctx);
   const cheque = await cheques.create(ctx, chequeBody(account.id, { due_date: "2026-09-10" }));
   assert.ok(cheque.dueDate instanceof Date);
-  const cleared = await cheques.update(ctx, cheque.id, { due_date: null });
-  assert.equal(cleared.dueDate, undefined, "null explícito limpa a due_date");
+  await assert.rejects(() => cheques.update(ctx, cheque.id, { due_date: null }), (e: unknown) => isDomainError(e, 409, "cheque_settlement_locked"));
+  assert.equal((await cheques.get(ctx, cheque.id)).dueDate?.getTime(), cheque.dueDate.getTime(), "a data permanece após a recusa");
   // ausente não mexe (só edita notes)
   const set = await cheques.update(ctx, cheque.id, { due_date: "2026-11-01" });
   const untouched = await cheques.update(ctx, cheque.id, { notes: "x" });

@@ -35,7 +35,7 @@ type Corpo = Record<string, unknown>;
 type Pedido = { readonly rota: string; readonly corpo: Corpo; readonly token?: string };
 /** `monta` devolve um pedido COMPLETO novo (dependências frescas); `campos` diz o que sai do corpo em cada campo. */
 /** Sai do corpo (chaves; lista vazia = a rota não recebe o campo) ou, para o campo que vem no endereço, troca-se o id. */
-type Retirada = readonly string[] | "no-endereco";
+type Retirada = readonly string[] | "no-endereco" | "repetir-controle";
 type Caso = { readonly monta: () => Promise<Pedido>; readonly campos: Record<string, Retirada> };
 
 let server: Server;
@@ -326,8 +326,8 @@ const CASOS: Record<string, Caso> = {
     campos: { yard_id: [] },
   },
   insurancePolicy: {
-    monta: async () => ({ rota: "/insurance-policies", corpo: { seguradora: "Seguradora", valor: 10, numeroApolice: `P-${n()}`, coverage: "Total", vigenciaInicio: "2027-01-01", vigenciaFim: "2027-12-31", vehicleId: await veiculo() } }),
-    campos: { coverage: ["coverage"] },
+    monta: async () => ({ rota: "/insurance-policies", corpo: { seguradora: "Seguradora", valor: 10, numero_apolice: `P-${n()}`, cobertura: "Total", vigencia_inicio: "2027-01-01", vigencia_fim: "2027-12-31", vehicle_id: await veiculo() } }),
+    campos: { coverage: ["cobertura"] },
   },
   tenantFiscalSetting: {
     monta: async () => ({ rota: "/fiscal/issuer-settings", corpo: { scopeType: "TENANT", issuerDocument: cnpj(), issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://teste", effectiveFrom: "2027-01-01" } }),
@@ -346,8 +346,8 @@ const CASOS: Record<string, Caso> = {
     campos: { scope: ["scopeType"], tax_code: ["taxCode"], rate_percent: ["ratePercent"], regime: ["regime"], source: ["source"], validity: ["effectiveFrom"] },
   },
   cheque: {
-    monta: async () => ({ rota: "/cheques", corpo: { accountId: await conta(), direction: "received", chequeNumber: `${n()}`, amount: 10, bank: "001", goodForDate: "2027-01-10" } }),
-    campos: { good_for_date: ["goodForDate"] },
+    monta: async () => ({ rota: "/cheques", corpo: { accountId: await conta(), direction: "received", chequeNumber: n(), amount: 10, bank: "001", due_date: "2027-01-10" } }),
+    campos: { "is_sight ou due_date": ["due_date"], "cheque_number único por conta": "repetir-controle" },
   },
   financialTitle: {
     monta: async () => ({ rota: "/financial-titles", corpo: { direction: "receivable", partyType: "other", partyName: "Contraparte", description: `Título ${n()}`, amount: 10, dueDate: "2027-01-10", accountId: await conta(), categoryId: await cria("/financial-categories", { name: `Categoria ${n()}`, kind: "ORIGEM" }), costCenterId: await cria("/cost-centers", { name: `Centro ${n()}` }) } }),
@@ -447,6 +447,11 @@ for (const [cadastro, caso] of Object.entries(CASOS)) {
       if (!chaves) continue;
       const pedido = await caso.monta();
       let rota = pedido.rota;
+      if (chaves === "repetir-controle") {
+        const repetido = await post(completo);
+        assert.deepEqual([repetido.status, repetido.data?.error?.reason], [409, "cheque_number_exists"], repetido.texto);
+        continue;
+      }
       if (chaves === "no-endereco") {
         rota = rota.replace(/\/[0-9a-f]{8}-[0-9a-f-]{27}\//, `/${randomUUID()}/`);
         assert.notEqual(rota, pedido.rota, `${cadastro}.${campo}: não há id no endereço`);

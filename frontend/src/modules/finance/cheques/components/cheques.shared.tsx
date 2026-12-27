@@ -168,7 +168,7 @@ export function ChequesTable({
         const tag = dueTag(c);
         return (
           <>
-            {formatDay(c.dueDate)}
+            {c.isSight ? "À vista" : formatDay(c.dueDate)}
             {tag ? <span style={{ fontSize: 10.5, fontWeight: 800, color: tag.color, marginLeft: 6 }}>{tag.text}</span> : null}
           </>
         );
@@ -228,7 +228,7 @@ export function ChequeDetail({ model, cheque }: { readonly model: ChequesViewMod
           <Prop label="Conta">
             <AccountName accounts={model.accounts} id={fresh.accountId} loading={model.accountsLoading} />
           </Prop>
-          <Prop label="Bom para">{fresh.dueDate ? formatDay(fresh.dueDate) : "sem data"}</Prop>
+          <Prop label="Bom para">{fresh.isSight ? "À vista" : fresh.dueDate ? formatDay(fresh.dueDate) : "sem data"}</Prop>
         </div>
         <div className="pat-ab-detail-col">
           <Prop label="Situação">

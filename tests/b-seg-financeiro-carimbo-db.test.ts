@@ -1010,7 +1010,7 @@ if (!connectionString) {
     // Cheque novo, já ligado ao título, em conta que só serve ao outro pátio.
     const t = await workOrderTitle();
     const second = await certain(boss);
-    const create = () => call(payer, "POST", "/cheques", { account_id: accB, title_id: t, direction: "received", cheque_number: "77", bank: "001", amount: 100, currency: "BRL" });
+    const create = () => call(payer, "POST", "/cheques", { account_id: accB, title_id: t, direction: "received", cheque_number: "77", bank: "001", amount: 100, currency: "BRL", is_sight: true });
     const [appliedToo, created] = await race(t, () => applyBatch(boss, second), create);
     assert.equal(appliedToo.status, 200);
     assert.deepEqual(reason(created), [422, "account_not_linked_to_yard"]);

@@ -3301,6 +3301,7 @@ model Cheque {
   amount           Decimal          @db.Decimal(12, 2) // > 0
   currency         String           @default("BRL")
   due_date         DateTime?        @db.Date // "bom para"/pré-datado — MEMO (não entra na competência)
+  is_sight         Boolean?
   status           String           @default("registered") // registered|deposited|cleared|bounced|cancelled
   title_id         String?          @db.Uuid // título liquidado pela compensação deste cheque (opcional)
   yard_id          String?          @db.Uuid
