@@ -323,6 +323,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-pickups": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/audit-events": {
   "classe": "LEITURA",
   "n": 1
@@ -972,6 +976,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/yard-checklist-comparison": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/yard-transfer-options": {
   "classe": "LEITURA",
   "n": 1
  },
