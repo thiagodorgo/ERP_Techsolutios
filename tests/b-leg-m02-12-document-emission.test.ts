@@ -55,7 +55,7 @@ test("T-12A-03: release:process permite emitir e imprimir sem a chave de tela", 
       headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]),
       body: {},
     });
-    assert.equal(resposta.status, 201);
+    assert.equal(resposta.status, 201, JSON.stringify(resposta.body));
     assert.ok(resposta.body.data.document.id);
     assert.ok(resposta.body.data.print.id);
     assert.equal(counts.versions(), 1);
@@ -255,6 +255,14 @@ async function withEmissionApi(callback: (context: EmissionApiContext) => Promis
 
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const seed = seedCoreSaas(core);
+  const yardId = randomUUID();
+  const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId: seed.tenantA.id,
+    userId: seed.adminA.id,
+    actorUserId: seed.adminA.id,
+    scopes: [{ scopeType: "YARD", resourceId: yardId }],
+  });
   const app = createApp(new MemoryCoreSaasAdapter(core));
   const server = app.listen(0);
   const baseUrl = await getBaseUrl(server);
@@ -263,7 +271,7 @@ async function withEmissionApi(callback: (context: EmissionApiContext) => Promis
     await callback({
       baseUrl,
       seed,
-      registerProcess: (tenantId, processId) => repository.registerProcessForTests(tenantId, processId),
+      registerProcess: (tenantId, processId) => repository.registerProcessForTests(tenantId, processId, { yardId }),
       registerRelease: (tenantId, processId, subject) =>
         repository.registerCompletedReleaseForTests(tenantId, processId, subject ?? {
           recipientName: "MARIA SOUZA",
