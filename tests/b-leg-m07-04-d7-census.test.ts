@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 // B-LEG-M07-04 (04c-D7) — T04C-15: censo de "todo escritor de estorno do ledger passa pela guarda D7".
 //
@@ -96,12 +97,57 @@ test("T04C-15 C-1 — todo sítio que escreve process_charges está nos dois rep
 
 // ------------------------------------------------------------------------------------------------- C-2
 
+const SETTLEMENT_CORE = "src/modules/charging/charge.settlement-core.ts";
+
+function isReceiptProjection(file: string, adjustment: ts.PropertyAssignment): boolean {
+  const line = adjustment.parent;
+  const push = line.parent;
+  if (file !== SETTLEMENT_CORE || !ts.isCallExpression(push) || !ts.isPropertyAccessExpression(push.expression)) {
+    return false;
+  }
+  const { expression: receiver, name } = push.expression;
+  return ts.isIdentifier(receiver) && receiver.text === "receiptLines" && name.text === "push" &&
+    line.properties.some((property) =>
+      ts.isPropertyAssignment(property) && property.name.getText() === "chargeId" && property.initializer.getText() === "charge.id"
+    );
+}
+
+function adjustmentSites(file: string, source: string): number {
+  if (!source.includes("ADJUSTMENT")) return 0;
+  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  let sites = 0;
+  function visit(node: ts.Node): void {
+    if (
+      ts.isPropertyAssignment(node) &&
+      (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) && node.name.text === "kind" &&
+      ts.isStringLiteralLike(node.initializer) && node.initializer.text === "ADJUSTMENT" &&
+      !isReceiptProjection(file, node)
+    ) sites++;
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  return sites;
+}
+
 test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de cobrança (4 e 4)", () => {
-  // 3 → 4 em B-GRV-DESCONTO-PARCIAL F2: o ajuste mantido que acompanha a diária relançada nasce em accrueDailyCharge.
-  // O faturamento mensal (B-LEG-M13-04) só FILTRA ajustes na leitura (2 vezes): não pode ter escrita nenhuma.
-  const BILLING = "src/modules/reports/billing/billing.repository.ts";
-  assert.deepEqual(tally(/kind: "ADJUSTMENT"/g), { [CH_PRISMA]: 4, [CH_MEMORY]: 4, [BILLING]: 2 });
-  assert.equal(count(FILES.get(BILLING)!, /(?<!auditLog)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw|INSERT INTO|UPDATE "/g), 0, "o faturamento só lê (a única gravação é a auditoria da consulta)");
+  // Sem exceção para arquivo inteiro: uma projeção de charge.id em receiptLines não cria ProcessCharge.
+  // Qualquer literal em contexto desconhecido entra no censo. Os filtros do faturamento ficam sob guarda de somente leitura.
+  const billing = "src/modules/reports/billing/billing.repository.ts";
+  const out: Record<string, number> = {};
+  for (const [file, source] of FILES) {
+    if (file === billing) continue;
+    const sites = adjustmentSites(file, source);
+    if (sites > 0) out[file] = sites;
+  }
+  assert.deepEqual(out, { [CH_PRISMA]: 4, [CH_MEMORY]: 4 });
+  assert.equal(adjustmentSites(billing, FILES.get(billing)!), 2);
+  assert.equal(count(FILES.get(billing)!, /(?<!auditLog)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw|INSERT INTO|UPDATE "/g), 0, "o faturamento só lê (a única gravação é a auditoria da consulta)");
+
+  // Controle negativo local: o mesmo literal numa chamada de escrita do ledger volta a contar.
+  const core = FILES.get(SETTLEMENT_CORE)!;
+  const writer = core.replace(/receiptLines\.push(?=\(\{\s*chargeId: charge\.id,\s*kind: "ADJUSTMENT")/, "unit.charges.createManualCharge");
+  assert.notEqual(writer, core);
+  assert.equal(adjustmentSites(SETTLEMENT_CORE, writer), 1);
 });
 
 // ------------------------------------------------------------------------------------------------- C-3
