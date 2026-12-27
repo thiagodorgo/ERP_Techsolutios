@@ -17,6 +17,7 @@ import { paymentMethodLabel, titleOpenBalance } from "../../entries/useFinanceAc
 import { formatBRL, formatCompactBRL, formatDueDate, getTitleSourceLabel, getTitleStatusLabel, getTitleStatusTone } from "../../titles/financial-titles.adapter";
 import type { FinancialTitle } from "../../titles/financial-titles.types";
 import { daysUntil, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
+import { ClassificationNotice } from "./financeiro.shared";
 import { PaymentMethodSettlementBlocks } from "./financeiro.shared";
 
 // B-SAN3-12b — APARÊNCIA A "Abas do Financeiro" (referência aprovada pelo dono, "Aprovo as 3":
@@ -50,6 +51,11 @@ export type FinanceiroEntryMessage = {
 };
 
 export type FinanceiroViewModel = {
+  /** B-LEG-M12-08bc — filtros de classificação (chips, aviso) e o bloco de classificar dentro do detalhe do título. */
+  readonly classificationChips?: readonly FilterChipItem[];
+  readonly classificationNotice?: string | null;
+  readonly titleFilterActive?: boolean;
+  readonly classificationPanel?: (title: FinancialTitle) => ReactNode;
   readonly state: FinanceState;
   readonly onState: (next: FinanceState) => void;
   readonly summary: FinancialSummary;
@@ -502,7 +508,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
       const count = (target: string) => openBase.filter((title) => titleMatchesTarget(title, target, todayIso)).length;
       const complete = list.items.length >= list.total;
-      const overdueCount = model.summaryLoading ? null : receivable ? summary.receivable.overdueCount : summary.payable.overdueCount;
+      // Com filtro de classificação o total da organização não vale para esta lista: conta só o que foi carregado.
+      const overdueCount = model.titleFilterActive ? (complete ? count("venc") : null) : model.summaryLoading ? null : receivable ? summary.receivable.overdueCount : summary.payable.overdueCount;
       intro = (
         <>
           <div style={{ padding: "12px 18px 0" }}>
@@ -537,7 +544,15 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
                 onClick={() => go({ target: state.target === target ? null : target })}
               />
             ))}
+            <Block
+              label="Sem centro de custo"
+              count={null}
+              unavailableLabel="títulos a classificar"
+              pressed={Boolean(state.withoutCostCenter)}
+              onClick={() => go({ withoutCostCenter: !state.withoutCostCenter, classification: null })}
+            />
           </BlockGroup>
+          <ClassificationNotice text={model.classificationNotice} />
           {summary.cheques.linkedPendingCount > 0 ? (
             <p style={{ fontSize: 12, color: "#1E40AF", margin: "8px 18px 0", display: "flex", gap: 6, alignItems: "center" }}>
               <Banknote size={14} aria-hidden="true" />
@@ -546,7 +561,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
           ) : null}
         </>
       );
-      if (base.length === 0) {
+      if (base.length === 0 && !model.titleFilterActive) {
         body = (
           <StatePanel
             tone="empty"
@@ -556,7 +571,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
           />
         );
       } else if (visible.length === 0) {
-        body = <StatePanel tone="empty" embedded title="Nada para este filtro" detail="Remova o filtro para ver todos os títulos em aberto." actions={<StatePanelAction label="Remover o filtro" variant="secondary" onClick={() => go({ target: null })} />} />;
+        body = <StatePanel tone="empty" embedded title="Nada para este filtro" detail="Remova o filtro para ver todos os títulos em aberto." actions={<StatePanelAction label="Remover o filtro" variant="secondary" onClick={() => go({ target: null, classification: null, withoutCostCenter: false })} />} />;
       } else {
         const maxPage = Math.max(0, Math.ceil(visible.length / titlePageSize) - 1);
         const page = Math.min(titlePage, maxPage);
@@ -602,6 +617,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
                   onUpdate={() => model.onUpdateTitle(title)}
                   onDelete={() => model.onDeleteTitle(title)}
                 />
+                {model.classificationPanel?.(title)}
                 {model.editTitlePanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.editTitlePanel.node}</div> : null}
               </div>
             )}
@@ -766,6 +782,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       onClear: () => go({ target: null }),
     });
   }
+  if (state.tab === "rec" || state.tab === "pag") filterChips.push(...(model.classificationChips ?? []));
   if (normalizeSearch(titleSearch) && (state.tab === "rec" || state.tab === "pag")) {
     filterChips.push({
       key: "search",

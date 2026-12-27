@@ -23,11 +23,12 @@ import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActio
 import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
 import type { FinancialTitle } from "../titles/financial-titles.types";
-import { useFinancialTitles } from "../titles/useFinancialTitles";
-import { entriesFiltersFor, financeStateSearch, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
+import { useFinancialTitles, useTitleClassificationOptions } from "../titles/useFinancialTitles";
+import { classificationKind, entriesFiltersFor, financeStateSearch, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
 import { AGGREGATE_KEYS, FinanceiroViewA, type FinanceiroEntryMessage, type FinanceiroViewModel } from "./views/FinanceiroViewA";
 import { FinanceiroViewB } from "./views/FinanceiroViewB";
 import { FinanceiroViewC } from "./views/FinanceiroViewC";
+import { TitleClassification } from "./views/financeiro.shared";
 
 const SITUATION_QUERIES: Readonly<Record<string, EntriesAggregateQuery>> = {
   [AGGREGATE_KEYS.pending]: { groupBy: "none", reconciled: false },
@@ -84,8 +85,24 @@ export function FinanceiroPage() {
   const accounts = useFinancialAccounts({ enabled: access.readAccounts });
   // B-LEG-M04-10 — `?filtro=titulo:<UUID>` (o recebimento da quitação do pátio): a lista da aba lê também esse título.
   const focusTitleId = focusedTitleId(state);
-  const receivables = useFinancialTitles("receivable", { focusTitleId: state.tab === "rec" ? focusTitleId : null });
-  const payables = useFinancialTitles("payable", { focusTitleId: state.tab === "pag" ? focusTitleId : null });
+  // B-LEG-M12-08bc — o filtro de classificação vai ao servidor; histórico bancário e endereço inválido não filtram nada.
+  const filterKind = classificationKind(state.classification);
+  const filterId = state.classification?.id;
+  const titleFilters = {
+    costCenterId: filterKind === "costCenter" ? filterId : undefined,
+    originCategoryId: filterKind === "origin" ? filterId : undefined,
+    withoutCostCenter: state.withoutCostCenter,
+  };
+  const titleFilterActive = Boolean(titleFilters.costCenterId || titleFilters.originCategoryId || titleFilters.withoutCostCenter);
+  const receivables = useFinancialTitles("receivable", { focusTitleId: state.tab === "rec" ? focusTitleId : null, filters: titleFilters });
+  const payables = useFinancialTitles("payable", { focusTitleId: state.tab === "pag" ? focusTitleId : null, filters: titleFilters });
+  // A escrita segue a chave geral ou a do lado do título (a mesma regra da rota); quem decide é o servidor.
+  const canClassify = (direction: FinancialTitle["direction"]) =>
+    can("financial_titles:update") || can(direction === "receivable" ? "financial_receivables:update" : "financial_payables:update");
+  const classificationOptions = useTitleClassificationOptions(
+    receivables.context,
+    canClassify("receivable") || canClassify("payable") || filterKind === "costCenter" || filterKind === "origin",
+  );
   const historyCategories = useFinancialCategories({ enabled: can("financial_entries:create") });
   const effectiveAccountId = useMemo(() => {
     if (appearance !== "B") return state.accountId;
@@ -93,7 +110,8 @@ export function FinanceiroPage() {
     return requested?.id ?? accounts.items.find((account) => account.active)?.id ?? null;
   }, [appearance, state.accountId, accounts.items]);
   // Na B, a tela abre no extrato da conta (referência `novoEstado`); uma aba pedida na URL continua valendo.
-  const hasRequestedTab = new URLSearchParams(location.search).has("aba");
+  // O link do cadastro não traz aba: com filtro de classificação, abre nos títulos, onde ele vale.
+  const hasRequestedTab = new URLSearchParams(location.search).has("aba") || Boolean(state.classification);
   const viewState = useMemo(
     () => (appearance === "B" ? { ...state, accountId: effectiveAccountId, tab: hasRequestedTab ? state.tab : ("ext" as const) } : state),
     [appearance, state, effectiveAccountId, hasRequestedTab],
@@ -161,8 +179,8 @@ export function FinanceiroPage() {
   }, [inactiveKey, accountsContext]);
 
   const summaryView = useLastGood(summary.data, !summary.loading && summary.data.source !== "fallback");
-  const receivablesView = useLastGood(receivables.items, !receivables.loading && receivables.source !== "fallback");
-  const payablesView = useLastGood(payables.items, !payables.loading && payables.source !== "fallback");
+  const receivablesView = useLastGood(receivables.items, !receivables.loading && receivables.source !== "fallback", receivables.filterKey);
+  const payablesView = useLastGood(payables.items, !payables.loading && payables.source !== "fallback", payables.filterKey);
 
   const actions = useFinanceActions(accounts.context);
   const [payTitle, setPayTitle] = useState<FinancialTitle | null>(null);
@@ -323,7 +341,41 @@ export function FinanceiroPage() {
   ) : null;
   const reconcileInline = appearance !== "A" && Boolean(reconcileOp?.inline);
 
+  const classificationChips: { key: string; label: string; clearLabel: string; onClear: () => void }[] = [];
+  let classificationNotice: string | null = null;
+  const clearClassification = () => onState({ ...viewState, classification: null });
+  if (filterKind) {
+    const list = filterKind === "costCenter" ? classificationOptions.costCenters : classificationOptions.origins;
+    const name = list.find((item) => item.id === filterId)?.name;
+    const label =
+      filterKind === "costCenter"
+        ? name ? `Centro de custo: ${name}` : "Centro de custo selecionado"
+        : filterKind === "origin"
+          ? name ? `Origem: ${name}` : "Origem selecionada"
+          : filterKind === "history" ? "Histórico bancário" : "Endereço não reconhecido";
+    if (filterKind === "history") classificationNotice = "Filtro por histórico bancário indisponível. A lista não está filtrada por ele.";
+    if (filterKind === "invalid") classificationNotice = "O filtro deste endereço não é válido. A lista não está filtrada por ele.";
+    classificationChips.push({ key: "classification", label, clearLabel: `Remover o filtro ${label}`, onClear: clearClassification });
+  }
+  if (state.withoutCostCenter) {
+    classificationChips.push({ key: "sem-centro", label: "Sem centro de custo", clearLabel: "Remover o filtro Sem centro de custo", onClear: () => onState({ ...viewState, withoutCostCenter: false }) });
+  }
+  const classificationPanel = (title: FinancialTitle) =>
+    canClassify(title.direction) ? (
+      <TitleClassification
+        key={title.id}
+        title={title}
+        context={receivables.context}
+        options={classificationOptions}
+        onSaved={() => void Promise.all([refreshReceivables(true), refreshPayables(true)])}
+      />
+    ) : null;
+
   const model: FinanceiroViewModel = {
+    classificationChips,
+    classificationNotice,
+    titleFilterActive,
+    classificationPanel,
     state: viewState,
     onState,
     summary: summaryView.value,
