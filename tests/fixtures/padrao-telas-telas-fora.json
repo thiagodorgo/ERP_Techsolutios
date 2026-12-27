@@ -250,17 +250,6 @@
       "vazio",
       "erro"
     ],
-    "/fleet/fuel": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "kpi-popup",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/fleet/maintenance": [
       "header-ausente",
       "header-proprio",

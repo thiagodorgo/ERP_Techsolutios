@@ -10,7 +10,6 @@ import type { KpiDetail } from "../src/components/kpi";
 import { buildInventoryKpiDetails } from "../src/modules/inventory/inventory-kpi-detail";
 import { buildCommissionsKpiDetails } from "../src/modules/finance/commissions/commissions-kpi-detail";
 import { buildFinesKpiDetails } from "../src/modules/fleet/fines/fines-kpi-detail";
-import { buildFuelKpiDetails } from "../src/modules/fleet/fuel/fuel-kpi-detail";
 import { buildInsuranceKpiDetails } from "../src/modules/fleet/insurance/insurance-kpi-detail";
 import { buildDamagesKpiDetails } from "../src/modules/fleet/damages/damages-kpi-detail";
 
@@ -112,19 +111,6 @@ test("Multas: 3 cards explain; valores da janela; source vivo; sem chart; sem ct
   assert.equal(d.total.cta, undefined);
   const html = renderModal(d.dueSoon);
   assert.match(html, /até 7 dias/);
-  assertNoChart(html);
-});
-
-// ── Abastecimento ─────────────────────────────────────────────────────────────────────
-test("Abastecimento: 4 cards explain; km/L com base derivada; source vivo; sem chart", () => {
-  const d = buildFuelKpiDetails(
-    { count: 10, totalLiters: 500, totalValue: 3000, fleetKmPerL: 8.5, vehiclesWithEfficiency: 2 },
-    "api",
-  );
-  assert.equal(d.kmL.body.kind, "explain");
-  assert.match(d.kmL.caption ?? "", /2 viatura\(s\) com consumo derivado/);
-  const html = renderModal(d.kmL);
-  assert.match(html, /base é menor que o total de lançamentos/);
   assertNoChart(html);
 });
 
