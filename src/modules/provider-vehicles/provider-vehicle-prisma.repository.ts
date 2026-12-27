@@ -150,6 +150,9 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
           FOR UPDATE`;
         prepared.current = locked.length ? await this.findById(input.tenantId, input.vehicleId) : undefined;
         if (!prepared.current) return { branchIds: [] };
+        if (input.supplierId !== undefined && input.supplierId !== prepared.current.supplierId) {
+          await this.assertSupplierVisible(actor, input.supplierId);
+        }
 
         const currentBranchId = prepared.current.branchId ?? null;
         const targetBranchId = input.yardId !== undefined ? prepared.derivedBranch : input.branchId;
@@ -165,7 +168,6 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       const { current, derivedBranch } = prepared;
       if (!current) return undefined;
 
-      if (input.supplierId !== undefined && input.supplierId !== current.supplierId) await this.assertSupplierVisible(actor, input.supplierId);
       await this.assertTransporter(input.tenantId, input.transporterPartyId);
 
       // Placa única por organização: pré-checagem (o índice único parcial garante a corrida). Só conta o que mudou:
