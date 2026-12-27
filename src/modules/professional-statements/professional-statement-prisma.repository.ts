@@ -150,17 +150,16 @@ export async function createPrismaProfessionalStatementRepository(): Promise<Rls
   return new RlsPrismaProfessionalStatementRepository(prisma);
 }
 
-// Lookup Prisma do profissional: valida posse no tenant (dentro da RLS) e devolve SÓ o full_name como label
-// (§2.8/LGPD — nunca CNH). undefined → o serviço traduz para 404 cross-tenant.
+// O perfil e o usuário vinculado são lidos juntos sob a RLS da organização.
 export async function createPrismaOperatorProfileLookup(): Promise<OperatorProfileLookup> {
   const { prisma } = await import("../../database/prisma.js");
   return (tenantId, operatorProfileId) =>
     withTenantRls(prisma, tenantId, async (tx) => {
       const profile = await tx.operatorProfile.findFirst({
         where: { tenant_id: tenantId, id: operatorProfileId },
-        select: { full_name: true },
+        select: { user_id: true, full_name: true },
       });
-      return profile ? { fullName: profile.full_name ?? undefined } : undefined;
+      return profile ? { userId: profile.user_id, fullName: profile.full_name ?? undefined } : undefined;
     });
 }
 

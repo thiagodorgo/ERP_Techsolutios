@@ -103,9 +103,8 @@ export type ProfessionalStatementLedgerQuery = {
   readonly to?: Date;
 };
 
-// Lookup do profissional (posse no tenant + rótulo). Retorna undefined → 404 cross-tenant (EXT-03). Expõe
-// SÓ o full_name como label — jamais CNH/dado sensível (§2.8/LGPD). Espelha o AccountResolver de financial-titles.
-export type ProfessionalOperatorSummary = { readonly fullName?: string };
+// O dono é usado para conferir o alcance no serviço. Só o nome serve de rótulo no extrato.
+export type ProfessionalOperatorSummary = { readonly userId: string; readonly fullName?: string };
 export type OperatorProfileLookup = (
   tenantId: string,
   operatorProfileId: string,
