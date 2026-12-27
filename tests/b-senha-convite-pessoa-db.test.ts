@@ -515,10 +515,8 @@ if (!rawUrl) {
       const troca = await trocarSenha(h, String(session.body.data.access_token), f.password, escolhida);
 
       if (troca.status === 200) {
-        // A troca da própria senha venceu: a escolhida entra em A e B. O aceite pode ter vencido a
-        // trava e concluído ANTES da escrita da troca (neste caso a prova da senha atual, fora da
-        // transação, já tinha passado) ou ter sido recusado ao ver a credencial já não-provisória; em
-        // ambos os casos o convite NUNCA apaga a senha escolhida (CA-18).
+        // A troca venceu sob a trava da família: a escolhida entra em A e B, e o convite já
+        // não pode trocar a credencial que deixou de ser provisória (CA-18).
         await aceite;
         assert.equal((await login(h, a!.tenantId, f.email, escolhida)).status, 200, `T-21 rodada ${rodada}: a escolhida está em A`);
         assert.equal((await login(h, b!.tenantId, f.email, escolhida)).status, 200, `T-21 rodada ${rodada}: a escolhida está em B`);

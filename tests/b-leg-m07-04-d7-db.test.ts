@@ -135,7 +135,12 @@ async function seedYard(tenantId: string): Promise<string> {
 }
 
 async function seedFiscalConfig(tenantId: string, yardId: string, userId: string): Promise<FiscalConfig> {
-  const [classification] = await admin.$queryRaw<Array<{ id: string }>>`
+  // A classificação é da organização. Os vários cenários no mesmo tenant dividem o cadastro.
+  const existing = await admin.fiscalServiceClassification.findFirst({
+    where: { tenant_id: tenantId, service_code: "06.04", status: "ACTIVE", legacy_duplicate: false },
+    select: { id: true },
+  });
+  const [classification] = existing ? [existing] : await admin.$queryRaw<Array<{ id: string }>>`
     INSERT INTO fiscal_service_classifications (tenant_id, service_code, description, is_withheld, is_cte, status, approved_by, approved_at, created_by, updated_by)
     VALUES (${tenantId}::uuid, '06.04', 'Estadia e remocao de veiculos', false, false, 'ACTIVE', ${userId}::uuid, now(), ${userId}::uuid, ${userId}::uuid)
     RETURNING id`;
