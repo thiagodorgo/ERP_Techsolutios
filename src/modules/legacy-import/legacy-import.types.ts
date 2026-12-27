@@ -324,6 +324,7 @@ export interface LegacyImportRepository {
   projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM09FoundationCounters>;
   /** Acervo histórico M06 adicional ao manifesto fechado M14. */
   projectM06Archive?(tenantId: string, input: M06ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M06ArchiveCounters>;
+  readonly m06Reconciliation?: Pick<import("./reconciliation.service.js").LegacyReconciliationService, "generate">;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
   projectM03Archive?(tenantId: string, input: M03ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
