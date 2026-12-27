@@ -9,7 +9,7 @@ import { LegacyMediaVerificationError, readAndVerifyLegacyMediaObject } from "..
 import type { ApprovalService } from "../work-orders/approval.service.js";
 import { createDefaultApprovalService } from "../work-orders/approval.service.js";
 import {
-  resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
@@ -262,7 +262,7 @@ export class LegacyArchiveService {
       if (required) throw new LegacyArchiveError(503, "LEGACY_ARCHIVE_UNAVAILABLE", "scope_reader_unavailable", "Acervo temporariamente indisponível.");
       return { organizationWide: true, branchIds: [] };
     }
-    const scope = await resolveActorAccessScope(this.accessScopes, actor);
+    const scope = await resolveEffectiveActorAccessScope(this.accessScopes, actor);
     if (scope.organizationWide) return { organizationWide: true, branchIds: [] };
     const branchIds = new Set(scope.branchIds);
     if (scope.yardIds.size > 0) {
@@ -276,7 +276,7 @@ export class LegacyArchiveService {
   // pátio). Sem leitor injetado, a 13ª rota fica indisponível (503), nunca vaza para organização inteira.
   private async resolveCounterScope(actor: AuthenticatedActor): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) throw legacyArchiveScopeUnavailable();
-    return resolveActorAccessScope(this.accessScopes, actor);
+    return resolveEffectiveActorAccessScope(this.accessScopes, actor);
   }
 
   // B-LEG-M02-15c — alcance do processo ANTES de ler o mapa histórico: falha fechada sem leitor (503, sem
@@ -290,7 +290,7 @@ export class LegacyArchiveService {
 
   private async resolveProcessScope(actor: AuthenticatedActor): Promise<LegacyArchiveProcessScope> {
     if (!this.accessScopes) throw legacyArchiveScopeUnavailable();
-    const scope = await resolveActorAccessScope(this.accessScopes, actor);
+    const scope = await resolveEffectiveActorAccessScope(this.accessScopes, actor);
     return {
       organizationWide: scope.organizationWide,
       branchIds: [...scope.branchIds],

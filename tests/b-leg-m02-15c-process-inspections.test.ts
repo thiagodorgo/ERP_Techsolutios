@@ -15,6 +15,7 @@ import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.
 import type {
   PersistedUserAccessScope,
   UserAccessScopeReader,
+  EffectiveUserAccessScope,
 } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
 import type {
@@ -70,6 +71,7 @@ const INSPECTIONS_OK: readonly LegacyM02ProcessInspectionRow[] = [
 
 class FakeM02ProcessReader implements LegacyM02ProcessReadRepository {
   calls: string[] = [];
+  ownerTenantId: string | undefined;
   locations: Record<string, YardProcessLocation> = {
     [PROCESS_OK]: { yardId: YARD_A1, profileId: PROFILE_A },
     [PROCESS_OTHER_YARD]: { yardId: YARD_A2, profileId: PROFILE_A },
@@ -81,7 +83,7 @@ class FakeM02ProcessReader implements LegacyM02ProcessReadRepository {
 
   async findProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | null> {
     this.calls.push(`location:${tenantId}:${processId}`);
-    return this.locations[processId] ?? null;
+    return this.ownerTenantId && tenantId !== this.ownerTenantId ? null : this.locations[processId] ?? null;
   }
 
   async listInspectionsForProcess(tenantId: string, processId: string): Promise<readonly LegacyM02ProcessInspectionRow[]> {
@@ -91,7 +93,11 @@ class FakeM02ProcessReader implements LegacyM02ProcessReadRepository {
 }
 
 class FakeScopeReader implements UserAccessScopeReader {
-  constructor(private readonly rows: Record<string, readonly PersistedUserAccessScope[]>) {}
+  constructor(private readonly rows: Record<string, readonly PersistedUserAccessScope[]>, private readonly admins: readonly string[] = []) {}
+  async readEffectiveReachForTenant(userId: string): Promise<EffectiveUserAccessScope> {
+    const { scopeFromPersistedRows } = await import("../src/modules/core-saas/access-scope/user-access-scope.js");
+    return scopeFromPersistedRows(this.admins.includes(userId) ? [{ scope_type: "ORGANIZATION" }] : this.rows[userId] ?? []);
+  }
   async listByUserForTenant(userId: string): Promise<readonly PersistedUserAccessScope[]> {
     return this.rows[userId] ?? [];
   }
@@ -102,6 +108,8 @@ type Harness = {
   readonly reader: FakeM02ProcessReader;
   readonly userOrg: string;
   readonly userYardA1: string;
+  readonly userNoScope: string;
+  readonly otherAdminHeaders: Record<string, string>;
   readonly headers: Record<string, string>;
   readonly headersFor: (userId: string) => Record<string, string>;
   readonly close: () => Promise<void>;
@@ -114,11 +122,14 @@ async function harness(options: { readonly withM02Reader?: boolean; readonly wit
   const tenant = core.createTenant({ name: "Organização sintética", modules: [] });
   const userOrg = core.createUser({ tenantId: tenant.id, name: "Ator organização", email: "org@example.invalid", roles: ["tenant_admin"] });
   const userYard = core.createUser({ tenantId: tenant.id, name: "Ator pátio A1", email: "yard@example.invalid", roles: ["manager"] });
+  const noScope = core.createUser({ tenantId: tenant.id, name: "Operador sem alcance", email: "no-scope@example.invalid", roles: ["manager"] });
+  const otherTenant = core.createTenant({ name: "Outra organização sintética", modules: [] });
+  const otherAdmin = core.createUser({ tenantId: otherTenant.id, name: "Outro administrador", email: "other@example.invalid", roles: ["tenant_admin"] });
   const reader = new FakeM02ProcessReader();
+  reader.ownerTenantId = tenant.id;
   const scopeReader = new FakeScopeReader({
-    [userOrg.id]: [{ scope_type: "ORGANIZATION" }],
     [userYard.id]: [{ scope_type: "YARD", yard_id: YARD_A1 }],
-  });
+  }, [userOrg.id, otherAdmin.id]);
   const service = new LegacyArchiveService(
     new FakeLegacyArchiveRepository(),
     async () => memoryApprovalService(),
@@ -137,6 +148,8 @@ async function harness(options: { readonly withM02Reader?: boolean; readonly wit
     reader,
     userOrg: userOrg.id,
     userYardA1: userYard.id,
+    userNoScope: noScope.id,
+    otherAdminHeaders: { "x-tenant-id": otherTenant.id, "x-user-id": otherAdmin.id, "x-role": "tenant_admin" },
     headers: { ...headersFor(userOrg.id), "x-role": "tenant_admin" },
     headersFor,
     close: async () => {
@@ -317,5 +330,21 @@ test("B-LEG-M02-15c: unavailable readers fail closed with the archive 503 codes"
     assert.equal(body.error?.reason, "scope_reader_unavailable", "razão scope_reader_unavailable");
   } finally {
     await withoutScope.close();
+  }
+});
+
+
+test("G1: administrador sem grant alcança processo próprio, operador sem grant e administrador de outra organização não", async () => {
+  const context = await harness();
+  try {
+    const endpoint = endpointFor(context.baseUrl, PROCESS_OK);
+    const admin = await fetch(endpoint, { headers: context.headers });
+    assert.equal(admin.status, 200, "administrador sem alcance persistido lê o processo próprio");
+    const operator = await fetch(endpoint, { headers: { ...context.headersFor(context.userNoScope), "x-role": "manager" } });
+    assert.equal(operator.status, 404, "operador sem alcance não lê o processo");
+    const other = await fetch(endpoint, { headers: context.otherAdminHeaders });
+    assert.equal(other.status, 404, "administrador de outra organização não lê o processo");
+  } finally {
+    await context.close();
   }
 });
