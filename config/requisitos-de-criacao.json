@@ -74,6 +74,8 @@
     "is_vehicle_service": "É serviço de veículo?",
     "price_table_id": "Tabela de preços",
     "process_id": "Processo",
+    "partnerName": "Nome do parceiro",
+    "partnerCnpj": "CNPJ do parceiro",
     "reason": "Motivo",
     "recipient_id": "Recebedor",
     "registration_number": "Número de registro",
@@ -600,6 +602,18 @@
         "bloco": "F13",
         "nota": "o servidor cobra os cinco; faltam a tela e o NOT NULL no banco (linha 21)"
       }
+    },
+    "externalConsultationCredential": {
+      "classe": "CADASTRO",
+      "exige": ["partnerName", "partnerCnpj"],
+      "conferidoEm": {
+        "arquivo": "src/modules/external-vehicle-status/external-credential.validators.ts",
+        "funcao": "parseExternalCredentialIssue"
+      },
+      "tela": null,
+      "teste": "tests/n9-credencial-externa.test.ts",
+      "rotas": ["POST /api/v1/external-consultation-credentials"],
+      "falta": null
     },
     "officialAuctioneer": {
       "classe": "CADASTRO",
@@ -2194,6 +2208,19 @@
       ],
       "falta": null,
       "motivo": "reenvia o link de convite a um administrador que já existe; troca o convite anterior por um novo e não cria pessoa nem cadastro"
+    },
+    "externalConsultationCredentialRevoke": {
+      "classe": "INTERNO",
+      "exige": ["reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/external-vehicle-status/external-credential.validators.ts",
+        "funcao": "parseExternalCredentialRevokeReason"
+      },
+      "tela": null,
+      "teste": "tests/n9-credencial-externa.test.ts",
+      "rotas": ["POST /api/v1/external-consultation-credentials/:credentialId/revoke"],
+      "falta": null,
+      "motivo": "cancela uma credencial existente, registra o motivo e não cria outro cadastro"
     },
     "authorityCredentialAccessLink": {
       "classe": "INTERNO",

@@ -140,6 +140,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "tow-drivers": ["patios"],
   "vehicle-identities": ["patios"],
   "authority-credentials": ["patios"],
+  "external-consultation-credentials": ["patios"],
   "authority-units": ["patios"],
   "authority-removals": ["patios"],
   "price-tables": ["master_data", "patios"],

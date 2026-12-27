@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-credencial-externa-db.test.ts",
+  "destination": "postgres",
+  "reason": "N9-CREDENCIAL-EXTERNA: índice único parcial, concorrência e alcance efetivo com sessão real no PostgreSQL."
+}

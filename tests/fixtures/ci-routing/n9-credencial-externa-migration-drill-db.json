@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-credencial-externa-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "N9-CREDENCIAL-EXTERNA: rollback de DDL e inspeção da política no catálogo PostgreSQL."
+}

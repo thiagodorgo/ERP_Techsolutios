@@ -61,6 +61,7 @@ import { rejectPlatformIdentities } from "./modules/payouts/payout-platform-iden
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
 import { createImpoundRouter } from "./modules/impound/index.js";
 import { createAuthorityCredentialRouter, createAuthorityRemovalQueueRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
+import { createExternalCredentialRouter } from "./modules/external-vehicle-status/index.js";
 import type { AuthorityMobileAuthService } from "./modules/authority/index.js";
 import { createLetterCadastrosRouter } from "./modules/letter-cadastros/index.js";
 import { createChargeRouter } from "./modules/charging/index.js";
@@ -323,6 +324,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // admins; SoD: NÃO manager/operator). A credencial é PRÓPRIA (≠ User do ERP); a AUTENTICAÇÃO da autoridade é o
   // BFF isolado (portal-app, /portal/v1/authority), NUNCA aqui. Paths /authority-credentials não colidem.
   app.use("/api/v1", attachAuthenticatedActor(), createAuthorityCredentialRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createExternalCredentialRouter());
   // B-LEG-M09-02 — unidades da autoridade (órgão/delegacia/UOP/setor): router PRÓPRIO, montado aqui e não dentro do router de
   // credenciais, para que os censos de pilha o percorram no nível 2. Permissões authority_units:* (já existentes).
   app.use("/api/v1", attachAuthenticatedActor(), createAuthorityUnitRouter());

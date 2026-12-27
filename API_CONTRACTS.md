@@ -2896,3 +2896,10 @@ A organização vem da sessão autenticada. O cadastro é da organização. As a
 - GET `/api/v1/provider-connections` exige `provider_connections:read` e retorna a lista com estado, ambiente e indicadores mascarados por tipo de credencial.
 - POST `/api/v1/provider-connections` exige `provider_connections:manage` e recebe `kind`, `provider`, `environment` e `label`. Retorna 201 com o rascunho.
 - PUT `/api/v1/provider-connections/:connectionId/credentials` exige `provider_connections:manage` e recebe `kind` e `value`. Retorna 200 com configuração, sufixo e data. Erros incluem 403 por autoridade insuficiente, 404 por conexão ausente, 422 por confirmação pendente ou entrada inválida e 503 por cofre indisponível.
+
+### Credenciais de consulta externa
+
+- GET /api/v1/external-consultation-credentials → 200 { data: [{ id, partnerName, partnerCnpj, status, createdAt, revokedAt, revokeReason }] }. CNPJ sem máscara. Situação Ativa ou Cancelada. Datas ISO, com revokedAt e revokeReason nulos enquanto ativa.
+- POST /api/v1/external-consultation-credentials { partnerName, partnerCnpj } → 201 com o mesmo DTO em data e accessKey somente nesta resposta, com Cache-Control: no-store. CNPJ com ou sem máscara. Duplicidade ativa → 409 external_credential_already_active.
+- POST /api/v1/external-consultation-credentials/:credentialId/revoke { reason } → 200 com o DTO atualizado. Já cancelada → 409 external_credential_already_revoked. Inexistente ou de outra organização → 404 external_credential_not_found.
+- Corpos inválidos ou com campo desconhecido → 400. A sessão precisa ter papel tenant_admin, authority_credentials:manage, módulo patios e alcance efetivo da organização inteira. Alcance não integral → 403 org_wide_required. Falha da leitura → 503 scope_reader_unavailable.
