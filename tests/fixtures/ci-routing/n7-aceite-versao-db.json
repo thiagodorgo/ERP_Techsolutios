@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-aceite-versao-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita a precisão de timestamptz(6) e o aceite de pedidos de remoção após triagem concorrente, com sessões reais e trava de placa no PostgreSQL."
+}

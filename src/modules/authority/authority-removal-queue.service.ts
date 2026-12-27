@@ -85,13 +85,19 @@ export class AuthorityRemovalQueueService {
     return this.read(actor, callId, false);
   }
 
-  async receive(actor: AuthorityRemovalQueueActor, callId: string): Promise<AuthorityRemovalDetail> {
-    await this.withCurrentState(actor, callId, () => this.writer.receive(actor, callId));
+  async receive(actor: AuthorityRemovalQueueActor, callId: string, expectedUpdatedAt?: Date): Promise<AuthorityRemovalDetail> {
+    await this.withCurrentState(actor, callId, () => this.writer.receive(actor, callId, expectedUpdatedAt));
     return this.read(actor, callId, false);
   }
 
-  async merge(actor: AuthorityRemovalQueueActor, callId: string, targetCallId: string): Promise<AuthorityRemovalDetail> {
-    await this.withCurrentState(actor, callId, () => this.writer.merge(actor, callId, targetCallId));
+  async merge(
+    actor: AuthorityRemovalQueueActor,
+    callId: string,
+    targetCallId: string,
+    expectedUpdatedAt?: Date,
+    targetExpectedUpdatedAt?: Date,
+  ): Promise<AuthorityRemovalDetail> {
+    await this.withCurrentState(actor, callId, () => this.writer.merge(actor, callId, targetCallId, expectedUpdatedAt, targetExpectedUpdatedAt));
     return this.read(actor, targetCallId, false);
   }
 
