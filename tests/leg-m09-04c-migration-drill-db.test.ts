@@ -73,6 +73,8 @@ if (!connectionString) {
       const rejected = runMigration();
       assert.notEqual(rejected.status, 0);
       assert.match(rejected.stderr, /field_dispatches: 1 OS com mais de um despacho ativo; sanear antes de criar o indice/);
+      const absent = await db.$queryRaw<Array<{ indexname: string }>>`SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = ${index}`;
+      assert.deepEqual(absent, [], "a pré-verificação reverte sem deixar índice");
       const [count] = await db.$queryRawUnsafe<Array<{ n: number }>>("SELECT count(*)::int AS n FROM field_dispatches WHERE tenant_id = $1::uuid AND work_order_id = $2::uuid", tenant.id, order.id);
       assert.equal(count.n, 2);
       await db.$executeRawUnsafe("UPDATE field_dispatches SET status = 'completed' WHERE id = $1::uuid", second.id);
