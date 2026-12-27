@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
 import type { CanonicalValue } from "../impound/impound.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
+import { findActiveSoldRound, type AuctionRepository } from "./auction.repository.js";
 import {
   AuctionSettlementError,
   legacySaleSettlementError,
@@ -114,6 +115,35 @@ export function resolveBalanceCycleTransition(
   return "BALANCE_REVERTED_FUNSET";
 }
 
+// B-LEG-M06-05b — evidência mínima da saída pela RETIRADA DO ARREMATANTE (estrutural: casa com AuctionPickupState da
+// memória/serviço e com as linhas cruas auction_pickups/auction_pickup_authorizations do Prisma, sem mapeamento).
+export type WinnerPickupExitEvidence = {
+  readonly authorization?: { readonly id: string; readonly soldRound: number };
+  readonly pickup?: { readonly authorizationId: string };
+};
+
+// B-LEG-M06-05b — PREDICADO PURO da saída pela retirada do arrematante DO MESMO leilão e arremate (fonte ÚNICA da
+// regra, reusada pelo gate cedo do serviço, pela re-verificação de escrita da memória e pela re-verificação sob FOR
+// UPDATE do Prisma — sem divergência). `soldRound` é a rodada SOLD EFETIVA (findActiveSoldRound) relida no ato.
+// Aceita SÓ: retirada gravada (pickup); autorização gravada; autorização É a referenciada pela retirada (substituição
+// pós-saída é bloqueada, mas o vínculo é conferido, não presumido); autorização da MESMA rodada da venda efetiva.
+// `expectedSoldRound` (re-verificação na escrita): exige que a base NÃO mudou entre o gate e a gravação — a prova é
+// relida, nunca herdada da pré-checagem. Falha em qualquer ponto ⇒ false ⇒ o MESMO 409 settlement_wrong_state.
+export function provesWinnerPickupExitForSale(
+  soldRound: number | undefined,
+  evidence: WinnerPickupExitEvidence | undefined,
+  expectedSoldRound?: number,
+): boolean {
+  if (soldRound === undefined || !evidence?.pickup || !evidence.authorization) return false;
+  if (evidence.authorization.id !== evidence.pickup.authorizationId) return false;
+  if (evidence.authorization.soldRound !== soldRound) return false;
+  return expectedSoldRound === undefined || soldRound === expectedSoldRound;
+}
+
+// B-LEG-M06-05b — leitor da prova de saída pela retirada (getState re-deriva a venda efetiva; getPickupState traz a
+// autorização vigente e a retirada). OPCIONAL: instância sem ele mantém o veto estrito (só AUCTION_CLOSED liquida).
+export type AuctionSettlementAuctionDep = Pick<AuctionRepository, "getState" | "getPickupState">;
+
 export type AuctionSettlementImpoundDep = Pick<ImpoundRepository, "appendEvent" | "findProcessById">;
 
 export interface AuctionSettlementRepository {
@@ -181,7 +211,11 @@ export class InMemoryAuctionSettlementRepository implements AuctionSettlementRep
   private readonly settlements: Settlement[] = [];
   private readonly allocations: SettlementAllocation[] = [];
 
-  constructor(private readonly impound: AuctionSettlementImpoundDep) {}
+  constructor(
+    private readonly impound: AuctionSettlementImpoundDep,
+    // B-LEG-M06-05b — leitor da prova da saída pela retirada (relido NA ESCRITA; ausente ⇒ veto estrito).
+    private readonly auction?: AuctionSettlementAuctionDep,
+  ) {}
 
   async getByProcess(tenantId: string, processId: string): Promise<SettlementView | undefined> {
     const settlement = this.settlements.find((s) => s.tenantId === tenantId && s.processId === processId);
@@ -201,8 +235,12 @@ export class InMemoryAuctionSettlementRepository implements AuctionSettlementRep
     if (existing) {
       return { settlement: existing, allocations: this.allocationsFor(existing.id), created: false };
     }
-    // GATE de estado re-verificado (o Prisma re-verifica sob FOR UPDATE): a liquidação só ocorre em AUCTION_CLOSED.
-    if (process.status !== input.expectedFrom) {
+    // GATE de estado re-verificado NA ESCRITA (o Prisma re-verifica sob FOR UPDATE): a liquidação só ocorre em
+    // AUCTION_CLOSED — ou no processo que JÁ SAIU pela retirada do arrematante do MESMO arremate (B-LEG-M06-05b),
+    // RE-PROVADO aqui pela leitura da retirada + venda efetiva (a pré-checagem do serviço NÃO é autoridade: a base
+    // pode ter mudado entre o gate e a gravação). Saída por qualquer outro motivo ⇒ o MESMO 409. O estado do
+    // processo NÃO volta nem muda: só o dinheiro é distribuído.
+    if (process.status !== input.expectedFrom && !(process.status === "TRANSFERRED_OUT" && (await this.provesWinnerPickupExit(input)))) {
       throw new AuctionSettlementError(409, "SETTLEMENT_CONFLICT", "settlement_wrong_state", "The settlement can only be distributed for an auction-closed process.");
     }
     // ASSERT Σ==hammer (I7 belt-and-suspenders — throw→rollback se forjado).
@@ -282,6 +320,19 @@ export class InMemoryAuctionSettlementRepository implements AuctionSettlementRep
     return this.allocations
       .filter((allocation) => allocation.settlementId === settlementId)
       .sort((left, right) => left.orderSeq - right.orderSeq);
+  }
+
+  // B-LEG-M06-05b — RELÊ a prova na gravação (espelho em memória da relida prisma NA MESMA TX sob FOR UPDATE): a
+  // rodada SOLD efetiva vem dos attempts relidos (findActiveSoldRound) e a retirada/autorização do leitor de pickup —
+  // mesmo predicado PURO do serviço e do Prisma (provesWinnerPickupExitForSale), com a base esperada do input. Sem
+  // leitor ⇒ sem prova ⇒ false (veto estrito).
+  private async provesWinnerPickupExit(input: DistributeSettlementInput): Promise<boolean> {
+    if (!this.auction?.getPickupState) return false;
+    const [state, pickupState] = await Promise.all([
+      this.auction.getState(input.tenantId, input.processId),
+      this.auction.getPickupState(input.tenantId, input.processId),
+    ]);
+    return provesWinnerPickupExitForSale(findActiveSoldRound(state?.attempts ?? []), pickupState, input.soldRound);
   }
 
   reset(): void {

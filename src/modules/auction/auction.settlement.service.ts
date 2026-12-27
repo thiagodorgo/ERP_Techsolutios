@@ -10,7 +10,7 @@ import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import { assertAuctionPickupScope, auctionLotProcessNotFound, findActiveSoldRound, type AuctionRepository } from "./auction.repository.js";
 import { getMemoryAuctionRepositoryForTests } from "./auction.service.js";
 import { AuctionError } from "./auction.types.js";
-import { distributeCascade, InMemoryAuctionSettlementRepository, type AuctionSettlementRepository } from "./auction.settlement.repository.js";
+import { distributeCascade, InMemoryAuctionSettlementRepository, provesWinnerPickupExitForSale, type AuctionSettlementRepository } from "./auction.settlement.repository.js";
 import {
   AuctionSettlementError,
   legacySaleSettlementError,
@@ -27,7 +27,9 @@ type RawRecord = Record<string, unknown>;
 // Ports injetados (testáveis por DI). O serviço ORQUESTRA: gate AUCTION_CLOSED + base I7 (findActiveSoldRound) +
 // claim item I (charging READ-ONLY) + distributeCascade PURO; o repositório re-verifica sob o lock e persiste 1 tx.
 export type SettlementProcessPort = Pick<ImpoundRepository, "findProcessById">;
-export type SettlementAuctionStatePort = Pick<AuctionRepository, "getState">;
+// B-LEG-M06-05b — getPickupState (OPCIONAL na interface) entra na porta: o gate cedo da distribuição prova a saída
+// pela retirada do arrematante. Porta sem o leitor ⇒ sem prova ⇒ TRANSFERRED_OUT segue recusado (veto estrito).
+export type SettlementAuctionStatePort = Pick<AuctionRepository, "getState" | "getPickupState">;
 export type SettlementCascadeClaimPort = (tenantId: string, processId: string) => Promise<{ claimCents: number; currency: string } | undefined>;
 export type SettlementCloseDailiesPort = (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<AccrueProcessResult>;
 export type SettlementChargeStatePort = (tenantId: string, processId: string, now: Date) => Promise<ReleaseChargeState | undefined>;
@@ -63,6 +65,20 @@ export class AuctionSettlementService {
     return { process, normalizedId };
   }
 
+  // B-LEG-M06-05b — prova CEDO da saída pela retirada do arrematante do MESMO arremate (barra cedo, antes de fechar
+  // diárias; o repositório RELÊ o registro na tx de escrita sob FOR UPDATE — a autoridade é a relida, não esta). Só
+  // TRANSFERRED_OUT com retirada gravada cuja autorização (a referenciada pela retirada) é da rodada SOLD efetiva
+  // (findActiveSoldRound). Porta sem getPickupState, saída por outro motivo ou rodada diversa ⇒ false ⇒ o MESMO 409
+  // settlement_wrong_state. O processo NÃO transita: a liquidação apenas distribui o dinheiro do arremate.
+  private async provesWinnerPickupExit(tenantId: string, processId: string, status: string): Promise<boolean> {
+    if (status !== "TRANSFERRED_OUT" || !this.auction.getPickupState) return false;
+    const [state, pickupState] = await Promise.all([
+      this.auction.getState(tenantId, processId),
+      this.auction.getPickupState(tenantId, processId),
+    ]);
+    return provesWinnerPickupExitForSale(findActiveSoldRound(state?.attempts ?? []), pickupState);
+  }
+
   // GET /impound-processes/:id/auction/settlement (impound:read) — a liquidação + allocations ordenadas. 404 se sem
   // liquidação registrada (o processo pode existir sem ter sido liquidado ainda). Portão de alcance ANTES da leitura.
   async get(actor: { tenantId: string; userId?: string }, processId: string): Promise<SettlementView> {
@@ -85,8 +101,11 @@ export class AuctionSettlementService {
     // do alcance/inexistente: o MESMO 404 process_not_found. O repositório RE-VERIFICA o estado sob FOR UPDATE.
     const { process, normalizedId } = await this.assertSettlementProcessScope(actor, processId);
     // Barra cedo (reason claro p/ a UI; o repo RE-VERIFICA sob FOR UPDATE via expectedFrom): a liquidação só ocorre em
-    // AUCTION_CLOSED (ACTIVE_CUSTODY/AUCTIONED/DIRECT_RECYCLING → 409 settlement_wrong_state; a sucata não tem produto).
-    if (process.status !== "AUCTION_CLOSED") {
+    // AUCTION_CLOSED (ACTIVE_CUSTODY/AUCTIONED/DIRECT_RECYCLING → 409 settlement_wrong_state; a sucata não tem produto)
+    // — ou no processo que JÁ SAIU pela RETIRADA DO ARREMATANTE do mesmo leilão e arremate (B-LEG-M06-05b), provada
+    // pelo registro da retirada. Saída por qualquer outro motivo → o MESMO 409, ANTES de fechar diárias. O estado do
+    // processo não volta nem muda: só o dinheiro é distribuído (o repo RELÊ a prova na tx de escrita, sob a trava).
+    if (process.status !== "AUCTION_CLOSED" && !(await this.provesWinnerPickupExit(actor.tenantId, normalizedId, process.status))) {
       throw new AuctionSettlementError(409, "SETTLEMENT_CONFLICT", "settlement_wrong_state", "The settlement can only be distributed for an auction-closed process.");
     }
     // BASE de I7 (findActiveSoldRound — a SOLD não superada por inadimplência; NUNCA Σ sold_amount). Sem SOLD efetiva
@@ -229,7 +248,9 @@ function addYears(base: Date, years: number): Date {
 }
 
 // ── runtime (env-gate memory×prisma), espelha auction.service.ts ────────────────────────────────────────────────
-const memorySettlementRepository = new InMemoryAuctionSettlementRepository(getMemoryImpoundRepositoryForTests());
+// B-LEG-M06-05b — a memória recebe o leitor da prova da saída pela retirada (o repositório RELÊ o registro na
+// escrita, com o mesmo predicado puro do Prisma; sem ele o veto estrito voltaria).
+const memorySettlementRepository = new InMemoryAuctionSettlementRepository(getMemoryImpoundRepositoryForTests(), getMemoryAuctionRepositoryForTests());
 let defaultSettlementServicePromise: Promise<AuctionSettlementService> | undefined;
 
 export function createMemoryAuctionSettlementService(): AuctionSettlementService {

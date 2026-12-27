@@ -15,6 +15,7 @@ import {
   buildAllocationRows,
   buildSettlementCycleEventPayload,
   buildSettlementEventPayload,
+  provesWinnerPickupExitForSale,
   resolveBalanceCycleTransition,
   type AuctionSettlementRepository,
 } from "./auction.settlement.repository.js";
@@ -73,9 +74,15 @@ export class PrismaAuctionSettlementRepository implements AuctionSettlementRepos
     if (existing) {
       return { settlement: existing, allocations: await this.readAllocations(input.tenantId, existing.id), created: false };
     }
-    // GATE de estado re-verificado sob FOR UPDATE: a liquidação só ocorre em AUCTION_CLOSED.
+    // GATE de estado re-verificado sob FOR UPDATE: a liquidação só ocorre em AUCTION_CLOSED — ou no processo que JÁ
+    // SAIU pela RETIRADA DO ARREMATANTE do mesmo leilão e arremate (B-LEG-M06-05b), provada pelo registro da retirada
+    // LIDO NESTA MESMA TX, sob a mesma trava do processo. Saída por qualquer outro motivo ⇒ o MESMO 409. O estado do
+    // processo NÃO volta nem muda: só o dinheiro é distribuído.
     if (locked.status !== input.expectedFrom) {
-      throw new AuctionSettlementError(409, "SETTLEMENT_CONFLICT", "settlement_wrong_state", "The settlement can only be distributed for an auction-closed process.");
+      const viaWinnerPickup = locked.status === "TRANSFERRED_OUT" && (await this.provesWinnerPickupExitTx(input.tenantId, input.processId, input.soldRound));
+      if (!viaWinnerPickup) {
+        throw new AuctionSettlementError(409, "SETTLEMENT_CONFLICT", "settlement_wrong_state", "The settlement can only be distributed for an auction-closed process.");
+      }
     }
     // BASE de I7 RE-DERIVADA sob o lock (findActiveSoldRound — NUNCA Σ sold_amount; não dupla-conta revenda). Assegura
     // que o hammer que a cascata distribuiu É o soldAmount da SOLD efetiva persistida (belt-and-suspenders anti-forja).
@@ -236,6 +243,29 @@ export class PrismaAuctionSettlementRepository implements AuctionSettlementRepos
       ORDER BY round_number ASC
     `;
     return rows.map(mapAttemptLite);
+  }
+
+  // B-LEG-M06-05b — prova da saída pela RETIRADA DO ARREMATANTE do mesmo leilão e arremate, LIDA NA MESMA TX da
+  // distribuição e sob a mesma trava (o FOR UPDATE do processo serializa escritores; pickup e autorização são
+  // IMUTÁVEIS após a saída). Cadeia completa, sem presumir vínculo: auction_pickups (único por tenant+processo) →
+  // auction_pickup_authorizations pelo authorization_id DA retirada (sold_round = o arremate retirado) → process_exits
+  // pelo process_exit_id da retirada (kind AUCTION_PICKUP — saída POR OUTRO MOTIVO não tem pickup) → rodada SOLD
+  // efetiva RE-DERIVADA dos attempts sob o lock (findActiveSoldRound) — deve ser a mesma do input (base não mudou) e
+  // a mesma da autorização. Predicado PURO compartilhado com serviço e memória (provesWinnerPickupExitForSale).
+  private async provesWinnerPickupExitTx(tenantId: string, processId: string, expectedSoldRound: number): Promise<boolean> {
+    const pickup = await this.client.auctionPickup.findFirst({ where: { tenant_id: tenantId, process_id: processId } });
+    if (!pickup) return false;
+    const [authorization, exit] = await Promise.all([
+      this.client.auctionPickupAuthorization.findFirst({ where: { tenant_id: tenantId, process_id: processId, id: pickup.authorization_id } }),
+      this.client.processExit.findFirst({ where: { tenant_id: tenantId, id: pickup.process_exit_id } }),
+    ]);
+    if (exit?.kind !== "AUCTION_PICKUP") return false;
+    const attempts = await this.listAttempts(tenantId, processId);
+    return provesWinnerPickupExitForSale(
+      findActiveSoldRound(attempts),
+      authorization ? { authorization: { id: authorization.id, soldRound: authorization.sold_round }, pickup: { authorizationId: pickup.authorization_id } } : undefined,
+      expectedSoldRound,
+    );
   }
 
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {

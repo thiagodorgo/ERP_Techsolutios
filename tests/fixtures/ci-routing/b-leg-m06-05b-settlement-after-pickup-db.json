@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m06-05b-settlement-after-pickup-db.test.ts",
+  "destination": "postgres",
+  "reason": "Dinheiro: a liquidação após a retirada relê a prova (pickup, autorização, saída e venda efetiva) na mesma transação sob FOR UPDATE — só PostgreSQL real mede."
+}
