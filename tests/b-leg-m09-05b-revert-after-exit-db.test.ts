@@ -135,6 +135,8 @@ if (!connectionString) {
     signAccessToken = jwt.signAccessToken;
     // Só chaves de operação: as de tela entrariam na contagem global de outra suíte.
     permissions = (catalog.ROLE_PERMISSIONS.tenant_admin as readonly string[]).filter((key) => !key.startsWith("screen:"));
+    const { env } = await import("../src/config/env.js");
+    (env as { CORE_SAAS_PERSISTENCE: string }).CORE_SAAS_PERSISTENCE = "prisma";
     charge = await charging.createDefaultChargeService();
     server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client)).listen(0, "127.0.0.1");
     baseUrl = await getBaseUrl(server);
