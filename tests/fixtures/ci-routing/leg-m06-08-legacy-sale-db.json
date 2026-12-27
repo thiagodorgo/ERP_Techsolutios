@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m06-08-legacy-sale-db.test.ts",
+  "destination": "postgres",
+  "reason": "A carga e a reexecução conferem a venda histórica, o vínculo, a pendência, a trilha e a ausência de cobrança e repasse no PostgreSQL."
+}
