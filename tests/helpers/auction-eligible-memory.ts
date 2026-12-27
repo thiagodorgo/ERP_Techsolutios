@@ -30,21 +30,29 @@ export async function seedEligibleProcess(tenantId: string): Promise<string> {
   await impound.completeInspection({ tenantId, processId: process.id, occurredAt: enteredAt });
   await getMemoryChargeRepositoryForTests().createManualCharge({ tenantId, processId: process.id, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: enteredAt });
   const notifications = getMemoryNotificationRepositoryForTests();
+  const ownerNoticeActor = { tenantId, userId: randomUUID(), roles: [], permissions: [] };
+  const dispatches = createMemoryNotificationService().dispatchService;
+  if (!dispatches) throw new Error("Serviço de envios indisponível");
   for (const kind of ["OWNER_INITIAL", "COMPLEMENTARY_EDICT"] as const) {
     const result = await notifications.markDue({ tenantId, processId: process.id, kind, dueAt: enteredAt, occurredAt: enteredAt });
     if (!result.notification) throw new Error("Notificação não criada");
-    const notificationId = result.notification.id;
+    const ownerNotice = kind === "OWNER_INITIAL";
     await notifications.issue({
-      tenantId, processId: process.id, notificationId, channel: "POSTAL", issuedAt: enteredAt, occurredAt: enteredAt,
-      ...(kind === "OWNER_INITIAL" ? { firstDispatch: { arNumber: "AA123456789BR" } } : {}),
+      tenantId, processId: process.id, notificationId: result.notification.id,
+      channel: "POSTAL", issuedAt: enteredAt, occurredAt: enteredAt,
+      ...(ownerNotice ? {
+        actorId: ownerNoticeActor.userId,
+        firstDispatch: { arNumber: "AR-TESTE", recipientLabel: "Proprietário sintético" },
+      } : {}),
     });
-    if (kind === "OWNER_INITIAL") {
-      const dispatches = createMemoryNotificationService().dispatchService!;
-      const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["impound:notify"] } as const;
-      const [dispatch] = await dispatches.list(actor, process.id, notificationId);
-      if (!dispatch) throw new Error("Envio da notificação inicial não criado");
-      await dispatches.recordReturn(actor, process.id, notificationId, dispatch.id, {
-        returned_at: enteredAt.toISOString(), result: "DELIVERED",
+    if (ownerNotice) {
+      const [dispatch] = await dispatches.list(ownerNoticeActor, process.id, result.notification.id);
+      if (!dispatch) throw new Error("Envio ao proprietário não criado");
+      // O retorno inicia o prazo de 60 dias, inclusive com a régua sem AR desligada.
+      const returnedAt = new Date(enteredAt.getTime() + 5 * 86_400_000);
+      await dispatches.recordReturn(ownerNoticeActor, process.id, result.notification.id, dispatch.id, {
+        returned_at: returnedAt.toISOString(),
+        result: "DELIVERED",
       });
     }
   }
