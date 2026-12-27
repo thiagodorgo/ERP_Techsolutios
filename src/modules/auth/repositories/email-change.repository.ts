@@ -1,7 +1,5 @@
 // Persistência de pedidos de troca de e-mail; todas as operações são limitadas à organização.
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { assertWriterSeesTarget, readWriterAndTargetReach, writerManagesTarget } from "../../core-saas/access-scope/effective-reach.js";
-import { assertTargetBelowActor, permissionKeysByRole, targetNotManageableError } from "../../core-saas/services/tenant-admin-guard.js";
 import { CoreSaasError } from "../../core-saas/types/core-saas.types.js";
 import { withTenantRls } from "../../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
@@ -10,6 +8,9 @@ import type { RecoveryPair } from "../services/account-security.service.js";
 import { revokeOpenLoginChallengesForPairs } from "./mfa-login-challenge-revocation.js";
 import { lockOpenLinks, readFamilyPairs, revokeOpenLinks } from "./open-link-revocation.js";
 import type { EmailChangeRepository } from "../services/email-change.service.js";
+import { revalidateRequester, type RevalidatedRequester } from "./revalidated-requester.js";
+
+export { requesterAuthoritySource, type ActorStateForAuthority } from "./revalidated-requester.js";
 
 type AuthorizeTarget = (tx: Prisma.TransactionClient, tenantId: string, userId: string, actorUserId: string) => Promise<void>;
 
@@ -18,41 +19,7 @@ type AuthorizeTarget = (tx: Prisma.TransactionClient, tenantId: string, userId: 
 // reprova emissão em qualquer outro arquivo de src/**); a chave continua no formato do bloco.
 const emailChangeLockKey = (tenantId: string, userId: string): string => `${tenantId.toLowerCase()}:${userId.toLowerCase()}:email-change`;
 
-export type ActorStateForAuthority = { readonly status: string; readonly mustChangePassword: boolean };
-
-// G3 (voto jtrocaemail-2612) — quem pediu tem de PODER redefinir a senha do alvo AGORA: ativo, com organização
-// ativa e ainda com a permissão efetiva de administrar usuários. A permissão efetiva é o MESMO predicado da
-// rota (PersistentAuthorizationService: papéis + concessões − negações, fail-closed para desativado e para
-// senha provisória). Injetável para teste; o padrão importa preguiçosamente (o grafo das rotas anônimas,
-// que carrega este repositório SEM banco, continua leve).
-export const requesterAuthoritySource = {
-  async assertMayAdministerUsers(
-    tx: Prisma.TransactionClient,
-    input: { tenantId: string; actorUserId: string; actor: ActorStateForAuthority },
-  ): Promise<void> {
-    const [{ PersistentAuthorizationService }, { UserRoleRepository }, { RoleRepository }, { UserPermissionGrantRepository }] = await Promise.all([
-      import("../../core-saas/services/persistent-authorization.service.js"),
-      import("../../core-saas/repositories/user-role.repository.js"),
-      import("../../core-saas/repositories/role.repository.js"),
-      import("../../core-saas/repositories/user-permission-grant.repository.js"),
-    ]);
-    const service = new PersistentAuthorizationService(
-      new UserRoleRepository(tx),
-      new RoleRepository(tx),
-      {
-        // O estado do ator já foi lido e travado por `authorizeTarget` na mesma transação; o resolvedor
-        // recebe essa leitura (fail-closed dele para inativo/senha provisória segue valendo).
-        findStatusForTenant: async () => ({ status: input.actor.status, mustChangePassword: input.actor.mustChangePassword }),
-      },
-      new UserPermissionGrantRepository(tx),
-    );
-    const effective = await service.resolveForActor({ tenantId: input.tenantId, userId: input.actorUserId });
-    if (!effective.permissions.includes("users.manage")) throw targetNotManageableError();
-  },
-};
-
-// G1+G2 (voto jtrocaemail-2612) — trocar o e-mail de alguém equivale a poder redefinir a senha dela: o pedido,
-// o cancelamento e a confirmação passam pelo MESMO portão único da redefinição de senha pelo administrador
+// G1+G2 — o pedido, o cancelamento e a confirmação usam a mesma autorização da redefinição de senha pelo administrador
 // (`IdentityLinkService.assertActorMayResetTargetPassword`: família em todos os pátios/organizações dentro do
 // alcance de quem pede, papel de plataforma do alvo, régua de hierarquia e catraca do gestor do grupo), com os
 // MESMOS códigos dela. O erro em forma de identity-link é convertido para CoreSaasError (a forma que as rotas
@@ -60,23 +27,26 @@ export const requesterAuthoritySource = {
 export const resetAuthoritySource = {
   async assertMayResetTargetPassword(
     tx: Prisma.TransactionClient,
-    input: { tenantId: string; actorUserId: string; actorRoles: readonly string[]; target: { id: string; status: string; roleKeys: readonly string[] } },
+    input: { requester: RevalidatedRequester; target: { id: string; status: string; roleKeys: readonly string[] } },
   ): Promise<void> {
     const { getIdentityLinkService, ADMIN_RESET_BUDGET } = await import("../services/identity-link.service.js");
     try {
       const service = await getIdentityLinkService();
       await service.assertActorMayResetTargetPassword(
         tx,
-        { tenantId: input.tenantId, userId: input.actorUserId, roles: input.actorRoles },
+        input.requester,
         input.target,
         Date.now() + ADMIN_RESET_BUDGET.timeout,
       );
     } catch (error) {
-      if (typeof error === "object" && error !== null && "statusCode" in error && "reason" in error) {
-        const shaped = error as { statusCode: unknown; code: unknown; reason: unknown; message: unknown };
-        if (typeof shaped.statusCode === "number" && typeof shaped.code === "string" && typeof shaped.reason === "string" && typeof shaped.message === "string") {
-          throw new CoreSaasError(shaped.statusCode, shaped.code, shaped.reason, shaped.message);
-        }
+      if (
+        typeof error === "object" && error !== null &&
+        "statusCode" in error && typeof error.statusCode === "number" &&
+        "code" in error && typeof error.code === "string" &&
+        "reason" in error && typeof error.reason === "string" &&
+        "message" in error && typeof error.message === "string"
+      ) {
+        throw new CoreSaasError(error.statusCode, error.code, error.reason, error.message);
       }
       throw error;
     }
@@ -84,53 +54,11 @@ export const resetAuthoritySource = {
 };
 
 const authorizeTarget: AuthorizeTarget = async (tx, tenantId, userId, actorUserId) => {
-  if (userId.toLowerCase() === actorUserId.toLowerCase()) throw new CoreSaasError(403, "FORBIDDEN", "self_change_forbidden", "A pessoa não pode alterar o próprio e-mail.");
-  const org = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM tenants WHERE id = ${tenantId}::uuid FOR NO KEY UPDATE`;
-  await tx.$queryRaw`SELECT id FROM users WHERE tenant_id = ${tenantId}::uuid AND id = ${userId}::uuid FOR NO KEY UPDATE`;
-  // G3 — organização ativa: quem não poderia redefinir senhas nesta organização também não troca e-mail nela.
-  if (org[0] && org[0].status !== "active") throw targetNotManageableError();
-  const target = await tx.user.findFirst({ where: { tenant_id: tenantId, id: userId }, select: {
-    status: true,
-    role_assignments: { select: { role: { select: { key: true, role_permissions: { select: { permission: { select: { key: true } } } } } } } },
-    permission_grants: { where: { effect: "allow", revoked_at: null }, select: { permission: { select: { key: true } } } },
-  } });
-  if (!target) throw new CoreSaasError(404, "NOT_FOUND", "user_not_found", "User was not found for this organization.");
-  const actor = await tx.user.findFirst({ where: { tenant_id: tenantId, id: actorUserId }, select: {
-    status: true,
-    local_auth_credentials: { select: { must_change_password: true } },
-    role_assignments: { select: { role: { select: { key: true, role_permissions: { select: { permission: { select: { key: true } } } } } } } },
-    permission_grants: { where: { effect: "deny", revoked_at: null }, select: { permission: { select: { key: true } } } },
-  } });
-  if (!actor) throw targetNotManageableError();
-  const reach = await readWriterAndTargetReach(tx, { tenantId, actorUserId, targetUserId: userId });
-  assertWriterSeesTarget(reach, userId);
-  const withinReach = writerManagesTarget(reach);
-  if (!withinReach) throw targetNotManageableError();
-  assertTargetBelowActor({
-    actorRoles: actor.role_assignments.map(({ role }) => role.key), isSelf: false,
-    currentRoles: target.role_assignments.map(({ role }) => role.key),
-    heldPermissionKeys: [...target.role_assignments.flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)), ...target.permission_grants.map(({ permission }) => permission.key)],
-    actorHeldPermissionKeys: permissionKeysByRole([actor]), targetWithinActorReach: withinReach,
-    changesName: true, changesStatus: false, nextRoles: undefined,
-  });
-  // G3 — quem pede tem de estar ativo (o resolvedor é fail-closed) e ainda ter users.manage efetiva. Na
-  // confirmação isto é decisivo: o link vale por até 24 h e quem pediu pode ter sido desativado ou perdido a
-  // permissão nesse meio tempo; sem isso o link não vale e nada muda.
-  await requesterAuthoritySource.assertMayAdministerUsers(tx, {
-    tenantId,
-    actorUserId,
-    actor: { status: actor.status, mustChangePassword: actor.local_auth_credentials.some((credential) => credential.must_change_password) },
-  });
-  // G1+G2 — o portão único da redefinição de senha: a família inteira (outros pátios/organizações) tem de
-  // estar ao alcance de quem pede e o alvo não pode ter papel de plataforma. Vale no pedido E na confirmação
-  // (a família pode crescer entre um e outro); os códigos são os da redefinição (403/409).
-  await resetAuthoritySource.assertMayResetTargetPassword(tx, {
-    tenantId,
-    actorUserId,
-    actorRoles: actor.role_assignments.map(({ role }) => role.key),
-    target: { id: userId, status: target.status, roleKeys: target.role_assignments.map(({ role }) => role.key) },
-  });
+  const checked = await revalidateRequester(tx, tenantId, userId, actorUserId);
+  // A família pode crescer entre o pedido e a confirmação. Revalidar o alcance em ambos preserva os códigos 403/409.
+  await resetAuthoritySource.assertMayResetTargetPassword(tx, checked);
 };
+
 // A confirmação da troca REUTILIZA as travas e a revogação da conclusão de convite/recuperação — as MESMAS
 // funções (open-link-revocation.js e mfa-login-challenge-revocation.js), nenhuma consulta nova —, na MESMA ordem
 // de `lockPersonPasswordFlow`: trava da família de senha, família lida, travas dos links abertos. Com isso a
