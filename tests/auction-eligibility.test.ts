@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import express from "express";
+import { createAuctionRouter } from "../src/modules/auction/auction.routes.js";
+import { InMemoryAuctionEventRepository } from "../src/modules/auction/auction.repository.js";
+import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -22,6 +26,7 @@ import {
   resetReleaseRuntimeForTests,
 } from "../src/modules/release/release.service.js";
 import {
+  AuctionEventService,
   AuctionService,
   createMemoryAuctionService,
   getMemoryAuctionRepositoryForTests,
@@ -342,6 +347,69 @@ test("(2h) scope PRIVATE ⇒ auction_scope_not_public (pátio privado não roda 
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 90 * MS_PER_DAY), scope: "PRIVATE_CONTRACT" });
   await completeTrail(tenantId, ctx.processId);
   await expectReason(createMemoryAuctionService().markEligible(await actor(tenantId), ctx.processId), "auction_scope_not_public");
+});
+
+test("T-P04/pending: a rota pagina só os pendentes do pátio e preserva a consulta padrão e individual", async (t) => {
+  const tenantId = await reset();
+  const userId = randomUUID();
+  const yardId = randomUUID();
+  const scopes = getMemoryUserAccessScopeStoreForTests();
+  await scopes.replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "YARD", resourceId: yardId }] });
+  const repo = new InMemoryAuctionEventRepository(async () => true, async () => false);
+  const { event } = await repo.create(tenantId, userId, randomUUID(), {
+    branchId: null, name: "Leilão", auctionOn: new Date(Date.now() + 10 * MS_PER_DAY),
+    edictOn: null, classification: "SCRAP", legacyClassificationLabel: null,
+  });
+  const enteredAt = new Date(Date.now() - 90 * MS_PER_DAY);
+  const candidate = {
+    yardId, authorityId: randomUUID(), branchId: null, enteredAt, ownerArAt: enteredAt,
+    auctionEligibleDay: 60, plate: null, vehicleLabel: null, timezone: "America/Sao_Paulo",
+    restrictionAlerts: [], notificationTrailComplete: true, chainOk: true, hasActiveRelease: false,
+  };
+  const ready = { ...candidate, processId: randomUUID() };
+  const incomplete = { ...candidate, processId: randomUUID(), notificationTrailComplete: false };
+  const broken = { ...candidate, processId: randomUUID(), chainOk: false };
+  const outside = { ...broken, processId: randomUUID(), yardId: randomUUID() };
+  const service = new AuctionEventService(
+    repo, scopes,
+    async () => [ready, incomplete, outside, broken],
+    async () => ({ projectionBalance: "180.00", asOf: event.auctionOn.toISOString(), asOfSource: "requested" }),
+    { listYardBranches: async () => [{ yardId, branchId: null }] },
+  );
+  const app = express();
+  app.use(createAuctionRouter(undefined, undefined, async () => service));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => closeServer(server));
+  const url = `${await getBaseUrl(server)}/auction-events/${event.id}/eligible`;
+  async function list(query: string): ReturnType<AuctionEventService["listEligible"]> {
+    const response = await fetch(`${url}?${query}`, {
+      headers: { "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager", "x-permissions": "impound:read" },
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+
+  const first = await list("situation=pending&limit=1");
+  assert.equal(first.total, 2);
+  assert.deepEqual([first.offset, first.limit, first.items.length], [0, 1, 1]);
+  const second = await list("situation=pending&limit=1&offset=1");
+  assert.deepEqual([second.total, second.offset, second.items.length], [2, 1, 1]);
+  assert.deepEqual([first.items[0], second.items[0]].map(({ process_id, eligible, reasons }) =>
+    [process_id, eligible, reasons]), [
+    [incomplete.processId, false, ["notification_incomplete"]],
+    [broken.processId, false, ["chain_broken"]],
+  ]);
+  for (const item of [...first.items, ...second.items]) {
+    assert.equal(item.balance_restricted, true);
+    assert.equal("balance" in item || "balance_as_of" in item, false);
+  }
+  const standard = await list("");
+  assert.equal(standard.total, 1);
+  assert.deepEqual(standard.items.map(({ process_id, eligible }) => [process_id, eligible]), [[ready.processId, true]]);
+  assert.deepEqual((await list(`process_id=${broken.processId}`)).items, second.items);
+  assert.deepEqual((await list(`situation=pending&process_id=${broken.processId}`)).items, second.items);
+  assert.equal((await list(`situation=pending&process_id=${ready.processId}`)).total, 0);
+  assert.equal((await list(`situation=pending&process_id=${outside.processId}`)).total, 0);
 });
 
 // ── cross-tenant / not found ──────────────────────────────────────────────────────────────────────────────────

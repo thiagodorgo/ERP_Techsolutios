@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m06-02-regua-db.test.ts",
+  "destination": "postgres",
+  "reason": "A consulta de pendentes usa a sessão real, a permissão de leitura e o alcance por pátio gravados no PostgreSQL para filtrar os veículos e contar o total."
+}
