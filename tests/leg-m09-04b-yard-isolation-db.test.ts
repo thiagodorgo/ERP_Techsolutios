@@ -25,15 +25,20 @@ if (!connectionString) {
       const actorY1 = { tenantId: a.tenantId, userId: a.userY1, canReceive: true, canReadPersonal: false };
       const actorY2 = { tenantId: a.tenantId, userId: a.userY2, canReceive: true, canReadPersonal: false };
       const actorY3 = { tenantId: a.tenantId, userId: a.userY3, canReceive: true, canReadPersonal: false };
+      const actorY1Y2 = { tenantId: a.tenantId, userId: a.userY1Y2, canReceive: true, canReadPersonal: false };
       const actorTeam = { tenantId: a.tenantId, userId: a.userTeam, canReceive: true, canReadPersonal: false };
       const actorOrg = { tenantId: a.tenantId, userId: a.userOrg, canReceive: true, canReadPersonal: false };
 
       const pageY1 = await service.list(actorY1, { status: "OPEN", limit: 20, offset: 0 });
       const pageY2 = await service.list(actorY2, { status: "OPEN", limit: 20, offset: 0 });
       assert.deepEqual(new Set(pageY1.items.map((item) => item.id)), new Set([a.call1, a.call2]));
-      assert.deepEqual(new Set(pageY2.items.map((item) => item.id)), new Set([a.call1, a.call2]));
+      // Os dois chamados estão ativos em Y1. A custódia em Y2 não muda o pátio responsável.
+      assert.deepEqual(pageY2.items, []);
       assert.equal(pageY1.total, 2);
-      assert.equal(pageY2.total, 2);
+      assert.equal(pageY2.total, 0);
+      const pageY1Y2 = await service.list(actorY1Y2, { status: "OPEN", limit: 20, offset: 0 });
+      assert.deepEqual(new Set(pageY1Y2.items.map((item) => item.id)), new Set([a.call1, a.call2]));
+      assert.equal(pageY1Y2.total, 2);
       assert.ok(pageY1.items.every((item) => item.yardId === a.y1 && item.yardName === "Y1"), "DTO escolhido→fallback");
       assert.equal((await service.list(actorY3, { status: "OPEN", limit: 20, offset: 0 })).total, 0);
       assert.equal((await service.list(actorTeam, { status: "OPEN", limit: 20, offset: 0 })).total, 0);
@@ -41,7 +46,8 @@ if (!connectionString) {
 
       await assert.rejects(service.receive(actorTeam, a.call1), { statusCode: 404, reason: "authority_removal_not_found" });
       assert.equal((await service.receive(actorY1, a.call1)).status, "RECEIVED");
-      assert.equal((await service.receive(actorY2, a.call2)).status, "RECEIVED");
+      await assert.rejects(service.receive(actorY2, a.call2), { statusCode: 404, reason: "authority_removal_not_found" });
+      assert.equal((await service.receive(actorY1Y2, a.call2)).status, "RECEIVED");
       await assert.rejects(service.receive(actorY3, a.noYardCall), { statusCode: 404, reason: "authority_removal_not_found" });
       await assert.rejects(service.receive(actorOrg, b.call1), { statusCode: 404, reason: "authority_removal_not_found" });
 
@@ -110,7 +116,7 @@ async function seedTenant(admin: PrismaClient, label: string, divergent: boolean
     const y3 = yards.find((yard) => yard.name === "Y3")!.id;
     const team = await tx.team.create({ data: { tenant_id: tenant.id, name: `Equipe ${suffix}` } });
     const users: Record<string, string> = {};
-    for (const scope of ["Y1", "Y2", "Y3", "TEAM", "ORG"] as const) {
+    for (const scope of ["Y1", "Y2", "Y3", "Y1Y2", "TEAM", "ORG"] as const) {
       const [user] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO users (tenant_id,name,email) VALUES (${tenant.id}::uuid,${`U ${scope}`},${`${label}-${scope}-${suffix}@example.test`}) RETURNING id
       `;
@@ -120,8 +126,10 @@ async function seedTenant(admin: PrismaClient, label: string, divergent: boolean
       } else if (scope === "TEAM") {
         await tx.$executeRaw`INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,team_id,created_by,updated_by) VALUES (${tenant.id}::uuid,${user.id}::uuid,'TEAM',${team.id}::uuid,${user.id}::uuid,${user.id}::uuid)`;
       } else {
-        const yardId = scope === "Y1" ? y1 : scope === "Y2" ? y2 : y3;
-        await tx.$executeRaw`INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,created_by,updated_by) VALUES (${tenant.id}::uuid,${user.id}::uuid,'YARD',${yardId}::uuid,${user.id}::uuid,${user.id}::uuid)`;
+        const yardIds = scope === "Y1Y2" ? [y1, y2] : [scope === "Y1" ? y1 : scope === "Y2" ? y2 : y3];
+        for (const yardId of yardIds) {
+          await tx.$executeRaw`INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,created_by,updated_by) VALUES (${tenant.id}::uuid,${user.id}::uuid,'YARD',${yardId}::uuid,${user.id}::uuid,${user.id}::uuid)`;
+        }
       }
     }
     const [credential] = await tx.$queryRaw<Array<{ id: string }>>`
@@ -145,7 +153,7 @@ async function seedTenant(admin: PrismaClient, label: string, divergent: boolean
     } else {
       await tx.$executeRaw`INSERT INTO authority_removal_requests (id,tenant_id,credential_id,yard_id,plate,status) VALUES (${call1}::uuid,${tenant.id}::uuid,${credential.id}::uuid,${y1}::uuid,'FOR1A11','OPEN')`;
     }
-    return { tenantId: tenant.id, userY1: users.Y1, userY2: users.Y2, userY3: users.Y3, userTeam: users.TEAM, userOrg: users.ORG, y1, y2, y3, call1, call2, noYardCall };
+    return { tenantId: tenant.id, userY1: users.Y1, userY2: users.Y2, userY3: users.Y3, userY1Y2: users.Y1Y2, userTeam: users.TEAM, userOrg: users.ORG, y1, y2, y3, call1, call2, noYardCall };
   });
 }
 

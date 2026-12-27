@@ -96,7 +96,7 @@ test("BO11 · balcão recusa estorno de ato on-line antes de escrever", async ()
       tenantId, accountId: account.id, amount: 10, currency: "BRL", direction: "in",
       paymentMethod: "pix", occurredAt: entryDate, competencia, createdBy: actor.userId,
     });
-    const result = await postSettlementMoneyInUnit(unit, {
+    const { result } = await postSettlementMoneyInUnit(unit, {
       tenantId, processId: process.id, process: locked, accrual,
       selection: {
         kind: "settlement", coversAll: true, currency: "BRL", totalDueCents: 1000,

@@ -522,8 +522,8 @@ test("T20: gerador — DTO sem currentRunId → SEM EMISSOR no espelho (1): curr
   }
 });
 
-const IMPORT_MODAL = 'import { getVehicleLabel } from "../processes.adapter";';
-const IMPORT_MODAL_M2 = 'import { getChecklistRunStatusLabel, getVehicleLabel } from "../processes.adapter";';
+const IMPORT_MODAL = 'import { deriveReturnProcess, getVehicleLabel } from "../processes.adapter";';
+const IMPORT_MODAL_M2 = 'import { deriveReturnProcess, getChecklistRunStatusLabel, getVehicleLabel } from "../processes.adapter";';
 const PONTO_M2 = "{checklistRuns.map((vistoria) => <p key={vistoria.id}>{getChecklistRunStatusLabel(vistoria.status)}</p>)}";
 
 test("T21: gerador — ponto novo com receptor 'vistoria' ao lado do painel no modal → receptor=vistoria … NÃO, exit 1", () => {

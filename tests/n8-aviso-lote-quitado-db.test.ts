@@ -13,7 +13,7 @@ import { NotificationService } from "../src/modules/notifications/notification.s
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("n8-aviso-lote-quitado-db requer DATABASE_URL");
 
-async function seed(admin: PrismaClient, tenantId: string, plate: string) {
+async function seed(admin: PrismaClient, tenantId: string) {
   const email = `remetente-${tenantId}@test.invalid`;
   return withTenantRls(admin, tenantId, async (tx) => {
     const user = await tx.user.create({ data: { tenant_id: tenantId, name: "Remetente", email, status: "active" } });
@@ -28,27 +28,34 @@ async function seed(admin: PrismaClient, tenantId: string, plate: string) {
       },
     });
     const profile = await tx.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
-    const [process] = await tx.$queryRaw<{ id: string }[]>`
-      INSERT INTO impound_processes
-        (tenant_id, profile_id, yard_id, branch_id, origin_authority, vehicle_plate, status, entered_at)
-      VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, ${branch.id}::uuid, 'Autoridade', ${plate}, 'ACTIVE_CUSTODY', now())
-      RETURNING id
-    `;
-    const author = { tenant_id: tenantId, created_by: user.id, updated_by: user.id };
-    const event = await tx.auctionEvent.create({
-      data: { ...author, branch_id: branch.id, name: "Leilão", auction_on: new Date(), client_action_id: randomUUID() },
-    });
-    const lot = await tx.auctionLot.create({
-      data: {
-        ...author, event_id: event.id, process_id: process.id, lot_number: "12",
-        withdrawn_at: new Date(), withdraw_reason: "owner_settled_before_auction", withdrawn_by: user.id,
-      },
-    });
-    return { tenantId, userId: user.id, lotId: lot.id, eventId: event.id, branchId: branch.id };
+    return { tenantId, userId: user.id, branchId: branch.id, yardId: yard.id, profileId: profile.id };
   });
 }
 
-async function addDispatch(tx: Prisma.TransactionClient, fixture: Awaited<ReturnType<typeof seed>>, status: string) {
+type Fixture = Awaited<ReturnType<typeof seed>>;
+
+async function addLot(tx: Prisma.TransactionClient, fixture: Fixture, plate: string) {
+  const { tenantId, userId, branchId, yardId, profileId } = fixture;
+  const [process] = await tx.$queryRaw<{ id: string }[]>`
+    INSERT INTO impound_processes
+      (tenant_id, profile_id, yard_id, branch_id, origin_authority, vehicle_plate, status, entered_at)
+    VALUES (${tenantId}::uuid, ${profileId}::uuid, ${yardId}::uuid, ${branchId}::uuid, 'Autoridade', ${plate}, 'ACTIVE_CUSTODY', now())
+    RETURNING id
+  `;
+  const author = { tenant_id: tenantId, created_by: userId, updated_by: userId };
+  const event = await tx.auctionEvent.create({
+    data: { ...author, branch_id: branchId, name: "Leilão", auction_on: new Date(), client_action_id: randomUUID() },
+  });
+  const lot = await tx.auctionLot.create({
+    data: {
+      ...author, event_id: event.id, process_id: process.id, lot_number: "12",
+      withdrawn_at: new Date(), withdraw_reason: "owner_settled_before_auction", withdrawn_by: userId,
+    },
+  });
+  return { ...fixture, lotId: lot.id, eventId: event.id };
+}
+
+async function addDispatch(tx: Prisma.TransactionClient, fixture: Awaited<ReturnType<typeof addLot>>, status: string) {
   const recipientEmail = `leiloeiro-${randomUUID()}@test.invalid`;
   const auctioneer = await tx.officialAuctioneer.create({
     data: {
@@ -76,19 +83,30 @@ test("T-DB-01 entregas do próprio tenant chegam ao remetente ativo com pátio; 
       const tenant = await admin.tenant.create({ data: { name, slug: `aviso-${randomUUID()}` } });
       tenantIds.push(tenant.id);
     }
-    const a = await seed(admin, tenantIds[0], "ABC1D23");
-    const b = await seed(admin, tenantIds[1], "DEF4G56");
-    await withTenantRls(admin, a.tenantId, async (tx) => {
-      await addDispatch(tx, a, "SENT");
-      await addDispatch(tx, a, "CONFIRMED");
-      await addDispatch(tx, a, "FAILED");
-      await addDispatch(tx, a, "READY");
-      const resent = await addDispatch(tx, a, "FAILED");
+    const a = await seed(admin, tenantIds[0]);
+    const b = await seed(admin, tenantIds[1]);
+    const lots = await withTenantRls(admin, a.tenantId, async (tx) => {
+      // Cada leilão pode ter um único despacho ativo. As tentativas são do próprio despacho.
+      const sent = await addLot(tx, a, "ABC1D23");
+      const confirmed = await addLot(tx, a, "ABC2D23");
+      const failed = await addLot(tx, a, "ABC3D23");
+      const ready = await addLot(tx, a, "ABC4D23");
+      const resent = await addLot(tx, a, "ABC5D23");
+      await addDispatch(tx, sent, "SENT");
+      await addDispatch(tx, confirmed, "CONFIRMED");
+      await addDispatch(tx, failed, "FAILED");
+      await addDispatch(tx, ready, "READY");
+      const resentId = await addDispatch(tx, resent, "FAILED");
       await tx.auctionLotDispatchAttempt.create({
-        data: { tenant_id: a.tenantId, dispatch_id: resent, status: "SENT", completed_at: new Date() },
+        data: { tenant_id: a.tenantId, dispatch_id: resentId, status: "SENT", completed_at: new Date() },
       });
+      return { sent, confirmed, failed, ready, resent };
     });
-    await withTenantRls(admin, b.tenantId, (tx) => addDispatch(tx, b, "SENT"));
+    const foreignLot = await withTenantRls(admin, b.tenantId, async (tx) => {
+      const lot = await addLot(tx, b, "DEF4G56");
+      await addDispatch(tx, lot, "SENT");
+      return lot;
+    });
 
     const notifications = new NotificationService(new RlsPrismaNotificationRepository(admin));
     const warnings: string[] = [];
@@ -97,28 +115,42 @@ test("T-DB-01 entregas do próprio tenant chegam ao remetente ativo com pátio; 
       tenantId: fixture.tenantId, userId: fixture.userId, roles: [], permissions: [],
     });
 
-    const input = { tenantId: a.tenantId, lotIds: [a.lotId, b.lotId], actorId: a.userId };
+    const input = {
+      tenantId: a.tenantId,
+      lotIds: [...Object.values(lots).map(({ lotId }) => lotId), foreignLot.lotId],
+      actorId: a.userId,
+    };
     await notify({ ...input, skipActingSender: true });
     assert.equal((await inbox(a)).length, 0, "na retirada manual o próprio remetente não recebe");
     await notify({ ...input, actorId: randomUUID(), skipActingSender: true });
     await notify(input);
     const notices = await inbox(a);
     assert.equal(notices.length, 3);
-    assert.ok(notices.every((notice) => notice.message.includes("ABC1D23") && notice.sourceId === a.lotId));
+    const expectedPlates = new Map([
+      [lots.sent.lotId, "ABC1D23"],
+      [lots.confirmed.lotId, "ABC2D23"],
+      [lots.resent.lotId, "ABC5D23"],
+    ]);
+    assert.deepEqual(new Set(notices.map((notice) => notice.sourceId)), new Set(expectedPlates.keys()));
+    for (const notice of notices) {
+      assert.match(notice.message, new RegExp(expectedPlates.get(notice.sourceId!)!));
+    }
     assert.equal((await inbox(b)).length, 0);
     assert.deepEqual(warnings, []);
 
-    const inputB = { tenantId: b.tenantId, lotIds: [b.lotId] };
+    const inputB = { tenantId: b.tenantId, lotIds: [foreignLot.lotId] };
     await withTenantRls(admin, b.tenantId, (tx) => tx.userAccessScope.deleteMany({ where: { tenant_id: b.tenantId, user_id: b.userId } }));
     await notify(inputB);
     assert.equal((await inbox(b)).length, 0);
     assert.deepEqual(warnings, ["auction.settled_notice.recipient_ineligible"]);
 
-    await withTenantRls(admin, a.tenantId, async (tx) => {
+    const inactiveLot = await withTenantRls(admin, a.tenantId, async (tx) => {
+      const lot = await addLot(tx, a, "ABC6D23");
+      await addDispatch(tx, lot, "SENT");
       await tx.user.update({ where: { tenant_id_id: { tenant_id: a.tenantId, id: a.userId } }, data: { status: "inactive" } });
-      await addDispatch(tx, a, "SENT");
+      return lot;
     });
-    await notify(input);
+    await notify({ ...input, lotIds: [...input.lotIds, inactiveLot.lotId] });
     assert.equal((await inbox(a)).length, 3, "remetente inativo não recebe um novo aviso");
     // Os três despachos já avisados e o despacho novo agora têm o mesmo remetente inelegível.
     assert.equal(warnings.length, 5);

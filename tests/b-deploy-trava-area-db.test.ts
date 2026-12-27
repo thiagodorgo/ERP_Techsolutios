@@ -272,7 +272,10 @@ if (!connectionString) {
     // Orçamentos de serviço (11 rotas) passaram a SEPARA, com o recorte provado em b-seg-orcamento-estoque-patio-db: restam 128.
     // O trem E somou 3 rotas fechadas de credenciais externas. O trem F separou GET/POST /tariffs e GET/PATCH /tariffs/:tariffId,
     // com leitura e escrita por filial provadas em b-seg-recorte-f02b-tariffs-db.
-    assert.ok(fechadas.length >= 128 + 3 - 4, `rotas trancadas: ${fechadas.length}`);
+    // O trem I chegou a 130. O vagão B4 do trem J passou dez rotas de leitura/configuração e
+    // a liquidação de comissões para SEPARA, com provas em n7-alvob4-comissao-leitura-db e
+    // b-seg-usuario-alvo-comissao-dinheiro-db.
+    assert.equal(fechadas.length, 119, "quantidade de rotas trancadas registrada para o trem J");
 
     await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
       const antes = await retrato();

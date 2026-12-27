@@ -15,10 +15,10 @@ test("edição recusa perda de alcance após leitura e preserva o guincheiro", {
     const org = await novaOrganizacao(h, "n7-patio", { roleKey: "manager" });
     const branch = await h.admin.branch.create({ data: { tenant_id: org.tenantId, name: "Filial", code: `N7-${org.userId.slice(0, 8)}` } });
     const yard = await h.admin.yard.create({ data: { tenant_id: org.tenantId, branch_id: branch.id, name: "Pátio", address: "Endereço" } });
-    const scope = await h.admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
+    const scope = await h.admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "BRANCH", branch_id: branch.id, created_by: org.userId, updated_by: org.userId } });
     const supplier = await h.admin.supplier.create({ data: { tenant_id: org.tenantId, name: "Prestador" } });
     await h.admin.supplierAccessScope.create({ data: { tenant_id: org.tenantId, supplier_id: supplier.id, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
-    const driver = await h.admin.towDriver.create({ data: { tenant_id: org.tenantId, supplier_id: supplier.id, full_name: "Original", yard_id: yard.id } });
+    const driver = await h.admin.towDriver.create({ data: { tenant_id: org.tenantId, supplier_id: supplier.id, full_name: "Original", branch_id: branch.id, yard_id: yard.id } });
     const [{ RlsPrismaTowDriverRepository }, { buildPrismaTowDriverService }] = await Promise.all([
       import("../src/modules/tow-drivers/tow-driver-prisma.repository.js"),
       import("../src/modules/tow-drivers/tow-driver.service.js"),
@@ -32,13 +32,14 @@ test("edição recusa perda de alcance após leitura e preserva o guincheiro", {
     try {
       await assert.rejects(
         () => service.update({ tenantId: org.tenantId, userId: org.userId, roles: ["manager"], permissions: ["tow_drivers:update"] }, driver.id, { full_name: "Alterado" }),
-        (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404 && "code" in error && error.code === "TOW_DRIVER_YARD_NOT_FOUND",
+        { name: "TowDriverError", statusCode: 403, code: "FORBIDDEN", reason: "branch_scope_forbidden" },
       );
     } finally {
       RlsPrismaTowDriverRepository.prototype.update = original;
     }
     const intact = await h.admin.towDriver.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: org.tenantId, id: driver.id } } });
     assert.equal(intact.full_name, "Original");
+    assert.equal(intact.branch_id, branch.id);
     assert.equal(intact.yard_id, yard.id);
   } finally {
     await desmontarSessaoReal(h);
