@@ -67,6 +67,15 @@ function readReport(group: readonly LegacyReconciliationResult[]) {
       group.some((row) => !dimensions.includes(row.dimension) || row.integrity_sha256 !== first.integrity_sha256)) {
     throw new LegacyReconciliationHttpError(409, "reconciliation_integrity_mismatch");
   }
+  const m10Statuses = first.report_version === M10_PARITY_REPORT_VERSION ? Object.fromEntries(group.map((row) => {
+    const content = row.result;
+    const savedStatus = content && typeof content === "object" && !Array.isArray(content) ? content.status : undefined;
+    if (row.status === "blocked") return [row.dimension, savedStatus === "nothing_compared" ? savedStatus : "blocked"];
+    if (savedStatus === "blocked") return [row.dimension, "blocked"];
+    return [row.dimension, savedStatus === "ok" && provesM10Comparison(content) ? "ok" : "nothing_compared"];
+  })) : undefined;
+  const m10Values = m10Statuses ? Object.values(m10Statuses) : [];
+  const m10Status = m10Values.includes("blocked") ? "blocked" : m10Values.includes("nothing_compared") ? "nothing_compared" : "ok";
   return {
     version: first.report_version,
     status: m10Statuses ? m10Status : group.every((row) => row.status === "ready" || row.status === "ok") ? "ready" : "blocked",

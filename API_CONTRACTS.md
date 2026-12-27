@@ -407,6 +407,12 @@ Fontes: `src/modules/platform/platform.routes.ts` (montado em `/api/v1/platform`
 fica sob RLS FORCE na organização de sistema `platform` e não concede permissão de plataforma. A resposta pública da
 lista contém somente `managerId`, `grantedAt` e `accounts[{organizationId,organizationName,userId,userName}]`.
 
+- POST /platform/billing/economic-groups exige `platform:billing:manage` e `platform:users:create_admin`. Corpo `{ name, notes?, tenantIds }`, pelo menos uma organização. Grupo, vínculos, marca do par da primeira conta e trilhas em um commit. 422 first_organization_required | group_without_account | first_account_inactive | first_account_not_admin | platform_organization | tenant_in_another_group | too_many_members | name_invalid; 400 invalid_tenant_ids; 404 tenant_not_found; 409 group_name_exists | membership_conflict; 403 platform_permission_required.
+- GET detalhe do grupo acrescenta `manager: { name, organizationName } | null`, somente conta ativa e vigente, sem e-mail nem identidade. GET histórico preserva vínculos fechados e agendados. GET gestores lista marcas vivas e contas ativas em membros vigentes.
+- POST /platform/billing/economic-groups/:groupId/managers exige usuário autenticado de plataforma e `platform:users:create_admin`. Corpo ausente ou vazio nomeia a primeira conta, sem convite. Corpo de sucessão exato `{ organizationId, userId, reason }` recebe 201 `{ data }` com a nova marca e registra ator, par e motivo aparado. 422 invalid_group_manager_body | group_without_account | first_account_inactive | first_account_not_admin; 409 already_group_manager | group_manager_origin_invalid | group_manager_origin_ambiguous; 404 group_not_found; 403 platform_permission_required | platform_actor_required.
+- DELETE gestores mantém 204 para revogação válida, 409 group_manager_required para a única marca viva e 409 group_manager_origin_invalid quando a origem de revogação não é comprovada. 404 manager_not_found | group_not_found. POST e DELETE preservam 503 platform_organization_missing se faltar a organização da plataforma.
+- POST /platform/tenants com `group: { name }` exige `admin` e `platform:users:create_admin` além de `platform:tenants:create`. 422 first_account_required e 403 platform_permission_required sem escrita. Convite após a transação da nomeação. Erro no cadastro ou na nomeação não deixa grupo, membro, marca ou trilha de nomeação. Criar organização em grupo existente preserva a associação.
+
 **Visão de custo × assinatura — `platform_billing_overview@2026-11.b-ass-09`.** As 10 rotas `/platform/billing/overview`,
 `/fx-rates` e `/economic-groups` da tabela acima (B-ASS-09). Só a plataforma (`platform:billing:read` para ler,
 `platform:billing:manage` para gravar); ator de organização → `403`. Todo valor em dinheiro é string decimal com 2 casas,
@@ -2058,6 +2064,11 @@ As leituras de apresentação conferem a credencial ativa a cada pedido (401 qua
 | GET | `/parties/external-lookups/me` | `parties:external_lookup` | B-LEG-M08-10C — estado do próprio ator, sem reservar nem chamar o provedor: `{availability, dailyLimit, usedToday, unsettledToday, remainingToday, businessDate, resetsAt}`. `unsettledToday` conta reservas `RESERVED` do dia de negócio de São Paulo, inclusive consulta em andamento. |
 | GET | `/parties/external-lookups/limits` | `tenant_settings:update` | B-LEG-M08-10C — lista paginada dos usuários com teto: `{businessDate, resetsAt, items:[{userId,name,dailyLimit,usedToday,unsettledToday,remainingToday,updatedAt}],nextCursor}`. `unsettledToday` tem a mesma definição da leitura do próprio ator. |
 
+**RECF05B — aptos e lotes no alcance do ator.**
+
+- GET /api/v1/auction-events/:eventId/eligible: evento invisível e inexistente retornam o mesmo 404 event_not_found. A consulta de candidatos considera somente pátios ou autoridades do alcance do ator. Contagem, página e saldo consideram esse recorte. Mantém-se a permissão charging:project para exibir saldo.
+- POST /api/v1/auction-events/:eventId/lots: a escrita exige alcance de edição no evento. Para process_id e process_ids, qualquer processo inacessível ou inexistente resulta no mesmo 404 process_not_found (Custody process was not found.), sem gravar lote. Antes da gravação, o alcance é relido na transação. Ausência do leitor de alcance resulta em 503 scope_reader_unavailable nas duas portas.
+
 **B-LEG-M01-06a — corpo aditivo de quem retira:** `POST …/release/recipient` aceita também `release_date_informed` (`AAAA-MM-DD`; passada ou hoje no fuso do pátio; futura → `422 RELEASE_INVALID` `release_date_informed_future`; malformada → `422` `release_date_informed_invalid`; `released_at` continua o instante do servidor), `recipient_phone` (8 a 11 dígitos, com máscara, ou `+55` seguido deles; inválido → `422` `recipient_phone_invalid`), `recipient_postal_code`, `recipient_street`, `recipient_number`, `recipient_complement`, `recipient_neighborhood`, `recipient_city` e `recipient_state`. Com `recipient_party_id`, o retrato sai dos contatos correntes da pessoa e o corpo explícito vence campo a campo; trocar a pessoa apaga o contato que a nova não tem. Ao montar o dossiê, `POST …/release/for-repair/start` aceita os mesmos campos mais `transport_mode` e `carrier_plate`.
 
 **B-LEG-M01-06a — reasons do transportador e do contato do destinatário (por rota e camada):**
@@ -2098,6 +2109,8 @@ Só as razões que este bloco criou ou cuja causa mudou; as demais razões das d
 | `POST /impound-processes/:id/release/consume` | sob a trava (`release-prisma.repository.ts`) | `409 RELEASE_CONFLICT` | `concurrent_custody_append` | o processo não está congelado, ou o estado, a entrada ou o congelamento diferem da leitura; tente de novo |
 
 **B-LIBERACAO-VERSAO (F1/F2) — ninguém desfaz em silêncio o que o outro gravou na liberação.** A liberação passa a ter versão de CONTEÚDO (não de ciclo): número que sobe a cada gravação de campos da liberação, e carimbos por campo. A tela manda de volta o que LEU (`expected_version`), e o servidor compara na MESMA transação em que grava, com a linha travada (`FOR UPDATE`). Fonte: `src/modules/release/release-version.ts` (função pura, usada por banco e memória) + colunas `impound_releases.content_version INTEGER NOT NULL DEFAULT 1` e `impound_releases.field_versions JSONB NOT NULL DEFAULT '{}'` (migração `20261225230001_release_content_version`). `field_versions` guarda `{v, by}` por campo (número da versão + autor), **nunca valor**; nada disso é exposto — o DTO da liberação só ganha `version` (`"<id da liberação>:<versão>"`), aditiva, no fim de `toImpoundReleaseDto`.
+
+**VERSAOREPARO.** POST …/release/for-repair/start: se expected_version é enviado e não há liberação ativa, responder 409 RELEASE_CONFLICT/release_replaced antes de criar dossiê; sem expected_version, a montagem segue disponível. Se a liberação lida for encerrada antes da saída atômica, responder 409 release_replaced antes de verificar situação, aprovação ou retirante. Nenhum efeito da saída é gravado.
 
 Rotas que passam a exigir `expected_version` na escrita de conteúdo: `POST …/release/recipient` (cartão do destinatário), `POST …/release/transport` (cartão do transporte) e `POST …/release/consume` (confere o conteúdo TODO). `POST …/release/for-repair/start` só aceita o campo opcional: na montagem não há versão (a ausência NÃO é erro de borda); presente porém malformada → 422. Cartões de conflito: `RECIPIENT_GROUP` = 14 campos (pessoa, nome, documento, vínculo, papel da nota, data informada, telefone, CEP, rua, número, complemento, bairro, cidade, estado); `TRANSPORT_GROUP` = `transportMode` e `carrierPlate`; o `consume` confere a união.
 
@@ -2557,10 +2570,13 @@ A rota responde `400 invalid_batch_id` ou `400 unexpected_body`, `403` sem as pe
 
 `GET /api/v1/legacy-import/batches/:batchId/reconciliation` mantém as permissões
 `legacy_import:read` e `legacy_import:read_reconciliation`. O parâmetro `version` aceita
-`legacy_reconciliation@1`, `legacy_reconciliation@2` e `m10_parity@1`. Sem parâmetro, devolve a versão antiga quando
-presente e usa a versão M10 nos demais lotes. Versão desconhecida retorna
-`400 invalid_report_version`. A verificação de integridade usa as linhas da versão selecionada.
-Para M10, `data.status` informa o estado geral e `data.dimensionStatuses` os estados por dimensão.
+`legacy_reconciliation@1`, `legacy_reconciliation@2` e `m10_parity@1`. Com `version`, devolve apenas o relatório
+selecionado. Sem parâmetro, verifica cada versão e, quando há mais de uma, inclui `data.reports` em ordem de versão.
+O primeiro relatório fornece os campos principais, e o estado do lote reflete todas as versões.
+Versão desconhecida retorna `400 invalid_report_version`. Versão com linhas incompletas ou hash inconsistente retorna
+`409 reconciliation_integrity_mismatch`. Para M10, o relatório preserva `status` e `dimensionStatuses`.
+Ao gravar, um hash divergente para a mesma organização, lote e versão é recusado. A prontidão confere a
+partição de linhas de todas as versões; os totais públicos vêm da primeira versão.
 
 
 ## 5-bis. Acervo do sistema velho — resumo e filtros de pessoas (B-LEG-M11-08b-0)

@@ -1595,7 +1595,7 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "PrismaLegacyImportRepository.projectM03Archive", "tx.legacyRecordMap", "legacyRecordMap.findMany", "legacy_record_maps", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"), "B-LEG-M03-11: acha o pátio de hoje pelo de-para do pátio antigo. Corre no `tx` da carga, com a organização já fixada, e repete `tenant_id` no filtro ou na linha gravada."],
   [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "PrismaLegacyImportRepository.projectM03Archive", "tx.yard", "yard.findFirst", "yards", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"), "B-LEG-M03-11: confere, só pelo id, que o pátio é da própria organização. Corre no `tx` da carga, com a organização já fixada, e repete `tenant_id` no filtro ou na linha gravada."],
   [k("L1", "src/modules/legacy-import/reconciliation-prisma.repository.ts", "-.saveLegacyReconciliationTx", "tx", "RAW-SQL($queryRaw)", "legacy_import_batches", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01: trava a linha do lote para duas conferências não gravarem juntas. Corre no `tx` que já fixou a organização e repete `tenant_id` no filtro."],
-  [k("L1", "src/modules/legacy-import/reconciliation-prisma.repository.ts", "-.saveLegacyReconciliationTx", "tx.legacyReconciliationResult", "legacyReconciliationResult.findFirst", "legacy_reconciliation_results", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01: recusa misturar versões da conferência no mesmo lote. Corre no `tx` que já fixou a organização e repete `tenant_id` no filtro."],
+  [k("L1", "src/modules/legacy-import/reconciliation-prisma.repository.ts", "-.saveLegacyReconciliationTx", "tx.legacyReconciliationResult", "legacyReconciliationResult.findFirst", "legacy_reconciliation_results", "PARAMETRO(tx)", "×1"), "B-LEG-M12-01: recusa hash divergente para a mesma organização, lote e versão da conferência. Corre no `tx` que já fixou a organização e repete `tenant_id` no filtro."],
   [k("L1", "src/modules/reports/billing/billing.repository.ts", "-.listCashEvents", "tx.impoundManualSettlement", "impoundManualSettlement.findMany", "impound_manual_settlements", "PARAMETRO(tx)", "×1"), "B-LEG-M13-04: lê os recebimentos e estornos do período. Corre no `tx` do `withTenantRls`; o filtro nasce de billingChargeWhere, com `tenant_id` e o recorte de pátio do ator."],
   [k("L1", "src/modules/reports/billing/billing.repository.ts", "-.listCashEvents", "tx.impoundManualSettlement", "impoundManualSettlement.findMany.select.lines", "impound_manual_settlement_lines", "PARAMETRO(tx)", "×1"), "B-LEG-M13-04: lê os recebimentos e estornos do período (parte select.lines da mesma consulta). Corre no `tx` do `withTenantRls`; o filtro nasce de billingChargeWhere, com `tenant_id` e o recorte de pátio do ator."],
   [k("L1", "src/modules/reports/billing/billing.repository.ts", "-.listCashEvents", "tx.impoundManualSettlement", "impoundManualSettlement.findMany.select.lines.select.charge", "process_charges", "PARAMETRO(tx)", "×1"), "B-LEG-M13-04: lê os recebimentos e estornos do período (parte select.lines.select.charge da mesma consulta). Corre no `tx` do `withTenantRls`; o filtro nasce de billingChargeWhere, com `tenant_id` e o recorte de pátio do ator."],
@@ -2084,6 +2084,20 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     assert.notEqual(indiceConexaoAnterior, -1);
     congelado.splice(indiceConexaoAnterior, 1);
     congelado.push(...NOVAS_APOS_CONVERSAO.keys());
+    const tremH = readJson(path.join(contractPaths.t13Changes, "trem-h-2712-t13.json")) as {
+      operations: Array<{ kind: "add" | "remove"; key: string; reason: string }>;
+    };
+    for (const { kind, key, reason } of tremH.operations) {
+      assert.ok(reason.trim(), `chave do trem H sem motivo: ${key}`);
+      const index = congelado.indexOf(key);
+      if (kind === "add") {
+        assert.equal(index, -1, `chave do trem H já registrada: ${key}`);
+        congelado.push(key);
+      } else {
+        assert.notEqual(index, -1, `baixa do trem H sem chave anterior: ${key}`);
+        congelado.splice(index, 1);
+      }
+    }
     congelado.sort();
     const semMotivoNovas = setDiff(headKeys, congelado);
     const semMotivoSumidas = setDiff(congelado, headKeys);

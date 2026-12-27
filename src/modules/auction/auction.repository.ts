@@ -7,7 +7,7 @@ import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 import { isActiveRenajud, physicalExitBlockedError } from "../impound/impound-renajud.js";
 import type { ImpoundRepository, InMemoryImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
-import type { ImpoundStatus } from "../impound/impound.types.js";
+import type { ImpoundProcess, ImpoundStatus } from "../impound/impound.types.js";
 import {
   AuctionError,
   type AuctionAttempt,
@@ -743,7 +743,7 @@ export interface AuctionRepository {
   findActiveLotInEvent(tenantId: string, eventId: string, ref: AuctionEventLotRef): Promise<AuctionLotRecord | undefined>;
   // B-LEG-M06-04 — resultado do certame e retirada de lote (optional para compatibilidade retroativa)
   getLotById?(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined>;
-  withdrawLotAtomic?(input: { tenantId: string; eventId: string; lotId: string; reason: string; actorId?: string; occurredAt: Date }): Promise<import("./auction.types.js").AuctionLotRecord>;
+  withdrawLotAtomic(input: WithdrawAuctionLotInput): Promise<AuctionLotRecord>;
   getResultImportBySha256?(tenantId: string, eventId: string, fileSha256: string): Promise<import("./auction.types.js").AuctionResultImportRecord | undefined>;
   // R2-1886 G2 — import por linha idempotente (recibos)
   createResultImport?(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void>;
@@ -823,6 +823,22 @@ export function buildAuctionSoldEventPayload(
 export function buildAuctionSaleClosedEventPayload(roundNumber: number): { readonly [key: string]: string | number } {
   return { event: "auction_closed", round: roundNumber, outcome: "SOLD" };
 }
+
+export function auctionLotNotFound(): AuctionError {
+  return new AuctionError(404, "AUCTION_LOT_NOT_FOUND", "lot_not_found", "Auction lot was not found.");
+}
+
+export type WithdrawAuctionLotInput = {
+  tenantId: string;
+  eventId: string;
+  lotId: string;
+  processId: string;
+  expectedProcessStatus: ImpoundStatus;
+  reclaimExpectedCustodySeq?: number;
+  reason: string;
+  actorId: string;
+  occurredAt: Date;
+};
 
 // ── B-LEG-M06-05a — retirada física pelo arrematante: política comum a memória e Prisma ──
 // Escopo do processo (G-01): pátio OU autoridade do processo dentro do alcance do ator; fora dele o MESMO 404 de
@@ -970,6 +986,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     // B-LEG-M03-CONFERENCIA-PERIODO: estado do livro relido na venda (espelha assertDailiesClosedTx no que a memória tem
     // de reproduzir: sem estado apurável, por conferência pendente, a venda recusa).
     private readonly readChargeState?: (tenantId: string, processId: string, now: Date) => Promise<unknown>,
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
   private async withSamePersonException<T>(record: MemorySamePersonException, work: () => Promise<T>): Promise<T> {
@@ -1566,10 +1583,27 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   // RECLAMADO antes da venda (LOTTED→ACTIVE_CUSTODY, art. 26 §1º): o reason (fundamento) é validado no serviço (guarda
   // PURA). setFrozenAt=false (nunca congelou). STATUS_CHANGE reclaimed_before_sale (reason CODIFICADO na cadeia).
   async reclaimAtomic(input: ReclaimAuctionInput): Promise<AuctionStateSnapshot> {
+    if (input.actorId && !this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    if (input.actorId) await this.assertReclaimYardScope(input.tenantId, input.actorId, process);
+    return this.reclaimInMemory(input, process);
+  }
+
+  private async assertReclaimYardScope(tenantId: string, actorId: string, process: ImpoundProcess): Promise<void> {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
+    const scope = await resolveActorAccessScope(this.accessScopes, { tenantId, userId: actorId });
+    // Este ato de custódia exige o pátio, como o portão externo de reclaim.
+    assertAuctionPickupScope(scope, { yardId: process.yardId });
+  }
+
+  private async reclaimInMemory(input: ReclaimAuctionInput, process: ImpoundProcess): Promise<AuctionStateSnapshot> {
     if (process.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
@@ -1751,10 +1785,42 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   }
 
   // B-LEG-M06-04 — in-memory withdrawLotAtomic
-  async withdrawLotAtomic(input: { tenantId: string; eventId: string; lotId: string; reason: string; actorId?: string; occurredAt: Date }): Promise<AuctionLotRecord> {
+  async withdrawLotAtomic(input: WithdrawAuctionLotInput): Promise<AuctionLotRecord> {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
+    if (!input.actorId) throw auctionLotNotFound();
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) throw auctionLotNotFound();
+    await this.assertReclaimYardScope(input.tenantId, input.actorId, process).catch((error: unknown) => {
+      if (error instanceof AuctionError && error.reason === "process_not_found") throw auctionLotNotFound();
+      throw error;
+    });
     const lot = this.lotsById.get(input.lotId);
-    if (!lot || lot.tenantId !== input.tenantId) throw new AuctionError(404, "AUCTION_LOT_NOT_FOUND", "lot_not_found", "Auction lot was not found.");
-    const updated: AuctionLotRecord = { ...lot, withdrawnAt: input.occurredAt, withdrawReason: input.reason, withdrawnBy: input.actorId, updatedAt: input.occurredAt };
+    if (!lot || lot.tenantId !== input.tenantId || lot.eventId !== input.eventId || lot.processId !== input.processId) {
+      throw auctionLotNotFound();
+    }
+    if (lot.withdrawnAt) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_withdrawn", "This lot was already withdrawn.");
+    }
+    if (process.status !== input.expectedProcessStatus) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
+    }
+    const updated: AuctionLotRecord = {
+      ...lot, withdrawnAt: input.occurredAt, withdrawReason: input.reason,
+      withdrawnBy: input.actorId, updatedAt: input.occurredAt,
+    };
+    // A marcação é preparada antes de devolver e publicada só quando a devolução termina.
+    if (input.reclaimExpectedCustodySeq !== undefined) {
+      await this.reclaimInMemory({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        expectedFrom: "LOTTED",
+        expectedCustodySeq: input.reclaimExpectedCustodySeq,
+        actorId: input.actorId,
+        occurredAt: input.occurredAt,
+      }, process);
+    }
     this.lotsById.set(input.lotId, updated);
     return updated;
   }

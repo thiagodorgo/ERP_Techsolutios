@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-h-2712-t13",
+  "reason": "Acessos autorizados para NOTAMAO3 e GESTORGRUPO no trem H.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-manual-document-prisma.repository.ts\t-.findManualFiscalAttachmentTarget\ttx.fiscalManualDocument\tfiscalManualDocument.findFirst\tfiscal_manual_documents\tPARAMETRO(tx)\t×1",
+      "reason": "NOTAMAO3: lê a nota manual por tenant_id e id no contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/platform/platform-organizations-prisma.repository.ts\tPrismaPlatformOrganizationsRepository.resolveAndLockGroup\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: economic_groups global; lê e trava; vínculo com grupo existente; platform-organizations-prisma.repository.ts:235, WHERE id = groupId."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts\t-.createManagerMark\ttx.economicGroupManager\teconomicGroupManager.create\teconomic_group_managers\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: economic_group_managers; grava; cria a marca do par de origem; economic-group-managers.prisma.ts:231-236, contexto e tenant_id explícitos da plataforma."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts\t-.liveMarks\ttx.economicGroupManager\teconomicGroupManager.findMany\teconomic_group_managers\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: economic_group_managers; lê; lista somente as marcas vivas do grupo sob trava na escrita; economic-group-managers.prisma.ts:162-165, tenant_id da plataforma e group_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts\t-.lockEconomicGroup\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: economic_groups global; lê e trava; serializa POST e DELETE; economic-group-managers.prisma.ts:176, WHERE id = groupId."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts\t-.lockGroupTenants\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: tenants global; lê e trava; ordena e trava as organizações afetadas; economic-group-managers.prisma.ts:184-187, WHERE id IN (IDs afetados)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts\tPrismaEconomicGroupManagersRepository.grant\ttx.economicGroupManager\teconomicGroupManager.updateMany\teconomic_group_managers\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "GESTORGRUPO: economic_group_managers; grava; revoga a marca anterior da sucessão; economic-group-managers.prisma.ts:87-91, contexto da plataforma e WHERE tenant_id, group_id, id, revoked_at."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts\tPrismaEconomicGroupManagersRepository.revoke\ttx.economicGroupManager\teconomicGroupManager.updateMany\teconomic_group_managers\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "GESTORGRUPO: economic_group_managers; grava; revoga uma marca quando sobra outra; economic-group-managers.prisma.ts:117-129, contexto da plataforma e WHERE tenant_id, group_id, id, revoked_at."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-groups.prisma.ts\t-.createGroupAndMembership\ttx.economicGroupMember\teconomicGroupMember.findFirst\teconomic_group_members\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: economic_group_members; lê; impede outro grupo vigente ou agendado no nascimento; economic-groups.prisma.ts:254-257, contexto e tenant_id da organização travada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-groups.prisma.ts\t-.openMembership\ttx.economicGroupMember\teconomicGroupMember.create\teconomic_group_members\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: economic_group_members; grava; abre o vínculo no tx do nascimento ou da aplicação de mudanças; economic-groups.prisma.ts:263-275, contexto da organização de open.tenantId e tenant_id explícito."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/first-group-account.ts\t-.accountsInOrganization\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: auth_identity_links; lê; identidade do par; first-group-account.ts:74-98, contexto e link.tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/first-group-account.ts\t-.accountsInOrganization\ttx\tRAW-SQL($queryRaw)\troles\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: roles; lê; papel de administrador; first-group-account.ts:79-81, papel unido pelo id da atribuição cujo tenant_id é o de users."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/first-group-account.ts\t-.accountsInOrganization\ttx\tRAW-SQL($queryRaw)\tuser_access_scopes\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: user_access_scopes; lê; alcance integral do par; first-group-account.ts:84-89, escopos unidos por tenant_id e user_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/first-group-account.ts\t-.accountsInOrganization\ttx\tRAW-SQL($queryRaw)\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: user_role_assignments; lê; atribuição ao par; first-group-account.ts:79-81, tenant_id e user_id iguais aos de users."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/first-group-account.ts\t-.accountsInOrganization\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: users; lê; nome, estado e criação da conta; first-group-account.ts:92-97, relação composta com link.tenant_id filtrado."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/first-group-account.ts\t-.membershipOn\ttx.economicGroupMember\teconomicGroupMember.findFirst\teconomic_group_members\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: economic_group_members; lê; encontra vínculo vigente da organização em um dia; first-group-account.ts:57-64, contexto e tenant_id da organização."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/platform/platform-organizations-prisma.repository.ts\tPrismaPlatformOrganizationsRepository.lockExistingGroup\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORGRUPO: a trava anterior da tabela global economic_groups foi substituída por resolveAndLockGroup."
+    }
+  ]
+}

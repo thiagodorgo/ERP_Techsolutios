@@ -183,8 +183,22 @@ const CASOS: Record<string, Caso> = {
     campos: { yard_id: "no-endereco", recipient_id: ["recipientId"], scope: ["scope"], percentage: ["percentage"], reason: ["reason"], effective_from: ["effectiveFrom"] },
   },
   tenant: {
-    monta: async () => ({ rota: "/platform/tenants", token: tokenPlataforma, corpo: { name: `Organização ${n()}`, group: { name: `Grupo ${n()}` }, admin: { name: "Administração", email: `adm-${n()}@example.com` } } }),
-    // `admin` é opcional por inteiro: a organização nasce sem nome e sem e-mail de administrador quando ele não vem.
+    monta: async () => {
+      const rota = "/platform/tenants";
+      const token = tokenPlataforma;
+      const admin = { name: "Administração", email: `adm-${n()}@example.com` };
+      const first = await post({
+        rota, token, corpo: { name: `Organização ${n()}`, group: { name: `Grupo ${n()}` }, admin },
+      });
+      assert.equal(first.status, 201, first.texto);
+      const groupId = first.data?.organization?.group?.id;
+      assert.ok(groupId, "a primeira organização deve devolver o grupo criado");
+      return {
+        rota, token,
+        corpo: { name: `Organização ${n()}`, group: { id: groupId }, admin: { ...admin, email: `adm-${n()}@example.com` } },
+      };
+    },
+    // Em grupo existente, a organização pode nascer sem administrador.
     campos: { admin_name: ["admin"], admin_email: ["admin"] },
   },
   branch: {
