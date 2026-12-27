@@ -1,14 +1,15 @@
 import { env } from "../../config/env.js";
 import { resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
-import { createDefaultUserAccessScopeStore } from "../core-saas/services/user-access-scope.service.js";
+import { createDefaultUserAccessScopeStore, getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
-import { assertAuctionPickupScope, findActiveSoldRound, type AuctionRepository } from "./auction.repository.js";
+import { assertAuctionPickupScope, auctionLotProcessNotFound, findActiveSoldRound, type AuctionRepository } from "./auction.repository.js";
 import { getMemoryAuctionRepositoryForTests } from "./auction.service.js";
+import { AuctionError } from "./auction.types.js";
 import { distributeCascade, InMemoryAuctionSettlementRepository, type AuctionSettlementRepository } from "./auction.settlement.repository.js";
 import {
   AuctionSettlementError,
@@ -42,10 +43,30 @@ export class AuctionSettlementService {
     private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
-  // GET /impound-processes/:id/auction/settlement (impound:read) — a liquidação + allocations ordenadas. 404 se sem
-  // liquidação registrada (o processo pode existir sem ter sido liquidado ainda).
-  async get(actor: { tenantId: string }, processId: string): Promise<SettlementView> {
+  // PORTÃO de alcance das QUATRO portas da liquidação (B-SEG-RECORTE-PATIO F04a · P-F04A-LIQUIDACAO-SEM-RECORTE).
+  // Quem atende um pátio só consulta e registra o destino do saldo dos veículos sob seu alcance. Sem leitor de
+  // alcance: 503 do molde (auction.service.ts:272), ANTES de qualquer consulta/leitura/gravação/auditoria (falha
+  // fechada). Processo inexistente OU fora do alcance (pátio/autoridade, assertAuctionPickupScope): o MESMO 404
+  // process_not_found — indistinguível, não vaza existência. Precede validação de destinatário, cálculo do saldo,
+  // leitura da liquidação e QUALQUER transição de estado (a decisão de acesso vem antes de tocar o repositório).
+  private async assertSettlementProcessScope(actor: { tenantId: string; userId?: string }, processId: string) {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
     const normalizedId = parseRequiredUuid(processId, "processId");
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
+    if (!process) {
+      throw auctionLotProcessNotFound();
+    }
+    const scope = await resolveActorAccessScope(this.accessScopes, { tenantId: actor.tenantId, userId: actor.userId ?? "" });
+    assertAuctionPickupScope(scope, process); // segrecorte:F04a:settlement predicate
+    return { process, normalizedId };
+  }
+
+  // GET /impound-processes/:id/auction/settlement (impound:read) — a liquidação + allocations ordenadas. 404 se sem
+  // liquidação registrada (o processo pode existir sem ter sido liquidado ainda). Portão de alcance ANTES da leitura.
+  async get(actor: { tenantId: string; userId?: string }, processId: string): Promise<SettlementView> {
+    const { normalizedId } = await this.assertSettlementProcessScope(actor, processId);
     const view = await this.repository.getByProcess(actor.tenantId, normalizedId);
     if (!view) {
       throw new AuctionSettlementError(404, "SETTLEMENT_NOT_FOUND", "settlement_not_found", "No settlement has been distributed for this process.");
@@ -60,15 +81,9 @@ export class AuctionSettlementService {
   // — 1 tx atômica. Idempotente (2ª chamada devolve a existente). SEM transição de FSM (settlement é registro sobre
   // AUCTION_CLOSED). SEM PSP (pagamento manual/externo — PD-SIGN).
   async distribute(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<DistributeSettlementResult> {
-    const normalizedId = parseRequiredUuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) {
-      throw new AuctionSettlementError(404, "SETTLEMENT_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
-    if (this.accessScopes) {
-      const scope = await resolveActorAccessScope(this.accessScopes, { tenantId: actor.tenantId, userId: actor.userId ?? "" });
-      assertAuctionPickupScope(scope, process);
-    }
+    // Portão de alcance ANTES do estado/gate AUCTION_CLOSED e de todo o cálculo do saldo (I7). Sem leitor: 503; fora
+    // do alcance/inexistente: o MESMO 404 process_not_found. O repositório RE-VERIFICA o estado sob FOR UPDATE.
+    const { process, normalizedId } = await this.assertSettlementProcessScope(actor, processId);
     // Barra cedo (reason claro p/ a UI; o repo RE-VERIFICA sob FOR UPDATE via expectedFrom): a liquidação só ocorre em
     // AUCTION_CLOSED (ACTIVE_CUSTODY/AUCTIONED/DIRECT_RECYCLING → 409 settlement_wrong_state; a sucata não tem produto).
     if (process.status !== "AUCTION_CLOSED") {
@@ -169,7 +184,8 @@ export class AuctionSettlementService {
   // {phase:CLAIM}. NÃO redistribui (allocations do 14a intocadas — o saldo já foi alocado como OWNER_BALANCE). O corpo só
   // traz o recebedor MASCARADO (§2.8) — o gate não consome mais nada (o saldo é o resíduo já apurado).
   async claimBalance(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<SettlementCycleResult> {
-    const normalizedId = parseRequiredUuid(processId, "processId");
+    // Portão de alcance ANTES de validar o destinatário e de tocar a transição (a decisão de acesso precede o corpo).
+    const { normalizedId } = await this.assertSettlementProcessScope(actor, processId);
     const recipientRef = parseRecipientRef(body.claim_recipient_ref ?? body.claimRecipientRef ?? body.recipient_ref);
     const now = new Date();
     return this.repository.transitionBalanceAtomic("CLAIM", {
@@ -187,7 +203,8 @@ export class AuctionSettlementService {
   // + now>=owner_claim_expires_at → BALANCE_REVERTED_FUNSET + AUCTION_SETTLEMENT{phase:FUNSET_REVERSION}. É o ATO gated
   // (o disparo AUTOMÁTICO em D+5a — sweep — é Ω6). NÃO redistribui. MUTUAMENTE EXCLUSIVO com o claim (o gate garante).
   async revertToFunset(actor: { tenantId: string; userId?: string }, processId: string): Promise<SettlementCycleResult> {
-    const normalizedId = parseRequiredUuid(processId, "processId");
+    // Portão de alcance ANTES de tocar a transição de reversão (mesma verificação das demais portas).
+    const { normalizedId } = await this.assertSettlementProcessScope(actor, processId);
     const now = new Date();
     return this.repository.transitionBalanceAtomic("FUNSET_REVERSION", {
       tenantId: actor.tenantId,
@@ -224,6 +241,9 @@ export function createMemoryAuctionSettlementService(): AuctionSettlementService
     (tenantId, processId) => memoryCascadeClaim(tenantId, processId),
     (tenantId, processId, now, actorId) => charge.accrueProcess(tenantId, processId, now, actorId),
     (tenantId, processId, now) => charge.getReleaseChargeState(tenantId, processId, now),
+    // B-SEG-RECORTE-PATIO F04a: leitor de alcance EXPLÍCITO, como a versão Prisma — as quatro portas aplicam o
+    // recorte também em memória (quem atende o pátio só vê o saldo do seu alcance).
+    getMemoryUserAccessScopeStoreForTests(),
   );
 }
 

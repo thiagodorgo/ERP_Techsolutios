@@ -402,6 +402,9 @@ function settlementServiceWith(ports: Pick<AuctionPorts, "closeDailies" | "charg
     (tenantId: string, processId: string) => createMemoryChargeService().getCascadeExpenseClaim(tenantId, processId),
     ports.closeDailies ?? ((tenantId: string, processId: string, now: Date, actorId?: string) => charge.accrueProcess(tenantId, processId, now, actorId)),
     ports.chargeState ?? ((tenantId: string, processId: string, now: Date) => charge.getReleaseChargeState(tenantId, processId, now)),
+    // B-SEG-RECORTE-PATIO F04a: leitor de alcance explícito — o ator age pela ORGANIZAÇÃO (concessão semeada no
+    // cenário); só preparação, nenhuma asserção de diária/saldo muda.
+    getMemoryUserAccessScopeStoreForTests(),
   );
 }
 
