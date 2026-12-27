@@ -65,6 +65,12 @@ export class ImpoundPaymentLedgerService {
 }
 
 export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLedgerSnapshot {
+  const effectiveFrom = input.tariff.effectiveFrom?.getTime();
+  const chargeBusinessAt = input.chargeBusinessAt?.getTime();
+  if (!Number.isFinite(effectiveFrom) || !Number.isFinite(chargeBusinessAt) || effectiveFrom > chargeBusinessAt) {
+    throw new ImpoundPaymentLedgerError(422, "provider_tariff_not_configured", "No provider tariff is effective for this charge.");
+  }
+
   const platformMarginCents = calculatePlatformMarginCents(input.serviceDueCents, input.platformMarginPercentage);
   const gross = calculateStripeGrossUp({
     serviceDueCents: input.serviceDueCents,
