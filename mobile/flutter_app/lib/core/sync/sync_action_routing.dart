@@ -55,6 +55,7 @@ const syncActionRoutes = <String, SyncActionRoute>{
   WorkOrderSyncActionTypes.assign: SyncActionRoute.replay,
   WorkOrderSyncActionTypes.approvalRequest: SyncActionRoute.replay,
   WorkOrderSyncActionTypes.unableToStart: SyncActionRoute.replay,
+  WorkOrderSyncActionTypes.yardArrival: SyncActionRoute.replay,
   WorkOrderSyncActionTypes.towIntake: SyncActionRoute.replay,
   // Constante sem produtor no app.
   WorkOrderSyncActionTypes.evidenceAttach: SyncActionRoute.unroutable,
@@ -154,11 +155,14 @@ String syncUnroutableMessageFor(SyncAction action) {
   return syncUnroutableVersionMessage;
 }
 
-/// Pedido do técnico (aprovação ou "não iniciou") que espera o id de servidor de uma OS que nunca vai subir: a fila
+/// Pedido do técnico (aprovação ou "não iniciou") ou chegada ao pátio que espera o id de servidor de uma OS que nunca vai subir: a fila
 /// da organização não tem `work_order.create` com o mesmo `local_id`, ou toda criação com ele foi descartada. Criação
 /// ainda viva (`pending`, `syncing`, `failed`, `conflict`) ou enviada com sucesso → não é órfão.
 bool isOrphanFieldRequest(SyncAction action, Iterable<SyncAction> all) {
-  if (!_fieldRequestTypes.contains(action.type)) return false;
+  if (!_fieldRequestTypes.contains(action.type) &&
+      action.type != WorkOrderSyncActionTypes.yardArrival) {
+    return false;
+  }
   if (b103WorkOrderActionReadyForBackend(action)) return false;
   final localId = _nonEmpty(action.payload['local_id']);
   if (localId == null) return true;

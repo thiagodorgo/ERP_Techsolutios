@@ -63,10 +63,13 @@ export const WORK_ORDER_EVENTS = [
   // O app já traduz o primeiro ("Aprovação solicitada"); o segundo mostra a mensagem do evento. Sem migração (sem CHECK).
   "work_order_approval_requested",
   "work_order_unable_to_start",
+  // B-APP-PONTA-A-PONTA FP-3 — o guincheiro chegou ao pátio (`work_order.yard_arrival`). É registro: a situação da OS não
+  // muda, e a entrada do veículo no pátio continua sendo do operador, na web.
+  "work_order_yard_arrival",
 ] as const;
 
-/** B-SAN3-16 — o pedido do técnico pela fila do app, gravado por `WorkOrderService.recordFieldRequest`. */
-export type FieldRequestKind = "approval_request" | "unable_to_start";
+/** B-SAN3-16 — o pedido (ou registro) do técnico pela fila do app, gravado por `WorkOrderService.recordFieldRequest`. */
+export type FieldRequestKind = "approval_request" | "unable_to_start" | "yard_arrival";
 
 export type WorkOrderStatus = (typeof WORK_ORDER_STATUSES)[number];
 export type WorkOrderPriority = (typeof WORK_ORDER_PRIORITIES)[number];

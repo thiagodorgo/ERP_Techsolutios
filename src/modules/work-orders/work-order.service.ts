@@ -312,6 +312,11 @@ const DELIVERY_CHECKLIST_PENDING_HTTP_STATUS = 422;
 // NÃO seguram a OS. A cadeia reaberta não precisa de filtro: a versão substituída é terminal e a nova segura por si.
 const DELIVERY_BLOCKING_RUN_STATUSES: readonly string[] = ["in_progress"];
 
+// B-APP-PONTA-A-PONTA FP-3 — a ordem do campo é coleta concluída, depois chegada ao pátio. Coleta é a fase `collection`,
+// a genérica ou a vistoria anterior à fase (`null`), a mesma leitura do app (`fromServerRole`).
+const COLLECTION_RUN_ROLES: readonly (string | null)[] = ["collection", "generic", null];
+const CONCLUDED_RUN_STATUSES: readonly string[] = ["completed", "completed_with_divergence", "pending_acknowledgement"];
+
 type ServiceCatalogTypeInfo = { readonly serviceType: string | null; readonly requiresDestination: boolean; readonly opensCustody?: boolean } | null;
 
 export class WorkOrderService {
@@ -1730,6 +1735,17 @@ export class WorkOrderService {
     }
   }
 
+  // B-APP-PONTA-A-PONTA FP-3 — a OS tem coleta concluída? Sem a porta montada ou com a leitura falhando, a resposta é
+  // "não": a recusa é 422 e a mesma ação volta no passe seguinte do app.
+  private async hasConcludedCollectionRun(actor: WorkOrderActorContext, workOrder: WorkOrder): Promise<boolean> {
+    try {
+      const runs = await this.references.listChecklistRunPhases?.(actor, workOrder.id);
+      return (runs ?? []).some((run) => COLLECTION_RUN_ROLES.includes(run.role) && CONCLUDED_RUN_STATUSES.includes(run.status));
+    } catch {
+      return false;
+    }
+  }
+
   // §10.2.5 — pré-check da vistoria já ENVIADA ao técnico. Sem o porto montado a trava não existe (degrada
   // como as demais referências opcionais) — e é por isso que a suíte a exercita com o porto ligado.
   private async assertChecklistNotDispatched(
@@ -1947,6 +1963,10 @@ export class WorkOrderService {
    *  8. o evento, com metadados por lista fechada (§2.8: o ator vem do token, nunca do corpo) e o `approval_id`.
    * O status da OS NÃO muda. Devolve também quem atribuiu a OS por último (o destinatário do aviso do "não iniciou",
    * P8) e o motivo como ficou gravado (rotulado).
+   *
+   * B-APP-PONTA-A-PONTA FP-3 — a chegada ao pátio (`yard_arrival`) usa o mesmo caminho: sem motivo e sem aprovação, e com
+   * a coleta concluída como condição. As vistorias são lidas ANTES da unidade, para não abrir outra conexão com a trava
+   * tomada; a condição só é cobrada depois da repetição durável.
    */
   async recordFieldRequest(
     actor: WorkOrderActorContext,
@@ -1958,6 +1978,7 @@ export class WorkOrderService {
   ): Promise<FieldRequestOutcome> {
     const target = await this.getForMutation(actor, workOrderId);
     const eventType = FIELD_REQUEST_EVENT_TYPES[kind];
+    const collectionConcluded = kind !== "yard_arrival" || (await this.hasConcludedCollectionRun(actor, target));
     const outcome = await this.repository.runFieldRequestUnit(
       actor.tenantId,
       target.id,
@@ -1984,7 +2005,17 @@ export class WorkOrderService {
           );
         }
 
-        const approvalId = await effects.openApproval?.(target, parsed.reason, unit.approvals);
+        if (!collectionConcluded) {
+          throw new WorkOrderError(
+            422,
+            "WORK_ORDER_UNPROCESSABLE",
+            "collection_checklist_pending",
+            "Conclua a vistoria de coleta antes de registrar a chegada ao pátio.",
+          );
+        }
+
+        const reason = parsed.kind === "yard_arrival" ? "" : parsed.reason;
+        const approvalId = await effects.openApproval?.(target, reason, unit.approvals);
         await unit.createEvent({
           eventType,
           actorUserId: actor.userId,
@@ -2003,13 +2034,13 @@ export class WorkOrderService {
               : {
                   source: FIELD_REQUEST_SOURCE,
                   client_action_id: clientActionId,
-                  reason: parsed.reason,
-                  ...(parsed.note ? { note: parsed.note } : {}),
+                  ...(parsed.kind === "unable_to_start" ? { reason: parsed.reason } : {}),
+                  ...(parsed.kind === "unable_to_start" && parsed.note ? { note: parsed.note } : {}),
                   ...(parsed.occurredAt ? { occurred_at: parsed.occurredAt } : {}),
                 },
         });
 
-        return { workOrder: target, created: true, dispatcherUserId, reason: parsed.reason };
+        return { workOrder: target, created: true, dispatcherUserId, reason };
       },
     );
     // E13-04 — a OS sumiu entre o `getForMutation` e a trava (ou não é desta organização, sob RLS): 404, como o
@@ -3563,6 +3594,7 @@ export type TowIntakeCompletionOutcome = {
 const FIELD_REQUEST_EVENT_TYPES = {
   approval_request: "work_order_approval_requested",
   unable_to_start: "work_order_unable_to_start",
+  yard_arrival: "work_order_yard_arrival",
 } as const satisfies Record<FieldRequestKind, WorkOrderEventType>;
 
 const FIELD_REQUEST_SOURCE = "mobile_sync";
@@ -3597,6 +3629,10 @@ type ParsedFieldRequest =
       readonly reason: string;
       readonly note?: string;
       readonly occurredAt?: string;
+    }
+  | {
+      readonly kind: "yard_arrival";
+      readonly occurredAt?: string;
     };
 
 function parseFieldRequestBody(kind: FieldRequestKind, body: RawRecord): ParsedFieldRequest {
@@ -3610,6 +3646,7 @@ function parseFieldRequestBody(kind: FieldRequestKind, body: RawRecord): ParsedF
       requestedAt: deviceTime(deviceMetadata.requested_at),
     };
   }
+  if (kind === "yard_arrival") return { kind, occurredAt: deviceTime(deviceMetadata.occurred_at) };
   const reason = requiredFieldRequestText(body.reason, "reason", FIELD_REQUEST_LIMITS.unableReason);
   return {
     kind,
@@ -3663,6 +3700,7 @@ function isFieldRequestRecord(value: unknown): value is RawRecord {
 }
 
 function fieldRequestMessage(parsed: ParsedFieldRequest): string {
+  if (parsed.kind === "yard_arrival") return "Chegada ao pátio registrada pelo técnico.";
   return parsed.kind === "approval_request"
     ? `Aprovação solicitada pelo técnico: ${parsed.reason}`
     : `Não foi possível iniciar: ${parsed.reason}`;

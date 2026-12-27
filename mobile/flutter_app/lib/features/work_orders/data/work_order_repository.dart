@@ -95,6 +95,7 @@ const workOrderActionReferenceKeys = <String, Set<String>>{
   'work_order.approval_request': {'local_id', 'server_id'},
   'work_order.evidence_attach': {'local_id', 'server_id'},
   'work_order.unable_to_start': {'local_id', 'server_id'},
+  'work_order.yard_arrival': {'local_id', 'server_id'},
   'work_order.assign': {'local_id', 'server_id'},
   // B-LEG-M10-03b (R4) — a pré-entrada do guincheiro refere a OS por `work_order_id` (serverId real).
   'work_order.tow_complete_with_intake': {'work_order_id'},
@@ -719,6 +720,66 @@ class WorkOrderRepository extends ChangeNotifier {
       note: note,
     ),
   );
+
+  /// B-APP-PONTA-A-PONTA FP-3 — a chegada ao pátio que a pessoa da sessão já
+  /// registrou nesta OS (na fila ou enviada), ou `null`. Registro descartado na
+  /// tela Sincronização não conta: a pessoa pode registrar de novo.
+  Future<SyncAction?> yardArrival(String localId) async {
+    final actions = await _syncQueue.actionsForTenant(
+      _session.activeTenant.tenantId,
+    );
+    return actions
+        .where(
+          (a) =>
+              a.type == WorkOrderSyncActionTypes.yardArrival &&
+              a.payload['local_id'] == localId &&
+              a.payload['reported_by_user_id'] == _session.user.userId &&
+              !(a.status == SyncStatus.synced && a.lastErrorCode != null),
+        )
+        .firstOrNull;
+  }
+
+  /// Avisa quando a fila do aparelho muda (uma ação entrou, saiu ou falhou).
+  Stream<void> get queueChanges => switch (_syncQueue) {
+    final ObservableSyncQueue queue => queue.changes,
+    _ => const Stream<void>.empty(),
+  };
+
+  /// "Cheguei no pátio": guarda a chegada na fila do aparelho, com ou sem
+  /// internet. O segundo toque devolve a chegada já registrada.
+  Future<SyncAction> registerYardArrival(String localId) => _serial(() async {
+    final wo = findById(localId);
+    if (wo == null) throw StateError('WorkOrder $localId not found');
+    final registered = await yardArrival(localId);
+    if (registered != null) return registered;
+
+    final now = DateTime.now().toUtc();
+    final action = _actionFactory.create(
+      tenantId: _session.activeTenant.tenantId,
+      type: WorkOrderSyncActionTypes.yardArrival,
+      payload: {
+        'local_id': localId,
+        if (wo.serverId != null && wo.serverId!.trim().isNotEmpty)
+          'server_id': wo.serverId!.trim(),
+        'occurred_at': now.toIso8601String(),
+        'reported_by_user_id': _session.user.userId,
+      },
+    );
+    await _syncQueue.enqueue(action);
+    await _localStore.saveTimelineEvent(
+      WorkOrderTimelineEvent(
+        localId: _uuid.v4(),
+        workOrderLocalId: localId,
+        tenantId: _session.activeTenant.tenantId,
+        eventType: WorkOrderTimelineEventType.note,
+        occurredAt: now,
+        note: 'Chegada ao pátio registrada pelo técnico.',
+        actorUserId: _session.user.userId,
+      ),
+    );
+    notifyListeners();
+    return action;
+  });
 
   Future<WorkOrderMutationResult> _updateStatusLocked(
     String localId,
@@ -1355,6 +1416,18 @@ final workOrderRepositoryProvider = Provider<WorkOrderRepository>((ref) {
         },
   );
 });
+
+/// B-APP-PONTA-A-PONTA FP-3 — a chegada ao pátio registrada nesta OS (por
+/// `localId`), relida toda vez que a fila do aparelho muda.
+final yardArrivalProvider = FutureProvider.autoDispose
+    .family<SyncAction?, String>((ref, localId) {
+      final repository = ref.watch(workOrderRepositoryProvider);
+      final changes = repository.queueChanges.listen(
+        (_) => ref.invalidateSelf(),
+      );
+      ref.onDispose(changes.cancel);
+      return repository.yardArrival(localId);
+    });
 
 /// B-SAN3-13 (§2.3 ramos 4 e 5) — vistoria e materiais do prestador moram em tabelas de outros módulos, que este
 /// bloco só LÊ. Os stores são obtidos na hora (não no build do provider). Falha de leitura = RETÉM (fail-closed: na
