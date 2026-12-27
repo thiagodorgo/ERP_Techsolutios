@@ -115,7 +115,6 @@ export const PROVIDER_CATALOG: Readonly<Record<ProviderId, ProviderCatalogEntry>
     pendingHomologation: [
       "form_encoded_body",
       "idempotency_key_header",
-      "balance_transaction_refetch_for_fee",
       "confirmation_event_delay",
     ],
     webhookRegistrationMode: "manual",
