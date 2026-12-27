@@ -113,6 +113,11 @@ const chargeStateReady = async () => ({
   exigibleCount: 1,
 });
 
+// B-SEG-RECORTE-PATIO F04a: as quatro portas aplicam o recorte de alcance. Aqui o ciclo do saldo (claim/funset) é o
+// objeto, não o recorte (que vive em b-seg-recorte-f04a-auction.test.ts) — o ator age pela ORGANIZAÇÃO inteira; só
+// preparação das concessões, nenhuma asserção de estado/dinheiro muda.
+const orgScopeReader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+
 function makeService(attempts: readonly AuctionAttempt[]): AuctionSettlementService {
   return new AuctionSettlementService(
     getMemoryAuctionSettlementRepositoryForTests(),
@@ -121,6 +126,7 @@ function makeService(attempts: readonly AuctionAttempt[]): AuctionSettlementServ
     zeroClaim,
     closeDailiesOk,
     chargeStateReady,
+    orgScopeReader,
   );
 }
 

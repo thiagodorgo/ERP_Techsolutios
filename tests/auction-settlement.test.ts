@@ -132,6 +132,11 @@ const chargeStateReady = async () => ({
   exigibleCount: 1,
 });
 
+// B-SEG-RECORTE-PATIO F04a: as quatro portas da liquidação aplicam o recorte de alcance. Estes testes exercem a
+// LÓGICA financeira (não o recorte, que vive em b-seg-recorte-f04a-auction.test.ts), então o ator age pela
+// ORGANIZAÇÃO inteira — só preparação das concessões; nenhuma asserção de dinheiro/estado muda.
+const orgScopeReader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+
 // Serviço com portas controladas (attempts do leilão + claim item I), sobre o repo de settlement + impound de MEMÓRIA
 // REAIS (a cadeia hash é real). Isola a LÓGICA da distribuição; a corrida/atomicidade REAL = teste DB-gated.
 function makeService(status: ImpoundStatus, attempts: readonly AuctionAttempt[], cascadeClaim: SettlementCascadeClaimPort = zeroClaim): AuctionSettlementService {
@@ -142,6 +147,7 @@ function makeService(status: ImpoundStatus, attempts: readonly AuctionAttempt[],
     cascadeClaim,
     closeDailiesOk,
     chargeStateReady,
+    orgScopeReader,
   );
 }
 
@@ -243,6 +249,7 @@ test("leiloado: reparticao recusa antes de fechar diarias, com ou sem valor", as
       zeroClaim,
       async () => { closed = true; return closeDailiesOk(); },
       chargeStateReady,
+      orgScopeReader,
     );
     await assert.rejects(service.distribute({ tenantId }, processId, {}), is409("settlement_legacy_sale"));
     assert.equal(closed, false);

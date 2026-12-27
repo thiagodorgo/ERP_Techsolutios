@@ -36,7 +36,9 @@ test("T-F04a-DB/eligibility: a rota protege o processo antes da transição", as
     const b = await makeProcess(tenant, profile, yardB, "B");
     const other = await makeProcess(otherTenant, profileOther, yardOther, "C");
     const roleId = await one("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'tenant_admin','Admin F04a','TENANT') RETURNING id::text", tenant);
-    for (const key of ["auction:manage", "auction:record_result", "auction:appraise", "auction:reclaim", "impound:transition"]) {
+    // impound:read entra pelo corte 3 (T-F04a-DB/settlement): a porta GET .../auction/settlement o exige, e o admin
+    // sem concessão (noScope) precisa dele para ATRAVESSAR a trava de área e bater no portão do serviço (404 uniforme).
+    for (const key of ["auction:manage", "auction:record_result", "auction:appraise", "auction:reclaim", "impound:transition", "impound:read"]) {
       const permission = await ensurePermission(admin as never, key);
       await q("INSERT INTO role_permissions (role_id,permission_id) VALUES ($1::uuid,$2::uuid)", roleId, permission.id);
     }
@@ -162,6 +164,76 @@ test("T-F04a-DB/eligibility: a rota protege o processo antes da transição", as
       assert.ok([400, 409, 422].includes(organization.status), `${route} (organização): ${organization.status} ${JSON.stringify(organization.body)}`);
       assert.notEqual(organization.body.error?.reason, "process_not_found", `${route} (organização)`);
       assert.deepEqual(await actionSnapshot(), before, `${route}: a recusa de negócio com corpo {} não escreve`);
+    }
+
+    // ── T-F04a-DB/settlement (corte 3 · P-F04A-LIQUIDACAO-SEM-RECORTE): as QUATRO portas da liquidação (get,
+    // distribute, claim-balance, revert-funset) aplicam a MESMA verificação de processo e protegem o processo ANTES
+    // de ler a liquidação, calcular o saldo, validar o destinatário ou transitar o estado. As rotas estão na área
+    // FECHADA leilao-por-processo: HTTP com ator só-YARD recebe 403 area_needs_whole_company ANTES do serviço; o
+    // portão do serviço é medido por chamada DIRETA da fábrica de produção (papel sem superusuário/bypass) e por
+    // HTTP com admin sem concessão gravada (atravessa a trava como empresa-inteira e bate no portão → 404 uniforme).
+    // Fora do alcance ≡ outra organização ≡ id inexistente: o MESMO corpo, sem escrita em nenhuma tabela tocada.
+    const { createDefaultAuctionSettlementService } = await import("../src/modules/auction/auction.settlement.service.js");
+    const settlement = (await createDefaultAuctionSettlementService()) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const settlementDoors = [
+      { route: "settlement", method: "GET", door: "get" },
+      { route: "settlement", method: "POST", door: "distribute" },
+      { route: "settlement/claim-balance", method: "POST", door: "claimBalance" },
+      { route: "settlement/revert-funset", method: "POST", door: "revertToFunset" },
+    ] as const;
+    const directSettlement = async (door: string, id: string) => {
+      const who = { tenantId: tenant, userId: user };
+      try {
+        if (door === "get") await settlement.get(who, id);
+        else if (door === "distribute") await settlement.distribute(who, id, {});
+        else if (door === "claimBalance") await settlement.claimBalance(who, id, {});
+        else await settlement.revertToFunset(who, id);
+        return { status: 200, error: {} as Record<string, unknown> };
+      } catch (caught) {
+        const error = caught as { statusCode?: number; code?: string; reason?: string; message?: string };
+        return { status: error.statusCode ?? 500, error: { code: error.code, reason: error.reason, message: error.message } as Record<string, unknown> };
+      }
+    };
+    const httpSettlement = async (method: string, route: string, id: string, accessToken: string) => {
+      const response = await fetch(`${base}/api/v1/impound-processes/${id}/auction/${route}`, { method, headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" }, ...(method === "POST" ? { body: "{}" } : {}) });
+      return { status: response.status, body: (await response.json()) as { error?: { reason?: string } } };
+    };
+    const settlementSnapshot = async () => ({
+      settlements: await q("SELECT id::text,status,updated_at FROM settlements WHERE tenant_id = $1::uuid ORDER BY id", tenant),
+      allocations: await q("SELECT id::text,settlement_id::text,order_seq,amount FROM settlement_allocations WHERE tenant_id = $1::uuid ORDER BY id", tenant),
+      events: await q("SELECT id::text,process_id::text,type FROM custody_events WHERE tenant_id = $1::uuid ORDER BY id", tenant),
+    });
+    for (const { route, method, door } of settlementDoors) {
+      const before = await settlementSnapshot();
+      // HTTP · ator só-YARD (token): a área é FECHADA → 403 area_needs_whole_company antes do serviço.
+      const closed = await httpSettlement(method, route, a, token);
+      assert.equal(closed.status, 403, `${route}: ${JSON.stringify(closed.body)}`);
+      assert.equal(closed.body.error?.reason, "area_needs_whole_company", `${route}: trava por área`);
+      // HTTP · admin sem concessão (noScopeToken): atravessa a trava (admin=empresa inteira), o portão do serviço
+      // recusa → 404 process_not_found uniforme para pátio A, pátio B, outra organização e id inexistente.
+      const denied = await Promise.all([a, b, other, randomUUID()].map((id) => httpSettlement(method, route, id, noScopeToken)));
+      for (const result of denied) {
+        assert.equal(result.status, 404, `${route} (sem alcance): ${JSON.stringify(result.body)}`);
+        assert.equal(result.body.error?.reason, "process_not_found", route);
+        assert.deepEqual(result.body, denied[0]!.body, `${route}: sem alcance, sempre a mesma resposta`);
+      }
+      assert.deepEqual(await settlementSnapshot(), before, `${route}: pedidos recusados não escrevem`);
+      // Serviço DIRETO (fábrica de produção, papel sem bypass) · ator YARD A: pátio B, outra organização e
+      // inexistente = 404 process_not_found IDÊNTICOS; pátio A atravessa o portão (negócio, nunca process_not_found).
+      const outside = [await directSettlement(door, b), await directSettlement(door, other), await directSettlement(door, randomUUID())];
+      for (const result of outside) {
+        assert.equal(result.status, 404, `${door} (serviço, fora do pátio): ${JSON.stringify(result.error)}`);
+        assert.equal(result.error.reason, "process_not_found", door);
+        assert.deepEqual(result.error, outside[0]!.error, `${door}: pátio B, outra organização e inexistente idênticos`);
+      }
+      const own = await directSettlement(door, a);
+      assert.notEqual(own.error.reason, "process_not_found", `${door} (pátio A atravessa o portão): ${JSON.stringify(own.error)}`);
+      assert.deepEqual(await settlementSnapshot(), before, `${door}: recusas não escrevem`);
+      // HTTP · ORGANIZATION (orgToken): atravessa trava + portão; corpo {} recusa em negócio, nunca em alcance.
+      const organization = await httpSettlement(method, route, b, orgToken);
+      assert.notEqual(organization.body.error?.reason, "process_not_found", `${route} (organização): ${JSON.stringify(organization.body)}`);
+      assert.notEqual(organization.body.error?.reason, "area_needs_whole_company", `${route} (organização atravessa a trava)`);
+      assert.deepEqual(await settlementSnapshot(), before, `${route}: organização com corpo {} não escreve`);
     }
   } finally {
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
