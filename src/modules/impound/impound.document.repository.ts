@@ -1,11 +1,5 @@
 import { randomUUID } from "node:crypto";
 
-import {
-  ENTRY_INSPECTION_LOGO_RETENTION,
-  EXIT_DOCUMENT_LOGO_RETENTION,
-  type BranchDocumentLogoRetention,
-} from "../attachments/attachment.repository.js";
-
 import type {
   AuctionDocumentSubject,
   CreateDocumentPrintInput,
@@ -77,7 +71,19 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   }
 
   async createDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument> {
-    const row = createDocumentRecord(input);
+    const row: ImpoundProcessDocument = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      documentId: randomUUID(),
+      processId: input.processId,
+      documentType: input.documentType,
+      title: input.title,
+      version: 1,
+      reason: undefined,
+      payload: input.payload,
+      issuedBy: input.issuedBy,
+      issuedAt: new Date(),
+    };
     this.rows.push(row);
     return row;
   }
@@ -117,7 +123,19 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   }
 
   async createPrint(input: CreateDocumentPrintInput): Promise<ProcessDocumentPrintRecord> {
-    const row = createPrintRecord(input);
+    const row: ProcessDocumentPrintRecord = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      documentType: input.documentType,
+      partyId: input.partyId,
+      partyRole: input.partyRole,
+      partyRoleId: input.partyRoleId,
+      withPersonalData: input.withPersonalData,
+      printedBy: input.printedBy,
+      printedAt: new Date(),
+      versionedDocumentId: input.versionedDocumentId,
+    };
     this.prints.push(row);
     return row;
   }
@@ -127,88 +145,12 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   }
 
   async runInTransaction<T>(_tenantId: string, work: (tx: ImpoundDocumentTransaction) => Promise<T>): Promise<T> {
-    // Escritas ficam privadas até o callback completar. Uma falha não deixa documento órfão,
-    // e o descarte de uma transação não remove os dados de outra chamada concorrente.
-    const documents: ImpoundProcessDocument[] = [];
-    const prints: ProcessDocumentPrintRecord[] = [];
-    const logs: CreatePersonalDataAccessLogInput[] = [];
-    let commitInspection: (() => void) | undefined;
-    let commitLogo: (() => boolean) | undefined;
-    const stageLogo = async (tenantId: string, branchId: string, attachmentId: string, key: BranchDocumentLogoRetention) => {
-      const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
-      const attachments = getMemoryAttachmentRepositoryForTests();
-      const logo = await attachments.findById(tenantId, attachmentId);
-      if (logo?.status !== "stored" || logo.entityType !== "branch" || logo.entityId !== branchId) return false;
-      commitLogo = () => attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, key);
-      return true;
-    };
-    const assertEntryScope: ImpoundDocumentTransaction["assertEntryScope"] = async (actor, processId) => {
-      const [{ getMemoryImpoundRepositoryForTests }, { getMemoryUserAccessScopeStoreForTests }, scope] = await Promise.all([
-        import("./impound.service.js"), import("../core-saas/services/user-access-scope.service.js"),
-        import("../core-saas/access-scope/user-access-scope.js"),
-      ]);
-      const process = await getMemoryImpoundRepositoryForTests().findProcessById(actor.tenantId, processId);
-      const access = await scope.resolveEffectiveActorAccessScope(getMemoryUserAccessScopeStoreForTests(), actor);
-      if (!process || !scope.canAccessScopedResource(access, { yardId: process.yardId, authorityId: process.profileId })) {
-        const { ImpoundDocumentError } = await import("./impound.document.types.js");
-        throw new ImpoundDocumentError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
-      }
-    };
-    const result = await work({
-      assertEntryScope,
-      resolveEntryInspection: async (actor, processId) => {
-        await assertEntryScope(actor, processId);
-        const [
-          { getMemoryImpoundRepositoryForTests }, { coreSaasService }, { buildEntryInspectionPrint },
-          { getMemoryYardRepositoryForTests }, { getMemoryBranchRepositoryForTests },
-          { getMemoryImpoundChecklistLinkRepositoryForTests }, { getMemoryChecklistRepositoryForTests },
-          { getMemoryAttachmentRepositoryForTests },
-        ] = await Promise.all([
-          import("./impound.service.js"), import("../core-saas/core-saas-singleton.js"),
-          import("./impound.document-entry-print.js"), import("../yard/yard.service.js"),
-          import("../branches/branch.service.js"), import("./impound.checklist-link.service.js"),
-          import("../checklists/checklist.service.js"), import("../attachments/attachment.service.js"),
-        ]);
-        const source = getMemoryImpoundRepositoryForTests();
-        const prepared = await source.prepareInspectionVersionForDocument(actor.tenantId, processId);
-        const process = await source.findProcessById(actor.tenantId, processId);
-        if (!process) throw new Error("process disappeared while resolving document");
-        const issuerDisplayLabel = coreSaasService.getUserForTenant(actor.userId, actor.tenantId).name;
-        const attachments = getMemoryAttachmentRepositoryForTests();
-        const print = await buildEntryInspectionPrint(process, prepared.version.snapshot, {
-          yards: getMemoryYardRepositoryForTests(), branches: getMemoryBranchRepositoryForTests(),
-          checklistLinks: getMemoryImpoundChecklistLinkRepositoryForTests(),
-          checklists: getMemoryChecklistRepositoryForTests(), attachments,
-          retainLogo: (tenantId, branchId, attachmentId) =>
-            stageLogo(tenantId, branchId, attachmentId, ENTRY_INSPECTION_LOGO_RETENTION),
-        });
-        commitInspection = prepared.commit;
-        return { version: prepared.version, issuerDisplayLabel, print };
-      },
-      resolveExitDocument: async (actor, processId, documentType) => {
-        const [{ createMemoryProcessDocumentService }, { getMemoryImpoundRepositoryForTests }] = await Promise.all([
-          import("../parties/process-document.service.js"), import("./impound.service.js"),
-        ]);
-        const fields = await createMemoryProcessDocumentService().issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
-          stageLogo(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));
-        const process = await getMemoryImpoundRepositoryForTests().findProcessById(actor.tenantId, processId);
-        if (!process) throw new Error("process disappeared while resolving document");
-        return { fields, sourceVersion: process.custodySeqHead };
-      },
-      createVersionedDocument: async (input) => { const row = createDocumentRecord(input); documents.push(row); return row; },
-      createPrint: async (input) => { const row = createPrintRecord(input); prints.push(row); return row; },
-      createPersonalDataAccessLog: async (input) => { logs.push(input); },
+    // Memória: os arrays são os mesmos da instância — não há commit parcial; delegar é fiel à semântica.
+    return work({
+      createVersionedDocument: (input) => this.createDocument(input),
+      createPrint: (input) => this.createPrint(input),
+      createPersonalDataAccessLog: (input) => this.createPersonalDataAccessLog(input),
     });
-    if (commitLogo && !commitLogo()) {
-      const { ImpoundDocumentError } = await import("./impound.document.types.js");
-      const reason = commitInspection ? "inspection_logo_changed" : "exit_document_logo_changed";
-      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", reason, "O logo da filial mudou durante a emissão.");
-    }
-    commitInspection?.();
-    this.rows.push(...documents);
-    this.prints.push(...prints);
-    this.dataAccessLogs.push(...logs);
-    return result;
   }
 
   countDocumentVersionsForTests(): number {
@@ -264,17 +206,4 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.prints.length = 0;
     this.dataAccessLogs.length = 0;
   }
-}
-
-function createDocumentRecord(input: CreateImpoundDocumentInput): ImpoundProcessDocument {
-  return { id: randomUUID(), tenantId: input.tenantId, documentId: randomUUID(), processId: input.processId,
-    documentType: input.documentType, title: input.title, version: 1, reason: undefined,
-    payload: input.payload, issuedBy: input.issuedBy, issuedAt: new Date() };
-}
-
-function createPrintRecord(input: CreateDocumentPrintInput): ProcessDocumentPrintRecord {
-  return { id: randomUUID(), tenantId: input.tenantId, processId: input.processId,
-    documentType: input.documentType, partyId: input.partyId, partyRole: input.partyRole,
-    partyRoleId: input.partyRoleId, withPersonalData: input.withPersonalData, printedBy: input.printedBy,
-    printedAt: new Date(), versionedDocumentId: input.versionedDocumentId };
 }

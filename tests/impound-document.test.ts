@@ -18,21 +18,15 @@ import {
   type AuctionDocumentSubject,
   type ReleaseDocumentSubject,
 } from "../src/modules/impound/impound.document.types.js";
-import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 
-async function actor(): Promise<ImpoundActorContext> {
-  const user: ImpoundActorContext = {
-    tenantId: randomUUID(),
-    userId: randomUUID(),
-    roles: ["manager"],
-    permissions: ["impound:read", "release:process"],
+function actor(overrides: Partial<ImpoundActorContext> = {}): ImpoundActorContext {
+  return {
+    tenantId: overrides.tenantId ?? randomUUID(),
+    userId: overrides.userId ?? randomUUID(),
+    roles: overrides.roles ?? ["manager"],
+    permissions: overrides.permissions ?? ["impound:read", "release:process"],
   };
-  await getMemoryUserAccessScopeStoreForTests().replace({
-    tenantId: user.tenantId, userId: user.userId, actorUserId: user.userId,
-    scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
-  });
-  return user;
 }
 
 function setup() {
@@ -66,7 +60,7 @@ function effectiveSale(overrides: Partial<AuctionDocumentSubject> = {}): Auction
 
 test("documento: cria v1, lista, lê e reimprime o retrato congelado", async () => {
   const { service, repository } = setup();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
   repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
@@ -92,7 +86,7 @@ test("documento: cria v1, lista, lê e reimprime o retrato congelado", async () 
 
 test("documento: nova versão registra motivo e preserva a versão anterior (reimpressão do momento)", async () => {
   const { service, repository } = setup();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
   repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
@@ -119,7 +113,7 @@ test("documento: nova versão registra motivo e preserva a versão anterior (rei
 
 test("documento: nova versão SEM motivo é recusada (400)", async () => {
   const { service, repository } = setup();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
   repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
@@ -137,7 +131,7 @@ test("documento: nova versão SEM motivo é recusada (400)", async () => {
 
 test("documento: versões incrementam sem reescrever (1→2→3)", async () => {
   const { service, repository } = setup();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
   repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
@@ -159,8 +153,8 @@ test("documento: versões incrementam sem reescrever (1→2→3)", async () => {
 
 test("documento: cross-tenant não vaza (404)", async () => {
   const { service, repository } = setup();
-  const tenantA = await actor();
-  const tenantB = await actor();
+  const tenantA = actor();
+  const tenantB = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenantA.tenantId, processId);
   repository.registerCompletedReleaseForTests(tenantA.tenantId, processId, completedRelease());
@@ -195,7 +189,7 @@ test("allowlist: chave proibida é recusada pelo assertSafeDocumentPayload", () 
 
 test("documento: termo de liberação SEM liberação COMPLETED é recusado (409 process_not_released)", async () => {
   const { service, repository } = setup();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
 
@@ -207,7 +201,7 @@ test("documento: termo de liberação SEM liberação COMPLETED é recusado (409
 
 test("documento: recibo de pagamento é adiado até a quitação (M03-04) — PAYMENT_RECEIPT é recusado (400 invalid_document_type)", async () => {
   const { service, repository } = setup();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
   repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
@@ -220,7 +214,7 @@ test("documento: recibo de pagamento é adiado até a quitação (M03-04) — PA
 
 test("documento: termo do arrematante SEM rodada SOLD é recusado (409 auction_not_sold)", async () => {
   const { service, repository } = setup();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
 
@@ -232,7 +226,7 @@ test("documento: termo do arrematante SEM rodada SOLD é recusado (409 auction_n
 
 test("documento: termo do arrematante deriva winnerRef/soldAmount do servidor (cliente não injeta)", async () => {
   const { service, repository } = setup();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
   repository.registerEffectiveSaleForTests(tenant.tenantId, processId, effectiveSale());
@@ -253,7 +247,7 @@ test("documento: termo do arrematante deriva winnerRef/soldAmount do servidor (c
 
 test("documento: correção de versão também deriva do servidor (cliente não injeta valor)", async () => {
   const { service, repository } = setup();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
   repository.registerCompletedReleaseForTests(tenant.tenantId, processId, completedRelease());
@@ -275,7 +269,7 @@ test("documento: correção de versão também deriva do servidor (cliente não 
 
 test("QR: emitir e resolver devolvem o processId do ator; código é opaco e assinado", async () => {
   const { service, repository } = setup();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
 
@@ -294,7 +288,7 @@ test("QR: emitir e resolver devolvem o processId do ator; código é opaco e ass
 
 test("QR: emissão exige recurso escopado e não aceita mera existência booleana", async () => {
   const repository = new InMemoryImpoundDocumentRepository();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
   Object.assign(repository, {
@@ -312,7 +306,7 @@ test("QR: emissão exige recurso escopado e não aceita mera existência boolean
 
 test("QR: código adulterado é recusado (404) — assinatura", async () => {
   const { service, repository } = setup();
-  const tenant = await actor();
+  const tenant = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenant.tenantId, processId);
 
@@ -330,8 +324,8 @@ test("QR: código adulterado é recusado (404) — assinatura", async () => {
 
 test("QR: processo de outra organização vira 404 (nunca vaza existência)", async () => {
   const { service, repository } = setup();
-  const tenantA = await actor();
-  const tenantB = await actor();
+  const tenantA = actor();
+  const tenantB = actor();
   const processId = randomUUID();
   repository.registerProcessForTests(tenantA.tenantId, processId);
 

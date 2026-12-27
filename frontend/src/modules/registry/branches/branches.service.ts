@@ -71,9 +71,8 @@ export async function removeBranchLogo(context: BranchesApiContext, branchId: st
 }
 
 /** Prévia autenticada: o binário vem como blob (object URL de quem chama; nunca URL assinada/storage key). */
-export async function fetchBranchLogoObjectUrl(context: BranchesApiContext, branchId: string, attachmentId?: string): Promise<string> {
-  const query = attachmentId === undefined ? "" : `?attachmentId=${encodeURIComponent(attachmentId)}`;
-  const result = await apiBlobRequest(`/branches/${encodeURIComponent(branchId)}/logo${query}`, context);
+export async function fetchBranchLogoObjectUrl(context: BranchesApiContext, branchId: string): Promise<string> {
+  const result = await apiBlobRequest(`/branches/${branchId}/logo`, context);
   return URL.createObjectURL(result.blob);
 }
 

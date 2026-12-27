@@ -83,7 +83,7 @@ export class BranchController {
 
   async downloadLogo(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const file = await service.getLogoDownload(actor, readRouteParam(request.params.branchId), request.query.attachmentId);
+    const file = await service.getLogoDownload(actor, readRouteParam(request.params.branchId));
     return { file };
   }
 

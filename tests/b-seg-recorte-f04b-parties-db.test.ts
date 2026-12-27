@@ -155,8 +155,7 @@ if (!connectionString) {
     const ownIssue = await request(fixture.userA, "GET", `${root(fixture.a)}/driver-term`);
     assert.equal(ownIssue.status, 200, JSON.stringify(ownIssue.body));
     const ownPrint = await request(fixture.userA, "POST", `${root(fixture.a)}/driver-term/prints`, {});
-    assert.equal(ownPrint.status, 409, JSON.stringify(ownPrint.body));
-    assert.equal(ownPrint.body.error.reason, "versioned_document_required");
+    assert.equal(ownPrint.status, 201, JSON.stringify(ownPrint.body));
     const ownEnd = await request(fixture.userA, "POST", `/impound-processes/${fixture.a}/parties/${fixture.roleA}/end`, {});
     assert.equal(ownEnd.status, 200, JSON.stringify(ownEnd.body));
   });

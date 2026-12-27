@@ -1,12 +1,9 @@
 import type {
-  ExitDocumentIssue,
-  IssuedExitDocument,
   ExitDocumentPayload,
   ExitDocumentPrintList,
   ExitDocumentPrintRecord,
   ExitDocumentSlug,
   ExitDocumentType,
-  VersionedExitDocumentType,
 } from "./exit-documents.types";
 
 // B-LEG-M08-06b — leitura do contrato dos documentos de saída. Lê SÓ as chaves do contrato (allowlist): o que não está
@@ -81,9 +78,6 @@ export function adaptExitDocument(response: unknown): ExitDocumentPayload | null
       letterhead: {
         branchId: typeof letterhead.branchId === "string" && letterhead.branchId ? letterhead.branchId : null,
         hasLogo: letterhead.hasLogo === true,
-        ...(Object.hasOwn(letterhead, "logoAttachmentId")
-          ? { logoAttachmentId: text(letterhead, "logoAttachmentId").trim() || null }
-          : {}),
         address: text(letterhead, "address"),
         phone: text(letterhead, "phone"),
         email: text(letterhead, "email"),
@@ -131,43 +125,6 @@ export function adaptPrintList(response: unknown): ExitDocumentPrintList | null 
   const meta = readRecord(root.meta);
   const nextBefore = typeof meta?.nextBefore === "string" && meta.nextBefore ? meta.nextBefore : null;
   return { items, nextBefore };
-}
-
-/** Os termos que o servidor guarda ao emitir; a autorização de transporte ainda não tem retrato guardado. */
-export function isVersionedExitDocument(type: ExitDocumentType): type is VersionedExitDocumentType {
-  return type === "DRIVER_TERM" || type === "REPAIR_SHOP_TERM";
-}
-
-/** Um termo emitido: a folha sai do retrato guardado (`payload.documentFields`), nunca do cadastro de hoje. */
-function adaptIssue(row: Record<string, unknown>, documentType: VersionedExitDocumentType): ExitDocumentIssue | null {
-  const payload = adaptExitDocument({ data: readRecord(row.payload)?.documentFields });
-  const documentId = text(row, "documentId");
-  const issuedAt = text(row, "issuedAt");
-  if (!payload || payload.documentType !== documentType || !documentId || !issuedAt) return null;
-  return { documentId, documentType, issuedAt, payload };
-}
-
-/**
- * GET …/documents → os termos já emitidos deste tipo, do mais recente ao mais antigo. Emissão ilegível → null: a tela
- * mostra o erro; nunca a esconde nem a troca pelos dados de hoje. Cada `documentId` aparece uma vez, na última versão.
- */
-export function adaptIssuedDocuments(response: unknown, documentType: VersionedExitDocumentType): readonly ExitDocumentIssue[] | null {
-  const items = readRecord(response)?.items;
-  if (!Array.isArray(items)) return null;
-  const rows = items.map(readRecord).filter((row) => row?.documentType === documentType);
-  const issues = rows.map((row) => (row ? adaptIssue(row, documentType) : null));
-  if (issues.some((issue) => issue === null)) return null;
-  const sorted = (issues as ExitDocumentIssue[]).sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
-  return sorted.filter((issue, index) => sorted.findIndex((item) => item.documentId === issue.documentId) === index);
-}
-
-/** Resposta do POST …/issue-and-print (201): o retrato guardado e o registro da impressão. */
-export function adaptIssuedPrint(response: unknown, documentType: VersionedExitDocumentType): IssuedExitDocument | null {
-  const data = readRecord(readRecord(response)?.data);
-  const row = readRecord(data?.document);
-  const issue = row?.documentType === documentType ? adaptIssue(row, documentType) : null;
-  const record = adaptRecord(data?.print);
-  return issue && record ? { issue, record } : null;
 }
 
 const SERVER_ERROR_MESSAGES: Record<string, string> = {

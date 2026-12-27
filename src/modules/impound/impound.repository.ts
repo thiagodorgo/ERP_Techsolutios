@@ -2383,31 +2383,6 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { inspection: corrected, version, previous };
   }
 
-  // Prepara a versão original sem publicá-la antes de o termo e a impressão serem bem-sucedidos.
-  async prepareInspectionVersionForDocument(tenantId: string, processId: string): Promise<{
-    version: IntakeInspectionVersion;
-    commit: () => void;
-  }> {
-    const process = await this.findProcessById(tenantId, processId);
-    const inspection = await this.findInspectionByProcess(tenantId, processId);
-    if (!inspection?.completedAt) throw inspectionNotCompletedError();
-    const latest = (await this.listInspectionVersions(tenantId, processId)).at(-1);
-    const photos = latest ? [] : await this.listInspectionPhotos(tenantId, inspection.id);
-    const version: IntakeInspectionVersion = latest ?? {
-      id: randomUUID(), tenantId, processId, inspectionId: inspection.id, version: 1,
-      state: "ORIGINAL", snapshot: buildInspectionVersionSnapshot(inspection, photos),
-      authorId: inspection.completedBy, createdAt: new Date(),
-    };
-    return { version, commit: () => {
-      const current = this.inspections.get(processId);
-      const currentLatest = this.inspectionVersions.filter((v) => v.tenantId === tenantId && v.processId === processId).at(-1);
-      if (this.processes.get(processId) !== process || current !== inspection || currentLatest?.id !== latest?.id) {
-        throw new ImpoundError(409, "IMPOUND_INSPECTION_CONFLICT", "inspection_changed", "A vistoria foi alterada durante a emissão.");
-      }
-      if (!latest) this.inspectionVersions.push(version);
-    } };
-  }
-
   async listInspectionVersions(tenantId: string, processId: string): Promise<readonly IntakeInspectionVersion[]> {
     return this.inspectionVersions
       .filter((version) => version.tenantId === tenantId && version.processId === processId)

@@ -13,9 +13,6 @@ export const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
   AUCTION_COMMITMENT_TERM: "Termo de compromisso do arrematante",
   REPAIR_PRESENTATION_TERM: "Termo de reapresentação após reparo",
   JUDICIAL_RELEASE_TERM: "Termo de liberação judicial",
-  DRIVER_TERM: "Termo do condutor",
-  REPAIR_SHOP_TERM: "Termo da oficina",
-  ENTRY_INSPECTION_TERM: "Termo de vistoria de entrada",
 };
 
 // Débito (recebido, em aberto) e dinheiro da venda têm quem os vê decidido em separado (B-OPERADOR-VE-DEBITOS-LIBERACAO).
@@ -39,7 +36,7 @@ export function toImpoundDocumentDto(document: ImpoundProcessDocument, money: Do
 }
 
 export function toImpoundDocumentListDto(documents: readonly ImpoundProcessDocument[], money: DocumentMoneyVisibility = NO_MONEY) {
-  return { items: documents.map((document) => toListItem(document, money)) };
+  return { items: documents.map((document) => toImpoundDocumentDto(document, money)) };
 }
 
 export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | null, versions: readonly ImpoundProcessDocument[], money: DocumentMoneyVisibility = NO_MONEY) {
@@ -48,14 +45,8 @@ export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | nu
     documentType: latest?.documentType ?? null,
     documentTypeLabel: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
     title: latest?.title ?? null,
-    versions: versions.map((document) => toListItem(document, money)),
+    versions: versions.map((document) => toImpoundDocumentDto(document, money)),
   };
-}
-
-function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibility) {
-  const dto = toImpoundDocumentDto(document, money);
-  // Conteúdo de vistoria é restrito ao acesso individual autorizado, nunca à listagem.
-  return document.documentType === "ENTRY_INSPECTION_TERM" ? { ...dto, payload: null } : dto;
 }
 
 // B-LEG-M02-12 (12a) — §2.8: o registro de impressão NÃO leva dado pessoal (só ids, papel, quem/quando e o

@@ -5,8 +5,6 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { findActiveSoldRound } from "../auction/auction.repository.js";
 import type { AuctionAttempt, AuctionOutcome } from "../auction/auction.types.js";
 import { withTenantRls } from "../../database/rls.js";
-import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
-import { ENTRY_INSPECTION_LOGO_RETENTION, EXIT_DOCUMENT_LOGO_RETENTION } from "../attachments/attachment.repository.js";
 import { entryCorrectedNotice } from "./impound-billing-entry.js";
 import type { ImpoundDocumentRepository } from "./impound.document.repository.js";
 import type {
@@ -337,83 +335,9 @@ function mapDocument(record: {
   };
 }
 
-function prismaTransactionForwarders(executor: Prisma.TransactionClient): ImpoundDocumentTransaction {
+function prismaTransactionForwarders(executor: PrismaExecutor): ImpoundDocumentTransaction {
   const repo = new PrismaImpoundDocumentRepository(executor);
-  const attachments = new PrismaAttachmentRepository(executor);
-  const assertEntryScope: ImpoundDocumentTransaction["assertEntryScope"] = async (actor, processId) => {
-    const locked = await executor.$queryRawUnsafe<Array<{ yard_id: string | null; profile_id: string | null }>>(
-      'SELECT yard_id, profile_id FROM impound_processes WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE',
-      actor.tenantId, processId,
-    );
-    const { readEffectiveReachInTx } = await import("../core-saas/access-scope/effective-reach.js");
-    const { canAccessScopedResource } = await import("../core-saas/access-scope/user-access-scope.js");
-    const access = await readEffectiveReachInTx(executor, actor);
-    if (!locked[0] || !canAccessScopedResource(access, { yardId: locked[0].yard_id, authorityId: locked[0].profile_id })) {
-      const { ImpoundDocumentError } = await import("./impound.document.types.js");
-      throw new ImpoundDocumentError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
-  };
   return {
-    assertEntryScope,
-    resolveEntryInspection: async (actor, processId) => {
-      await assertEntryScope(actor, processId);
-      const [
-        { PrismaImpoundRepository }, { buildInspectionVersionSnapshot }, { buildEntryInspectionPrint },
-        { PrismaYardRepository }, { PrismaBranchRepository }, { PrismaImpoundChecklistLinkRepository },
-        { PrismaChecklistRepository },
-      ] = await Promise.all([
-        import("./impound-prisma.repository.js"), import("./impound.repository.js"),
-        import("./impound.document-entry-print.js"), import("../yard/yard-prisma.repository.js"),
-        import("../branches/branch-prisma.repository.js"), import("./impound.checklist-link-prisma.repository.js"),
-        import("../checklists/checklist-prisma.repository.js"),
-      ]);
-      const source = new PrismaImpoundRepository(executor);
-      const inspection = await source.findInspectionByProcess(actor.tenantId, processId);
-      if (!inspection?.completedAt) {
-        const { ImpoundDocumentError } = await import("./impound.document.types.js");
-        throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "inspection_not_completed", "A vistoria de entrada ainda não foi concluída.");
-      }
-      const issuer = await executor.user.findFirstOrThrow({
-        where: { tenant_id: actor.tenantId, id: actor.userId }, select: { name: true },
-      });
-      const versions = await source.listInspectionVersions(actor.tenantId, processId);
-      let version = versions.at(-1);
-      if (!version) {
-        const photos = await source.listInspectionPhotos(actor.tenantId, inspection.id);
-        const snapshot = buildInspectionVersionSnapshot(inspection, photos);
-        const row = await executor.intakeInspectionVersion.create({ data: {
-          tenant_id: actor.tenantId, process_id: processId, inspection_id: inspection.id,
-          version: 1, state: "ORIGINAL", snapshot: snapshot as unknown as Prisma.InputJsonValue,
-          author_id: inspection.completedBy ?? null,
-        } });
-        version = { id: row.id, tenantId: row.tenant_id, processId: row.process_id,
-          inspectionId: row.inspection_id, version: row.version, state: "ORIGINAL",
-          snapshot, authorId: row.author_id ?? undefined, createdAt: row.created_at };
-      }
-      const process = await source.findProcessById(actor.tenantId, processId);
-      if (!process) throw new Error("process disappeared while resolving document");
-      const print = await buildEntryInspectionPrint(process, version.snapshot, {
-        yards: new PrismaYardRepository(executor), branches: new PrismaBranchRepository(executor),
-        checklistLinks: new PrismaImpoundChecklistLinkRepository(executor),
-        checklists: new PrismaChecklistRepository(executor), attachments,
-        retainLogo: (tenantId, branchId, attachmentId) =>
-          attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, ENTRY_INSPECTION_LOGO_RETENTION),
-      });
-      return { version, issuerDisplayLabel: issuer.name, print };
-    },
-    resolveExitDocument: async (actor, processId, documentType) => {
-      // O status e o contador da cadeia só são lidos depois da trava da linha do processo.
-      const rows = await executor.$queryRawUnsafe<Array<{ custody_seq_head: number }>>(
-        'SELECT custody_seq_head FROM impound_processes WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE',
-        actor.tenantId, processId,
-      );
-      if (!rows[0]) throw new Error("process disappeared while resolving document");
-      const { buildTransactionalProcessDocumentService } = await import("../parties/process-document.service.js");
-      const service = await buildTransactionalProcessDocumentService(executor);
-      const fields = await service.issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
-        attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));
-      return { fields, sourceVersion: rows[0].custody_seq_head };
-    },
     createVersionedDocument: (input) => repo.createDocument(input),
     createPrint: (input) => repo.createPrint(input),
     createPersonalDataAccessLog: (input) => repo.createPersonalDataAccessLog(input),

@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { isVersionedExitDocument } from "./exit-documents.adapter";
-import { ExitDocumentError, getExitDocument, listExitDocumentPrints, listIssuedExitDocuments } from "./exit-documents.service";
-import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "./exit-documents.types";
+import { ExitDocumentError, getExitDocument, listExitDocumentPrints } from "./exit-documents.service";
+import type { ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "./exit-documents.types";
 
 // B-LEG-M08-06b — leituras do painel e da folha dos documentos de saída. Estados §7: carregando, pronto (lista vazia é
 // "pronto" com zero itens), acesso não permitido (403) e erro com "tentar de novo".
@@ -46,17 +45,9 @@ export function useExitDocumentPrints(context: ExitDocumentsApiContext | undefin
 
 export type ExitDocumentLoad =
   | { readonly status: "loading" }
-  /** `issues`: os termos já emitidos (o mais recente primeiro). Vazio → `payload` é a prévia com os dados de hoje. */
-  | { readonly status: "ready"; readonly payload: ExitDocumentPayload; readonly issues: readonly ExitDocumentIssue[] }
+  | { readonly status: "ready"; readonly payload: ExitDocumentPayload }
   | { readonly status: "forbidden" }
   | { readonly status: "error"; readonly message: string };
-
-/** Termo já emitido → o retrato guardado, sem ler os dados de hoje. Ainda não emitido → a prévia. */
-async function loadExitDocument(context: ExitDocumentsApiContext, processId: string, documentType: ExitDocumentType) {
-  const issues = isVersionedExitDocument(documentType) ? await listIssuedExitDocuments(context, processId, documentType) : [];
-  const payload = issues.length > 0 ? issues[0].payload : await getExitDocument(context, processId, documentType);
-  return payload ? { payload, issues } : null;
-}
 
 /** A carga de um documento de saída (o que a folha imprime). */
 export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType) {
@@ -70,10 +61,10 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
     }
     let cancelled = false;
     setLoad({ status: "loading" });
-    loadExitDocument(context, processId, documentType)
-      .then((loaded) => {
+    getExitDocument(context, processId, documentType)
+      .then((payload) => {
         if (cancelled) return;
-        setLoad(loaded ? { status: "ready", ...loaded } : { status: "error", message: "O documento não está disponível neste ambiente." });
+        setLoad(payload ? { status: "ready", payload } : { status: "error", message: "O documento não está disponível neste ambiente." });
       })
       .catch((error: unknown) => {
         if (cancelled) return;

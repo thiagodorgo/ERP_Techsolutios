@@ -30,7 +30,6 @@ import {
 import type { ProcessPartyRole } from "./process-party.types.js";
 
 type Raw = Record<string, unknown>;
-type RetainLogo = (tenantId: string, branchId: string, attachmentId: string) => Promise<boolean>;
 
 // B-LEG-M08-06b — leitores do portão e do envelope do impresso. O formato é o de `ReleaseTermReaders`
 // (src/modules/release/release.types.ts), de onde o modo Prisma os reusa; o modo memória falha FECHADO (sem
@@ -108,11 +107,10 @@ export class ProcessDocumentService {
     processId: string,
     documentType: ExitDocumentType,
     query: Raw,
-    retainLogo?: RetainLogo,
   ): Promise<ExitDocumentPayload> {
     const resolution = await this.resolve(actor, processId, documentType, query);
     const issuedAt = new Date();
-    const print = await this.readPrintEnvelope(actor.tenantId, resolution.process, issuedAt, retainLogo);
+    const print = await this.readPrintEnvelope(actor.tenantId, resolution.process, issuedAt);
     if (resolution.party && resolution.personal) {
       await this.logPersonalAccess(actor, resolution.party.id);
     }
@@ -125,19 +123,15 @@ export class ProcessDocumentService {
     });
   }
 
-  // A autorização de transporte continua registrando a impressão por esta rota.
-  // Os termos exigem a emissão versionada, com retrato e impressão na mesma transação.
+  // POST /impound-processes/:id/exit-documents/:documentType/prints — re-executa TODAS as guardas do
+  // GET (inclusive o cabeçalho e o pátio do impresso) e só então faz UM insert. A tela chama esta rota
+  // ANTES de window.print(): sem 201 não imprime.
   async registerPrint(
     actor: PartyActor,
     processId: string,
     documentType: ExitDocumentType,
     body: Raw,
   ): Promise<ProcessDocumentPrint> {
-    if (documentType !== "TRANSPORT_AUTHORIZATION") {
-      await this.requireProcess(actor, processId);
-      throw new PartyError(409, "DOCUMENT_VERSION_REQUIRED", "versioned_document_required",
-        "Emita e imprima este termo pela nova rota de emissão (issue-and-print).");
-    }
     const resolution = await this.resolve(actor, processId, documentType, body);
     await this.readPrintEnvelope(actor.tenantId, resolution.process, new Date());
     const record = toPrintRecord({
@@ -211,12 +205,7 @@ export class ProcessDocumentService {
   // O envelope do impresso (ERRATA-R2 2), lido do MESMO tenant depois do portão, com as fontes do termo de
   // liberação (release.service.ts getTerm) e sem exigir liberação ativa. Pátio ou filial não resolvidos ⇒ 404
   // antes de registrar ou imprimir; valor opcional ausente ⇒ "" (o papel deixa a célula vazia).
-  private async readPrintEnvelope(
-    tenantId: string,
-    process: ImpoundProcess,
-    issuedAt: Date,
-    retainLogo?: RetainLogo,
-  ): Promise<ExitDocumentPrintEnvelope> {
+  private async readPrintEnvelope(tenantId: string, process: ImpoundProcess, issuedAt: Date): Promise<ExitDocumentPrintEnvelope> {
     if (!this.readers) {
       throw new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
     }
@@ -231,16 +220,11 @@ export class ProcessDocumentService {
     const address = branch
       ? joinAddress(branch.street, branch.number, branch.district, branch.city, branch.state)
       : joinAddress(yard.street, yard.addressNumber, yard.addressNeighborhood, yard.addressCity, yard.addressState);
-    const branchLogoId = branch?.logoAttachmentId;
-    const logoAttachmentId = retainLogo
-      ? (branch && branchLogoId && await retainLogo(tenantId, branch.id, branchLogoId) ? branchLogoId : null)
-      : undefined;
     return {
       issuer: { legalName: legalParty?.displayName ?? "", document: legalParty?.documentKey ?? "" },
       letterhead: {
         branchId: branch?.id ?? null,
-        hasLogo: logoAttachmentId === undefined ? Boolean(branchLogoId) : logoAttachmentId !== null,
-        ...(logoAttachmentId !== undefined ? { logoAttachmentId } : {}),
+        hasLogo: Boolean(branch?.logoAttachmentId),
         address,
         phone: (branch ?? yard).phone ?? "",
         email: branch ? branch.companyEmail ?? "" : yard.email ?? "",
@@ -384,29 +368,4 @@ export async function buildPrismaProcessDocumentService(client: import("@prisma/
     },
     new ImpoundService(impound, undefined, scopeReader),
   );
-}
-
-// Usa exatamente o serviço M08-06, mas com TODOS os leitores no executor da emissão já aberta.
-// A guarda de escopo canônica é a mesma do wrapper RLS, sem transação aninhada.
-export async function buildTransactionalProcessDocumentService(tx: import("@prisma/client").Prisma.TransactionClient): Promise<ProcessDocumentService> {
-  const [
-    { PrismaProcessDocumentPrintRepository }, { PrismaImpoundRepository }, { PrismaReleaseRepository },
-    { resolveCanonicalUserAccessScopes }, { PrismaYardRepository }, { PrismaBranchRepository },
-    { PrismaVehicleTypeRepository }, { PrismaPartyRepository },
-  ] = await Promise.all([
-    import("./process-document-prisma.repository.js"), import("../impound/impound-prisma.repository.js"),
-    import("../release/release-prisma.repository.js"), import("../core-saas/repositories/user-access-scope.repository.js"),
-    import("../yard/yard-prisma.repository.js"), import("../branches/branch-prisma.repository.js"),
-    import("../vehicle-types/vehicle-types-prisma.repository.js"), import("./party-prisma.repository.js"),
-  ]);
-  const accessScopes: UserAccessScopeReader = {
-    listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId),
-  };
-  const impound = new PrismaImpoundRepository(tx);
-  const branches = new PrismaBranchRepository(tx);
-  return new ProcessDocumentService(new PrismaProcessDocumentPrintRepository(tx), impound,
-    new PrismaReleaseRepository(tx), {
-      accessScopes, yards: new PrismaYardRepository(tx), branches,
-      vehicleTypes: new PrismaVehicleTypeRepository(tx), parties: new PrismaPartyRepository(tx),
-    }, new ImpoundService(impound, undefined, accessScopes, undefined, undefined, branches));
 }

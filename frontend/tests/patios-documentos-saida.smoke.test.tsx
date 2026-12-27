@@ -2,7 +2,6 @@
 // Condutor e Termo da Oficina) no MOLDE do sistema velho (D-DONO-0512-IMPRESSOS-IGUAL-LEGADO), SEM pessoa (decisão do
 // dono de 12/12). Oráculo: `tests/fixtures/impressos/exit-documents.json`, transcrito do fonte do velho (jsPDF A4 em pt),
 // independente dos componentes. Prende a SEQUÊNCIA inteira (logo, textos e formas na ordem de desenho do velho), a
-// Desde o B-LEG-M02-12, os dois termos saem em português corrigido e com o texto corrido justificado (dono, 16/12).
 // GEOMETRIA (x/y da linha de base, corpo e peso de cada texto; retângulos e réguas), o TEXTO fixo byte a byte, as linhas
 // em branco e os valores variáveis. Todos os dados são fictícios (repositório público).
 
@@ -18,7 +17,6 @@ const dom = installMiniDom();
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ExitDocumentSheet } = await import("../src/modules/patios/processes/components/documents/ExitDocumentPrint");
-const { textWidth } = await import("../src/lib/metrica-helvetica");
 const { adaptExitDocument } = await import("../src/modules/patios/processes/exit-documents.adapter");
 
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
@@ -28,9 +26,8 @@ const h = React.createElement;
 // ================================================ Oráculo (fixture) ================================================
 
 type Elemento = { campo: string; x: number; y: number; size: number; bold: boolean; text?: string; legado?: string };
-type Paragrafo = { campo: string; x: number; y: number; size: number; largura: number; text?: string };
 type Forma = { forma: string; tipo: "rect" | "line"; x?: number; y?: number; width?: number; height?: number; radius?: number; x1?: number; y1?: number; x2?: number; y2?: number };
-type Documento = { linhas: string; sequencia: string[]; logo: { x: number; y: number; width: number; height: number }; elementos: Elemento[]; paragrafos?: Paragrafo[]; formas: Forma[] };
+type Documento = { linhas: string; sequencia: string[]; logo: { x: number; y: number; width: number; height: number }; elementos: Elemento[]; formas: Forma[] };
 type Fixture = {
   page: { widthPt: number; heightPt: number };
   textFillGray: number;
@@ -90,9 +87,8 @@ function folha(root: MiniDomNode, slug: string): MiniDomElement {
 
 /** A sequência de desenho da folha: logo, textos (`data-campo`) e formas (`data-forma`), na ordem do documento. */
 function sequencia(svg: MiniDomElement): string[] {
-  return all(svg, (el) => (el.localName === "image" && el.getAttribute("data-branch-logo") !== null) || el.getAttribute("data-campo") !== null || el.getAttribute("data-paragrafo") !== null || el.getAttribute("data-forma") !== null).map((el) => {
+  return all(svg, (el) => (el.localName === "image" && el.getAttribute("data-branch-logo") !== null) || el.getAttribute("data-campo") !== null || el.getAttribute("data-forma") !== null).map((el) => {
     if (el.localName === "image") return "logo";
-    if (el.getAttribute("data-paragrafo") !== null) return `paragrafo:${el.getAttribute("data-paragrafo")}`;
     const campo = el.getAttribute("data-campo");
     return campo !== null ? `campo:${campo}` : `forma:${el.getAttribute("data-forma")}`;
   });
@@ -114,23 +110,6 @@ function assertElemento(el: MiniDomElement, spec: Elemento, expected: string, wh
   assert.equal(el.getAttribute("fill")?.toLowerCase(), GRAY, `${where}: cinza ${FIX.textFillGray}`);
 }
 
-/** As linhas de um parágrafo justificado, na ordem. */
-function linhas(svg: MiniDomElement, key: string, where: string): MiniDomElement[] {
-  const found = all(svg, (el) => el.getAttribute("data-paragrafo") === key);
-  assert.equal(found.length, 1, `${where}/${key}: um parágrafo`);
-  return all(found[0], (el) => el.localName === "text");
-}
-
-function assertParagrafo(svg: MiniDomElement, spec: Paragrafo, expected: string, where: string) {
-  const lines = linhas(svg, spec.campo, where);
-  // O espaço que não quebra só segura palavras juntas; o texto lido é o mesmo.
-  assert.equal(lines.map((line) => text(line)).join(" ").replace(/\u00a0/g, " "), expected, `${where}/${spec.campo}: texto`);
-  lines.forEach((line, index) => {
-    assert.deepEqual([num(line, "x"), num(line, "y"), num(line, "font-size")], [spec.x, spec.y + index * 20, spec.size], `${where}/${spec.campo}: linha ${index + 1} no molde`);
-    assert.equal(line.getAttribute("fill")?.toLowerCase(), GRAY, `${where}/${spec.campo}: cinza ${FIX.textFillGray}`);
-  });
-}
-
 /** O molde inteiro do tipo: sequência, página, logo, cada texto e cada forma, no oráculo. */
 function assertMolde(root: MiniDomNode, slug: string, esperado: Record<string, string>) {
   const doc = FIX.documentos[slug];
@@ -147,7 +126,6 @@ function assertMolde(root: MiniDomNode, slug: string, esperado: Record<string, s
     assert.equal(typeof value, "string", `${slug}/${spec.campo}: o oráculo tem o valor`);
     assertElemento(campo(svg, spec.campo, slug), spec, value, `${slug}/${spec.campo}`);
   }
-  for (const spec of doc.paragrafos ?? []) assertParagrafo(svg, spec, spec.text ?? esperado[spec.campo], slug);
   for (const forma of doc.formas) {
     const found = all(svg, (el) => el.getAttribute("data-forma") === forma.forma);
     assert.equal(found.length, 1, `${slug}/forma ${forma.forma}: uma forma`);
@@ -172,12 +150,10 @@ test("T-F1 os três impressos seguem os campos variáveis do molde", async () =>
   const esperado = FIX.casos.exemplo.esperado;
   for (const slug of Object.keys(FIX.documentos)) {
     const variaveis = FIX.documentos[slug].elementos.filter((spec) => spec.legado !== undefined);
-    const paragrafos = (FIX.documentos[slug].paragrafos ?? []).filter((spec) => spec.text === undefined);
-    assert.deepEqual([...variaveis, ...paragrafos].map((spec) => spec.campo).sort(), Object.keys(esperado[slug]).sort(), `${slug}: todo campo variável do velho tem valor no oráculo`);
+    assert.deepEqual(variaveis.map((spec) => spec.campo).sort(), Object.keys(esperado[slug]).sort(), `${slug}: todo campo variável do velho tem valor no oráculo`);
     const view = await renderSheet(slug);
     const svg = folha(view.container, slug);
     for (const spec of variaveis) assertElemento(campo(svg, spec.campo, slug), spec, esperado[slug][spec.campo], `${slug}/${spec.campo}`);
-    for (const spec of paragrafos) assertParagrafo(svg, spec, esperado[slug][spec.campo], slug);
     await view.unmount();
   }
 
@@ -276,84 +252,4 @@ test("T-F10-IMP três impressos reproduzem o legado campo a campo", async () => 
   const oficina = folha(semLogo.container, "termo-oficina");
   assert.deepEqual(sequencia(oficina), FIX.documentos["termo-oficina"].sequencia.filter((token) => token !== "logo"), "sem logo, só o logo sai");
   await semLogo.unmount();
-});
-
-// ================================================ B-LEG-M02-12 ================================================
-
-const TERMOS = ["termo-condutor", "termo-oficina"] as const;
-const MARGEM_DIREITA = 565.28;
-const NOME_COMPRIDO = "Companhia Metropolitana Fictícia de Remoção, Guarda e Gestão de Pátios Veiculares do Interior e do Litoral Limitada";
-const comprido = (data: Record<string, any>) => {
-  data.print.issuer.legalName = NOME_COMPRIDO;
-  data.print.letterhead.address = "Avenida Presidente Fictício de Albuquerque e Vasconcelos, 12345 - Jardim das Palmeiras Imperiais do Norte - São José dos Exemplos - SP";
-  data.print.yard.name = "Pátio Regional Integrado de Veículos Apreendidos da Zona Norte e Municípios Vizinhos";
-  data.print.yard.street = "Rodovia Governador Fictício de Almeida Prado e Silva, quilômetro 123";
-  data.print.yard.neighborhood = "Distrito Industrial Presidente Exemplo";
-  data.process.vehicleBrand = "Marca Fictícia Internacional";
-  data.process.vehicleModel = "Modelo Exemplo Cabine Dupla Turbo Diesel 4x4 Automática";
-};
-type Medida = { texto: string; x: number; y: number; size: number; largura: number; espaco: number };
-function medidas(svg: MiniDomElement, match: (el: MiniDomElement) => boolean): Medida[] {
-  return all(svg, (el) => el.localName === "text" && match(el)).flatMap((el) => {
-    const spans = all(el, (child) => child.localName === "tspan");
-    return (spans.length ? spans : [el]).map((node) => {
-      const texto = text(node).trimEnd();
-      const size = num(el, "font-size");
-      const espaco = Number(el.getAttribute("word-spacing") ?? 0);
-      return { texto, x: num(node, "x"), y: num(node, "y"), size, espaco, largura: textWidth(texto, size, el.getAttribute("font-weight") === "bold") + espaco * (texto.match(/[ \u00a0]/g)?.length ?? 0) };
-    });
-  });
-}
-
-test("T-12T-06 texto corrido justificado, sem esticar linha com campo em branco", async () => {
-  for (const patch of [undefined, comprido]) {
-    for (const slug of TERMOS) {
-      const view = await renderSheet(slug, patch);
-      const svg = folha(view.container, slug);
-      let justificadas = 0;
-      for (const paragrafo of all(svg, (el) => el.getAttribute("data-paragrafo") !== null)) {
-        const lines = medidas(paragrafo, () => true);
-        lines.forEach((line, index) => {
-          if (line.texto.includes("_") || index === lines.length - 1) return assert.equal(line.espaco, 0, `${slug}: "${line.texto}" não estica`);
-          justificadas += 1;
-          assert.ok(Math.abs(line.x + line.largura - MARGEM_DIREITA) < 0.1, `${slug}: "${line.texto}" chega à margem (${line.x + line.largura})`);
-        });
-      }
-      assert.ok(justificadas >= 3, `${slug}: há linhas justificadas (${justificadas})`);
-      await view.unmount();
-    }
-  }
-});
-
-test("T-12T-07 nome comprido fica em uma página, dentro das margens e sem sobrepor", async () => {
-  for (const slug of TERMOS) {
-    const view = await renderSheet(slug, comprido);
-    const svg = folha(view.container, slug);
-    const lines = medidas(svg, () => true).filter((line) => line.texto);
-    for (const line of lines) {
-      assert.ok(line.x + line.largura <= MARGEM_DIREITA + 0.5, `${slug}: "${line.texto}" passa da margem (${line.x + line.largura})`);
-      assert.ok(line.y <= 820, `${slug}: "${line.texto}" dentro da página`);
-    }
-    for (const a of lines) for (const b of lines) {
-      if (a === b || b.y < a.y || (a.y === b.y && lines.indexOf(a) > lines.indexOf(b))) continue;
-      const cruza = a.x < b.x + b.largura && b.x < a.x + a.largura;
-      assert.equal(cruza && b.y - a.y < b.size * 0.9, false, `${slug}: "${a.texto}" e "${b.texto}" se sobrepõem`);
-    }
-    const inteiro = text(svg).replace(/\s+/g, " ");
-    assert.ok(inteiro.includes(NOME_COMPRIDO), `${slug}: a razão social sai inteira no timbre`);
-    if (slug === "termo-oficina") assert.ok(Math.max(...medidas(svg, (el) => el.getAttribute("data-campo") === "local_data").map((line) => line.y)) < 690, "a data fica acima da caixa do carimbo");
-    await view.unmount();
-  }
-});
-
-test("T-12T-08 os erros de português do velho não voltam", async () => {
-  for (const slug of TERMOS) {
-    const view = await renderSheet(slug);
-    const inteiro = text(folha(view.container, slug));
-    for (const erro of [/aos órgão /, /Transito/, /exclusivamente para o guincho/, /acima, sujeita-me a/, /ciente que/, /estarmos cientes/, /proprietário, caracterizará/, /de Dezembro/, /, vem por meio/]) assert.doesNotMatch(inteiro, erro, `${slug}: ${erro}`);
-    await view.unmount();
-  }
-  const primeiroDia = await renderSheet("termo-condutor", (data) => { data.print.issuedDateLong = "1 de Março de 2027"; });
-  assert.equal(text(campo(folha(primeiroDia.container, "termo-condutor"), "local_data", "data")), "Cidade Exemplo, em 1º de março de 2027.");
-  await primeiroDia.unmount();
 });

@@ -13,11 +13,6 @@ import {
   type CustodyDocumentType,
 } from "./attachment.types.js";
 import {
-  assertAttachmentNotRetained,
-  ENTRY_INSPECTION_LOGO_RETENTION,
-  EXIT_DOCUMENT_LOGO_RETENTION,
-  type BranchDocumentLogoRetention,
-  RECEIPT_LOGO_RETENTION,
   assertManualFiscalAttachmentCapacity,
   assertManualFiscalAttachmentStatus,
   attachmentSupportsRelease,
@@ -168,26 +163,11 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
   // B-LEG-M03-04b (F2b) — marca de retenção do logo congelado no recibo, por PK e NA transação do chamador.
   // MERGE de chave (`metadata || jsonb`): description/documentType e demais chaves ficam intactos. Só anexo vivo e
   // armazenado é retido; 0 linha ⇒ false (o recibo sai sem logo). Sem varredura de receipt_snapshot.
-  markRetainedForManualSettlementReceipt(tenantId: string, attachmentId: string): Promise<boolean> {
-    return this.markPrintedLogoRetained(tenantId, attachmentId, RECEIPT_LOGO_RETENTION);
-  }
-
-  markRetainedForBranchDocument(tenantId: string, branchId: string, attachmentId: string, key: BranchDocumentLogoRetention): Promise<boolean> {
-    return this.markPrintedLogoRetained(tenantId, attachmentId, key,
-      Prisma.sql`AND entity_type = 'branch' AND entity_id = ${branchId}::uuid`);
-  }
-
-  private async markPrintedLogoRetained(
-    tenantId: string,
-    attachmentId: string,
-    key: typeof RECEIPT_LOGO_RETENTION | BranchDocumentLogoRetention,
-    target = Prisma.empty,
-  ): Promise<boolean> {
+  async markRetainedForManualSettlementReceipt(tenantId: string, attachmentId: string): Promise<boolean> {
     const updated = await this.client.$executeRaw`
       UPDATE attachments
-         SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(${key}::text, true)
-       WHERE tenant_id = ${tenantId}::uuid AND id = ${attachmentId}::uuid AND deleted_at IS NULL AND status = 'stored'
-             ${target}`;
+         SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"retainedForManualSettlementReceipt": true}'::jsonb
+       WHERE tenant_id = ${tenantId}::uuid AND id = ${attachmentId}::uuid AND deleted_at IS NULL AND status = 'stored'`;
     return updated === 1;
   }
 
@@ -243,20 +223,10 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
     }
     // Delete LÓGICO (RN-ANEXO-05): carimba deleted_at; a row persiste mas some dos reads.
     const deletedAt = new Date();
-    // A marca pode ter sido gravada após o serviço ler o anexo. O UPDATE decide junto com a exclusão,
-    // na mesma linha que a emissão trava ao marcar o logo, antes de o chamador poder apagar o blob.
-    const removed = await this.client.$executeRaw`
-      UPDATE attachments SET deleted_at = ${deletedAt}
-      WHERE tenant_id = ${tenantId}::uuid AND id = ${attachmentId}::uuid AND deleted_at IS NULL
-        AND (metadata -> ${RECEIPT_LOGO_RETENTION}::text) IS DISTINCT FROM 'true'::jsonb
-        AND (metadata -> ${ENTRY_INSPECTION_LOGO_RETENTION}::text) IS DISTINCT FROM 'true'::jsonb
-        AND (metadata -> ${EXIT_DOCUMENT_LOGO_RETENTION.DRIVER_TERM}::text) IS DISTINCT FROM 'true'::jsonb
-        AND (metadata -> ${EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM}::text) IS DISTINCT FROM 'true'::jsonb`;
-    if (removed !== 1) {
-      const remaining = await this.findById(tenantId, attachmentId);
-      if (remaining) assertAttachmentNotRetained(remaining);
-      return undefined;
-    }
+    await this.client.attachment.updateMany({
+      where: { tenant_id: tenantId, id: attachmentId, deleted_at: null },
+      data: { deleted_at: deletedAt },
+    });
     if (custodyDocumentType) {
       await syncCustodyDocumentReleaseRequirements(this.client, {
         tenantId,
