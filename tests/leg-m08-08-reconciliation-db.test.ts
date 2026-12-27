@@ -47,7 +47,7 @@ if (!connectionString) {
       assert.equal(first.length, 1);
       assert.match(first[0]!.reason, /ve_prop_cpfcnpj/);
       assert.match(first[0]!.reason, /ve_condutor_cpf/);
-      assert.equal(first[0]!.reason.split("\n").length, 2);
+      assert.equal(first[0]!.reason.split(";").length, 2);
       await applyLegacyM08People(input);
       const replay = await read();
       assert.equal(replay.length, 1);
