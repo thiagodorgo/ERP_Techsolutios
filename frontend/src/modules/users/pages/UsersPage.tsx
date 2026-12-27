@@ -855,10 +855,10 @@ export function UsersPage() {
           onClose={() => setInvited(null)}
         />
       ) : null}
-      {invitation?.resending ? <ResendInvitationFlow user={invitation.user} context={context} onClose={() => setInvited(null)} /> : null}
+      {invitation?.resending ? <ResendInvitationFlow key={invitation.user.id} user={invitation.user} context={context} onClose={() => setInvited(null)} /> : null}
 
       {resendTarget && resendTarget.tenantId === activeContext?.tenantId ? (
-        <ResendInvitationFlow user={resendTarget.user} context={context} onClose={() => setResendTarget(null)} onSent={() => void refresh(true)} />
+        <ResendInvitationFlow key={`${resendTarget.tenantId}:${resendTarget.user.id}`} user={resendTarget.user} context={context} onClose={() => setResendTarget(null)} onSent={() => void refresh(true)} />
       ) : null}
 
       {revealed ? <TemporaryPasswordDialog key={revealed.opening} userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
