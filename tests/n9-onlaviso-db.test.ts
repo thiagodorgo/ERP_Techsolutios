@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { prisma as db } from "../src/database/prisma.js";
+import { prisma as admin } from "../src/database/prisma.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaSettlementUnitRunner } from "../src/modules/charging/charge-prisma.repository.js";
 import type { SettlementUnitRunner } from "../src/modules/charging/charge.types.js";
@@ -16,10 +16,33 @@ import { reconcileWebhookEvent } from "../src/modules/subscription-billing/webho
 import { InMemoryStatementRefRepository } from "../src/modules/subscription-billing/webhooks/statement-refs.repository.js";
 import { PrismaWebhookEventRepository } from "../src/modules/subscription-billing/webhooks/webhook-events.prisma.js";
 
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+
+let db = admin;
+let runtime: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
+
+test.before(async () => {
+  const [role] = await admin.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
+    SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
+  `;
+  if (role?.rolsuper || role?.rolbypassrls) {
+    const url = process.env.DATABASE_URL;
+    assert.ok(url, "DATABASE_URL é obrigatória para provisionar o papel de teste.");
+    runtime = await createEphemeralRole(admin, url);
+    db = runtime.client;
+  }
+});
+
 const paidAt = new Date("2027-02-13T15:00:00Z");
 const receivedAt = new Date("2027-03-14T15:00:00Z");
 const registeredAt = new Date("2027-04-15T15:00:00Z");
-test.after(() => db.$disconnect());
+test.after(async () => {
+  try {
+    await runtime?.drop();
+  } finally {
+    await admin.$disconnect();
+  }
+});
 
 async function fixture(captureAt = paidAt) {
   const mark = randomUUID();
