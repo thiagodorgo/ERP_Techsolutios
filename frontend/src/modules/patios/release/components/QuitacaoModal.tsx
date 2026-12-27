@@ -1,9 +1,10 @@
-import { ArrowLeftRight, Banknote, CheckCircle2, CreditCard, FileText, QrCode, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Banknote, CheckCircle2, CreditCard, FileText, Printer, QrCode, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { ApiError } from "../../../../services/api/client";
 import { Alert, Button, EmptyState, Modal, Skeleton } from "../../../../components/ui";
+import { usePermissions } from "../../../../providers/PermissionProvider";
 import { titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney, formatRefDate } from "../../charges/charges.adapter";
 import { useImpoundPayment } from "../../payments/useImpoundPayment";
@@ -15,6 +16,7 @@ import { CaixaPatioModal } from "../cash/CaixaPatioModal";
 import { cashRefusalMessage } from "../cash/yard-cash-session.adapter";
 import { getYardCashBoard } from "../cash/yard-cash-session.service";
 import type { YardCashLine } from "../cash/yard-cash-session.types";
+import { ReciboQuitacao } from "./ReciboQuitacao";
 
 // B-FECHA-BALCAO-QUITACAO-TELA (fatia B) — quem atende o balcão avisa que o dinheiro já entrou. Tela-modelo:
 // `finance/entries/components/BaixaForm.tsx`, dentro do `Modal` grande da biblioteca. O valor, a conta e o intervalo de
@@ -78,12 +80,18 @@ export function QuitacaoModal({
   const [cashLine, setCashLine] = useState<YardCashLine | null>(null);
   const [cashSearch, setCashSearch] = useState<"idle" | "busy" | string>("idle");
   const rootRef = useRef<HTMLDivElement>(null);
+  // O recibo também toma o lugar desta janela. As duas chaves são as da rota do recibo, as mesmas do painel de Liberação.
+  const { can } = usePermissions();
+  const canPrintReceipt = can("impound:read") && can("screen:financial_receipt_detail");
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const receiptId = phase.name === "done" && canPrintReceipt ? phase.result.settlementId : null;
+  const receiptWindow = receiptOpen && receiptId !== null;
 
   const sending = phase.name === "sending";
   const cashWindow = cashLine !== null;
   const close = useCallback(() => {
-    if (!sending && !cashWindow) onClose();
-  }, [cashWindow, onClose, sending]);
+    if (!sending && !cashWindow && !receiptWindow) onClose();
+  }, [cashWindow, onClose, receiptWindow, sending]);
 
   useEffect(() => {
     const onKey = (event: Event) => {
@@ -101,6 +109,12 @@ export function QuitacaoModal({
   useEffect(() => {
     rootRef.current?.querySelector<HTMLElement>("[data-foco]")?.focus();
   }, [phase.name]);
+  // Fechado o recibo, o foco volta para o botão que o abriu.
+  const receiptSeen = useRef(false);
+  useEffect(() => {
+    if (!receiptWindow && receiptSeen.current) rootRef.current?.querySelector<HTMLElement>("[data-recibo-abrir]")?.focus();
+    receiptSeen.current = receiptWindow;
+  }, [receiptWindow]);
 
   function keepFocusInside(event: ReactKeyboardEvent<HTMLDivElement>): void {
     if (event.key !== "Tab") return;
@@ -265,6 +279,11 @@ export function QuitacaoModal({
                 Ver recebimento
               </Link>
             ) : null}
+            {receiptId ? (
+              <Button type="button" variant="secondary" onClick={() => setReceiptOpen(true)} data-recibo-abrir="">
+                <Printer size={16} aria-hidden /> Abrir recibo
+              </Button>
+            ) : null}
             <Button type="button" onClick={close} data-foco="">
               Fechar
             </Button>
@@ -416,6 +435,7 @@ export function QuitacaoModal({
   }
 
   if (cashLine) return <CaixaPatioModal context={context} line={cashLine} onChanged={() => undefined} onClose={leaveCashWindow} returnLabel="Voltar para a quitação" />;
+  if (receiptWindow) return <ReciboQuitacao processId={process.id} receiptId={receiptId} context={context} onClose={() => setReceiptOpen(false)} />;
   return (
     <Modal title={phase.name === "done" ? "Quitação" : "Registrar quitação"} open onClose={close} size="lg">
       <div ref={rootRef} className="quitacao" data-quitacao={phase.name} onKeyDown={keepFocusInside}>
