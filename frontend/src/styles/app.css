@@ -7,8 +7,7 @@
 /* B-LEG-M02-06b — Fotos do veículo. Reusa tokens/superfícies do sistema e mantém linhas operacionais densas. */
 .inspection-photos { display: grid; gap: 14px; }
 .inspection-photos__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.inspection-photos__heading h3, .inspection-photos__heading p { margin: 0; }
-.inspection-photos__heading p { color: var(--text-muted); font-size: 13px; margin-top: 3px; }
+.inspection-photos__heading p { color: var(--text-muted); font-size: 13px; margin: 0; }
 .inspection-photos__tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--border-subtle); }
 .inspection-photos__tabs button { min-height: 42px; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 8px 12px; color: var(--text-muted); font-weight: 700; white-space: nowrap; }
 .inspection-photos__tabs button.is-active { border-bottom-color: var(--color-primary); color: var(--color-primary); }

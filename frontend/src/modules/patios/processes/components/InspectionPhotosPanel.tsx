@@ -280,10 +280,8 @@ export function InspectionPhotosPanel({
   return (
     <section className="inspection-photos">
       <header className="inspection-photos__heading">
-        <div>
-          <h3>Fotos do veículo</h3>
-          <p>Organizadas por etapa e posição, com trilha de envio e invalidação.</p>
-        </div>
+        {/* O título "Fotos do veículo" é o do cartão que recebe este painel (ficha e janela do dossiê). */}
+        <p>Organizadas por etapa e posição, com trilha de envio e invalidação.</p>
         <Chip tone={data.missingRequired === 0 ? "success" : "danger"}>
           {data.missingRequired === 0 ? "Obrigatórias completas" : `${data.missingRequired} obrigatória(s) pendente(s)`}
         </Chip>
