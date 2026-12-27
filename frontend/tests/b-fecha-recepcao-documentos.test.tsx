@@ -173,6 +173,24 @@ test("T-REC-08: sem permissão de anexar, o aviso no lugar do botão", async () 
   await view.unmount();
 });
 
+test("T-REC-08: administrador sem a chave literal não vê o botão (o servidor não tem atalho)", async () => {
+  serve(ALL);
+  const view = await mount("platform_admin", ["impound:create"]);
+  assert.match(view.text("Autorização judicial"), /Você não pode anexar documentos deste veículo/);
+  assert.equal(view.button("Autorização judicial", "Anexar documento"), undefined);
+  await view.unmount();
+});
+
+test("T-REC-08: código com nome de propriedade herdada não ganha botão", async () => {
+  serve([["constructor", "Requisito herdado"], ["toString", "Outro herdado"]]);
+  const view = await mount("legacy_yard_operator");
+  for (const label of ["Requisito herdado", "Outro herdado"]) {
+    assert.equal(view.file(label), undefined);
+    assert.equal(view.button(label, "Anexar documento"), undefined);
+  }
+  await view.unmount();
+});
+
 test("T-REC-08: recusa mantém o arquivo escolhido e o reenvio repete a mesma chave", async () => {
   const server = serve(ALL);
   const view = await mount("legacy_yard_operator");
@@ -204,9 +222,9 @@ test("T-REC-08: tipo e tamanho são conferidos antes de enviar", async () => {
   await view.choose("Autorização judicial", new File(["x"], "planilha.xlsx", { type: "application/vnd.ms-excel" }));
   assert.match(view.text("Autorização judicial"), /Envie o documento em PDF, JPG, PNG ou WEBP\./);
   const big = pdf("grande.pdf");
-  Object.defineProperty(big, "size", { value: 20 * 1024 * 1024 + 1 });
+  Object.defineProperty(big, "size", { value: 10 * 1024 * 1024 + 1 });
   await view.choose("Autorização judicial", big);
-  assert.match(view.text("Autorização judicial"), /O arquivo passa de 20 MB/);
+  assert.match(view.text("Autorização judicial"), /O arquivo passa de 10 MB/);
   assert.equal(server.uploads.length, 0);
   assert.equal(view.button("Autorização judicial", "Tentar de novo"), undefined);
   await view.unmount();

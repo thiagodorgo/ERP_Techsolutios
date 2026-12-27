@@ -360,7 +360,7 @@ export function DossieLiberacao({
             {checks.map((check) => {
               const saving = savingCodes?.has(check.code) ?? false;
               const automatic = isAutomaticallyManagedReleaseCheck(check, automaticCodes);
-              const documentType = DOCUMENT_TYPE_BY_REQUIREMENT[check.code];
+              const documentType = Object.hasOwn(DOCUMENT_TYPE_BY_REQUIREMENT, check.code) ? DOCUMENT_TYPE_BY_REQUIREMENT[check.code] : undefined;
               const yardExit = check.code === "YARD_EXIT_INSPECTION";
               return (
               <div key={check.id} style={checkRow} role="listitem" aria-busy={saving || undefined}>

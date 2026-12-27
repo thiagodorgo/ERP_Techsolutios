@@ -15,7 +15,7 @@ export const DOCUMENT_TYPE_BY_REQUIREMENT: Readonly<Partial<Record<string, Relea
   JUDICIAL_RELEASE: "mandado",
 };
 
-const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // conferência antes de enviar; quem valida de verdade é o servidor
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // o padrão do servidor; quem valida de verdade é ele
 const ACCEPTED_FILE = /\.(pdf|jpe?g|png|webp)$/i;
 const WRONG_TYPE = "Envie o documento em PDF, JPG, PNG ou WEBP.";
 
@@ -73,7 +73,7 @@ export function DocumentoExigido({
   function choose(file: File | undefined): void {
     if (fileInput.current) fileInput.current.value = "";
     if (!file || uploading) return;
-    const refused = !ACCEPTED_FILE.test(file.name) ? WRONG_TYPE : file.size > MAX_UPLOAD_BYTES ? "O arquivo passa de 20 MB. Envie um arquivo menor." : null;
+    const refused = !ACCEPTED_FILE.test(file.name) ? WRONG_TYPE : file.size > MAX_UPLOAD_BYTES ? "O arquivo passa de 10 MB. Envie um arquivo menor." : null;
     if (refused) {
       setAttempt(null);
       setError(refused);
