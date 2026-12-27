@@ -121,7 +121,7 @@
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/purchase-quotes/purchase-quote-prisma.repository.ts\tRlsPrismaPurchaseQuoteRepository.consumeShare\ttx\tRAW-SQL($executeRaw) OPACO\t?\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "key": "L1\tsrc/database/rls.ts\t-.setPurchaseQuoteShareHash\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
       "reason": "FROTAELINK: a política de compartilhamento restringe a leitura ao resumo do link; a organização da auditoria vem da cotação encontrada."
     },
     {
