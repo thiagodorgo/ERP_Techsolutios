@@ -232,7 +232,7 @@ test("T-1d erro ao gravar credencial não expõe o hash no log nem na resposta",
     });
     const body = await response.text();
     assert.ok(digest, "a escrita do Prisma recebeu o hash");
-    assert.ok(lines.some((line) => JSON.parse(line).res?.statusCode === 400), "o logger registrou o pedido");
+    assert.ok(lines.some((line) => line.startsWith("{") && JSON.parse(line).res?.statusCode === 400), "o logger registrou o pedido");
     assert.equal(lines.join("").includes(digest), false, "hash da credencial no log");
     assert.equal(body.includes(digest), false, "hash da credencial na resposta");
     assert.deepEqual([response.status, JSON.parse(body).error.reason], [400, "invalid_request"]);
