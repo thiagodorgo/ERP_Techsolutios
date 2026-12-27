@@ -427,6 +427,7 @@ test("dispatch só fica READY com artefato verificado", async () => {
     const repository = new PrismaAuctionLotDispatchRepository(role.client);
     const created = await repository.createDispatch({
       tenantId: org.tenantId, branchId: null, eventId, auctioneerId,
+      auctioneerSnapshot: { branchId: null, status: "ACTIVE" },
       recipientEmail: "prepare@test.invalid", actorId: org.userId,
     });
     let storedBytes = 0;

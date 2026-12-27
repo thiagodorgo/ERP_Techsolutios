@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/auction-lot-dispatch-scope-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere com sessão autenticada o alcance de leitura dos leiloeiros ao preparar lotes."
+}

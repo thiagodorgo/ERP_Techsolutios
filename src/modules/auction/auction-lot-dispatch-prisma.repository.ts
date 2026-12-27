@@ -5,13 +5,15 @@ import { RoleRepository } from "../core-saas/repositories/role.repository.js";
 import { UserPermissionGrantRepository } from "../core-saas/repositories/user-permission-grant.repository.js";
 import { UserRoleRepository } from "../core-saas/repositories/user-role.repository.js";
 import { PersistentAuthorizationService } from "../core-saas/services/persistent-authorization.service.js";
-import type {
-  AuctionLotDispatchCreateInput,
-  AuctionLotDispatchCreateResult,
-  AuctionLotDispatchListItem,
-  AuctionLotDispatchRecord,
-  AuctionLotSendAttemptInput,
-  AuctionLotSendAttemptResult,
+import {
+  auctioneerNotFound,
+  type AuctionLotDispatchCreateInput,
+  type AuctionLotDispatchCreateResult,
+  type AuctionLotDispatchListItem,
+  type AuctionLotDispatchRecord,
+  type AuctionLotSendAttemptInput,
+  type AuctionLotSendAttemptResult,
+  type DispatchAuctioneer,
 } from "./auction-lot-dispatch.types.js";
 import { AuctionError } from "./auction.types.js";
 import type { AuctionLotDispatchRepository } from "./auction-lot-dispatch.repository.js";
@@ -55,21 +57,33 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
     });
   }
 
-  async findAuctioneer(tenantId: string, auctioneerId: string): Promise<{ id: string; email: string | null } | undefined> {
+  async findAuctioneer(tenantId: string, auctioneerId: string): Promise<DispatchAuctioneer | undefined> {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const rows = await tx.$queryRaw<Array<{ id: string; email: string | null }>>`
-        SELECT a.id::text AS id, a.email AS email
+      const rows = await tx.$queryRaw<Array<{ id: string; branch_id: string | null; email: string | null; status: string }>>`
+        SELECT a.id::text AS id, a.branch_id::text AS branch_id, a.email, a.status
         FROM official_auctioneers a
         WHERE a.tenant_id = ${tenantId}::uuid AND a.id = ${auctioneerId}::uuid
       `;
       const row = rows[0];
-      return row ? { id: row.id, email: row.email } : undefined;
+      return row ? { id: row.id, branchId: row.branch_id, email: row.email, status: row.status } : undefined;
     });
   }
 
   // Cabeçalho, itens ativos e outbox são gravados ou desfeitos juntos.
   async createDispatch(input: AuctionLotDispatchCreateInput): Promise<AuctionLotDispatchCreateResult> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
+      // O bloqueio mantém a filial e a situação conferidas até o commit do envio.
+      const [auctioneer] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT a.id::text AS id
+        FROM official_auctioneers a
+        WHERE a.tenant_id = ${input.tenantId}::uuid
+          AND a.id = ${input.auctioneerId}::uuid
+          AND a.branch_id IS NOT DISTINCT FROM ${input.auctioneerSnapshot.branchId}::uuid
+          AND a.status = ${input.auctioneerSnapshot.status}
+        FOR SHARE
+      `;
+      if (!auctioneer) throw auctioneerNotFound();
+
       const inserted = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO auction_lot_dispatches
           (tenant_id, branch_id, event_id, auctioneer_id, recipient_email, status, version, created_by, updated_by)
