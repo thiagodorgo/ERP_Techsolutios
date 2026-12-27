@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
@@ -17,7 +18,7 @@ const from = new Date("2026-07-01T15:00:00Z");
 const pickedAt = new Date("2026-07-15T15:00:00Z");
 
 async function withRoute(run: (get: (options: {
-  tenant: string; user?: string; query?: string; permissions?: string;
+  tenant: string; user?: string; query?: string; permissions?: string; roles?: string;
 }) => Promise<{ status: number; body: any }>) => Promise<void>) {
   const app = express();
   app.use("/api/v1", createAuctionRouter());
@@ -25,12 +26,12 @@ async function withRoute(run: (get: (options: {
   await new Promise<void>((resolve) => server.once("listening", resolve));
   try {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/auction-pickups?source=current`;
-    await run(async ({ tenant, user = randomUUID(), query = "", permissions = read }) => {
+    await run(async ({ tenant, user = randomUUID(), query = "", permissions = read, roles = "legacy_yard_supervisor" }) => {
       const response = await fetch(base + query, {
         headers: {
           "x-tenant-id": tenant,
           "x-user-id": user,
-          "x-role": "legacy_yard_supervisor,finance",
+          "x-role": roles,
           "x-permissions": permissions,
         },
       });
@@ -132,6 +133,26 @@ test("T-ADB01/02/03 (memória) — lista e total do ato físico seguem escopo, f
   });
 });
 
+test("sold_amount é exclusivo da projeção de retiradas no roteador do leilão", () => {
+  const moduleDir = new URL("../src/modules/auction/", import.meta.url);
+  // Usos internos da chave: rótulo de divergência, escrita Prisma e entradas de lote/CSV.
+  const internal: Record<string, string[]> = {
+    "auction-result-compare.ts": ['sold_amount: "valor",'],
+    "auction-prisma.repository.ts": ["sold_amount: soldAmount,"],
+    "auction.service.ts": ["sold_amount: item.sold_amount,", 'sold_amount: getCol(cols, "sold_amount"),'],
+  };
+  const projections: string[] = [];
+  for (const file of readdirSync(moduleDir).filter((name) => name.endsWith(".ts"))) {
+    let source = readFileSync(new URL(file, moduleDir), "utf8");
+    for (const usage of internal[file] ?? []) {
+      source = source.replace(usage, "");
+    }
+    const properties = source.match(/(?:^|[{,])\s*\[?["'`]?sold_amount["'`]?\]?\s*:/gm);
+    if (properties) projections.push(`${file}: ${properties.length}`);
+  }
+  assert.deepEqual(projections, ["auction-pickup-report.service.ts: 1"]);
+});
+
 test("T-A06 — valor decimal exige reports:money:read e o transporte é minimizado", async () => {
   const ctx = await fixture();
   await withRoute(async (get) => {
@@ -139,7 +160,16 @@ test("T-A06 — valor decimal exige reports:money:read e o transporte é minimiz
     assert.equal(restricted.status, 200);
     assert.equal(restricted.body.data.money_restricted, true);
     assert.equal(restricted.body.data.items[0].sold_amount, null);
-    const visible = await get({ ...ctx, permissions: `${read},reports:money:read` });
+    const debtOnly = await get({ ...ctx, permissions: `${read},charging:read` });
+    assert.equal(debtOnly.status, 200);
+    assert.equal(debtOnly.body.data.money_restricted, true);
+    assert.deepEqual(debtOnly.body.data.items.map((item: { sold_amount: unknown }) => item.sold_amount), [null, null, null]);
+    const visible = await get({
+      ...ctx,
+      roles: "legacy_yard_supervisor,finance",
+      permissions: `${read},reports:money:read`,
+    });
+    assert.equal(visible.status, 200);
     assert.equal(visible.body.data.money_restricted, false);
     const row = visible.body.data.items[2];
     assert.equal(row.sold_amount, "3210.40");

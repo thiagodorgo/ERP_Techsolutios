@@ -73,7 +73,7 @@ export function createAuctionRouter(
   const sendLot = requirePermission(AUCTION_PERMISSIONS.sendLot);
   // A relação aplica reports:money:read na própria projeção e preserva sold_amount: null sem a chave.
   router.get("/auction-pickups", legacyEventScreen, eventRead, handleAsyncRoute(async (request, response) => {
-    response.json(await pickupReportController.list(request));
+    sendResult(response, await pickupReportController.list(request));
   }));
   router.post("/auction-events", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.create(request))));
