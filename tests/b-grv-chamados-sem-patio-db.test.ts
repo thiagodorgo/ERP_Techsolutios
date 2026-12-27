@@ -36,6 +36,6 @@ const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esque
         assert.equal(result.held, 3);
         assert.equal(result.callsHeldWithoutYard, 2);
         assert.equal(result.removalCalls, 0);
-      } finally { await role.cleanup(); }
+      } finally { await role.drop(); }
     } finally { await admin.$disconnect(); }
   });
