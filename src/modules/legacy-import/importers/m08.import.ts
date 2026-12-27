@@ -267,13 +267,11 @@ async function projectParty(target: M08ProjectionTargetTx, party: PlannedParty, 
     const persistedKind = await target.ensurePartyKind({ partyId: persisted.id, kind, since });
     if (persistedKind.created) result.kinds += 1;
   }
-  if (party.roles.length > 0) {
-    const processId = await target.resolveProcessId(party.sourceKey);
+  for (const link of party.links ?? []) {
+    const processId = await target.resolveProcessId(link.vehicleKey);
     if (processId !== null) {
-      for (const role of party.roles) {
-        const persistedRole = await target.ensureProcessPartyRole({ processId, partyId: persisted.id, role: role.role, snapshot: role.snapshot, effectiveAt: new Date(role.snapshot.recordedAt) });
-        if (persistedRole.created) result.roles += 1;
-      }
+      const persistedRole = await target.ensureProcessPartyRole({ processId, partyId: persisted.id, role: link.role, snapshot: link.snapshot, effectiveAt: new Date(link.snapshot.recordedAt) });
+      if (persistedRole.created) result.roles += 1;
     }
   }
   return { id: persisted.id, created: persisted.created, reusedBy: mappedPartyId !== null ? "map" : persisted.created ? null : "document" };

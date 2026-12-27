@@ -13,6 +13,10 @@ import {
   LEGACY_M08_KEY_COLUMNS,
   LEGACY_M08_TABLES,
   planLegacyAuthorityContacts,
+  planLegacyBuyers,
+  planLegacyEntryParties,
+  planLegacyDocumentParties,
+  planLegacyPresentationOwners,
   planLegacyTransporters,
   type LegacyM08Table,
 } from "../src/modules/legacy-import/importers/m08.js";
@@ -136,7 +140,7 @@ test("T-I1 dezenove tabelas geram contagens fixas", async () => {
       documents: 1,
       contacts: 8,
       kinds: 0,
-      roles: 7,
+      roles: 5,
       bankAccountHolds: 1,
       autoMerges: 0,
     },
@@ -253,6 +257,7 @@ test("T-I7 segunda carga nao duplica nenhum destino", async () => {
   const contacts = new Set<string>();
   const kinds = new Set<string>();
   const roles = new Set<string>();
+  const processKeys: string[] = [];
   let sequence = 0;
   const composite = (sourceTable: string, sourceKey: string, targetModel: string) => `${sourceTable}\u0000${sourceKey}\u0000${targetModel}`;
   const tx: M08ProjectionTargetTx = {
@@ -261,7 +266,7 @@ test("T-I7 segunda carga nao duplica nenhum destino", async () => {
     async archive(record) { archives.add(`${record.sourceTable}\u0000${record.sourceKey}`); },
     async hold(issue) { holds.add(`${issue.sourceTable}\u0000${issue.sourceKeyRef}\u0000${issue.issueCode}`); },
     async recordCounterHold(issue) { holds.add(`${issue.sourceTable}\u0000${issue.sourceKeyRef}\u0000${issue.issueCode}`); },
-    async resolveProcessId() { return "process"; },
+    async resolveProcessId(key) { processKeys.push(key); return key; },
     async ensureParty() { sequence += 1; const id = `party-${sequence}`; parties.add(id); return { id, created: true }; },
     async ensurePartyDocument(input) { const id = `${input.partyId}:${input.type}:${input.value}`; const created = !documents.has(id); documents.add(id); return { id, created }; },
     async ensurePartyContact(input) { const id = `${input.partyId}:${input.kind}:${input.normalizedKey}`; const created = !contacts.has(id); contacts.add(id); return { id, created }; },
@@ -283,7 +288,7 @@ test("T-I7 segunda carga nao duplica nenhum destino", async () => {
   });
   const document = syntheticRow("veiculos_documentos", csvColumns("veiculos_documentos"));
   Object.assign(document, {
-    vd_id: "1", vd_empresa: "EMP1", vd_data: "2024-03-10", vd_tipo_documento: "Liberacao",
+    vd_id: "1", vd_id_veiculo: "2", vd_empresa: "EMP1", vd_data: "2024-03-10", vd_tipo_documento: "Liberacao",
     vd_lib_nome: "Pessoa Destinataria Sintetica", vd_lib_cpfcnpj: "11144477735",
   });
   const input = {
@@ -301,6 +306,8 @@ test("T-I7 segunda carga nao duplica nenhum destino", async () => {
   const second = [maps.size, archives.size, holds.size, parties.size, documents.size, contacts.size, kinds.size, roles.size];
 
   assert.deepEqual(second, first);
+  assert.deepEqual(processKeys, ["1", "2", "1", "2"]);
+  assert.deepEqual([...roles].sort(), ["1:party-1:OWNER", "2:party-2:RECIPIENT"]);
   assert.equal(parties.size, 2, "mesmo sourceKey em tabelas diferentes nao pode colidir");
 });
 
@@ -495,3 +502,36 @@ test("T-F2-CONTADOR-SUJO contador sem explicacao para a tabela", async () => {
   assert.equal(result.archived, 3);
   assert.equal(explainedActions.filter((action) => action === "counter-hold").length, 1);
 });
+
+test("T-49 vínculos preservam veículo e retrato de cada ficha", () => {
+  const plan = planLegacyBuyers([
+    { vea_id: "10", vea_id_veic: "20", vea_empresa: "E", vea_comprador_nome: "Pessoa Um", vea_comprador_cpfcnpj: "52998224725" },
+    { vea_id: "20", vea_id_veic: "30", vea_empresa: "E", vea_comprador_nome: "Pessoa Dois", vea_comprador_cpfcnpj: "52998224725" },
+  ]);
+  const party = plan.parties[0] as typeof plan.parties[number] & { links: Array<{ vehicleKey: string; snapshot: { displayName: string } }> };
+  assert.equal(plan.parties.length, 1);
+  assert.deepEqual(party.links.map((link) => [link.vehicleKey, link.snapshot.displayName]), [["20", "Pessoa Um"], ["30", "Pessoa Dois"]]);
+});
+
+test("T-49 tabelas sem coluna de veículo não criam vínculo", () => {
+  for (const party of [
+    ...planLegacyPresentationOwners([{ ve_id: "20", ve_empresa: "E", ve_prop_nome: "Pessoa A", ve_prop_cpfcnpj: "52998224725" }]).parties,
+    ...planLegacyTransporters([{ va_id: "20", va_empresa: "E", va_prop_nome: "Pessoa A", va_prop_cpfcnpj: "52998224725" }]).parties,
+  ]) {
+    assert.deepEqual((party as typeof party & { links: unknown[] }).links, []);
+  }
+});
+
+test("T-49 vínculos de entrada e documento usam a coluna da ficha", () => {
+  const entry = planLegacyEntryParties([
+    { ve_id: "10", ve_empresa: "E", ve_prop_nome: "Proprietario Um", ve_prop_cpfcnpj: "52998224725" },
+    { ve_id: "20", ve_empresa: "E", ve_prop_nome: "Proprietario Dois", ve_prop_cpfcnpj: "52998224725" },
+    { ve_id: "30", ve_empresa: "E", ve_prop_nome: "Outra Pessoa", ve_condutor_nome: "Condutor Tres", ve_condutor_cpf: "52998224725" },
+  ]).parties.find((party) => party.document.documentKey === "52998224725")!;
+  const document = planLegacyDocumentParties([{ vd_id: "10", vd_id_veiculo: "20", vd_empresa: "E", vd_lib_nome: "Recebedor", vd_lib_cpfcnpj: "52998224725" }]).parties[0]!;
+  const links = (party: typeof entry) => (party as typeof party & { links: Array<{ vehicleKey: string; role: string; snapshot: { displayName: string } }> }).links.map((link) => [link.vehicleKey, link.role, link.snapshot.displayName]);
+  assert.deepEqual(links(entry), [["10", "OWNER", "Proprietario Um"], ["20", "OWNER", "Proprietario Dois"], ["30", "DRIVER", "Condutor Tres"]]);
+  assert.deepEqual(links(document), [["20", "RECIPIENT", "Recebedor"]]);
+});
+
+// T-49: cobertura de vínculos por ficha e repetição da carga.
