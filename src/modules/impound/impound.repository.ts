@@ -2631,6 +2631,19 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return this.findProcessById(tenantId, processId);
   }
 
+  captureOnlineSettlementState(tenantId: string, processId: string): () => void {
+    const restoreProcess = this.captureProcessState(tenantId, processId);
+    const belongs = (row: { tenantId: string; processId: string }) => row.tenantId === tenantId && row.processId === processId;
+    const suspensions = this.dailySuspensions.filter(belongs);
+    return () => {
+      for (let index = this.dailySuspensions.length - 1; index >= 0; index -= 1) {
+        if (belongs(this.dailySuspensions[index]!)) this.dailySuspensions.splice(index, 1);
+      }
+      this.dailySuspensions.push(...suspensions);
+      restoreProcess();
+    };
+  }
+
   // Captura o registro, os eventos e as âncoras de UM processo; a função devolvida repõe exatamente esse estado
   // (remove o que foi acrescentado depois), sem tocar outro processo.
   private captureProcessState(tenantId: string, processId: string): () => void {

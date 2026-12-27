@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
+import { InMemoryOnlineIngressStore } from "../impound-payments/impound-payment.online-money.js";
 import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
 import { entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
@@ -1315,6 +1317,7 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
       receiptId: input.origin === "online" ? input.receiptId : null,
       actNumber: input.origin === "online" ? input.actNumber : null,
       postingDate: input.origin === "online" ? input.postingDate : null,
+      ...(input.origin === "online" && input.allocations ? { allocations: structuredClone(input.allocations) } : {}),
       tenantId: input.tenantId,
       processId: input.processId,
       actorUserId: input.actorUserId,
@@ -1362,16 +1365,47 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
 
   // B-GRV-ESTORNO-QUITACAO — o lançamento nasceu de uma quitação do pátio? (lido pelo Financeiro ao desfazer.)
   hasEntry(tenantId: string, entryId: string): boolean {
-    return this.rows.some((row) => row.tenantId === tenantId && row.entryId === entryId);
+    return memoryOnlineIngressStore.hasEntry(tenantId, entryId) ||
+      this.rows.some((row) => row.tenantId === tenantId && row.entryId === entryId);
+  }
+
+  appliedToOnlineEvent(tenantId: string, eventId: string): number {
+    return this.rows.reduce((total, row) => {
+      if (row.tenantId !== tenantId || row.origin !== "online") return total;
+      return total + (row.allocations?.find((item) => item.moneyEventId === eventId)?.serviceCents ?? 0);
+    }, 0);
+  }
+
+  captureOnlineActs(tenantId: string): () => void {
+    const previous = new Set(this.rows.filter((row) => row.tenantId === tenantId && row.origin === "online"));
+    return () => {
+      for (let index = this.rows.length - 1; index >= 0; index -= 1) {
+        const row = this.rows[index]!;
+        if (row.tenantId === tenantId && row.origin === "online" && !previous.has(row)) this.rows.splice(index, 1);
+      }
+    };
   }
 
   reset(): void {
     this.rows.length = 0;
+    if (this === memoryManualSettlementStore) memoryOnlineIngressStore.reset();
   }
 }
 
 const memorySettlementReversalStore = new InMemorySettlementReversalStore();
 const memoryManualSettlementStore = new InMemoryManualSettlementStore(memorySettlementReversalStore);
+
+function createMemoryOnlineIngressStore(settlements: ManualSettlementStore): InMemoryOnlineIngressStore {
+  return new InMemoryOnlineIngressStore(async (tenantId, accountId) => {
+    const account = await getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId);
+    return account && { id: account.id, currency: account.currency, isActive: account.isActive };
+  }, (tenantId, eventId) => {
+    if (!(settlements instanceof InMemoryManualSettlementStore)) throw new Error("Online memory settlement requires the local act store.");
+    return settlements.appliedToOnlineEvent(tenantId, eventId);
+  });
+}
+
+const memoryOnlineIngressStore = createMemoryOnlineIngressStore(memoryManualSettlementStore);
 
 export function getMemorySettlementReversalStoreForTests(): InMemorySettlementReversalStore {
   return memorySettlementReversalStore;
@@ -1408,7 +1442,7 @@ export function withReceiptEntryNotice(
 // ledger é o repositório singleton recebido. O estorno no pátio passa pela mesma fila da origem que a reentrada.
 export function createMemorySettlementUnitRunner(
   charges: InMemoryChargeRepository,
-  impound: Pick<InMemoryImpoundRepository, "findProcessById" | "undoReleasedInYard" | "hasOpenReturn" | "withReentryOriginLock">,
+  impound: Pick<InMemoryImpoundRepository, "findProcessById" | "undoReleasedInYard" | "hasOpenReturn" | "withReentryOriginLock"> & Partial<Pick<InMemoryImpoundRepository, "captureOnlineSettlementState">>,
   // B-LEG-M03-08a — o motor de diárias do serviço que abriu a unidade.
   postDailies: DailyPoster,
   settlements: ManualSettlementStore = memoryManualSettlementStore,
@@ -1416,20 +1450,31 @@ export function createMemorySettlementUnitRunner(
   yards?: Pick<YardRepository, "findYardById" | "findSpotById" | "findAreaById" | "allocate" | "snapshotSpots">,
   reversals: SettlementReversalStore = memorySettlementReversalStore,
   // B-LEI-RETIRADA-QUITADO — repositório de leilão de memória (opcional; sem ele, a porta devolve "nada a retirar").
-  auction?: { withdrawAfterFullSettlementAtomic(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }> },
+  auction?: { captureSettlementLots?(tenantId: string, processId: string): () => void; withdrawAfterFullSettlementAtomic(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }> },
 ): SettlementUnitRunner {
+  const onlineMoney = settlements === memoryManualSettlementStore ? memoryOnlineIngressStore : createMemoryOnlineIngressStore(settlements);
   return {
     async run(tenantId, work, reopenProcessId) {
       const uow = await createDefaultFinancialUnitOfWork();
-      // B-LEG-M03-08a — a transação do banco desfaz os dias lançados quando o ato recusa depois; aqui é à mão. A trilha
-      // de memória não volta atrás; no banco volta.
-      const posted = new Set<string>();
-      let restorePaidStops: (() => void) | undefined;
-      let restoreReturn: (() => void) | undefined;
       const run = () => uow.run(tenantId, async (fin) => {
-        restorePaidStops = charges.snapshotPaidStops(tenantId);
-        return work({
+        const posted = new Set<string>();
+        const restorePaidStops = charges.snapshotPaidStops(tenantId);
+        let restoreReturn: (() => void) | undefined;
+        const restoreOnline = onlineMoney.snapshot(tenantId);
+        const restoreOnlineActs = settlements instanceof InMemoryManualSettlementStore ? settlements.captureOnlineActs(tenantId) : undefined;
+        const onlineUndo: (() => void)[] = [];
+        const onlineProcesses = new Set<string>();
+        const execute = () => work({
           fin,
+          onlineMoney,
+          captureOnlineSettlement(tenant, processId) {
+            if (tenant !== tenantId) throw new Error("Online settlement is outside the financial unit.");
+            if (onlineProcesses.has(processId)) return;
+            onlineProcesses.add(processId);
+            const restoreImpound = impound.captureOnlineSettlementState?.(tenant, processId);
+            const restoreLots = auction?.captureSettlementLots?.(tenant, processId);
+            onlineUndo.push(charges.captureProcessCharges(tenant, processId), () => restoreImpound?.(), () => restoreLots?.());
+          },
           charges,
           reversals,
           lockReturnSpot: async () => undefined,
@@ -1480,14 +1525,23 @@ export function createMemorySettlementUnitRunner(
           // F2b — memória: a marca de retenção vai ao repositório de anexos de memória (merge de metadata).
           async retainReceiptLogo(tenant, attachmentId): Promise<boolean> {
             const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
-            return getMemoryAttachmentRepositoryForTests().markRetainedForManualSettlementReceipt(tenant, attachmentId);
+            const attachments = getMemoryAttachmentRepositoryForTests();
+            if (onlineProcesses.size > 0) onlineUndo.push(attachments.captureReceiptLogo(tenant, attachmentId));
+            return attachments.markRetainedForManualSettlementReceipt(tenant, attachmentId);
           },
         });
-      }).catch((error: unknown) => {
-        charges.discardUnitCharges(posted);
-        restorePaidStops?.();
-        restoreReturn?.();
-        throw error;
+        try {
+          return await execute();
+        } catch (error) {
+          // Restore the online effects before the financial unit gives up the tenant mutex.
+          for (const undo of onlineUndo.reverse()) undo();
+          restoreOnlineActs?.();
+          restoreOnline();
+          charges.discardUnitCharges(posted);
+          restorePaidStops();
+          restoreReturn?.();
+          throw error;
+        }
       });
       return reopenProcessId === undefined ? run() : impound.withReentryOriginLock(tenantId, reopenProcessId, run);
     },

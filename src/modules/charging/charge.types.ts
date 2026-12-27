@@ -565,12 +565,22 @@ export type ManualSettlementReceiptLineV2 = ManualSettlementReceiptLine & {
   readonly periodSeq: number | null;
 };
 
+export type SettlementOnlineAllocation = Readonly<{
+  moneyEventId: string;
+  entryId: string;
+  serviceCents: number;
+  occurredAt: string;
+  postingDate: string;
+}>;
+
 export type ManualSettlementReceiptV2 = Omit<ManualSettlementReceiptV1, "version" | "lines"> & {
   readonly version: 2;
   readonly issuedAt: string; // = impound_manual_settlements.created_at
   /** Agrupamento apenas para fotografias emitidas após esta alteração. */
   readonly dailyGroupingVersion?: 1;
   readonly origin?: "online";
+  readonly postingDate?: string;
+  readonly allocations?: readonly SettlementOnlineAllocation[];
   readonly lines: readonly ManualSettlementReceiptLineV2[];
   readonly letterhead: ManualSettlementReceiptLetterhead;
   readonly payer: ManualSettlementReceiptPayer;
@@ -659,6 +669,7 @@ export type StoredManualSettlement = {
   readonly receiptId: string | null;
   readonly actNumber: number | null;
   readonly postingDate: string | null;
+  readonly allocations?: readonly SettlementOnlineAllocation[];
   readonly tenantId: string;
   readonly processId: string;
   readonly actorUserId: string;
@@ -703,7 +714,7 @@ export type InsertManualSettlementInput = {
   readonly createdBy: string;
   /** F2b — instante do ato, o MESMO copiado para `issuedAt` do recibo v2 (default: agora). */
   readonly createdAt?: Date;
-} & ({ readonly origin?: "counter" } | OnlineSettlementOrigin);
+} & ({ readonly origin?: "counter" } | (OnlineSettlementOrigin & { readonly allocations?: readonly SettlementOnlineAllocation[] }));
 
 /**
  * Marcador de violação de unicidade do ato (ação/entrada/linha). Lançado DENTRO da tx — no Prisma o P2002
@@ -787,6 +798,8 @@ export type SettlementReceiptListItem = {
  */
 export type SettlementUnitContext = {
   readonly fin: FinancialUowContext;
+  readonly onlineMoney: import("../impound-payments/impound-payment.online-money.js").OnlineIngressStore;
+  captureOnlineSettlement(tenantId: string, processId: string): void;
   readonly charges: SettlementChargePort;
   readonly settlements: ManualSettlementStore;
   readonly reversals: SettlementReversalStore; // B-LEG-M03-08a

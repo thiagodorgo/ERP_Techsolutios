@@ -148,6 +148,13 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
     );
   }
 
+  captureReceiptLogo(tenantId: string, attachmentId: string): () => void {
+    const previous = this.attachments.get(attachmentId);
+    return () => {
+      if (previous?.tenantId === tenantId) this.attachments.set(attachmentId, previous);
+    };
+  }
+
   // B-LEG-M03-04b (F2b) — marca de retenção do logo congelado no recibo: MERGE de chave (nunca sobrescreve o
   // metadata inteiro). Só anexo vivo e armazenado é retido; senão false (o recibo sai sem logo).
   async markRetainedForManualSettlementReceipt(tenantId: string, attachmentId: string): Promise<boolean> {

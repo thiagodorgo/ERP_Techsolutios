@@ -1,5 +1,6 @@
 import { Prisma, type ImpoundSettlementReversal, type PrismaClient } from "@prisma/client";
 
+import { PrismaOnlineIngressStore } from "../impound-payments/impound-payment.online-money.prisma.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
@@ -1445,7 +1446,21 @@ function dbDateToStr(value: Date): string {
 
 // ── B-LEG-M03-04a — ATO de quitação manual no balcão (Prisma, ligado à transação do ato) ──────────────────
 
+const onlineAllocationSelect = {
+  orderBy: [{ money_event: { occurred_at: "asc" } }, { money_event_id: "asc" }],
+  select: { money_event_id: true, service_cents: true, money_event: { select: {
+    entry_id: true, occurred_at: true, posting_date: true,
+  } } },
+} satisfies Prisma.ImpoundManualSettlement$online_allocationsArgs;
+
+type OnlineAllocationRecord = {
+  money_event_id: string;
+  service_cents: bigint;
+  money_event: { entry_id: string | null; occurred_at: Date; posting_date: Date | null };
+};
+
 type SettlementRecord = {
+  readonly online_allocations?: readonly OnlineAllocationRecord[];
   readonly id: string;
   readonly origin: string;
   readonly payment_intent_id: string | null;
@@ -1487,6 +1502,15 @@ function mapStoredSettlement(record: SettlementRecord, lines: readonly StoredMan
     receiptId: record.receipt_id,
     actNumber: record.act_n,
     postingDate: record.posting_date ? dbDateToStr(record.posting_date) : null,
+    ...(record.origin === "online" && record.online_allocations?.length ? {
+      allocations: record.online_allocations.map(({ money_event_id, service_cents, money_event }) => {
+        if (!money_event.entry_id || !money_event.posting_date) throw new Error("Settlement source is missing its posting.");
+        return {
+          moneyEventId: money_event_id, serviceCents: Number(service_cents), entryId: money_event.entry_id,
+          occurredAt: money_event.occurred_at.toISOString(), postingDate: dbDateToStr(money_event.posting_date),
+        };
+      }),
+    } : {}),
     lines,
     createdAt: record.created_at,
   };
@@ -1520,6 +1544,9 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
             receipt_id: input.receiptId,
             act_n: input.actNumber,
             posting_date: new Date(input.postingDate + "T00:00:00.000Z"),
+            ...(input.allocations?.length ? { online_allocations: {
+              create: input.allocations.map((item) => ({ money_event_id: item.moneyEventId, service_cents: item.serviceCents })),
+            } } : {}),
           } : {}),
           created_by: input.createdBy,
           // F2b — o instante do ato é o MESMO copiado para `issuedAt` do recibo v2.
@@ -1532,8 +1559,9 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
             })),
           },
         },
+        include: { online_allocations: onlineAllocationSelect },
       });
-      return mapStoredSettlement(record as unknown as SettlementRecord, input.lines);
+      return mapStoredSettlement(record, input.lines);
     } catch (error) {
       if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") {
         const target = (error as { meta?: { target?: unknown } }).meta?.target;
@@ -1546,7 +1574,7 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
   async findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined> {
     const record = await this.tx.impoundManualSettlement.findFirst({
       where: { tenant_id: tenantId, actor_user_id: actorUserId, client_action_id: clientActionId },
-      include: { lines: true },
+      include: { lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } } },
     });
     if (!record) return undefined;
     const lines = (record as unknown as { lines: Array<{ charge_id: string; amount: Prisma.Decimal }> }).lines.map((line) => ({
@@ -1559,7 +1587,7 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
   async findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined> {
     const record = await this.tx.impoundManualSettlement.findFirst({
       where: { tenant_id: tenantId, id: settlementId },
-      include: { lines: true },
+      include: { lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } } },
     });
     if (!record) return undefined;
     const lines = (record as unknown as { lines: Array<{ charge_id: string; amount: Prisma.Decimal }> }).lines.map((line) => ({
@@ -1673,6 +1701,8 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
           (await tx.financialCashSession.count({
             where: { tenant_id: tenant, yard_id: yardId, account_id: accountId, status: "open" }, // YARD_ACCOUNT_CASH
           })) > 0,
+        onlineMoney: new PrismaOnlineIngressStore(tx),
+        captureOnlineSettlement: () => undefined,
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),

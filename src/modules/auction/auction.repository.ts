@@ -184,6 +184,7 @@ export interface AuctionEventRepository {
   // B-LEG-M06-02: active lot count for a given process and event (for single-mode check)
   findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined>;
   // B-LEI-RETIRADA-QUITADO — marca os lotes ativos do processo (memória; optional p/ compat retroativa).
+  captureSettlementLots?(tenantId: string, processId: string): () => void;
   withdrawActiveLotsForProcess?(tenantId: string, processId: string, actorId: string | undefined, occurredAt: Date): string[];
 }
 
@@ -313,6 +314,17 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
   }
 
   // B-LEI-RETIRADA-QUITADO — marca os lotes ativos do processo (PLANNED e não retirado) e devolve os ids.
+  captureSettlementLots(tenantId: string, processId: string): () => void {
+    const saved = new Map(this.lots.filter((lot) => lot.tenantId === tenantId && lot.processId === processId)
+      .map((lot) => [lot.id, { ...lot }]));
+    return () => {
+      for (const [index, lot] of this.lots.entries()) {
+        const previous = saved.get(lot.id);
+        if (previous) this.lots[index] = previous;
+      }
+    };
+  }
+
   withdrawActiveLotsForProcess(tenantId: string, processId: string, actorId: string | undefined, occurredAt: Date): string[] {
     const marked: string[] = [];
     for (const lot of this.lots) {
@@ -1724,6 +1736,15 @@ export class InMemoryAuctionRepository implements AuctionRepository {
 
   // B-LEI-RETIRADA-QUITADO — porta da quitação (memória). Espelha a situação: em AUCTION_ELIGIBLE/AUCTION_PREP
   // devolve à custódia; caso contrário só marca os lotes ativos. Nunca abre segunda transação (não há, em memória).
+  captureSettlementLots(tenantId: string, processId: string): () => void {
+    const saved = [...this.lotsById].filter(([, lot]) => lot.tenantId === tenantId && lot.processId === processId);
+    const restoreEventLots = this.eventRepository?.captureSettlementLots?.(tenantId, processId);
+    return () => {
+      for (const [id, lot] of saved) this.lotsById.set(id, lot);
+      restoreEventLots?.();
+    };
+  }
+
   async withdrawAfterFullSettlementAtomic(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) return { withdrawn: false, lotIds: [] };
