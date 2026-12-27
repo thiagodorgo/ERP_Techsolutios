@@ -162,6 +162,19 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
   });
 });
 
+test("nota fiscal manual tem classe SEPARA na área de notas fiscais", () => {
+  for (const [method, path] of [
+    ["GET", "/impound-processes/x/manual-fiscal-documents"],
+    ["POST", "/impound-processes/x/manual-fiscal-documents"],
+    ["POST", "/impound-processes/x/manual-fiscal-documents/y/void"],
+  ] as const) {
+    const linha = areas.classifyYardArea(method, `${PREFIXO}${path}`);
+    assert.deepEqual([linha.area, linha.class, linha.evidence], [
+      "notas-fiscais", "SEPARA", "tests/n9-notamao2-db.test.ts",
+    ], `${method} ${path}`);
+  }
+});
+
 // Decidir sobre outra pessoa (ver, gerir, dar alcance, convidar) usa UMA conta de alcance, para o autor e para o alvo. A
 // leitura crua não aplica a regra do administrador sem alcance gravado, e quem decidiu por ela já deixou um administrador de
 // filial rebaixar quem vê a empresa inteira. Estas listas só mudam com o porquê ao lado.

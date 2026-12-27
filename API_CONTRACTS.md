@@ -2286,6 +2286,31 @@ Fonte: `src/modules/fiscal/fiscal-reversal.guard.ts`. Um documento fiscal **vivo
 
 **Ordem e preservação.** Sem a(s) permissão(ões) da rota, `403` antes de qualquer consulta fiscal; processo fora do pátio, de outra organização ou ausente, `404` uniforme (sem oráculo); a validação do alvo do ADJUSTMENT (`422`) precede a D7; `409` de idempotência/estado da rota permanece. O corpo do `422` não revela id, status, tipo, pátio ou organização da nota — mensagem estável, sem eco de dado interno.
 
+### 3.17.3 Fiscal — nota lançada à mão
+
+Caminhos sob `/api/v1`. O processo precisa pertencer à organização autenticada e o pátio atual deve estar no alcance do ator. O pátio registrado na nota é histórico. Um processo encerrado pode receber o lançamento.
+
+| Método | Caminho | Permissão | Resposta |
+|---|---|---|---|
+| POST | `/impound-processes/:processId/manual-fiscal-documents` | fiscal_documents:issue + screen:patios:processo:nfse | 201 com a nota e replayed. |
+| GET | `/impound-processes/:processId/manual-fiscal-documents` | fiscal_documents:read | 200 com a lista do processo, incluindo as notas anuladas. |
+| POST | `/impound-processes/:processId/manual-fiscal-documents/:documentId/void` | fiscal_documents:issue + screen:patios:processo:nfse | 200 com a nota anulada e replayed. |
+
+O lançamento recebe documentType (NFSE ou CTE), documentNumber, issueDate, accessKey ou documentUrl, notes opcional, justification e client_action_id. A anulação recebe reason e client_action_id. Envie a data em YYYY-MM-DD e o identificador de ação com 8 a 128 caracteres. O número fiscal mantém zeros à esquerda. A chave precisa ter 44 dígitos e dígito verificador válido. O link declarado precisa usar HTTPS em subdomínio de gov.br e estar livre de credenciais. O servidor ignora campos adicionais.
+
+O envelope data contém id, processId, documentType, documentNumber, issueDate, documentUrl, origin, status, voidedAt, createdAt e updatedAt. A escrita acrescenta replayed. O lançamento repetido com o mesmo identificador de ação e corpo canônico devolve a mesma nota. A anulação repetida com o mesmo motivo devolve a nota já anulada. Cada alteração registra uma trilha na mesma transação, com a justificativa do lançamento ou o motivo da anulação. A anulação conserva o histórico e libera a chave e o número para novo lançamento.
+
+| HTTP | Motivos |
+|---|---|
+| 400 | invalid_enum, client_action_id_required |
+| 403 | permission_required, screen_permission_required |
+| 404 | process_not_found no lançamento e na lista, document_not_found na anulação. Cada operação usa a mesma resposta para objeto inexistente, fora da organização, fora do alcance ou documento fora do processo indicado. |
+| 409 | process_not_eligible para processo em remoção, idempotency_conflict para ação repetida com corpo diferente, duplicate_access_key para chave já em nota manual ativa ou emitida e não cancelada, duplicate_document_number para mesmo número, tipo e data ativos no processo, void_reason_conflict para motivo diferente em nota já anulada. |
+| 422 | yard_required para processo sem pátio que o ator tem alcance de consultar, document_number_invalid, issue_date_invalid, issue_date_future, access_key_invalid, access_key_check_digit, url_not_allowed, credential_in_url, key_or_url_required, notes_too_long, justification_required, void_reason_required, justification_sensitive. |
+| 500 / 503 | manual_document_write_failed para falha de gravação. |
+
+Os erros de validação identificam o campo em error.field. A justificativa aceita 10 a 500 caracteres depois de aparar, e o motivo de anulação aceita 5 a 200. Ambos recusam sequências de 11 dígitos, inclusive com separadores, e indicadores de e-mail ou link.
+
 ### 3.17.4 Estorno da quitação de balcão (B-LEG-M03-08a, fluxo `023`)
 
 `POST /impound-processes/:processId/settlement-receipt/:id/reverse` — corpo fechado com `client_action_id` (1 a 120 caracteres), `reason` (3 a 500), `vehicle_location` opcional (`OUTSIDE` ou `IN_YARD`) e `spot_id` UUID obrigatório com `IN_YARD`. Outra chave dá 400 `unknown_field`, motivo vazio 400 `required_field`. O estorno é sempre do ato inteiro; não há campo de valor.

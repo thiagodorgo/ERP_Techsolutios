@@ -4,13 +4,12 @@ import { uniqueViolationConstraintName } from "../inventory/inventory-prisma.rep
 import {
   authorizeFiscalManualProcess,
   manualFiscalPayloadDigest,
-  normalizeFiscalManualRegistration,
-  normalizeFiscalManualVoid,
   registrationAudit,
   replayFiscalManualRegistration,
   replayFiscalManualVoid,
   voidAudit,
   type FiscalManualDocumentRepository,
+  type FiscalManualListScope,
   type ManualFiscalProcess,
 } from "./fiscal-manual-document.repository.js";
 import {
@@ -22,6 +21,8 @@ import {
   type RegisterFiscalManualDocumentInput,
   type VoidFiscalManualDocumentInput,
 } from "./fiscal-manual-document.types.js";
+
+import { normalizeFiscalManualRegistration, normalizeFiscalManualVoid } from "./fiscal-manual-document.validators.js";
 
 type Tx = Prisma.TransactionClient;
 type Registration = ReturnType<typeof normalizeFiscalManualRegistration>;
@@ -227,12 +228,20 @@ export class PrismaFiscalManualDocumentRepository implements FiscalManualDocumen
     });
   }
 
-  async listByProcess(tenantId: string, processId: string): Promise<readonly FiscalManualDocument[]> {
-    const rows = await withTenantRls(this.prisma, tenantId, (tx) => tx.fiscalManualDocument.findMany({
-      where: { tenant_id: tenantId, process_id: processId },
-      orderBy: [{ created_at: "desc" }, { id: "desc" }],
-    }));
-    return rows.map(mapDocument);
+  async listByProcess(tenantId: string, processId: string, scope?: FiscalManualListScope): Promise<readonly FiscalManualDocument[]> {
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      if (scope) {
+        const process = await lockProcess(tx, tenantId, processId);
+        await authorizeFiscalManualProcess(
+          { tenantId, processId, actorId: scope.actorId }, process, scope.authorization, "process_not_found", tx,
+        );
+      }
+      const rows = await tx.fiscalManualDocument.findMany({
+        where: { tenant_id: tenantId, process_id: processId },
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+      });
+      return rows.map(mapDocument);
+    });
   }
 
   async findById(tenantId: string, processId: string, documentId: string): Promise<FiscalManualDocument | undefined> {

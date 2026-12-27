@@ -137,7 +137,7 @@ O Gestor vê dado pessoal completo por `D-DONO-0412-GESTOR-CARTA-ENDERECO`; `par
 
 ### Emissão de NFS-e por encargo do pátio (B-LEG-M07-02a)
 
-- `fiscal_documents:issue` + `screen:patios:processo:nfse`: tenant_admin, manager e finance, ou usuário com liberação individual explícita para ambas; sempre dentro dos pátios de `UserAccessScope`, com `deny` prevalecendo. Auditor e perfis somente leitura não emitem. A rota `POST /api/v1/impound-processes/:processId/charges/:chargeId/nfse` exige as duas chaves em sequência.
+- `fiscal_documents:issue` + `screen:patios:processo:nfse`: tenant_admin, manager e finance, ou usuário com liberação individual explícita para ambas; sempre dentro dos pátios de `UserAccessScope`, com `deny` prevalecendo. Auditor e perfis somente leitura não emitem. A emissão da NFS-e, o lançamento da nota fiscal feita fora do ERP e a sua anulação exigem as duas chaves em sequência. O lançamento e a anulação exigem justificativa escrita na trilha da alteração. A lista de notas manuais exige `fiscal_documents:read` e alcance no pátio atual do processo.
 - O complemento legado `legacy_complement_issue_fiscal_document` preserva a ação, mas não substitui a liberação individual da tela. Grant individual não amplia o alcance geográfico: pátio ou organização alheios continuam `404` uniforme.
 - Emitir e ler são chaves distintas: a leitura do documento (`GET` no mesmo caminho) usa `fiscal_documents:read`, já distribuída na seção anterior. O complemento que emite não lê.
 - Além da permissão, emitir exige o escopo de pátio do ator (`UserAccessScope`). Processo de outra organização, ou de pátio fora do escopo, responde **404 uniforme** — sem confirmar existência.

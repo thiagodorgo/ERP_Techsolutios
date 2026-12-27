@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { fiscalMembershipDay } from "./fiscal-prisma.repository.js";
+import { normalizeFiscalManualRegistration, normalizeFiscalManualVoid } from "./fiscal-manual-document.validators.js";
 import {
   FiscalManualDocumentError,
   type FiscalManualDocument,
@@ -11,10 +11,15 @@ import {
   type VoidFiscalManualDocumentInput,
 } from "./fiscal-manual-document.types.js";
 
+export type FiscalManualListScope = {
+  readonly actorId: string;
+  readonly authorization: FiscalManualDocumentAuthorization;
+};
+
 export interface FiscalManualDocumentRepository {
   register(input: RegisterFiscalManualDocumentInput, context: FiscalManualDocumentAuthorization): Promise<FiscalManualDocumentResult>;
   void(input: VoidFiscalManualDocumentInput, context: FiscalManualDocumentAuthorization): Promise<FiscalManualDocumentResult>;
-  listByProcess(tenantId: string, processId: string): Promise<readonly FiscalManualDocument[]>;
+  listByProcess(tenantId: string, processId: string, scope?: FiscalManualListScope): Promise<readonly FiscalManualDocument[]>;
   findById(tenantId: string, processId: string, documentId: string): Promise<FiscalManualDocument | undefined>;
 }
 
@@ -25,14 +30,12 @@ export type ManualFiscalProcess = {
   readonly status: string;
 };
 
-type NormalizedRegistration = RegisterFiscalManualDocumentInput & {
-  readonly accessKey: string | null;
-  readonly documentUrl: string | null;
-  readonly notes: string | null;
-};
+type NormalizedRegistration = ReturnType<typeof normalizeFiscalManualRegistration>;
 
 type MemoryOptions = {
-  readonly processes: readonly ManualFiscalProcess[];
+  readonly processes?: readonly ManualFiscalProcess[];
+  readonly loadProcess?: (tenantId: string, processId: string) => Promise<ManualFiscalProcess | undefined>;
+  readonly issuedUsesAccessKey?: (tenantId: string, key: string) => boolean;
   readonly issuedDocuments?: readonly {
     readonly tenantId: string;
     readonly accessKey: string | null;
@@ -40,92 +43,6 @@ type MemoryOptions = {
   }[];
   readonly writeAudit?: (audit: FiscalManualDocumentAudit) => Promise<void>;
 };
-
-const control = /\p{Cc}|\p{Cf}/u;
-const credentialQueryName = /^(token|key|senha|secret|api_key|authorization|credential)$/i;
-
-function auditText(raw: string, minimum: number, maximum: number, missing: string): string {
-  const value = raw?.trim() ?? "";
-  const length = Array.from(value).length;
-  if (length < minimum || length > maximum || control.test(value)) {
-    throw new FiscalManualDocumentError(422, missing);
-  }
-  if (/\p{Nd}{11}/u.test(value.replace(/[.\-/\p{Zs}]/gu, "")) || /@|http|www\./i.test(value)) {
-    throw new FiscalManualDocumentError(422, "justification_sensitive");
-  }
-  return value;
-}
-
-function normalizeClientActionId(raw: string): string {
-  const value = typeof raw === "string" ? raw.trim() : "";
-  if (value.length < 8 || value.length > 128 || control.test(value)) {
-    throw new FiscalManualDocumentError(400, "client_action_id_required");
-  }
-  return value;
-}
-
-function validateAccessKey(accessKey: string): void {
-  if (!/^[0-9]{44}$/.test(accessKey)) throw new FiscalManualDocumentError(422, "access_key_invalid");
-  let sum = 0;
-  for (let offset = 0; offset < 43; offset += 1) {
-    sum += Number(accessKey[42 - offset]) * (2 + (offset % 8));
-  }
-  const remainder = sum % 11;
-  if (Number(accessKey[43]) !== (remainder < 2 ? 0 : 11 - remainder)) {
-    throw new FiscalManualDocumentError(422, "access_key_check_digit");
-  }
-}
-
-function validateDocumentUrl(documentUrl: string): void {
-  const url = URL.canParse(documentUrl) ? new URL(documentUrl) : undefined;
-  if (!url || !documentUrl.startsWith("https://") || documentUrl.length > 2048 ||
-      !url.hostname.endsWith(".gov.br") || control.test(documentUrl) || documentUrl.includes("\\")) {
-    throw new FiscalManualDocumentError(422, "url_not_allowed");
-  }
-  const authority = documentUrl.slice("https://".length).split(/[/?#]/, 1)[0];
-  if (authority.includes("@") || [...url.searchParams.keys()].some((key) => credentialQueryName.test(key))) {
-    throw new FiscalManualDocumentError(422, "credential_in_url");
-  }
-}
-
-export function normalizeFiscalManualRegistration(input: RegisterFiscalManualDocumentInput): NormalizedRegistration {
-  const clientActionId = normalizeClientActionId(input.clientActionId);
-  const justification = auditText(input.justification, 10, 500, "justification_required");
-  if (input.documentType !== "NFSE" && input.documentType !== "CTE") {
-    throw new FiscalManualDocumentError(400, "invalid_enum");
-  }
-  const documentNumber = input.documentNumber?.trim();
-  if (!/^[0-9]{1,20}$/.test(documentNumber ?? "")) {
-    throw new FiscalManualDocumentError(422, "document_number_invalid");
-  }
-  const issueDate = new Date(input.issueDate + "T00:00:00.000Z");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.issueDate) || !Number.isFinite(issueDate.getTime()) ||
-      issueDate.toISOString().slice(0, 10) !== input.issueDate || input.issueDate < "2000-01-01") {
-    throw new FiscalManualDocumentError(422, "issue_date_invalid");
-  }
-  if (issueDate > fiscalMembershipDay(input.now)) {
-    throw new FiscalManualDocumentError(422, "issue_date_future");
-  }
-  const accessKey = input.accessKey?.replace(/[. ]/g, "") || null;
-  const documentUrl = input.documentUrl?.trim() || null;
-  if ((accessKey === null) === (documentUrl === null)) {
-    throw new FiscalManualDocumentError(422, "key_or_url_required");
-  }
-  if (accessKey !== null) validateAccessKey(accessKey);
-  if (documentUrl !== null) validateDocumentUrl(documentUrl);
-  const notes = input.notes?.trim() || null;
-  if (notes !== null && (Array.from(notes).length > 200 || control.test(notes))) {
-    throw new FiscalManualDocumentError(422, "notes_too_long");
-  }
-  return { ...input, clientActionId, documentNumber, accessKey, documentUrl, notes, justification };
-}
-
-export function normalizeFiscalManualVoid(input: VoidFiscalManualDocumentInput): { clientActionId: string; reason: string } {
-  return {
-    clientActionId: normalizeClientActionId(input.clientActionId),
-    reason: auditText(input.reason, 5, 200, "void_reason_required"),
-  };
-}
 
 export function manualFiscalPayloadDigest(input: NormalizedRegistration): string {
   const canonical = JSON.stringify({
@@ -210,14 +127,16 @@ export class InMemoryFiscalManualDocumentRepository implements FiscalManualDocum
     return result;
   }
 
-  private findProcess(tenantId: string, processId: string): ManualFiscalProcess | undefined {
-    return this.options.processes.find((process) => process.tenantId === tenantId && process.id === processId);
+  private async findProcess(tenantId: string, processId: string): Promise<ManualFiscalProcess | undefined> {
+    return this.options.loadProcess
+      ? this.options.loadProcess(tenantId, processId)
+      : this.options.processes?.find((process) => process.tenantId === tenantId && process.id === processId);
   }
 
   async register(raw: RegisterFiscalManualDocumentInput, context: FiscalManualDocumentAuthorization): Promise<FiscalManualDocumentResult> {
     return this.serialize(async () => {
       const input = normalizeFiscalManualRegistration(raw);
-      const process = this.findProcess(input.tenantId, input.processId);
+      const process = await this.findProcess(input.tenantId, input.processId);
       const yardId = await authorizeFiscalManualProcess(input, process, context, "process_not_found");
       const digest = manualFiscalPayloadDigest(input);
       const rows = [...this.documents.values()].filter((row) => row.tenantId === input.tenantId);
@@ -225,8 +144,10 @@ export class InMemoryFiscalManualDocumentRepository implements FiscalManualDocum
       if (existing) return replayFiscalManualRegistration(structuredClone(existing), digest);
       const active = rows.filter((row) => row.status === "REGISTERED");
       const accessKey = input.accessKey;
-      const issuedUsesAccessKey = accessKey !== null && this.options.issuedDocuments?.some((row) =>
-        row.tenantId === input.tenantId && row.accessKey === accessKey && row.status !== "CANCELLED");
+      const issuedUsesAccessKey = accessKey !== null && (
+        this.options.issuedUsesAccessKey?.(input.tenantId, accessKey) || this.options.issuedDocuments?.some((row) =>
+          row.tenantId === input.tenantId && row.accessKey === accessKey && row.status !== "CANCELLED")
+      );
       if (accessKey !== null && (issuedUsesAccessKey || active.some((row) => row.accessKey === accessKey))) {
         throw new FiscalManualDocumentError(409, "duplicate_access_key");
       }
@@ -253,7 +174,7 @@ export class InMemoryFiscalManualDocumentRepository implements FiscalManualDocum
   async void(input: VoidFiscalManualDocumentInput, context: FiscalManualDocumentAuthorization): Promise<FiscalManualDocumentResult> {
     return this.serialize(async () => {
       const { reason, clientActionId } = normalizeFiscalManualVoid(input);
-      const process = this.findProcess(input.tenantId, input.processId);
+      const process = await this.findProcess(input.tenantId, input.processId);
       await authorizeFiscalManualProcess(input, process, context, "document_not_found");
       const current = await this.findById(input.tenantId, input.processId, input.documentId);
       if (!current) throw new FiscalManualDocumentError(404, "document_not_found");
@@ -270,7 +191,13 @@ export class InMemoryFiscalManualDocumentRepository implements FiscalManualDocum
     });
   }
 
-  async listByProcess(tenantId: string, processId: string): Promise<readonly FiscalManualDocument[]> {
+  async listByProcess(tenantId: string, processId: string, scope?: FiscalManualListScope): Promise<readonly FiscalManualDocument[]> {
+    if (scope) {
+      await authorizeFiscalManualProcess(
+        { tenantId, processId, actorId: scope.actorId }, await this.findProcess(tenantId, processId),
+        scope.authorization, "process_not_found",
+      );
+    }
     return [...this.documents.values()]
       .filter((document) => document.tenantId === tenantId && document.processId === processId)
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id))

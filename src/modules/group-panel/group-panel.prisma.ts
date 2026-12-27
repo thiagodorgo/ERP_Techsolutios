@@ -50,8 +50,8 @@ export function assertMarksOfIdentity(rows: readonly { readonly identity_id: str
 export class PrismaGroupManagerMarksReader implements GroupManagerMarksReader {
   constructor(private readonly client: PrismaClient) {}
 
-  listMarksForActor(actor: GroupPanelActor): Promise<readonly GroupManagerMark[]> {
-    return this.client.$transaction(async (tx) => {
+  listMarksForActor(actor: GroupPanelActor, transaction?: Prisma.TransactionClient): Promise<readonly GroupManagerMark[]> {
+    const readMarks = async (tx: Prisma.TransactionClient) => {
       // O setter fixa o contexto de organização no pátio ATIVO (o do token) e re-resolve a identidade pelo par.
       const identityId = await setIdentityRlsContext(tx, actor);
       // âncora (MUT-F2-3)
@@ -60,7 +60,8 @@ export class PrismaGroupManagerMarksReader implements GroupManagerMarksReader {
       const rows = await tx.economicGroupManager.findMany({ where: { identity_id: identityId }, select: { identity_id: true, group_id: true, revoked_at: true }, orderBy: { granted_at: "asc" } });
       assertMarksOfIdentity(rows, identityId);
       return rows.map((row) => ({ groupId: row.group_id, revokedAt: row.revoked_at }));
-    });
+    };
+    return transaction ? readMarks(transaction) : this.client.$transaction(readMarks);
   }
 }
 

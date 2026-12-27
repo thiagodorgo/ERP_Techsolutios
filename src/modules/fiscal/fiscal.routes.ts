@@ -10,6 +10,8 @@ import { FiscalController, type FiscalServiceResolver } from "./fiscal.controlle
 import { FiscalDocumentController, type FiscalDocumentServiceResolver } from "./fiscal-document.controller.js";
 import { createDefaultFiscalService } from "./fiscal.service.js";
 import { createDefaultFiscalDocumentService } from "./fiscal-document.service.js";
+import { FiscalManualDocumentController, type FiscalManualDocumentServiceResolver } from "./fiscal-manual-document.controller.js";
+import { createDefaultFiscalManualDocumentService } from "./fiscal-manual-document.service.js";
 
 export const FISCAL_PERMISSIONS = { read: "fiscal_documents:read", manage: "fiscal_config:manage" } as const;
 
@@ -23,10 +25,12 @@ export function createFiscalRouter(
   resolveService: FiscalServiceResolver = createDefaultFiscalService,
   resolveDocumentService: FiscalDocumentServiceResolver = createDefaultFiscalDocumentService,
   resolveAuthorization?: PersistentAuthorizationResolver,
+  resolveManualDocumentService: FiscalManualDocumentServiceResolver = createDefaultFiscalManualDocumentService,
 ): Router {
   const router = Router();
   const controller = new FiscalController(resolveService);
   const documentController = new FiscalDocumentController(resolveDocumentService);
+  const manualController = new FiscalManualDocumentController(resolveManualDocumentService);
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware({ resolveAuthorization }));
   router.get("/fiscal/configuration", requireAnyPermission([FISCAL_PERMISSIONS.read, FISCAL_PERMISSIONS.manage]), handleAsyncRoute(async (request, response) => send(response, await controller.list(request))));
@@ -89,6 +93,23 @@ export function createFiscalRouter(
     "/fiscal/process-summaries",
     requirePermission(FISCAL_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => send(response, await documentController.summarizeForProcesses(request))),
+  );
+  router.post(
+    "/impound-processes/:processId/manual-fiscal-documents",
+    requirePermission(FISCAL_DOCUMENT_ISSUE_PERMISSION),
+    requirePermission(FISCAL_DOCUMENT_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => send(response, await manualController.register(request))),
+  );
+  router.get(
+    "/impound-processes/:processId/manual-fiscal-documents",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await manualController.list(request))),
+  );
+  router.post(
+    "/impound-processes/:processId/manual-fiscal-documents/:documentId/void",
+    requirePermission(FISCAL_DOCUMENT_ISSUE_PERMISSION),
+    requirePermission(FISCAL_DOCUMENT_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => send(response, await manualController.void(request))),
   );
   return router;
 }

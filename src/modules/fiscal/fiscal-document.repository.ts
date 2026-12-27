@@ -478,6 +478,10 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     return this.rows.find((row) => row.tenantId === tenantId && row.id === documentId);
   }
 
+  hasActiveAccessKey(tenantId: string, key: string): boolean {
+    return this.rows.some((row) => row.tenantId === tenantId && row.accessKey === key && row.status !== "CANCELLED");
+  }
+
   applyActionAtomically(
     tenantId: string,
     documentId: string,
