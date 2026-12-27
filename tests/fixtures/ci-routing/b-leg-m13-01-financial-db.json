@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m13-01-financial-db.test.ts",
+  "destination": "postgres",
+  "reason": "A revalidação do alcance do autor do relatório financeiro usa as concessões persistidas e o resolvedor de acesso da área."
+}

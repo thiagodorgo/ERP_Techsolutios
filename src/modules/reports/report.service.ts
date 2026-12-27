@@ -45,7 +45,7 @@ export class ReportService {
   }
 
   async listFinancialTitles(actor: ReportActor, filters: FinancialReportFilters, pagination: { limit: number; offset: number }) {
-    const spec = await this.spec(actor, filters);
+    const spec = this.spec(actor, filters, await this.scope(actor));
     return this.repository.listFinancialTitles({ ...spec, spec, ...pagination });
   }
 
@@ -101,20 +101,23 @@ export class ReportService {
   }
 
   async requestExport(actor: ReportActor, filters: FinancialReportFilters, format: ReportExportFormat): Promise<{ status: 200; file: ReportExportFile } | { status: 202; jobId: string }> {
-    const spec = await this.spec(actor, filters);
+    const scope = await this.scope(actor);
+    const spec = this.spec(actor, filters, scope);
     const count = await this.repository.listFinancialTitles({ ...spec, spec, limit: 1, offset: 0 });
     if (count.total <= SYNC_EXPORT_LIMIT) {
       const file = await this.generate(actor, spec, format, count.total);
       return { status: 200, file };
     }
-    const jobId = this.jobs.enqueue(actor.tenantId, actor.userId, "financial_titles");
+    const jobId = this.jobs.enqueue(actor.tenantId, actor.userId, "financial_titles", financialScopeKey(scope));
     this.executor.schedule(() => this.finishJob(jobId, actor, spec, format, count.total));
     return { status: 202, jobId };
   }
 
-  getExport(actor: ReportActor, jobId: string): { status: 202; jobId: string } | { status: 200; file: ReportExportFile } {
+  async getExport(actor: ReportActor, jobId: string): Promise<{ status: 202; jobId: string } | { status: 200; file: ReportExportFile }> {
     const job = this.jobs.get(jobId, actor, "financial_titles");
-    if (!job) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
+    if (!job || job.scopeKey !== financialScopeKey(await this.scope(actor))) {
+      throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
+    }
     if (job.status === "failed") throw new ReportError(503, "REPORT_EXPORT_UNAVAILABLE", "export_failed", "Não foi possível gerar a exportação.");
     return job.status === "ready" && job.file ? { status: 200, file: job.file } : { status: 202, jobId };
   }
@@ -141,8 +144,7 @@ export class ReportService {
     return file;
   }
 
-  private async spec(actor: ReportActor, filters: FinancialReportFilters): Promise<FinancialReportSpec> {
-    const scope = await this.scope(actor);
+  private spec(actor: ReportActor, filters: FinancialReportFilters, scope: AccessScope): FinancialReportSpec {
     if (filters.branchId && !scope.organizationWide && !scope.branchIds.has(filters.branchId)) forbidden();
     if (filters.yardId && !scope.organizationWide && !scope.yardIds.has(filters.yardId)) forbidden();
     if (filters.teamId && !scope.organizationWide && !scope.teamIds.has(filters.teamId)) forbidden();
@@ -154,6 +156,16 @@ export class ReportService {
     if (!this.accessScopes) return Promise.resolve({ organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() });
     return resolveActorAccessScope(this.accessScopes, actor);
   }
+}
+
+function financialScopeKey(scope: AccessScope): string {
+  if (scope.organizationWide) return "organization";
+  return JSON.stringify({
+    branchIds: [...scope.branchIds].sort(),
+    yardIds: [...scope.yardIds].sort(),
+    teamIds: [...scope.teamIds].sort(),
+    authorityIds: [...scope.authorityIds].sort(),
+  });
 }
 
 export function buildFinancialReportSpec(actor: ReportActor, filters: FinancialReportFilters, scope: AccessScope, clock: () => number = Date.now): FinancialReportSpec {
