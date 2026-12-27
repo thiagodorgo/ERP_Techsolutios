@@ -1,6 +1,6 @@
 import { Ban, ClipboardCheck, Eye, Pencil, Plus, Share2 } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
@@ -27,7 +27,7 @@ import { ApiError } from "../../../../services/api/client";
 import type { ServiceQuoteRow, ServiceQuoteStatus, ServiceQuotesFilters } from "../service-quotes.types";
 import { missingFieldsMessage } from "../service-quote-approve.model";
 import { useServiceQuotes } from "../useServiceQuotes";
-import { useServiceQuoteReferences } from "../useServiceQuoteReferences";
+import { useServiceQuoteReferences, useWorkOrderCodes } from "../useServiceQuoteReferences";
 
 const STABLE_FILTERS: ServiceQuotesFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
@@ -123,6 +123,8 @@ export function OrcamentosPage() {
     [activeContext, session?.accessToken],
   );
 
+  const { ask: askWorkOrderCodes, codeOf } = useWorkOrderCodes(context);
+
   const visibleItems = useMemo(
     () => (statusFilter === "all" ? items : items.filter((quote) => quote.status === statusFilter)),
     [items, statusFilter],
@@ -178,11 +180,11 @@ export function OrcamentosPage() {
     }
   }
 
-  // Resolve o RÓTULO humano (nome do serviço/cliente, código da OS); UUID só no title (veto
-  // cognicao-visual). Fallback shortRef enquanto as referências carregam / D-007 vazio.
+  // Resolve o RÓTULO humano (nome do serviço/cliente, número da OS). A OS nunca mostra o identificador interno: enquanto o
+  // número não chega, reticências; sem ele, "Indisponível".
   const serviceName = (quote: ServiceQuoteRow) => references.serviceLabelById.get(quote.serviceCatalogId);
   const customerName = (quote: ServiceQuoteRow) => (quote.customerId ? references.customerLabelById.get(quote.customerId) : undefined);
-  const workOrderCode = (quote: ServiceQuoteRow) => (quote.workOrderId ? references.workOrderLabelById.get(quote.workOrderId) : undefined);
+  const workOrderCode = (quote: ServiceQuoteRow) => (quote.workOrderId ? references.workOrderLabelById.get(quote.workOrderId) ?? codeOf(quote.workOrderId) ?? undefined : undefined);
 
   const columns: DenseColumn<ServiceQuoteRow>[] = [
     {
@@ -190,10 +192,10 @@ export function OrcamentosPage() {
       header: "OS",
       sortable: true,
       width: "12%",
-      sortValue: (quote) => workOrderCode(quote) ?? quote.workOrderId ?? "",
+      sortValue: (quote) => workOrderCode(quote) ?? "",
       render: (quote) =>
         quote.workOrderId ? (
-          <span>{workOrderCode(quote) ?? shortRef(quote.workOrderId)}</span>
+          workOrderCode(quote) ?? <span style={mutedStyle}>{codeOf(quote.workOrderId) === null ? "Indisponível" : "…"}</span>
         ) : (
           <span style={mutedStyle}>Avulso</span>
         ),
@@ -256,7 +258,7 @@ export function OrcamentosPage() {
   const cellTitle = (quote: ServiceQuoteRow, key: string) => {
     if (key === "serviceCatalogId") return serviceName(quote);
     if (key === "customerId") return customerName(quote) ?? quote.ownerName ?? undefined;
-    if (key === "workOrderId") return workOrderCode(quote);
+    if (key === "workOrderId") return workOrderCode(quote) ?? (quote.workOrderId && codeOf(quote.workOrderId) === null ? "O número desta OS não está disponível para você" : undefined);
     if (key === "status" && isIncomplete(quote)) return `${getServiceQuoteStatusLabel(quote.status)}. ${missingFieldsMessage(quote.missingFields)}`;
     return undefined;
   };
@@ -267,15 +269,22 @@ export function OrcamentosPage() {
       filterServiceQuotes(its, f, (q) => [
         q.serviceCatalogId ? references.serviceLabelById.get(q.serviceCatalogId) : undefined,
         q.customerId ? references.customerLabelById.get(q.customerId) : undefined,
-        q.workOrderId ? references.workOrderLabelById.get(q.workOrderId) : undefined,
+        q.workOrderId ? references.workOrderLabelById.get(q.workOrderId) ?? codeOf(q.workOrderId) ?? undefined : undefined,
         q.vehiclePlate,
         q.ownerName,
         q.number,
       ]),
-    [references],
+    [references, codeOf],
   );
 
   const dense = useDenseList<ServiceQuoteRow>({ items: visibleItems, columns, filter: filterWithLabels, defaultSort: { key: "frozenTotal", dir: "desc" } });
+
+  // Só as linhas à vista, e só o que a lista de OS não trouxe.
+  const { workOrderLabelById, loading: referencesLoading } = references;
+  useEffect(() => {
+    if (referencesLoading) return;
+    askWorkOrderCodes(dense.visibleItems.flatMap((quote) => (quote.workOrderId && !workOrderLabelById.has(quote.workOrderId) ? [quote.workOrderId] : [])));
+  }, [askWorkOrderCodes, dense.visibleItems, referencesLoading, workOrderLabelById]);
 
   return (
     <section className="page-stack work-orders-page">

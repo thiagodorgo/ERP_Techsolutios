@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { listCustomersFromApi } from "../customers/customers.service";
 import { listServiceCatalogFromApi } from "../service-catalog/service-catalog.service";
-import { listWorkOrdersFromApi } from "../../work-orders/work-orders.service";
+import { getWorkOrderFromApi, listWorkOrdersFromApi } from "../../work-orders/work-orders.service";
+import type { WorkOrdersApiContext } from "../../work-orders/work-orders.types";
 import type { ServiceQuoteReferenceOption } from "./service-quotes.types";
 
 // Ω3-a — resolve os RÓTULOS humanos das colunas Serviço/OS/Cliente (veto cognicao-visual: UUID cru na
@@ -27,6 +28,29 @@ export type ServiceQuoteReferences = {
   readonly workOrderLabelById: ReadonlyMap<string, string>;
   readonly loading: boolean;
 };
+
+/**
+ * P-ORCAMENTO-COLUNA-OS-CODIGO — a lista de OS traz só a primeira página: o número das que ficaram de fora vem do detalhe,
+ * uma vez por OS. `null` = o servidor não devolveu esta OS para a pessoa (outro pátio, sem permissão ou falha).
+ */
+export function useWorkOrderCodes(context: WorkOrdersApiContext) {
+  const asked = useRef(new Set<string>());
+  const [codes, setCodes] = useState<ReadonlyMap<string, string | null>>(new Map());
+  const keyOf = useCallback((id: string) => `${context.tenantId ?? ""}/${id}`, [context.tenantId]);
+  const ask = useCallback(
+    (ids: readonly string[]) => {
+      for (const id of ids) {
+        const key = keyOf(id);
+        if (asked.current.has(key)) continue;
+        asked.current.add(key);
+        void getWorkOrderFromApi(context, id).then(({ workOrder }) => setCodes((current) => new Map(current).set(key, workOrder?.code || null)));
+      }
+    },
+    [context, keyOf],
+  );
+  const codeOf = useCallback((id: string) => codes.get(keyOf(id)), [codes, keyOf]);
+  return { ask, codeOf };
+}
 
 const REF_FILTERS = { search: "", isActive: "active" as const, limit: DENSE_LIST_FETCH_LIMIT };
 

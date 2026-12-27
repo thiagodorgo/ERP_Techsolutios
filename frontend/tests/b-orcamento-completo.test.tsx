@@ -78,6 +78,8 @@ let yardReads = 0;
 let writes: Answer[] = [];
 let yardOptions = [NORTE, SUL];
 let orderYard: Record<string, Answer> = {};
+let orderDetail: Record<string, Answer> = {};
+let orderReads: string[] = [];
 
 function serve(options: { quote?: Json; writes?: Answer[]; yards?: { id: string; name: string }[]; orderYard?: Record<string, Answer> } = {}) {
   quote = options.quote ?? COMPLETE;
@@ -101,6 +103,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (path === "/work-orders/options/yards") {
     yardReads += 1;
     return reply(200, { data: { yards: yardOptions } });
+  }
+  if (path.startsWith("/work-orders/") && orderDetail[path.slice(13)]) {
+    orderReads.push(path.slice(13));
+    return orderDetail[path.slice(13)]!();
   }
   if (path === "/service-quotes/options/work-order-yard") return orderYard[url.searchParams.get("work_order_id") ?? ""]!();
   if (path === "/service-quotes/orc-1") {
@@ -510,4 +516,28 @@ test("[CA-22] escolhida a OS, o pátio é o dela, só leitura", async () => {
     assert.equal(disabled(button(m, "Criar orçamento")), true);
   }
   await m.unmount();
+});
+
+// P-ORCAMENTO-COLUNA-OS-CODIGO — a OS do orçamento fica fora da primeira página de OS (aqui, vazia).
+test("coluna OS: mostra o número da OS e nunca o começo do identificador interno", async () => {
+  const cell = (m: Mounted) => text(elements(one(m, (el) => el.localName === "tr" && el.getAttribute("aria-expanded") !== null, "linha"), (el) => el.localName === "td")[0]!);
+  serve({ quote: { ...COMPLETE, workOrderId: OS1 } });
+  orderReads = [];
+  orderDetail = { [OS1]: () => reply(200, { data: { id: OS1, code: "OS-000451", title: "Remoção", status: "open", priority: "medium" } }) };
+  try {
+    let m = await mount(<OrcamentosPage />, READ);
+    await settle();
+    assert.equal(cell(m), "OS-000451");
+    assert.deepEqual(orderReads, [OS1], "uma leitura por OS");
+    await m.unmount();
+
+    orderDetail = { [OS1]: () => refusal(404, "work_order_not_found") };
+    m = await mount(<OrcamentosPage />, READ);
+    await settle();
+    assert.equal(cell(m), "Indisponível");
+    silent(m, OS1.slice(0, 8));
+    await m.unmount();
+  } finally {
+    orderDetail = {};
+  }
 });
