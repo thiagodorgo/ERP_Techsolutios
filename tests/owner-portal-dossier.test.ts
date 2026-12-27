@@ -104,6 +104,7 @@ async function seedProcessWithSession(input: {
   const profile = await jurisdiction.create(actor(), {
     name: `Perfil ${input.plate}`,
     scope: "PUBLIC_AGREEMENT",
+    applies_to_all_yards: true,
     release_requirements: [
       { code: "OWNER_ID", label: "Documento de identificação de quem retira", required: true },
       { code: "DEBTS_SETTLED", label: "Quitação de débitos", required: true },

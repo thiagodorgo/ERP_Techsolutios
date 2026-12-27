@@ -155,6 +155,7 @@ async function seedProcessWithSession(input: { plate: string; renavam: string })
   const profile = await jurisdiction.create(actor(), {
     name: `Perfil ${input.plate}`,
     scope: "PUBLIC_AGREEMENT",
+    applies_to_all_yards: true,
     release_requirements: [],
   });
   const yardService = createMemoryYardService();
