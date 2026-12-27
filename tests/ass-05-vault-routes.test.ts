@@ -224,3 +224,53 @@ test("T-TAR-01 rota de tarifas aceita manage de plataforma e recusa todos os pap
     await server.stop();
   }
 });
+
+const TARIFF_BASE = {
+  currency: "BRL",
+  paymentMethod: "pix",
+  cardRegion: "not_applicable",
+  installmentCount: 0,
+  fixedFeeCents: 100,
+  percentageRateMicros: 2500000,
+  calculationRule: "gross_up_minimum_net_v1",
+} as const;
+
+test("T-VIG-01 · vigência ambígua ou dia inexistente na tarifa do Stripe → 422 provider_tariff_invalid sem criar versão", async () => {
+  const server = await startServer({ BILLING_VAULT_KEY: K1 });
+  try {
+    // Ambígua (DD/MM vs MM/DD, sem fuso), dia inexistente (rola para 02/03 no parser frouxo),
+    // data civil sem hora (instante ambíguo), timestamp sem fuso explícito (interpretação local)
+    // e fuso inválido: minuto de fuso > 59 (+00:60) ou deslocamento total fora de -12:00..+14:00
+    // (+14:01, -12:01). Fuso fabricado desloca a vigência e troca a tarifa cobrada no corte (G1).
+    for (const effectiveFrom of ["12/01/2026", "2026-02-30T00:00:00Z", "2026-12-01", "2026-12-01T00:00:00",
+      "2026-12-01T00:00:00+00:60", "2026-12-01T00:00:00+14:01", "2026-12-01T00:00:00-12:01"]) {
+      const rejected = await call(server, "POST", "/api/v1/platform/billing/providers/stripe/tariffs", { body: { ...TARIFF_BASE, effectiveFrom } });
+      assert.deepEqual([rejected.status, rejected.body.error?.reason], [422, "provider_tariff_invalid"], `${effectiveFrom}: ${rejected.text}`);
+    }
+    const list = await call(server, "GET", "/api/v1/platform/billing/providers/stripe/tariffs");
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.body.data, [], "a lista não pode conter as versões rejeitadas");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("T-VIG-02 · timestamp ISO com offset preserva o instante: POST -03:00 e GET mostram o equivalente em UTC", async () => {
+  const server = await startServer({ BILLING_VAULT_KEY: K1 });
+  try {
+    const created = await call(server, "POST", "/api/v1/platform/billing/providers/stripe/tariffs", { body: { ...TARIFF_BASE, effectiveFrom: "2026-12-01T00:00:00-03:00" } });
+    assert.equal(created.status, 201, created.text);
+    assert.equal(created.body.data.effectiveFrom, "2026-12-01T03:00:00.000Z", "o instante do POST é o equivalente em UTC");
+    const list = await call(server, "GET", "/api/v1/platform/billing/providers/stripe/tariffs");
+    assert.equal(list.body.data.length, 1);
+    assert.equal(list.body.data[0].effectiveFrom, "2026-12-01T03:00:00.000Z", "o GET confirma o mesmo instante em UTC");
+    const withZulu = await call(server, "POST", "/api/v1/platform/billing/providers/stripe/tariffs", { body: { ...TARIFF_BASE, effectiveFrom: "2026-12-02T00:00:00.123456Z" } });
+    assert.equal(withZulu.status, 201, withZulu.text);
+    assert.equal(withZulu.body.data.effectiveFrom, "2026-12-02T00:00:00.123Z", "precisão representável (ms) preservada com Z");
+    const fusoValido = await call(server, "POST", "/api/v1/platform/billing/providers/stripe/tariffs", { body: { ...TARIFF_BASE, effectiveFrom: "2026-12-01T00:00:00+05:45" } });
+    assert.equal(fusoValido.status, 201, fusoValido.text);
+    assert.equal(fusoValido.body.data.effectiveFrom, "2026-11-30T18:15:00.000Z", "fuso civil válido +05:45 preserva o instante equivalente em UTC");
+  } finally {
+    await server.stop();
+  }
+});

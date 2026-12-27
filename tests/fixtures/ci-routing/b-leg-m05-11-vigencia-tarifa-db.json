@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m05-11-vigencia-tarifa-db.test.ts",
+  "destination": "postgres",
+  "reason": "A recusa de vigência ambígua ou dia inexistente antes da escrita e a preservação do instante ISO com fuso explícito precisam ser medidas no timestamptz do Postgres real, inclusive a ausência do rolamento 2031-02-30 para 2031-03-02."
+}
