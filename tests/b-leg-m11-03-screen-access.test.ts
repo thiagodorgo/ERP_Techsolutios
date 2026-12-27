@@ -72,6 +72,13 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.deepEqual(rolesWith("screen:patios.cash"), [
     "legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "tenant_admin",
   ]);
+  // B-LEG-M09-02 (02b) — Órgãos e unidades: exatamente quem já lê unidades ou jurisdições, menos os dois da plataforma.
+  assert.equal(SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "registry.authorityUnits")?.path, "/cadastros/orgaos-unidades");
+  assert.deepEqual(
+    rolesWith("screen:registry.authorityUnits"),
+    [...new Set([...rolesWith("authority_units:read"), ...rolesWith("jurisdiction:read")])]
+      .filter((role) => role !== "super_admin" && role !== "platform_admin").sort(),
+  );
   assert.ok(ROLE_PERMISSIONS.legacy_complement_void_impound.every((permission) => !permission.startsWith("screen:")));
 
   const migrationsDir = new URL("../prisma/migrations/", import.meta.url);

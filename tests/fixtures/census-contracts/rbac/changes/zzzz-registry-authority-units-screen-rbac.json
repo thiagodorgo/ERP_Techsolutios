@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "zzzz-registry-authority-units-screen-rbac",
+  "reason": "Tela Orgaos e unidades (B-LEG-M09-02, fatia 02b): a chave de tela vai exatamente aos perfis de organizacao que ja leem unidades de autoridade ou jurisdicoes, na mesma lista da migracao 20270106143500; super_admin e platform_admin ficam sem ela.",
+  "decisionRef": "decisoes-dono.md:1212",
+  "operations": [
+    { "kind": "catalog-only", "key": "screen:registry.authorityUnits", "after": "authority_units:update" },
+    { "kind": "grant", "role": "auditor", "permission": "screen:registry.authorityUnits", "after": "jurisdiction:read" },
+    { "kind": "grant", "role": "field_dispatcher", "permission": "screen:registry.authorityUnits", "after": "jurisdiction:read" },
+    { "kind": "grant", "role": "field_technician", "permission": "screen:registry.authorityUnits", "after": "jurisdiction:read" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:registry.authorityUnits", "after": "authority_units:read" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:registry.authorityUnits", "after": "authority_units:read" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:registry.authorityUnits", "after": "authority_units:read" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:registry.authorityUnits", "after": "authority_units:update" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:registry.authorityUnits", "after": "authority_units:update" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:registry.authorityUnits", "after": "authority_units:read" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:registry.authorityUnits", "after": "authority_units:read" },
+    { "kind": "grant", "role": "manager", "permission": "screen:registry.authorityUnits", "after": "jurisdiction:read" },
+    { "kind": "grant", "role": "operator", "permission": "screen:registry.authorityUnits", "after": "jurisdiction:read" },
+    { "kind": "grant", "role": "technician", "permission": "screen:registry.authorityUnits", "after": "jurisdiction:read" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:registry.authorityUnits", "after": "authority_units:update" },
+    { "kind": "grant", "role": "viewer", "permission": "screen:registry.authorityUnits", "after": "jurisdiction:read" }
+  ]
+}

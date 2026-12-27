@@ -189,6 +189,8 @@ const LEILOES: NavItem = { label: "Leilões", path: "/patios/leiloes", icon: Gav
 const OUTROS_DESTINOS: NavItem = { label: "Outros destinos", path: "/patios/outros-destinos", icon: Truck };
 const ORDENS_JUDICIAIS: NavItem = { label: "Ordens judiciais", path: "/patios/ordens-judiciais", icon: Landmark };
 const PERFIS_NORMATIVOS: NavItem = { label: "Perfis Normativos", path: "/patios/perfis", icon: Scale };
+// B-LEG-M09-02 (02b) — órgãos, unidades e jurisdições; a visibilidade usa `canAccessAuthorityUnits`, o mesmo da rota.
+const ORGAOS_UNIDADES: NavItem = { label: "Órgãos e unidades", path: "/cadastros/orgaos-unidades", icon: Landmark };
 const TABELA_VALORES_PATIO: NavItem = { label: "Tabela de Valores", path: "/patios/tarifas", icon: Coins };
 // Ω5P PR-20 — Painel gerencial (dashboard consolidado dos Pátios; governado por impound:read, REUSADA).
 const PAINEL_PATIOS: NavItem = { label: "Painel", path: "/patios/painel", icon: LayoutPanelTop };
@@ -226,7 +228,7 @@ const G_TELEMETRIA: NavGroup = {
 };
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
-const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
+const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO] };
 const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
@@ -243,7 +245,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA, FATURAMENTO],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
-  patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA],
+  patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
 };
 
@@ -358,6 +360,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/patios/notificacoes",
   "/patios/leiloes",
   "/patios/perfis",
+  "/cadastros/orgaos-unidades",
   "/patios/tarifas",
   "/fleet/fuel",
   "/fleet/maintenance",
@@ -525,6 +528,11 @@ export function canAccessYardCash(permissions: readonly string[]): boolean {
   return YARD_CASH_PERMISSIONS.every((permission) => permissions.includes(permission));
 }
 
+/** Órgãos e unidades: a chave da tela e ao menos uma das duas leituras. Cada visão some sem a leitura dela. */
+export function canAccessAuthorityUnits(permissions: readonly string[]): boolean {
+  return ["authority_units:read", "jurisdiction:read"].some((permission) => permissions.includes(permission)) && permissions.includes("screen:registry.authorityUnits");
+}
+
 export function canAccessProcessReport(permissions: readonly string[], report: ProcessReportKey): boolean {
   const access = PROCESS_REPORT_ACCESS[report];
   return access.read.some((key) => permissions.includes(key)) && permissions.includes(access.screen);
@@ -595,6 +603,9 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessYardCash(permissions)) {
     hidden.add(YARD_CASH_PATH);
+  }
+  if (permissions && !canAccessAuthorityUnits(permissions)) {
+    hidden.add(ORGAOS_UNIDADES.path);
   }
   if (permissions && !canAccessGuincheiros(permissions)) {
     hidden.add(GUINCHEIROS.path);

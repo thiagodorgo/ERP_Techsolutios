@@ -450,6 +450,7 @@ export const PERMISSION_CATALOG = [
   "authority_units:read",
   "authority_units:create",
   "authority_units:update",
+  "screen:registry.authorityUnits", // B-LEG-M09-02 (02b): a tela Órgãos e unidades, com as jurisdições
   "provider_vehicles:read",
   "provider_vehicles:create",
   "provider_vehicles:update",
@@ -948,12 +949,13 @@ const EXTERNAL_LOOKUP_PERMISSIONS_BY_LEGACY_ROLE = {
 // de veículo do prestador (paridade com a tela antiga). Provisionamento de autoridade continua SoD
 // dos gestores (authority_credentials:manage segue só admins).
 const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
-  legacy_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
-  legacy_management_consultation: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
-  legacy_yard_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read", "authority_removals:receive"],
-  legacy_release_operator: ["authority_units:read", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
+  legacy_consultation: ["authority_units:read", "screen:registry.authorityUnits", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
+  legacy_management_consultation: ["authority_units:read", "screen:registry.authorityUnits", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
+  legacy_yard_operator: ["authority_units:read", "screen:registry.authorityUnits", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read", "authority_removals:receive"],
+  legacy_release_operator: ["authority_units:read", "screen:registry.authorityUnits", "provider_vehicles:read", "tow_drivers:read", "authority_removals:read"],
   legacy_yard_supervisor: [
     "authority_units:read",
+    "screen:registry.authorityUnits",
     "provider_vehicles:read",
     "provider_vehicles:create",
     "provider_vehicles:update",
@@ -967,6 +969,7 @@ const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
     "authority_units:read",
     "authority_units:create",
     "authority_units:update",
+    "screen:registry.authorityUnits",
     "provider_vehicles:read",
     "provider_vehicles:create",
     "provider_vehicles:update",
@@ -980,6 +983,7 @@ const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
     "authority_units:read",
     "authority_units:create",
     "authority_units:update",
+    "screen:registry.authorityUnits",
     "provider_vehicles:read",
     "provider_vehicles:create",
     "provider_vehicles:update",
@@ -1056,7 +1060,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(1186|1206|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(1186|1206|1212|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "impound:notice_edict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
@@ -1110,6 +1114,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:reports.stock", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2631" },
   // D-DONO-2712-FATURAMENTO-QUEM-VE: os mesmos quatro perfis do Estoque em custódia; a plataforma fica de fora.
   { permission: "screen:reports.billing", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:3429" },
+  // B-LEG-M09-02 (02b) — Órgãos e unidades: cadastro da organização; quem já lê unidades ou jurisdições vê a tela.
+  { permission: "screen:registry.authorityUnits", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1212" },
 ];
 
 export const ADMIN_POST_MARK_WITHDRAWN = [
@@ -1147,6 +1153,9 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   // B-LEG-M05-07 — o edital mensal é do administrador da organização e do gestor, nunca da plataforma.
   { permission: "impound:notice_edict", role: "super_admin", decisionRef: "decisoes-dono.md:2996" },
   { permission: "impound:notice_edict", role: "platform_admin", decisionRef: "decisoes-dono.md:2996" },
+  // B-LEG-M09-02 (02b) — a tela Órgãos e unidades é da organização; as permissões de dado não mudam.
+  { permission: "screen:registry.authorityUnits", role: "super_admin", decisionRef: "decisoes-dono.md:1212" },
+  { permission: "screen:registry.authorityUnits", role: "platform_admin", decisionRef: "decisoes-dono.md:1212" },
 ] as const;
 
 export function isAdminRole(role: string): role is AdminRole {
@@ -1267,6 +1276,7 @@ export const ROLE_PERMISSIONS = {
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
+    "screen:registry.authorityUnits",
     "impound:read",
     "screen:patios:processo:fotos",
     // B-LEG-M01-01b — gestão lê as filas de saída R/O (EM-3c). tenant_admin/super_admin/platform_admin herdam
@@ -1469,6 +1479,7 @@ export const ROLE_PERMISSIONS = {
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
+    "screen:registry.authorityUnits",
     "impound:read",
     "impound:read_dashboard",
     "charging:read",
@@ -1531,6 +1542,7 @@ export const ROLE_PERMISSIONS = {
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
+    "screen:registry.authorityUnits",
     "impound:read",
     "impound:read_dashboard",
     "charging:read",
@@ -1590,6 +1602,7 @@ export const ROLE_PERMISSIONS = {
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
+    "screen:registry.authorityUnits",
     "impound:read",
     "impound:read_dashboard",
     "charging:read",
@@ -1660,6 +1673,7 @@ export const ROLE_PERMISSIONS = {
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
+    "screen:registry.authorityUnits",
     "impound:read",
     "parties:external_lookup",
     "screen:patios:processo:fotos",
@@ -1911,6 +1925,7 @@ export const ROLE_PERMISSIONS = {
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
+    "screen:registry.authorityUnits",
     "impound:read",
     "impound:read_dashboard",
     "charging:read",
@@ -2001,6 +2016,7 @@ export const ROLE_PERMISSIONS = {
     "tariffs:read",
     "yard:read",
     "jurisdiction:read",
+    "screen:registry.authorityUnits",
     "impound:read",
     "impound:read_dashboard",
     "charging:read",

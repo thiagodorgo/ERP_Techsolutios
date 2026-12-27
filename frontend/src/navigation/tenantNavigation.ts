@@ -449,6 +449,18 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    // B-LEG-M09-02 (02b) — a chave da tela mais UMA das duas leituras, como o menu e a rota.
+    id: "tenant-authority-units",
+    label: "Órgãos e unidades",
+    path: "/cadastros/orgaos-unidades",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["authority_units:read", "jurisdiction:read"],
+    requiredAllPermissions: ["screen:registry.authorityUnits"],
+    icon: "Landmark",
+    status: "implemented",
+  },
+  {
     id: "tenant-commissions",
     label: "Remunerações",
     path: "/finance/commissions",

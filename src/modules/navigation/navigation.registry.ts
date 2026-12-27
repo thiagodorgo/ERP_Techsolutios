@@ -1112,6 +1112,24 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/authority-credentials/:credentialId/photo-upload",
     ],
   },
+  // B-LEG-M09-02 (02b) — Órgãos e unidades e Jurisdições na mesma tela: basta uma das duas leituras (o menu usa ANY em
+  // requiredPermissions) E a chave própria. actionPermissions é a própria chave, para a derivação não ampliar quem vê. Sem
+  // relatedEndpoints: as rotas são divididas com outras telas e seguem só com a permissão de cada uma.
+  {
+    id: "registry.authorityUnits",
+    label: "Órgãos e unidades",
+    description: "Órgãos, unidades e subunidades das autoridades, e as jurisdições.",
+    path: "/cadastros/orgaos-unidades",
+    icon: "Landmark",
+    group: "tenant",
+    order: 511,
+    status: "implemented",
+    requiredPermissions: ["authority_units:read", "jurisdiction:read"],
+    actionPermissions: ["screen:registry.authorityUnits"],
+    requiredScreenPermissions: ["screen:registry.authorityUnits"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+  },
   {
     id: "registry.vehicles",
     label: "Viaturas",
