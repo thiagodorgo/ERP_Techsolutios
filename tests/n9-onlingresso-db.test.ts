@@ -105,7 +105,7 @@ test("CA-1 PostgreSQL · data real, competência, fontes, saldo, replay e rollba
           throw failure;
         } },
       } : unit;
-      return postSettlementMoneyInUnit(transactional, {
+      const { result } = await postSettlementMoneyInUnit(transactional, {
         ...scope, process, accrual,
         selection: { kind: "settlement", coversAll: true, currency: "BRL", totalDueCents: 600,
           lines: [{ charge: line, amountCents: 600 }], stampChargeIds: [line.id] },
@@ -115,6 +115,7 @@ test("CA-1 PostgreSQL · data real, competência, fontes, saldo, replay e rollba
         requestFingerprint: "a".repeat(64), amount: "6.00", amountCents: 600, titleDescription: "Quitação on-line",
         origin: "online", actNumber: 1, postingDate, allocations: [{ moneyEventId: event.id, serviceCents: 600 }],
       });
+      return result;
     };
     await assert.rejects(runner.run(tenantId, (unit) => apply(unit, true)), (error) => error === failure);
     await withTenantRls(prisma, tenantId, async (tx) => {

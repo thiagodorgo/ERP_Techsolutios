@@ -138,6 +138,7 @@
     "GET /api/v1/provider-connections",
     "GET /api/v1/provider-vehicles",
     "GET /api/v1/provider-vehicles/:vehicleId",
+    "GET /api/v1/purchase-quotes/shared/:token",
     "GET /api/v1/reference-documents",
     "GET /api/v1/reference-documents/:documentId",
     "GET /api/v1/reports/process-movements",

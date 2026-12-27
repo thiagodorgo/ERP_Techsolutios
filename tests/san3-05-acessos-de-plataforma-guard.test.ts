@@ -1905,10 +1905,6 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     "B-USUARIOS-POR-PATIO F2 (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO): idem à filial para o pátio — pátio de outra organização/inexistente dá 422 scope_not_available. A consulta filtra tenant_id e id. Provado em tests/b-usuarios-criar-com-patio-db.test.ts (T-17), sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
   [
-    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.grantAccess", "tx.userAccessScope", "userAccessScope.count", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
-    "B-USUARIOS-POR-PATIO F2 (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO): 'dar acesso' grava o alcance na MESMA transação e confere a linha gravada pelo mesmo userAccessScope.count da criação (a LINHA GRAVADA). Provado em tests/b-usuarios-criar-com-patio-db.test.ts (T-16), sob papel NOSUPERUSER NOBYPASSRLS.",
-  ],
-  [
     k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.holdMissingCriteria", "tx.legacyImportIssue", "legacyImportIssue.upsert", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
     "B-CADASTROS-COMPLETOS F12 (D-DONO-2512-RESPOSTAS-1842, item 1): registra a espera hold_missing_criteria no mesmo tx tenant-scoped da carga, com tenant_id na chave única; o incompleto nunca some calado. Exercitado por b-cad-carga-espera-db.",
   ],
@@ -2064,7 +2060,7 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     ].filter((key) => !REMOVIDAS_POSTERIORES.has(key));
     congelado.push(...NOVAS_R2.keys());
     congelado.sort();
-    for (const file of ["trem-h-2712-t13.json", "trem-j-2712-t13.json"]) {
+    for (const file of ["trem-h-2712-t13.json", "trem-j-2712-t13.json", "trem-k-2712-t13.json"]) {
       const { operations } = readJson(path.join(contractPaths.t13Changes, file)) as {
         operations: Array<{ kind: "add" | "remove"; key: string; reason: string }>;
       };

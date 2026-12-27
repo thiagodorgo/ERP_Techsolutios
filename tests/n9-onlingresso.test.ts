@@ -59,7 +59,7 @@ async function fixture() {
     const locked = await unit.findProcessForUpdate(tenantId, process.id);
     const accrual = await unit.charges.loadAccrualContext(tenantId, process.id);
     assert.ok(locked && accrual);
-    return postSettlementMoneyInUnit(unit, {
+    const { result } = await postSettlementMoneyInUnit(unit, {
       ...scope, process: locked, accrual,
       selection: {
         kind: "settlement", coversAll: true, currency: "BRL", totalDueCents: 600,
@@ -72,6 +72,7 @@ async function fixture() {
       titleDescription: "Quitação on-line", origin: "online", actNumber: 1,
       postingDate: actDate, allocations: sources,
     });
+    return result;
   }
   return { tenantId, impound, charges, line, a, b, accounts, runner, scope, ingress, periods, register, settle };
 }
