@@ -10,6 +10,7 @@ import {
   toReleaseTermDto,
 } from "./release.dto.js";
 import { CheckedItemPriceChangedError } from "./legacy-billed-period-check-item.js";
+import { LegacyMixedChargeNeedsConfirmationError } from "./legacy-billed-period-check.dto.js";
 import { LegacyCatalogChargeAlreadyPostedError, LegacyDaysSettledError } from "./legacy-billed-period-check-prisma.repository.js";
 import type { LegacyBilledPeriodCheckService } from "./legacy-billed-period-check.service.js";
 import type { ReleaseService } from "./release.service.js";
@@ -48,6 +49,9 @@ export class LegacyBilledPeriodCheckController {
       const data = await service.register(requireTenantContext(request), readRouteParam(request.params.processId), request.body);
       return { status: 201, body: { data } };
     } catch (error) {
+      if (error instanceof LegacyMixedChargeNeedsConfirmationError) {
+        return { status: error.statusCode, body: { error: error.toDto() } };
+      }
       if (error instanceof LegacyCatalogChargeAlreadyPostedError) {
         return { status: error.statusCode, body: { error: { code: error.code, reason: error.reason, message: error.message, existing_charge: error.existingCharge } } };
       }

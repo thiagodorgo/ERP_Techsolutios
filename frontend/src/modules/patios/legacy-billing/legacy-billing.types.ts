@@ -106,7 +106,14 @@ export type LegacyReview = {
   readonly canPostNewItems: boolean;
 };
 
-export type LegacyNewCharge = { readonly kind: "REMOVAL" | "ADDITIONAL"; readonly description: string; readonly amount: string };
+export type LegacyNewCharge = {
+  readonly kind: "REMOVAL" | "ADDITIONAL";
+  readonly description: string;
+  readonly amount: string;
+  /** A pessoa confirmou que esta cobrança digitada é de outro serviço, diante da lista de serviços que leu. */
+  readonly distinct_from_catalog?: true;
+  readonly confirmed_catalog_services?: readonly { readonly id: string; readonly name: string }[];
+};
 
 /** Corpo do POST, em snake_case, igual ao contrato. */
 export type LegacyCheckBody = {

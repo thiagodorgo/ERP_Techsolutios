@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-conferencia-nome-diferente-db.test.ts",
+  "destination": "postgres",
+  "reason": "A recusa da conferência mista deve preservar cobranças, registro e auditoria na mesma transação. A confirmação exige medir no PostgreSQL os valores e os IDs gravados."
+}

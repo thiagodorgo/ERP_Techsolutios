@@ -23,6 +23,10 @@ export type ApiErrorCustodyLink = { readonly linkedServiceName: string };
 // B-LIBERACAO-VERSAO — 409 da liberação que mudou depois de lida: a versão de agora e os NOMES dos campos, nunca o valor.
 export type ApiErrorReleaseConflict = { readonly currentVersion: string; readonly changedFields: readonly string[] };
 
+// P-CONFPLIB-NOME-DIFERENTE — 422 da conferência: cobranças digitadas ao lado de serviços do catálogo, a confirmar.
+export type ApiErrorCatalogService = { readonly id: string; readonly name: string };
+export type ApiErrorMixedCharge = { readonly catalogServices: readonly ApiErrorCatalogService[] };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -36,6 +40,7 @@ export class ApiError extends Error {
     readonly processes?: readonly ApiErrorProcess[],
     readonly custodyLink?: ApiErrorCustodyLink,
     readonly releaseConflict?: ApiErrorReleaseConflict,
+    readonly mixedCharge?: ApiErrorMixedCharge,
   ) {
     super(safeMessage);
     this.name = "ApiError";
@@ -65,14 +70,14 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }): Promise<ApiError> {
-  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict } = await readErrorEnvelope(response);
+  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge } = await readErrorEnvelope(response);
   if (response.status === 403 && reason === SCREEN_REFUSED) {
     reportScreenRefusal(call);
   }
   if (response.status === 403 && code === "personal_data_restricted") {
     window.dispatchEvent(new Event(personalDataRestrictedEvent));
   }
-  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict);
+  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -162,6 +167,18 @@ function readYardIncompleteField(reason: unknown, message: unknown): string | un
   return /^(financial_account_id|city_ibge_code|zip_code|timezone) is required\.$/.exec(message)?.[1];
 }
 
+// Leitura fechada: só o 422 desta recusa, com a lista inteira válida. Os nomes voltam ao servidor como vieram.
+function readMixedCharge(status: number, reason: unknown, services: unknown): ApiErrorMixedCharge | undefined {
+  if (status !== 422 || reason !== "legacy_mixed_charge_needs_confirmation" || !Array.isArray(services) || services.length === 0) return undefined;
+  const catalogServices: ApiErrorCatalogService[] = [];
+  for (const entry of services) {
+    const { id, name } = (entry ?? {}) as { id?: unknown; name?: unknown };
+    if (typeof id !== "string" || typeof name !== "string" || !id || !name) return undefined;
+    catalogServices.push({ id, name });
+  }
+  return { catalogServices };
+}
+
 async function readErrorEnvelope(response: Response): Promise<{
   code?: string;
   reason?: string;
@@ -171,6 +188,7 @@ async function readErrorEnvelope(response: Response): Promise<{
   processes?: readonly ApiErrorProcess[];
   custodyLink?: ApiErrorCustodyLink;
   releaseConflict?: ApiErrorReleaseConflict;
+  mixedCharge?: ApiErrorMixedCharge;
 }> {
   try {
     const body: unknown = await response.json();
@@ -192,6 +210,7 @@ async function readErrorEnvelope(response: Response): Promise<{
           processes: readErrorProcesses(response.status, reason, details),
           custodyLink: readCustodyLinkConflict(reason, details),
           releaseConflict: readReleaseConflict(response.status, reason, details),
+          mixedCharge: readMixedCharge(response.status, reason, (error as { catalog_services?: unknown }).catalog_services),
         };
       }
     }

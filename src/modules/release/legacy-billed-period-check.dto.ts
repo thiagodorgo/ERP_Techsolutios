@@ -5,8 +5,21 @@ import { confirmLegacyPaidStop, dailyNetCents, openNonDailyCents } from "../char
 import { centsToMoney, moneyToCents, toMoneyString } from "../charging/charge.validators.js";
 import { checkLegacyPaidOn, legacyPaidStopCandidate, type LegacyBilledPeriodStatus } from "./release-legacy-billed-period.js";
 import { legacyHorizon, type LegacyCheckDays } from "./legacy-billed-period-check.validators.js";
+import { ReleaseError } from "./release.types.js";
 
 export { parseLegacyPaidOn } from "./release-legacy-billed-period.js";
+
+export class LegacyMixedChargeNeedsConfirmationError extends ReleaseError {
+  constructor(readonly description: string, readonly catalogServices: readonly { id: string; name: string }[], readonly typedItems: readonly { description: string; kind: string; amount: string }[]) {
+    super(422, "RELEASE_LEGACY_CHECK_INVALID", "legacy_mixed_charge_needs_confirmation",
+      "Confirme se a cobrança digitada é de outro serviço.");
+  }
+
+  toDto() {
+    const { code, reason, message, description, catalogServices, typedItems } = this;
+    return { code, reason, message, description, catalog_names: catalogServices.map((service) => service.name), catalog_services: catalogServices, typed_items: typedItems };
+  }
+}
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F2) — o que as rotas da conferência devolvem. Lista fechada (§2.8): nunca a
 // organização, a chave de origem do antigo, CPF, telefone ou caminho. O valor que o antigo guarda em "ve_valor_pago" é o

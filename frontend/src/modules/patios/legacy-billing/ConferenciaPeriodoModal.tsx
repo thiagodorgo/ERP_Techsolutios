@@ -23,7 +23,8 @@ import { useLegacyReview } from "./useLegacyBilling";
 
 type Choice = "through" | "nothing" | "divergent";
 type Answer = "none" | "posted";
-type NewItem = { readonly key: number; readonly kind: "REMOVAL" | "ADDITIONAL"; readonly description: string; readonly amountText: string };
+type CatalogServices = readonly { readonly id: string; readonly name: string }[];
+type NewItem = { readonly key: number; readonly kind: "REMOVAL" | "ADDITIONAL"; readonly description: string; readonly amountText: string; readonly confirmed?: CatalogServices };
 type Phase = "editing" | "sending" | "checking" | "unknown" | "saved";
 type ReviewOf = { readonly processId: string; readonly review: LegacyReview };
 type Notice = { readonly tone: "info" | "warning" | "danger"; readonly title: string; readonly text: string };
@@ -214,6 +215,8 @@ function Option({
   );
 }
 
+const sameServices = (a: CatalogServices, b: CatalogServices) => a.length === b.length && a.every((service) => b.some((other) => other.id === service.id && other.name === service.name));
+
 const chargeKey = (kind: string, description: string, amount: string) => `${kind}|${description.trim()}|${Math.round(Number(amount) * 100)}`;
 
 /**
@@ -290,6 +293,8 @@ function JanelaDoVeiculo({
   const [result, setResult] = useState<LegacyCheckResult | null>(null);
   const [saved, setSaved] = useState<LegacyCheckRecord | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // Os serviços do catálogo sobre os quais o servidor perguntou. Vale para todas as cobranças digitadas, numa pergunta só.
+  const [asked, setAsked] = useState<CatalogServices | null>(null);
   const [readVersion, setReadVersion] = useState(0);
   const busy = useRef(false);
   const lastSent = useRef<LegacyCheckBody | null>(null);
@@ -334,6 +339,7 @@ function JanelaDoVeiculo({
         if (items.length === 0 && picked.size === 0) return "lançar ou marcar ao menos uma cobrança em aberto.";
         if (items.some((item) => !item.description.trim() || !(parseMoneyInput(item.amountText) > 0))) return "preencher a descrição e o valor da cobrança nova.";
         if (items.filter((item) => item.kind === "REMOVAL").length > 1) return "deixar um reboque só. Para o segundo, use Outra cobrança.";
+        if (asked && items.some((item) => !item.confirmed)) return "responder, para cada cobrança digitada, se é de outro serviço.";
         if (new Set(items.map((item) => item.description.trim().toLowerCase())).size !== items.length) return "descrever cada cobrança nova de um jeito diferente.";
       }
     }
@@ -368,7 +374,7 @@ function JanelaDoVeiculo({
         ? {
             other_charges: {
               answer: posted ? "posted" : "none",
-              new_items: posted ? items.map((item) => ({ kind: item.kind, description: item.description.trim(), amount: parseMoneyInput(item.amountText).toFixed(2) })) : [],
+              new_items: posted ? items.map((item) => ({ kind: item.kind, description: item.description.trim(), amount: parseMoneyInput(item.amountText).toFixed(2), ...(item.confirmed ? { distinct_from_catalog: true as const, confirmed_catalog_services: item.confirmed } : {}) })) : [],
               existing_charge_ids: posted ? [...picked] : [],
             },
           }
@@ -469,6 +475,16 @@ function JanelaDoVeiculo({
         await reconcile(true);
         return;
       }
+      const mixed = failure.mixedCharge;
+      if (mixed && items.length > 0) {
+        // Lista diferente da que a pessoa leu: nenhuma resposta antiga continua marcada.
+        if (!asked || !sameServices(asked, mixed.catalogServices)) setItems((current) => current.map((item) => ({ ...item, confirmed: undefined })));
+        setAsked(mixed.catalogServices);
+        setNotice({ tone: "warning", title: "Falta confirmar as cobranças digitadas", text: "Nada foi gravado. Responda abaixo das cobranças se cada uma é de outro serviço." });
+        busy.current = false;
+        setPhase("editing");
+        return;
+      }
       setNotice({ tone: "danger", title: failure.status === 403 ? "Acesso não permitido" : "A conferência não foi registrada", text: failure.message });
       if (failure.status === 409) {
         await reconcile(false);
@@ -485,7 +501,11 @@ function JanelaDoVeiculo({
     void reconcile(true);
   }
 
-  const patchItem = (key: number, patch: Partial<NewItem>) => setItems((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+  // Mudar a descrição ou o tipo muda o serviço: a confirmação anterior daquele item deixa de valer.
+  const patchItem = (key: number, patch: Partial<NewItem>) => {
+    const renamed = patch.description !== undefined || patch.kind !== undefined;
+    setItems((current) => current.map((item) => (item.key === key ? { ...item, ...(renamed ? { confirmed: undefined } : {}), ...patch } : item)));
+  };
 
   function addItem() {
     const removalTaken = removalPosted || items.some((item) => item.kind === "REMOVAL");
@@ -703,6 +723,25 @@ function JanelaDoVeiculo({
                           </button>
                         </div>
                       ))}
+                      {asked && items.length > 0 ? (
+                        <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Confirmar os serviços" data-confirmar-servico="">
+                          <p style={plain}>
+                            Já há serviço do catálogo nesta conferência: <strong>{asked.map((service) => service.name).join(", ")}</strong>. Marque cada cobrança digitada que é de outro serviço. Se for o mesmo, tire a cobrança.
+                          </p>
+                          {items.map((item) => (
+                            <div key={item.key} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)" }} data-item-a-confirmar="">
+                              <Checkbox
+                                label={`${item.description.trim() || "Cobrança sem descrição"}${item.amountText ? ` (R$ ${item.amountText})` : ""}: é outro serviço`}
+                                checked={item.confirmed !== undefined}
+                                onChange={(event) => patchItem(item.key, { confirmed: event.target.checked ? asked : undefined })}
+                              />
+                              <button type="button" className="pat-btn" aria-label={`É o mesmo serviço: tirar ${item.description.trim()}`} onClick={() => setItems((current) => current.filter((other) => other.key !== item.key))}>
+                                É o mesmo: tirar
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
                       {canCreateCharge ? (
                         <>
                           <button type="button" className="pat-btn" style={{ justifySelf: "start" }} onClick={addItem}>
