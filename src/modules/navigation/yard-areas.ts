@@ -545,6 +545,20 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/online-payments",
   ]),
   ...area({
+    area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
+    reach: ["impound_payments:read", "screen:impound_online_payment"],
+    evidence: "tests/n9-onlretido-db.test.ts",
+  }, [
+    "GET /impound-payments/held",
+  ]),
+  ...area({
+    area: "cobranca-e-quitacao", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "screen:impound_settlement"],
+    evidence: "tests/n9-onlretido-db.test.ts",
+  }, [
+    "POST /impound-processes/:id/online-payments/:intentId/apply-held",
+  ]),
+  ...area({
     area: "liberacao", class: "SEPARA", owner: null,
     reach: ["impound:read", "impound:transition", "release:approve", "release:process", "release:revert"],
     evidence: "tests/b-grv-tela-operacao-db.test.ts",

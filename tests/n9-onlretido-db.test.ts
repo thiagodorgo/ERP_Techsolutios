@@ -4,11 +4,17 @@ import test from "node:test";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import express from "express";
+import { env } from "../src/config/env.js";
 import { signAccessToken } from "../src/modules/auth/index.js";
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
 import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
+import { AuditLogRepository, RoleRepository, TenantRepository, UserRepository, UserRoleRepository } from "../src/modules/core-saas/repositories/index.js";
+import { PrismaCoreSaasService } from "../src/modules/core-saas/services/prisma-core-saas.service.js";
+import { PrismaCoreSaasStore } from "../src/modules/core-saas/store/prisma-core-saas.store.js";
 import { createImpoundPaymentRouter } from "../src/modules/impound-payments/impound-payment.routes.js";
 import { buildPrismaImpoundPaymentService } from "../src/modules/impound-payments/impound-payment.service.js";
+import { createModuleGate } from "../src/modules/navigation/module-gate.middleware.js";
+import { createYardAreaGate } from "../src/modules/navigation/yard-area-gate.middleware.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
@@ -112,7 +118,8 @@ async function fixture() {
 }
 
 
-test("T-7 CA-7 DB: rotas com as duas permissões, escopo e aplicação em A sem novo caixa", async () => {
+test("T-7 CA-7 DB: portões de módulo e pátio, permissões e aplicação em A sem novo caixa", async () => {
+  assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "O portão de pátio deve estar ativo");
   const w = await fixture();
   const outside = await fixture();
   const noYard = await withTenantRls(db, w.tenantId, async tx => {
@@ -149,9 +156,19 @@ test("T-7 CA-7 DB: rotas com as duas permissões, escopo e aplicação em A sem 
   const role = await createEphemeralRole(db, databaseUrl!);
   try {
     const service = await buildPrismaImpoundPaymentService(role.client, { clock: () => registeredAt });
+    const coreService = new PrismaCoreSaasService(new PrismaCoreSaasStore(
+      db,
+      new TenantRepository(db),
+      new UserRepository(db),
+      new RoleRepository(db),
+      new UserRoleRepository(db),
+      new AuditLogRepository(db),
+    ));
     let permissions: Permission[] = [];
     const app = express();
     app.use(express.json());
+    app.use("/api/v1", attachAuthenticatedActor(), createModuleGate(coreService));
+    app.use("/api/v1", createYardAreaGate());
     app.use("/api/v1", attachAuthenticatedActor(), createImpoundPaymentRouter(async () => service, async () => ({
       source: "persistent_rbac", roles: ["manager"], permissions,
     })));
@@ -172,6 +189,16 @@ test("T-7 CA-7 DB: rotas com as duas permissões, escopo e aplicação em A sem 
         });
         return { status: response.status, body: await response.json() };
       };
+      const setModules = (modules: string[]) =>
+        db.tenant.update({ where: { id: w.tenantId }, data: { modules } });
+      permissions = ["impound_payments:read", "screen:impound_online_payment", "charging:settle", "screen:impound_settlement"];
+      await setModules([]);
+      for (const response of [await call(getPath), await call(postPath(), w.actor.id, "module-disabled")]) {
+        assert.equal(response.status, 403);
+        assert.equal(response.body.error.reason, "module_not_enabled");
+      }
+      assert.deepEqual(await balance(), before);
+      await setModules(["patios"]);
       for (const permission of ["impound_payments:read", "screen:impound_online_payment"] as const) {
         permissions = [permission];
         assert.equal((await call(getPath)).status, 403);
@@ -182,7 +209,7 @@ test("T-7 CA-7 DB: rotas com as duas permissões, escopo e aplicação em A sem 
       }
       permissions = ["impound_payments:read", "screen:impound_online_payment", "charging:settle", "screen:impound_settlement"];
       const visible = await call(getPath);
-      assert.equal(visible.status, 200);
+      assert.equal(visible.status, 200, visible.body.error?.reason);
       assert.equal(visible.body.pagination.total, 1);
       assert.equal(visible.body.data[0].id, w.input.intentId);
       assert.equal(visible.body.data[0].heldCents, 600);
