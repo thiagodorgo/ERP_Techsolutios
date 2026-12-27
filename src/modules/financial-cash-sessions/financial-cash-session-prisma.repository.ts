@@ -105,12 +105,31 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
         findUserNames: cash.findUserNames,
         findYardForPending: async (tenant, yard) => !!(await tx.yard.findFirst({ where: { tenant_id: tenant, id: yard }, select: { id: true } })),
         listPendingCashOuts: async (tenant, yards, limit, offset) => {
-          const where = { tenant_id: tenant, status: "pending", deleted_at: null, ...(yards === null ? {} : { yard_id: { in: [...yards] } }) };
-          const [rows, total] = await Promise.all([
-            tx.cashOutRequest.findMany({ where, orderBy: [{ requested_at: "asc" }, { id: "asc" }], take: limit, skip: offset }),
-            tx.cashOutRequest.count({ where }),
-          ]);
-          return { rows: rows.map(cashOutReviewRecord), total };
+          const yardFilter = yards === null ? Prisma.empty : Prisma.sql`AND yard_id = ANY(${uuidList(yards)}::uuid[])`;
+          const rows = await tx.$queryRaw<PendingCashOutPageRow[]>`
+            WITH pending AS NOT MATERIALIZED (
+              SELECT id, cash_session_id, yard_id, status, entry_id, requested_by, requested_at,
+                     kind, amount, destination, client_action_id, description, responsible_name, receipt_id
+              FROM cash_out_requests
+              WHERE tenant_id = ${tenant}::uuid AND status = 'pending' AND deleted_at IS NULL
+                ${yardFilter}
+            ),
+            page AS (
+              SELECT * FROM pending
+              ORDER BY requested_at ASC, id ASC
+              LIMIT ${limit}::int OFFSET ${offset}::int
+            ),
+            counted AS (
+              SELECT COUNT(*) AS total FROM pending
+            )
+            SELECT page.*, counted.total
+            FROM counted LEFT JOIN page ON TRUE
+            ORDER BY page.requested_at ASC, page.id ASC
+          `;
+          return {
+            rows: rows.flatMap((row) => row.id === null ? [] : [cashOutReviewRecord(row)]),
+            total: Number(rows[0].total),
+          };
         },
         findCashOutById: async (tenant, requestId) => {
           const row = await tx.cashOutRequest.findFirst({
@@ -250,7 +269,13 @@ export class PrismaCashOutLimitUow implements CashOutLimitUow {
   }
 }
 
-function cashOutReviewRecord(row: CashOutRequest): CashOutReviewRecord {
+type CashOutReviewRow = Pick<CashOutRequest,
+  "id" | "cash_session_id" | "yard_id" | "status" | "entry_id" | "requested_by" | "requested_at" |
+  "kind" | "amount" | "destination" | "client_action_id" | "description" | "responsible_name" | "receipt_id"
+>;
+type PendingCashOutPageRow = { total: bigint } & (CashOutReviewRow | { id: null });
+
+function cashOutReviewRecord(row: CashOutReviewRow): CashOutReviewRecord {
   if ((row.kind !== "expense" && row.kind !== "withdrawal") || !row.client_action_id) throw new Error("invalid persisted cash-out request");
   return {
     ...cashOutResult(row), cashSessionId: row.cash_session_id, yardId: row.yard_id,
