@@ -3011,6 +3011,8 @@ model FinancialAccount {
   cash_sessions     FinancialCashSession[]
   manual_settlements ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
 
+  online_payment_receipts ImpoundPaymentReceipt[]
+
   @@unique([tenant_id, id])
   @@index([tenant_id, is_active])
   @@index([tenant_id, created_at])
@@ -3269,10 +3271,13 @@ model FinancialEntry {
   cash_out_request     CashOutRequest? @relation("CashOutRequestEntries", fields: [tenant_id, cash_out_request_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "financial_entries_cash_out_request_fkey")
   cash_out_payments    CashOutRequest[] @relation("CashOutPaymentEntry")
 
+  online_payment_money_events ImpoundPaymentMoneyEvent[]
+
   // Idempotência da liquidação (unique PARCIAL (tenant_id, title_id, client_action_id) WHERE
   // client_action_id IS NOT NULL AND deleted_at IS NULL) vive SÓ na migration 20260812000000 — o
   // Prisma não modela unique parcial (mesmo caso do índice anti-refaturamento do título Ω4-3).
   @@unique([tenant_id, id])
+  @@unique([tenant_id, account_id, id], map: "financial_entries_tenant_account_id_key")
   @@index([tenant_id, account_id, occurred_at])
   @@index([tenant_id, title_id])
   @@index([tenant_id, yard_id, occurred_at])
@@ -6695,7 +6700,7 @@ model ImpoundManualSettlement {
   client_action_id    String // 1..120 (CHECK no SQL) — chave do cliente contra duplo clique
   request_fingerprint String // sha-256 (hex) do pedido canônico (CHECK no SQL)
   title_id            String   @db.Uuid // FinancialTitle (FK composta tenant-first RESTRICT)
-  entry_id            String   @db.Uuid // FinancialEntry do recebimento (FK composta tenant-first RESTRICT; UNIQUE por recebimento)
+  entry_id            String   @db.Uuid // FinancialEntry do recebimento (FK composta tenant-first RESTRICT; UNIQUE parcial para balcão)
   account_id          String   @db.Uuid // FinancialAccount que recebeu (FK composta tenant-first RESTRICT)
   payment_method      String // cash|pix|boleto|card|transfer (allowlist da aplicação; check nunca — fluxo cheque)
   amount              Decimal  @db.Decimal(12, 2) // > 0 (CHECK no SQL) — valor REALMENTE recebido (BRL)
@@ -6704,6 +6709,11 @@ model ImpoundManualSettlement {
   created_by          String   @db.Uuid
   created_at          DateTime @default(now()) @db.Timestamptz(6)
   updated_at          DateTime @default(now()) @db.Timestamptz(6) // append-only: nunca muda (trigger no SQL)
+  origin              String    @default("counter")
+  payment_intent_id   String?   @db.Uuid
+  receipt_id          String?   @db.Uuid
+  act_n               Int?
+  posting_date        DateTime? @db.Date
   tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process             ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   title               FinancialTitle   @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
@@ -6712,9 +6722,16 @@ model ImpoundManualSettlement {
   lines               ImpoundManualSettlementLine[]
   reversal            ImpoundSettlementReversal? // B-LEG-M03-08a — estorno da quitação (no máximo um)
 
+  payment_intent      ImpoundPaymentIntent? @relation(fields: [tenant_id, payment_intent_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_manual_settlements_payment_intent_fkey")
+  online_receipt      ImpoundPaymentReceipt? @relation(fields: [tenant_id, receipt_id, payment_intent_id, account_id], references: [tenant_id, id, intent_id, origin_account_id], onDelete: Restrict, onUpdate: Restrict, map: "impound_manual_settlements_online_receipt_fkey")
+  online_allocations  ImpoundOnlineSettlementAllocation[]
+  online_unlinks      ImpoundOnlineSettlementUnlink[]
+
   @@unique([tenant_id, id])
   @@unique([tenant_id, actor_user_id, client_action_id], map: "impound_manual_settlements_actor_action_key")
-  @@unique([tenant_id, entry_id], map: "impound_manual_settlements_entry_key")
+  // A única parcial impound_manual_settlements_entry_key do balcão vive na migração.
+  @@unique([tenant_id, receipt_id, id], map: "impound_manual_settlements_receipt_id_key")
+  @@unique([tenant_id, receipt_id, act_n], map: "impound_manual_settlements_online_act_key")
   @@index([tenant_id, process_id, paid_at])
   @@index([tenant_id, paid_at, process_id], map: "impound_manual_settlements_tenant_paid_process_idx")
   @@map("impound_manual_settlements")
@@ -6820,10 +6837,134 @@ model ImpoundPaymentIntent {
   process                     ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   payment_ledgers             ImpoundPaymentLedger[]
 
+  online_payment_receipts ImpoundPaymentReceipt[]
+  online_settlement_acts ImpoundManualSettlement[]
+
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
   @@index([tenant_id, status])
   @@map("impound_payment_intents")
+}
+
+
+model ImpoundPaymentReceipt {
+  id                         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String   @db.Uuid
+  intent_id                  String   @db.Uuid
+  provider                   String
+  external_charge_id         String
+  provider_payment_intent_id String
+  gross_cents                BigInt
+  service_cents              BigInt
+  provider_paid_at           DateTime @db.Timestamptz(6)
+  origin_account_id          String?  @db.Uuid
+  refunded_observed_cents    BigInt   @default(0)
+  refunded_cents             BigInt   @default(0)
+  dispute_id                 String?
+  disputed_at                DateTime? @db.Timestamptz(6)
+  dispute_result             String?
+  pending_code               String?
+  applied_service_cents      BigInt   @default(0)
+  held_service_cents         BigInt   @default(0)
+  refunded_service_cents     BigInt   @default(0)
+  held_reason                String?
+  is_duplicate               Boolean  @default(false)
+  next_act_n                 Int      @default(1)
+  created_at                 DateTime @default(now()) @db.Timestamptz(6)
+  updated_at                 DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  intent                     ImpoundPaymentIntent @relation(fields: [tenant_id, intent_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_payment_receipts_intent_fkey")
+  origin_account             FinancialAccount? @relation(fields: [tenant_id, origin_account_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_payment_receipts_origin_fkey")
+  events                     ImpoundPaymentMoneyEvent[] @relation("OnlineReceiptEvents")
+  events_at_origin           ImpoundPaymentMoneyEvent[] @relation("OnlineReceiptOriginEvents")
+  online_acts                ImpoundManualSettlement[]
+  dispute_unlinks            ImpoundOnlineSettlementUnlink[]
+
+  @@unique([provider, external_charge_id], map: "impound_payment_receipts_charge_key")
+  @@unique([tenant_id, id], map: "impound_payment_receipts_tenant_id_key")
+  @@unique([tenant_id, id, origin_account_id], map: "impound_payment_receipts_account_key")
+  @@unique([tenant_id, id, intent_id, origin_account_id], map: "impound_payment_receipts_act_scope_key")
+  @@unique([tenant_id, id, dispute_id], map: "impound_payment_receipts_dispute_key")
+  @@index([tenant_id, intent_id], map: "impound_payment_receipts_intent_idx")
+  @@map("impound_payment_receipts")
+}
+
+model ImpoundPaymentMoneyEvent {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id             String   @db.Uuid
+  receipt_id            String   @db.Uuid
+  kind                  String
+  provider_fact_key     String
+  provider_movement_id  String?
+  gross_cents           BigInt
+  service_cents         BigInt?
+  occurred_at           DateTime @db.Timestamptz(6)
+  posting_date          DateTime? @db.Date
+  account_id            String?  @db.Uuid
+  entry_id              String?  @db.Uuid
+  effective_at          DateTime? @db.Timestamptz(6)
+  dispute_debit_event_id String? @db.Uuid
+  receipt               ImpoundPaymentReceipt @relation("OnlineReceiptEvents", fields: [tenant_id, receipt_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_payment_money_events_receipt_fkey")
+  receipt_origin        ImpoundPaymentReceipt? @relation("OnlineReceiptOriginEvents", fields: [tenant_id, receipt_id, account_id], references: [tenant_id, id, origin_account_id], onDelete: Restrict, onUpdate: Restrict, map: "impound_payment_money_events_receipt_account_fkey")
+  entry                 FinancialEntry? @relation(fields: [tenant_id, account_id, entry_id], references: [tenant_id, account_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_payment_money_events_entry_fkey")
+  dispute_debit         ImpoundPaymentMoneyEvent? @relation("OnlineDisputeMoney", fields: [tenant_id, receipt_id, dispute_debit_event_id], references: [tenant_id, receipt_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_payment_money_events_debit_fkey")
+  dispute_credits       ImpoundPaymentMoneyEvent[] @relation("OnlineDisputeMoney")
+  source_links          ImpoundPaymentMoneyLink[] @relation("OnlineMoneyIngress")
+  output_links          ImpoundPaymentMoneyLink[] @relation("OnlineMoneyOut")
+  allocations           ImpoundOnlineSettlementAllocation[]
+  triggered_unlinks     ImpoundOnlineSettlementUnlink[]
+
+  // A migração define as únicas parciais de provider_movement_id e entry_id.
+  @@unique([tenant_id, receipt_id, id], map: "impound_payment_money_events_receipt_id_key")
+  @@unique([tenant_id, receipt_id, account_id, id], map: "impound_payment_money_events_account_key")
+  @@unique([tenant_id, receipt_id, kind, provider_fact_key], map: "impound_payment_money_events_fact_key")
+  @@index([tenant_id, receipt_id, occurred_at, id], map: "impound_payment_money_events_receipt_occurred_idx")
+  @@map("impound_payment_money_events")
+}
+
+model ImpoundPaymentMoneyLink {
+  tenant_id        String @db.Uuid
+  receipt_id       String @db.Uuid
+  account_id       String @db.Uuid
+  out_event_id     String @db.Uuid
+  ingress_event_id String @db.Uuid
+  service_cents    BigInt
+  out_event        ImpoundPaymentMoneyEvent @relation("OnlineMoneyOut", fields: [tenant_id, receipt_id, account_id, out_event_id], references: [tenant_id, receipt_id, account_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_payment_money_links_out_fkey")
+  ingress_event    ImpoundPaymentMoneyEvent @relation("OnlineMoneyIngress", fields: [tenant_id, receipt_id, account_id, ingress_event_id], references: [tenant_id, receipt_id, account_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_payment_money_links_ingress_fkey")
+
+  @@id([tenant_id, out_event_id, ingress_event_id])
+  @@index([tenant_id, ingress_event_id], map: "impound_payment_money_links_ingress_idx")
+  @@map("impound_payment_money_links")
+}
+
+model ImpoundOnlineSettlementAllocation {
+  tenant_id      String @db.Uuid
+  receipt_id     String @db.Uuid
+  settlement_id  String @db.Uuid
+  money_event_id String @db.Uuid
+  service_cents  BigInt
+  settlement     ImpoundManualSettlement @relation(fields: [tenant_id, receipt_id, settlement_id], references: [tenant_id, receipt_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_online_settlement_allocations_act_fkey")
+  money_event    ImpoundPaymentMoneyEvent @relation(fields: [tenant_id, receipt_id, money_event_id], references: [tenant_id, receipt_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_online_settlement_allocations_event_fkey")
+
+  @@id([tenant_id, settlement_id, money_event_id])
+  @@index([tenant_id, money_event_id], map: "impound_online_settlement_allocations_event_idx")
+  @@map("impound_online_settlement_allocations")
+}
+
+model ImpoundOnlineSettlementUnlink {
+  tenant_id             String   @db.Uuid
+  receipt_id            String   @db.Uuid
+  settlement_id         String   @db.Uuid
+  trigger_money_event_id String? @db.Uuid
+  dispute_id            String?
+  occurred_at           DateTime @db.Timestamptz(6)
+  posting_date          DateTime @db.Date
+  reason                String
+  settlement            ImpoundManualSettlement @relation(fields: [tenant_id, receipt_id, settlement_id], references: [tenant_id, receipt_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_online_settlement_unlinks_act_fkey")
+  trigger_money_event   ImpoundPaymentMoneyEvent? @relation(fields: [tenant_id, receipt_id, trigger_money_event_id], references: [tenant_id, receipt_id, id], onDelete: Restrict, onUpdate: Restrict, map: "impound_online_settlement_unlinks_event_fkey")
+  dispute_receipt       ImpoundPaymentReceipt? @relation(fields: [tenant_id, receipt_id, dispute_id], references: [tenant_id, id, dispute_id], onDelete: Restrict, onUpdate: Restrict, map: "impound_online_settlement_unlinks_dispute_fkey")
+
+  @@id([tenant_id, settlement_id])
+  @@map("impound_online_settlement_unlinks")
 }
 
 // B-LEG-M03-05a (plano §3, C3) — as tabelas de CONEXÃO de pagamento, que antes faltavam na main (C1 confirmou ausência).

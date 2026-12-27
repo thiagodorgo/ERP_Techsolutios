@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
+
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -146,6 +148,13 @@ if (!connectionString) {
 
   test("(b) down em transação única → nada sobra; re-up converge; a M-REC-1 quebrada no fim falha inteira", async () => {
     assert.ok(db, "depende do (a)");
+    // Reposiciona apenas o esquema descartável antes da migração exercitada neste drill.
+    const onlineDown = readFileSync(path.join(ROOT, "prisma/migrations/20270104110000_online_settlement_facts/migration.sql"), "utf8").replace(/\r\n/g, "\n")
+      .split("-- ROLLBACK SQL\n")[1]?.split("\n").filter((line) => line.startsWith("-- ")).map((line) => line.slice(3)).join("\n");
+    assert.ok(onlineDown);
+    const onlineDownStatements = splitStatements(onlineDown).map(({ text }) => text);
+    await db!.$transaction(onlineDownStatements.map((sql: string) => db!.$executeRawUnsafe(sql)));
+
     const down = [
       ...rollbackStatements(M7A),
       `DROP TABLE "billing_provider_reconciliation_decisions"`,

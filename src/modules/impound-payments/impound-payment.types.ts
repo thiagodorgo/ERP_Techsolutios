@@ -48,6 +48,9 @@ export const HELD_REASONS = [
   "refund_requested",
   "refund_unclassified",
   "chargeback_disputed",
+  "yard_account_unavailable",
+  "period_closed",
+  "settlement_blocked",
 ] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 
@@ -282,3 +285,39 @@ export class IntentAccountError extends ImpoundPaymentError {
     this.name = "IntentAccountError";
   }
 }
+
+export type OnlineServiceBalances = Readonly<{
+  paidCents: number;
+  appliedCents: number;
+  heldCents: number;
+  refundedCents: number;
+  heldReason?: HeldReason | undefined;
+}>;
+
+export type OnlinePaymentReceiptContribution = OnlineServiceBalances & Readonly<{
+  grossCents: number;
+  isDuplicate: boolean;
+}>;
+
+export type OnlinePaymentMoneyEvent = Readonly<{
+  id: string;
+  tenantId: string;
+  receiptId: string;
+  kind: "capture" | "refund" | "dispute_debit" | "dispute_credit";
+  providerFactKey: string;
+  providerMovementId?: string;
+  grossCents: number;
+  occurredAt: Date;
+  disputeDebitEventId?: string;
+}> & (
+  | Readonly<{ state: "observed"; accountId?: string }>
+  | Readonly<{ state: "effective"; serviceCents: 0; accountId: string; effectiveAt: Date }>
+  | Readonly<{
+      state: "posted";
+      serviceCents: number;
+      accountId: string;
+      entryId: string;
+      postingDate: string;
+      effectiveAt: Date;
+    }>
+);
