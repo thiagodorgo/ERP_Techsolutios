@@ -117,7 +117,8 @@ export function validateInsurancePolicy(input: InsurancePolicyDraft): InsuranceP
   }
 
   const cobertura = (input.cobertura ?? "").trim();
-  if (cobertura && cobertura.length > COBERTURA_MAX) errors.push({ field: "cobertura", message: `Cobertura deve ter no máximo ${COBERTURA_MAX} caracteres.` });
+  if (!cobertura) errors.push({ field: "cobertura", message: "Informe a cobertura da apólice." });
+  else if (cobertura.length > COBERTURA_MAX) errors.push({ field: "cobertura", message: `Cobertura deve ter no máximo ${COBERTURA_MAX} caracteres.` });
 
   return errors;
 }
@@ -130,7 +131,7 @@ export type InsuranceSubmitContext = "form" | "transition";
 export type InsuranceSubmitFeedback = {
   readonly reason?: string;
   // Campo do formulário a marcar; ausente = mostrar só como Alerta.
-  readonly field?: "numeroApolice" | "vehicleId";
+  readonly field?: "numeroApolice" | "vehicleId" | "cobertura";
   readonly message: string;
 };
 
@@ -144,6 +145,11 @@ export const INSURANCE_REASON_FEEDBACK: Record<string, InsuranceSubmitFeedback> 
     reason: "invalid_vehicle_reference",
     field: "vehicleId",
     message: "Viatura inválida para esta organização. Selecione outra viatura.",
+  },
+  coverage_required: {
+    reason: "coverage_required",
+    field: "cobertura",
+    message: "Informe a cobertura da apólice (em Editar) para salvar alterações neste registro.",
   },
   cannot_set_derived_status: {
     reason: "cannot_set_derived_status",
@@ -275,6 +281,11 @@ export function isExpiringSoon(policy: InsurancePolicy, days: number = EXPIRING_
   if (!end) return false;
   const daysUntil = utcDayNumber(end) - utcDayNumber(now);
   return daysUntil >= 0 && daysUntil <= days;
+}
+
+// Apólice antiga pode não ter cobertura: segue visível, marcada na lista para completar.
+export function isMissingCoverage(policy: InsurancePolicy): boolean {
+  return !(policy.cobertura ?? "").trim();
 }
 
 // ── Totais/agregados da janela carregada (renderizam mesmo vazio) ────────────

@@ -267,11 +267,13 @@ export function InsurancePolicyFormModal({
                 rows={3}
                 value={cobertura}
                 maxLength={2000}
+                required
+                aria-required
                 aria-invalid={fieldErrors.cobertura ? true : undefined}
                 aria-describedby={fieldErrors.cobertura ? `${FIELD_ID.cobertura}-error` : undefined}
                 onChange={(event) => setCobertura(event.target.value)}
               />
-              <small>Escopo da cobertura (opcional).</small>
+              <small>Obrigatória: o que a apólice cobre.</small>
             </label>
             {fieldErrors.cobertura ? (
               <small className="form-error" id={`${FIELD_ID.cobertura}-error`}>

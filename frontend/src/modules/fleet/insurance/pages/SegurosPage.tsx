@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, Ban, CalendarClock, CheckCircle2, Pencil, Plus, RotateCcw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Archive, ArchiveRestore, Ban, CalendarClock, CheckCircle2, FileWarning, Pencil, Plus, RotateCcw, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -28,6 +28,7 @@ import {
   getPolicyStatusTone,
   interpretInsuranceSubmitError,
   isInsuranceStatus,
+  isMissingCoverage,
   EXPIRING_SOON_DAYS,
 } from "../insurance.adapter";
 import { updateInsurancePolicy } from "../insurance.service";
@@ -59,6 +60,9 @@ const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
 
 const NO_INSURER = "sem-seguradora";
+const INCOMPLETE_LABEL = "Apólices incompletas";
+const insurerCellStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minWidth: 0 };
+const insurerNameStyle: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 };
 const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
 const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginBottom: "var(--space-10)" };
@@ -173,6 +177,8 @@ export function SegurosPage() {
   const expiringActive = searchParams.get("vencimento") === "30d";
   const insurerFilter = searchParams.get("seguradora") ?? "";
   const vehicleFilter = searchParams.get("vehicle") ?? "";
+  // O servidor não filtra nem conta apólice sem cobertura: o filtro só existe com a lista inteira carregada.
+  const incompleteActive = searchParams.get("cadastro") === "incompleto" && !truncated;
 
   function setParams(values: Readonly<Record<string, string>>) {
     const next = new URLSearchParams(searchParams);
@@ -186,8 +192,8 @@ export function SegurosPage() {
   }
 
   // Cartão, rosca, barra e botão ligam um filtro por vez; a busca, a viatura e Ativos/Inativos continuam valendo.
-  function applyFilter(next: { readonly situacao?: InsuranceStatus; readonly vencimento?: "30d"; readonly seguradora?: string }) {
-    setParams({ situacao: next.situacao ?? "", vencimento: next.vencimento ?? "", seguradora: next.seguradora ?? "" });
+  function applyFilter(next: { readonly situacao?: InsuranceStatus; readonly vencimento?: "30d"; readonly seguradora?: string; readonly cadastro?: "incompleto" }) {
+    setParams({ situacao: next.situacao ?? "", vencimento: next.vencimento ?? "", seguradora: next.seguradora ?? "", cadastro: next.cadastro ?? "" });
   }
 
   function toggleStatusFilter(status: InsuranceStatus) {
@@ -251,8 +257,9 @@ export function SegurosPage() {
     try {
       applySaved(await updateInsurancePolicy(context, policy.id, { isActive: !policy.isActive }));
       await refresh();
-    } catch {
-      setActionError(`Não foi possível ${policy.isActive ? "desativar" : "reativar"} o registro da apólice. Tente novamente.`);
+    } catch (submitError) {
+      const feedback = interpretInsuranceSubmitError(submitError, "transition");
+      setActionError(feedback.reason === "coverage_required" ? feedback.message : `Não foi possível ${policy.isActive ? "desativar" : "reativar"} o registro da apólice. Tente novamente.`);
       void refresh(true);
     } finally {
       setBusyId(null);
@@ -273,7 +280,15 @@ export function SegurosPage() {
       header: "Seguradora",
       sortable: true,
       sortValue: (policy) => policy.seguradora,
-      render: (policy) => <strong>{policy.seguradora || "—"}</strong>,
+      render: (policy) =>
+        isMissingCoverage(policy) ? (
+          <span style={insurerCellStyle}>
+            <strong style={insurerNameStyle}>{policy.seguradora || "—"}</strong>
+            <StatusPill sm label="Sem cobertura" bg="var(--ps-aviso-fundo)" fg="var(--ps-aviso)" />
+          </span>
+        ) : (
+          <strong>{policy.seguradora || "—"}</strong>
+        ),
     },
     {
       key: "numeroApolice",
@@ -338,9 +353,10 @@ export function SegurosPage() {
         now,
       });
       // A barra da seguradora soma só apólices vigentes; o filtro dela mostra exatamente as que entraram na soma.
+      if (incompleteActive) return narrowedList.filter(isMissingCoverage);
       return insurerFilter ? narrowedList.filter((policy) => policy.status === "vigente" && insurerKey(policy) === insurerFilter) : narrowedList;
     },
-    [scopedFilter, statusFilter, expiringActive, insurerFilter, now],
+    [scopedFilter, statusFilter, expiringActive, insurerFilter, incompleteActive, now],
   );
 
   const dense = useDenseList<InsurancePolicy>({ items, columns, filter: denseFilter, defaultSort: { key: "vigencia", dir: "asc" } });
@@ -348,6 +364,7 @@ export function SegurosPage() {
   const scoped = useMemo(() => scopedFilter(items, { search: dense.search, isActive: dense.status }), [scopedFilter, items, dense.search, dense.status]);
   const totals = useMemo(() => computeInsuranceTotals(scoped, now), [scoped, now]);
   const canceledCount = scoped.filter((policy) => policy.status === "cancelada").length;
+  const incompleteCount = scoped.filter(isMissingCoverage).length;
 
   const insurers = useMemo(() => {
     const groups = new Map<string, { key: string; label: string; value: number }>();
@@ -360,7 +377,7 @@ export function SegurosPage() {
     return [...groups.values()].sort((a, b) => b.value - a.value);
   }, [scoped]);
 
-  const anyFilter = Boolean(statusFilter) || expiringActive || Boolean(insurerFilter);
+  const anyFilter = Boolean(statusFilter) || expiringActive || Boolean(insurerFilter) || incompleteActive;
   const narrowed = anyFilter || Boolean(vehicleFilter) || dense.hasActiveFilters;
   const windowNote = truncated ? `nos primeiros ${items.length} de ${total}` : null;
 
@@ -368,6 +385,7 @@ export function SegurosPage() {
     [
       statusFilter ? STATUS_FILTER_LABEL[statusFilter] : null,
       expiringActive ? EXPIRING_LABEL : null,
+      incompleteActive ? INCOMPLETE_LABEL : null,
       insurerFilter ? `Vigentes de ${insurers.find((insurer) => insurer.key === insurerFilter)?.label ?? insurerFilter}` : null,
     ]
       .filter(Boolean)
@@ -553,6 +571,17 @@ export function SegurosPage() {
             >
               <Ban size={14} aria-hidden /> Canceladas
             </Button>
+            {!truncated && !noData ? (
+              <Button
+                type="button"
+                size="sm"
+                variant={incompleteActive ? "primary" : "ghost"}
+                aria-pressed={incompleteActive}
+                onClick={() => applyFilter(incompleteActive ? {} : { cadastro: "incompleto" })}
+              >
+                <FileWarning size={14} aria-hidden /> {INCOMPLETE_LABEL} ({incompleteCount.toLocaleString("pt-BR")})
+              </Button>
+            ) : null}
           </div>
           <Select label="Viatura" value={vehicleFilter} onChange={(event) => setParams({ vehicle: event.target.value })}>
             <option value="">Todas as viaturas</option>
@@ -708,7 +737,7 @@ function PolicyDetail({
         </div>
       </div>
       <DetailProp label="Cobertura">
-        <span style={coverageStyle}>{policy.cobertura ?? "—"}</span>
+        <span style={coverageStyle}>{isMissingCoverage(policy) ? "Sem cobertura. Informe em Editar." : policy.cobertura}</span>
       </DetailProp>
       {canUpdate ? (
         <>

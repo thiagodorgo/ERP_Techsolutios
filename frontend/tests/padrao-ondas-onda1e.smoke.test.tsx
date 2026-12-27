@@ -391,7 +391,7 @@ test("seguros: a lista pedida antes de salvar e que chega depois não desfaz a e
 test("seguros: resposta perdida ao cadastrar — o reenvio é recusado pelo número repetido e a apólice aparece uma vez", async () => {
   const tela = await montar();
   await tela.clicar(tela.botao("Nova apólice"));
-  for (const [campo, valor] of [["vehicle", "veh-1"], ["seguradora", "Seguradora Gama"], ["numero-apolice", "N-100"], ["valor", "250,00"], ["vigencia-inicio", "2026-12-01"], ["vigencia-fim", "2027-12-01"]] as const) {
+  for (const [campo, valor] of [["vehicle", "veh-1"], ["seguradora", "Seguradora Gama"], ["numero-apolice", "N-100"], ["valor", "250,00"], ["vigencia-inicio", "2026-12-01"], ["vigencia-fim", "2027-12-01"], ["cobertura", "Casco e terceiros"]] as const) {
     await tela.digitar(`insurance-field-${campo}`, valor);
   }
   tela.server.write = (body) => {
