@@ -283,6 +283,8 @@ export type PlannedRole = {
   readonly snapshot: PartyRoleSnapshot;
 };
 
+export type PlannedLink = PlannedRole & { readonly vehicleKey: string };
+
 export type PlannedParty = {
   readonly sourceTable: string;
   readonly sourceKey: string;
@@ -295,6 +297,7 @@ export type PlannedParty = {
   readonly contacts: readonly PlannedContact[];
   readonly kinds: readonly string[];
   readonly roles: readonly PlannedRole[];
+  readonly links?: readonly PlannedLink[];
   readonly holds: readonly PlannedHold[];
   readonly periodState: "historical" | "open" | "closed" | "undetermined";
   readonly nameKey: string;
@@ -458,6 +461,7 @@ type RoleCandidate = {
   readonly organizationCode: string;
   readonly sourceTable: string;
   readonly sourceKey: string;
+  readonly vehicleKey?: string;
   readonly name: string | null;
   /** Força a espécie quando não há CNPJ: autoridades geram COMPANY sem documento (§3.6/Q22). */
   readonly kind?: "PERSON" | "COMPANY";
@@ -491,6 +495,12 @@ function snapshotOf(candidate: RoleCandidate): PartyRoleSnapshot {
   };
 }
 
+const LINK_VEHICLE_COLUMN: Readonly<Record<string, string>> = {
+  veiculos: "ve_id",
+  veiculos_adicional: "vea_id_veic",
+  veiculos_documentos: "vd_id_veiculo",
+};
+
 // Constrói um candidato de papel a partir de um prefixo de colunas (ve_prop, ve_condutor, ve_proc, vd_lib…).
 function personFromPrefix(
   row: LegacyM08Row, prefix: string, docColumn: string, organizationCode: string,
@@ -518,7 +528,9 @@ function personFromPrefix(
   if (document.documentKey) documents.push({ type: document.documentType, value: document.documentKey, source: "legacy_import" });
   const cnh = text(row[`${prefix}_cnh`]);
   if (cnh.trim().length > 0) documents.push({ type: "CNH", value: cnh, source: "legacy_import" });
-  const candidate: RoleCandidate = { role, label, organizationCode, sourceTable, sourceKey, name, document, documents, contacts, kinds: [], holds, recordedAt, periodState: "historical" };
+  const vehicleColumn = LINK_VEHICLE_COLUMN[sourceTable];
+  const vehicleKey = vehicleColumn === undefined ? "" : text(row[vehicleColumn]).trim();
+  const candidate: RoleCandidate = { role, label, organizationCode, sourceTable, sourceKey, vehicleKey, name, document, documents, contacts, kinds: [], holds, recordedAt, periodState: "historical" };
   return { candidate, holds };
 }
 
@@ -574,6 +586,9 @@ function deduplicateCandidates(candidates: readonly RoleCandidate[]): readonly P
       contacts: [...contactMap.values()],
       kinds,
       roles: [...roleMap.values()],
+      links: group.flatMap((candidate) => candidate.role !== null && candidate.vehicleKey
+        ? [{ vehicleKey: candidate.vehicleKey, role: candidate.role, label: candidate.label, snapshot: snapshotOf(candidate) }]
+        : []),
       holds: group.flatMap((candidate) => candidate.holds),
       periodState: primary.periodState,
       nameKey: nameKey(primary.name ?? ""),
