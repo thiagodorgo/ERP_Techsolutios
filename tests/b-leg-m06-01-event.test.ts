@@ -1,3 +1,4 @@
+import { seedEligibleProcess as openProcess } from "./helpers/auction-eligible-memory.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -41,14 +42,6 @@ async function request(base: string, method: string, path: string, tenantId: str
   return { status: response.status, body: await response.json() as Record<string, unknown> };
 }
 
-async function openProcess(tenantId: string): Promise<string> {
-  const { getMemoryImpoundRepositoryForTests } = await import("../src/modules/impound/impound.service.js");
-  const process = await getMemoryImpoundRepositoryForTests().openFromRemovalAtomic({
-    tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade",
-    unidentifiedReason: "Sem placa", completedAt: new Date(), actorId: undefined,
-  });
-  return process.id;
-}
 
 function items(reply: Reply): Array<Record<string, unknown>> {
   return reply.body.items as Array<Record<string, unknown>>;

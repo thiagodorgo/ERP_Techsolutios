@@ -14,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
 
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
+import { seedEligibleProcess } from "./helpers/auction-eligible-memory.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
@@ -383,10 +384,8 @@ const CASOS: Record<string, Caso> = {
   auctionLot: {
     monta: async () => {
       const evento = await cria("/auction-events", { client_action_id: uuid(), name: `Leilão ${n()}`, auction_on: "2099-06-30" });
-      const custodia = await getMemoryImpoundRepositoryForTests().openFromRemovalAtomic({
-        tenantId, serviceOrderId: uuid(), profileId: uuid(), originAuthority: "Autoridade", unidentifiedReason: "Sem placa", completedAt: new Date(), actorId: undefined,
-      });
-      return { rota: `/auction-events/${evento}/lots`, corpo: { process_id: custodia.id, classification: "CONSERVED" } };
+      const processId = await seedEligibleProcess(tenantId);
+      return { rota: `/auction-events/${evento}/lots`, corpo: { process_id: processId, classification: "CONSERVED" } };
     },
     // O número do lote não é recebido pela rota.
     campos: { event_id: "no-endereco", number: [], classification: ["classification"] },
@@ -395,7 +394,7 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({
       rota: "/impound-processes",
       corpo: {
-        profile_id: uuid(), origin_authority: "Autoridade", vehicle_plate: placa(), vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor",
+        profile_id: uuid(), origin_authority: "Autoridade", owner_name: "Proprietário", vehicle_plate: placa(), vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor",
         removal_document_number: `REM-${n()}`, yard_id: await patio(), vehicle_type_id: await cria("/vehicle-types", { name: `Tipo ${n()}`, category: "CAR" }),
       },
     }),

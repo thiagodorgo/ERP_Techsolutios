@@ -77,7 +77,7 @@ export type AuctionVerifyChainPort = (tenantId: string, processId: string) => Pr
 export type AuctionActiveReleasePort = (tenantId: string, processId: string) => Promise<boolean>;
 export type AuctionCloseDailiesPort = (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<AccrueProcessResult>;
 export type AuctionChargeStatePort = (tenantId: string, processId: string, now: Date) => Promise<ReleaseChargeState | undefined>;
-export type AuctionGetStatementPort = (tenantId: string, processId: string, now: Date) => Promise<ChargeStatement | undefined>;
+export type AuctionGetStatementPort = (tenantId: string, processId: string, now: Date, userId: string) => Promise<ChargeStatement | undefined>;
 export type AuctionInspectionCompletePort = (tenantId: string, processId: string) => Promise<boolean>;
 export type AuctionRemovalPostedPort = (tenantId: string, processId: string) => Promise<boolean>;
 export type AuctionOwnerArSummaryPort = (tenantId: string, processId: string) => Promise<OwnerArSummary>;
@@ -581,9 +581,11 @@ export class AuctionService {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_daily_charges_missing", "Daily charges are still missing for this process; retry.");
     }
     // B-LEG-M06-04 §2.2: fotografia da dívida no arremate via getStatement(now=saleOccurredAt).
+    // Lido com o usuário REAL da requisição (nunca "system"): sem ator a cobrança recusa e a dívida
+    // seria gravada como 0,00 em silêncio — P-LEILAO-VENDA-DIVIDA-ZERO.
     let debtSnapshotAmount = "0.00";
     if (this.getStatement) {
-      const stmt = await this.getStatement(actor.tenantId, normalizedId, saleOccurredAt);
+      const stmt = await this.getStatement(actor.tenantId, normalizedId, saleOccurredAt, actor.userId ?? "");
       if (stmt) debtSnapshotAmount = stmt.balance;
     }
     const saleChargeBasis: ReleaseChargeBasis = {
@@ -1359,8 +1361,8 @@ export function createMemoryAuctionService(): AuctionService {
       return statement.lines.some((line) => line.kind === "REMOVAL");
     },
     // B-LEG-M06-04: port para fotografia da dívida no arremate (memória)
-    async (tenantId, processId, now) => {
-      const actor = { tenantId, userId: "system", roles: [] as never[], permissions: [] as never[] };
+    async (tenantId, processId, now, userId) => {
+      const actor = { tenantId, userId, roles: [] as never[], permissions: [] as never[] };
       return memoryChargeService.getStatement(actor, processId, now).catch(() => undefined);
     },
     getMemoryUserAccessScopeStoreForTests(),
@@ -1441,10 +1443,11 @@ async function createPrismaAuctionService(): Promise<AuctionService> {
     (tenantId, processId, now) => charge.getReleaseChargeState(tenantId, processId, now),
     ports.inspectionComplete,
     ports.removalPosted,
-    // B-LEG-M06-04: port para fotografia da dívida no arremate
-    async (tenantId, processId, now) => {
-      const actor = { tenantId, userId: "system", roles: [] as never[], permissions: [] as never[] };
-      return charge.getStatement(actor, processId, now).catch(() => undefined);
+    // B-LEG-M06-04: port para fotografia da dívida no arremate — usuário REAL da requisição.
+    // Não engole o erro: sem ator a cobrança recusa e a venda gravaria 0,00 (P-LEILAO-VENDA-DIVIDA-ZERO).
+    async (tenantId, processId, now, userId) => {
+      const actor = { tenantId, userId, roles: [] as never[], permissions: [] as never[] };
+      return charge.getStatement(actor, processId, now);
     },
     new RlsUserAccessScopeRepository(prisma),
     (tenantId, processId) => notificationService.dispatchService!.getOwnerArSummary(tenantId, processId),
@@ -1586,10 +1589,13 @@ export type AuctionEligibilityCandidateData = {
 // Port que retorna TODOS os ACTIVE_CUSTODY do tenant com todos os dados de elegibilidade já resolvidos.
 export type AuctionEligibilityCandidatesPort = (tenantId: string) => Promise<readonly AuctionEligibilityCandidateData[]>;
 // Port de fotografia do saldo na data do leilão (projection.balance do M03 getStatement com asOfDate=auctionOn).
+// O ator é a requisição REAL: a cobrança exige usuário real (anyUuid em charge.process-access.ts); sem ele,
+// a leitura falha e a massa recusaria tudo (ou gravaria 0,00 em silêncio).
 export type AuctionEventBalanceSnapshotPort = (
   tenantId: string,
   processId: string,
   asOfDate: string, // YYYY-MM-DD
+  actor: AuctionActorContext,
 ) => Promise<{ projectionBalance: string; asOf: string; asOfSource: string; blocked?: "no_current_tariff" } | null>;
 
 async function snapshotBalanceForLot(
@@ -1597,8 +1603,9 @@ async function snapshotBalanceForLot(
   tenantId: string,
   processId: string,
   auctionOn: string,
+  actor: AuctionActorContext,
 ): Promise<{ balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }> {
-  const projection = await port(tenantId, processId, auctionOn);
+  const projection = await port(tenantId, processId, auctionOn, actor);
   if (projection?.blocked === "no_current_tariff") {
     throw new AuctionError(422, "AUCTION_INVALID", AUCTION_ELIGIBILITY_REASONS.noCurrentTariff,
       `Process ${processId} has no current tariff; balance cannot be photographed.`);
@@ -1737,17 +1744,14 @@ export class AuctionEventService {
     return this.repository.cancel(actor.tenantId, parseRequiredUuid(eventId, "eventId"), actor.userId, expectedVersion(body), requiredReason(body));
   }
   async addLot(actor: AuctionActorContext, eventId: string, body: RawRecord) {
-    const id = parseRequiredUuid(eventId, "eventId");
-    const event = await this.repository.getEventForEligible(actor.tenantId, id);
-    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
-    const auctionOn = event.auctionOn.toISOString().slice(0, 10);
-    if (auctionDateIsPast(auctionOn, new Date(), "America/Sao_Paulo")) {
-      throw new AuctionError(409, "AUCTION_CONFLICT", AUCTION_ELIGIBILITY_REASONS.eventDateInPast, "Auction event date is in the past.");
-    }
     const legacyLabel = parseLegacyClassificationLabel(body.legacy_classification_label);
-    return this.repository.addLot(actor.tenantId, id, parseRequiredUuid(body.process_id, "process_id"),
-      actor.userId, parseClassification(body.classification) ?? mapLegacyAuctionClassification(legacyLabel), legacyLabel);
+    const result = await this.includeLots(actor, eventId, { process_ids: [parseRequiredUuid(body.process_id, "process_id")] }, {
+      classification: parseClassification(body.classification) ?? mapLegacyAuctionClassification(legacyLabel),
+      legacyLabel,
+    });
+    return result.items[0]!;
   }
+
   async listLots(actor: AuctionActorContext, eventId: string, query: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
     if (!await this.repository.get(actor.tenantId, id)) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
@@ -1814,7 +1818,7 @@ export class AuctionEventService {
 
       let balanceFields: { balance?: string; balance_as_of?: string; balance_restricted?: true } = {};
       try {
-        const projection = await this.balanceSnapshot!(actor.tenantId, c.processId, auctionOnStr);
+        const projection = await this.balanceSnapshot!(actor.tenantId, c.processId, auctionOnStr, actor);
         if (projection && projection.blocked === "no_current_tariff") {
           reasons.push(AUCTION_ELIGIBILITY_REASONS.noCurrentTariff);
         } else if (hasCharging && projection) {
@@ -1856,6 +1860,11 @@ export class AuctionEventService {
   // B-LEG-M06-02 — POST /auction-events/:eventId/lots (batch)
   // Inclui múltiplos processos em um único evento, com snapshot de saldo, tudo-ou-nada (addLots no repo).
   async addLots(actor: AuctionActorContext, eventId: string, body: AddLotsBody): Promise<AddLotsResult> {
+    return this.includeLots(actor, eventId, body);
+  }
+
+  private async includeLots(actor: AuctionActorContext, eventId: string, body: AddLotsBody,
+    single?: { classification: ReturnType<typeof mapLegacyAuctionClassification>; legacyLabel: string | null }): Promise<AddLotsResult> {
     if (!this.balanceSnapshot) {
       throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Balance snapshot port not configured.");
     }
@@ -1865,7 +1874,9 @@ export class AuctionEventService {
     if (event.status === "CANCELLED") {
       throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
     }
-    if (event.status !== "DRAFT") {
+    // A massa (process_ids) só aceita evento DRAFT. O avulso (single, single!==undefined) preserva o contrato
+    // legado do repositório: aceita DRAFT e PUBLISHED (só CANCELLED é barrado acima).
+    if (!single && event.status !== "DRAFT") {
       throw new AuctionError(422, "AUCTION_EVENT_NOT_DRAFT", "event_not_draft", "Lots can only be added to a draft event.");
     }
     const auctionOnStr = event.auctionOn.toISOString().slice(0, 10);
@@ -1900,11 +1911,18 @@ export class AuctionEventService {
       if (activeLot?.eventId === event.id) continue;
       const activeLotReason = activeLotEligibilityReason(activeLot?.eventId, event.id);
       if (activeLotReason) {
-        throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible: ${activeLotReason}.`);
+        // Contrato legado do lote avulso: veículo JÁ em lote (outro evento) responde 409 process_already_lotted,
+        // ANTES de qualquer elegibilidade (T-08-db).
+        throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", `Process ${pid} already has an active lot.`);
       }
       const candidate = candidatesById.get(pid);
       const reasons: string[] = [];
       if (!candidate) {
+        // Isolamento entre organizações: processo que não pertence ao tenant do ator é 404 process_not_found
+        // (não "não elegível"), preservando o contrato legado do addLot (repo fazia SELECT do processo sob RLS).
+        if (!(await this.repository.processExists(actor.tenantId, pid))) {
+          throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", `Custody process ${pid} was not found.`);
+        }
         reasons.push("active_custody_required");
       } else {
         const referenceInstant = auctionReferenceInstant(auctionOnStr, now, candidate.timezone);
@@ -1925,10 +1943,10 @@ export class AuctionEventService {
     // Coleta snapshots de saldo para todos os processos (paralelo limitado ao batch)
     const snapMap = new Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>();
     for (const pid of newProcessIds) {
-      snapMap.set(pid, await snapshotBalanceForLot(this.balanceSnapshot!, actor.tenantId, pid, auctionOnStr));
+      snapMap.set(pid, await snapshotBalanceForLot(this.balanceSnapshot!, actor.tenantId, pid, auctionOnStr, actor));
     }
 
-    return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap);
+    return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap, single);
   }
 
   async publish(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<AuctionEventRecord> {
@@ -2029,8 +2047,7 @@ const memoryEligibilityCandidatesPort: AuctionEligibilityCandidatesPort = async 
   return candidates;
 };
 
-const memoryBalanceSnapshotPort: AuctionEventBalanceSnapshotPort = async (tenantId, processId, asOfDate) => {
-  const actor = { tenantId, userId: "system", roles: [] as never[], permissions: [] as never[] };
+const memoryBalanceSnapshotPort: AuctionEventBalanceSnapshotPort = async (tenantId, processId, asOfDate, actor) => {
   try {
     const stmt = await memoryChargeService.getStatement(actor, processId, new Date(), asOfDate);
     if (!stmt.projection) return null;
@@ -2046,12 +2063,19 @@ export async function createDefaultAuctionEventService(): Promise<AuctionEventSe
     return new AuctionEventService(memoryEventRepository, undefined, memoryEligibilityCandidatesPort, memoryBalanceSnapshotPort);
   }
   prismaEventService ??= (async () => {
-    const [{ createPrismaAuctionEventRepository }, { prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    const [{ createPrismaAuctionEventRepository }, { prisma }, { RlsUserAccessScopeRepository }, { createPrismaAuctionEligibilityPorts }] = await Promise.all([
       import("./auction-prisma.repository.js"),
       import("../../database/prisma.js"),
       import("../core-saas/repositories/user-access-scope.repository.js"),
+      import("./auction-eligibility-prisma.ports.js"),
     ]);
-    return new AuctionEventService(await createPrismaAuctionEventRepository(), new RlsUserAccessScopeRepository(prisma));
+    const eligibilityPorts = await createPrismaAuctionEligibilityPorts();
+    return new AuctionEventService(
+      await createPrismaAuctionEventRepository(),
+      new RlsUserAccessScopeRepository(prisma),
+      eligibilityPorts.candidates,
+      eligibilityPorts.balance,
+    );
   })();
   return prismaEventService;
 }
