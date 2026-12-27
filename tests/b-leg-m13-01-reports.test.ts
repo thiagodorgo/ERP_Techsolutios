@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { createApp } from "../src/app.js";
+import type { PersistedUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
@@ -22,6 +23,8 @@ const TENANT_B = "22222222-2222-4222-8222-222222222222";
 const USER_A = "33333333-3333-4333-8333-333333333333";
 const BRANCH_A = "44444444-4444-4444-8444-444444444444";
 const BRANCH_B = "55555555-5555-4555-8555-555555555555";
+const YARD_A = "99999999-9999-4999-8999-999999999999";
+const YARD_B = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const AUTHORITY_A = "77777777-7777-4777-8777-777777777777";
 const TEAM_A = "88888888-8888-4888-8888-888888888888";
 
@@ -180,13 +183,61 @@ test("T-08/T-09 exportação acima de N vira job determinístico, preserva dono 
   const requested = await service.requestExport(actor, filters, "csv");
   assert.equal(requested.status, 202);
   if (requested.status !== 202) return;
-  assert.throws(() => service.getExport({ ...actor, userId: "66666666-6666-4666-8666-666666666666" }, requested.jobId), /não foi encontrada/i);
-  assert.equal(service.getExport(actor, requested.jobId).status, 202); assert.equal(repository.audits.length, 0);
+  await assert.rejects(service.getExport({ ...actor, userId: "66666666-6666-4666-8666-666666666666" }, requested.jobId), /não foi encontrada/i);
+  assert.equal((await service.getExport(actor, requested.jobId)).status, 202); assert.equal(repository.audits.length, 0);
   await executor.runAll();
-  const completed = service.getExport(actor, requested.jobId);
+  const completed = await service.getExport(actor, requested.jobId);
   assert.equal(completed.status, 200);
   if (completed.status === 200) assert.equal(completed.file.rowCount, 10_001);
   assert.equal(repository.audits.length, 1);
+});
+
+test("download financeiro do autor mantém o alcance reordenado e responde 404 quando o alcance muda", async () => {
+  const grants: PersistedUserAccessScope[] = [
+    { scope_type: "BRANCH", branch_id: BRANCH_A },
+    { scope_type: "BRANCH", branch_id: BRANCH_B },
+    { scope_type: "YARD", yard_id: YARD_A },
+    { scope_type: "YARD", yard_id: YARD_B },
+    { scope_type: "TEAM", team_id: TEAM_A },
+    { scope_type: "AUTHORITY", jurisdiction_profile_id: AUTHORITY_A },
+  ];
+  let currentScope = grants;
+  const repository = new InMemoryReportRepository();
+  repository.setRows(TENANT_A, Array.from({ length: 10_001 }, (_, index) => ({
+    ...row(String(index), "1.00"),
+    yardId: index === 0 ? YARD_B : YARD_A,
+  })));
+  const executor = new ManualExecutor();
+  const service = new ReportService(repository, { async listByUserForTenant() { return currentScope; } }, undefined, executor);
+  const requested = await service.requestExport(actor, filters, "csv");
+  assert.equal(requested.status, 202);
+  if (requested.status !== 202) return;
+
+  currentScope = [...grants].reverse();
+  assert.deepEqual(await service.getExport(actor, requested.jobId), requested);
+  await executor.runAll();
+  const completed = await service.getExport(actor, requested.jobId);
+  assert.equal(completed.status, 200);
+  if (completed.status === 200) assert.equal(completed.file.rowCount, 10_001);
+
+  const notFound = {
+    statusCode: 404,
+    code: "REPORT_EXPORT_NOT_FOUND",
+    reason: "export_not_found",
+    message: "A exportação não foi encontrada.",
+  };
+  for (const scopeType of ["YARD", "BRANCH", "TEAM", "AUTHORITY"]) {
+    const revoked = grants.find((grant) => grant.scope_type === scopeType);
+    currentScope = grants.filter((grant) => grant !== revoked);
+    await assert.rejects(async () => service.getExport(actor, requested.jobId), notFound, scopeType);
+  }
+
+  currentScope = [{ scope_type: "ORGANIZATION" }, ...grants];
+  await assert.rejects(async () => service.getExport(actor, requested.jobId), notFound);
+  currentScope = grants.filter((grant) => grant.yard_id !== YARD_B);
+  const regenerated = await service.requestExport(actor, filters, "csv");
+  assert.equal(regenerated.status, 200);
+  if (regenerated.status === 200) assert.equal(regenerated.file.rowCount, 10_000);
 });
 
 test("T-18 falha de auditoria deixa job failed sem arquivo publicável nem conclusão falsa", async () => {
@@ -198,7 +249,7 @@ test("T-18 falha de auditoria deixa job failed sem arquivo publicável nem concl
   const requested = await service.requestExport(actor, filters, "csv"); assert.equal(requested.status, 202);
   if (requested.status !== 202) return;
   await executor.runAll(); // NO_TIMER
-  assert.throws(() => service.getExport(actor, requested.jobId), (error: unknown) => error instanceof ReportError && error.statusCode === 503);
+  await assert.rejects(service.getExport(actor, requested.jobId), (error: unknown) => error instanceof ReportError && error.statusCode === 503);
   assert.equal(repository.audits.length, 0);
 });
 

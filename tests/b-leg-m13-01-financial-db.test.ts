@@ -9,6 +9,7 @@ import express from "express";
 import { attachAuthenticatedActor } from "../src/modules/auth/index.js";
 import { installFinalErrorHandler } from "../src/infra/http/final-error-handler.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { ExportJobStore, type ExportExecutor } from "../src/modules/reports/report.export-jobs.js";
 import { PrismaReportRepository } from "../src/modules/reports/report.repository.js";
 import { createReportRouter } from "../src/modules/reports/report.routes.js";
@@ -146,8 +147,51 @@ if (!adminUrl) {
     const requested = await service.requestExport(financialActor, { view: "receivable_open", dateType: "due" }, "csv"); assert.equal(requested.status, 202);
     if (requested.status !== 202) return;
     await executor.runAll();
-    assert.throws(() => service.getExport(financialActor, requested.jobId), (error: unknown) => error instanceof ReportError && error.statusCode === 503);
+    await assert.rejects(service.getExport(financialActor, requested.jobId), (error: unknown) => error instanceof ReportError && error.statusCode === 503);
     const after = await admin.auditLog.count({ where: { tenant_id: ids.tenantA, entity: "financial_titles_report" } }); assert.equal(after, before);
+  });
+
+  test("download financeiro revalida a redução de alcance persistida para o autor", async () => {
+    class AsyncReportRepository extends PrismaReportRepository {
+      override async listFinancialTitles(input: FinancialReportQuery) {
+        const result = await super.listFinancialTitles(input);
+        return input.limit === 1 && input.offset === 0 ? { ...result, total: 10_001 } : result;
+      }
+    }
+
+    await admin.user.create({
+      data: { id: ids.userA, tenant_id: ids.tenantA, name: "Autor do relatório", email: `${ids.userA}@example.test` },
+    });
+    const grant = await admin.userAccessScope.create({
+      data: {
+        tenant_id: ids.tenantA,
+        user_id: ids.userA,
+        scope_type: "ORGANIZATION",
+        created_by: ids.userA,
+        updated_by: ids.userA,
+      },
+    });
+    const executor = new ManualExecutor();
+    const service = new ReportService(new AsyncReportRepository(runtime), new RlsUserAccessScopeRepository(runtime), undefined, executor);
+    const financialActor = { tenantId: ids.tenantA, userId: ids.userA, roles: ["manager"], permissions: ["reports:read", "reports:money:read", "reports:export"], explicitPermissions: true };
+    const requested = await service.requestExport(financialActor, { view: "receivable_open", dateType: "due" }, "csv");
+    assert.equal(requested.status, 202);
+    if (requested.status !== 202) return;
+    assert.deepEqual(await service.getExport(financialActor, requested.jobId), requested);
+    await executor.runAll();
+    const completed = await service.getExport(financialActor, requested.jobId);
+    assert.equal(completed.status, 200);
+    if (completed.status === 200) assert.equal(completed.file.rowCount, 2);
+
+    await admin.userAccessScope.update({
+      where: { tenant_id_id: { tenant_id: ids.tenantA, id: grant.id } },
+      data: { scope_type: "AUTHORITY", jurisdiction_profile_id: ids.authorityA },
+    });
+    await assert.rejects(async () => service.getExport(financialActor, requested.jobId), {
+      statusCode: 404,
+      code: "REPORT_EXPORT_NOT_FOUND",
+      reason: "export_not_found",
+    });
   });
 
   test.after(async () => { await ephemeralRole.drop(); await admin.$disconnect(); });
