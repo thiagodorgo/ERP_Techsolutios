@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-config-usuario-conta-db.test.ts",
+  "destination": "postgres",
+  "reason": "A rota de conta lê preferências e alcance efetivo no Postgres. Os casos usam sessão autenticada e medem as concessões gravadas e o alcance de transição de administradores legados."
+}

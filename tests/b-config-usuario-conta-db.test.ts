@@ -37,9 +37,10 @@ if (!url) {
   const tenantIds: string[] = [];
   const suffix = randomUUID().slice(0, 8);
 
-  type Seed = { id: string; tenantId: string; name: string; token: string };
+  type Seed = { id: string; tenantId: string; name: string; token: string; roles: string[] };
   const people: Record<string, Seed> = {};
   let yardName = "";
+  let yardId = "";
   let signToken: (seed: Seed) => Promise<string>;
   let partyRepository: { saveProcessFilters(t: string, u: string, v: { personGap?: "missing_owner" | "owner_missing_address" }): Promise<unknown>; saveRegistryPreference(t: string, u: string, v: { kind?: string; pageSize?: number }): Promise<unknown> };
 
@@ -86,6 +87,8 @@ if (!url) {
     if (tenantIds.length === 0) return;
     const where = { tenant_id: { in: [...tenantIds] } };
     await admin.userAccessScope.deleteMany({ where });
+    await admin.userRoleAssignment.deleteMany({ where });
+    await admin.role.deleteMany({ where });
     await admin.auditLog.deleteMany({ where });
     await admin.user.deleteMany({ where });
     await admin.yard.deleteMany({ where });
@@ -94,7 +97,7 @@ if (!url) {
 
   before(async () => {
     const { signAccessToken } = await import("../src/modules/auth/index.js");
-    signToken = (seed) => signAccessToken({ user_id: seed.id, tenant_id: seed.tenantId, email: `${seed.name}@example.invalid`, roles: ["operator"] });
+    signToken = (seed) => signAccessToken({ user_id: seed.id, tenant_id: seed.tenantId, email: `${seed.name}@example.invalid`, roles: seed.roles });
 
     const tenantOf = async (letter: string) => {
       const tenant = await admin.tenant.create({ data: { name: `Organização Conta ${letter} ${suffix}`, slug: `conta-${letter.toLowerCase()}-${suffix}` } });
@@ -106,9 +109,11 @@ if (!url) {
     yardName = `Pátio Conta ${suffix}`;
     const yard = await admin.yard.create({ data: { tenant_id: X, name: yardName, address: "Rua A", address_city: "Cidade", address_state: "SP" } });
 
-    const userOf = async (key: string, tenantId: string, name: string, preferences?: object) => {
+    yardId = yard.id;
+
+    const userOf = async (key: string, tenantId: string, name: string, preferences?: object, roles = ["operator"]) => {
       const user = await admin.user.create({ data: { tenant_id: tenantId, name, email: `conta-${key}-${suffix}@example.invalid`, status: "active", ...(preferences ? { ui_preferences: preferences } : {}) } });
-      const seed: Seed = { id: user.id, tenantId, name, token: "" };
+      const seed: Seed = { id: user.id, tenantId, name, token: "", roles };
       people[key] = seed;
       return user;
     };
@@ -123,6 +128,17 @@ if (!url) {
 
     await admin.userAccessScope.create({ data: { tenant_id: X, user_id: xA.id, scope_type: "ORGANIZATION", created_by: xA.id, updated_by: xA.id } });
     await admin.userAccessScope.create({ data: { tenant_id: X, user_id: xB.id, scope_type: "YARD", yard_id: yard.id, created_by: xB.id, updated_by: xB.id } });
+
+    const legacyAdmin = await userOf("legacyAdmin", X, `Admin Legado ${suffix}`, undefined, ["tenant_admin"]);
+    const scopedAdmin = await userOf("scopedAdmin", X, `Admin de Pátio ${suffix}`, undefined, ["tenant_admin"]);
+    const adminRole = await admin.role.create({ data: { tenant_id: X, key: "tenant_admin", name: "Administrador", scope: "tenant" } });
+    await admin.userRoleAssignment.createMany({
+      data: [legacyAdmin, scopedAdmin].map(({ id }) => ({ tenant_id: X, user_id: id, role_id: adminRole.id })),
+    });
+    await admin.yard.create({ data: { tenant_id: X, name: `Outro Pátio ${suffix}`, address: "Rua B", address_city: "Cidade", address_state: "SP" } });
+    await admin.userAccessScope.create({
+      data: { tenant_id: X, user_id: scopedAdmin.id, scope_type: "YARD", yard_id: yard.id, created_by: scopedAdmin.id, updated_by: scopedAdmin.id },
+    });
 
     role = await createEphemeralRole(admin, url);
     // O cliente global vira o papel efêmero ANTES de qualquer import que abra o Prisma da casa.
@@ -201,6 +217,18 @@ if (!url) {
     const ampla = await call(xA, "GET", "/me/account");
     assert.equal(ampla.json.data.access.organizationWide, true);
     assert.deepEqual(ampla.json.data.access.yards, []);
+  });
+
+  test("P-ME-ALCANCE-ANTIGO: administrador legado sem alcance gravado vê a empresa inteira", async () => {
+    const conta = await call(people.legacyAdmin, "GET", "/me/account");
+    assert.equal(conta.status, 200);
+    assert.deepEqual(conta.json.data.access, { organizationWide: true, yards: [] });
+  });
+
+  test("P-ME-ALCANCE-ANTIGO: administrador com pátio gravado vê somente o pátio concedido", async () => {
+    const conta = await call(people.scopedAdmin, "GET", "/me/account");
+    assert.equal(conta.status, 200);
+    assert.deepEqual(conta.json.data.access, { organizationWide: false, yards: [{ id: yardId, name: yardName }] });
   });
 
   test("B-CONFIG-USUARIO T-02: gravações simultâneas preservam as quatro chaves", async () => {
