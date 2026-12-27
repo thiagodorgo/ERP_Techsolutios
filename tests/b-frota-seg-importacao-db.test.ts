@@ -68,14 +68,15 @@ if (!connectionString) {
     const h = await harness();
     const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
     const organizations = new PrismaPlatformOrganizationsRepository(h.admin);
+    const group = await h.admin.economicGroup.create({ data: { name: `Grupo importado ${suffix}` } });
+    h.groupIds.push(group.id);
     const created = await organizations.create({
       name: `Organização importada ${suffix}`,
-      group: { name: `Grupo importado ${suffix}` },
+      group: { id: group.id },
       actorUserId: h.actorUserId,
     });
     const tenantId = created.organization.id;
     h.tenantIds.push(tenantId);
-    h.groupIds.push(created.group.id);
     assertFleetOff(created.organization.modules, "criação pela plataforma (retorno)");
     assertFleetOff(await persistedModules(h.admin, tenantId), "criação pela plataforma (banco)");
 
@@ -112,10 +113,15 @@ if (!connectionString) {
     const h = await harness();
     const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
     const organizations = new PrismaPlatformOrganizationsRepository(h.admin);
-    const created = await organizations.create({ name: `Organização botões ${suffix}`, group: { name: `Grupo botões ${suffix}` }, actorUserId: h.actorUserId });
+    const group = await h.admin.economicGroup.create({ data: { name: `Grupo botões ${suffix}` } });
+    h.groupIds.push(group.id);
+    const created = await organizations.create({
+      name: `Organização botões ${suffix}`,
+      group: { id: group.id },
+      actorUserId: h.actorUserId,
+    });
     const tenantId = created.organization.id;
     h.tenantIds.push(tenantId);
-    h.groupIds.push(created.group.id);
     const now = new Date();
 
     const onlyFleet = await organizations.replaceModules(tenantId, normalizeModuleKeys(["vehicles"]), randomUUID(), now);

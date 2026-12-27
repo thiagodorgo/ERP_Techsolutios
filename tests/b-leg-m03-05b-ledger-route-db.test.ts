@@ -239,10 +239,11 @@ if (!connectionString) {
       );
       // `src/app.ts` monta o router de cobrança on-line sem resolvedor injetado (guarda T-F01-COMPOSE): o teste reproduz a
       // MESMA cadeia — JSON, ator + portão de módulo em /api/v1, ator + router — trocando só o resolvedor pelo serviço sobre o
-      // papel sem bypass. As três linhas são conferidas no fonte, para a réplica não divergir do app em silêncio.
+      // papel sem bypass. A rota de pagamento usa o parser estrito, assim como as outras rotas fora do POST de gestores.
       const appSource = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
       for (const line of [
-        'app.use(express.json({ limit: "2mb" }));',
+        'const strictJson = express.json({ limit: "2mb" });',
+        'return (isGroupManagerPost ? groupManagerJson : strictJson)(request, response, next);',
         'app.use("/api/v1", attachAuthenticatedActor(), createModuleGate(service));',
         'app.use("/api/v1", attachAuthenticatedActor(), createImpoundPaymentRouter());',
       ]) {

@@ -141,7 +141,14 @@ if (!connectionString) {
     const tenantId = await seedTenant(prisma, "dup-real");
     try {
       const first = await repository.createIdentity({ tenantId, plateRaw: "DBD0001", plateKey: "DBD0001", unidentified: false });
-      const second = await repository.createIdentity({ tenantId, plateRaw: "DBD0001", plateKey: "DBD0001", unidentified: false });
+      await assert.rejects(
+        () => repository.createIdentity({ tenantId, plateRaw: "DBD0001", plateKey: "DBD0001", unidentified: false }),
+        { name: "DuplicateVehicleIdentityError", existingIdentityId: first.id },
+      );
+      // A consulta ainda precisa encontrar duplicatas que já existiam antes da trava de criação.
+      const second = await prisma.thirdPartyVehicleIdentity.create({
+        data: { tenant_id: tenantId, plate_raw: "DBD0001", plate_key: "DBD0001", unidentified: false },
+      });
 
       const candidates = await repository.findDuplicateCandidates(tenantId, first.id);
       assert.deepEqual(candidates, [second.id]);
