@@ -30,6 +30,11 @@ if (!connectionString) {
   let harnessPromise: Promise<PlatOrgRealHarness> | undefined;
   const harness = () =>
     (harnessPromise ??= montarPlatOrgReal(connectionString).then(async (h) => {
+      await h.admin.tenant.upsert({
+        where: { slug: "platform" },
+        create: { slug: "platform", name: "Plataforma" },
+        update: {},
+      });
       await assegurarPapeisGlobais(h, ["tenant_admin", "operator"]);
       return h;
     }));
