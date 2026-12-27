@@ -4,7 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { PrismaChequeRepository } from "../cheques/cheque-prisma.repository.js";
 import { PrismaCustomerRepository } from "../customers/customer-prisma.repository.js";
-import { PrismaFinancialEntryRepository, lockCashSessionIfOpenTx, assertCashDrawerBalanceTx } from "../financial-entries/financial-entry-prisma.repository.js";
+import { PrismaFinancialEntryRepository, linkedYardIdsTx, lockCashSessionIfOpenTx, assertCashDrawerBalanceTx } from "../financial-entries/financial-entry-prisma.repository.js";
 import { NO_FINANCIAL_REACH, UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import { PrismaFinancialAbatementRepository } from "../financial-entries/financial-abatement-prisma.repository.js";
 import {
@@ -49,6 +49,7 @@ export function createFinancialUowContextForTx(
     entries,
     abatements: new PrismaFinancialAbatementRepository(tx),
     cheques: new PrismaChequeRepository(tx),
+    linkedAccountYardIds: (accountId) => linkedYardIdsTx(tx, tenantId, accountId),
     // B-SAN3-02 (D4) — itens de OS no MESMO tx: FOR UPDATE + carimbo commitam ou morrem com o título.
     workOrderItems: new PrismaWorkOrderFinancialItemRepository(tx),
     // B-LEG-M04-01 (A-02) — pessoa no MESMO tx do título (cadastro rápido atômico).

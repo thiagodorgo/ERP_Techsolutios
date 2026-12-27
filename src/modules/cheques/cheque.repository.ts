@@ -15,6 +15,8 @@ export interface ChequeRepository {
   create(input: CreateChequeInput): Promise<Cheque>;
   list(input: ListChequeInput): Promise<ListChequeResult>;
   findById(tenantId: string, chequeId: string): Promise<Cheque | undefined>;
+  /** Dentro da unidade, mantém a linha estável até o commit ou rollback. */
+  findByIdForUpdate(tenantId: string, chequeId: string): Promise<Cheque | undefined>;
   update(input: UpdateChequeInput): Promise<Cheque | undefined>;
   // B-SAN3-12a (A27) — `guard` liga o CAS do título lido (`title_id IS NOT DISTINCT FROM guard.expectedTitleId`).
   softDelete(tenantId: string, chequeId: string, deletedBy?: string, guard?: ChequeTitleGuard): Promise<Cheque | undefined>;
@@ -214,6 +216,10 @@ export class InMemoryChequeRepository implements ChequeRepository, ChequeTitleUn
   async findById(tenantId: string, chequeId: string): Promise<Cheque | undefined> {
     const cheque = this.cheques.get(chequeId);
     return cheque?.tenantId === tenantId ? cheque : undefined;
+  }
+
+  findByIdForUpdate(tenantId: string, chequeId: string): Promise<Cheque | undefined> {
+    return this.findById(tenantId, chequeId);
   }
 
   // B-SAN3-20 (D1′) — check-and-set SÍNCRONO, como `transition`: nenhum await entre ler a linha e gravar.

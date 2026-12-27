@@ -72,6 +72,16 @@ export class PrismaChequeRepository implements ChequeRepository, ChequeTitleUnli
     return record ? mapRecord(record) : undefined;
   }
 
+  async findByIdForUpdate(tenantId: string, chequeId: string): Promise<Cheque | undefined> {
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM cheques
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${chequeId}::uuid
+      FOR UPDATE
+    `;
+    if (rows.length === 0) return undefined;
+    return this.findById(tenantId, chequeId);
+  }
+
   async update(input: UpdateChequeInput): Promise<Cheque | undefined> {
     try {
       const updated = await this.client.cheque.updateManyAndReturn({
@@ -196,6 +206,9 @@ export class RlsPrismaChequeRepository implements ChequeRepository, ChequeTitleU
   }
   findById(tenantId: string, chequeId: string): Promise<Cheque | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChequeRepository(tx).findById(tenantId, chequeId));
+  }
+  findByIdForUpdate(tenantId: string, chequeId: string): Promise<Cheque | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChequeRepository(tx).findByIdForUpdate(tenantId, chequeId));
   }
   update(input: UpdateChequeInput): Promise<Cheque | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChequeRepository(tx).update(input));
