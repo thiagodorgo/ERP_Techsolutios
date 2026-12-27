@@ -251,21 +251,23 @@ class _WorkOrderConclusionScreenState
       final queue = ref.read(syncQueueRepositoryProvider);
       final userId = _towUserId;
       TowIntakeDraft? savedDraft;
-      String? readError;
       try {
         savedDraft = await woRepo.loadTowIntakeDraft(workOrderId);
       } catch (_) {
-        readError = _kTowFalhaLer;
+        if (_isCurrentOrder(woRepo, workOrderId)) {
+          _towError = _kTowFalhaLer;
+        }
       }
       final reading = await _readTowSend(queue, wo, userId);
       if (_isCurrentOrder(woRepo, workOrderId)) {
-        final payload = reading.action?.payload;
         _towSend = reading.status;
-        _towError = readError;
-        _towDraft =
-            savedDraft ??
-            (payload == null ? null : TowIntakeDraft.fromPayload(payload)) ??
-            const TowIntakeDraft.empty();
+        if (_towError == null) {
+          final payload = reading.action?.payload;
+          _towDraft =
+              savedDraft ??
+              (payload == null ? null : TowIntakeDraft.fromPayload(payload)) ??
+              const TowIntakeDraft.empty();
+        }
         if (queue is ObservableSyncQueue) {
           _towQueueSubscription = (queue as ObservableSyncQueue).changes.listen(
             (_) => unawaited(_refreshTowSend(wo)),
@@ -466,7 +468,24 @@ class _WorkOrderConclusionScreenState
     _ConclusionData data, {
     required bool offline,
   }) {
-    final draft = _towDraft ?? const TowIntakeDraft.empty();
+    final draft = _towDraft;
+    if (draft == null) {
+      return ErpScaffold(
+        title: 'Pré-entrada',
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text(_kTowFalhaLer, key: Key('tow-intake-error')),
+            FilledButton(
+              onPressed: () => setState(() {
+                _loadedWorkOrderId = null;
+              }),
+              child: const Text('Tentar de novo'),
+            ),
+          ],
+        ),
+      );
+    }
     if (_towSend == TowSend.enviada) {
       return ErpScaffold(
         title: 'Pré-entrada',

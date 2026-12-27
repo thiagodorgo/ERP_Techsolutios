@@ -189,6 +189,7 @@ class _FailingDraftStore extends InMemoryTowIntakeDraftStore {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  _judgeDraftReadFailure();
 
   test(
     'reabertura recupera rascunho parcial e só o aceite limpa seu escopo',
@@ -804,4 +805,83 @@ void main() {
       );
     },
   );
+}
+
+class _ReadOnceFailingDraftStore implements TowIntakeDraftStore {
+  _ReadOnceFailingDraftStore(this.delegate);
+  final TowIntakeDraftStore delegate;
+  bool failNextRead = true;
+
+  @override
+  Future<TowIntakeDraft?> load(TowIntakeScope scope) async {
+    if (failNextRead) {
+      failNextRead = false;
+      throw StateError(
+        'armazenamento temporariamente indisponível para leitura',
+      );
+    }
+    return delegate.load(scope);
+  }
+
+  @override
+  Future<void> save(TowIntakeScope scope, TowIntakeDraft draft) =>
+      delegate.save(scope, draft);
+
+  @override
+  Future<void> clear(TowIntakeScope scope) => delegate.clear(scope);
+}
+
+void _judgeDraftReadFailure() {
+  testWidgets('juiz: falha de leitura nao permite perda de campos salvos', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    const secure = SecureTowIntakeDraftStore(FlutterSecureStorage());
+    final session = _session(permissions: _fullPerms());
+    final queue = InMemorySyncQueueRepository();
+    final repo = WorkOrderRepository(
+      session: session,
+      syncQueue: queue,
+      actionFactory: SyncActionFactory(),
+      localStore: InMemoryWorkOrderLocalStore([_wo()]),
+      towIntakeDraftStore: _ReadOnceFailingDraftStore(secure),
+    );
+    final original = const TowIntakeDraft.empty().copyWith(
+      vehicle: const TowIntakeVehicle(
+        plate: 'ABC1',
+        brand: '',
+        model: '',
+        color: 'AZUL',
+      ),
+      driver: const TowIntakePerson(name: 'MOTORISTA SALVO'),
+    );
+    await repo.saveTowIntakeDraft(_localId, original);
+    await tester.pumpWidget(_wrap(repo, session, queue: queue));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('tow-intake-error')), findsOneWidget);
+    final plate = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.labelText == 'Placa *',
+    );
+    expect(plate, findsNothing);
+    await tester.tap(find.text('Tentar de novo'));
+    await tester.pumpAndSettle();
+    expect(find.text('ABC1'), findsOneWidget);
+    await tester.enterText(plate, 'DEF2');
+    await tester.pumpAndSettle();
+
+    final reopened = WorkOrderRepository(
+      session: session,
+      syncQueue: queue,
+      actionFactory: SyncActionFactory(),
+      localStore: InMemoryWorkOrderLocalStore([_wo()]),
+      towIntakeDraftStore: SecureTowIntakeDraftStore(
+        const FlutterSecureStorage(),
+      ),
+    );
+    final saved = await reopened.loadTowIntakeDraft(_localId);
+    expect(saved?.vehicle.plate, 'DEF2');
+    expect(saved?.vehicle.color, 'AZUL');
+    expect(saved?.driver.name, 'MOTORISTA SALVO');
+  });
 }
