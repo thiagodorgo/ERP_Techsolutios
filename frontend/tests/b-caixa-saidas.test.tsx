@@ -268,3 +268,90 @@ test("limite: o gestor lê, muda em centavos sem conta, e valor fora da faixa n�
   assert.match(plain(dialog(page.container)!), /Acima de R\$ 1\.250,75 o gestor autoriza/);
   await page.unmount();
 });
+
+const OTHER_CASH = "66666666-6666-4666-8666-666666666666";
+const payAt = (cashId: string) => `POST /yard-cash-sessions/${cashId}/cash-outs`;
+async function withdraw(page: Page) {
+  await press(button(page.container, /^Retirada$/), "Retirada");
+  await type(dialog(page.container)!, "destino", "depósito no banco");
+  await type(dialog(page.container)!, "quem", "Carlos");
+  await type(dialog(page.container)!, "valor", "20,00");
+  await send(dialog(page.container)!);
+}
+
+test("resposta perdida e caixa trocado: o envio antigo fica à vista e vem antes de outro igual, com a mesma chave", async () => {
+  const lost = await mountPage({ permissions: PAYER, routes: { [PAY]: () => "offline" } });
+  await withdraw(lost);
+  await press(button(dialog(lost.container)!, /^Fechar janela$/), "Fechar janela");
+  assert.match(plain(lost.container), /Retirada de R\$ 20,00 em Pátio Norte ficou sem resposta/, "à vista na página, com o caixa ainda aberto");
+  const original = callsTo(PAY)[0]!.body;
+  await lost.unmount();
+
+  const swapped: Server = {
+    "GET /yard-cash-sessions": () => ok([line({ current: current({ id: OTHER_CASH, openedBy: "Bruno" }) })]),
+    [PAY]: () => paid,
+    [payAt(OTHER_CASH)]: () => paid,
+  };
+  const page = await mountPage({ permissions: PAYER, keepTab: true, routes: swapped });
+  assert.match(plain(page.container), /Retirada de R\$ 20,00 em Pátio Norte ficou sem resposta/);
+  await press(button(page.container, /^Retirada$/), "Retirada");
+  const window = dialog(page.container)!;
+  assert.match(plain(window), /Um envio ficou sem resposta.*depósito no banco/, "o antigo vem antes de um formulário novo");
+  assert.match(plain(window), /caixa aberto por Ana/, "o caixa em que ele nasceu");
+  await press(button(window, /^Enviar de novo$/), "Enviar de novo");
+  assert.deepEqual(callsTo(PAY).map((call) => call.body), [original], "na sessão original, com a mesma chave");
+  assert.equal(callsTo(payAt(OTHER_CASH)).length, 0, "nada saiu do caixa novo");
+  assert.match(plain(dialog(page.container)!), /Este envio já valeu, no caixa em que foi feito\. Não envie de novo\./);
+  await press(button(dialog(page.container)!, /^Voltar ao caixa$/), "Voltar ao caixa");
+  assert.doesNotMatch(plain(page.container), /ficou sem resposta/, "resolvido, some");
+  await withdraw(page);
+  assert.equal(callsTo(payAt(OTHER_CASH)).length, 1, "só agora outra igual pode sair");
+  assert.notEqual(keyOf(callsTo(payAt(OTHER_CASH))[0]!), (original as { client_action_id: string }).client_action_id);
+  await page.unmount();
+});
+
+test("resposta perdida com o caixa fechado: resolve pelo aviso, e só a recusa do servidor libera", async () => {
+  const lost = await mountPage({ permissions: PAYER, routes: { [PAY]: () => "offline" } });
+  await withdraw(lost);
+  await lost.unmount();
+  let answers = 0;
+  const page = await mountPage({ permissions: PAYER, keepTab: true, routes: {
+    "GET /yard-cash-sessions": () => ok([line({ current: null })]),
+    [PAY]: () => (++answers === 1 ? "offline" : refusal(409, "cash_session_closed")),
+  } });
+  assert.ok(isDisabled(button(page.container, /^Retirada$/)));
+  await press(button(page.container, /^Resolver agora$/), "Resolver agora");
+  await press(button(dialog(page.container)!, /^Enviar de novo$/), "Enviar de novo");
+  assert.match(plain(dialog(page.container)!), /Não dá para dizer se o dinheiro saiu/);
+  assert.match(plain(page.container), /ficou sem resposta\. Confirme/, "sem decisão, continua à vista");
+  await press(button(dialog(page.container)!, /^Enviar de novo$/), "Enviar de novo");
+  assert.match(plain(dialog(page.container)!), /Nada foi registrado.*O caixa foi fechado/);
+  assert.equal(button(dialog(page.container)!, /^Retirar/), undefined, "nada novo nasce num caixa que já fechou");
+  await press(button(dialog(page.container)!, /^Voltar ao caixa$/), "Voltar ao caixa");
+  assert.doesNotMatch(plain(page.container), /ficou sem resposta/);
+  assert.doesNotMatch(plain(page.container), TECHNICAL);
+  await page.unmount();
+});
+
+test("a tela só oferece o que o servidor aceita: estorno alheio só ao gestor, e ninguém autoriza o próprio pedido", async () => {
+  const routes: Server = {
+    "GET /yard-cash-sessions": () => ok([line({ current: current({ openedAt: new Date(Date.parse(NOW) - 60_000).toISOString() }) })]),
+    "GET /yard-cash-sessions/movements": () => ok(day([cashOutRow({ registeredBy: "Bruno" })])),
+  };
+  const other = await mountPage({ permissions: PAYER, routes });
+  await press(rows(other.container)[0], "abrir a linha");
+  assert.equal(button(other.container, /^Estornar$/), undefined, "saída de outra pessoa");
+  assert.match(plain(other.container), /Só quem registrou esta saída, ou o gestor, pode estornar/);
+  await other.unmount();
+  const manager = await mountPage({ routes });
+  await press(rows(manager.container)[0], "abrir a linha");
+  assert.ok(button(manager.container, /^Estornar$/), "o gestor estorna a de outra pessoa");
+  await manager.unmount();
+
+  const own = await mountPage({ routes: { "GET /yard-cash-sessions/cash-outs/pending": () => ok({ total: 1, limit: 200, offset: 0, items: [request({ requestedBy: "Ana" })] }) } });
+  await press(rows(own.container)[0], "abrir o pedido");
+  assert.equal(button(own.container, /^Autorizar$/), undefined, "o próprio pedido");
+  assert.match(plain(own.container), /Este pedido é seu\. Outro gestor precisa autorizar/);
+  assert.ok(button(own.container, /^Recusar$/));
+  await own.unmount();
+});

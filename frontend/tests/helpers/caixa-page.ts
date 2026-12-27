@@ -94,11 +94,13 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof fetch;
 
 export async function mountPage({ permissions = MANAGER, routes = {}, url = "/patios/caixa", keepTab = false }: { readonly permissions?: readonly string[]; readonly routes?: Server; readonly url?: string; readonly keepTab?: boolean } = {}) {
-  dom.storage.clear();
-  if (!keepTab) tab.clear();
+  if (!keepTab) {
+    dom.storage.clear();
+    tab.clear();
+  }
   calls = [];
   server = routes;
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["patios"], scope: "tenant",
   }));

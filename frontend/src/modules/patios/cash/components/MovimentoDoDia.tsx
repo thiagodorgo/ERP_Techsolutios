@@ -36,7 +36,7 @@ export type MovimentoDoDiaProps = {
   readonly onRetry: () => void;
   readonly onReceipt: (movement: CashMovement) => void;
   /** Estornar a despesa ou a retirada desta linha; null = o caixa dela já fechou. Ausente = a pessoa não movimenta saídas. */
-  readonly reverseOf?: (movement: CashMovement) => (() => void) | null;
+  readonly reverseOf?: (movement: CashMovement) => (() => void) | null | "not-yours";
 };
 
 export function MovimentoDoDia(props: MovimentoDoDiaProps) {
@@ -184,7 +184,7 @@ function Detalhe({ row, yardNames, canSeeReceipt, canOpenProcess, onReceipt, rev
             <DetailProp label="Gaveta">{drawerText(row)}</DetailProp>
           </div>
         </div>
-        {reverse ? (
+        {reverse === "not-yours" ? <p className="cx-falha">Só quem registrou esta saída, ou o gestor, pode estornar.</p> : reverse ? (
           <div className="pat-ab-detail-actions"><button type="button" className="pat-btn" onClick={reverse}><Undo2 size={14} aria-hidden="true" /> Estornar</button></div>
         ) : reverse === null ? <p className="cx-falha">O caixa desta saída já fechou. Estorno pelo Financeiro.</p> : null}
       </div>

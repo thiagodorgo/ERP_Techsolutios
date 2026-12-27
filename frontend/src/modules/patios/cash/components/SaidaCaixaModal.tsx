@@ -6,6 +6,7 @@ import { formatMoney } from "../../charges/charges.adapter";
 import { cashMoment, parseDrawerAmount } from "../../release/cash/yard-cash-session.adapter";
 import type { YardCashLine } from "../../release/cash/yard-cash-session.types";
 import type { ReleaseApiContext } from "../../release/release.types";
+import type { CashOutBody } from "../cash-page.service";
 import type { CashOutAnswer, CashOutKind } from "../cash-page.types";
 import { useCashOut, type CashOutDraft } from "../useCashOut";
 import { Aviso, CaixaJanela, Fato } from "./CaixaJanela";
@@ -19,10 +20,13 @@ const TYPES: Readonly<Record<CashOutKind, string>> = { expense: "Despesa do pát
 type Missing = "description" | "destination" | "responsible" | "amount" | "receipt";
 const long = (value: string) => value.trim().length >= 3;
 
-export function SaidaCaixaModal({ kind, line, context, userId, limit, onChanged, onClose }: {
+export function SaidaCaixaModal({ kind, line, live, stored, context, userId, limit, onChanged, onClose }: {
   readonly kind: CashOutKind;
   /** O pátio com o caixa aberto; "Deve ter na gaveta" vem dele, do servidor. */
   readonly line: YardCashLine;
+  /** O caixa desta janela é o que está aberto agora? Um envio antigo se resolve no caixa dele, e nada novo nasce ali. */
+  readonly live: boolean;
+  readonly stored: CashOutBody | null;
   readonly context: ReleaseApiContext;
   readonly userId: string | undefined;
   /** Só quem autoriza lê o limite; para os outros é null, e a frase fala sem o valor. */
@@ -31,7 +35,10 @@ export function SaidaCaixaModal({ kind, line, context, userId, limit, onChanged,
   readonly onClose: () => void;
 }) {
   const cash = line.current!;
-  const { phase, notice, sending, send, resend, stored, hasStoredReceipt } = useCashOut({ context, userId, cashSessionId: cash.id, kind, onChanged });
+  const { phase, notice, sending, send, resend, hasStoredReceipt } = useCashOut({
+    context, userId, stored, onChanged,
+    origin: { kind, cashSessionId: cash.id, yardId: line.yardId, yardName: line.yardName, openedBy: cash.openedBy, openedAt: cash.openedAt },
+  });
   const [description, setDescription] = useState(stored?.description ?? "");
   const [destination, setDestination] = useState(stored?.destination ?? "");
   const [responsible, setResponsible] = useState(stored?.responsible_name ?? "");
@@ -70,7 +77,7 @@ export function SaidaCaixaModal({ kind, line, context, userId, limit, onChanged,
   );
 
   function body(): ReactNode {
-    if (phase.name === "done") return <Desfecho phase={phase} kind={kind} onClose={onClose} />;
+    if (phase.name === "done") return <Desfecho phase={phase} kind={kind} live={live} onClose={onClose} />;
     if (phase.name === "unknown") {
       return (
         <>
@@ -83,6 +90,14 @@ export function SaidaCaixaModal({ kind, line, context, userId, limit, onChanged,
             <Button type="button" variant="secondary" disabled={sending} onClick={onClose}>Fechar janela</Button>
             <Button type="button" disabled={sending} data-foco="" onClick={() => void resend()}>{sending ? "Enviando…" : "Enviar de novo"}</Button>
           </footer>
+        </>
+      );
+    }
+    if (!live) {
+      return (
+        <>
+          <Aviso notice={{ tone: "info", title: "Nada foi registrado", text: `${notice?.text ?? ""} Se ainda precisar, comece de novo no caixa aberto.`.trim() }} />
+          <footer className="quitacao__rodape"><Button type="button" data-foco="" onClick={onClose}>Voltar ao caixa</Button></footer>
         </>
       );
     }
@@ -136,11 +151,11 @@ export function SaidaCaixaModal({ kind, line, context, userId, limit, onChanged,
   );
 }
 
-function Desfecho({ phase, kind, onClose }: { readonly phase: Extract<ReturnType<typeof useCashOut>["phase"], { name: "done" }>; readonly kind: CashOutKind; readonly onClose: () => void }) {
+function Desfecho({ phase, kind, live, onClose }: { readonly live: boolean; readonly phase: Extract<ReturnType<typeof useCashOut>["phase"], { name: "done" }>; readonly kind: CashOutKind; readonly onClose: () => void }) {
   const { answer, body, doubt } = phase;
   const done = answer.status === "paid";
   const text = done
-    ? "Saiu da gaveta. A linha está aberta no movimento de hoje."
+    ? live ? "Saiu da gaveta. A linha está aberta no movimento de hoje." : "Este envio já valeu, no caixa em que foi feito. Não envie de novo."
     : answer.status === "pending" ? "Enviado para o gestor. Nada saiu da gaveta ainda."
     : answer.status === "rejected" ? "O gestor recusou este pedido. Nada saiu da gaveta."
     : "Esta saída já foi registrada e estornada. O dinheiro voltou para a gaveta.";

@@ -42,6 +42,9 @@ function oneOf<T extends string>(value: unknown, options: readonly T[]): T {
   return found;
 }
 
+/** O servidor diz quem registrou pelo nome, não pelo código da pessoa; é com ele que a tela compara. */
+export const isSamePerson = (name: string | null, userName: string | undefined): boolean => name !== null && name.trim() === userName?.trim();
+
 const businessDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
 /** O dia de agora no fuso dos pátios, no mesmo formato do servidor. */
 export const cashToday = (now: Date): string => businessDay.format(now);

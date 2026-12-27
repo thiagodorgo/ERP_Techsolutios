@@ -10,6 +10,7 @@ import { cashDay, cashTime, isOtherDay } from "../../release/cash/yard-cash-sess
 import type { YardCashLine } from "../../release/cash/yard-cash-session.types";
 import type { ReleaseApiContext } from "../../release/release.types";
 import { approveCashOut, rejectCashOut } from "../cash-page.service";
+import { isSamePerson } from "../cash-page.adapter";
 import type { CashOutAnswer, CashOutKind, CashSource, PendingCashOut, PendingCashOuts } from "../cash-page.types";
 import { useCashAct } from "../useCashOut";
 import { CaixaJanela, Fato, JanelaDecisao } from "./CaixaJanela";
@@ -21,12 +22,14 @@ export const CASH_OUT_LABELS: Readonly<Record<CashOutKind, string>> = { expense:
 
 type Janela = { readonly name: "autorizar" | "recusar" | "foto"; readonly item: PendingCashOut };
 
-export function PendenciasAutorizacao({ source, lines, yardNames, showYard, context, now, onDecided, onRetry }: {
+export function PendenciasAutorizacao({ source, lines, yardNames, showYard, context, userName, now, onDecided, onRetry }: {
   readonly source: CashSource<PendingCashOuts>;
   readonly lines: readonly YardCashLine[];
   readonly yardNames: ReadonlyMap<string, string>;
   readonly showYard: boolean;
   readonly context: ReleaseApiContext;
+  /** Quem está usando a tela: ninguém autoriza o próprio pedido. */
+  readonly userName: string | undefined;
   readonly now: Date;
   readonly onDecided: (answer: CashOutAnswer) => void;
   readonly onRetry: () => void;
@@ -66,6 +69,7 @@ export function PendenciasAutorizacao({ source, lines, yardNames, showYard, cont
           cellTitle={(row, key) => (key === "destination" ? row.destination : key === "who" ? row.requestedBy : undefined)}
           renderDetail={(row) => {
             const open = drawerOf(row) !== null;
+            const own = isSamePerson(row.requestedBy, userName); // OWN_REQUEST
             return (
               <div className="pat-ab-detail-content">
                 <div className="pat-ab-detail-grid">
@@ -86,8 +90,9 @@ export function PendenciasAutorizacao({ source, lines, yardNames, showYard, cont
                   </div>
                 </div>
                 {open ? null : <p className="caixa-patio__aviso">O caixa deste pedido já foi fechado, e ele não pode mais ser pago. Recuse e peça um novo no caixa aberto.</p>}
+                {open && own ? <p className="cx-falha">Este pedido é seu. Outro gestor precisa autorizar.</p> : null}
                 <div className="pat-ab-detail-actions">
-                  {open ? <button type="button" className="pat-btn pat-btn--primary" onClick={() => setJanela({ name: "autorizar", item: row })}><Check size={14} aria-hidden="true" /> Autorizar</button> : null}
+                  {open && !own ? <button type="button" className="pat-btn pat-btn--primary" onClick={() => setJanela({ name: "autorizar", item: row })}><Check size={14} aria-hidden="true" /> Autorizar</button> : null}
                   <button type="button" className="pat-btn" onClick={() => setJanela({ name: "recusar", item: row })}><X size={14} aria-hidden="true" /> Recusar</button>
                   {row.receiptId ? <button type="button" className="pat-btn" onClick={() => setJanela({ name: "foto", item: row })}><ImageIcon size={14} aria-hidden="true" /> Ver comprovante</button> : null}
                 </div>

@@ -4,13 +4,14 @@ import { ApiError } from "../../../services/api/client";
 import { uploadAttachment } from "../../attachments/attachments.service";
 import { newEntryClientActionId } from "../charges/useEntryComposition";
 import type { ReleaseApiContext } from "../release/release.types";
+import { attemptsKey, dropAttempt, keepAttempt, type CashAttempt } from "./cash-attempts";
 import { registerCashOut, type CashOutBody } from "./cash-page.service";
-import type { CashOutAnswer, CashOutKind } from "./cash-page.types";
+import type { CashOutAnswer } from "./cash-page.types";
 
 // B-CAIXA-SAIDAS F3 — o envio de despesa e retirada. Regras que este arquivo garante:
 //   • a chave nasce com a janela e é a MESMA em todo envio dela: dois cliques ou um reenvio dão uma saída só;
 //   • sem uma decisão do servidor, a tela não diz que pagou nem que falhou: o corpo fica preso e só se repete igual,
-//     inclusive depois de recarregar a página (guardado nesta aba, por organização, pessoa, caixa e tipo);
+//     inclusive depois de recarregar a página ou de o caixa trocar (`cash-attempts`), sempre no caixa em que nasceu;
 //   • nada é somado aqui.
 
 const SEND_TIMEOUT_MS = 30_000;
@@ -74,24 +75,6 @@ export function cashOutRefusal(error: unknown): string | null {
 /** Depois de um envio sem resposta, só um motivo do próprio pagamento prova que ele não entrou (o servidor procura a chave antes). */
 const PROVES_NOT_PAID = new Set(["cash_out_invalid", "invalid_body_field", "cash_out_receipt_required", "cash_out_receipt_not_found", "cash_out_insufficient_drawer", "cash_session_closed", "cash_out_day_changed"]);
 
-function readPending(key: string): CashOutBody | null {
-  try {
-    const raw = window.sessionStorage?.getItem(key);
-    const body = raw ? (JSON.parse(raw) as Partial<CashOutBody>) : null;
-    return body && typeof body.client_action_id === "string" && typeof body.amount === "string" && typeof body.destination === "string" ? (body as CashOutBody) : null;
-  } catch {
-    return null;
-  }
-}
-function writePending(key: string, body: CashOutBody | null): void {
-  try {
-    if (body) window.sessionStorage?.setItem(key, JSON.stringify(body));
-    else window.sessionStorage?.removeItem(key);
-  } catch {
-    // Sem lugar para guardar, o reenvio vale enquanto a janela estiver aberta.
-  }
-}
-
 export type CashOutDraft = Omit<CashOutBody, "client_action_id" | "receipt">;
 
 export type CashOutPhase =
@@ -99,16 +82,18 @@ export type CashOutPhase =
   | { readonly name: "unknown"; readonly body: CashOutBody }
   | { readonly name: "done"; readonly body: CashOutBody; readonly answer: CashOutAnswer; /** Pode ter valido um envio anterior, com outros dados. */ readonly doubt: boolean };
 
-export function useCashOut({ context, userId, cashSessionId, kind, onChanged }: {
+export function useCashOut({ context, userId, origin, stored, onChanged }: {
   readonly context: ReleaseApiContext;
   readonly userId: string | undefined;
-  readonly cashSessionId: string;
-  readonly kind: CashOutKind;
+  /** O caixa e o tipo desta janela; o envio fica guardado com eles até o servidor decidir. */
+  readonly origin: Omit<CashAttempt, "body">;
+  /** O envio sem resposta que esta janela veio resolver. */
+  readonly stored: CashOutBody | null;
   /** Algo mudou no servidor: `answer` é a decisão, ou `null` quando só vale reler. */
   readonly onChanged: (answer: CashOutAnswer | null) => void;
 }) {
-  const storageKey = `erp-techsolutions.caixa-saida:${context.tenantId ?? ""}:${userId ?? ""}:${cashSessionId}:${kind}`;
-  const [stored] = useState(() => readPending(storageKey));
+  const { cashSessionId } = origin;
+  const storageKey = attemptsKey(context.tenantId, userId);
   const [actionId] = useState(() => stored?.client_action_id ?? newEntryClientActionId()); // ONE_KEY_PER_WINDOW
   const [phase, setPhase] = useState<CashOutPhase>(stored ? { name: "unknown", body: stored } : { name: "form" });
   const [notice, setNotice] = useState<CashOutNotice | null>(null);
@@ -137,10 +122,10 @@ export function useCashOut({ context, userId, cashSessionId, kind, onChanged }: 
   }
 
   async function deliver(body: CashOutBody): Promise<void> {
-    writePending(storageKey, body);
+    keepAttempt(storageKey, { ...origin, body });
     try {
       const answer = await withDeadline(registerCashOut(context, cashSessionId, body));
-      writePending(storageKey, null);
+      dropAttempt(storageKey, body.client_action_id);
       onChanged(answer);
       if (!alive.current) return;
       setNotice(null);
@@ -149,7 +134,7 @@ export function useCashOut({ context, userId, cashSessionId, kind, onChanged }: 
       const text = cashOutRefusal(error);
       const decided = text !== null && (lost.current === null || PROVES_NOT_PAID.has(reasonOf(error) ?? ""));
       if (!decided) lost.current = body;
-      else writePending(storageKey, null);
+      else dropAttempt(storageKey, body.client_action_id);
       onChanged(null);
       if (!alive.current) return;
       if (!decided) {
@@ -195,7 +180,7 @@ export function useCashOut({ context, userId, cashSessionId, kind, onChanged }: 
     });
   const resend = () => exclusive(async () => { if (phase.name === "unknown") await deliver(phase.body); });
 
-  return { phase, notice, sending, send, resend, stored, hasStoredReceipt: uploaded.current?.file === null };
+  return { phase, notice, sending, send, resend, hasStoredReceipt: uploaded.current?.file === null };
 }
 
 /** Um ato de gestão (autorizar, recusar, estornar, mudar o limite): um por vez; sem resposta, relê antes de repetir. */

@@ -10,17 +10,19 @@ import { useTenantContext } from "../../../../providers/TenantProvider";
 import { CaixaPatioModal } from "../../release/cash/CaixaPatioModal";
 import { cashDay, cashRefusalMessage, isOtherDay } from "../../release/cash/yard-cash-session.adapter";
 import type { YardCashLine, YardCashOther } from "../../release/cash/yard-cash-session.types";
+import { formatMoney } from "../../charges/charges.adapter";
 import { ReciboQuitacao } from "../../release/components/ReciboQuitacao";
 import type { ReleaseApiContext } from "../../release/release.types";
-import { cashToday } from "../cash-page.adapter";
+import { attemptsKey, readAttempts, type CashAttempt } from "../cash-attempts";
+import { cashToday, isSamePerson } from "../cash-page.adapter";
 import { cashFiltersFromSearch, searchFromCashFilters } from "../cash-page.service";
 import type { CashDayReport, CashDayTotals, CashFilters, CashMovement, CashOutKind, CashSource, CashToReview, PendingCashOuts } from "../cash-page.types";
 import { CaixaAcoes } from "../components/CaixaAcoes";
 import { CaixaBlocos, FaixaPorForma } from "../components/CaixaBlocos";
 import { EstornoSaidaModal } from "../components/EstornoSaidaModal";
 import { LimiteSaidaCaixa } from "../components/LimiteSaidaCaixa";
-import { MovimentoDoDia } from "../components/MovimentoDoDia";
-import { PendenciasAutorizacao } from "../components/PendenciasAutorizacao";
+import { MovimentoDoDia, type MovimentoDoDiaProps } from "../components/MovimentoDoDia";
+import { CASH_OUT_LABELS, PendenciasAutorizacao } from "../components/PendenciasAutorizacao";
 import { ReceberPorPlaca } from "../components/ReceberPorPlaca";
 import { SaidaCaixaModal } from "../components/SaidaCaixaModal";
 import { useCashPage } from "../useCashPage";
@@ -59,7 +61,10 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   const [opened, setOpened] = useState<YardCashLine | null>(null);
   const [receipt, setReceipt] = useState<{ readonly processId: string; readonly receiptId: string } | null>(null);
   const [receiving, setReceiving] = useState(false);
-  const [payingOut, setPayingOut] = useState<{ readonly kind: CashOutKind; readonly line: YardCashLine } | null>(null);
+  const [payingOut, setPayingOut] = useState<{ readonly kind: CashOutKind; readonly line: YardCashLine; readonly attempt: CashAttempt | null } | null>(null);
+  const attemptsAt = attemptsKey(context.tenantId, session?.user.id);
+  const [attempts, setAttempts] = useState(() => readAttempts(attemptsAt));
+  useEffect(() => setAttempts(readAttempts(attemptsAt)), [attemptsAt]);
   const [reversing, setReversing] = useState<CashMovement | null>(null);
   const [awaited, setAwaited] = useState<Awaited | null>(null);
   const compact = useNarrowScreen();
@@ -87,18 +92,26 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
     setAwaited(null);
   }, [awaited, day.data, day.updatedAt]);
   const yardNames = useMemo(() => new Map((board.data ?? []).map((item) => [item.yardId, item.yardName])), [board.data]);
+  /** Um envio sem resposta do mesmo tipo e pátio vem antes de qualquer envio novo, mesmo que o caixa já seja outro. */
+  const openPayOut = (kind: CashOutKind, line: YardCashLine) => {
+    const attempt = readAttempts(attemptsAt).find((item) => item.kind === kind && item.yardId === line.yardId) ?? null; // UNRESOLVED_FIRST
+    setPayingOut({ kind, line: attempt ? lineOfAttempt(attempt) : line, attempt });
+  };
+  const resolveAttempt = (attempt: CashAttempt) => setPayingOut({ kind: attempt.kind, line: lineOfAttempt(attempt), attempt });
+  const isLive = (line: YardCashLine) => board.data?.some((item) => item.yardId === line.yardId && item.current?.id === line.current?.id) ?? false;
   /** O pátio como o servidor diz agora, enquanto for o mesmo caixa: "deve ter na gaveta" acompanha. */
   const liveLine = (line: YardCashLine) => board.data?.find((item) => item.yardId === line.yardId && item.current?.id === line.current?.id) ?? line;
   const reverseOf = (row: CashMovement) => {
     const current = board.data?.find((item) => item.yardId === row.yardId)?.current ?? null;
     // A saída é do caixa aberto agora se foi registrada depois da abertura dele.
+    if (!canApprove && !isSamePerson(row.cashOut?.registeredBy ?? null, session?.user.name)) return "not-yours"; // REVERSE_OWN_OR_MANAGER
     return !board.failed && current && new Date(row.at) >= new Date(current.openedAt) ? () => setReversing(row) : null;
   };
 
   return (
     <>
       <CaixaContent
-        canReceive={can("impound:read")} canPayOut={canPayOut} onReceive={() => setReceiving(true)} onPayOut={(kind, line) => setPayingOut({ kind, line })} reverseOf={canPayOut ? reverseOf : undefined}
+        canReceive={can("impound:read")} canPayOut={canPayOut} onReceive={() => setReceiving(true)} onPayOut={openPayOut} attempts={canPayOut ? attempts : []} onResolve={resolveAttempt} userName={session?.user.name} reverseOf={canPayOut ? reverseOf : undefined}
         pending={canApprove ? pending : null} limit={canApprove ? limit : null} context={context} onDecided={(entryId) => (entryId ? showNewRow({ entryId }) : void refresh())}
         board={board} day={day} review={review} totals={totals} filters={filters} expandedId={expandedId} compact={compact} now={new Date()}
         canSeeReceipt={can("screen:financial_receipt_detail")} canOpenProcess={can("impound:read")}
@@ -110,8 +123,8 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
       {receiving ? <ReceberPorPlaca context={context} yardId={filters.yardId} yardNames={yardNames} onRegistered={(processId, registered) => (registered ? showNewRow({ processId }) : void refresh())} onClose={() => setReceiving(false)} /> : null}
       {payingOut ? (
         <SaidaCaixaModal
-          key={`${payingOut.kind}:${payingOut.line.current?.id ?? ""}`} kind={payingOut.kind} line={liveLine(payingOut.line)} context={context} userId={session?.user.id} limit={limit.data}
-          onChanged={(answer) => (answer?.entryId ? showNewRow({ entryId: answer.entryId }) : void refresh())} onClose={() => setPayingOut(null)}
+          key={`${payingOut.kind}:${payingOut.line.current?.id ?? ""}:${payingOut.attempt?.body.client_action_id ?? ""}`} kind={payingOut.kind} line={liveLine(payingOut.line)} live={isLive(payingOut.line)} stored={payingOut.attempt?.body ?? null} context={context} userId={session?.user.id} limit={limit.data}
+          onChanged={(answer) => { setAttempts(readAttempts(attemptsAt)); if (answer?.entryId) showNewRow({ entryId: answer.entryId }); else void refresh(); }} onClose={() => setPayingOut(null)}
         />
       ) : null}
       {reversing ? <EstornoSaidaModal key={reversing.id} row={reversing} context={context} onChanged={() => void refresh()} onClose={() => setReversing(null)} /> : null}
@@ -167,7 +180,11 @@ export type CaixaContentProps = {
   readonly canPayOut: boolean;
   readonly onReceive: () => void;
   readonly onPayOut: (kind: CashOutKind, line: YardCashLine) => void;
-  readonly reverseOf?: (movement: CashMovement) => (() => void) | null;
+  readonly reverseOf?: MovimentoDoDiaProps["reverseOf"];
+  /** Envios sem resposta desta pessoa: ficam à vista até o servidor decidir. */
+  readonly attempts: readonly CashAttempt[];
+  readonly onResolve: (attempt: CashAttempt) => void;
+  readonly userName: string | undefined;
   /** Pedidos em espera e limite: null para quem não autoriza. */
   readonly pending: CashSource<PendingCashOuts> | null;
   readonly limit: CashSource<string> | null;
@@ -224,6 +241,12 @@ export function CaixaContent(props: CaixaContentProps) {
               <button type="button" className="pat-link" onClick={onRetry}>Tentar de novo</button>
             </div>
           ) : null}
+          {props.attempts.map((attempt) => (
+            <Warning key={attempt.body.client_action_id}>
+              {`${CASH_OUT_LABELS[attempt.kind]} de ${formatMoney(attempt.body.amount)} em ${attempt.yardName} ficou sem resposta. Confirme antes de enviar outra.`}{" "}
+              <button type="button" className="pat-link" onClick={() => props.onResolve(attempt)}>Resolver agora</button>
+            </Warning>
+          ))}
           <CashWarnings lines={line ? [line] : (lines ?? [])} single={line !== null} offline={offline} now={now} onOpenCash={props.onOpenCash} />
           {!lines && !board.failed ? (
             <div className="cx-blocos" aria-busy="true">{[0, 1, 2, 3].map((item) => <div key={item} className="pat-kpi pat-skel"><Skeleton lines={3} /></div>)}</div>
@@ -234,7 +257,7 @@ export function CaixaContent(props: CaixaContentProps) {
             <p className="cx-falha" role="status">Não foi possível carregar as diferenças a conferir. <button type="button" className="pat-link" onClick={onRetry}>Tentar de novo</button></p>
           ) : null}
           {totals ? <FaixaPorForma totals={totals} now={now} method={filters.method} onMethod={(method) => onFilters({ method })} /> : null}
-          {props.pending ? <PendenciasAutorizacao source={props.pending} lines={lines ?? []} yardNames={yardNames} showYard={line === null && (lines?.length ?? 0) > 1} context={props.context} now={now} onDecided={(answer) => props.onDecided(answer.entryId)} onRetry={onRetry} /> : null}
+          {props.pending ? <PendenciasAutorizacao source={props.pending} lines={lines ?? []} yardNames={yardNames} showYard={line === null && (lines?.length ?? 0) > 1} context={props.context} userName={props.userName} now={now} onDecided={(answer) => props.onDecided(answer.entryId)} onRetry={onRetry} /> : null}
           <MovimentoDoDia
             reverseOf={props.reverseOf}
             report={day.data} now={now} failed={day.failed} filters={filters} yardNames={yardNames} showYard={line === null && (lines?.length ?? 0) > 1} compact={props.compact} expandedId={props.expandedId}
@@ -278,6 +301,11 @@ function CashWarnings({ lines, single, offline, now, onOpenCash }: { readonly li
 
 function Warning({ children }: { readonly children: ReactNode }) {
   return <div role="status" className="pat-banner pat-banner--warning"><AlertTriangle size={14} aria-hidden="true" /><span>{children}</span></div>;
+}
+
+/** O caixa em que o envio nasceu, que pode já ter fechado. A janela só usa o valor da gaveta quando ele é o caixa de agora. */
+function lineOfAttempt({ yardId, yardName, cashSessionId, openedAt, openedBy }: CashAttempt): YardCashLine {
+  return { yardId, yardName, accountName: null, problem: null, current: { id: cashSessionId, openedAt, openedBy, received: "", expected: "" }, previous: null, others: [] };
 }
 
 /** A janela lê do servidor o caixa pelo id e não usa estes dois valores; "" nunca vira número na tela. */
