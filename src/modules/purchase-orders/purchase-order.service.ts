@@ -95,6 +95,7 @@ async function syncDecision(store: PurchaseOrderStore, order: PurchaseOrder): Pr
 const hiddenValueRefusals: HiddenValueRefusals = {
   valueForbidden: (index) => new PurchaseOrderError(403, "PURCHASE_ORDER_FORBIDDEN", "hidden_unit_value_forbidden", "Você não vê o valor deste item e não pode alterá-lo.", `items[${index}].unit_value`),
   itemNotInDraft: (index) => new PurchaseOrderError(409, "PURCHASE_ORDER_CONFLICT", "item_not_in_draft", "O item não faz mais parte deste pedido. Atualize e tente de novo.", `items[${index}].id`),
+  itemAmbiguous: (index) => new PurchaseOrderError(409, "PURCHASE_ORDER_CONFLICT", "purchase_item_ambiguous", "Não é possível identificar o item deste pedido. Atualize e informe o identificador.", `items[${index}].id`),
   valueRequired: (index) => new PurchaseOrderError(422, "PURCHASE_ORDER_INVALID", "money_must_be_string", "Informe o valor do item novo como texto decimal.", `items[${index}].unit_value`),
 };
 const conflict = (reason: string, message: string) => new PurchaseOrderError(409, "PURCHASE_ORDER_CONFLICT", reason, message);

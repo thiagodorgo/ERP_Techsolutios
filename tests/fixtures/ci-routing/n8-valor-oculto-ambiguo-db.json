@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-valor-oculto-ambiguo-db.test.ts",
+  "destination": "postgres",
+  "reason": "A recusa de ambiguidade preserva os valores e o rascunho gravado no banco."
+}

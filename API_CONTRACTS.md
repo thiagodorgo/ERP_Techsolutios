@@ -1274,9 +1274,10 @@ quantidades. Para essa pessoa:
 **Pedido e cotação de compra: quem não vê o valor não muda o valor.** Em `PATCH /purchase-orders/:purchaseOrderId` e
 `PATCH /purchase-quotes/:quoteId` com `items`, quando `costsVisible` é `false` para quem altera:
 
-- `items[].id` (opcional) diz qual item gravado é. Sem `id`, vale o item de mesma posição e descrição e, depois, o de mesma
-  descrição em outra posição. Para mudar a descrição de um item, envie o `id`. Os ids mudam a cada `PATCH` com `items`: use
-  os da última resposta.
+- `items[].id` identifica o item gravado. Sem `id`, o valor só pode ser herdado quando houver um item disponível com a
+  mesma descrição normalizada e todos os itens gravados com essa descrição tiverem o mesmo valor. Se a associação for
+  ambígua, a resposta é 409 `purchase_item_ambiguous`, sem gravar. Para mudar a descrição de um item, envie o `id`; sem ele,
+  uma descrição nova cria outro item. Os ids mudam a cada `PATCH` com `items`: use os da última resposta.
 - Item já gravado mantém o valor; quantidade e descrição podem mudar. `unit_value` ausente ou `null` é aceito; diferente do
   gravado: 403 `hidden_unit_value_forbidden`, nada gravado e sem o valor na mensagem.
 - `id` que não está no rascunho, ou repetido: 409 `item_not_in_draft`, nada gravado.
