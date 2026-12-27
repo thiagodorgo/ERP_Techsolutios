@@ -125,6 +125,12 @@ test("T-REP-F3-GATE HTTP E01 com conciliação não consulta perfil", async () =
   await exercisePayoutDecision("M05_E01", true, 200);
 });
 
+for (const state of ["resolved", "accepted"] as const) {
+  test(`T-05 HTTP E02 ${state} permanece aberta até D10`, async () => {
+    await exercisePayoutDecision("M05_E02", true, 409, state);
+  });
+}
+
 test("T-REP-F3-GATE HTTP E07 com perfil inválido recusa", async () => {
   await exercisePayoutDecision("M05_E07", true, 409);
 });
@@ -133,7 +139,7 @@ test("T-REP-F3-GATE HTTP código comum usa apenas gate genérico", async () => {
   await exercisePayoutDecision("DATE_IMPOSSIBLE", false, 200);
 });
 
-async function exercisePayoutDecision(code: LegacyImportIssueCode, reconcile: boolean, expected: number) {
+async function exercisePayoutDecision(code: LegacyImportIssueCode, reconcile: boolean, expected: number, state: "resolved" | "accepted" = "resolved") {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
@@ -160,12 +166,12 @@ async function exercisePayoutDecision(code: LegacyImportIssueCode, reconcile: bo
     const response = await fetch(`${server.base}/api/v1/legacy-import/issues/${issue.id}/resolve`, {
       method: "POST",
       headers: { "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "tenant_admin", "x-permissions": `legacy_import:read,legacy_import:hold_resolve,legacy_import:read_holds${reconcile ? ",payouts:reconcile" : ""}`, "content-type": "application/json" },
-      body: JSON.stringify({ state: "resolved", resolution_note: "Decisão sintética." }),
+      body: JSON.stringify({ state, resolution_note: "Decisão sintética." }),
     });
     assert.equal(response.status, expected, code);
     if (expected !== 200) {
       const payload = await response.json();
-      assert.equal(payload.error.reason, code === "M05_E07" ? "payout_profile_missing" : "payouts_reconcile_required");
+      assert.equal(payload.error.reason, code === "M05_E07" ? "payout_profile_missing" : code === "M05_E02" && reconcile ? "test_recipient_decision_pending" : "payouts_reconcile_required");
       assert.deepEqual(issue, original);
       assert.equal(audits, 0);
     } else {

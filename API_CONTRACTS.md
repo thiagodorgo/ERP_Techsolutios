@@ -3047,6 +3047,7 @@ Superfície tenant sob `/api/v1/payouts/yards/:yardId`. O módulo `patios` deve 
 - `GET /api/v1/legacy-import/issues` exige `legacy_import:read` e `legacy_import:read_holds`. `POST /api/v1/legacy-import/issues/:issueId/resolve` exige também `legacy_import:hold_resolve`. A organização e o alcance vêm do ator.
 - Quem tem alcance restrito vê e resolve pendências com vínculo único ao seu pátio ou a registro só de filial que alcança diretamente ou por um pátio concedido. Pendências órfãs, ambíguas ou ligadas a processo mapeado sem pátio exigem alcance de organização inteira.
 - `batch_id`, `issue_code` e `state` valem na lista e em `summary.total` e `summary.byCode`. A resposta é `{ data: [...], summary: { total, byCode: [{ issueCode, count }], unidentifiedVehicles } }`. `summary.unidentifiedVehicles` conta processos distintos com veículo sem identificação nos pátios alcançados, vinculados por mapa à carga selecionada ou a todas as cargas na ausência de `batch_id`. Os filtros de estado e código não se aplicam aos processos.
+- A decisão de `M05_E02` retorna 409 com `error.reason = test_recipient_decision_pending` até a decisão específica D10; a pendência continua aberta e a linha original preservada. Sem `payouts:reconcile`, retorna antes 403 `payouts_reconcile_required`.
 - Resolução fora do alcance devolve o mesmo 404 `issue_not_found` de um id inexistente. Leitor ausente devolve 503 `scope_reader_unavailable`. A lista e a resolução omitem a chave de origem e seu hash, inclusive o campo `sourceKeyRef`.
 
 ### Aviso de retirada de lote quitado
