@@ -636,6 +636,7 @@ model PasswordRecoveryChallenge {
   user_id      String    @db.Uuid
   token_hash   String    @unique @db.Char(64)
   request_hash String?   @db.Char(64)
+  recipient_email String?
   expires_at   DateTime  @db.Timestamptz(6)
   used_at      DateTime? @db.Timestamptz(6)
   revoked_at   DateTime? @db.Timestamptz(6)

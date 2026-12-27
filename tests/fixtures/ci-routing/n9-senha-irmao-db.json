@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-senha-irmao-db.test.ts",
+  "destination": "postgres",
+  "reason": "Valida persistência da prova de caixa, compatibilidade com desafios legados e efeitos da troca de senha no PostgreSQL migrado."
+}

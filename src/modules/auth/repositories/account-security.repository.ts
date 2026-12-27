@@ -7,13 +7,14 @@ import {
 import { setTenantRlsContext, withTenantRls } from "../../../database/rls.js";
 import { EnterpriseAuditLogService } from "../../core-saas/audit/audit-log.service.js";
 import { AuditLogRepository } from "../../core-saas/repositories/audit-log.repository.js";
-import type {
-  AccountSecurityRepository,
-  RecoveryPair,
-  SecurityUser,
-  StoredMfaEnrollment,
+import {
+  AccountSecurityError,
+  type AccountSecurityRepository,
+  type RecoveryPair,
+  type SecurityUser,
+  type StoredMfaEnrollment,
 } from "../services/account-security.service.js";
-import { lockPasswordFamily, passwordFamilyLockKey } from "../services/password-family.js";
+import { lockPasswordFamily, passwordFamilyLockKey, sameCredentialEmail } from "../services/password-family.js";
 import { AuthSessionRepository } from "./auth-session.repository.js";
 import { revokeOpenLoginChallengesForPairs } from "./mfa-login-challenge-revocation.js";
 import { lockOpenLinks, lockUserSecurityFlow, readFamilyPairs, revokeOpenLinks } from "./open-link-revocation.js";
@@ -116,15 +117,18 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       if (!pending[0]) return null;
       const own: RecoveryPair = { tenantId: input.tenantId, userId: pending[0].user_id };
       const { family, credentials } = await lockPersonPasswordFlow(tx, own);
+      const eligible = await eligiblePasswordPairs(tx, own, family, input.provenEmail);
+      const eligibleCredentials = credentials.filter(({ pair }) => eligible.includes(pair));
       // SÓ o convite exige senha ainda provisória: quem já escolheu a própria senha não é rebaixado pelo link. Vem
       // antes do consumo: o convite recusado não fica marcado como usado (CA-18).
-      if (credentials.some((row) => !row.must_change_password)) return null;
+      if (eligibleCredentials.some((row) => !row.must_change_password)) return null;
       const rows = await tx.$queryRaw<Array<{ user_id: string; email: string }>>`
         UPDATE user_invitations
         SET used_at = ${input.now}, updated_at = ${input.now}
         WHERE tenant_id = ${input.tenantId}::uuid
           AND token_hash = ${input.tokenHash}
           AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ${input.now}
+          AND lower(btrim(user_invitations.email)) = ${input.provenEmail}
           AND EXISTS (
             SELECT 1
             FROM users account
@@ -133,12 +137,13 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
               AND account.id = user_invitations.user_id
               AND account.status = 'active'
               AND organization.status = 'active'
+              AND lower(btrim(account.email)) = ${input.provenEmail}
           )
         RETURNING user_id, email
       `;
       const row = rows[0];
       if (!row) return null;
-      return applyPersonPassword(tx, input, own, family, row.email, "auth.invitation.accepted");
+      return applyPersonPassword(tx, input, own, family, eligible, row.email, "auth.invitation.accepted");
     });
   }
 
@@ -172,6 +177,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
           user_id: input.userId,
           token_hash: input.tokenHash,
           request_hash: input.requestHash,
+          recipient_email: input.recipientEmail,
           expires_at: input.expiresAt,
         },
       });
@@ -189,6 +195,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       if (!pending[0]) return null;
       const own: RecoveryPair = { tenantId: input.tenantId, userId: pending[0].user_id };
       const { family } = await lockPersonPasswordFlow(tx, own);
+      const eligible = await eligiblePasswordPairs(tx, own, family, input.provenEmail);
       const rows = await tx.$queryRaw<Array<{ user_id: string; email: string }>>`
         UPDATE password_recovery_challenges challenge
         SET used_at = ${input.now}, updated_at = ${input.now}
@@ -196,8 +203,10 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         WHERE challenge.tenant_id = ${input.tenantId}::uuid
           AND challenge.token_hash = ${input.tokenHash}
           AND challenge.used_at IS NULL AND challenge.revoked_at IS NULL AND challenge.expires_at > ${input.now}
+          AND (challenge.recipient_email IS NULL OR challenge.recipient_email = ${input.provenEmail})
           AND account.tenant_id = challenge.tenant_id AND account.id = challenge.user_id
           AND account.status = 'active'
+          AND lower(btrim(account.email)) = ${input.provenEmail}
           AND EXISTS (
             SELECT 1 FROM tenants organization
             WHERE organization.id = challenge.tenant_id AND organization.status = 'active'
@@ -206,7 +215,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       `;
       const row = rows[0];
       if (!row) return null;
-      return applyPersonPassword(tx, input, own, family, row.email, "auth.password.recovered");
+      return applyPersonPassword(tx, input, own, family, eligible, row.email, "auth.password.recovered");
     });
   }
 
@@ -556,8 +565,8 @@ async function lockFamilyCredentials(
   tx: Prisma.TransactionClient,
   own: RecoveryPair,
   family: readonly RecoveryPair[],
-): Promise<readonly { must_change_password: boolean }[]> {
-  const credentials: { must_change_password: boolean }[] = [];
+): Promise<readonly { pair: RecoveryPair; must_change_password: boolean }[]> {
+  const credentials: { pair: RecoveryPair; must_change_password: boolean }[] = [];
   try {
     for (const pair of family) {
       await setTenantRlsContext(tx, pair.tenantId);
@@ -566,7 +575,7 @@ async function lockFamilyCredentials(
         WHERE tenant_id = ${pair.tenantId}::uuid AND user_id = ${pair.userId}::uuid
         FOR UPDATE /* pessoa-credenciais */
       `;
-      credentials.push(...rows);
+      for (const row of rows) credentials.push({ pair, must_change_password: row.must_change_password });
     }
   } finally {
     await setTenantRlsContext(tx, own.tenantId);
@@ -574,52 +583,93 @@ async function lockFamilyCredentials(
   return credentials;
 }
 
-// revokeOpenLinks mora em open-link-revocation.js (módulo leve compartilhado com a troca de e-mail).
+async function eligiblePasswordPairs(
+  tx: Prisma.TransactionClient,
+  own: RecoveryPair,
+  pairs: readonly RecoveryPair[],
+  provenEmail: string,
+): Promise<RecoveryPair[]> {
+  const eligible: RecoveryPair[] = [];
+  try {
+    for (const pair of pairs) {
+      if (!samePair(own, pair)) {
+        await setTenantRlsContext(tx, pair.tenantId);
+        const account = await tx.user.findFirstOrThrow({
+          where: { tenant_id: pair.tenantId, id: pair.userId },
+          select: { email: true },
+        });
+        if (!sameCredentialEmail(account.email, provenEmail)) continue;
+      }
+      eligible.push(pair);
+    }
+  } finally {
+    await setTenantRlsContext(tx, own.tenantId);
+  }
+  return eligible;
+}
 
-// CA-04/CA-03/CA-20 — a CONCLUSÃO de qualquer link (convite ou recuperação) grava a MESMA senha em todos os pátios da
-// família e revoga os links abertos (convite E recuperação), numa transação só.
-// B-SEG-2FA-PASSE (F2) — as travas do 2º fator da família vêm ANTES de derrubar qualquer sessão: a etapa em andamento
+// A revogação de links usa o helper compartilhado com a troca de e-mail.
+
+// A conclusão grava a senha e revoga os links abertos dos pares da caixa comprovada, numa transação só.
+// B-SEG-2FA-PASSE (F2) — as travas do 2º fator dos pares gravados vêm ANTES de derrubar suas sessões: a etapa em andamento
 // ou termina antes (e a sessão dela cai aqui) ou encontra o passe fechado.
 async function applyPersonPassword(
   tx: Prisma.TransactionClient,
   input: PasswordConsumptionInput,
   own: RecoveryPair,
   family: readonly RecoveryPair[],
+  eligible: readonly RecoveryPair[],
   email: string,
-  action: string,
+  action: "auth.invitation.accepted" | "auth.password.recovered",
 ) {
-  await revokeOpenLoginChallengesForPairs(tx, family, input.now);
+  await revokeOpenLoginChallengesForPairs(tx, eligible, input.now);
   await setTenantRlsContext(tx, own.tenantId);
   const result = await setPasswordAndRevoke(tx, input, own.userId, email, action);
-  const written = await writeRecoveredPasswordToFamily(tx, own, input);
+  const written = await writeRecoveredPasswordToFamily(tx, own, input, family, eligible, action === "auth.invitation.accepted");
   await revokeOpenLinks(tx, own, written, ["invitation", "recovery"]);
   return result;
 }
 
-// B-FECHA-M11-05R + CA-20 — os irmãos da família recebem o mesmo hash na MESMA transação, sob o GUC de organização de
-// cada um, e perdem as sessões ativas. Par `religacao` e par de outra identidade não são família. Um irmão SEM
-// credencial recebe a credencial nova. A família é relida até não aparecer par novo (concessão em voo). Devolve os
-// pares gravados, o do link incluído.
+// B-FECHA-M11-05R + CA-20 — a caixa comprovada também vale para par sem credencial e concessão em voo.
+// A releitura ignora todos os pares já examinados, inclusive os que não receberam a senha.
 async function writeRecoveredPasswordToFamily(
   tx: Prisma.TransactionClient,
   own: RecoveryPair,
   input: PasswordConsumptionInput,
+  family: readonly RecoveryPair[],
+  eligible: readonly RecoveryPair[],
+  invitation: boolean,
 ): Promise<readonly RecoveryPair[]> {
   const written: RecoveryPair[] = [own];
-  let pending: RecoveryPair[];
+  const seen = [...family];
+  let pending = eligible.filter((pair) => !samePair(pair, own));
+  let newPairs: RecoveryPair[];
 
   try {
     do {
-      pending = (await readFamilyPairs(tx, own)).filter((pair) => !written.some((done) => samePair(done, pair)));
-
       for (const pair of pending) {
         await setTenantRlsContext(tx, pair.tenantId);
-        const account = await tx.user.findFirstOrThrow({ where: { tenant_id: pair.tenantId, id: pair.userId }, select: { email: true } });
-        await upsertPairPassword(tx, input, pair, account.email);
+        await upsertPairPassword(tx, input, pair, input.provenEmail);
+        written.push(pair);
       }
 
-      written.push(...pending);
-    } while (pending.length > 0);
+      newPairs = (await readFamilyPairs(tx, own)).filter((pair) => !seen.some((done) => samePair(done, pair)));
+      seen.push(...newPairs);
+      pending = await eligiblePasswordPairs(tx, own, newPairs, input.provenEmail);
+      if (invitation) {
+        for (const pair of pending) {
+          await setTenantRlsContext(tx, pair.tenantId);
+          const credential = await tx.localAuthCredential.findFirst({
+            where: { tenant_id: pair.tenantId, user_id: pair.userId },
+            select: { must_change_password: true },
+          });
+          // Desfaz o consumo se uma concessão em voo trouxe uma senha definitiva da mesma caixa.
+          if (credential?.must_change_password === false) {
+            throw new AccountSecurityError("invalid_or_expired_token", 400);
+          }
+        }
+      }
+    } while (newPairs.length > 0);
     // Todos os pares gravados, inclusive o que só apareceu na releitura: passes fechados e, DEPOIS das travas do 2º
     // fator, as sessões. A que uma etapa em andamento abriu durante a espera já está visível e cai junto.
     await revokeOpenLoginChallengesForPairs(tx, written, input.now);

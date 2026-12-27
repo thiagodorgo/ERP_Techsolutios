@@ -87,6 +87,7 @@ export interface AccountSecurityRepository {
     userId: string;
     tokenHash: string;
     requestHash?: string;
+    recipientEmail: string;
     expiresAt: Date;
   }): Promise<void>;
   consumePasswordRecoveryAndSetPassword(input: PasswordConsumptionInput): Promise<PasswordConsumptionResult | null>;
@@ -197,6 +198,7 @@ export type AccountSecurityFailureLogger = {
 type PasswordConsumptionInput = {
   readonly tenantId: string;
   readonly tokenHash: string;
+  readonly provenEmail: string;
   readonly passwordHash: string;
   readonly passwordAlgorithm: "scrypt-v1";
   readonly now: Date;
@@ -346,7 +348,8 @@ export class AccountSecurityService {
       return family;
     }
     const issuedAt = this.clock().getTime();
-    const token = sealActionToken(tenantId, user.email, this.rootSecret, issuedAt);
+    const recipientEmail = normalizeEmail(user.email);
+    const token = sealActionToken(tenantId, recipientEmail, this.rootSecret, issuedAt);
     const expiresAt = new Date(issuedAt + PASSWORD_RECOVERY_TTL_MS);
     // Pedido novo derruba os links pendentes das contas irmãs: cada uma recebe um desafio cujo segredo ninguém tem, o
     // que revoga os anteriores pelo mesmo caminho do pedido comum. Tudo numa unidade só: entre pedidos simultâneos,
@@ -358,6 +361,7 @@ export class AccountSecurityService {
           tenantId: pair.tenantId,
           userId: pair.userId,
           tokenHash: hashOpaqueValue(createOpaqueToken()),
+          recipientEmail,
           expiresAt,
         });
       }
@@ -365,6 +369,7 @@ export class AccountSecurityService {
         tenantId,
         userId: user.userId,
         tokenHash: hashOpaqueValue(token),
+        recipientEmail,
         ...(requestFingerprint ? { requestHash: hashOpaqueValue(requestFingerprint) } : {}),
         expiresAt,
       });
@@ -374,7 +379,7 @@ export class AccountSecurityService {
       : replaceFamily(this.repository));
     try {
       await this.delivery.deliverPasswordRecovery({
-        email: user.email, token, expiresAt, tenantId, userId: user.userId, personKeys, admitted: Boolean(this.delivery.admit),
+        email: recipientEmail, token, expiresAt, tenantId, userId: user.userId, personKeys, admitted: Boolean(this.delivery.admit),
       });
     } catch (error) {
       await this.recordDeliveryFailure(error, { tenantId, userId: user.userId, actorUserId: null, purpose: "password_recovery" });
@@ -674,6 +679,8 @@ export class AccountSecurityService {
   ): Promise<PasswordConsumptionResult> {
     const routing = openActionToken(token, this.rootSecret);
     if (!routing) throw new AccountSecurityError("invalid_or_expired_token", 400);
+    const provenEmail = normalizeEmail(routing.email);
+    if (!provenEmail) throw new AccountSecurityError("invalid_or_expired_token", 400);
     // Convites sem emissão autenticada não passam ao cálculo de senha nem ao repositório.
     if (kind === "invitation" && (routing.issuedAt === undefined || !Number.isFinite(routing.issuedAt)
       || this.clock().getTime() >= routing.issuedAt + INVITATION_TTL_MS)) {
@@ -682,7 +689,7 @@ export class AccountSecurityService {
     if (
       password.length < 8
       || password.length > 256
-      || password.trim().toLowerCase() === routing.email
+      || password.trim().toLowerCase() === provenEmail
     ) {
       throw new AccountSecurityError("invalid_password", 400);
     }
@@ -691,7 +698,7 @@ export class AccountSecurityService {
       if (this.clock().getTime() >= routing.issuedAt + PASSWORD_RECOVERY_TTL_MS) {
         throw new AccountSecurityError("invalid_or_expired_token", 400);
       }
-      const user = await this.repository.findSecurityUserByEmail(routing.tenantId, routing.email);
+      const user = await this.repository.findSecurityUserByEmail(routing.tenantId, provenEmail);
       if (user && await this.passwordChangedSince(routing.tenantId, user.userId, routing.issuedAt)) {
         throw new AccountSecurityError("invalid_or_expired_token", 400);
       }
@@ -700,6 +707,7 @@ export class AccountSecurityService {
     const input = {
       tenantId: routing.tenantId,
       tokenHash: hashOpaqueValue(token),
+      provenEmail,
       passwordHash: passwordHash.password_hash,
       passwordAlgorithm: passwordHash.password_algorithm,
       now: this.clock(),

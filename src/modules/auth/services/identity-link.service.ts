@@ -29,7 +29,7 @@ import {
 import { IdentityLinkEventRepository } from "../repositories/identity-link-event.repository.js";
 import { normalizePairIdentity } from "./identity-resolver.js";
 import { revokeIdentitySessionsForPairs } from "./identity-session-revocation.js";
-import { lockPasswordFamily, readActorPasswordFamily } from "./password-family.js";
+import { lockPasswordFamily, readActorPasswordFamily, siblingAcceptsPassword } from "./password-family.js";
 import { validateLocalPassword } from "./local-auth-credential.service.js";
 import { isTemporaryPasswordExpired } from "../temporary-password.rules.js";
 import {
@@ -665,35 +665,49 @@ export class IdentityLinkService {
 
     const newPassword = { password_hash: password.password_hash, password_algorithm: password.password_algorithm };
 
-    return this.handlePasswordChange(actor, (tx) => this.writePasswordToFamily(tx, actor, newPassword));
+    return this.handlePasswordChange(actor, (tx) => this.writePasswordToFamily(tx, actor, input.currentPassword, newPassword));
   }
 
   private async writePasswordToFamily(
     tx: Prisma.TransactionClient,
     actor: AuthenticatedActor,
+    currentPassword: string,
     newPassword: { readonly password_hash: string; readonly password_algorithm: string },
   ): Promise<void> {
+    const own = { tenantId: actor.tenantId, userId: actor.userId };
+    const credentials = new LocalAuthCredentialRepository(tx);
+    const checked = new Map<string, boolean>();
+    const seen: ResetPair[] = [];
     const written: ResetPair[] = [];
     let pending: ResetPair[];
 
     try {
       do {
         const family = await readActorPasswordFamily(tx, actor);
-        pending = family.map((link) => ({ tenantId: link.tenant_id, userId: link.user_id })).filter((pair) => !written.some((done) => sameResetPair(done, pair)));
+        pending = family
+          .map((link) => ({ tenantId: link.tenant_id, userId: link.user_id }))
+          .filter((pair) => !seen.some((done) => sameResetPair(done, pair)));
 
         for (const pair of pending) {
+          seen.push(pair);
           await setTenantRlsContext(tx, pair.tenantId);
-          await new LocalAuthCredentialRepository(tx).updatePassword(pair.userId, pair.tenantId, newPassword);
-        }
+          if (!sameResetPair(own, pair)) {
+            const credential = await credentials.findByUserForTenant(pair.userId, pair.tenantId);
+            if (!await siblingAcceptsPassword(this.verifyPasswordFn, currentPassword, credential?.password_hash ?? null, checked)) {
+              continue;
+            }
+          }
 
-        written.push(...pending);
+          await credentials.updatePassword(pair.userId, pair.tenantId, newPassword);
+          written.push(pair);
+        }
       } while (pending.length > 0);
-      // B-SEG-2FA-PASSE (F2) — a troca da senha vale na família inteira: fecha os desafios abertos de todos os
+      // B-SEG-2FA-PASSE (F2) — a troca fecha os desafios abertos dos
       // pares que receberam a senha nova, na MESMA transação, para o passe antigo não completar `mfa/verify`.
       await revokeOpenLoginChallengesForPairs(tx, written, new Date());
       // As sessões dos outros pares caem DEPOIS das travas do 2º fator (as do par do ator, no gancho, também depois):
       // a que uma etapa em andamento abriu durante a espera pela trava cai junto.
-      for (const pair of written.filter((item) => item.tenantId !== actor.tenantId)) {
+      for (const pair of written.filter((item) => !sameResetPair(own, item))) {
         await setTenantRlsContext(tx, pair.tenantId);
         await new AuthSessionRepository(tx).revokeAllActiveByUserForTenant(pair.userId, pair.tenantId);
       }
