@@ -244,17 +244,17 @@ test("T-B04 — a janela prende o foco, fecha com Escape e devolve o foco a quem
     const opener = button(screen.container, "Autorizar retirada");
     await press(screen.container, "Autorizar retirada");
     const dialog = dialogOf(screen.container);
-    assert.equal(dom.doc.activeElement, field(dialog, "Arrematante *"), "o foco entra no primeiro campo");
+    assert.ok(dom.doc.activeElement === field(dialog, "Arrematante *"), "o foco entra no primeiro campo");
     assert.match(dialog.getAttribute("class") ?? "", /ui-modal--lg/, "janela em paisagem");
     const stops = elements(dialog, (el) => ["button", "input", "select", "textarea"].includes(el.localName)).filter((el) => propsOf(el).disabled !== true);
     stops.at(-1)!.focus();
     assert.equal(await key("Tab"), true);
-    assert.equal(dom.doc.activeElement, stops[0]);
+    assert.ok(dom.doc.activeElement === stops[0], "foco no lugar certo");
     assert.equal(await key("Tab", true), true);
-    assert.equal(dom.doc.activeElement, stops.at(-1));
+    assert.ok(dom.doc.activeElement === stops.at(-1), "foco no lugar certo");
     await key("Escape");
     assert.equal(dialogOf(screen.container), undefined);
-    assert.equal(dom.doc.activeElement, opener);
+    assert.ok(dom.doc.activeElement === opener, "foco no lugar certo");
   } finally {
     await screen.unmount();
   }
@@ -267,7 +267,7 @@ test("T-B05 — carregando, erro, sem permissão e desatualizado", async () => {
   assert.equal(button(broken.container, "Autorizar retirada"), undefined, "erro não vira retirada por fazer");
   failing.failRead = undefined;
   await press(broken.container, "Tentar novamente");
-  assert.ok(button(broken.container, "Autorizar retirada"));
+  assert.ok(button(broken.container, "Autorizar retirada"), "depois de recarregar, a ação volta");
   // Já havia leitura boa: a falha seguinte mantém a tela e avisa.
   failing.failRead = 500;
   failing.refuse = { status: 409, reason: "pickup_authorization_conflict" };
@@ -305,7 +305,7 @@ test("T-B06 — sem cada chave a ação some; a recusa do servidor prevalece e n
   }
   const plain = await mount(fake({ pickupState: authorizationState() }));
   try {
-    assert.ok(button(plain.container, "Registrar retirada"));
+    assert.ok(button(plain.container, "Registrar retirada"), "quem opera vê a saída");
     for (const name of ["Corrigir autorização", "Registrar ordem judicial"]) assert.equal(button(plain.container, name), undefined, `${name} exige a própria chave`);
   } finally {
     await plain.unmount();
@@ -419,7 +419,7 @@ test("T-B09 — corrigir, registrar e levantar a ordem judicial; o erro mantém 
     assert.equal(propsOf(button(screen.container, "Registrar retirada")).disabled, false);
     server.onWrite = () => { server.events = [{ id: "e1", payload: { action: "HOLD" }, occurredAt: at.toISOString() }]; };
     await press(screen.container, "Registrar ordem judicial");
-    assert.equal(dom.doc.activeElement, field(dialogOf(screen.container), "Fundamento da ordem"));
+    assert.ok(dom.doc.activeElement === field(dialogOf(screen.container), "Fundamento da ordem"), "foco no lugar certo");
     await fill(dialogOf(screen.container), "Fundamento da ordem", " Processo 1 ");
     await submit(screen.container);
     assert.deepEqual(server.sent.at(-1), { method: "POST", path: "/impound-processes/proc-1/hold", body: { foundation: "Processo 1" } });
