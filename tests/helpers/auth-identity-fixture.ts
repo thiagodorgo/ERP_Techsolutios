@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import type { AuthenticatedActor } from "../../src/modules/auth/types/auth.types.js";
 import { createPrismaClient } from "../../src/database/pg-connection.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -19,6 +20,14 @@ import { createPrismaClient } from "../../src/database/pg-connection.js";
 //     rodam FORA dela, onde a FK RESTRICT (links.identity_id → identities) IMPÕE a ordem
 //     (R-ciclo1, B-9: a frase anterior generalizava a disciplina para o teardown inteiro).
 // -----------------------------------------------------------------------------------------------
+
+export function jwtFixtureActor(
+  tenantId: string,
+  userId: string,
+  roles: readonly string[] = ["tenant_admin"],
+): AuthenticatedActor {
+  return { tenantId, userId, roles, email: userId + "@example.test", authType: "jwt" };
+}
 
 export type EphemeralRole = {
   readonly roleName: string;

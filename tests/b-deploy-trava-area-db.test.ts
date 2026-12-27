@@ -8,7 +8,7 @@ import type { Server } from "node:http";
 import path from "node:path";
 import test, { after, before } from "node:test";
 
-import { getBaseUrl } from "./helpers/auth-identity-fixture.js";
+import { getBaseUrl, jwtFixtureActor } from "./helpers/auth-identity-fixture.js";
 import { cpfDeTeste } from "./helpers/cpf-de-teste.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
@@ -750,7 +750,7 @@ if (!connectionString) {
     // Criar, editar e reativar pessoa são rotas trancadas a quem é restrito. A regra tem de valer também quando elas
     // abrirem, por isso aqui se chama o serviço de produção, no papel sem bypass, com o autor restrito.
     const servico = new PrismaCoreSaasService(new PrismaCoreSaasStore(h!.client), h!.client);
-    const comoAtor = (quem: Pessoa) => ({ tenantId: org, userId: quem.userId, email: quem.email, roles: ["tenant_admin"], permissions: ["users.manage"], authType: "jwt" }) as never;
+    const comoAtor = (quem: Pessoa) => ({ tenantId: org, userId: quem.userId, authenticatedActor: jwtFixtureActor(org, quem.userId), email: quem.email, roles: ["tenant_admin"], permissions: ["users.manage"], authType: "jwt" }) as never;
     const doPatioA = { tipo: "YARD", id: a.patio } as const;
     const autorA = restritos["só do pátio A"]!;
     const linhas = (userId: string) => admin.userAccessScope.findMany({ where: { tenant_id: org, user_id: userId }, select: { scope_type: true, yard_id: true, branch_id: true } });
@@ -902,7 +902,7 @@ if (!connectionString) {
       await admin.$transaction(async (tx: any) => {
         await tx.$queryRawUnsafe("SELECT id FROM users WHERE id = $1::uuid FOR UPDATE", alvo.userId);
         await tx.userAccessScope.deleteMany({ where: { tenant_id: org, user_id: alvo.userId } });
-        troca = alcances.replace({ tenantId: org, userId: alvo.userId, actorUserId: autorA.userId, scopes: [{ scopeType: "YARD", resourceId: a.patio }] })
+        troca = alcances.replace({ tenantId: org, userId: alvo.userId, actorUserId: autorA.userId, actor: jwtFixtureActor(org, autorA.userId), scopes: [{ scopeType: "YARD", resourceId: a.patio }] })
           .then(() => "passou", (erro: Json) => String(erro.reason ?? erro.message));
         await esperandoALinha(1);
       }, { timeout: 60_000 });
@@ -918,7 +918,7 @@ if (!connectionString) {
       for (let rodada = 0; rodada < 4; rodada += 1) {
         const alvo = await cadastrar(`corrida-${rodada}`, "operator", ROLE_PERMISSIONS.operator, doPatioA);
         const promover = () => servico.updateUser({ userId: alvo.userId, tenantId: org, roles: ["tenant_admin"] }, comoAtor(autorA)).then(() => "passou", desfecho);
-        const esvaziar = () => alcances.replace({ tenantId: org, userId: alvo.userId, actorUserId: autorA.userId, scopes: [] }).then(() => "passou", desfecho);
+        const esvaziar = () => alcances.replace({ tenantId: org, userId: alvo.userId, actorUserId: autorA.userId, actor: jwtFixtureActor(org, autorA.userId), scopes: [] }).then(() => "passou", desfecho);
         // A organização é o primeiro mutex de ambos. Enfileira o primeiro antes de iniciar o segundo e mede a
         // cadeia real de bloqueadores; nenhuma espera depende de relógio ou de outros testes no mesmo banco.
         let pedidos: Promise<string[]> = Promise.resolve([]);

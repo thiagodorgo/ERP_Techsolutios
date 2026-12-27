@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-gestor-protegido-db.test.ts",
+  "destination": "postgres",
+  "reason": "CA-6 exige rotas autenticadas, PostgreSQL migrado e papel sem bypass de RLS."
+}

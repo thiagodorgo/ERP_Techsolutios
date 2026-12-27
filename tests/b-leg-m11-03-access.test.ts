@@ -1,3 +1,4 @@
+import { jwtFixtureActor } from "./helpers/auth-identity-fixture.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -286,7 +287,7 @@ test("alterar concessão encerra todas as sessões do usuário na mesma organiza
     permission: { key: "reports:billing" },
   };
   const tx = {
-    $queryRaw: async () => [{ id: subjectUserId }],
+    $queryRaw: async (sql: TemplateStringsArray) => sql[0]?.includes("economic_group_members") ? [] : [{ id: subjectUserId }],
     $executeRaw: async () => 1,
     permission: { findUnique: async () => ({ id: row.permission_id }) },
     user: { findFirst: async () => ({ id: subjectUserId, branch_id: null }) },
@@ -323,6 +324,7 @@ test("alterar concessão encerra todas as sessões do usuário na mesma organiza
   }, {
     tenantId,
     userId: actorUserId,
+    authenticatedActor: jwtFixtureActor(tenantId, actorUserId),
     roles: ["tenant_admin"],
     permissions: ROLE_PERMISSIONS.tenant_admin,
     explicitPermissions: false,

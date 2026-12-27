@@ -1,6 +1,7 @@
 // B-DEPLOY-ACESSOS-INICIAIS F2a · CA-18: só o Admin da Plataforma libera Frota e localização. O administrador da
 // organização fecha (nega ou revoga), nunca abre nem reabre. Sem banco: a rota usa sessão (Bearer) sobre o serviço em
 // memória, e o serviço Prisma recebe um cliente de teste que registra toda abertura de transação e toda escrita.
+import { jwtFixtureActor } from "./helpers/auth-identity-fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -166,7 +167,8 @@ test("T-18 o administrador da organização não abre a Frota — serviço em me
 test("T-18 o administrador da organização não abre a Frota — serviço Prisma", async () => {
   const tenantId = randomUUID();
   const userId = randomUUID();
-  const actor = adminOf(tenantId, randomUUID());
+  const admin = adminOf(tenantId, randomUUID());
+  const actor = { ...admin, authenticatedActor: jwtFixtureActor(tenantId, admin.userId) };
   const { service, log } = prismaDouble(tenantId, userId, actor.userId);
   const upsert = (permission: string, effect: "allow" | "deny") =>
     service.upsertUserPermissionGrant(grantInput(tenantId, userId, permission, effect), actor);
@@ -284,7 +286,7 @@ function prismaDouble(tenantId: string, userId: string, actorUserId: string) {
     permission: { key },
   });
   const tx = {
-    $queryRaw: async () => [{ id: userId }],
+    $queryRaw: async (sql: TemplateStringsArray) => sql[0]?.includes("economic_group_members") ? [] : [{ id: userId }],
     $executeRaw: async () => 1,
     // O id da permissão é a própria chave: o registro da escrita diz qual tela foi gravada.
     permission: { findUnique: async ({ where }: { where: { key: string } }) => ({ id: where.key, key: where.key }) },

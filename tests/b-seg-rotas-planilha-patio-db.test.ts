@@ -22,7 +22,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import test, { after } from "node:test";
 
-import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { closeServer, createEphemeralRole, getBaseUrl, jwtFixtureActor, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
 const adminConnectionString = process.env.ADMIN_DATABASE_URL ?? connectionString;
@@ -92,6 +92,7 @@ if (!connectionString) {
       tenantId: seed.tenantA,
       userId: seed.revogado,
       actorUserId: seed.org,
+      actor: jwtFixtureActor(seed.tenantA, seed.org, ["manager"]),
       scopes: yardIds.map((yardId) => ({ scopeType: "YARD", resourceId: yardId })),
     });
   }

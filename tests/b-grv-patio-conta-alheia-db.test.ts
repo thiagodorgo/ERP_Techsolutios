@@ -12,7 +12,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
 
-import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { createEphemeralRole, jwtFixtureActor, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
 const PERMISSIONS = [
@@ -231,6 +231,7 @@ if (!connectionString) {
       tenantId: actor.tenantId,
       userId: actor.userId,
       actorUserId: by.userId,
+      actor: jwtFixtureActor(by.tenantId, by.userId),
       scopes: yardIds.map((resourceId) => ({ scopeType: "YARD" as const, resourceId })),
     });
   }

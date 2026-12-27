@@ -25,6 +25,7 @@ import {
   closeServer,
   createEphemeralRole,
   getBaseUrl,
+  jwtFixtureActor,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
@@ -243,6 +244,7 @@ if (!connectionString) {
   const actorOf = (tenantId: string, userId: string) => ({
     tenantId,
     userId,
+    authenticatedActor: jwtFixtureActor(tenantId, userId),
     roles: ["tenant_admin"] as const,
     permissions: [] as const,
     explicitPermissions: false,

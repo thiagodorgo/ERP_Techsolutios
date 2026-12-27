@@ -21,7 +21,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
 
-import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { createEphemeralRole, jwtFixtureActor, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -222,7 +222,7 @@ if (!connectionString) {
       await tx.$executeRawUnsafe(`UPDATE impound_processes SET yard_id = $2::uuid WHERE id = $1::uuid AND tenant_id = $3::uuid`, p.id, w.yardY, w.tenantId);
     });
   const setA1Yard = (w: World, yardId: string) =>
-    scopeStore.replace({ tenantId: w.tenantId, userId: w.a1.userId, actorUserId: w.ao.userId, scopes: [{ scopeType: "YARD", resourceId: yardId }] });
+    scopeStore.replace({ tenantId: w.tenantId, userId: w.a1.userId, actorUserId: w.ao.userId, actor: jwtFixtureActor(w.tenantId, w.ao.userId), scopes: [{ scopeType: "YARD", resourceId: yardId }] });
 
   const charges = (processId: string) => `/api/v1/impound-processes/${processId}/charges`;
   const manual = () => ({ kind: "ADDITIONAL", quantity: "1", unit_amount: "40.00" });
@@ -853,11 +853,11 @@ if (!connectionString) {
     let replaceBA: Promise<number> | undefined;
     try {
       replaceAB = scopeStore
-        .replace({ tenantId: w.tenantId, userId: a, actorUserId: b, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] })
+        .replace({ tenantId: w.tenantId, userId: a, actorUserId: b, actor: jwtFixtureActor(w.tenantId, b), scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] })
         .then(() => results.push("ok"), (error: any) => results.push(String(error?.reason ?? error?.message ?? error)));
       const firstPid = await waitingBehind(blockerPid);
       replaceBA = scopeStore
-        .replace({ tenantId: w.tenantId, userId: b, actorUserId: a, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] })
+        .replace({ tenantId: w.tenantId, userId: b, actorUserId: a, actor: jwtFixtureActor(w.tenantId, a), scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] })
         .then(() => results.push("ok"), (error: any) => results.push(String(error?.reason ?? error?.message ?? error)));
       await waitingBehind(firstPid);
     } finally {

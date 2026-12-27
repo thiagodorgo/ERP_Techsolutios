@@ -2,7 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import path from "node:path";
 import test from "node:test";
@@ -51,13 +51,14 @@ if (!connectionString) {
       stdio: "pipe",
     });
 
-    const [{ createPrismaClient }, { createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore, USER_CREATION_BUDGET }, { hashPassword }] =
+    const [{ createPrismaClient }, { createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore, USER_CREATION_BUDGET }, { hashPassword }, { signAccessToken }] =
       await Promise.all([
         import("../src/database/pg-connection.js"),
         import("../src/app.js"),
         import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
         import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
         import("../src/modules/auth/services/password.service.js"),
+        import("../src/modules/auth/index.js"),
       ]);
 
     const admin = createPrismaClient(adminConnectionString);
@@ -171,12 +172,24 @@ if (!connectionString) {
         method: "POST",
         body: tenantId ? { tenantId, email, password } : { email, password },
       });
-    const setStatus = (p: Patio, userId: string, status: "active" | "inactive") =>
-      requestJson(baseUrl, `/api/v1/users/${userId}`, {
+    const setStatus = async (p: Patio, userId: string, status: "active" | "inactive") => {
+      const session = await admin.authSession.create({
+        data: {
+          tenant_id: p.tenantId, user_id: p.adminId,
+          refresh_token_hash: createHash("sha256").update(randomUUID()).digest("hex"),
+          expires_at: new Date(Date.now() + 600_000),
+        },
+      });
+      const token = await signAccessToken({
+        tenant_id: p.tenantId, user_id: p.adminId, email: `${p.adminId}@s2a.test`,
+        roles: ["tenant_admin"], session_id: session.id,
+      });
+      return requestJson(baseUrl, `/api/v1/users/${userId}`, {
         method: "PATCH",
-        headers: headers(p),
+        headers: bearer(token),
         body: { status },
       });
+    };
     const pairOf = (tenantId: string, email: string) =>
       admin.user.findUnique({ where: { tenant_id_email: { tenant_id: tenantId, email } } });
     const credentialOf = (tenantId: string, userId: string) =>

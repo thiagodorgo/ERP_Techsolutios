@@ -1,3 +1,4 @@
+import type { AuthenticatedActor } from "../../auth/types/auth.types.js";
 import type { Role } from "../permissions/catalog.js";
 import type {
   AuditEvent,
@@ -22,6 +23,7 @@ export type UpdateUserPersistenceInput = {
   readonly name?: string;
   readonly roles?: readonly Role[];
   readonly status?: UserStatus;
+  readonly actor?: AuthenticatedActor;
   readonly actorUserId?: string;
   readonly actorRoles?: readonly string[];
 };
@@ -31,6 +33,7 @@ export type SetOrganizationViewPersistenceInput = {
   readonly userId: string;
   readonly tenantId: string;
   readonly granted: boolean;
+  readonly actor?: AuthenticatedActor;
   readonly actorUserId?: string;
   readonly actorRoles?: readonly string[];
 };

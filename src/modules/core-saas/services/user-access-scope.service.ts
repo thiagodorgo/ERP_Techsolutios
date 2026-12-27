@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { PrismaClient } from "@prisma/client";
 
+import type { AuthenticatedActor } from "../../auth/types/auth.types.js";
 import { env } from "../../../config/env.js";
 import { withTenantRls } from "../../../database/rls.js";
 import {
@@ -21,6 +22,7 @@ import {
   readWriterAndTargetReach,
   writerManagesTarget,
 } from "../access-scope/effective-reach.js";
+import { assertNotLiveGroupManager } from "./group-manager-guard.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 import { assertTargetBelowActor, countOtherActiveOrgWideAdmins, lastOrgWideAdminError, permissionKeysByRole } from "./tenant-admin-guard.js";
 
@@ -40,6 +42,7 @@ export interface UserAccessScopeStore extends UserAccessScopeReader {
   replace(input: {
     readonly tenantId: string;
     readonly userId: string;
+    readonly actor?: AuthenticatedActor;
     readonly actorUserId: string;
     // Os perfis da sessão de quem age. Ausentes é fluxo interno, sem régua de cargo. A memória não os usa.
     readonly actorRoles?: readonly string[];
@@ -147,6 +150,7 @@ export class InMemoryUserAccessScopeStore implements UserAccessScopeStore {
   async replace(input: {
     readonly tenantId: string;
     readonly userId: string;
+    readonly actor?: AuthenticatedActor;
     readonly actorUserId: string;
     readonly scopes: readonly UserAccessScopeEntry[];
   }): Promise<readonly PersistedUserAccessScope[]> {
@@ -192,6 +196,7 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
   async replace(input: {
     readonly tenantId: string;
     readonly userId: string;
+    readonly actor?: AuthenticatedActor;
     readonly actorUserId: string;
     readonly actorRoles?: readonly string[];
     readonly scopes: readonly UserAccessScopeEntry[];
@@ -294,6 +299,8 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
       if (removesOrgWideAdmin && (await countOtherActiveOrgWideAdmins(tx, input.tenantId, input.userId)) === 0) {
         throw lastOrgWideAdminError();
       }
+      const writer = { ...writerAndTarget, actor: input.actor, actorRoles: input.actorRoles };
+      await assertNotLiveGroupManager(tx, writer);
       await tx.userAccessScope.deleteMany({ where: { tenant_id: input.tenantId, user_id: input.userId } });
       if (input.scopes.length > 0) {
         await tx.userAccessScope.createMany({

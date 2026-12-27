@@ -1,3 +1,4 @@
+import { jwtFixtureActor } from "./helpers/auth-identity-fixture.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -97,7 +98,7 @@ test("[CA-07] adaptador Prisma grava validade nula e encerra sessões", async ()
     expires_at: null, revoked_at: null, reason: "operação", created_by: actorUserId, updated_by: actorUserId,
     created_at: now, updated_at: now, permission: { key: "work_orders:create" } };
   const tx = {
-    $queryRaw: async () => [{ id: subjectUserId }], $executeRaw: async () => 1,
+    $queryRaw: async (sql: TemplateStringsArray) => sql[0]?.includes("economic_group_members") ? [] : [{ id: subjectUserId }], $executeRaw: async () => 1,
     permission: { findUnique: async () => ({ id: row.permission_id }) },
     user: { findFirst: async () => ({ id: subjectUserId, branch_id: null }) },
     userAccessScope: { findMany: async () => [] },
@@ -109,7 +110,7 @@ test("[CA-07] adaptador Prisma grava validade nula e encerra sessões", async ()
   const prisma = { $transaction: async <T>(work: (client: typeof tx) => Promise<T>) => work(tx) };
   const service = new PrismaCoreSaasService({} as ConstructorParameters<typeof PrismaCoreSaasService>[0], prisma as unknown as ConstructorParameters<typeof PrismaCoreSaasService>[1]);
   await service.upsertUserPermissionGrant({ tenantId, userId: subjectUserId, permission: "work_orders:create", effect: "allow", reason: "operação" },
-    { tenantId, userId: actorUserId, roles: ["tenant_admin"], permissions: ROLE_PERMISSIONS.tenant_admin, explicitPermissions: false });
+    { tenantId, userId: actorUserId, authenticatedActor: jwtFixtureActor(tenantId, actorUserId), roles: ["tenant_admin"], permissions: ROLE_PERMISSIONS.tenant_admin, explicitPermissions: false });
   assert.equal(expiration, null);
   assert.equal(revoked, true);
 });
