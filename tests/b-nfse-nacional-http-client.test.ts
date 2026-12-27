@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  NationalNfseHttpClient,
+  type NationalNfseHttpLogEntry,
+  type NationalNfseTransportRequest,
+} from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
+import {
+  NATIONAL_ERROR_CODE_UNKNOWN,
+  NATIONAL_MAX_REQUEST_BODY_BYTES,
+} from "../src/modules/fiscal/providers/national/national-nfse.contract.js";
+import { FIXTURE_DPS_V102 } from "./helpers/fake-providers/nfse-national.js";
+
+const UNKNOWN = { kind: "unknown", code: NATIONAL_ERROR_CODE_UNKNOWN };
+
+test("T-NAC-02 HTTP | emissão e consulta usam somente os destinos do Swagger do Ambiente 2", async () => {
+  const calls: Array<Pick<NationalNfseTransportRequest, "method" | "url" | "body">> = [];
+  const client = new NationalNfseHttpClient(async ({ method, url, body }) => {
+    calls.push({ method, url, body });
+    return method === "POST"
+      ? new Response("resposta opaca", { status: 201 })
+      : new Response(null, { status: 404 });
+  });
+
+  assert.deepEqual(await client.issue(FIXTURE_DPS_V102), {
+    kind: "response", status: 201, body: "resposta opaca",
+  });
+  assert.deepEqual(await client.lookup("DPS/série?#%"), {
+    kind: "response", status: 404, body: "",
+  });
+  assert.deepEqual(calls, [
+    { method: "POST", url: "https://sefin.nfse.gov.br/v2/nfse", body: FIXTURE_DPS_V102 },
+    { method: "GET", url: "https://sefin.nfse.gov.br/v2/dps/DPS%2Fs%C3%A9rie%3F%23%25", body: undefined },
+  ]);
+
+  for (const invalid of ["", ".", ".."]) {
+    await assert.rejects(client.lookup(invalid), { kind: "malformed_dps_identifier" });
+  }
+  assert.equal(calls.length, 2);
+});
+
+test("T-NAC-06 HTTP | recusa redirecionamento sem segunda chamada", async () => {
+  const calls: string[] = [];
+  const client = new NationalNfseHttpClient(async ({ url, redirect }) => {
+    calls.push(url);
+    const response = Response.redirect("https://example.invalid/destino", 307);
+    if (redirect === "follow") {
+      calls.push(response.headers.get("location")!);
+      return new Response("segundo destino", { status: 201 });
+    }
+    return response;
+  });
+
+  const result = await client.issue(FIXTURE_DPS_V102);
+  assert.equal(calls.length, 1, "o transporte não deve seguir o redirecionamento");
+  assert.deepEqual(result, UNKNOWN);
+});
+
+test("T-NAC-06 HTTP | cancela resposta acima do limite em bytes e registra só metadados", async () => {
+  const logs: NationalNfseHttpLogEntry[] = [];
+  const encoder = new TextEncoder();
+  const chunks = [encoder.encode("é".repeat(NATIONAL_MAX_REQUEST_BODY_BYTES / 2)), encoder.encode("nota sigilosa")];
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const client = new NationalNfseHttpClient(
+    async () => new Response(stream, { status: 201 }),
+    { log: (entry) => logs.push(entry) },
+  );
+
+  assert.deepEqual(await client.issue(FIXTURE_DPS_V102), UNKNOWN);
+  assert.equal(cancelled, true);
+  assert.equal(logs.length, 1);
+  const [entry] = logs;
+  assert.deepEqual(Object.keys(entry).sort(), ["latencyMs", "operation", "requestId", "status"]);
+  assert.equal(entry.operation, "issue");
+  assert.equal(entry.status, 201);
+  assert.ok(Number.isFinite(entry.latencyMs) && entry.latencyMs >= 0);
+  assert.match(entry.requestId, /^[0-9a-f-]{36}$/);
+  assert.doesNotMatch(JSON.stringify(entry), /nota sigilosa|<Dps/);
+});
+
+test("T-NAC-06 HTTP | aceita resposta no limite e recusa emissão maior antes do contato", async () => {
+  const body = "é".repeat(NATIONAL_MAX_REQUEST_BODY_BYTES / 2);
+  let calls = 0;
+  const client = new NationalNfseHttpClient(async () => {
+    calls += 1;
+    return new Response(body, { status: 201 });
+  });
+
+  assert.deepEqual(await client.issue(body), { kind: "response", status: 201, body });
+  await assert.rejects(client.issue(body + "x"), { kind: "payload_too_large" });
+  assert.equal(calls, 1);
+});
+
+test("T-NAC-02 HTTP | prazo encerra emissão mesmo se o transporte não responder", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signal: AbortSignal | undefined;
+  let calls = 0;
+  const logs: NationalNfseHttpLogEntry[] = [];
+  const client = new NationalNfseHttpClient(
+    (request) => {
+      calls += 1;
+      signal = request.signal;
+      return new Promise<Response>(() => {});
+    },
+    { timeoutMs: 20, log: (entry) => logs.push(entry) },
+  );
+
+  const pending = client.issue(FIXTURE_DPS_V102);
+  t.mock.timers.tick(19);
+  assert.equal(signal?.aborted, false);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await pending, UNKNOWN);
+  assert.equal(signal?.aborted, true);
+  assert.equal(calls, 1);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].status, null);
+});
+
+test("T-NAC-02 HTTP | prazo inclui leitura do corpo e cancela o fluxo pendente", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let cancelled = false;
+  let startReading!: () => void;
+  const reading = new Promise<void>((resolve) => { startReading = resolve; });
+  const stream = new ReadableStream<Uint8Array>({
+    pull() { startReading(); },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const client = new NationalNfseHttpClient(async () => new Response(stream), { timeoutMs: 20 });
+
+  const pending = client.lookup("DPS1");
+  await reading;
+  t.mock.timers.tick(20);
+  assert.deepEqual(await pending, UNKNOWN);
+  assert.equal(cancelled, true);
+});
+
+test("T-NAC-02 HTTP | falha de rede e 5xx preservam resultado desconhecido sem retransmitir", async () => {
+  let calls = 0;
+  const logs: NationalNfseHttpLogEntry[] = [];
+  const client = new NationalNfseHttpClient(async () => {
+    calls += 1;
+    if (calls === 1) throw new Error("segredo em exceção externa");
+    return new Response("nota sigilosa", { status: 503 });
+  }, { log: (entry) => logs.push(entry) });
+
+  assert.deepEqual(await client.issue(FIXTURE_DPS_V102), UNKNOWN);
+  assert.equal(calls, 1);
+  assert.deepEqual(await client.lookup("DPS1"), UNKNOWN);
+  assert.equal(calls, 2);
+  assert.deepEqual(logs.map(({ status }) => status), [null, 503]);
+  assert.doesNotMatch(JSON.stringify(logs), /segredo|nota sigilosa|DPS1/);
+});

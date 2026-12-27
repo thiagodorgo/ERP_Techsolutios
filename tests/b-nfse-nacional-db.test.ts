@@ -6,6 +6,7 @@ import { Prisma } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaFiscalDocumentRepository } from "../src/modules/fiscal/fiscal-document-prisma.repository.js";
+import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
 import type { ReserveFiscalDocumentInput } from "../src/modules/fiscal/fiscal-document.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
@@ -202,6 +203,46 @@ test("T-NAC-02 PostgreSQL | versão nova do emissor conserva a sequência fiscal
       assert.equal(stored?.dpsNumber, document.dpsNumber);
       assert.equal(stored?.dpsId, document.dpsId);
     }
+  } finally {
+    try {
+      for (const tenant of tenants) await sweepTenant(db, tenant, []);
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});
+
+test("T-NAC-02 PostgreSQL | consulta a DPS persistida após resposta de emissão incerta", {
+  skip: !connectionString && "Roda no job backend-postgres.",
+}, async () => {
+  assert.ok(connectionString);
+  const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
+  const calls: Array<{ method: string; path: string }> = [];
+  const client = new NationalNfseHttpClient(async ({ method, url }) => {
+    calls.push({ method, path: new URL(url).pathname });
+    return method === "POST"
+      ? new Response(null, { status: 503 })
+      : new Response("resposta de consulta", { status: 200 });
+  });
+
+  try {
+    const [input] = await seed(db, tenants, 1);
+    assert.ok(input);
+    const repository = new PrismaFiscalDocumentRepository(db);
+    const { document } = await repository.reserve(input);
+    assert.equal((await client.issue("corpo opaco de teste")).kind, "unknown");
+
+    const stored = await repository.findById(input.tenantId, document.id);
+    assert.ok(stored?.dpsId);
+    assert.equal(stored.dpsId, document.dpsId);
+    assert.deepEqual(await client.lookup(stored.dpsId), {
+      kind: "response", status: 200, body: "resposta de consulta",
+    });
+    assert.deepEqual(calls, [
+      { method: "POST", path: "/v2/nfse" },
+      { method: "GET", path: "/v2/dps/" + stored.dpsId },
+    ]);
   } finally {
     try {
       for (const tenant of tenants) await sweepTenant(db, tenant, []);
