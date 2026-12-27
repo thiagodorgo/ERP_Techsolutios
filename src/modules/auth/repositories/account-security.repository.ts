@@ -1,3 +1,4 @@
+import { grantEndedByGroupExit } from "../../core-saas/services/grant-group-guard.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import {
@@ -288,17 +289,22 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
 
   // A família vem primeiro, como na troca e na recuperação de senha. Depois tomamos `mfa` e `mfa-login`,
   // na ordem da revogação. Reconferir, consumir, ativar e abrir sessão usam esta ÚNICA transação.
-  runSecondFactorUnit<R>(
+  async runSecondFactorUnit<R>(
     tenantId: string,
     userId: string,
     work: (repository: AccountSecurityRepository, tx: Prisma.TransactionClient) => Promise<R>,
   ): Promise<R> {
-    return withTenantRls(this.client, tenantId, async (tx) => {
+    const ended = Symbol("group-exit");
+    const result = await withTenantRls(this.client, tenantId, async (tx): Promise<R | typeof ended> => {
       await lockPasswordFamily(tx, tenantId, userId);
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa");
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa-login");
+      // Confirme a saída antes de consumir o desafio ou ativar o fator. Lançar aqui desfaria a baixa.
+      if (await grantEndedByGroupExit(tx, { tenantId, userId })) return ended;
       return work(this.within(tx), tx);
     });
+    if (result === ended) throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+    return result;
   }
 
   activateEnrollment(input: Parameters<AccountSecurityRepository["activateEnrollment"]>[0]): Promise<boolean> {
