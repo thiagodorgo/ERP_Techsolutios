@@ -617,7 +617,7 @@ function JanelaDoVeiculo({
 
   const title = correcting ? "Corrigir conferência" : "Registrar conferência";
   const primaryLabel = phase === "sending" ? "Registrando…" : phase === "checking" ? "Verificando…" : suggested ? "Confirmar conferência" : title;
-  const nothingTitle = suggested ? "O antigo não recebeu nada" : "O antigo não cobrou nada";
+  const nothingTitle = suggested || prefill.lines.length > 0 ? "O antigo não recebeu nada" : "O antigo não cobrou nada";
 
   return (
     <Modal title={phase === "saved" ? "Conferência registrada" : title} open onClose={close} size="lg">
@@ -862,7 +862,9 @@ function JanelaDoVeiculo({
                           <button type="button" className="pat-btn" style={{ justifySelf: "start" }} onClick={addItem}>
                             <Plus size={14} aria-hidden="true" /> Lançar outra cobrança
                           </button>
-                          <p style={help}>O reboque lançado aqui fica no valor do recibo antigo. Para seguir a tarifa do catálogo, lance antes na guia de débitos e marque na lista.</p>
+                          {prefill.written.length === 0 ? (
+                            <p style={help}>O reboque lançado aqui fica no valor do recibo antigo. Para seguir a tarifa do catálogo, lance antes na guia de débitos e marque na lista.</p>
+                          ) : null}
                         </>
                       ) : (
                         <p style={help}>Seu perfil não lança cobrança nova. Marque uma já lançada ou chame o gestor.</p>
