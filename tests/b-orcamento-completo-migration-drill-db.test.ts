@@ -113,8 +113,8 @@ test("[CA-10] prefixos falhos preservam linhas e a migração mantém RLS, FK, �
     assert.deepEqual(await oldRows(), original, "preserva orçamentos legados sem autor e sem chave");
     assert.deepEqual(await client.$queryRaw`
       SELECT indexdef FROM pg_indexes
-      WHERE schemaname = 'public' AND tablename = 'service_quotes' AND indexname = 'service_quotes_client_action_key'`,
-    [{ indexdef: "CREATE UNIQUE INDEX service_quotes_client_action_key ON public.service_quotes USING btree (tenant_id, created_by, client_action_id) WHERE ((client_action_id IS NOT NULL) AND (created_by IS NOT NULL))" }]);
+      WHERE schemaname = 'public' AND tablename = 'service_quotes' AND indexname IN ('service_quotes_client_action_key', 'service_quotes_client_action_actor_key')`,
+    [{ indexdef: "CREATE UNIQUE INDEX service_quotes_client_action_actor_key ON public.service_quotes USING btree (tenant_id, created_by, client_action_id) WHERE ((client_action_id IS NOT NULL) AND (created_by IS NOT NULL))" }]);
     await assert.rejects(
       client.$executeRaw`UPDATE service_quotes SET client_action_id = 'sem-autor' WHERE tenant_id = ${tenant}::uuid`,
       /service_quotes_client_action_actor_chk/,
