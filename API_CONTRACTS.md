@@ -2507,6 +2507,20 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   `charging:settle` + `screen:impound_settlement`.
 - Cobrança on-line: leitura exige `impound_payments:read`; criação exige `charging:online_payment`; ambas também
   exigem `screen:impound_online_payment`.
+- `GET /api/v1/impound-payments/held?page=1&page_size=25` lista intenções com saldo retido, limitadas à organização
+  e ao alcance do ator, inclusive na contagem. Exige `impound_payments:read` e `screen:impound_online_payment`.
+  Resposta `{ data, pagination: { page, pageSize, total } }`; por intenção retorna processo, placa, saldo em centavos,
+  motivo, instante do pagamento e fatos monetários. Os fatos apresentam saldo, motivo e pendência da cobrança e
+  discriminam os movimentos com `occurred_at` e `posting_date` (`null` enquanto não houver lançamento).
+  A mesma trilha de fatos acompanha `GET /api/v1/impound-processes/:processId/online-payments` mesmo se uma devolução
+  esgotou o retido. A lista de retidos omite documento, link de pagamento e identificadores externos.
+- `POST /api/v1/impound-processes/:id/online-payments/:intentId/apply-held` (E8) exige `charging:settle` e
+  `screen:impound_settlement`. Corpo `{ client_action_id, note? }`, com chave obrigatória e nota de até 1000 caracteres.
+  Retorna 200 com `{ data: { receipt } }`. O recibo do primeiro ato é devolvido também ao repetir a mesma chave com o
+  mesmo corpo. Reutilizar a chave do ator para outro pedido responde 409 `client_action_id_reused`. Processo/intent fora
+  de alcance ou inexistente responde 404 `process_not_found`. A precedência financeira é 409 `nothing_due`,
+  409 `held_amount_short`, 409 `online_ingress_pending`, 422 `period_closed`. A E8 aloca ingressos efetivados na conta
+  de origem, com a competência do ato resolvida a partir das fontes, e preserva duplicados para devolução.
 - Catálogo de serviços e tarifas: poder CRUD correspondente + `screen:billing_catalog`.
 - O gestor de unidade ligado à autoridade pode ler, projetar e lançar encargos, mas não quitar, estornar,
   cancelar ou gerar cobrança on-line.

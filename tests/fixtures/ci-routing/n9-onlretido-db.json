@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-onlretido-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita permissões, alcance de pátio, alocação de ingresso e reexecução nas rotas E8 e de retidos."
+}

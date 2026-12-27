@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { FinancialAccount } from "../financial-accounts/financial-account.types.js";
 import { withMemoryYardLock } from "../yard/yard.repository.js";
 
@@ -51,7 +52,18 @@ export interface ImpoundExpiryRepository extends Pick<ImpoundPaymentRepository, 
   listExpiryCandidates(tenantId: string, now: Date, retryBefore: Date, limit: number): Promise<readonly ImpoundPaymentIntent[]>;
 }
 
+export type HeldPaymentRow = { intent: ImpoundPaymentIntent; plate: string | null };
+export type HeldPaymentPage = { items: readonly HeldPaymentRow[]; total: number };
+export type HeldPaymentQuery = {
+  tenantId: string;
+  scope: EffectiveUserAccessScope;
+  offset: number;
+  limit: number;
+  readProcess: (processId: string) => Promise<{ plate: string | null } | undefined>;
+};
+
 export interface ImpoundPaymentRepository {
+  listHeldPage?(query: HeldPaymentQuery): Promise<HeldPaymentPage>;
   processExists(tenantId: string, processId: string): Promise<boolean>;
   findById(tenantId: string, intentId: string): Promise<ImpoundPaymentIntent | undefined>;
   listByProcess(tenantId: string, processId: string): Promise<readonly ImpoundPaymentIntent[]>;
@@ -97,6 +109,20 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     return [...this.intents.values()]
       .filter((intent) => intent.tenantId === tenantId && intent.processId === processId)
       .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime());
+  }
+
+  async listHeldPage(query: HeldPaymentQuery): Promise<HeldPaymentPage> {
+    const candidates = [...this.intents.values()]
+      .filter(intent => intent.tenantId === query.tenantId && intent.heldCents > 0)
+      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id));
+    const processes = new Map<string, { plate: string | null } | undefined>();
+    const visible: HeldPaymentRow[] = [];
+    for (const intent of candidates) {
+      if (!processes.has(intent.processId)) processes.set(intent.processId, await query.readProcess(intent.processId));
+      const process = processes.get(intent.processId);
+      if (process) visible.push({ intent, plate: process.plate });
+    }
+    return { items: visible.slice(query.offset, query.offset + query.limit), total: visible.length };
   }
 
   async hasOutstandingForYard(tenantId: string, yardId: string): Promise<boolean> {

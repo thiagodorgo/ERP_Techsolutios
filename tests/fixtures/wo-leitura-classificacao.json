@@ -366,6 +366,9 @@
   "GET /api/v1/impound-presentations": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-payments/held": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes": {
     "classe": "SEM-DADO-DE-OS"
   },
