@@ -1,5 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 
+import { env } from "../../config/env.js";
+
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
@@ -71,6 +73,10 @@ export function createAuctionRouter(
   const eventRead = requirePermission(AUCTION_PERMISSIONS.read);
   const eventManage = requirePermission(AUCTION_PERMISSIONS.manage);
   const sendLot = requirePermission(AUCTION_PERMISSIONS.sendLot);
+  const internalConduct = (_request: Request, response: Response, next: NextFunction) => {
+    if (env.AUCTION_INTERNAL_CONDUCT_ENABLED) return next();
+    response.status(409).json({ error: { code: "AUCTION_GUARD_FAILED", reason: "auction_conduct_external", message: "A condução do leilão é externa." } });
+  };
   // A relação aplica reports:money:read na própria projeção e preserva sold_amount: null sem a chave.
   router.get("/auction-pickups", legacyEventScreen, eventRead, handleAsyncRoute(async (request, response) => {
     sendResult(response, await pickupReportController.list(request));
@@ -112,7 +118,7 @@ export function createAuctionRouter(
   // B-LEG-M06-02: elegibilidade ao evento — GET /auction-events/:eventId/eligible (impound:read)
   router.get("/auction-events/:eventId/eligible", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.listEligible(request))));
-  router.post("/auction-events/:eventId/publish", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
+  router.post("/auction-events/:eventId/publish", eventScreen, eventManage, internalConduct, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.publish(request))));
   // B-LEG-M06-04 — resultado em lote (tela + record_result + transition)
   router.post("/auction-events/:eventId/results",
@@ -142,6 +148,7 @@ export function createAuctionRouter(
     "/impound-processes/:processId/auction/eligibility",
     requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
+    internalConduct,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.markEligible(request));
     }),
@@ -151,6 +158,7 @@ export function createAuctionRouter(
     "/impound-processes/:processId/auction/attempts",
     requirePermission(AUCTION_PERMISSIONS.recordResult),
     requirePermission(AUCTION_PERMISSIONS.transition),
+    internalConduct,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.recordAttempt(request));
     }),
@@ -160,6 +168,7 @@ export function createAuctionRouter(
     "/impound-processes/:processId/auction/edicts",
     requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
+    internalConduct,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.registerEdict(request));
     }),
@@ -188,6 +197,7 @@ export function createAuctionRouter(
     "/impound-processes/:processId/auction/appraisal",
     requirePermission(AUCTION_PERMISSIONS.appraise),
     requirePermission(AUCTION_PERMISSIONS.transition),
+    internalConduct,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.setAppraisal(request));
     }),
@@ -198,6 +208,7 @@ export function createAuctionRouter(
     "/impound-processes/:processId/auction/prep",
     requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
+    internalConduct,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.prepareForAuction(request));
     }),
@@ -206,6 +217,7 @@ export function createAuctionRouter(
     "/impound-processes/:processId/auction/lot",
     requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
+    internalConduct,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.lotForAuction(request));
     }),
@@ -274,6 +286,7 @@ export function createAuctionRouter(
     requirePermission(AUCTION_PERMISSIONS.recordResult),
     requirePermission(AUCTION_PERMISSIONS.reclaim),
     requirePermission(AUCTION_PERMISSIONS.transition),
+    internalConduct,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.recordDesertedAfterLot(request));
     }),
@@ -282,6 +295,7 @@ export function createAuctionRouter(
     "/impound-processes/:processId/auction/relot",
     requirePermission(AUCTION_PERMISSIONS.manage),
     requirePermission(AUCTION_PERMISSIONS.transition),
+    internalConduct,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.relotForResale(request));
     }),
