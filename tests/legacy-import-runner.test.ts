@@ -537,7 +537,7 @@ test("M03 F6: runner encaminha as quatro fontes e o lote ao projetor", async () 
 
 test("M03 screens every legacy row carrier before any repository call", async () => {
   const pan = ["4111", "1111", "1111", "1111"].join("");
-  const raw = { ...syntheticInput() };
+  const raw = { ...syntheticInput(), sourceSystem: "synthetic-839-identifier" };
   const target = raw.tables.find((table) => table.name === "status_veiculos")!;
   const carrier = "sv_descricao";
   const tables = raw.tables.map((table) => table === target
@@ -570,7 +570,7 @@ test("M03 screens every legacy row carrier before any repository call", async ()
     ...Object.fromEntries(compileLegacyFiscalColumnPlan().filter(({ table }) => table === "documentos_fiscais")
       .map(({ column }) => [column, null])),
     df_id: "42", df_id_veic: "6", df_emissao: "2020-01-01", df_status: "confirmada",
-    df_json: JSON.stringify({ note: pan, cvv: 839 }),
+    df_json: JSON.stringify({ note: pan, cvv: 839, nested: { cvc: "839" } }),
   };
   const fiscalTables = LEGACY_FISCAL_ARCHIVE_TABLES.map((name) => ({
     name, rows: name === "documentos_fiscais" ? [fiscalRow] : [],
@@ -583,7 +583,30 @@ test("M03 screens every legacy row carrier before any repository call", async ()
   assert.ok(captures.length > 4);
   const encoded = JSON.stringify(captures, (_key, value) => typeof value === "bigint" ? value.toString() : value);
   assert.equal(encoded.includes(pan), false);
-  assert.equal(encoded.includes("839"), false);
+  const assertNoCardCode = (value: unknown): void => {
+    if (typeof value === "string") {
+      assert.notEqual(value, "839", "código de segurança em texto");
+      try {
+        const parsed: unknown = JSON.parse(value);
+        if (parsed !== value) assertNoCardCode(parsed);
+      } catch (error) {
+        if (error instanceof assert.AssertionError) throw error;
+      }
+    } else if (typeof value === "number" || typeof value === "bigint") {
+      assert.notEqual(String(value), "839", "código de segurança numérico");
+    } else if (value && typeof value === "object") {
+      for (const [key, child] of Object.entries(value)) {
+        if (/^(cvv|cvc)$/i.test(key)) {
+          assert.ok(child == null || child === "[REDACTED]", `${key} deve ser removido ou redigido`);
+        }
+        assertNoCardCode(child);
+      }
+    }
+  };
+  assert.throws(() => assertNoCardCode({ nested: '[{"cvv":839}]' }));
+  assert.throws(() => assertNoCardCode({ nested: '{"cvc":"839"}' }));
+  assert.doesNotThrow(() => assertNoCardCode({ id: "synthetic-839-identifier" }));
+  assertNoCardCode(captures);
   assert.equal(encoded.includes("************1111"), true);
 });
 
