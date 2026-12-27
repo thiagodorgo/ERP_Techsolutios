@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-onlestfato-db.test.ts",
+  "destination": "postgres",
+  "reason": "Relê o recibo Stripe persistido em Prisma, confirma a cobrança e os refunds em competências distintas e mantém received enquanto a aplicação financeira estiver pendente."
+}

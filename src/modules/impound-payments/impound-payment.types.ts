@@ -1,3 +1,4 @@
+import type { ChargeLookup } from "../subscription-billing/providers/payment/payment-provider.port.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { CreateLedgerInput, ImpoundPaymentLedgerSnapshot } from "./impound-payment-ledger.service.js";
 
@@ -242,7 +243,9 @@ export type ProcessReleaseState = {
 // B-LEG-M03-06a — fatia 06a: o envelope CONFIÁVEL que o ingresso global de taxa de pátio entrega ao consumidor, DEPOIS da
 // reconsulta server-side (R-WH-4) e da resolução do vínculo interno. Não carrega segredo, header, corpo bruto nem tenant
 // vindo de payload: vem do nosso índice (`resolveImpoundPaymentReference`) + do resultado da reconsulta do provedor.
-export type TrustedImpoundPayment = {
+export type TrustedImpoundPayment = Pick<ChargeLookup,
+  "refundedCents" | "refunds" | "disputed" | "disputeId" | "disputedCents" | "disputedAt" | "disputeResult" | "disputeMovements"
+> & {
   readonly tenantId: string;
   readonly intentId: string;
   readonly provider: string;
@@ -250,12 +253,16 @@ export type TrustedImpoundPayment = {
   readonly externalResourceId: string;
   readonly receivedAt: Date;
   readonly providerPaidAt?: Date;
+  readonly chargeStatus?: ChargeLookup["status"];
   readonly stripeCharge?: {
     readonly intentId: string;
     readonly chargeId?: string;
+    readonly sessionId?: string;
     readonly method?: string;
     readonly ledgerReference?: string;
     readonly feeMovementId?: string;
+    /** Bruto acumulado que o aviso de captura prova na data providerPaidAt, quando paidCents traz o bruto atual do ajuste. */
+    readonly capturedOnEventCents?: number;
     readonly previousCapturedCents?: number;
     readonly adjustmentPending: boolean;
   };
@@ -279,6 +286,7 @@ export type ResolvedImpoundPayment = {
 // concreta (ledger/aplicador) é da 05b-1/05b-3. Nada aqui recebe segredo, header, raw body ou tenant externo.
 export interface ImpoundSettlementPort {
   reconcileTrustedImpoundPayment(input: TrustedImpoundPayment): Promise<ImpoundReconcileOutcome>;
+  reconcileTrustedImpoundPaymentAdjustment?(input: TrustedImpoundPayment): Promise<ImpoundReconcileOutcome>;
   reprojectTrustedImpoundPayment?(input: TrustedImpoundPayment): Promise<void>;
 }
 

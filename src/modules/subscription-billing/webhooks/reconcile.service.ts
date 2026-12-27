@@ -7,7 +7,8 @@
 // na baixa, `invoice_cancel` na reversão) nasce DENTRO da transação do settlement (conserto da J-530), nunca aqui (R-INTX-10).
 
 import type { InvoiceProviderPort } from "../providers/invoice/invoice-provider.port.js";
-import type { PaymentProviderPort } from "../providers/payment/payment-provider.port.js";
+import { ProviderValidationError } from "../providers/http/billing-errors.js";
+import type { ChargeLookup, PaymentProviderPort } from "../providers/payment/payment-provider.port.js";
 import type { StatementInvoiceRepository } from "../invoices/invoices.repository.js";
 import { sanitizeInvoiceError, statementIdOfInvoiceRef } from "../invoices/invoices.types.js";
 import type { ProviderSource, StatementSettlementService } from "../statements/statement-settlement.service.js";
@@ -149,9 +150,15 @@ async function reconcileImpoundEvent(deps: ReconcileDeps, event: BillingWebhookE
   }
   // R-WH-4: RECONSULTA — o corpo nunca decide (o provedor responde o estado e o valor que guardou).
   const stripe = event.provider === PATIO_CHARGE_PROVIDER;
-  const lookup = stripe
-    ? await port.getCharge(event.externalResourceId, { externalReference: reference, externalEventId: event.externalEventId })
-    : await port.getCharge(event.externalResourceId);
+  let lookup: ChargeLookup;
+  try {
+    lookup = stripe
+      ? await port.getCharge(event.externalResourceId, { externalReference: reference, externalEventId: event.externalEventId })
+      : await port.getCharge(event.externalResourceId);
+  } catch (error) {
+    if (stripe && error instanceof ProviderValidationError) return "pending_reconciliation";
+    throw error;
+  }
   const fee = validProviderFeeCents(lookup.providerFeeCents) ?? validProviderFeeCents(lookup.raw.providerFeeCents);
   const raw = lookup.raw;
   const providerPaidAt = lookup.paidAt ? new Date(lookup.paidAt) : undefined;
@@ -164,27 +171,47 @@ async function reconcileImpoundEvent(deps: ReconcileDeps, event: BillingWebhookE
     externalEventId: event.externalEventId,
     externalResourceId: event.externalResourceId,
     receivedAt: event.receivedAt,
+    ...(stripe ? {
+      chargeStatus: lookup.status,
+      refundedCents: lookup.refundedCents,
+      refunds: lookup.refunds,
+      disputed: lookup.disputed,
+      disputeId: lookup.disputeId,
+      disputedCents: lookup.disputedCents,
+      disputedAt: lookup.disputedAt,
+      disputeResult: lookup.disputeResult,
+      disputeMovements: lookup.disputeMovements,
+    } : {}),
     ...(providerPaidAt && Number.isFinite(providerPaidAt.getTime()) ? { providerPaidAt } : {}),
     ...(stripe && typeof raw.providerIntentId === "string" ? {
       stripeCharge: {
         intentId: raw.providerIntentId,
         chargeId: typeof raw.providerChargeId === "string" ? raw.providerChargeId : undefined,
+        ...(typeof raw.providerSessionId === "string" ? { sessionId: raw.providerSessionId } : {}),
         method: typeof raw.method === "string" ? raw.method : undefined,
         ledgerReference: typeof raw.ledgerReference === "string" ? raw.ledgerReference : undefined,
         feeMovementId: typeof raw.feeMovementId === "string" ? raw.feeMovementId : undefined,
         ...(providerPaidAt && Number.isFinite(providerPaidAt.getTime()) && typeof raw.previousCapturedCents === "number"
           ? { previousCapturedCents: raw.previousCapturedCents } : {}),
+        ...(typeof raw.capturedOnEventCents === "number" ? { capturedOnEventCents: raw.capturedOnEventCents } : {}),
         adjustmentPending: raw.adjustmentPending !== false,
       },
     } : {}),
     ...(typeof lookup.paidCents === "number" ? { paidCents: lookup.paidCents } : {}),
     ...(fee === undefined ? {} : { providerFeeCents: fee }),
   };
-  if (replay) {
+  const adjustment = stripe && (raw.adjustmentPending === true || lookup.disputeId !== undefined ||
+    lookup.disputed === true || (lookup.refundedCents !== undefined && lookup.refundedCents > 0) ||
+    lookup.status === "refunded" || lookup.status === "partially_refunded" ||
+    lookup.status === "chargeback_disputed" || lookup.status === "charged_back");
+  if (replay && !adjustment) {
     await deps.impoundPayments.reprojectTrustedImpoundPayment?.(trusted);
     return "no_op";
   }
-  const impoundOutcome = await deps.impoundPayments.reconcileTrustedImpoundPayment(trusted);
+  const impoundOutcome = adjustment
+    ? await deps.impoundPayments.reconcileTrustedImpoundPaymentAdjustment?.(trusted) ?? "pending_reconciliation"
+    : await deps.impoundPayments.reconcileTrustedImpoundPayment(trusted);
+  if (replay) return "no_op";
   if (impoundOutcome === "pending_reconciliation") return "pending_reconciliation";
   const resolvedMeta = { resolvedTenantId: resolved.tenantId, incrementAttempts: true } as const;
   if (impoundOutcome === "rejected") {

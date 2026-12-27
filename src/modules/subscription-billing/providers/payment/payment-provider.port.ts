@@ -52,6 +52,20 @@ export type ChargeResult = {
   readonly boletoUrl?: string;
 };
 
+export type ProviderRefundFact = {
+  readonly refundId: string;
+  readonly movementId: string;
+  readonly amountCents: number;
+  readonly refundedAt: string;
+};
+
+export type ProviderDisputeMovement = {
+  readonly movementId: string;
+  readonly kind: "debit" | "credit";
+  readonly amountCents: number;
+  readonly occurredAt: string;
+};
+
 export type ChargeLookup = {
   readonly status: ChargeStatus;
   readonly payUrl?: string;
@@ -65,6 +79,14 @@ export type ChargeLookup = {
   readonly providerFeeCents?: number;
   /** D3/§12.2: `PAYMENT_AWAITING_CHARGEBACK_REVERSAL` → chargeback_disputed com disputa vencida pendente. */
   readonly disputeWonPending?: boolean;
+  readonly refundedCents?: number;
+  readonly refunds?: readonly ProviderRefundFact[];
+  readonly disputed?: boolean;
+  readonly disputeId?: string;
+  readonly disputedCents?: number;
+  readonly disputedAt?: string;
+  readonly disputeResult?: "won" | "lost";
+  readonly disputeMovements?: readonly ProviderDisputeMovement[];
   /** A resposta crua do provedor, para a máquina de estados do B-ASS-08. */
   readonly raw: Readonly<Record<string, unknown>>;
 };

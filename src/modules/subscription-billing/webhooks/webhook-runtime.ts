@@ -49,7 +49,8 @@ export async function resolveWebhookTargetFromRuntime(provider: string): Promise
         provider: entry.id,
         verify: async (input) => {
           const result = await adapter.verifyWebhook({ headers: input.headers, rawBody: input.rawBody, query: flatQuery(input.query) });
-          if (entry.id === "stripe" && (!result.externalReference?.startsWith("patio:") || !result.chargeId?.startsWith("cs_"))) {
+          if (entry.id === "stripe" && (!result.externalReference?.startsWith("patio:") ||
+              !(result.chargeId?.startsWith("cs_") || result.chargeId?.startsWith("pi_")))) {
             return { ok: false };
           }
           return { ok: result.ok, eventId: result.eventId, externalResourceId: result.chargeId, externalReference: result.externalReference, kind: result.kind };

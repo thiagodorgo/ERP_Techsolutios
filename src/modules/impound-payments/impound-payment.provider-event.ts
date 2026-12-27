@@ -18,20 +18,23 @@ export type ImpoundSettlementAdapterDeps = {
   readonly resolveReference: (ref: string) => Promise<ResolvedImpoundPayment | null>;
   /** A aplicação concreta (05b). Ausente = nada a aplicar: `pending_reconciliation` retomável. */
   readonly apply?: ImpoundSettlementApply;
+  readonly applyAdjustment?: ImpoundSettlementApply;
   readonly reproject?: (input: TrustedImpoundPayment) => Promise<void>;
 };
 
 export function createImpoundSettlementAdapter(deps: ImpoundSettlementAdapterDeps): ImpoundSettlementPort {
+  async function apply(input: TrustedImpoundPayment, consumer?: ImpoundSettlementApply): Promise<ImpoundReconcileOutcome> {
+    if (!hasPositivePayment(input)) return "pending_reconciliation";
+    // Revalida intenção e organização no índice do pátio antes de entregar o fato.
+    const resolved = await deps.resolveReference(`patio:${input.intentId}`);
+    if (resolved?.intentId !== input.intentId || resolved.tenantId !== input.tenantId) return "rejected";
+    if (!consumer) return "pending_reconciliation";
+    return consumer(input, { idempotencyKey: `${input.provider}:${input.externalEventId}` });
+  }
+
   return {
-    async reconcileTrustedImpoundPayment(input: TrustedImpoundPayment): Promise<ImpoundReconcileOutcome> {
-      if (!hasPositivePayment(input)) return "pending_reconciliation";
-      // Re-resolve o vínculo interno pela referência canônica e re-valida a ORGANIZAÇÃO do envelope contra o índice (T-R2-07).
-      const resolved = await deps.resolveReference(`patio:${input.intentId}`);
-      if (resolved?.intentId !== input.intentId || resolved.tenantId !== input.tenantId) return "rejected";
-      // Sem o aplicador concreto (05b ainda ausente), fica retomável em vez de descartar o evento.
-      if (!deps.apply) return "pending_reconciliation";
-      return deps.apply(input, { idempotencyKey: `${input.provider}:${input.externalEventId}` });
-    },
+    reconcileTrustedImpoundPayment: input => apply(input, deps.apply),
+    reconcileTrustedImpoundPaymentAdjustment: input => apply(input, deps.applyAdjustment),
     ...(deps.reproject ? {
       async reprojectTrustedImpoundPayment(input: TrustedImpoundPayment) {
         if (!hasPositivePayment(input)) return;
