@@ -6,38 +6,38 @@
   "operations": [
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/auth/repositories/email-change.repository.ts\t-.authorizeTarget\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
-      "reason": "B-USUARIO-TROCA-EMAIL: authorizeTarget trava a linha do usuário-alvo com tenant_id e id no WHERE, no tx da troca."
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester trava a linha do usuário-alvo com tenant_id e id no WHERE, no tx da troca."
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/auth/repositories/email-change.repository.ts\t-.authorizeTarget\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
-      "reason": "B-USUARIO-TROCA-EMAIL: authorizeTarget trava somente a linha da organização com tenants.id igual ao tenantId da troca; o gerador classifica a consulta como OPACO."
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester trava a linha da organização com tenants.id igual ao tenantId da troca; o gerador classifica a consulta como OPACO."
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/auth/repositories/email-change.repository.ts\t-.authorizeTarget\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×2",
-      "reason": "B-USUARIO-TROCA-EMAIL: authorizeTarget lê alvo e solicitante com tenant_id e o id de cada usuário, no tx da troca."
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×2",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester lê alvo e solicitante com tenant_id e o id de cada usuário, no tx da troca."
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/auth/repositories/email-change.repository.ts\t-.authorizeTarget\ttx.user\tuser.findFirst.select.local_auth_credentials\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
-      "reason": "B-USUARIO-TROCA-EMAIL: a leitura da credencial local pertence ao usuário-alvo selecionado por tenant_id e id."
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx.user\tuser.findFirst.select.local_auth_credentials\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester lê a senha provisória na credencial local do solicitante selecionado por tenant_id e id."
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/auth/repositories/email-change.repository.ts\t-.authorizeTarget\ttx.user\tuser.findFirst.select.permission_grants\tuser_permission_grants\tPARAMETRO(tx)\t×2",
-      "reason": "B-USUARIO-TROCA-EMAIL: a leitura de concessões integra os selects de usuário por tenant_id e id para o predicado canônico."
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx.user\tuser.findFirst.select.permission_grants\tuser_permission_grants\tPARAMETRO(tx)\t×2",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester lê concessões do alvo e negações do solicitante nos selects de usuário por tenant_id e id."
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/auth/repositories/email-change.repository.ts\t-.authorizeTarget\ttx.user\tuser.findFirst.select.role_assignments\tuser_role_assignments\tPARAMETRO(tx)\t×2",
-      "reason": "B-USUARIO-TROCA-EMAIL: a leitura de atribuições integra os selects de usuário por tenant_id e id para o predicado canônico."
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx.user\tuser.findFirst.select.role_assignments\tuser_role_assignments\tPARAMETRO(tx)\t×2",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester lê as atribuições de papéis do alvo e do solicitante por tenant_id e id."
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/auth/repositories/email-change.repository.ts\t-.authorizeTarget\ttx.user\tuser.findFirst.select.role_assignments.select.role\troles\tPARAMETRO(tx)\t×2",
-      "reason": "B-USUARIO-TROCA-EMAIL: a leitura dos papéis vem das atribuições nesses selects de usuário por tenant_id e id."
+      "key": "L1\tsrc/modules/auth/repositories/revalidated-requester.ts\t-.revalidateRequester\ttx.user\tuser.findFirst.select.role_assignments.select.role\troles\tPARAMETRO(tx)\t×2",
+      "reason": "B-USUARIO-TROCA-EMAIL: revalidateRequester lê os papéis pelas atribuições do alvo e do solicitante nos selects de usuário por tenant_id e id."
     },
     {
       "kind": "add",
@@ -51,18 +51,18 @@
     },
     {
       "kind": "add",
-      "key": "L2\tsrc/modules/auth/repositories/email-change.repository.ts\tnew RoleRepository(tx)\tPARAMETRO(tx)\t×1",
-      "reason": "B-USUARIO-TROCA-EMAIL: RoleRepository usa o próprio tx de authorizeTarget para resolver os papéis no predicado canônico da organização."
+      "key": "L2\tsrc/modules/auth/repositories/revalidated-requester.ts\tnew RoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: RoleRepository usa o tx da revalidação para resolver os papéis do solicitante em resolveForActor com o tenantId da troca."
     },
     {
       "kind": "add",
-      "key": "L2\tsrc/modules/auth/repositories/email-change.repository.ts\tnew UserPermissionGrantRepository(tx)\tPARAMETRO(tx)\t×1",
-      "reason": "B-USUARIO-TROCA-EMAIL: UserPermissionGrantRepository usa o próprio tx de authorizeTarget e lê concessões por tenant_id e user_id no predicado canônico."
+      "key": "L2\tsrc/modules/auth/repositories/revalidated-requester.ts\tnew UserPermissionGrantRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: UserPermissionGrantRepository usa o tx da revalidação para ler as concessões do solicitante por tenant_id e user_id em resolveForActor."
     },
     {
       "kind": "add",
-      "key": "L2\tsrc/modules/auth/repositories/email-change.repository.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx)\t×1",
-      "reason": "B-USUARIO-TROCA-EMAIL: UserRoleRepository usa o próprio tx de authorizeTarget e lê atribuições pelo tenantId no predicado canônico."
+      "key": "L2\tsrc/modules/auth/repositories/revalidated-requester.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-USUARIO-TROCA-EMAIL: UserRoleRepository usa o tx da revalidação para ler as atribuições do solicitante pelo tenantId da troca em resolveForActor."
     }
   ]
 }

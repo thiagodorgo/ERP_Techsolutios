@@ -5,6 +5,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 // request.tenantContext, forjável por header em dev): importá-lo aqui reabriria o V2 em
 // silêncio. O guard 9 (tests/auth-invariant-guards.test.ts) trava este import.
 import type { AuthenticatedActor } from "../modules/auth/types/auth.types.js";
+import type { RevalidatedRequester } from "../modules/auth/repositories/revalidated-requester.js";
 
 type PrismaTenantContextClient = PrismaClient | Prisma.TransactionClient;
 
@@ -232,13 +233,13 @@ async function restoreIdentityRlsContext(tx: Prisma.TransactionClient, previousI
 // B-SEG-RESET-GESTOR-GRUPO (§3.1 do plano) — contexto TEMPORÁRIO da identidade do ALVO de um reset por administrador,
 // para ler a marca de gestor do grupo pelo braço de identidade da política. Contrato:
 //   - guarda os dois GUCs (organização e identidade) que encontrou, inclusive vazios;
-//   - seta a organização a partir do contexto validado pelo chamador, antes de resolver o alvo;
+//   - antes de resolver o alvo, seta a organização do ator autenticado ou do solicitante reconferido na mesma transação;
 //   - resolve a identidade do par (organização do ator, `targetUserId`) e põe no GUC SÓ a que acabou de ler — nunca
 //     aceita identidade pronta do chamador e nunca fabrica outro ator;
 //   - em `finally`, devolve os dois GUCs exatamente como estavam. Erro de consulta ou de restauração sobe ao chamador.
 export async function withTargetIdentityRlsContext<T>(
   tx: Prisma.TransactionClient,
-  actor: Pick<AuthenticatedActor, "tenantId">,
+  actor: AuthenticatedActor | RevalidatedRequester,
   targetUserId: string,
   work: (identityId: string | null) => Promise<T>,
 ): Promise<T> {
