@@ -203,41 +203,11 @@
       "vazio",
       "erro"
     ],
-    "/cadastros/tags": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/cadastros/tipos-veiculo": [
       "sem-acesso",
       "desatualizado",
       "vazio",
       "erro"
-    ],
-    "/cadastros/cidades": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/cadastros/pontos-interesse": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
     ],
     "/cadastros/profissionais": [
       "header-ausente",
