@@ -74,8 +74,9 @@ test("A1–A5 -db: rota usa concessões persistidas, pátio atual e trilha únic
       }
       await tx.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by)
         VALUES (${tenantId}::uuid, ${userId}::uuid, 'YARD', ${firstYard}::uuid, ${userId}::uuid, ${userId}::uuid)`;
-      await tx.$executeRaw`INSERT INTO roles (id, tenant_id, key, name, scope)
-        VALUES (${roleId}::uuid, ${tenantId}::uuid, 'finance', 'Financeiro de teste', 'tenant')`;
+      await tx.role.create({
+        data: { id: roleId, tenant_id: tenantId, key: "finance", name: "Financeiro de teste", scope: "tenant" },
+      });
       await tx.$executeRaw`INSERT INTO user_role_assignments (tenant_id, user_id, role_id)
         VALUES (${tenantId}::uuid, ${userId}::uuid, ${roleId}::uuid)`;
     });
@@ -214,7 +215,7 @@ test("A1–A5 -db: rota usa concessões persistidas, pátio atual e trilha únic
         await tx.authSession.deleteMany({ where });
         await tx.$executeRaw`DELETE FROM role_permissions WHERE role_id IN
           (SELECT id FROM roles WHERE tenant_id = ${tenantId}::uuid AND id = ${roleId}::uuid)`;
-        await tx.role.deleteMany({ where });
+        await tx.role.deleteMany({ where: { tenant_id: tenantId, id: roleId } });
         await tx.yard.deleteMany({ where });
         await tx.user.deleteMany({ where });
         await tx.$executeRaw`DELETE FROM jurisdiction_profiles WHERE tenant_id = ${tenantId}::uuid AND id = ${profileId}::uuid`;

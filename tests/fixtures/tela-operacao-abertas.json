@@ -30,6 +30,14 @@
       "legacy_yard_operator",
       "legacy_yard_supervisor"
     ],
+    "GET /api/v1/tariffs": [
+      "legacy_unit_authority_manager",
+      "legacy_unit_manager"
+    ],
+    "GET /api/v1/tariffs/:tariffId": [
+      "legacy_unit_authority_manager",
+      "legacy_unit_manager"
+    ],
     "GET /api/v1/yard-cash-sessions": [
       "legacy_release_operator",
       "legacy_unit_manager",
@@ -57,6 +65,10 @@
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
+    ],
+    "PATCH /api/v1/tariffs/:tariffId": [
+      "legacy_unit_authority_manager",
+      "legacy_unit_manager"
     ],
     "PATCH /api/v1/yard-areas/:areaId": [
       "legacy_unit_authority_manager",
@@ -146,6 +158,10 @@
       "legacy_unit_manager",
       "legacy_yard_operator",
       "legacy_yard_supervisor"
+    ],
+    "POST /api/v1/tariffs": [
+      "legacy_unit_authority_manager",
+      "legacy_unit_manager"
     ],
     "POST /api/v1/yard-areas/:areaId/spots": [
       "legacy_unit_authority_manager",

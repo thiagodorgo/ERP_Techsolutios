@@ -217,6 +217,10 @@ ALTER INDEX "tenant_cloud_cost_allocations_run_tenant_service_usage_category" RE
 
 -- RenameIndex
 ALTER INDEX "tenant_cloud_cost_allocations_tenant_idx" RENAME TO "tenant_cloud_cost_allocations_tenant_id_idx";
+-- O índice de número de cheque é condicional à ausência de duplicatas históricas.
+-- No banco limpo do drill o índice existe, mas fica fora do schema declarativo do Prisma.
+DROP INDEX "cheques_account_number_key";
+
 -- DropForeignKey
 ALTER TABLE "economic_group_managers" DROP CONSTRAINT "economic_group_managers_group_id_fkey";
 

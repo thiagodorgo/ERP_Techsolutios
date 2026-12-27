@@ -339,6 +339,18 @@ export async function dropEphemeralRoleResilient(
   return { roleName, attempts, failures };
 }
 
+export async function grantRuntimeSequenceAccess(
+  tx: Prisma.TransactionClient,
+  roleName: string,
+  sequenceName?: string,
+): Promise<void> {
+  const identifier = (name: string) => `"${name.replaceAll('"', '""')}"`;
+  const target = sequenceName === undefined
+    ? "ALL SEQUENCES IN SCHEMA public"
+    : `SEQUENCE public.${identifier(sequenceName)}`;
+  await tx.$executeRawUnsafe(`GRANT USAGE, SELECT ON ${target} TO ${identifier(roleName)}`);
+}
+
 export async function createEphemeralRole(
   adminClient: PrismaClient,
   connectionString: string,
@@ -356,9 +368,7 @@ export async function createEphemeralRole(
     await tx.$executeRawUnsafe(
       `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${roleName}"`,
     );
-    await tx.$executeRawUnsafe(
-      `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${roleName}"`,
-    );
+    await grantRuntimeSequenceAccess(tx, roleName);
   });
 
   const client = criarCliente(
