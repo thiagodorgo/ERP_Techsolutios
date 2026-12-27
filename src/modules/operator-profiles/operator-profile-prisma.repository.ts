@@ -51,6 +51,16 @@ export class PrismaOperatorProfileRepository implements OperatorProfileRepositor
     return { items: items.map(mapOperatorProfileRecord), total, limit: input.limit, offset: input.offset };
   }
 
+  async listUserIds(tenantId: string) {
+    const rows = await this.client.operatorProfile.findMany({ where: { tenant_id: tenantId }, select: { user_id: true } });
+    return rows.map(row => row.user_id);
+  }
+
+  async findByIds(tenantId: string, ids: readonly string[]) {
+    const rows = await this.client.operatorProfile.findMany({ where: { tenant_id: tenantId, id: { in: [...ids] } } });
+    return rows.map(mapOperatorProfileRecord);
+  }
+
   async findById(tenantId: string, profileId: string): Promise<OperatorProfile | undefined> {
     const profile = await this.client.operatorProfile.findFirst({ where: { tenant_id: tenantId, id: profileId } });
     return profile ? mapOperatorProfileRecord(profile) : undefined;
@@ -122,6 +132,14 @@ export class RlsPrismaOperatorProfileRepository implements OperatorProfileReposi
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaOperatorProfileRepository(tx).list(input));
   }
 
+  listUserIds(tenantId: string) {
+    return withTenantRls(this.prismaClient, tenantId, tx => new PrismaOperatorProfileRepository(tx).listUserIds(tenantId));
+  }
+
+  findByIds(tenantId: string, ids: readonly string[]) {
+    return withTenantRls(this.prismaClient, tenantId, tx => new PrismaOperatorProfileRepository(tx).findByIds(tenantId, ids));
+  }
+
   findById(tenantId: string, profileId: string): Promise<OperatorProfile | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaOperatorProfileRepository(tx).findById(tenantId, profileId));
   }
@@ -164,6 +182,7 @@ export async function createPrismaOperatorProfileRepository(): Promise<RlsPrisma
 function buildWhere(input: ListOperatorProfileInput): Prisma.OperatorProfileWhereInput {
   return {
     tenant_id: input.tenantId,
+    ...(input.userIds && { user_id: { in: [...input.userIds] } }),
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
     ...(input.hasConsent !== undefined ? { tracking_consent: input.hasConsent } : {}),
     ...(input.search

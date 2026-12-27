@@ -35,6 +35,9 @@ export type ListOperatorProfileInput = {
   readonly isActive?: boolean;
   readonly hasConsent?: boolean;
   readonly search?: string;
+  // B-SEG-USUARIO-ALVO B1 — subconjunto de userId alcançável pelo ator. O `total` (count) usa o MESMO where,
+  // então não conta quem sumiu; ausente = sem filtro (chamadores internos).
+  readonly userIds?: readonly string[];
   readonly limit: number;
   readonly offset: number;
 };

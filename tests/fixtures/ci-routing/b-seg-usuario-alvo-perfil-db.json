@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-usuario-alvo-perfil-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere paginação e contagem de perfis com alcance efetivo por pátio no PostgreSQL."
+}
