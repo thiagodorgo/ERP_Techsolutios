@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "TREM-A-2712-t13",
+  "reason": "Trem A de 27/12: leituras autorizadas de B3a presentes no inventário T13.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/technician-performance/technician-performance-prisma.repository.ts\tPrismaTechnicianPerformanceRepository.candidates\ttx.workOrder\tworkOrder.groupBy\twork_orders\tPARAMETRO(tx de callback de read)\t×1",
+      "reason": "B-SEG-USUARIO-ALVO B3a: agrupa candidatos a técnico nas OS, com tenant_id e recorte de leitura de pátio, em withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/technician-performance/technician-performance-prisma.repository.ts\tPrismaTechnicianPerformanceRepository.getPerformance\ttx.workOrder\tworkOrder.findMany\twork_orders\tPARAMETRO(tx de callback de read)\t×1",
+      "reason": "B-SEG-USUARIO-ALVO B3a: lê OS dos técnicos alcançáveis, com tenant_id e recorte de leitura de pátio, em withTenantRls."
+    }
+  ]
+}
