@@ -234,3 +234,35 @@ export function hasM03YardCarrier(source: string): boolean {
   return Object.hasOwn(M03_YARD_CARRIERS, source)
     && M03_YARD_CARRIERS[source as M03SourceTable].kind !== "organization";
 }
+
+export type M03WorkDestination =
+  | Exclude<M03Destination, "work">
+  | "catalog"
+  | "tariff"
+  | "tariff-scope"
+  | "charge"
+  | "ledger";
+
+/** F11b: o acervo decide a elegibilidade. Só a origem define o trabalho candidato. */
+export function classifyM03WorkRow(
+  row: Parameters<typeof classifyM03Row>[0] & { readonly sourceTable: M03SourceTable },
+): M03WorkDestination {
+  const destination = classifyM03Row(row);
+  if (destination !== "work") return destination;
+
+  switch (row.sourceTable) {
+    case "itens_planilha":
+      return "catalog";
+    case "auto_socorro_planilha":
+    case "itens_planilha_setor":
+      return "tariff";
+    case "patios_planilha":
+      return "tariff-scope";
+    case "veiculos_adicional":
+      return "charge";
+    case "veiculos_itens":
+      return "ledger";
+    default:
+      return "archive";
+  }
+}
