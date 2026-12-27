@@ -193,6 +193,11 @@
       "kind": "remove",
       "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×1",
       "reason": "M02-12: baixa da atribuição anterior do construtor, autorizada às 09:51."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/providers/provider-reconciliation.prisma.ts\t-.projectFeeInTx\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "TARIFAPLAT: trava e lê a linha do livro por tenant_id e ledger_id na projeção da tarifa; autorizado às 10:19."
     }
   ]
 }
