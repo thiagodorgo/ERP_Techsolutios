@@ -177,7 +177,7 @@ export function AplicarRetidoDialog({ payment, context, storageKey, onChanged, o
   const canSend = phase === "unknown" || (phase === "form" && !block);
 
   return (
-    <CaixaJanela key={payment.id} title="Aplicar no processo" subtitle={subtitle} busy={sending} step={phase} onClose={leave}>
+    <CaixaJanela title="Aplicar no processo" subtitle={subtitle} busy={sending} step={phase === "loading" ? "loading" : phase === "load_error" ? "load_error" : phase === "sending" ? "sending" : phase === "unknown" ? "unknown" : "form"} onClose={leave}>
       <form
         className="quitacao"
         noValidate
