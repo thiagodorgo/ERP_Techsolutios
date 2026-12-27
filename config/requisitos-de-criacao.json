@@ -1552,7 +1552,10 @@
       },
       "tela": null,
       "teste": "tests/n9-notamao1-db.test.ts",
-      "rotas": [],
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/manual-fiscal-documents",
+        "POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/void"
+      ],
       "falta": null,
       "motivo": "Registro fiscal manual criado pelo repositório com processo da organização e pátio obrigatório. Exige tipo, número, data, justificativa, chave de ação e exatamente um entre chave de acesso e URL fiscal."
     },
