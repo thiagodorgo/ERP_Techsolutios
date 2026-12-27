@@ -1,7 +1,8 @@
 // B-LEG-M06-08 08d (E2.4) — a data VERDADEIRA da venda antiga: o dia civil `auctioned_on` fica separado do
 // instante contábil do congelamento (`frozenAt`). Com data antiga válida, a trava cai no FIM do dia do leilão no
-// fuso do pátio (régua da L0, `auctionDailyStop`); sem data, o congelamento da virada continua só como trava e o
-// livro fica com a data da venda em branco — o dia da virada nunca aparece como data do leilão.
+// fuso do PÁTIO DE DESTINO (régua da L0, `auctionDailyStop`; a L0 lê `yards.timezone`); sem data, o congelamento
+// da virada continua só como trava e o livro fica com a data da venda em branco — o dia da virada nunca aparece
+// como data do leilão.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -61,6 +62,19 @@ test("venda com data inválida ou futura: trata como sem data", () => {
     assert.equal(draft.frozenAt.toISOString(), cutoverLockIso);
     assert.equal(buildLegacySaleData(draft, "tenant-1", "processo-1", "ator-1").auctioned_on, null);
   }
+});
+
+test("G1: venda datada em pátio de Manaus — a trava segue o fuso do PÁTIO de destino, não o fixo da origem", () => {
+  // Fim do dia 15/08/2025 em America/Manaus (UTC-4, sem DST) = 2025-08-16T03:59:59.999Z, uma hora depois do
+  // fim do dia em São Paulo (UTC-3). O dia civil gravado não muda com o fuso do pátio.
+  const draft = buildLegacySaleDraft({ sourceKey: "V7", ve_leilao_data: "2025-08-15", ve_valor_pago: "125.55" }, cutoverDate, "America/Manaus");
+  assert.equal(draft.auctionedOn, "2025-08-15");
+  assert.equal(draft.frozenAt.toISOString(), "2025-08-16T03:59:59.999Z");
+  assert.equal(buildLegacySaleData(draft, "tenant-1", "processo-1", "ator-1").auctioned_on?.toISOString(), "2025-08-15T00:00:00.000Z");
+  // Sem data, a trava contábil da virada NÃO depende do fuso do pátio: continua no instante da virada da origem.
+  const semData = buildLegacySaleDraft({ sourceKey: "V8", ve_valor_pago: "100.00" }, cutoverDate, "America/Manaus");
+  assert.equal(semData.auctionedOn, null);
+  assert.equal(semData.frozenAt.toISOString(), cutoverLockIso);
 });
 
 test("linha da venda continua sem cobrança, nota ou repasse", () => {

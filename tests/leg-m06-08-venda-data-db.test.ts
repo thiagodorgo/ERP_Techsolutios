@@ -1,6 +1,8 @@
 // B-LEG-M06-08 08d (E2.4) — a data VERDADEIRA da venda antiga no banco real: `auctioned_on` guarda o dia civil do
 // leilão (nulo quando o antigo não informa), e o congelamento (`frozen_at`) cai no fim do dia do leilão no fuso do
-// pátio quando há data, ou na virada, só como trava, quando não há. Nos dois casos a diária não corre.
+// PÁTIO DE DESTINO quando há data (G1: pátio em America/Manaus, resolvido pelo de-para patios→Yard, mesma fonte do
+// yardMap da carga), ou na virada, só como trava, quando não há — a trava da virada não depende do fuso do pátio.
+// Nos dois casos a diária não corre.
 // Molde: tests/leg-m06-08-legacy-sale-db.test.ts (mesma fixture de carga, papel sem superusuário e sem bypass de RLS).
 import "./fixtures/legacy-m01/prisma-mode.js";
 import "dotenv/config";
@@ -14,6 +16,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { compileM01StatusMap, M01_STATUS_CSV_HEADER, parseM01Delimited } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
+import { normalizeLegacySourceKey } from "../src/modules/legacy-import/dictionaries/index.js";
 import { applyLegacyM01Projection } from "../src/modules/legacy-import/importers/m01-projection.import.js";
 import { applyLegacySaleTx } from "../src/modules/legacy-import/importers/m06-legacy-sale.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
@@ -69,7 +72,9 @@ async function fixture(t: TestContext, rows: Record<string, unknown>[] = [{}]) {
   }
   await db.userAccessScope.create({ data: { ...where, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId } });
   const branch = await db.branch.create({ data: { ...where, name, code: "F1" } });
-  const yard = await db.yard.create({ data: { ...where, name, branch_id: branch.id, address: "Rua de teste" } });
+  // G1: pátio de destino em America/Manaus (UTC-4, sem DST) — o corte contábil da venda datada tem de seguir
+  // este fuso (fim do dia 15/08/2025 = 2025-08-16T03:59:59.999Z), não o fixo da origem (02:59:59.999Z).
+  const yard = await db.yard.create({ data: { ...where, name, branch_id: branch.id, address: "Rua de teste", timezone: "America/Manaus" } });
   const profile = await db.jurisdictionProfile.create({ data: { ...where, name, scope: "PUBLIC_AGREEMENT" } });
   const repo = new PrismaLegacyImportRepository(role.client);
   const { batch, lease } = await repo.createBatchAndAcquireLease(tenantId, {
@@ -82,6 +87,13 @@ async function fixture(t: TestContext, rows: Record<string, unknown>[] = [{}]) {
   await db.historicalRecord.create({ data: {
     ...archive, source_table: "veiculos_adicional", source_key: "adicional",
     payload_schema_version: "veiculos_adicional@2", payload: { vea_id: "adicional", vea_id_veic: "0" },
+  } });
+  // De-para do pátio (patios → Yard): a mesma fonte que o yardMap da carga (readLegacyYardBranchLinks). É por
+  // este mapa que o escritor da venda resolve o pátio de destino e o seu fuso (G1).
+  await db.legacyRecordMap.create({ data: {
+    ...where, source_system: archive.source_system, source_table: "patios", source_key: "P1",
+    source_key_normalized: normalizeLegacySourceKey("P1"), target_model: "Yard", target_id: yard.id,
+    relation_type: "1:1", import_batch_id: batch.id, created_by: userId, updated_by: userId,
   } });
   for (const [index, overrides] of rows.entries()) {
     await db.historicalRecord.create({ data: {
@@ -114,16 +126,17 @@ async function financialSnapshot(where: { tenant_id: string }) {
   };
 }
 
-test("datada perto da mudança de dia: auctioned_on civil e trava no fim do dia do pátio, sem diária", async () => {
-  // Leilão em 15/08/2025: a trava cai em 16/08 02:59:59.999Z (= 23:59:59.999 do dia 15 em São Paulo) — o dia
-  // civil gravado continua 15/08 apesar da virada de dia do UTC.
+test("datada perto da mudança de dia: auctioned_on civil e trava no fim do dia do PÁTIO (Manaus), sem diária", async (t) => {
+  // Leilão em 15/08/2025 no pátio de Manaus (America/Manaus, UTC-4): a trava cai em 16/08 03:59:59.999Z
+  // (= 23:59:59.999 do dia 15 no fuso do PÁTIO de destino — G1; o fuso fixo da origem daria 02:59:59.999Z).
+  // O dia civil gravado continua 15/08 apesar da virada de dia do UTC.
   const fx = await fixture(t, [{ ve_leilao_data: "2025-08-15", ve_valor_pago: "125.55" }]);
   const before = await financialSnapshot(fx.where);
   assert.deepEqual(before, { charges: 0, settlements: 0, allocations: 0, notifications: 0, outbox: 0, edicts: 0 });
   await fx.project();
   const process = await fx.process();
   assert.equal(process.status, "AUCTION_CLOSED");
-  assert.equal(process.frozen_at?.toISOString(), "2025-08-16T02:59:59.999Z");
+  assert.equal(process.frozen_at?.toISOString(), "2025-08-16T03:59:59.999Z");
   const sale = await fx.sale();
   assert.equal(sale.auctioned_on?.toISOString(), "2025-08-15T00:00:00.000Z");
   // Passada noturna depois da trava: a diária não corre.
@@ -133,11 +146,12 @@ test("datada perto da mudança de dia: auctioned_on civil e trava no fim do dia 
   assert.deepEqual(await financialSnapshot(fx.where), before);
 });
 
-test("sem data: trava da virada preservada e auctioned_on nulo — o dia da virada não é data de leilão", async () => {
+test("sem data: trava da virada preservada e auctioned_on nulo — o dia da virada não é data de leilão", async (t) => {
   const fx = await fixture(t, [{ ve_valor_pago: "100.00" }]);
   await fx.project();
   const process = await fx.process();
-  assert.equal(process.frozen_at?.toISOString(), "2026-11-18T03:00:00.000Z"); // trava contábil da virada
+  // Trava contábil da virada: instante da virada no fuso da ORIGEM — não depende do fuso do pátio (Manaus).
+  assert.equal(process.frozen_at?.toISOString(), "2026-11-18T03:00:00.000Z");
   const sale = await fx.sale();
   assert.equal(sale.auctioned_on, null); // livro com a data da venda em branco
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");

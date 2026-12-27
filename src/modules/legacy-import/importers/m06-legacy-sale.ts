@@ -26,19 +26,46 @@ function parseLegacySaleAmount(value: unknown): string | null {
 
 // E2.4 (plano-B-LEILAO-ENVIO-E-RETORNO.md) — o dia civil do leilão antigo (`auctionedOn`) fica SEPARADO do
 // instante contábil do congelamento (`frozenAt`). Com data válida, a trava cai no fim do dia do leilão no fuso do
-// pátio (régua da L0, `auctionDailyStop`, DST-safe); sem data, o congelamento da virada continua, só como trava, e
-// o livro fica com a data da venda em branco — o dia da virada nunca parece data de leilão.
-export function buildLegacySaleDraft(record: LegacyM01ProjectionRecord, cutoverDate: string) {
+// PÁTIO DE DESTINO (régua da L0, `auctionDailyStop`, DST-safe — a L0 lê `yards.timezone` pelo contexto de
+// cobrança); sem data, o congelamento da virada continua, só como trava (no fuso da origem — instante contábil da
+// virada, independente do pátio), e o livro fica com a data da venda em branco: a virada nunca parece data de leilão.
+export function buildLegacySaleDraft(
+  record: LegacyM01ProjectionRecord,
+  cutoverDate: string,
+  yardTimeZone: string = M01_SOURCE_TIME_ZONE,
+) {
   const date = parseM01LegacyDate(record.ve_leilao_data, cutoverDate);
   const auctionedOn = date.kind === "valid" ? date.civilDate : null;
   return {
     sourceKey: record.sourceKey,
     auctionedOn,
     frozenAt: auctionedOn !== null
-      ? auctionDailyStop({ auctionOn: auctionedOn, timezone: M01_SOURCE_TIME_ZONE })
+      ? auctionDailyStop({ auctionOn: auctionedOn, timezone: yardTimeZone })
       : new Date(composeM01SourceInstant(cutoverDate, null).instantUtc),
     soldAmount: parseLegacySaleAmount(record.ve_valor_pago),
   };
+}
+
+// G1 (j1datavendaantiga-2712) — o fuso do PÁTIO DE DESTINO pela mesma fonte da L0: o de-para do legado
+// (patios → Yard, o mesmo que alimenta o yardMap da carga em `readLegacyYardBranchLinks`) acha o pátio do
+// `ve_patio` da linha e `yards.timezone` rege o fim do dia. Sem de-para ou sem pátio, o fuso da origem vale —
+// a mesma reserva da L0 (`COALESCE(entry_y.timezone, 'America/Sao_Paulo')` no contexto de cobrança).
+async function resolveDestinationYardTimeZone(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  sourceSystem: string,
+  record: LegacyM01ProjectionRecord,
+): Promise<string> {
+  const yardKey = typeof record.ve_patio === "string" ? record.ve_patio.trim() : "";
+  if (yardKey === "") return M01_SOURCE_TIME_ZONE;
+  const map = await tx.legacyRecordMap.findFirst({
+    where: { tenant_id: tenantId, source_system: sourceSystem, source_table: "patios", source_key: yardKey, target_model: "Yard" },
+    orderBy: { created_at: "asc" }, // o primeiro de-para vence (regra de readLegacyYardBranchLinks)
+    select: { target_id: true },
+  });
+  if (map === null) return M01_SOURCE_TIME_ZONE;
+  const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: map.target_id }, select: { timezone: true } });
+  return yard?.timezone ?? M01_SOURCE_TIME_ZONE;
 }
 
 type SaleDraft = ReturnType<typeof buildLegacySaleDraft>;
@@ -66,8 +93,10 @@ export async function applyLegacySaleTx(
   review: Parameters<LegacySaleWriter>[3],
 ): Promise<string> {
   const { tenantId, actorUserId, sourceSystem, cutoverDate } = context;
-  const draft = buildLegacySaleDraft(context.record, cutoverDate);
-  // E2.4: fim do dia do leilão no fuso do pátio quando há data antiga válida; sem data, a trava da virada.
+  const yardTimeZone = await resolveDestinationYardTimeZone(tx, tenantId, sourceSystem, context.record);
+  const draft = buildLegacySaleDraft(context.record, cutoverDate, yardTimeZone);
+  // E2.4 + G1: fim do dia do leilão no fuso do PÁTIO DE DESTINO quando há data antiga válida; sem data, a
+  // trava contábil da virada (fuso da origem).
   const frozenAt = draft.frozenAt;
   const processId = await createProcess(frozenAt, async (id) => {
     await tx.auctionAttempt.create({ data: buildLegacySaleData(draft, tenantId, id, actorUserId) });
