@@ -108,6 +108,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     // Entrada avulsa do caixa (Q): registro e estorno no pátio da pessoa, provados em tests/b-caixa-entrada-avulsa-db.test.ts.
     "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
     "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
+    // Vistorias do sistema antigo no processo (R), provada nos testes b-leg-m02-15c.
+    "GET /api/v1/legacy-archive/processes/:processId/inspections",
     // Correção do Financeiro em saída de gaveta fechada (R), provada em tests/b-caixa-saidas-db.test.ts.
     "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/finance-reverse",
     "GET /api/v1/impound-processes/:processId/manual-fiscal-documents",
