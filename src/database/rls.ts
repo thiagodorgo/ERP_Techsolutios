@@ -27,6 +27,10 @@ export async function setTenantRlsContext(
   await client.$executeRaw`SELECT set_config('app.current_tenant_id', ${normalizedTenantId}, true)`;
 }
 
+export async function setProviderDefaultTarget(tx: Prisma.TransactionClient, connectionId: string): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('app.provider_default_target', ${connectionId}, true)`;
+}
+
 export async function withTenantRls<T>(
   client: PrismaClient,
   tenantId: string,

@@ -5,7 +5,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaFiscalRepository } from "../src/modules/fiscal/fiscal-prisma.repository.js";
 import { FiscalService } from "../src/modules/fiscal/fiscal.service.js";
-import type { UserAccessScopeReader } from "../src/modules/core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 
 // Executar somente no job com banco descartável e migrações aplicadas.
 test("criação fiscal concorrente mantém um código e preserva alcance", async () => {
@@ -16,7 +16,10 @@ test("criação fiscal concorrente mantém um código e preserva alcance", async
   try {
     await db.$executeRaw`INSERT INTO tenants (id, name, slug) VALUES (${tenant}::uuid, 'Organizacao de teste fiscal', ${`fiscal-${tenant}`})`;
     await db.$executeRaw`INSERT INTO users (id, tenant_id, name, email) VALUES (${user}::uuid, ${tenant}::uuid, 'Usuario fiscal', ${`fiscal-${user}@example.test`})`;
-    const reader: UserAccessScopeReader = { async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; } };
+    await withTenantRls(db, tenant, (tx) => tx.userAccessScope.create({
+      data: { tenant_id: tenant, user_id: user, scope_type: "ORGANIZATION", created_by: user, updated_by: user },
+    }));
+    const reader = new RlsUserAccessScopeRepository(db);
     const service = new FiscalService(new RlsPrismaFiscalRepository(db), undefined, undefined, undefined, reader);
     const actor = { tenantId: tenant, userId: user, roles: [], permissions: [] };
     const body = { serviceCode: "TESTE", description: "Servico de teste", allBranches: true, effectiveFrom: "2026-01-01" };

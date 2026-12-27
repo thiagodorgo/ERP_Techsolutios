@@ -8,8 +8,6 @@ import { InMemoryVehicleIdentityRepository } from "../src/modules/vehicle-identi
 
 const connectionString = process.env.DATABASE_URL;
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 // ── Ω-VID PR-05 — helper de semeadura de identidade (unit, InMemory, SEMPRE roda) ─────────────────────────────
 // A prova AUTORITATIVA (CHECK do banco, RLS, identity_id, links AUTO, concorrência real) é DB-gated abaixo; estes
 // unitários provam a LÓGICA de reuso/exclusão-de-MERGED do helper sem depender do Postgres.
@@ -32,12 +30,23 @@ test("Ω-VID helper resolveOrCreateByPlateKey: identidade MERGED é EXCLUÍDA do
   const tenantId = randomUUID();
   // A (mais antiga) e B (mais nova), mesma placa. Mescla A→B ⇒ A vira MERGED. resolve(placa) deve PULAR A e reusar B.
   const a = await repo.createIdentity({ tenantId, plateKey: "PPP1P11", plateRaw: "PPP1P11", unidentified: false, confidence: "PROVISIONAL" });
-  await sleep(5);
-  const b = await repo.createIdentity({ tenantId, plateKey: "PPP1P11", plateRaw: "PPP1P11", unidentified: false, confidence: "PROVISIONAL" });
+  const later = new Date(a.createdAt.getTime() + 1);
+  const b = { ...a, id: randomUUID(), createdAt: later, updatedAt: later };
+  repo.seedIdentityForTests(b);
   await repo.mergeIdentities({ tenantId, targetId: b.id, mergedIdentityId: a.id, reason: "reconciliação de teste" });
   const resolved = await repo.resolveOrCreateByPlateKey({ tenantId, plateKey: "PPP1P11", seed: {} });
   assert.equal(resolved.reused, true, "reusa a identidade ATIVA");
   assert.equal(resolved.id, b.id, "pula a MERGED (mais antiga) e reusa a ATIVA — mesma semântica confidence≠'MERGED' da query byte-idêntica");
+
+  const target = await repo.createIdentity({ tenantId, plateKey: "QQQ1Q22", plateRaw: "QQQ1Q22", unidentified: false, confidence: "PROVISIONAL" });
+  await repo.mergeIdentities({ tenantId, targetId: target.id, mergedIdentityId: b.id, reason: "placa corrigida no cadastro" });
+  const replacement = await repo.resolveOrCreateByPlateKey({ tenantId, plateKey: "PPP1P11", seed: { plateRaw: "PPP1P11" } });
+  assert.equal(replacement.reused, false, "identidades MERGED não bloqueiam uma nova criação");
+  assert.notEqual(replacement.id, a.id);
+  assert.notEqual(replacement.id, b.id);
+  const newIdentity = await repo.findIdentityById(tenantId, replacement.id);
+  assert.equal(newIdentity?.plateKey, "PPP1P11");
+  assert.equal(newIdentity?.confidence, "PROVISIONAL");
 });
 
 test("Ω-VID helper createProvisionalUnidentified: PROVISIONAL/unidentified=true com reason, SEM plate_key", async () => {

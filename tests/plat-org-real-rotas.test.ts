@@ -221,9 +221,10 @@ test("C5 — detalhe mantém o grupo quando outro grupo é excluído após a lis
   const service = new PlatformOrganizationsService(
     repository, groups, await createDefaultSubscriptionsService(), new InMemoryBillingProfileRepository(),
   );
-  const unrelated = await groups.createGroup({ name: "Grupo A temporário", actorId });
+  const unrelated = await groupRepository.createGroup({ name: "Grupo A temporário", notes: null, createdBy: actorId });
+  const related = await groupRepository.createGroup({ name: "Grupo Z da filial", notes: null, createdBy: actorId });
   const { organization } = await service.createTenant(
-    { name: "Filial C5", group: { name: "Grupo Z da filial" } }, actorId,
+    { name: "Filial C5", group: { id: related.id } }, actorId,
   );
   assert.ok(organization.group);
 

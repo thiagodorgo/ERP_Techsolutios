@@ -148,12 +148,17 @@ export function rbacCatalogDifferences(actual, approved) {
   return differences;
 }
 
-export function buildT13Contract(baseFile, historyFile, changesDirectory) {
+// `exceto`: arquivos de evento que ficam fora desta montagem (quem chama os aplica depois). Nome que não existe é erro.
+export function buildT13Contract(baseFile, historyFile, changesDirectory, { exceto = [] } = {}) {
   const base = readJson(baseFile);
   const entries = new Map((base.entries ?? []).map((entry) => [entry.key, entry]));
   const seen = new Set();
   const touched = new Map();
-  const events = [...(readJson(historyFile).events ?? []), ...readChanges(changesDirectory).map(({ value }) => value)];
+  const changes = readChanges(changesDirectory);
+  for (const file of exceto) {
+    if (!changes.some((change) => change.file === file)) throw new Error(`${file}: evento T13 excluído não existe`);
+  }
+  const events = [...(readJson(historyFile).events ?? []), ...changes.filter(({ file }) => !exceto.includes(file)).map(({ value }) => value)];
   for (const event of events) {
     assertEvent(event, event.id ?? "history", seen);
     const touchedHere = new Set();

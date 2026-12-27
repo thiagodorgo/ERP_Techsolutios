@@ -1630,6 +1630,19 @@
       "falta": null,
       "motivo": "Anula nota já vinculada ao processo e ao pátio alcançável. Exige chave de ação e motivo na trilha."
     },
+    "fiscalManualDocumentAttachment": {
+      "classe": "INTERNO",
+      "exige": ["process_id", "yard_id", "document_id", "file"],
+      "conferidoEm": {
+        "arquivo": "src/modules/fiscal/fiscal-manual-document.controller.ts",
+        "funcao": "uploadFile / fileContext"
+      },
+      "tela": null,
+      "teste": "tests/n9-notamao3.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files"],
+      "falta": null,
+      "motivo": "Vincula o arquivo multipart à nota fiscal do processo da organização e ao pátio alcançável."
+    },
     "fiscal_dps_sequences": {
       "classe": "INTERNO",
       "door": "internal",

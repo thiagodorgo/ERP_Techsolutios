@@ -10,6 +10,7 @@ process.env.LOG_LEVEL = "silent";
 import { deriveBusinessDate } from "../src/config/business-time.js";
 import { getMemoryAuctionEventRepositoryForTests } from "../src/modules/auction/auction.service.js";
 import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import type { AuctionClassification } from "../src/modules/auction/auction.types.js";
 
@@ -175,6 +176,9 @@ function itemsOf(body: Record<string, unknown>): Array<Record<string, unknown>> 
 test("T-01c0-01 resumo de leilões: cada contador é o total da lista com o mesmo filtro, com 120 leilões", async () => {
   const tenantId = randomUUID();
   const actorId = randomUUID();
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId, userId: actorId, actorUserId: actorId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
   const world = await seedSummaryWorld(tenantId);
 
   await withApp(async (base) => {

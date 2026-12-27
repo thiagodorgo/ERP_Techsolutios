@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { acquireVehiclePlateLock } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { VehicleIdentityRepository } from "./vehicle-identity.repository.js";
 import type {
@@ -29,7 +30,7 @@ export class PrismaVehicleIdentityRepository implements VehicleIdentityRepositor
   async createIdentity(input: CreateVehicleIdentityInput): Promise<VehicleIdentity> {
     try {
       if (!input.unidentified && input.plateKey) {
-        await this.client.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${input.tenantId}), hashtext(${input.plateKey}))`;
+        await acquireVehiclePlateLock(this.client, input.tenantId, input.plateKey);
         const existing = await this.client.thirdPartyVehicleIdentity.findFirst({
           where: { tenant_id: input.tenantId, plate_key: input.plateKey, unidentified: false, confidence: { not: "MERGED" }, canonical_identity_id: null },
           orderBy: { created_at: "asc" },

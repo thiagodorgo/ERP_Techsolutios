@@ -9,6 +9,8 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { businessDateAtRequest } from "./helpers/business-date.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-05 — T10, T11a–d e T12 do plano v3 (item 10 do gate vendável): as leituras e escritas de PLATAFORMA
@@ -368,8 +370,19 @@ if (!connectionString) {
         data: { identity_id: identityF20, tenant_id: cenario.tenantA, user_id: atorPlataforma.id, attached_via: "backfill" },
       });
       for (const key of ["super_admin", "tenant_admin"]) {
-        const role = await admin.role.findFirstOrThrow({ where: { key, tenant_id: null } });
+        const role = await ensureSharedGlobalRole(admin, { key });
         await admin.userRoleAssignment.create({ data: { tenant_id: cenario.tenantA, user_id: atorPlataforma.id, role_id: role.id } });
+        if (key !== "super_admin") continue;
+        // As escritas de grupo e de gestor conferem a permissão PERSISTIDA. O banco só migrado não tem as concessões que
+        // o catálogo dá ao papel: a suíte semeia as duas que essas rotas pedem, iguais para os dois papéis do banco.
+        for (const permissionKey of ["platform:billing:manage", "platform:users:create_admin"]) {
+          const permission = await ensurePermission(admin, permissionKey);
+          await admin.rolePermission.upsert({
+            where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },
+            update: {},
+            create: { role_id: role.id, permission_id: permission.id },
+          });
+        }
       }
       const token = await signAccessToken({
         user_id: atorPlataforma.id,

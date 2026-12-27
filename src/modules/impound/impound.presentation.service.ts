@@ -239,6 +239,7 @@ export class PresentationService {
     let failed = 0;
     let firstFailure: { processId: string; error: unknown } | undefined;
     let infrastructureFailure: unknown;
+    let notificationFailure: NotificationError | undefined;
     for (const candidate of overdue) {
       try {
         // B-SAIDA-SEM-AUTORIZACAO (avisos) — aviso por OBRIGAÇÃO (a marca é única por processo): o segundo reparo
@@ -256,7 +257,11 @@ export class PresentationService {
             undefined,
             candidate.id,
           ).catch((error: unknown) => {
-            if (error instanceof NotificationError && error.reason === "repair_presentation_notice_conflict") return false;
+            if (
+              error instanceof NotificationError &&
+              error.code === "NOTIFICATION_CONFLICT" &&
+              error.reason === "repair_presentation_notice_conflict"
+            ) return false;
             throw error;
           });
         if (result) marked += 1;
@@ -264,9 +269,12 @@ export class PresentationService {
         failed += 1; // isola a obrigação que lança; as demais seguem
         firstFailure ??= { processId: candidate.processId, error };
         if (isTransientDbError(error)) infrastructureFailure ??= error;
+        if (error instanceof NotificationError) notificationFailure ??= error;
       }
     }
     if (infrastructureFailure) throw infrastructureFailure;
+    // Se toda marcação falhou, um erro inesperado da notificação impede o registro de saúde da organização.
+    if (notificationFailure && failed === overdue.length) throw notificationFailure;
     if (firstFailure) {
       logger.warn(
         {

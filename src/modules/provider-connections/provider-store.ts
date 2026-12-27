@@ -1,6 +1,6 @@
 import { isTenantAssignableRole } from "../core-saas/permissions/catalog.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { withTenantRls, setIdentityRlsContext } from "../../database/rls.js";
+import { withTenantRls, setIdentityRlsContext, setProviderDefaultTarget } from "../../database/rls.js";
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
 import { databaseErrorCodes } from "../../database/transient-db-error.js";
 import { EnvVaultKeyProvider, keyForVersion } from "../subscription-billing/vault/vault-keys.js";
@@ -174,7 +174,7 @@ export class ProviderStore {
 
         // O adaptador Prisma retém os campos da violação 23505, mas não o nome do índice.
         // O PostgreSQL distingue o índice pelo diagnóstico estruturado antes de devolver o SQLSTATE.
-        await tx.$executeRaw`SELECT set_config('app.provider_default_target', ${row.id}, true)`;
+        await setProviderDefaultTarget(tx, row.id);
         await tx.$executeRaw`DO $provider_default$
           DECLARE conflict_index text;
           BEGIN
