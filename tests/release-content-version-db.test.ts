@@ -64,27 +64,30 @@ before(async () => {
   foreignYard = await yard(otherTenantId);
   const persistedRole = await admin.role.findFirst({ where: { tenant_id: null, key: "legacy_unit_manager" } });
   assert.ok(persistedRole, "perfil canônico provisionado");
-  // O job backend só migra. A autorização de escrita faz parte da preparação deste teste.
-  const releaseProcess = await admin.permission.upsert({
-    where: { key: "release:process" },
+  // O job backend só migra. O cenário de versão declara as permissões dos seus atores.
+  const permissions = await Promise.all([
+    ["impound:read", "Ler o processo de custódia"],
+    ["release:process", "Montar o dossiê de liberação"],
+    ["impound:transition", "Registrar a saída do veículo"],
+    ["parties:read_personal", "Ler os dados pessoais do recebedor"],
+  ].map(([key, description]) => admin.permission.upsert({
+    where: { key },
     update: {},
-    create: { key: "release:process", description: "Montar o dossiê de liberação" },
-  });
+    create: { key, description },
+  })));
   const actor = async (orgId: string, yardId: string, denyPersonal = false) => {
     const email = `teste-${randomUUID()}@example.invalid`;
     const person = await admin.user.create({ data: { tenant_id: orgId, name: "Gestor de teste", email, status: "active" } });
     await admin.userRoleAssignment.create({ data: { tenant_id: orgId, user_id: person.id, role_id: persistedRole.id } });
     await admin.userAccessScope.create({ data: { tenant_id: orgId, user_id: person.id, scope_type: "YARD", yard_id: yardId, created_by: person.id, updated_by: person.id } });
-    await admin.userPermissionGrant.create({ data: {
-      tenant_id: orgId, user_id: person.id, permission_id: releaseProcess.id,
-      effect: "allow", reason: "Teste de escrita do dossiê", created_by: person.id, updated_by: person.id,
-    } });
-    if (denyPersonal) {
-      const inserted = await admin.$executeRawUnsafe(
-        "INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, reason, created_by, updated_by) SELECT $1::uuid, $2::uuid, id, 'deny', 'Teste sem leitura pessoal', $2::uuid, $2::uuid FROM permissions WHERE key = 'parties:read_personal'", orgId, person.id,
-      );
-      assert.equal(inserted, 1, "negação de leitura pessoal aplicada");
-    }
+    const grants = await admin.userPermissionGrant.createMany({
+      data: permissions.map((permission) => ({
+        tenant_id: orgId, user_id: person.id, permission_id: permission.id,
+        effect: denyPersonal && permission.key === "parties:read_personal" ? "deny" : "allow",
+        reason: "Teste de versão da liberação", created_by: person.id, updated_by: person.id,
+      })),
+    });
+    assert.equal(grants.count, permissions.length, "permissões individuais da fixture provisionadas");
     return signAccessToken({ user_id: person.id, tenant_id: orgId, email, roles: ["legacy_unit_manager"] });
   };
   actors = {
