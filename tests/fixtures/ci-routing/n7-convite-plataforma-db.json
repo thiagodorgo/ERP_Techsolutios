@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-convite-plataforma-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica o cabeçalho e as respostas equivalentes da rota de convite com usuários e organizações persistidos."
+}

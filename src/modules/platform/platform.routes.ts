@@ -215,6 +215,10 @@ export function createPlatformRouter(
 
   router.post(
     "/tenants/:tenantId/admin-user/:userId/invite",
+    (_request, response, next) => {
+      response.setHeader("Cache-Control", "no-store");
+      next();
+    },
     requirePlatformPermission("platform:users:create_admin"),
     handleAsyncRoute(async (request, response) => {
       const tenantId = readRouteParam(request.params.tenantId);
