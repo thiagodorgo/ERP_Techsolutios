@@ -58,6 +58,7 @@ export type AuctionDocumentSubject = {
 
 export type RepairPresentationDocumentSubject = {
   readonly id?: string;
+  readonly version?: number;
   readonly dueAt: Date;
   readonly presentedAt?: Date;
 };

@@ -398,8 +398,22 @@ if (!connectionString) {
     assert.equal(await countVersions(fx.tenantA, processId), 0, "nenhuma versão escrita");
     assert.equal(await countPrints(fx.tenantA, processId), 0, "nenhuma impressão escrita");
 
-    await service.issueAndRegisterDocumentPrint(actorA() as any, processId, "REPAIR_PRESENTATION_TERM", { presentationId: rows[0]!.id });
+    const issued = await service.issueAndRegisterDocumentPrint(actorA() as any, processId, "REPAIR_PRESENTATION_TERM", { presentationId: rows[0]!.id });
     assert.equal(await countVersions(fx.tenantA, processId), 1);
     assert.equal(await countPrints(fx.tenantA, processId), 1);
+    assert.deepEqual(issued.document.payload.sourceAct, { kind: "REPAIR_PRESENTATION", id: rows[0]!.id, version: 1 });
+
+    // Segunda obrigação com o mesmo prazo: o documento da anterior não é reimpresso como se fosse dela.
+    const second = await query<{ id: string }>(
+      `INSERT INTO impound_presentations (tenant_id, process_id, release_id, due_at, created_at)
+       SELECT tenant_id, process_id, $2::uuid, due_at, created_at + interval '1 minute' FROM impound_presentations WHERE id = $1::uuid RETURNING id`,
+      [rows[0]!.id, await makeCompletedRelease(fx.tenantA, processId, "MARIA SOUZA", "120.50", fx.partyA)],
+    );
+    await assert.rejects(
+      service.issueAndRegisterDocumentPrint(actorA() as any, processId, "REPAIR_PRESENTATION_TERM",
+        { presentationId: second[0]!.id, documentId: issued.document.documentId }),
+      (error: any) => error instanceof ImpoundDocumentError && error.reason === "presentation_changed",
+    );
+    assert.equal(await countPrints(fx.tenantA, processId), 1, "nenhuma impressão do documento anterior");
   });
 }

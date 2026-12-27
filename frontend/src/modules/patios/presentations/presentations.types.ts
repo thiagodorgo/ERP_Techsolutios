@@ -10,6 +10,6 @@ export type PresentationCounts = Readonly<Record<PresentationTarget, number>>;
 export type PresentationEventKind = "CREATED" | "IMPORTED" | "CORRECTED" | "NOTIFIED" | "PRESENTED" | "VOIDED";
 export type PresentationEvent = { readonly kind: PresentationEventKind; readonly at: string | null; readonly reason: string | null; readonly dueAt: string | null; readonly version: number | null; readonly proofId: string | null };
 export type RepairPhoto = { readonly id: string; readonly fileUrl: string; readonly createdAt: string | null; readonly uploadedByName: string | null };
-export type RepairTerm = { readonly documentId: string; readonly dueAt: string; readonly presentedAt: string | null; readonly issuedAt: string };
+export type RepairTerm = { readonly documentId: string; readonly presentationId: string | null; readonly presentationVersion: number | null; readonly dueAt: string; readonly presentedAt: string | null; readonly issuedAt: string };
 export type LoadStatus = "loading" | "ready" | "error" | "forbidden";
 export type PresentationsApiContext = { readonly token?: string; readonly tenantId?: string; readonly branchId?: string; readonly role?: string; readonly permissions?: string[] };

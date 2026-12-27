@@ -193,7 +193,10 @@ export class ImpoundDocumentService {
       return this.repository.runInTransaction(actor.tenantId, async (tx) => {
         if (documentType === "ENTRY_INSPECTION_TERM") await tx.assertEntryScope(actor, validProcessId);
         if (expectedPresentationId !== undefined) {
-          await this.requireSamePresentation(tx, actor.tenantId, validProcessId, expectedPresentationId);
+          const subject = await this.requireSamePresentation(tx, actor.tenantId, validProcessId, expectedPresentationId);
+          // O pedido certo não basta: o documento guardado também tem de ser desta obrigação, na versão atual dela.
+          const origin = frozen.payload.sourceAct as { readonly id?: unknown; readonly version?: unknown } | undefined;
+          if (origin?.id !== subject.id || origin?.version !== subject.version) throw presentationChanged();
         }
         return this.registerPrint(tx, actor, validProcessId, documentType, frozen, people.partyId, people.withPersonalData);
       });
@@ -259,7 +262,7 @@ export class ImpoundDocumentService {
   ): Promise<RepairPresentationDocumentSubject> {
     const subject = await tx.findRepairPresentationSubject(tenantId, processId);
     if (subject?.id?.toLowerCase() !== expectedId) {
-      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "presentation_changed", "The repair presentation changed. Reload before printing.");
+      throw presentationChanged();
     }
     return subject;
   }
@@ -423,10 +426,16 @@ export class ImpoundDocumentService {
   }
 }
 
+function presentationChanged(): ImpoundDocumentError {
+  return new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "presentation_changed", "The repair presentation changed. Reload before printing.");
+}
+
 function repairTermPayload(presentation: RepairPresentationDocumentSubject): DocumentPayload {
   return assertSafeDocumentPayload({
     dueAt: presentation.dueAt.toISOString(),
     presentedAt: presentation.presentedAt?.toISOString() ?? null,
+    // De qual obrigação, e de qual versão dela, este retrato saiu. Não vai para o papel.
+    ...(presentation.id ? { sourceAct: { kind: "REPAIR_PRESENTATION", id: presentation.id, version: presentation.version } } : {}),
   });
 }
 

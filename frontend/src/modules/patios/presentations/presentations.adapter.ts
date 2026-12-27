@@ -160,12 +160,20 @@ export function adaptRepairTerm(value: unknown): RepairTerm | null {
   const issuedAt = text(row?.issuedAt);
   const dueAt = text(payload?.dueAt);
   if (row?.documentType !== REPAIR_TERM_TYPE || !documentId || !issuedAt || !dueAt) return null;
-  return { documentId, issuedAt, dueAt, presentedAt: text(payload?.presentedAt) };
+  const source = asRecord(payload?.sourceAct);
+  const own = source?.kind === "REPAIR_PRESENTATION";
+  return {
+    documentId, issuedAt, dueAt, presentedAt: text(payload?.presentedAt),
+    presentationId: own ? text(source.id) : null,
+    presentationVersion: own && typeof source.version === "number" ? source.version : null,
+  };
 }
 
-// O termo não diz de qual obrigação é: só vale para esta se o prazo e a apresentação guardados forem os dela.
+// Só vale o termo que saiu desta obrigação, na versão atual (a correção de prazo muda a versão). A baixa não muda a
+// versão, por isso o termo de antes dela também não serve. Termo antigo, sem origem, nunca é desta.
 export function termMatches(term: RepairTerm, item: PresentationItem): boolean {
-  return term.dueAt === item.dueAt && term.presentedAt === item.presentedAt;
+  return term.presentationId === item.id && term.presentationVersion === item.version
+    && (term.presentedAt === null) === (item.presentedAt === null);
 }
 
 export const NO_ANSWER = "A resposta do servidor não chegou. O que você preencheu continua aqui: tente de novo. Se o ato já tiver sido registrado, ele não se repete.";

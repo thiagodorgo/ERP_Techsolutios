@@ -106,9 +106,9 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     const row = await this.client.impoundPresentation.findFirst({
       where: { tenant_id: tenantId, process_id: processId, voided_at: null },
       orderBy: { created_at: "desc" },
-      select: { id: true, due_at: true, presented_at: true },
+      select: { id: true, version: true, due_at: true, presented_at: true },
     });
-    return row ? { id: row.id, dueAt: row.due_at, presentedAt: row.presented_at ?? undefined } : undefined;
+    return row ? { id: row.id, version: row.version, dueAt: row.due_at, presentedAt: row.presented_at ?? undefined } : undefined;
   }
 
   // B-LEG-M01-01b — subject judicial derivado do ato persistido (ProcessExit kind=JUDICIAL, 1 por processo) +

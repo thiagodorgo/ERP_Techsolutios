@@ -48,7 +48,8 @@ let photos: unknown[] = [];
 let terms: unknown[] = [];
 let write: (call: Call) => Response | Promise<Response> = () => json(200, { data: {} });
 const writes = () => calls.filter((call) => call.method !== "GET" && !call.path.endsWith("/attachments"));
-const term = (dueAt = DUE, documentId = "doc-1") => ({ documentId, documentType: "REPAIR_PRESENTATION_TERM", issuedAt: "2026-12-20T12:00:00.000Z", payload: { dueAt, presentedAt: null } });
+const origin = (id = "apr-1", version = 3) => ({ kind: "REPAIR_PRESENTATION", id, version });
+const term = (dueAt = DUE, documentId = "doc-1", sourceAct: unknown = origin()) => ({ documentId, documentType: "REPAIR_PRESENTATION_TERM", issuedAt: "2026-12-20T12:00:00.000Z", payload: { dueAt, presentedAt: null, ...(sourceAct ? { sourceAct } : {}) } });
 
 function reset() {
   listItems = [item()]; listFailure = null; history = { versions: [], acts: [] }; photos = []; terms = []; printed = 0;
@@ -277,8 +278,8 @@ test("termo: exige release:process; emite pelo documento certo e imprime só dep
 
 test("termo: de outra reapresentação não vai para o papel nem é reaproveitado", async () => {
   reset();
-  terms = [term("2026-10-01T12:00:00.000Z", "doc-velho")];
-  write = () => json(201, { data: { document: term("2027-02-01T12:00:00.000Z"), print: { id: "i1" } } });
+  terms = [term("2026-10-01T12:00:00.000Z", "doc-velho", origin("apr-0"))];
+  write = () => json(201, { data: { document: term("2027-02-01T12:00:00.000Z", "doc-novo", origin("apr-2")), print: { id: "i1" } } });
   const mounted = await mount();
   try {
     await openRow(mounted.container);
@@ -316,6 +317,23 @@ test("termo: a recusa presentation_changed aparece em português e nada é impre
     assert.match(alerts(mounted.container), /A reapresentação mudou\. Atualize a lista e confira antes de imprimir\./);
     assert.equal(printed, 0);
   } finally { await mounted.unmount(); }
+});
+
+test("termo: com prazos iguais, só o desta obrigação é reimpresso; o de outra, o antigo sem origem e o de antes da correção não", async () => {
+  for (const [nome, sourceAct] of [["de outra obrigação", origin("apr-0")], ["sem origem", null], ["de antes da correção", origin("apr-1", 2)]] as const) {
+    reset(); terms = [term(DUE, "doc-anterior", sourceAct)];
+    write = () => json(201, { data: { document: term(DUE, "doc-novo"), print: { id: "i1" } } });
+    const mounted = await mount();
+    try {
+      await openRow(mounted.container);
+      await click(button(mounted.container, "Imprimir termo de reapresentação"));
+      assert.equal(button(mounted.container, "Imprimir"), undefined, nome);
+      await click(button(mounted.container, "Emitir e imprimir"));
+      assert.deepEqual(writes()[0]!.body, { presentation_id: "apr-1" }, nome);
+      assert.equal(printed, 1, nome);
+      assert.doesNotMatch(text(mounted.container), /apr-[01]/, "o identificador não aparece");
+    } finally { await mounted.unmount(); }
+  }
 });
 
 const tick = async () => { for (const interval of dom.intervals) { const fn = interval.fn; if (fn) await act(async () => { fn(); }); } await settle(); };

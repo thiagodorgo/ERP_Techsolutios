@@ -71,9 +71,9 @@ export function RepairTermPrint({ item, context, onClose }: { readonly item: Pre
     } catch (caught) {
       setLoad({ status: isAccessRefusal(caught) ? "forbidden" : "error" });
     }
-    // Só o processo, o prazo e a apresentação escolhem o termo.
+    // Só o processo, a obrigação, a versão dela e a baixa escolhem o termo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [context, item.processId, item.dueAt, item.presentedAt]);
+  }, [context, item.processId, item.id, item.version, item.presentedAt]);
   useEffect(() => { void read(); }, [read]);
 
   const settled = isIssuingLetterheadSettled(letterhead);

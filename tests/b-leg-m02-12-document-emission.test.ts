@@ -243,6 +243,36 @@ test("B-LEG-M02-11: termo de reapresentação com presentation_id só emite para
   });
 });
 
+test("B-LEG-M02-11: com prazos iguais, a reimpressão não tira o termo da obrigação anterior", async () => {
+  await withEmissionController(async (ctx) => {
+    const processId = randomUUID();
+    const anterior = randomUUID();
+    const atual = randomUUID();
+    const dueAt = new Date("2026-12-10T10:00:00.000Z");
+    const emitir = (body: Record<string, unknown>) => ctx.issueAndPrint(processId, "REPAIR_PRESENTATION_TERM", body);
+    const recusada = (body: Record<string, unknown>) =>
+      assert.rejects(emitir(body), (error: any) => error.statusCode === 409 && error.reason === "presentation_changed");
+    ctx.registerProcess(processId);
+
+    ctx.registerPresentation(processId, { id: anterior, version: 1, dueAt });
+    const termoAnterior = (await emitir({ presentation_id: anterior })).data.document;
+
+    ctx.registerPresentation(processId, { id: atual, version: 1, dueAt });
+    await recusada({ presentation_id: atual, documentId: termoAnterior.documentId });
+    assert.deepEqual([ctx.counts.versions(), ctx.counts.prints()], [1, 1]);
+
+    const termoAtual = (await emitir({ presentation_id: atual })).data.document;
+    assert.deepEqual(termoAtual.payload.sourceAct, { kind: "REPAIR_PRESENTATION", id: atual, version: 1 });
+    assert.equal((await emitir({ presentation_id: atual, documentId: termoAtual.documentId })).status, 201);
+    assert.deepEqual([ctx.counts.versions(), ctx.counts.prints()], [2, 3]);
+
+    // Prazo corrigido: a obrigação é a mesma, mas o termo guardado é o do prazo antigo.
+    ctx.registerPresentation(processId, { id: atual, version: 2, dueAt: new Date("2026-12-20T10:00:00.000Z") });
+    await recusada({ presentation_id: atual, documentId: termoAtual.documentId });
+    assert.deepEqual([ctx.counts.versions(), ctx.counts.prints()], [2, 3]);
+  });
+});
+
 // ── Harness em memória ─────────────────────────────────────────────────────────────────────────────────
 
 type SeedData = {
@@ -265,7 +295,7 @@ type EmissionApiContext = {
 
 type ReleaseSubject = { recipientName: string; releasedAt: Date; settledTotal: string; recipientPartyId?: string };
 type SaleSubject = { winnerRef: string; soldAmount: string; roundNumber: number; saleNoteReference?: string };
-type PresentationSubject = { id?: string; dueAt: Date; presentedAt?: Date };
+type PresentationSubject = { id?: string; version?: number; dueAt: Date; presentedAt?: Date };
 type JudicialSubject = {
   yardName?: string;
   courtCaseNumber: string;
