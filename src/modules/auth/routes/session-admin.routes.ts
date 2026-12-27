@@ -4,6 +4,7 @@ import { createPersistentRbacContextMiddleware } from "../../core-saas/middlewar
 import { requirePermission, requireTenantContext } from "../../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute, readRouteParam } from "../../core-saas/routes/http.js";
+import { getAuthenticatedActor } from "../middleware/authenticated-actor.middleware.js";
 import { getSessionAdminService, type SessionAdminService } from "../services/session-admin.service.js";
 
 // -----------------------------------------------------------------------------
@@ -80,7 +81,7 @@ export function createSessionAdminRouter(
 
       const service = await resolveService();
       const result = await service.revokeSession(
-        { tenantId: actor.tenantId, userId: actor.userId },
+        getAuthenticatedActor(request) ?? { tenantId: actor.tenantId, userId: actor.userId },
         sessionId,
       );
 

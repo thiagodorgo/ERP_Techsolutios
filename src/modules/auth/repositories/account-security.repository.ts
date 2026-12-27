@@ -5,6 +5,8 @@ import {
   LOGIN_LOCKOUT_MINUTES,
 } from "../anonymous-login.constants.js";
 import { setTenantRlsContext, withTenantRls } from "../../../database/rls.js";
+import { assertWriterSeesTarget, readWriterAndTargetReach, writerManagesTarget } from "../../core-saas/access-scope/effective-reach.js";
+import { targetNotManageableError } from "../../core-saas/services/tenant-admin-guard.js";
 import { EnterpriseAuditLogService } from "../../core-saas/audit/audit-log.service.js";
 import { AuditLogRepository } from "../../core-saas/repositories/audit-log.repository.js";
 import {
@@ -58,6 +60,19 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       });
       if (!credential) return "none";
       return credential.must_change_password ? "provisional" : "own";
+    });
+  }
+
+  runInvitationUnit<R>(
+    input: { tenantId: string; actorUserId: string; targetUserId: string },
+    work: (repository: AccountSecurityRepository, tx: Prisma.TransactionClient, audit: AuditLogRepository) => Promise<R>,
+  ): Promise<R> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      // O alcance pode mudar entre a consulta da rota e a abertura da transação.
+      const reach = await readWriterAndTargetReach(tx, input);
+      assertWriterSeesTarget(reach, input.targetUserId);
+      if (!writerManagesTarget(reach)) throw targetNotManageableError();
+      return work(this.within(tx), tx, new AuditLogRepository(tx));
     });
   }
 

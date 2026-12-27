@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-sessaogestor-db.test.ts",
+  "destination": "postgres",
+  "reason": "Sessões e reenvio de convites do gestor por rotas autenticadas, com PostgreSQL migrado e papel sem bypass de RLS."
+}

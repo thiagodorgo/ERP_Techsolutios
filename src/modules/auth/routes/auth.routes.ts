@@ -1208,12 +1208,21 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
             response.status(403).json({ error: { code: "FORBIDDEN", reason: "target_not_manageable", message: "The target user is outside the actor's access scope." } });
             return;
           }
-          await accountSecurity.resendInvitation(actor.tenantId, targetUserId, actor.userId);
+          await accountSecurity.resendInvitation(actor.tenantId, targetUserId, actor.userId, actor);
         } else {
+          if (env.CORE_SAAS_PERSISTENCE === "prisma") throw new AccountSecurityError("account_security_unavailable", 503);
           await accountSecurity.issueInvitation(actor.tenantId, targetUserId, actor.userId);
         }
         response.status(202).json({ data: { accepted: true } });
       } catch (error) {
+        if (error instanceof CoreSaasError && error.statusCode === 404 && error.reason === "user_not_found") {
+          response.status(404).json({ error: { code: "NOT_FOUND", reason: "user_not_found", message: "User was not found for this organization." } });
+          return;
+        }
+        if (error instanceof CoreSaasError && error.reason === "target_not_manageable") {
+          sendRouteError(response, error);
+          return;
+        }
         sendAccountSecurityError(response, error);
       }
     },
