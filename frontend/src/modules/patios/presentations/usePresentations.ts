@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isMockMode } from "../../../config/env";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { ApiError } from "../../../services/api/client";
-import { presentationCountQuery, presentationsQuery } from "./presentations.adapter";
+import { isAccessRefusal, presentationCountQuery, presentationsQuery } from "./presentations.adapter";
 import { fetchPresentations } from "./presentations.service";
 import type { LoadStatus, PresentationCounts, PresentationList, PresentationsApiContext, PresentationTarget } from "./presentations.types";
 
@@ -35,9 +34,10 @@ export function usePresentations(target: PresentationTarget | null, page: number
       setStatus("ready"); setStale(false); setLastUpdatedAt(new Date().toISOString()); loadedOnce.current = true;
     } catch (error) {
       if (current !== requestId.current) return;
-      if (error instanceof ApiError && error.status === 403) { setStatus("forbidden"); return; }
+      // Perdeu o acesso: nada do que já foi lido fica na memória nem volta à tela numa queda posterior.
+      if (isAccessRefusal(error)) { loadedOnce.current = false; setList(EMPTY_LIST); setCounts(EMPTY_COUNTS); setStale(false); setLastUpdatedAt(null); setStatus("forbidden"); return; }
       if (loadedOnce.current) { setStale(true); return; }
-      setStatus("error");
+      setStatus((previous) => previous === "forbidden" ? previous : "error");
     }
   }, [activeContext, context, page, pageSize, target]);
   useEffect(() => { void refresh(); }, [refresh]);

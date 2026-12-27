@@ -1,4 +1,5 @@
-import type { PresentationChannel, PresentationItem, PresentationList, PresentationNotification, PresentationNotificationStatus, PresentationState, PresentationTarget, PresentationVehicle } from "./presentations.types";
+import { ApiError } from "../../../services/api/client";
+import type { PresentationEvent, PresentationEventKind, RepairPhoto, RepairTerm, PresentationChannel, PresentationItem, PresentationList, PresentationNotification, PresentationNotificationStatus, PresentationState, PresentationTarget, PresentationVehicle } from "./presentations.types";
 
 type Raw = Record<string, unknown>;
 const STATES: readonly PresentationState[] = ["OPEN", "OVERDUE", "NOTIFIED", "PRESENTED", "VOIDED"];
@@ -111,3 +112,98 @@ export function presentationNotificationLabel(notification: PresentationNotifica
 export function presentationVehicleLabel(vehicle: PresentationVehicle): string { return [vehicle.brand, vehicle.model, vehicle.color].filter(Boolean).join(" · ") || "Veículo sem identificação"; }
 const CHANNEL_LABELS: Record<PresentationChannel, string> = { POSTAL: "Postal", SNE: "SNE", EDICT: "Edital", IN_PERSON: "Presencial" };
 export function presentationNotificationDetail(notification: PresentationNotification | null): string { if (!notification) return "sem notificação aberta"; if (notification.status !== "ISSUED") return "devida, ainda não emitida"; return `emitida em ${formatInstantDate(notification.issuedAt)} · ${notification.channel ? CHANNEL_LABELS[notification.channel] : "—"}`; }
+
+export const REPAIR_TERM_TYPE = "REPAIR_PRESENTATION_TERM";
+export const EVENT_LABELS: Record<PresentationEventKind, string> = {
+  CREATED: "Criada",
+  IMPORTED: "Trazida do sistema anterior",
+  CORRECTED: "Corrigida",
+  NOTIFIED: "Notificação emitida",
+  PRESENTED: "Baixada (veículo apresentado)",
+  VOIDED: "Anulada",
+};
+const VERSION_KINDS: Record<string, PresentationEventKind> = { ORIGINAL: "CREATED", LEGACY_IMPORT: "IMPORTED", CORRECTION: "CORRECTED" };
+const ACT_KINDS = ["NOTIFIED", "PRESENTED", "VOIDED"] as const;
+const records = (value: unknown): Raw[] => Array.isArray(value) ? value.map(asRecord).filter((row): row is Raw => row !== null) : [];
+
+/** `GET …/history` → os fatos, do mais antigo ao mais novo. Contrato ilegível → null (a tela mostra erro, nunca histórico vazio). */
+export function adaptPresentationHistory(response: unknown): readonly PresentationEvent[] | null {
+  const data = asRecord(asRecord(response)?.data);
+  if (!data || !Array.isArray(data.versions) || !Array.isArray(data.acts)) return null;
+  const events: PresentationEvent[] = [];
+  for (const row of records(data.versions)) {
+    const kind = VERSION_KINDS[String(row.kind)];
+    if (kind) events.push({ kind, at: text(row.recordedAt), reason: text(row.reason), dueAt: text(asRecord(row.snapshot)?.dueAt), version: typeof row.version === "number" ? row.version : null, proofId: null });
+  }
+  for (const row of records(data.acts)) {
+    const kind = oneOf(row.kind, ACT_KINDS);
+    if (kind) events.push({ kind, at: text(row.occurredAt), reason: text(row.reason), dueAt: null, version: null, proofId: text(row.proofId) });
+  }
+  return events.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
+}
+
+/** As fotos de reparo DESTA obrigação, das que a vistoria do processo devolve (só as válidas). */
+export function adaptRepairPhotos(response: unknown, presentationId: string): readonly RepairPhoto[] {
+  const root = asRecord(response);
+  return records(Array.isArray(response) ? response : root?.data ?? root?.items).flatMap((row) => {
+    const id = text(row.id);
+    const fileUrl = text(row.downloadPath);
+    if (!id || !fileUrl || row.stage !== "REPAIRS" || row.presentationId !== presentationId || row.status !== "stored") return [];
+    return [{ id, fileUrl, createdAt: text(row.createdAt), uploadedByName: text(row.uploadedByName) }];
+  });
+}
+
+export function adaptRepairTerm(value: unknown): RepairTerm | null {
+  const row = asRecord(value);
+  const payload = asRecord(row?.payload);
+  const documentId = text(row?.documentId);
+  const issuedAt = text(row?.issuedAt);
+  const dueAt = text(payload?.dueAt);
+  if (row?.documentType !== REPAIR_TERM_TYPE || !documentId || !issuedAt || !dueAt) return null;
+  return { documentId, issuedAt, dueAt, presentedAt: text(payload?.presentedAt) };
+}
+
+// O termo não diz de qual obrigação é: só vale para esta se o prazo e a apresentação guardados forem os dela.
+export function termMatches(term: RepairTerm, item: PresentationItem): boolean {
+  return term.dueAt === item.dueAt && term.presentedAt === item.presentedAt;
+}
+
+export const NO_ANSWER = "A resposta do servidor não chegou. O que você preencheu continua aqui: tente de novo. Se o ato já tiver sido registrado, ele não se repete.";
+const REFUSALS: Record<string, string> = {
+  presentation_version_conflict: "Outra pessoa alterou este registro. Atualize a lista e corrija de novo.",
+  presentation_closed: "Esta apresentação já foi encerrada. Atualize a lista.",
+  presentation_not_found: "Registro não encontrado.",
+  invalid_act_reason: "Escreva o motivo, com até 500 caracteres.",
+  invalid_void_reason: "Escreva o motivo da anulação, com até 500 caracteres.",
+  invalid_presentation_proof: "O comprovante não está armazenado para este ato. Anexe o arquivo de novo.",
+  invalid_act_date: "A data do ato não foi aceita. Confira o relógio do computador e tente de novo.",
+  invalid_correction_reason: "O motivo da correção precisa ter de 5 a 500 caracteres.",
+  invalid_due_at: "Informe um novo prazo válido.",
+  invalid_expected_version: "Não foi possível montar o pedido. Atualize a lista e tente de novo.",
+  invalid_correction_patch: "Não foi possível montar o pedido. Atualize a lista e tente de novo.",
+  invalid_uuid: "Não foi possível montar o pedido. Atualize a lista e tente de novo.",
+  personal_data_permission_required: "O seu perfil não pode alterar dados pessoais.",
+  screen_permission_required: "O seu acesso não inclui esta parte do sistema. Peça ao administrador.",
+  authentication_required: "A sua sessão terminou. Entre de novo.",
+  scope_reader_unavailable: "O servidor não conseguiu conferir o seu acesso agora. Tente de novo.",
+};
+
+/** A recusa em português; sem resposta (ou falha do servidor) a frase diz que dá para tentar de novo sem repetir o ato. */
+export function presentationErrorText(error: unknown): string {
+  if (!(error instanceof ApiError)) return NO_ANSWER;
+  const known = error.reason ? REFUSALS[error.reason] : undefined;
+  if (known) return known;
+  if (error.status >= 500) return NO_ANSWER;
+  if (error.status === 401) return "A sua sessão terminou. Entre de novo.";
+  if (error.status === 403) return "O seu perfil não pode registrar esta ação.";
+  if (error.status === 404) return "Registro não encontrado.";
+  return "O servidor recusou o pedido. Atualize a lista e tente de novo.";
+}
+
+export function isUnanswered(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500;
+}
+
+export function isAccessRefusal(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+}
