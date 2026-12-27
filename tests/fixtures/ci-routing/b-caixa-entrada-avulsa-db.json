@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-caixa-entrada-avulsa-db.test.ts",
+  "destination": "postgres",
+  "reason": "Prova escrita, estorno e leitores da entrada avulsa em sessões e organizações de teste próprias."
+}

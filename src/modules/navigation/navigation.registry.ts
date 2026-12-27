@@ -684,6 +684,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       // B-PAGINA-DO-CAIXA F1 — movimento do dia e histórico; na F2 saem daqui e entram só no patios.cash.
       "GET /api/v1/yard-cash-sessions/movements",
       "GET /api/v1/yard-cash-sessions/history",
+      "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
+      "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
       "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
       "GET /api/v1/yard-cash-sessions/cash-outs/pending",
       "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",

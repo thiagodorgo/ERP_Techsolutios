@@ -337,3 +337,23 @@ for (const caso of ["sem pátio", "outro pátio"] as const) {
     assert.deepEqual([org.cash.totalBalance, org.cash.accountCount, "consolidated" in org.cash], [1150, 1, false]);
   });
 }
+
+test("T-05 · entrada avulsa e estorno afetam o saldo e ficam fora do resumo de recebimentos", () => {
+  const competencia = deriveCompetencia(NOW);
+  const receipt = { direction: "in", amount: 30, competencia, paymentMethod: "pix" };
+  const supply = { direction: "in", amount: 50, competencia, paymentMethod: "cash", drawerSupply: true };
+  const counter = { ...supply, direction: "out" };
+  const summary = (entries: EntryRow[], inflow: number, outflow: number) => computeFinancialSummary({
+    titles: [], entries, cheques: [], accounts: [{ openingBalance: 10, inflow, outflow }], currency: "BRL", now: NOW,
+  });
+  const baseline = summary([receipt], 30, 0);
+  const supplied = summary([receipt, supply], 80, 0);
+  const reversed = summary([receipt, supply, counter], 80, 50);
+  for (const current of [supplied, reversed]) {
+    assert.deepEqual(current.settledThisMonth, baseline.settledThisMonth);
+    assert.deepEqual(current.cashFlow, baseline.cashFlow);
+    assert.deepEqual(current.settledByPaymentMethod, baseline.settledByPaymentMethod);
+  }
+  assert.equal(supplied.cash.totalBalance, baseline.cash.totalBalance + 50);
+  assert.equal(reversed.cash.totalBalance, baseline.cash.totalBalance);
+});

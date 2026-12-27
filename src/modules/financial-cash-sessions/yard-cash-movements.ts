@@ -1,7 +1,8 @@
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import type { CashSessionTransaction } from "./financial-cash-session.repository.js";
-import type { FinancialCashSessionActor, YardCashMovementKind } from "./financial-cash-session.types.js";
+import { mayReverseCashIn } from "./cash-in.service.js";
+import type { CashInDisplay, CashInMovement, FinancialCashSessionActor, YardCashMovementKind } from "./financial-cash-session.types.js";
 
 /**
  * B-PAGINA-DO-CAIXA F1 — leitura do pedido e montagem da resposta das duas rotas do dia (movimento e histórico).
@@ -124,6 +125,7 @@ export type YardCashMovementItem = {
   readonly processId: string | null;
   readonly receiptId: string | null;
   readonly vehicle: { readonly plate: string; readonly model: string | null } | null;
+  readonly cashIn?: CashInDisplay;
   readonly cashOutRequestId?: string;
   readonly cashOutKind?: string;
   readonly destination?: string;
@@ -156,6 +158,19 @@ export type YardCashHistoryItem = {
   readonly otherOutflow: string;
   readonly previousCounted: string | null;
 };
+
+export function displayCashIn(supply: CashInMovement, actor: FinancialCashSessionActor, registeredBy: string): CashInDisplay {
+  const { id, reason, broughtBy, reversal, reversed, reconciled } = supply;
+  return {
+    id, reason, broughtBy, registeredBy, reversed, reversal,
+    canReverse: !reversal && !reversed && supply.open && !reconciled
+      && actor.permissions.includes("charging:cash_out") && !actor.deniedPermissions?.includes("charging:cash_out")
+      && mayReverseCashIn(actor, supply.requestedBy),
+    ...(!reversal && reconciled ? {
+      reverseUnavailableReason: "Este lançamento já foi conferido com o banco. Desfaça a conciliação antes de estornar.",
+    } : {}),
+  };
+}
 
 export async function mountMovements(
   ctx: CashSessionTransaction,
@@ -195,6 +210,7 @@ export async function mountMovements(
           cashOutRequestId: row.cashOutRequestId, cashOutKind: row.cashOutKind, destination: row.destination,
           registeredBy: nameOf(row.requestedBy ?? row.createdBy),
         }),
+        ...(row.cashIn === undefined ? {} : { cashIn: displayCashIn(row.cashIn, actor, nameOf(row.createdBy)) }),
         inDrawer: row.inDrawer,
         paidOn: row.paidOn?.toISOString() ?? null,
         processId: row.kind === "settlement" && showVehicle ? row.processId : null,

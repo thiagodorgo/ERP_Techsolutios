@@ -24,7 +24,10 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
       }),
       this.client.financialEntry.findMany({
         where: { tenant_id: tenantId, deleted_at: null, ...(yardIds !== undefined ? { yard_id: { in: [...yardIds] } } : {}) },
-        select: { direction: true, amount: true, competencia: true, payment_method: true },
+        select: {
+          id: true, direction: true, amount: true, competencia: true, payment_method: true,
+          reversal_of: true, cash_out_request: { select: { kind: true } },
+        },
       }),
       this.client.cheque.findMany({
         where: { tenant_id: tenantId, deleted_at: null, ...(yardIds !== undefined ? { yard_id: { in: [...yardIds] } } : {}) },
@@ -75,9 +78,16 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
       createdAt: title.created_at,
     }));
 
+    const supplyIds = new Set(entries.filter((entry) => entry.cash_out_request?.kind === "supply").map((entry) => entry.id));
     const result = computeFinancialSummary({
       titles: titleRows,
-      entries: entries.map((entry) => ({ direction: entry.direction, amount: Number(entry.amount), competencia: entry.competencia, paymentMethod: entry.payment_method })),
+      entries: entries.map((entry) => ({
+        direction: entry.direction,
+        amount: Number(entry.amount),
+        competencia: entry.competencia,
+        paymentMethod: entry.payment_method,
+        drawerSupply: supplyIds.has(entry.id) || (entry.reversal_of !== null && supplyIds.has(entry.reversal_of)),
+      })),
       cheques: cheques.map((cheque) => ({
         direction: cheque.direction,
         status: cheque.status,

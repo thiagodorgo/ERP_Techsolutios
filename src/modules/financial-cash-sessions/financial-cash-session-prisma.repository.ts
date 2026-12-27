@@ -9,7 +9,7 @@ import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { effectiveCashOutLimit, type CashOutLimitTransaction, type CashOutLimitUow } from "./cash-out-limit.js";
-import type { CashOutPaymentTransaction, CashOutPaymentUow, CashOutResult, CashOutReviewRecord } from "./cash-out-payment.service.js";
+import type { CashInRecord, CashOutPaymentTransaction, CashOutPaymentUow, CashOutResult, CashOutReviewRecord } from "./cash-out-payment.service.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { linkedYardIdsTx } from "../financial-entries/financial-entry-prisma.repository.js";
@@ -32,7 +32,9 @@ export class PrismaFinancialCashSessionUow implements FinancialCashSessionUow {
   }
 }
 
-/** A saída e o lançamento usam o mesmo callback RLS e, portanto, o mesmo commit. */
+const cashOutKinds = ["expense", "withdrawal"];
+
+/** O pedido do caixa e o lançamento usam o mesmo callback RLS e o mesmo commit. */
 export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -40,6 +42,54 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
     const attempt = () => withTenantRls(this.prisma, tenantId, async (tx) => {
       const cash = new PrismaCashSessionRepository(tx).context();
       const fin = createFinancialUowContextForTx(tx, tenantId, this.prisma);
+      async function createDrawerEntry(
+        tenant: string, session: FinancialCashSession, user: string, requestId: string, now: Date,
+        amountCents: number, description: string, direction: "in" | "out",
+      ): Promise<string> {
+        const period = deriveCompetencia(now);
+        await fin.assertPeriodOpenShared(period, periodClosedError);
+        const accounts = await fin.reserveLedgerAccounts([session.accountId]);
+        if (!accounts[0].is_active) throw accountInactiveError();
+        if (accounts[0].currency !== "BRL") throw currencyMismatchError();
+        const entry = await fin.entries.create({
+          tenantId: tenant, accountId: session.accountId, yardId: session.yardId, cashOutRequestId: requestId,
+          reserved: { cashSessionId: session.id, accountsReserved: true }, direction,
+          amount: amountCents / 100, currency: "BRL", paymentMethod: "cash", occurredAt: now,
+          competencia: period, description, createdBy: user, updatedBy: user,
+        });
+        return entry.id;
+      }
+
+      async function reverseDrawerEntry(
+        tenant: string, session: FinancialCashSession, requestId: string, entryId: string,
+        user: string, reason: string, now: Date, originalDirection: "in" | "out",
+      ): Promise<string> {
+        const period = deriveCompetencia(now);
+        await fin.assertPeriodOpenShared(period, periodClosedError);
+        const entry = await fin.entries.findByIdForUpdate(tenant, entryId);
+        if (!entry || entry.cashOutRequestId !== requestId || entry.accountId !== session.accountId ||
+            entry.yardId !== session.yardId || entry.direction !== originalDirection || entry.paymentMethod !== "cash" || entry.deletedAt != null) {
+          throw new FinancialCashSessionError(409, "cash_out_entry_mismatch", originalDirection === "out" ? "O lançamento não pertence à saída." : "O lançamento não pertence à entrada avulsa.");
+        }
+        if (entry.cashSessionId !== session.id || session.status !== "open") throw new FinancialCashSessionError(409, "cash_session_closed", "O caixa original não está aberto."); // CASH_OUT_REVERSE_OPEN_SESSION
+        await fin.reserveLedgerAccounts([session.accountId]);
+        const { counter } = await reverseEntryInUnit(fin, {
+          tenantId: tenant, userId: user, entryId, occurredAt: now, competencia: period,
+          description: `Estorno de ${entryId}. Motivo: ${reason}`,
+          undo: { reason }, reserved: { cashSessionId: session.id, accountsReserved: true },
+        });
+        return counter.id;
+      }
+
+      async function findDrawerRequestForUpdate(tenant: string, requestId: string, kinds: readonly string[]) {
+        const rows = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM cash_out_requests WHERE tenant_id = ${tenant}::uuid AND id = ${requestId}::uuid
+            AND kind IN (${Prisma.join(kinds)}) AND deleted_at IS NULL FOR UPDATE
+        `;
+        if (rows.length !== 1) return undefined;
+        return tx.cashOutRequest.findUnique({ where: { tenant_id_id: { tenant_id: tenant, id: requestId } } });
+      }
+
       const ctx: CashOutPaymentTransaction = {
         lockCashOutLimit: (tenant) => acquireNamedLockExclusive(tx, `cash_out_limit:${tenant}`),
         findOpenForUpdate: cash.findOpenForUpdate,
@@ -63,16 +113,24 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
           return { rows: rows.map(cashOutReviewRecord), total };
         },
         findCashOutById: async (tenant, requestId) => {
-          const row = await tx.cashOutRequest.findFirst({ where: { tenant_id: tenant, id: requestId, deleted_at: null } });
+          const row = await tx.cashOutRequest.findFirst({
+            where: { tenant_id: tenant, id: requestId, kind: { in: cashOutKinds }, deleted_at: null },
+          });
           return row ? cashOutReviewRecord(row) : undefined;
         },
         findCashOutForUpdate: async (tenant, requestId) => {
-          const rows = await tx.$queryRaw<Array<{ id: string }>>`
-            SELECT id FROM cash_out_requests WHERE tenant_id = ${tenant}::uuid AND id = ${requestId}::uuid AND deleted_at IS NULL FOR UPDATE
-          `;
-          if (rows.length !== 1) return undefined;
-          const row = await tx.cashOutRequest.findUnique({ where: { tenant_id_id: { tenant_id: tenant, id: requestId } } });
+          const row = await findDrawerRequestForUpdate(tenant, requestId, cashOutKinds);
           return row ? cashOutReviewRecord(row) : undefined;
+        },
+        findCashInById: async (tenant, requestId) => {
+          const row = await tx.cashOutRequest.findFirst({
+            where: { tenant_id: tenant, id: requestId, kind: "supply", deleted_at: null },
+          });
+          return row ? cashInRecord(row) : undefined;
+        },
+        findCashInForUpdate: async (tenant, requestId) => {
+          const row = await findDrawerRequestForUpdate(tenant, requestId, ["supply"]);
+          return row ? cashInRecord(row) : undefined;
         },
         receiptForReview: async (tenant, session, user, receipt, requestId) => {
           const rows = await tx.$queryRaw<Array<{ id: string }>>`
@@ -95,7 +153,7 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
         },
         findCashOutByClientAction: async (tenant, action) => {
           const row = await tx.cashOutRequest.findFirst({ where: { tenant_id: tenant, client_action_id: action, deleted_at: null } });
-          return row ? cashOutResult(row) : undefined;
+          return row ? { ...cashOutResult(row), kind: row.kind } : undefined;
         },
         receiptAvailable: async (tenant, session, user, receipt) => {
           const attachments = await tx.$queryRaw<Array<{ id: string }>>`
@@ -114,7 +172,7 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
           const rows = await tx.$queryRaw<Array<{ cents: bigint }>>`
             SELECT COALESCE(SUM(amount) * 100, 0)::bigint AS cents FROM cash_out_requests
              WHERE tenant_id = ${tenant}::uuid AND yard_id = ${yard}::uuid
-               AND deleted_at IS NULL
+               AND kind IN ('expense', 'withdrawal') AND deleted_at IS NULL
                AND ((status = 'pending' AND requested_at >= ${start} AND requested_at < ${end})
                  OR (status = 'paid' AND COALESCE(approved_at, requested_at) >= ${start}
                      AND COALESCE(approved_at, requested_at) < ${end}))
@@ -130,37 +188,23 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
           } });
           return cashOutResult(row);
         },
-        createCashOutEntry: async (tenant, session, user, input, requestId, now) => {
-          const period = deriveCompetencia(now);
-          await fin.assertPeriodOpenShared(period, periodClosedError);
-          const accounts = await fin.reserveLedgerAccounts([session.accountId]);
-          if (!accounts[0].is_active) throw accountInactiveError();
-          if (accounts[0].currency !== "BRL") throw currencyMismatchError();
-          const entry = await fin.entries.create({
-            tenantId: tenant, accountId: session.accountId, yardId: session.yardId, cashOutRequestId: requestId,
-            reserved: { cashSessionId: session.id, accountsReserved: true }, direction: "out",
-            amount: input.amountCents / 100, currency: "BRL", paymentMethod: "cash", occurredAt: now,
-            competencia: period, description: input.description ?? input.destination, createdBy: user, updatedBy: user,
-          });
-          return entry.id;
+        createCashIn: async (tenant, session, user, input, requestedAt) => {
+          const row = await tx.cashOutRequest.create({ data: {
+            tenant_id: tenant, yard_id: session.yardId, cash_session_id: session.id,
+            kind: "supply", amount: (input.amountCents / 100).toFixed(2), destination: input.reason,
+            responsible_name: input.broughtBy, status: "registered", requested_at: requestedAt,
+            requested_by: user, client_action_id: input.clientActionId,
+          } });
+          return cashOutResult(row);
         },
-        reverseCashOutEntry: async (tenant, session, requestId, entryId, user, reason, now) => {
-          const period = deriveCompetencia(now);
-          await fin.assertPeriodOpenShared(period, periodClosedError);
-          const entry = await fin.entries.findByIdForUpdate(tenant, entryId);
-          if (!entry || entry.cashOutRequestId !== requestId || entry.accountId !== session.accountId ||
-              entry.yardId !== session.yardId || entry.direction !== "out" || entry.paymentMethod !== "cash" || entry.deletedAt != null) {
-            throw new FinancialCashSessionError(409, "cash_out_entry_mismatch", "O lançamento não pertence à saída.");
-          }
-          if (entry.cashSessionId !== session.id || session.status !== "open") throw new FinancialCashSessionError(409, "cash_session_closed", "O caixa original não está aberto."); // CASH_OUT_REVERSE_OPEN_SESSION
-          await fin.reserveLedgerAccounts([session.accountId]);
-          const { counter } = await reverseEntryInUnit(fin, {
-            tenantId: tenant, userId: user, entryId, occurredAt: now, competencia: period,
-            description: `Estorno de ${entryId}. Motivo: ${reason}`,
-            undo: { reason }, reserved: { cashSessionId: session.id, accountsReserved: true },
-          });
-          return counter.id;
-        },
+        createCashOutEntry: (tenant, session, user, input, requestId, now) =>
+          createDrawerEntry(tenant, session, user, requestId, now, input.amountCents, input.description ?? input.destination, "out"),
+        createCashInEntry: (tenant, session, user, input, requestId, now) =>
+          createDrawerEntry(tenant, session, user, requestId, now, input.amountCents, `Entrada avulsa no caixa: ${input.reason}`, "in"),
+        reverseCashOutEntry: (tenant, session, requestId, entryId, user, reason, now) =>
+          reverseDrawerEntry(tenant, session, requestId, entryId, user, reason, now, "out"),
+        reverseCashInEntry: (tenant, session, requestId, entryId, user, reason, now) =>
+          reverseDrawerEntry(tenant, session, requestId, entryId, user, reason, now, "in"),
         markCashOutReversed: async (tenant, requestId, entryId) => {
           const updated = await tx.cashOutRequest.updateMany({
             where: { tenant_id: tenant, id: requestId, entry_id: entryId, status: "paid", deleted_at: null },
@@ -219,6 +263,10 @@ function cashOutReviewRecord(row: CashOutRequest): CashOutReviewRecord {
       ...(row.receipt_id ? { receipt: row.receipt_id } : {}),
     },
   };
+}
+
+function cashInRecord(row: CashOutRequest): CashInRecord {
+  return { ...cashOutResult(row), cashSessionId: row.cash_session_id, yardId: row.yard_id, requestedBy: row.requested_by };
 }
 
 function cashOutResult(row: { id: string; status: string; entry_id: string | null; requested_by: string; cash_session_id: string }): CashOutResult {
@@ -408,13 +456,15 @@ class PrismaCashSessionRepository {
                  COALESCE(e.created_by::text, '') AS created_by,
                  cor.id::text AS cash_out_request_id, cor.kind AS cash_out_kind, cor.destination,
                  cor.requested_by::text AS requested_by, cor.receipt_id::text AS cash_out_receipt_id,
+                 ${CASH_IN_DISPLAY_COLUMNS},
                  CASE
                    WHEN e.direction = 'out' AND e.reversal_of IS NULL THEN 'other_out'
                    WHEN ${IS_SETTLEMENT} THEN 'settlement'
                    ELSE 'other'
                  END AS origin
             ${CASH_ENTRIES}
-            LEFT JOIN cash_out_requests cor ON cor.tenant_id = e.tenant_id AND cor.id = e.cash_out_request_id AND cor.entry_id = e.id AND cor.deleted_at IS NULL
+            LEFT JOIN cash_out_requests cor ON cor.tenant_id = e.tenant_id AND cor.id = e.cash_out_request_id AND cor.entry_id = e.id AND cor.deleted_at IS NULL AND cor.kind IN ('expense', 'withdrawal')
+            ${CASH_IN_DISPLAY_JOINS}
            WHERE e.tenant_id = ${tenantId}::uuid AND e.cash_session_id = ${cashSessionId}::uuid
              AND e.payment_method = 'cash' AND e.deleted_at IS NULL
            ORDER BY e.occurred_at, e.id
@@ -425,7 +475,7 @@ class PrismaCashSessionRepository {
           amountCents: row.amount_cents,
           occurredAt: row.occurred_at,
           createdBy: row.created_by,
-          ...cashOutDisplay(row),
+          ...cashRequestDisplay(row),
           origin: row.origin === "settlement" ? ("settlement" as const) : row.origin === "other_out" ? ("other_out" as const) : ("other" as const),
         }));
       },
@@ -484,6 +534,7 @@ class PrismaCashSessionRepository {
                  COALESCE(e.created_by::text, '') AS created_by,
                  cor.id::text AS cash_out_request_id, cor.kind AS cash_out_kind, cor.destination,
                  cor.requested_by::text AS requested_by, cor.receipt_id::text AS cash_out_receipt_id,
+                 ${CASH_IN_DISPLAY_COLUMNS},
                  CASE
                    WHEN ims.id IS NOT NULL THEN 'settlement'
                    WHEN sr.id IS NOT NULL THEN 'reversal'
@@ -497,7 +548,7 @@ class PrismaCashSessionRepository {
                  p.yard_id::text AS process_yard_id,
                  p.vehicle_plate AS plate,
                  p.vehicle_model AS model
-            ${movementRows(tenantId, yardIds, start, end)}
+            ${movementRows(tenantId, yardIds, start, end, CASH_IN_DISPLAY_JOINS)}
             ${methodFilter}
             ${searchFilter}
            ORDER BY e.created_at DESC, e.id DESC
@@ -675,6 +726,14 @@ type OtherOpenSessionSqlRow = {
 type CashOutDisplaySqlRow = {
   cash_out_request_id: string | null; cash_out_kind: string | null; destination: string | null;
   requested_by: string | null; cash_out_receipt_id: string | null;
+  cash_in_id: string | null;
+  cash_in_reason: string | null;
+  cash_in_brought_by: string | null;
+  cash_in_requested_by: string | null;
+  cash_in_reversed: boolean;
+  cash_in_reversal: boolean;
+  cash_in_open: boolean;
+  cash_in_reconciled: boolean;
 };
 
 type CounterReceiptSqlRow = CashOutDisplaySqlRow & {
@@ -719,12 +778,20 @@ type ClosedCashSessionSqlRow = {
   previous_counted_cents: bigint | null;
 };
 
-function cashOutDisplay(row: CashOutDisplaySqlRow) {
-  if (row.cash_out_request_id == null) return {};
-  return {
+function cashRequestDisplay(row: CashOutDisplaySqlRow) {
+  const cashOut = row.cash_out_request_id == null ? {} : {
     cashOutRequestId: row.cash_out_request_id, cashOutKind: row.cash_out_kind ?? undefined,
     destination: row.destination ?? undefined, requestedBy: row.requested_by ?? undefined,
     cashOutReceiptId: row.cash_out_receipt_id ?? undefined,
+  };
+  if (row.cash_in_id == null || row.cash_in_reason == null || row.cash_in_brought_by == null || row.cash_in_requested_by == null) return cashOut;
+  return {
+    ...cashOut,
+    cashIn: {
+      id: row.cash_in_id, reason: row.cash_in_reason, broughtBy: row.cash_in_brought_by,
+      requestedBy: row.cash_in_requested_by, reversed: row.cash_in_reversed, reversal: row.cash_in_reversal,
+      open: row.cash_in_open, reconciled: row.cash_in_reconciled,
+    },
   };
 }
 
@@ -736,7 +803,7 @@ function mapMovementRow(row: MovementSqlRow): YardCashMovementRow {
     method: row.method,
     amountCents: row.amount_cents,
     createdBy: row.created_by,
-    ...cashOutDisplay(row),
+    ...cashRequestDisplay(row),
     kind: row.kind as YardCashMovementRow["kind"],
     inDrawer: row.in_drawer,
     paidOn: row.paid_on,
@@ -777,15 +844,33 @@ function dayRows(start: Date, end: Date): Prisma.Sql {
   return DAY_ROWS;
 }
 
+const CASH_IN_DISPLAY_COLUMNS = Prisma.sql`
+  cin.id::text AS cash_in_id, cin.destination AS cash_in_reason, cin.responsible_name AS cash_in_brought_by,
+  cin.requested_by::text AS cash_in_requested_by, COALESCE(cin.status = 'cancelled', false) AS cash_in_reversed,
+  (e.reversal_of IS NOT NULL) AS cash_in_reversal, COALESCE(cin_session.status = 'open', false) AS cash_in_open,
+  COALESCE(cin_original.reconciled, e.reconciled) AS cash_in_reconciled
+`;
+
+const CASH_IN_DISPLAY_JOINS = Prisma.sql`
+  LEFT JOIN financial_entries cin_original ON cin_original.tenant_id = e.tenant_id AND cin_original.id = e.reversal_of
+    AND cin_original.cash_session_id = e.cash_session_id AND cin_original.deleted_at IS NULL
+  LEFT JOIN cash_out_requests cin ON cin.tenant_id = e.tenant_id
+    AND cin.id = COALESCE(e.cash_out_request_id, cin_original.cash_out_request_id)
+    AND cin.entry_id = COALESCE(cin_original.id, e.id) AND cin.cash_session_id = e.cash_session_id
+    AND cin.kind = 'supply' AND cin.deleted_at IS NULL
+  LEFT JOIN financial_cash_sessions cin_session ON cin_session.tenant_id = cin.tenant_id AND cin_session.id = cin.cash_session_id
+`;
+
 /** B-PAGINA-DO-CAIXA F1 — o FROM comum do movimento do dia: quitações (ims), estornos (sr) e o resto em dinheiro. */
-function movementRows(tenantId: string, yardIds: readonly string[] | null, start: Date, end: Date): Prisma.Sql {
+function movementRows(tenantId: string, yardIds: readonly string[] | null, start: Date, end: Date, displayJoins = Prisma.empty): Prisma.Sql {
   const yardFilter = yardIds === null ? Prisma.empty : Prisma.sql`AND e.yard_id = ANY(${uuidList(yardIds)}::uuid[]) -- MOVEMENTS_YARD_FILTER`;
   return Prisma.sql`
             FROM financial_entries e
             LEFT JOIN impound_manual_settlements ims ON ims.tenant_id = e.tenant_id AND ims.entry_id = e.id
             LEFT JOIN impound_settlement_reversals sr ON sr.tenant_id = e.tenant_id AND sr.counter_entry_id = e.id
             LEFT JOIN impound_processes p ON p.tenant_id = e.tenant_id AND p.id = COALESCE(ims.process_id, sr.process_id)
-            LEFT JOIN cash_out_requests cor ON cor.tenant_id = e.tenant_id AND cor.id = e.cash_out_request_id AND cor.entry_id = e.id AND cor.deleted_at IS NULL
+            LEFT JOIN cash_out_requests cor ON cor.tenant_id = e.tenant_id AND cor.id = e.cash_out_request_id AND cor.entry_id = e.id AND cor.deleted_at IS NULL AND cor.kind IN ('expense', 'withdrawal')
+            ${displayJoins}
            WHERE e.tenant_id = ${tenantId}::uuid
              ${yardFilter}
              AND ${dayRows(start, end)}

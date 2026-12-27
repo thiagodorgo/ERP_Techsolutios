@@ -9429,7 +9429,7 @@ model CashOutRequest {
   tenant_id       String    @db.Uuid
   yard_id         String    @db.Uuid
   cash_session_id String    @db.Uuid
-  kind            String
+  kind            String    // expense | withdrawal | supply (entrada avulsa na gaveta)
   amount          Decimal   @db.Decimal(12, 2)
   destination     String    @db.VarChar(200)
   responsible_name String?  @db.VarChar(120)
