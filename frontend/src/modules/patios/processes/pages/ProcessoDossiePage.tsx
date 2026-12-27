@@ -481,7 +481,7 @@ export function ProcessoDossiePage() {
   }
 
   return (
-    <section className="page-stack work-orders-page">
+    <section className="page-stack work-orders-page dossie-ficha">
       {backLink}
 
       {/* Carregando: nada lido ainda (nem ficha, nem erro, nem 403/404) — esqueleto, nenhum dado inventado. */}

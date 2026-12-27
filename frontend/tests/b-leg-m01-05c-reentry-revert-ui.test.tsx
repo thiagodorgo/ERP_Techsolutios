@@ -2,6 +2,7 @@
 // do mesmo cartão; a reentrada só aparece com `impound:create` E `impound:transition`, só nos 3 estados de saída, e em 201
 // abre o dossiê do processo novo. Contêiner real, rede dublada no contrato do servidor.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
@@ -361,4 +362,25 @@ test("P-FICHA-REENTRAR-COM-RETORNO: sem liberação em curso, o quadro diz se el
       }
     }
   }
+});
+
+// P-FICHA-PROCESSO-ESTOURA-LARGURA-390: a medida em 390px é a do navegador; aqui fica presa a causa (grade sem minmax e
+// colunas fixas no próprio elemento, que nenhuma regra de tela estreita alcança).
+test("P-FICHA-PROCESSO-ESTOURA-LARGURA-390: nas 3 aparências, as colunas da ficha obedecem à largura da tela", async () => {
+  for (const appearance of ["A", "B", "C"] as const) {
+    seed(["impound:read"]);
+    resetNet({ status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa" });
+    const view = await mount({ appearance });
+    try {
+      assert.ok(elements(view.container, (el) => (el.getAttribute("class") ?? "").split(" ").includes("dossie-ficha"))[0], appearance);
+      const fixed = elements(view.container, (el) => /^(pat-kpi-row|pat-ab-detail-grid|dossie-ficha)/.test(el.getAttribute("class") ?? "") && Boolean((propsOf(el).style as { gridTemplateColumns?: string } | undefined)?.gridTemplateColumns));
+      assert.deepEqual(fixed.map((el) => el.getAttribute("class")), [], `${appearance}: colunas presas no elemento`);
+    } finally {
+      await view.unmount();
+    }
+  }
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(css, /\n\.dossie-ficha,\n\.dossie-ficha \.page-stack \{\n  grid-template-columns: minmax\(0, 1fr\);/);
+  const narrow = css.slice(css.indexOf("P-FICHA-PROCESSO-ESTOURA-LARGURA-390")).split("@media (max-width: 760px) {")[1]!.split("\n}")[0]!;
+  for (const part of ["__mesa", ".pat-kpi-row--4", ".pat-kpi-row--5", ".pat-page-header__lead", ".ui-tabs"]) assert.ok(narrow.includes(part), part);
 });

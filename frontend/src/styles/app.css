@@ -9351,6 +9351,51 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
   overflow-wrap: anywhere;
   text-overflow: clip;
 }
+/* fim B-LEG-M03-03e */
+
+/* P-FICHA-PROCESSO-ESTOURA-LARGURA-390 — ficha do processo em tela estreita: uma coluna, nada passa da borda */
+.dossie-ficha,
+.dossie-ficha .page-stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dossie-ficha__mesa {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 14px;
+  align-items: start;
+}
+.pat-ab-detail-grid.dossie-ficha__perfil {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 760px) {
+  .dossie-ficha .dossie-ficha__mesa,
+  .dossie-ficha .pat-ab-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dossie-ficha .pat-kpi-row--4,
+  .dossie-ficha .pat-kpi-row--5,
+  .dossie-ficha .pat-kpi-row--6 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dossie-ficha .m03-guia-debitos .pat-kpi-row--6 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dossie-ficha .pat-page-header__lead {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .dossie-ficha .pat-page-header__actions {
+    flex-shrink: 1;
+  }
+  .dossie-ficha .ui-tabs,
+  .dossie-ficha .pat-pager__nav,
+  .dossie-ficha .ui-card__header {
+    flex-wrap: wrap;
+  }
+  .dossie-ficha .work-orders-actions {
+    justify-content: flex-start;
+  }
+}
 
 /* B-LEG-M08-05b — Notificações e AR (referência `notificacoes-ar-3opcoes.reference.html`): as 3 aparências, o painel
    de envios com AR, o modal da carta e a seção do dossiê. Só classes nt-*, só tokens (nenhum hex novo). */

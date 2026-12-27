@@ -101,7 +101,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     <div data-aparencia="C" className="page-stack">
       {header}
       {banners}
-      <div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
+      <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-escalated)" iconBg="var(--surface-panel-muted)" value={active.length} label="Restrições ativas" hint="registradas no sistema" onClick={() => setOpen("restricoes")} pressed={open === "restricoes"} />
         <KpiStatCard
           icon={Camera}
@@ -117,7 +117,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
         <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => setOpen("linha")} pressed={open === "linha"} />
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 300px", gap: 14, alignItems: "start" }}>
+      <div className="dossie-ficha__mesa">
         <Card title="Seções da ficha">
           <table className="pat-ab-table">
             <colgroup>
