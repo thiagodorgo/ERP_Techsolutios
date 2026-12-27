@@ -28,6 +28,27 @@ test("rejeita campos invalidos sem arredondar valores", () => {
   ]) assert.throws(() => parseCashOut({ ...base, ...patch }));
 });
 
+test("T-DEST-01 aceita destino que chega a 200 caracteres após normalizar os espaços", () => {
+  const prefix = "A".repeat(198);
+  const destination = `${prefix}    B`;
+  const normalized = `${prefix} B`;
+
+  for (const fields of [
+    { kind: "expense", description: "Material", receipt },
+    { kind: "withdrawal", responsible_name: "Pessoa" },
+  ]) {
+    const result = parseCashOut({ ...fields, amount: "12.34", destination, client_action_id: action });
+    assert.equal(result.destination, normalized);
+  }
+});
+
+test("rejeita destino normalizado acima de 200 ou abaixo de 3 caracteres", () => {
+  const base = { kind: "withdrawal", amount: "12.34", responsible_name: "Pessoa", client_action_id: action };
+  for (const destination of [`${"A".repeat(199)}    B`, "  AB  "]) {
+    assert.throws(() => parseCashOut({ ...base, destination }), { reason: "cash_out_invalid" });
+  }
+});
+
 test("normaliza grafia do destino para a soma diaria", () => {
   assert.equal(normalizeDestinationKey("  MERCADO   Central  "), "mercado central");
 });

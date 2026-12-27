@@ -91,11 +91,17 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   // Duas contas do mesmo pátio: a soma diária deve serializar além da trava da sessão.
   const session3Account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa 3" } });
   const session3 = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: session3Account.id, opening_amount: 100, opened_by: org.userId } });
+  const destinationPrefix = "A".repeat(198);
   const split = await Promise.all([
-    service.register(actor, session2.id, withdrawal("10.00", "Mercado   Central")),
+    service.register(actor, session2.id, withdrawal("10.00", `${destinationPrefix}    B`)),
     service.register(actor, session3.id, withdrawal("10.00", "Outro destino")),
   ]);
   assert.deepEqual(split.map((x) => x.status).sort(), ["paid", "pending"]);
+  const savedDestination = await admin.cashOutRequest.findUniqueOrThrow({
+    where: { tenant_id_id: { tenant_id: org.tenantId, id: split[0].id } },
+    select: { destination: true },
+  });
+  assert.equal(savedDestination.destination, `${destinationPrefix} B`);
 
   // Pedido de ontem, aprovado hoje, integra a soma de pagamentos de hoje.
   const waiting = split.find((item) => item.status === "pending");
