@@ -86,10 +86,36 @@ function integer(value: unknown, field: string): number {
   return value as number;
 }
 
+// Vigência da tarifa (D-DONO-1612-M05-11-TARIFA-STRIPE): só timestamp ISO 8601 com fuso explícito
+// (Z ou ±HH:MM). `new Date(value)` direto é frouxo: aceita "12/01/2026" como 1º de dezembro no fuso
+// do servidor (ambíguo DD/MM vs MM/DD e dependente do TZ do host) e rola "2026-02-30" para 02/03,
+// gravando versão vigente num instante que ninguém pediu. Dinheiro: a vigência seleciona a tarifa
+// cobrada, então a data civil tem de ser real e o instante, inequívoco, ANTES de qualquer conversão.
+const ISO_TIMESTAMP_EXPLICIT_ZONE =
+  /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<fraction>\d+))?(?<zone>Z|(?<sign>[+-])(?<offsetHour>\d{2}):(?<offsetMinute>\d{2}))$/;
+
 function date(value: unknown, field: string): Date {
-  const parsed = typeof value === "string" ? new Date(value) : null;
-  if (!parsed || Number.isNaN(parsed.getTime())) throw new ProviderTariffError("provider_tariff_invalid", `${field} must be an ISO timestamp.`);
-  return parsed;
+  const groups = typeof value === "string" ? ISO_TIMESTAMP_EXPLICIT_ZONE.exec(value)?.groups : undefined;
+  if (!groups) throw new ProviderTariffError("provider_tariff_invalid", `${field} must be an ISO 8601 timestamp with an explicit timezone (Z or ±HH:MM).`);
+  const year = Number(groups.year);
+  const month = Number(groups.month);
+  const day = Number(groups.day);
+  const hour = Number(groups.hour);
+  const minute = Number(groups.minute);
+  const second = Number(groups.second);
+  const offsetMinutes = groups.zone === "Z" ? 0 : (groups.sign === "-" ? -1 : 1) * (Number(groups.offsetHour) * 60 + Number(groups.offsetMinute));
+  if (hour > 23 || minute > 59 || second > 59 || Math.abs(offsetMinutes) > 23 * 60 + 59) {
+    throw new ProviderTariffError("provider_tariff_invalid", `${field} has an out-of-range time or timezone offset.`);
+  }
+  // Data civil real: Date.UTC normaliza excedentes (30/02 vira 02/03); o round-trip dos componentes recusa.
+  // Precisão representável (ms): dígitos fracionários além de 3 são truncados, como no parser ISO do JS.
+  const civil = new Date(Date.UTC(year, month - 1, day, hour, minute, second, groups.fraction ? Number(groups.fraction.padEnd(3, "0").slice(0, 3)) : 0));
+  civil.setUTCFullYear(year); // Date.UTC mapeia anos 0..99 para 1900..1999
+  if (civil.getUTCFullYear() !== year || civil.getUTCMonth() !== month - 1 || civil.getUTCDate() !== day) {
+    throw new ProviderTariffError("provider_tariff_invalid", `${field} is not a real calendar date.`);
+  }
+  // Preserva o instante: UTC = tempo civil informado − fuso explícito ("…T00:00:00-03:00" → "…T03:00:00Z").
+  return new Date(civil.getTime() - offsetMinutes * 60_000);
 }
 
 let memoryRepository = new InMemoryProviderTariffRepository();
