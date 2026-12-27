@@ -95,7 +95,8 @@ if (!connectionString) {
         yard!.id,
       );
       await admin.billingProviderConfig.upsert({ where: { provider: "stripe" }, create: { provider: "stripe", kind: "payment", environment: "sandbox" }, update: {} });
-      const effectiveFrom = new Date(Date.UTC(2001, 0, 1) + Math.floor(Math.random() * 1_000_000_000) * 1000);
+      // Sempre no passado (2001 a 2024): tarifa que ainda não começou é recusada pelo livro.
+      const effectiveFrom = new Date(Date.UTC(2001, 0, 1) + Math.floor(Math.random() * 750_000_000) * 1000);
       const [tariffRow] = await admin.$queryRawUnsafe<Array<{ id: string; created_at: Date }>>(
         `INSERT INTO billing_provider_tariffs (provider, currency, payment_method, card_region, installment_count, fixed_fee_cents, percentage_rate_micros, calculation_rule, effective_from)
          VALUES ('stripe', 'BRL', 'pix', 'not_applicable', 0, 100, 0, 'gross_up_minimum_net_v1', $1) RETURNING id, created_at`,

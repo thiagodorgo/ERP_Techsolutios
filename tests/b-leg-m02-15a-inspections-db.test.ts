@@ -472,6 +472,7 @@ if (!connectionString) {
       assert.equal(batch.rows_held, 0n);
       assert.deepEqual(batch.checkpoint, {
         nextTableIndex: 27,
+        lastTable: "webhook",
         complete: true,
         m02: { total: 3002, projected: 3002, held: 0 },
       });
