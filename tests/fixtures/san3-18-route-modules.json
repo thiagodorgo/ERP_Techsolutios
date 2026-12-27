@@ -876,6 +876,7 @@
  "POST /api/v1/yard-cash-sessions/:cashSessionId/close": "{patios}",
  "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse": "{patios}",
  "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve": "{patios}",
+ "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/finance-reverse": "{finance}",
  "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject": "{patios}",
  "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse": "{patios}",
  "POST /api/v1/yard-cash-sessions/open": "{patios}",

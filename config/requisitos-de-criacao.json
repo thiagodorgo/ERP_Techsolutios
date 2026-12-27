@@ -2564,11 +2564,12 @@
       "rotas": [
         "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
         "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
+        "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/finance-reverse",
         "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
         "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse"
       ],
       "falta": null,
-      "motivo": "movimento de dinheiro do caixa aberto, não cadastro: o servidor já recusa saída sem tipo, valor, destino, comprovante da despesa ou responsável da retirada, e as outras três rotas agem sobre a saída que já existe"
+      "motivo": "movimento de dinheiro do caixa aberto, não cadastro: o servidor já recusa saída sem tipo, valor, destino, comprovante da despesa ou responsável da retirada, e as outras quatro rotas agem sobre a saída que já existe"
     },
     "cashInRequest": {
       "classe": "INTERNO",

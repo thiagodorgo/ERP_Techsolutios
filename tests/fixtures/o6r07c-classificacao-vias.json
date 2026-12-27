@@ -3655,6 +3655,10 @@
   "classe": "LOTE",
   "n": 1
  },
+ "ROTA POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/finance-reverse": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
