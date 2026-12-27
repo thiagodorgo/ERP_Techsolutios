@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-onlestorno-db.test.ts",
+  "destination": "postgres",
+  "reason": "A devolução depende da persistência transacional das entradas, contrapartidas, alocações e vínculos de desconstituição no PostgreSQL."
+}

@@ -37,6 +37,11 @@ const INVENTARIO: Readonly<Record<string, number>> = {
   // registra ou atualiza o evento do provedor → conta FOR SHARE → reconfere o período → fixa a conta do recibo → INSERT.
   // PrismaSettlementUnitRunner repete a transação inteira via runLedgerWrite.
   "modules/impound-payments/impound-payment.online-money.ts · unidade": 1,
+  // Devolução e contestação on-line: período → processo → pátio → intenção, vínculo e recibo FOR UPDATE; ao desfazer a
+  // quitação, título → lançamentos originais. A saída trava a conta (FOR SHARE) e confere o saldo antes do INSERT; o
+  // crédito da contestação vencida entra na conta de origem já fixada no recibo. As capturas do mesmo aviso podem travar a
+  // conta (FOR SHARE) antes do título. PrismaSettlementUnitRunner repete a transação inteira via runLedgerWrite.
+  "modules/impound-payments/impound-payment.online-apply.ts · unidade": 2,
   // Compensar e devolver cheque: título → cheque → conta → INSERT.
   "modules/cheques/cheque.service.ts · unidade": 1,
   // Saída de caixa (B-CAIXA-SAIDAS): limite → usuário → período → caixa → pátio → pedido → conta → INSERT. O caixa vem antes do

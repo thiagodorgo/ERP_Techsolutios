@@ -252,7 +252,7 @@ export function composePatioSettlement(deps: {
 }) {
   async function boundInput(notice: TrustedImpoundPayment): Promise<OnlinePaymentInput | undefined> {
     const stripe = notice.stripeCharge;
-    const paidAt = notice.providerPaidAt;
+    const paidAt = notice.providerPaidAt ?? (stripe?.adjustmentPending ? notice.receivedAt : undefined);
     if (notice.provider !== PATIO_CHARGE_PROVIDER || !stripe?.chargeId?.startsWith("ch_") ||
         !stripe.intentId.startsWith("pi_") || !stripe.method || notice.paidCents === undefined ||
         !paidAt || !Number.isFinite(paidAt.getTime())) return;
@@ -304,6 +304,11 @@ export function composePatioSettlement(deps: {
 
   return createImpoundSettlementAdapter({
     resolveReference: deps.resolveReference,
+    applyAdjustment: async notice => {
+      const input = await boundInput(notice);
+      if (!input) return "pending_reconciliation";
+      return (await applyOnlinePayment(deps.runner, { ...input, adjustment: notice })).outcome;
+    },
     apply: async notice => {
       const input = await boundInput(notice);
       if (!input) return "pending_reconciliation";

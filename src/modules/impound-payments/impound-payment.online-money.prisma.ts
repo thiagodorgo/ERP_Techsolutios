@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 
 import type {
   EffectiveOnlineIngress, OnlineIngressAccount, OnlineIngressScope, OnlineIngressStore,
-  OnlineMoneyAvailability, OnlineMoneyPendingCode, OnlineMoneyReceipt, ObservedOnlineIngress,
+  OnlineMoneyAvailability, OnlineMoneyPendingCode, OnlineMoneyReceipt, OnlineMoneyLink,
 } from "./impound-payment.online-money.js";
 import type { OnlinePaymentMoneyEvent } from "./impound-payment.types.js";
 
@@ -47,16 +47,16 @@ export class PrismaOnlineIngressStore implements OnlineIngressStore {
   }
 
   async lockAccount(tenantId: string, accountId: string): Promise<OnlineIngressAccount | undefined> {
-    const rows = await this.tx.$queryRaw<Array<{ id: string; currency: string; is_active: boolean }>>`
-      SELECT id, currency, is_active FROM financial_accounts
+    const rows = await this.tx.$queryRaw<Array<{ id: string; currency: string; is_active: boolean; opening_balance: Prisma.Decimal }>>`
+      SELECT id, currency, is_active, opening_balance FROM financial_accounts
       WHERE tenant_id = ${tenantId}::uuid AND id = ${accountId}::uuid
       FOR SHARE
     `;
     const row = rows[0];
-    return row && { id: row.id, currency: row.currency, isActive: row.is_active };
+    return row && { id: row.id, currency: row.currency, isActive: row.is_active, openingBalance: Number(row.opening_balance) };
   }
 
-  async findEvent(input: ObservedOnlineIngress): Promise<OnlinePaymentMoneyEvent | undefined> {
+  async findEvent(input: Extract<OnlinePaymentMoneyEvent, { state: "observed" }>): Promise<OnlinePaymentMoneyEvent | undefined> {
     const where = { tenant_id: input.tenantId, receipt_id: input.receiptId };
     const canonical = await this.tx.impoundPaymentMoneyEvent.findUnique({
       where: { tenant_id_receipt_id_kind_provider_fact_key: {
@@ -71,7 +71,7 @@ export class PrismaOnlineIngressStore implements OnlineIngressStore {
     return row ? mapMoneyEvent(row) : undefined;
   }
 
-  async insertObservation(event: ObservedOnlineIngress): Promise<void> {
+  async insertObservation(event: Extract<OnlinePaymentMoneyEvent, { state: "observed" }>): Promise<void> {
     if (event.disputeDebitEventId !== undefined && !await this.tx.impoundPaymentMoneyEvent.findFirst({
       where: { tenant_id: event.tenantId, receipt_id: event.receiptId, id: event.disputeDebitEventId, kind: "dispute_debit", entry_id: { not: null } },
       select: { id: true },
@@ -126,6 +126,7 @@ export class PrismaOnlineIngressStore implements OnlineIngressStore {
       where: { tenant_id: event.tenantId, receipt_id: event.receiptId, id: event.id, effective_at: null },
       data: {
         effective_at: event.effectiveAt, service_cents: event.serviceCents, account_id: event.accountId,
+        ...(event.disputeDebitEventId ? { dispute_debit_event_id: event.disputeDebitEventId } : {}),
         ...(event.state === "posted" ? {
           entry_id: event.entryId, posting_date: new Date(event.postingDate + "T00:00:00.000Z"),
         } : {}),
@@ -134,7 +135,25 @@ export class PrismaOnlineIngressStore implements OnlineIngressStore {
     if (updated.count !== 1) throw new Error("Provider money event was already effective.");
   }
 
-  async listAvailable(scope: OnlineIngressScope): Promise<readonly OnlineMoneyAvailability[]> {
+  async linkOutflow(event: Extract<OnlinePaymentMoneyEvent, { state: "posted" }>, links: readonly OnlineMoneyLink[]): Promise<void> {
+    if (links.reduce((sum, link) => sum + link.serviceCents, 0) !== event.serviceCents) throw new Error("Unbalanced online outflow.");
+    await this.tx.impoundPaymentMoneyLink.createMany({
+      data: links.map(link => ({
+        tenant_id: event.tenantId, receipt_id: event.receiptId, account_id: event.accountId,
+        out_event_id: event.id, ingress_event_id: link.moneyEventId, service_cents: BigInt(link.serviceCents),
+      })),
+    });
+  }
+
+  async readLinks(tenantId: string, outEventId: string) {
+    const links = await this.tx.impoundPaymentMoneyLink.findMany({
+      where: { tenant_id: tenantId, out_event_id: outEventId },
+      orderBy: { ingress_event_id: "asc" },
+    });
+    return links.map(row => ({ moneyEventId: row.ingress_event_id, serviceCents: Number(row.service_cents) }));
+  }
+
+  async listAvailable(scope: OnlineIngressScope, includeAllocated = false): Promise<readonly OnlineMoneyAvailability[]> {
     const rows = await this.tx.impoundPaymentMoneyEvent.findMany({
       where: { tenant_id: scope.tenantId, receipt_id: scope.receiptId, kind: { in: ["capture", "dispute_credit"] }, entry_id: { not: null } },
       orderBy: [{ occurred_at: "asc" }, { id: "asc" }],
@@ -152,7 +171,7 @@ export class PrismaOnlineIngressStore implements OnlineIngressStore {
     return rows.map((row) => {
       const event = mapMoneyEvent(row);
       if (event.state !== "posted") throw new Error("Expected posted provider money event.");
-      const spent = [...row.source_links, ...row.allocations].reduce((total, item) => total + item.service_cents, 0n);
+      const spent = [...row.source_links, ...(includeAllocated ? [] : row.allocations)].reduce((total, item) => total + item.service_cents, 0n);
       return { event, availableCents: Math.max(0, event.serviceCents - Number(spent)) };
     });
   }

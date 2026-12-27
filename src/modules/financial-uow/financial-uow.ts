@@ -97,6 +97,8 @@ export interface FinancialUowContext {
   // B-LEG-M04-02c (§3.8) — o histórico de negócio NA MESMA unidade da alteração: se a linha de
   // histórico falha, a alteração não acontece (A20); se a alteração falha, o histórico some junto.
   readonly titleChanges: FinancialTitleChangeRepository;
+  /** O ponto de retorno on-line precede a primeira escrita financeira da unidade. */
+  rollbackOnlineEffects?(): void;
   readonly entries: FinancialEntryRepository;
   readonly abatements: FinancialAbatementRepository;
   // B-O6R-02 F5 (Ω6R-DIN-003) — cheques na MESMA unidade: clear/bounce fazem transição (CAS) +
@@ -174,7 +176,19 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
 
       const pendingActions: ClassificationAction[] = [];
       const findAction = (tenant: string, actor: string, key: string) => [...this.classificationRows, ...pendingActions].find((r) => r.tenantId === tenant && r.actorUserId === actor && r.clientActionId === key);
+      const rollback = () => {
+        titleChangeJournal?.rollback();
+        workOrderItemJournal.rollback();
+        chequeJournal.rollback();
+        abatementJournal?.rollback();
+        entryJournal.rollback();
+        titleJournal.rollback();
+        supplierJournal.rollback();
+        customerJournal.rollback();
+        launchJournal?.rollback();
+      };
       const ctx: FinancialUowContext = {
+        rollbackOnlineEffects: rollback,
         isFleetManagedFuelLog: (sourceId) => readMemoryFuelOwner(tenantId, sourceId),
         classificationActions: {
           findByKey: async (tenant, actor, key) => findAction(tenant, actor, key),
@@ -214,16 +228,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         this.classificationRows.push(...pendingActions);
         return result;
       } catch (error) {
-        // Ordem inversa da escrita, como antes; cada journal só mexe nos ids que a unidade tocou.
-        titleChangeJournal?.rollback();
-        workOrderItemJournal.rollback();
-        chequeJournal.rollback();
-        abatementJournal?.rollback();
-        entryJournal.rollback();
-        titleJournal.rollback();
-        supplierJournal.rollback();
-        customerJournal.rollback();
-        launchJournal?.rollback();
+        rollback();
         throw error;
       }
     });

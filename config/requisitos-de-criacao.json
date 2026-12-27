@@ -1615,6 +1615,19 @@
       "falta": null,
       "motivo": "Vínculo entre uma cobrança faturável do pátio autorizado e uma classificação já existente, ativa, vigente, da filial aplicável, não CT-e e com evidência fiscal do mesmo município. O item de catálogo é obrigatório para os tipos vinculados a item."
     },
+    "impoundOnlineSettlementUnlink": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "receipt_id", "settlement_id", "occurred_at", "posting_date", "reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/charging/charge.settlement-reversal.ts",
+        "funcao": "unlinkOnlineSettlementInUnit"
+      },
+      "tela": null,
+      "teste": "tests/n9-onlestorno-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Desvínculo gravado pelo sistema quando o provedor devolve ou contesta um pagamento on-line já baixado. Exige recibo e ato de quitação da mesma organização, data do fato, dia do lançamento e o motivo, com o evento de devolução ou a contestação que o causou; ninguém o cadastra à mão."
+    },
     "impoundPaymentMoneyEvent": {
       "classe": "INTERNO",
       "exige": ["tenant_id", "receipt_id", "kind", "provider_fact_key", "gross_cents", "occurred_at"],
@@ -1627,6 +1640,19 @@
       "rotas": [],
       "falta": null,
       "motivo": "Evento observado do provedor, vinculado a recibo travado na mesma organização, intenção e processo. Exige identidade do fato, data válida e valor bruto positivo em centavos. Crédito de disputa exige débito lançado no mesmo recibo; reenvio preserva a identidade existente."
+    },
+    "impoundPaymentMoneyLink": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "receipt_id", "account_id", "out_event_id", "ingress_event_id", "service_cents"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound-payments/impound-payment.online-money.prisma.ts",
+        "funcao": "linkOutflow"
+      },
+      "tela": null,
+      "teste": "tests/n9-onlestorno-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Liga cada saída por devolução ou contestação às entradas do mesmo recibo e da mesma conta que ela consome. A soma dos vínculos tem de ser igual ao valor da saída; é escrita pelo sistema junto com o lançamento."
     },
     "impoundPresentationCorrection": {
       "classe": "INTERNO",

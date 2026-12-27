@@ -96,6 +96,10 @@ export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
       applied_service_cents: BigInt(receipt.appliedCents), held_service_cents: BigInt(receipt.heldCents),
       refunded_service_cents: BigInt(receipt.refundedCents), held_reason: receipt.heldReason ?? null,
       pending_code: receipt.pendingCode,
+      refunded_observed_cents: BigInt(receipt.refundedObservedCents ?? 0),
+      refunded_cents: BigInt(receipt.refundedGrossCents ?? 0),
+      dispute_id: receipt.disputeId ?? null, disputed_at: receipt.disputedAt ?? null,
+      dispute_result: receipt.disputeResult ?? null,
     };
     if (isNew) {
       try {
@@ -146,6 +150,7 @@ export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
         held_amount: centsToMoney(intent.heldCents), refunded_amount: centsToMoney(intent.refundedCents),
         held_reason: intent.heldReason ?? null, external_charge_id: intent.externalChargeId ?? null,
         settled_charge_ids: [...intent.settledChargeIds], settled_at: intent.settledAt ?? null,
+        reversed_at: intent.reversedAt ?? null,
         updated_by: intent.updatedBy ?? null, updated_at: intent.updatedAt,
       },
     });
@@ -173,6 +178,9 @@ function mapReceipt(row: Prisma.ImpoundPaymentReceiptGetPayload<Record<never, ne
     refundedCents: Number(row.refunded_service_cents), heldReason: (row.held_reason ?? undefined) as HeldReason | undefined,
     isDuplicate: row.is_duplicate, pendingCode: row.pending_code, nextActNumber: row.next_act_n,
     originAccountId: row.origin_account_id,
+    refundedObservedCents: Number(row.refunded_observed_cents), refundedGrossCents: Number(row.refunded_cents),
+    ...(row.dispute_id && row.disputed_at ? { disputeId: row.dispute_id, disputedAt: row.disputed_at } : {}),
+    ...(row.dispute_result ? { disputeResult: row.dispute_result as "won" | "lost" } : {}),
     providerAdjustmentPending: row.refunded_observed_cents > row.refunded_cents || !!row.dispute_id && !row.dispute_result,
   };
 }

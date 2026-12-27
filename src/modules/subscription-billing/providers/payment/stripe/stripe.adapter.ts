@@ -385,17 +385,23 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     const refunds = refundedCents > 0 ? await this.lookupRefunds(charge.id, intent.id, refundedCents, headers) : [];
     const dispute = binding?.dispute ?? (disputed ? await this.lookupChargeDispute(charge.id, headers) : undefined);
     const disputeFacts = dispute ? await this.lookupDisputeFacts(dispute, charge, headers) : undefined;
-    if (disputeFacts && refunds.length > 0) {
-      // Mesma ordem de competência e chave dos fatos usada pelo consumidor financeiro.
-      const movements = [
-        ...refunds.map(refund => ({ at: refund.refundedAt, key: refund.refundId, delta: -refund.amountCents })),
-        ...disputeFacts.disputeMovements.map(movement => ({
-          at: movement.occurredAt, key: movement.movementId,
-          delta: movement.kind === "credit" ? movement.amountCents : -movement.amountCents,
-        })),
-      ].sort((left, right) => left.at.localeCompare(right.at) || left.key.localeCompare(right.key));
+    if (disputeFacts) {
+      const movements = new Map(refunds.map(refund => [
+        refund.movementId, { at: refund.refundedAt, key: refund.refundId, delta: -refund.amountCents },
+      ]));
+      for (const movement of disputeFacts.disputeMovements) {
+        const at = movement.occurredAt;
+        const delta = movement.kind === "credit" ? movement.amountCents : -movement.amountCents;
+        const prior = movements.get(movement.movementId);
+        if (prior && (prior.at !== at || prior.delta !== delta)) {
+          throw new ProviderValidationError("Conflicting Stripe adjustment movement identity.");
+        }
+        if (!prior) movements.set(movement.movementId, { at, key: movement.movementId, delta });
+      }
+      const ordered = [...movements.values()].sort((left, right) => left.at.localeCompare(right.at) ||
+        Number(left.delta > 0) - Number(right.delta > 0) || left.key.localeCompare(right.key));
       let remaining = charge.amount_captured;
-      for (const { delta } of movements) {
+      for (const { delta } of ordered) {
         remaining += delta;
         if (remaining < 0 || remaining > charge.amount_captured) {
           throw new ProviderValidationError("Stripe charge adjustments exceed the confirmed capture balance.");
@@ -712,7 +718,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     const debited = disputeMovements.filter(fact => fact.kind === "debit").reduce((sum, fact) => sum + fact.amountCents, 0);
     const credited = disputeMovements.filter(fact => fact.kind === "credit").reduce((sum, fact) => sum + fact.amountCents, 0);
     if (debited > dispute.amount || credited > debited || ((financialOpen || disputeResult) && debited !== dispute.amount) ||
-        (disputeResult === "won" ? credited !== debited : credited !== 0)) {
+        (disputeResult === "won" ? credited === 0 : credited !== 0)) {
       throw new ProviderValidationError("Stripe dispute movements do not prove the dispute balance.");
     }
     return { disputeId: dispute.id, disputedCents: dispute.amount, disputedAt, disputeResult, disputeMovements, open };

@@ -662,6 +662,14 @@ export type StoredManualSettlementLine = {
   readonly amount: string;
 };
 
+export type OnlineSettlementUnlink = {
+  readonly tenantId: string;
+  readonly receiptId: string;
+  readonly settlementId: string;
+  readonly occurredAt: Date;
+  readonly postingDate: string;
+} & ({ reason: "refund"; triggerMoneyEventId: string } | { reason: "dispute"; disputeId: string });
+
 /** O ato como está gravado (impound_manual_settlements + lines). */
 export type StoredManualSettlement = {
   readonly id: string;
@@ -670,6 +678,7 @@ export type StoredManualSettlement = {
   readonly receiptId: string | null;
   readonly actNumber: number | null;
   readonly onlineUnlinked?: boolean;
+  readonly onlineUnlink?: OnlineSettlementUnlink;
   readonly postingDate: string | null;
   readonly allocations?: readonly SettlementOnlineAllocation[];
   readonly tenantId: string;
@@ -804,6 +813,8 @@ export type SettlementUnitContext = {
   lockProcessYard(process: SettlementProcessRef): Promise<ChargeLockedYardScope>;
   readonly onlineMoney: import("../impound-payments/impound-payment.online-money.js").OnlineIngressStore;
   captureOnlineSettlement(tenantId: string, processId: string): void;
+  unlinkOnlineSettlement(unlink: OnlineSettlementUnlink): Promise<void>;
+  onlineSavepoint(): Promise<() => Promise<void>>;
   readonly charges: SettlementChargePort;
   readonly settlements: ManualSettlementStore;
   readonly reversals: SettlementReversalStore; // B-LEG-M03-08a

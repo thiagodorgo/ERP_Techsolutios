@@ -1464,7 +1464,7 @@ type OnlineAllocationRecord = {
 
 type SettlementRecord = {
   readonly online_allocations?: readonly OnlineAllocationRecord[];
-  readonly online_unlinks?: readonly { readonly settlement_id: string }[];
+  readonly online_unlinks?: readonly Prisma.ImpoundOnlineSettlementUnlinkGetPayload<Record<never, never>>[];
   readonly id: string;
   readonly origin: string;
   readonly payment_intent_id: string | null;
@@ -1486,6 +1486,16 @@ type SettlementRecord = {
   readonly created_at: Date;
 };
 
+function mapOnlineUnlink(row: Prisma.ImpoundOnlineSettlementUnlinkGetPayload<Record<never, never>>): import("./charge.types.js").OnlineSettlementUnlink {
+  const fields = {
+    tenantId: row.tenant_id, receiptId: row.receipt_id, settlementId: row.settlement_id,
+    occurredAt: row.occurred_at, postingDate: dbDateToStr(row.posting_date),
+  };
+  return row.reason === "refund"
+    ? { ...fields, reason: "refund", triggerMoneyEventId: row.trigger_money_event_id! }
+    : { ...fields, reason: "dispute", disputeId: row.dispute_id! };
+}
+
 function mapStoredSettlement(record: SettlementRecord, lines: readonly StoredManualSettlementLine[]): StoredManualSettlement {
   return {
     id: record.id,
@@ -1505,7 +1515,7 @@ function mapStoredSettlement(record: SettlementRecord, lines: readonly StoredMan
     paymentIntentId: record.payment_intent_id,
     receiptId: record.receipt_id,
     actNumber: record.act_n,
-    ...(record.online_unlinks?.length ? { onlineUnlinked: true } : {}),
+    ...(record.online_unlinks?.length ? { onlineUnlinked: true, onlineUnlink: mapOnlineUnlink(record.online_unlinks[0]!) } : {}),
     postingDate: record.posting_date ? dbDateToStr(record.posting_date) : null,
     ...(record.origin === "online" && record.online_allocations?.length ? {
       allocations: record.online_allocations.map(({ money_event_id, service_cents, money_event }) => {
@@ -1581,7 +1591,7 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
       where: { tenant_id: tenantId, actor_user_id: actorUserId, client_action_id: clientActionId },
       include: {
         lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } },
-        online_unlinks: { where: { tenant_id: tenantId }, select: { settlement_id: true }, take: 1 },
+        online_unlinks: { where: { tenant_id: tenantId }, take: 1 },
       },
     });
     if (!record) return undefined;
@@ -1597,7 +1607,7 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
       where: { tenant_id: tenantId, id: settlementId },
       include: {
         lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } },
-        online_unlinks: { where: { tenant_id: tenantId }, select: { settlement_id: true }, take: 1 },
+        online_unlinks: { where: { tenant_id: tenantId }, take: 1 },
       },
     });
     if (!record) return undefined;
@@ -1612,7 +1622,7 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
     const rows = await this.tx.impoundManualSettlement.findMany({
       where: { tenant_id: tenantId, process_id: processId }, // SETTLEMENT_LIST_BY_PROCESS
       orderBy: [{ paid_at: "desc" }, { id: "desc" }],
-      select: { id: true, paid_at: true, amount: true, payment_method: true, receipt_snapshot: true, reversal: { select: { occurred_at: true } } },
+      select: { id: true, paid_at: true, amount: true, payment_method: true, receipt_snapshot: true, online_unlinks: { where: { tenant_id: tenantId }, select: { occurred_at: true } }, reversal: { select: { occurred_at: true } } },
     });
     return rows.map((row) => ({
       id: row.id,
@@ -1620,7 +1630,7 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
       amount: row.amount.toFixed(2),
       currency: (row.receipt_snapshot as unknown as ManualSettlementReceipt).currency,
       paymentMethod: row.payment_method,
-      reversedAt: row.reversal?.occurred_at ?? null,
+      reversedAt: row.online_unlinks[0]?.occurred_at ?? row.reversal?.occurred_at ?? null,
     }));
   }
 }
@@ -1723,6 +1733,19 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
           return { yardFinancialAccountId: rows[0]?.financial_account_id ?? null };
         },
         captureOnlineSettlement: () => undefined,
+        async onlineSavepoint() {
+          await tx.$executeRaw`SAVEPOINT online_reversal`;
+          return async () => { await tx.$executeRaw`ROLLBACK TO SAVEPOINT online_reversal`; };
+        },
+        async unlinkOnlineSettlement(unlink) {
+          if (unlink.tenantId !== tenantId) throw settlementStateChangedError();
+          await tx.impoundOnlineSettlementUnlink.create({ data: {
+            tenant_id: tenantId, receipt_id: unlink.receiptId, settlement_id: unlink.settlementId,
+            occurred_at: unlink.occurredAt, posting_date: new Date(unlink.postingDate + "T00:00:00Z"),
+            reason: unlink.reason,
+            ...(unlink.reason === "refund" ? { trigger_money_event_id: unlink.triggerMoneyEventId } : { dispute_id: unlink.disputeId }),
+          } });
+        },
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),
@@ -1743,7 +1766,7 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const stored = await new PrismaManualSettlementStore(tx).findByAction(tenantId, actorUserId, clientActionId);
       if (!stored) return undefined;
-      return { ...stored, reversed: (await new PrismaSettlementReversalStore(tx).findBySettlement(tenantId, stored.id)) !== undefined };
+      return { ...stored, reversed: !!stored.onlineUnlinked || (await new PrismaSettlementReversalStore(tx).findBySettlement(tenantId, stored.id)) !== undefined };
     });
   }
 

@@ -11,6 +11,7 @@ import {
   ChargeError,
   type AccrualContext,
   type ChargeActorContext,
+  type OnlineSettlementUnlink,
   type ProcessCharge,
   type SettlementReversalResult,
   type SettlementUnitContext,
@@ -101,6 +102,54 @@ function settlementTitleChangedError(): ChargeError {
   );
 }
 
+/** Desconstitui o ato, mantendo o ingresso original e o recibo. O caixa segue os fatos do provedor. */
+export async function unlinkOnlineSettlementInUnit(
+  unit: SettlementUnitContext,
+  act: StoredManualSettlement,
+  link: OnlineSettlementUnlink,
+  titlePeriodOpen: boolean,
+): Promise<void> {
+  const { tenantId, processId, actorUserId, titleId } = act;
+  if (act.origin !== "online" || act.onlineUnlinked || act.tenantId !== link.tenantId ||
+    act.receiptId !== link.receiptId || act.id !== link.settlementId || !act.allocations?.length ||
+    act.allocations.reduce((sum, row) => sum + row.serviceCents, 0) !== moneyToCents(act.amount)) {
+    throw settlementTitleChangedError();
+  }
+  await unit.assertFiscalRitoBeforeReversal(tenantId, processId);
+  const title = await unit.fin.titles.findByIdForUpdate(tenantId, titleId);
+  if (!title || title.deletedAt || title.direction !== "receivable" || title.status !== "paid" ||
+    title.sourceId !== act.id || title.sourceType !== "impound_process" || title.currency !== act.receipt.currency ||
+    title.competencia !== act.postingDate?.slice(0, 7) || title.abatementAmount !== 0 ||
+    title.paidAmount !== title.amount || Math.round(title.amount * 100) !== moneyToCents(act.amount) ||
+    (await unit.fin.cheques.findPendingByTitle(tenantId, titleId)).length > 0) {
+    throw settlementTitleChangedError();
+  }
+  for (const source of act.allocations) {
+    const entry = await unit.fin.entries.findByIdForUpdate(tenantId, source.entryId);
+    if (!entry || entry.deletedAt || entry.reconciled || entry.direction !== "in" ||
+      entry.accountId !== act.accountId || entry.currency !== title.currency ||
+      entry.competencia !== source.postingDate.slice(0, 7) ||
+      await unit.fin.entries.findActiveReversalOf(tenantId, entry.id)) {
+      throw settlementTitleChangedError();
+    }
+  }
+  unit.captureOnlineSettlement(tenantId, processId);
+  if (titlePeriodOpen) {
+    const restored = await unit.fin.titles.restorePaymentGuarded({
+      tenantId, financialTitleId: titleId, amount: title.amount, updatedBy: actorUserId,
+    });
+    if (restored?.status !== "open" || restored.paidAmount !== 0) throw settlementTitleChangedError();
+    await cancelRestoredTitle(unit.fin, { tenantId, userId: actorUserId }, restored);
+  }
+  await unit.unlinkOnlineSettlement(link);
+  await unit.charges.reopenSettledCharges({
+    tenantId, processId, settlementId: act.id, chargeIds: act.receipt.chargeIds,
+    settledAt: act.paidAt, actorId: actorUserId, occurredAt: link.occurredAt,
+  });
+  await unit.charges.resumeDailiesAfterReversal({ tenantId, processId, reversedActRecordedAt: act.createdAt });
+  await unit.resetDebtsSettledRequirement(tenantId, processId);
+}
+
 export async function runSettlementReversalInUnit(
   unit: SettlementUnitContext,
   input: SettlementReversalUnitInput,
@@ -163,7 +212,7 @@ export async function runSettlementReversalInUnit(
     Math.round(title.amount * 100) === moneyToCents(settlement.amount);
   if (!isFullyRestored(restoredTitle)) throw settlementTitleChangedError(); // REVERSAL_TITLE_OPEN
   if ((await unit.fin.cheques.findPendingByTitle(tenantId, settlement.titleId)).length > 0) throw settlementTitleChangedError();
-  await cancelRestoredTitle(unit.fin, input, restoredTitle); // REVERSAL_CANCELS_TITLE
+  await cancelRestoredTitle(unit.fin, input.actor, restoredTitle); // REVERSAL_CANCELS_TITLE
   // (9) e (11) As cobranças do ato — todas as que ele marcou, e só elas — voltam a ficar em aberto; 1 evento na trilha.
   const reopenedChargeCount = financialOnly ? 0 : await unit.charges.reopenSettledCharges({
     tenantId,
@@ -265,10 +314,10 @@ async function reverseSettlementEntry(
 
 async function cancelRestoredTitle(
   fin: FinancialUowContext,
-  input: SettlementReversalUnitInput,
+  actor: Pick<ChargeActorContext, "tenantId" | "userId">,
   title: FinancialTitle | undefined,
 ): Promise<void> {
-  const { tenantId, userId } = input.actor;
+  const { tenantId, userId } = actor;
   const cancelled = title
     ? await fin.titles.changeStatus({ tenantId, financialTitleId: title.id, fromStatus: "open", status: "cancelled", updatedBy: userId })
     : undefined;
