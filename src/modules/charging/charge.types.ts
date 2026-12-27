@@ -668,6 +668,7 @@ export type StoredManualSettlement = {
   readonly paymentIntentId: string | null;
   readonly receiptId: string | null;
   readonly actNumber: number | null;
+  readonly onlineUnlinked?: boolean;
   readonly postingDate: string | null;
   readonly allocations?: readonly SettlementOnlineAllocation[];
   readonly tenantId: string;
@@ -798,6 +799,8 @@ export type SettlementReceiptListItem = {
  */
 export type SettlementUnitContext = {
   readonly fin: FinancialUowContext;
+  readonly onlinePayments: import("../impound-payments/impound-payment.online-apply.js").OnlinePaymentUnitStore;
+  lockProcessYard(process: SettlementProcessRef): Promise<ChargeLockedYardScope>;
   readonly onlineMoney: import("../impound-payments/impound-payment.online-money.js").OnlineIngressStore;
   captureOnlineSettlement(tenantId: string, processId: string): void;
   readonly charges: SettlementChargePort;

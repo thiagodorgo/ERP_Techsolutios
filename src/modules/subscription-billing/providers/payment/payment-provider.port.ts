@@ -112,10 +112,15 @@ export type ConnectionTestResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly code: "credential_rejected" | "provider_unavailable" | "rate_limited" | "not_configured" };
 
+export type PatioChargeLookupContext = {
+  readonly externalReference: string;
+  readonly externalEventId?: string;
+};
+
 export interface PaymentProviderPort {
   ensureCustomer(profile: CustomerProfile): Promise<{ readonly customerId: string }>;
   createCharge(input: CreateChargeInput): Promise<ChargeResult>;
-  getCharge(chargeId: string): Promise<ChargeLookup>;
+  getCharge(chargeId: string, patio?: PatioChargeLookupContext): Promise<ChargeLookup>;
   listChargesByExternalReference(ref: string): Promise<readonly ExternalChargeCandidate[]>;
   cancelCharge(chargeId: string): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }>;
   /** No Stripe, um valor explícito exige a mesma chave da operação original a cada nova tentativa. */

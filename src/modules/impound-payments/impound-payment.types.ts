@@ -248,6 +248,17 @@ export type TrustedImpoundPayment = {
   readonly provider: string;
   readonly externalEventId: string;
   readonly externalResourceId: string;
+  readonly receivedAt: Date;
+  readonly providerPaidAt?: Date;
+  readonly stripeCharge?: {
+    readonly intentId: string;
+    readonly chargeId?: string;
+    readonly method?: string;
+    readonly ledgerReference?: string;
+    readonly feeMovementId?: string;
+    readonly previousCapturedCents?: number;
+    readonly adjustmentPending: boolean;
+  };
   /** `undefined` = a reconsulta não confirmou pagamento (nunca vira zero, R4/E1). */
   readonly paidCents?: number;
   /** `undefined` = a tarifa do provedor ainda não veio (nunca vira zero, R4/E1). */
@@ -268,6 +279,7 @@ export type ResolvedImpoundPayment = {
 // concreta (ledger/aplicador) é da 05b-1/05b-3. Nada aqui recebe segredo, header, raw body ou tenant externo.
 export interface ImpoundSettlementPort {
   reconcileTrustedImpoundPayment(input: TrustedImpoundPayment): Promise<ImpoundReconcileOutcome>;
+  reprojectTrustedImpoundPayment?(input: TrustedImpoundPayment): Promise<void>;
 }
 
 export class ImpoundPaymentError extends Error {

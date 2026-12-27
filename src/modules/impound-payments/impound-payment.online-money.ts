@@ -43,9 +43,9 @@ type RegisterOnlineIngressInput = OnlineIngressScope & Readonly<{
   serviceCents: number | null;
   yardAccountId: string | null;
   yardId?: string;
-  actorUserId: string;
+  actorUserId?: string | undefined;
   currency: string;
-  paymentMethod: Exclude<SettlementPaymentMethod, "cash">;
+  paymentMethod?: Exclude<SettlementPaymentMethod, "cash"> | undefined;
   resolved: OnlinePostingResolution;
 }>;
 
@@ -142,6 +142,7 @@ export async function registerOnlineIngressInUnit(
     return { event: result };
   }
 
+  if (!input.paymentMethod) throw new Error("A posted ingress requires a supported payment method.");
   const competencia = deriveCompetencia(onlineDate(resolved.postingDate));
   if (competencia !== resolved.competencia || resolved.postingDate < deriveBusinessDate(event.occurredAt)) {
     throw new Error("The resolved ingress date conflicts with the provider event.");
@@ -152,7 +153,7 @@ export async function registerOnlineIngressInUnit(
     tenantId, accountId: account.id, yardId: input.yardId, direction: "in",
     amount: serviceCents / 100, currency: account.currency, paymentMethod: input.paymentMethod,
     occurredAt: parseBusinessDate(resolved.postingDate), competencia,
-    createdBy: input.actorUserId, updatedBy: input.actorUserId,
+    ...(input.actorUserId ? { createdBy: input.actorUserId, updatedBy: input.actorUserId } : {}),
     description: "Recebimento on-line de serviço do pátio",
   });
   const result = {
@@ -277,6 +278,10 @@ export class InMemoryOnlineIngressStore implements OnlineIngressStore {
       .map((event) => ({
         event: structuredClone(event), availableCents: Math.max(0, event.serviceCents - this.appliedToEvent(scope.tenantId, event.id)),
       }));
+  }
+
+  listReceiptEvents(tenantId: string, receiptId: string): readonly OnlinePaymentMoneyEvent[] {
+    return [...this.events.values()].filter(event => event.tenantId === tenantId && event.receiptId === receiptId);
   }
 
   reset(): void {

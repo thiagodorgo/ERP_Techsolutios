@@ -8,7 +8,7 @@ import type { OnlinePaymentMoneyEvent } from "./impound-payment.types.js";
 
 type MoneyRow = Prisma.ImpoundPaymentMoneyEventGetPayload<Record<never, never>>;
 
-function mapMoneyEvent(row: MoneyRow): OnlinePaymentMoneyEvent {
+export function mapMoneyEvent(row: MoneyRow): OnlinePaymentMoneyEvent {
   if (row.kind !== "capture" && row.kind !== "dispute_credit" && row.kind !== "refund" && row.kind !== "dispute_debit") {
     throw new Error("Unknown provider money event kind.");
   }

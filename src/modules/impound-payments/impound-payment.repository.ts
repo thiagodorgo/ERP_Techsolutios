@@ -156,6 +156,28 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     return this.outboxExpiry.get(intentId);
   }
 
+  readOnlineReference(tenantId: string, intentId: string): ImpoundPaymentRef | undefined {
+    const ref = this.refs.get(intentId);
+    return ref?.tenantId === tenantId ? ref : undefined;
+  }
+
+  readOnlineLedger(tenantId: string, intentId: string, operation: string, reference?: string) {
+    return this.outbox.find(row => row.tenantId === tenantId && row.intentId === intentId)
+      ?.ledgers.find(ledger => ledger.operation === operation && (!reference || ledger.externalReference === reference)) ?? null;
+  }
+
+  replaceOnlineIntent(next: ImpoundPaymentIntent, providerId: string): () => void {
+    const original = this.intents.get(next.id);
+    const ref = this.readOnlineReference(next.tenantId, next.id);
+    if (!original || original.tenantId !== next.tenantId || !ref) throw new Error("Online intent is outside the unit.");
+    this.intents.set(next.id, next);
+    if (!ref.externalChargeId) this.refs.set(next.id, { ...ref, externalChargeId: providerId });
+    return () => {
+      this.intents.set(next.id, original);
+      this.refs.set(next.id, ref);
+    };
+  }
+
   // ── só testes ──────────────────────────────────────────────────────────────────────────────────────────────
   setSourcesForTests(sources: MemoryImpoundPaymentSources): void {
     this.sources = sources;

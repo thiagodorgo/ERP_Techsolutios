@@ -105,7 +105,12 @@ function impoundHarness(
     outbox: new InMemoryOutboxRepository({
       readStatement: async (tenantId, statementId) => {
         const statement = await statements.findStatement(tenantId, statementId);
-        return statement && { status: statement.status, reopenedAt: statement.reopenedAt, totalCents: statement.totalCents };
+        return statement && {
+          status: statement.status, reopenedAt: statement.reopenedAt, totalCents: statement.totalCents,
+          paidCents: statement.paidCents,
+          providerPayments: (await statements.listPayments(tenantId, statementId))
+            .map(payment => ({ source: payment.source, externalChargeId: payment.externalChargeId })),
+        };
       },
       clock: () => NOW,
     }),
@@ -161,6 +166,7 @@ test("T-R2-01: o evento do pátio delega no consumidor e encerra `processed` —
     provider: "asaas",
     externalEventId: "evt_bound",
     externalResourceId: "pay_1",
+    receivedAt: NOW,
     paidCents: 10350,
     providerFeeCents: 100,
   });
@@ -305,14 +311,15 @@ test("T-R2-05: 10_350 = 10_000 + margem 250 + tarifa 100; tarifa ausente nunca v
   assert.equal(bound.applications[0].paidCents, 10350);
   assert.equal(bound.applications[0].providerFeeCents, 100);
 
-  // (b) tarifa ausente: o consumidor NÃO é chamado e nada é normalizado para zero (R4/E1).
+  // (b) tarifa ausente: o consumidor aplica o bruto e a tarifa continua desconhecida.
   const feePort = new ScriptedPort({ status: "paid", paidCents: 10000, raw: {} });
   const missing = impoundHarness({ asaas: feePort });
   await insertPatioEvent(missing.events, "evt_nofee");
-  const pending = await runBillingReconcileEvent(missing.deps, { provider: "asaas", externalEventId: "evt_nofee" });
-  assert.equal(pending, "pending_reconciliation");
-  assert.equal(missing.applications.length, 0, "tarifa ausente não vira zero: zero aplicação");
-  assert.equal((await missing.events.find("asaas", "evt_nofee"))?.status, "received");
+  const outcome = await runBillingReconcileEvent(missing.deps, { provider: "asaas", externalEventId: "evt_nofee" });
+  assert.equal(outcome, "settled");
+  assert.equal(missing.applications.length, 1);
+  assert.equal(missing.applications[0]?.providerFeeCents, undefined);
+  assert.equal((await missing.events.find("asaas", "evt_nofee"))?.status, "processed");
 });
 
 // ── auxiliares de guarda de produção (padrão tests/ass-08b-channel-flag.test.ts) ─────────────────────────────

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-onlbaixa-db.test.ts",
+  "destination": "postgres",
+  "reason": "A baixa e o ingresso compartilham a transação de cobrança e dependem da trava de linha da intenção, das travas da competência e da reversão integral de escritas quando o recibo falha."
+}

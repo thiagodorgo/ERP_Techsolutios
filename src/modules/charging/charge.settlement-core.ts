@@ -53,7 +53,6 @@ type SettlementMoneyInput = {
   readonly suspendedFrom: Date | undefined;
   readonly stoppedAt: Date | undefined;
   readonly registeredAt: Date;
-  readonly account: FinancialAccountRef;
   readonly competencia: string;
   readonly actorUserId: string;
   readonly occurredAt: Date;
@@ -65,8 +64,8 @@ type SettlementMoneyInput = {
   readonly note?: string;
   readonly titleDescription: string;
 } & (
-  | { readonly origin: "counter"; readonly entryDescription: string }
-  | (OnlineSettlementOrigin & { readonly allocations: readonly Pick<SettlementOnlineAllocation, "moneyEventId" | "serviceCents">[] })
+  | { readonly origin: "counter"; readonly account: FinancialAccountRef; readonly entryDescription: string }
+  | (OnlineSettlementOrigin & { readonly account: Pick<FinancialAccountRef, "id" | "currency">; readonly allocations: readonly Pick<SettlementOnlineAllocation, "moneyEventId" | "serviceCents">[] })
 );
 
 // Cada porta resolve as travas, o replay, o autor e o valor antes de chamar o miolo.
@@ -118,13 +117,13 @@ export async function postSettlementMoneyInUnit(
   // (6) UM recebimento pelo miolo existente da unidade financeira (o MESMO do payTitle): lançamento com o
   // client_action_id do ato (reusa a guarda financial_entries_title_client_action_active_key) + CAS do título.
   // Na internet, o título consome ingressos existentes sem um novo lançamento de caixa.
-  const entryId = online
-    ? await applyOnlineTitlePayment(unit, input, title.id, online.firstEntryId)
+  const entryId = input.origin === "online"
+    ? await applyOnlineTitlePayment(unit, input, title.id, online!.firstEntryId)
     : (await applyTitlePaymentInUnit(unit.fin, {
       tenantId,
       userId: actorUserId,
       title,
-      account,
+      account: input.account,
       yardId: process.yardId ?? undefined,
       amount: input.amountCents / 100,
       direction: "in",
@@ -286,7 +285,7 @@ async function prepareOnlinePayment(
     item.moneyEventId !== input.allocations[index]?.moneyEventId || item.serviceCents !== input.allocations[index]?.serviceCents)) {
     throw invalidOnlineAllocation();
   }
-  if (last.occurredAt !== input.occurredAt.toISOString() ||
+  if (new Date(last.occurredAt) > input.occurredAt ||
     input.postingDate < deriveBusinessDate(input.occurredAt) || allocations.some((item) => item.postingDate > input.postingDate)) {
     throw invalidOnlineAllocation();
   }

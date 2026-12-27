@@ -164,7 +164,7 @@ test("T04C-15 C-3 — forma de chamada fecha os três pontos (Emenda 4 V2)", () 
     "src/modules/impound/impound.repository.ts": 2,
     [IMP_PRISMA]: 1,
   });
-  // .settleProcess( fora de charge*.repository.ts: reconciliação no serviço e quitação no miolo compartilhado.
+  // A reconciliação zero fica no serviço; balcão e on-line dividem a escrita monetária no miolo.
   assert.deepEqual(tallyOutside(/\.settleProcess\(/g, [CH_PRISMA, CH_MEMORY]), {
     [CH_SERVICE]: 1,
     "src/modules/charging/charge.settlement-core.ts": 1,
@@ -187,7 +187,6 @@ const ORDER = [
   { file: CH_PRISMA, method: "async createManualCharge(", marker: "D7_MANUAL_NEGATIVE_ADJUSTMENT", write: ".processCharge.create({" },
   { file: CH_PRISMA, method: "async reverseDailyCharges(", marker: "D7_ENTRY_CORRECTION", write: ".processCharge.create({" },
   { file: CH_MEMORY, method: "async createManualCharge(", marker: "D7_MEMORY_NEGATIVE_ADJUSTMENT", write: "this.charges.push(charge)" },
-  { file: CH_SERVICE, method: "async function runManualSettlementInUnit(", marker: "D7_SETTLE_REVERSAL", write: "settleProcess({" },
   { file: "src/modules/release/release-prisma.repository.ts", method: "async revertReleaseAtomic(", marker: "D7_RELEASE_REVERT", write: "INSERT INTO release_authority_reversals" },
   { file: "src/modules/release/release.repository.ts", method: "async revertReleaseAtomic(", marker: "D7_RELEASE_REVERT", write: "this.reversals.push({" },
   // B-LEG-M03-08a — estorno da quitação. A âncora é a PRIMEIRA escrita do ato: o contra-lançamento no caixa, com a
@@ -222,6 +221,28 @@ test("T04C-15 C-4 — o marcador fica antes da 1ª escrita do método (guarda ef
       markerAt < writeAt,
       `A guarda ${item.marker} tem de vir ANTES de ${item.write} em ${item.file} (hoje: ${markerAt} vs ${writeAt}).`,
     );
+  }
+});
+
+test("T04C-15 C-4 — balcão e on-line verificam o rito na preparação compartilhada antes do ato", () => {
+  const charging = FILES.get(CH_SERVICE)!;
+  const online = FILES.get("src/modules/impound-payments/impound-payment.online-apply.ts")!;
+  const preparationStart = charging.indexOf("export async function prepareSettlementInUnit(");
+  const manualStart = charging.indexOf("async function runManualSettlementInUnit(");
+  const onlineStart = online.indexOf("async function applyUnderLocks(");
+  assert.ok(preparationStart >= 0 && manualStart > preparationStart && onlineStart >= 0);
+  const preparation = charging.slice(preparationStart, manualStart);
+  const manual = charging.slice(manualStart);
+  const automatic = online.slice(onlineStart);
+  assert.equal(count(charging, /D7_SETTLE_REVERSAL/g), 1);
+  assert.match(preparation, /if \(estornosLiquidos\.length > 0\) await unit\.assertFiscalRitoBeforeReversal\(tenantId, processId\); \/\/ D7_SETTLE_REVERSAL/);
+  for (const { body, write } of [
+    { body: manual, write: "settleProcess({" },
+    { body: manual, write: "postSettlementMoneyInUnit(unit, {" },
+    { body: automatic, write: "recordOnlineSettlementInUnit(unit, {" },
+  ]) {
+    const prepare = body.indexOf("await prepareSettlementInUnit(");
+    assert.ok(prepare >= 0 && body.indexOf(write) > prepare, write);
   }
 });
 

@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 import {
+  BillingHttpError,
   ProviderNotConfiguredError,
   ProviderRateLimitedError,
   ProviderUnavailableError,
@@ -18,6 +19,7 @@ import type {
   ExternalChargeCandidate,
   PaymentMethod,
   PaymentProviderPort,
+  PatioChargeLookupContext,
   ProviderDescription,
   RegisterWebhookInput,
   RegisterWebhookResult,
@@ -39,10 +41,28 @@ import { stripeStatusToOurs } from "./stripe.state-map.js";
 export type StripeSecretKind = "api_token" | "webhook_secret";
 export type StripeSecretReader = (kind: StripeSecretKind) => Promise<string | null>;
 
-type StripeBalanceTransaction = { readonly fee?: number; readonly currency?: string };
+type StripeBalanceTransaction = {
+  readonly id?: string;
+  readonly source?: string;
+  readonly fee?: number;
+  readonly currency?: string;
+};
 
 type StripeCharge = {
+  readonly id?: string;
+  readonly payment_intent?: string;
+  readonly currency?: string;
+  readonly amount_captured?: number;
   readonly amount_refunded?: number;
+  readonly captured?: boolean;
+  readonly paid?: boolean;
+  readonly disputed?: boolean;
+  readonly created?: number;
+  readonly metadata?: Readonly<Record<string, string>>;
+  readonly payment_method_details?: {
+    readonly type?: string;
+    readonly card?: { readonly multicapture?: { readonly status?: string } };
+  };
   /** Nulo enquanto a captura assíncrona ainda não gerou a movimentação de saldo. */
   readonly balance_transaction?: string | StripeBalanceTransaction | null;
 };
@@ -58,6 +78,17 @@ type StripeIntent = {
   readonly metadata?: Readonly<Record<string, string>>;
   /** Nulo até a primeira tentativa de confirmação; id quando não expandido. */
   readonly latest_charge?: string | StripeCharge | null;
+};
+
+type StripeCaptureEvent = {
+  readonly id?: string;
+  readonly type?: string;
+  readonly created?: number;
+  readonly account?: string;
+  readonly data?: {
+    readonly object?: StripeIntent & StripeCharge;
+    readonly previous_attributes?: { readonly amount_captured?: number };
+  };
 };
 
 type CheckoutSession = {
@@ -223,7 +254,8 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     return session;
   }
 
-  async getCharge(chargeId: string): Promise<ChargeLookup> {
+  async getCharge(chargeId: string, patio?: PatioChargeLookupContext): Promise<ChargeLookup> {
+    if (patio) return this.lookupPatioCharge(chargeId, patio);
     if (chargeId.startsWith("cs_")) {
       const session = await this.session(chargeId);
       const status = checkoutStatus(session);
@@ -240,6 +272,106 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       headers: await this.authHeaders(),
     });
     return this.lookupIntent(intent, { id: intent.id, status: intent.status ?? "unknown" });
+  }
+
+  private async lookupPatioCharge(resourceId: string, patio: PatioChargeLookupContext): Promise<ChargeLookup> {
+    const pending: ChargeLookup = { status: "pending", raw: {} };
+    const session = resourceId.startsWith("cs_") ? await this.session(resourceId) : undefined;
+    const providerIntentId = session
+      ? typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id
+      : resourceId;
+    if (!providerIntentId?.startsWith("pi_") || !patio.externalReference.startsWith("patio:") ||
+        (session && (session.currency !== "brl" || session.metadata?.external_reference !== patio.externalReference))) return pending;
+
+    const headers = await this.authHeaders();
+    const intent = await this.call<StripeIntent>({
+      op: "getCharge", method: "GET",
+      path: `/payment_intents/${pathId(providerIntentId)}?expand[]=latest_charge.balance_transaction`,
+      headers,
+    });
+    if (intent.id !== providerIntentId || intent.currency !== "brl" ||
+        intent.metadata?.external_reference !== patio.externalReference ||
+        (session && session.amount_total !== intent.amount)) return pending;
+
+    const raw = {
+      id: resourceId, externalReference: patio.externalReference, providerIntentId,
+      ledgerReference: session?.metadata?.ledger_reference,
+    };
+    if (intent.amount_received === 0) return { status: "pending", paidCents: 0, raw };
+    const charge = intent.latest_charge;
+    if (!isPositiveCents(intent.amount_received) || typeof charge !== "object" || !charge?.id?.startsWith("ch_") ||
+        charge.payment_intent !== providerIntentId || charge.currency !== "brl" ||
+        charge.captured !== true || charge.paid !== true || charge.amount_captured !== intent.amount_received ||
+        charge.payment_method_details?.card?.multicapture?.status === "available") return pending;
+
+    const capture = await this.lookupCaptureEvidence(patio, intent, charge, headers);
+    if (!capture || intent.status !== "succeeded" || charge.amount_refunded !== 0 || charge.disputed !== false) return pending;
+    let transaction: StripeBalanceTransaction | null | undefined;
+    const feeMatchesCapture = capture.capturedCents === charge.amount_captured && capture.previousCapturedCents === undefined;
+    if (feeMatchesCapture && typeof charge.balance_transaction === "string") {
+      try {
+        const movement = await this.client.request({
+          op: "getBalanceTransaction", method: "GET",
+          path: `/balance_transactions/${pathId(charge.balance_transaction)}`, headers,
+        });
+        if (movement.status >= 200 && movement.status < 300) {
+          const candidate = await movement.json<StripeBalanceTransaction>();
+          if (candidate.id === charge.balance_transaction) transaction = candidate;
+        }
+      } catch (error) {
+        if (!(error instanceof BillingHttpError)) throw error;
+      }
+    } else if (feeMatchesCapture && typeof charge.balance_transaction === "object") {
+      transaction = charge.balance_transaction;
+    }
+    const feeMovementId = transaction?.id?.startsWith("txn_") && transaction.source === charge.id &&
+      transaction.currency === "brl" ? transaction.id : undefined;
+    const providerFeeCents = feeMovementId && transaction ? feeCentsOf(transaction) : undefined;
+    return {
+      status: stripeStatusToOurs(intent.status ?? ""),
+      paidCents: capture.capturedCents,
+      paidAt: capture.paidAt,
+      ...(providerFeeCents === undefined ? {} : { providerFeeCents }),
+      raw: {
+        ...raw, providerChargeId: charge.id, method: charge.payment_method_details?.type, feeMovementId,
+        ...(capture.previousCapturedCents === undefined ? {} : { previousCapturedCents: capture.previousCapturedCents }),
+        adjustmentPending: false,
+      },
+    };
+  }
+
+  private async lookupCaptureEvidence(
+    patio: PatioChargeLookupContext,
+    intent: StripeIntent,
+    charge: StripeCharge,
+    headers: Readonly<Record<string, string>>,
+  ): Promise<{ paidAt: string; capturedCents: number; previousCapturedCents?: number } | undefined> {
+    if (!patio.externalEventId?.startsWith("evt_")) return undefined;
+    // The receipt retains the event id only. Fetch the event from the same Stripe account as the PaymentIntent.
+    const response = await this.client.request({
+      op: "getCaptureEvent", method: "GET", path: `/events/${pathId(patio.externalEventId)}`, headers,
+    });
+    if (response.status === 404) return undefined;
+    if (response.status < 200 || response.status >= 300) {
+      throw new ProviderUnavailableError("Stripe capture evidence could not be retrieved.");
+    }
+    const event = await response.json<StripeCaptureEvent>();
+    if (event.id !== patio.externalEventId || event.account !== undefined || !isPositiveCents(event.created)) return undefined;
+    const object = event.data?.object;
+    const intentSucceeded = event.type === "payment_intent.succeeded";
+    const capturedCents = intentSucceeded ? object?.amount_received : object?.amount_captured;
+    if (!isPositiveCents(capturedCents) || charge.amount_captured === undefined || charge.amount_captured < capturedCents) return undefined;
+
+    const previous = event.data?.previous_attributes?.amount_captured;
+    const captureUpdate = event.type === "charge.updated" && isPositiveCents(previous) && previous < capturedCents;
+    const proof = intentSucceeded
+      ? object?.id === intent.id && object?.status === "succeeded" && object?.currency === "brl" &&
+        object?.metadata?.external_reference === patio.externalReference && object?.latest_charge === charge.id
+      : (event.type === "charge.captured" || event.type === "charge.succeeded" || captureUpdate) && object?.id === charge.id &&
+        object?.payment_intent === intent.id && object?.currency === "brl" && object?.captured === true && object?.paid === true;
+    const at = new Date(event.created * 1000);
+    if (!proof || !Number.isFinite(at.getTime())) return undefined;
+    return { capturedCents, paidAt: at.toISOString(), ...(captureUpdate ? { previousCapturedCents: previous } : {}) };
   }
 
   private async lookupIntent(intent: StripeIntent, raw: ChargeLookup["raw"]): Promise<ChargeLookup> {
@@ -486,7 +618,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     let event;
     try {
       event = JSON.parse(input.rawBody) as {
-        id?: string; type?: string; livemode?: boolean; account?: string; data?: { object?: StripeIntent };
+        id?: string; type?: string; livemode?: boolean; account?: string; data?: { object?: StripeIntent & StripeCharge };
       };
     } catch {
       return { ok: false };
@@ -496,6 +628,10 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     const object = event.data?.object;
     let chargeId = object?.id;
     const reference = object?.metadata?.external_reference;
+    if (event.type === "charge.updated" && reference?.startsWith("patio:") && chargeId?.startsWith("ch_")) {
+      chargeId = object?.payment_intent;
+      if (!chargeId?.startsWith("pi_")) return { ok: false };
+    }
     if (chargeId?.startsWith("pi_") && reference?.startsWith("patio:")) {
       const page = await this.call<{ data?: CheckoutSession[]; has_more?: boolean }>({
         op: "resolveSession", method: "GET",

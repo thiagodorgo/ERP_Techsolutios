@@ -96,6 +96,7 @@ import {
   type RemovalUnitRunner,
   type ReleaseChargeState,
   type ServiceCatalogMetaResolver,
+  type SettlementProcessRef,
   type SettlementUnitContext,
   type SettlementUnitResolver,
   type SettlementUnitRunner,
@@ -120,6 +121,7 @@ import {
   parseSettlementReversalBody,
   toMoneyString,
   type SettlementBody,
+  type SettlementPaymentMethod,
 } from "./charge.validators.js";
 
 type RawRecord = Record<string, unknown>;
@@ -1759,7 +1761,7 @@ export function computeSettleable(state: ReleaseChargeState, lines: readonly Pro
 }
 
 // Congelado, a conta é a do congelamento: no próprio dia, um horário anterior a ele não tira diária do devido.
-function settlementStateAsOf(accrual: AccrualContext, instant: Date): Date {
+export function settlementStateAsOf(accrual: AccrualContext, instant: Date): Date {
   return accrual.frozenAt && accrual.frozenAt.getTime() > instant.getTime() ? accrual.frozenAt : instant;
 }
 
@@ -1878,6 +1880,51 @@ async function readSettlementPreviewInUnit(
   };
 }
 
+/** The caller owns the process lock and has already handled replay. */
+export async function prepareSettlementInUnit(
+  unit: SettlementUnitContext,
+  process: SettlementProcessRef,
+  input: {
+    tenantId: string;
+    processId: string;
+    occurredAt: Date;
+    registeredAt: Date;
+    today?: string | undefined;
+    paymentMethod?: SettlementPaymentMethod | undefined;
+    chargeIds?: readonly string[] | undefined;
+    amountCents?: number | undefined;
+  },
+) {
+  const { tenantId, processId } = input;
+  // (3b) Corte de leilão ANTES de qualquer escrita financeira (defesa em profundidade: no banco o rollback
+  // da unidade já garantia; na unidade de memória evita título/recebimento órfãos de ato recusado). O replay
+  // acima devolve o recibo original SEM escrever — por isso o corte vem depois dele.
+  assertSettlementBeforeAuctionList(process.status);
+  // (4) Recálculo/congelamento do M03-03 SOB o lock (Q5=A): due, sobre-acumuladas e seleção validados aqui.
+  const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
+  if (!accrual) {
+    throw processNotFoundError();
+  }
+  // Sob a trava: em conferência ninguém paga valor incompleto (nem recebe recibo dele).
+  if (accrual.legacyHold) throw legacyHoldSettlementError(); // LEGACY_HOLD_SETTLE
+  // Data anterior ao dia do congelamento tiraria diárias do devido. Depois da repetição: ato antigo ainda devolve o recibo.
+  if (accrual.frozenAt && deriveBusinessDate(input.occurredAt) < deriveBusinessDate(accrual.frozenAt)) throw settlementBeforeFreezeError(); // SETTLE_NOT_BEFORE_FREEZE
+  // O dinheiro entra no caixa aberto agora, e a gaveta não conta o de outro dia. Também depois da repetição.
+  if (input.paymentMethod === "cash" && deriveBusinessDate(input.occurredAt) !== input.today) throw settlementCashDateError(); // CASH_ONLY_TODAY
+  const ledger = await unit.charges.listCharges({ tenantId, processId });
+  const state = computeReleaseChargeState(accrual, ledger, settlementStateAsOf(accrual, input.occurredAt));
+  const selection = selectSettlementLines(state, ledger, input.chargeIds, input.amountCents ?? computeSettleable(state, ledger).totalDueCents);
+  // Na parcial nada é estornado: a diária sumiria do devido sem estar no recibo. O ato que cobre tudo faz o acerto.
+  const estornos = selection.coversAll ? buildEstornoInstructions(state, ledger) : []; // PARTIAL_NO_REVERSAL
+  const estornosLiquidos = estornos.filter((estorno) => dailyNetCents(estorno.dailyChargeId, ledger) !== 0); // D7_NET_REVERSAL
+  if (estornosLiquidos.length > 0) await unit.assertFiscalRitoBeforeReversal(tenantId, processId); // D7_SETTLE_REVERSAL
+  // B-PAGOU-PARA-DIARIA — quitou tudo, a diária para. Gravada depois da última escrita do ato.
+  const stopsDailies = selection.coversAll; // PAID_IN_FULL_ONLY
+  const suspendedFrom = auctionSuspensionStart(accrual, process.status);
+  const stoppedAt = stopsDailies ? paidInFullStopAt(accrual, ledger, state, input.registeredAt, suspendedFrom) : undefined;
+  return { accrual, ledger, state, selection, estornos, suspendedFrom, stoppedAt };
+}
+
 async function runManualSettlementInUnit(
   unit: SettlementUnitContext,
   input: ManualSettlementUnitInput,
@@ -1903,33 +1950,11 @@ async function runManualSettlementInUnit(
     }
     throw duplicateSettlementActionError();
   }
-  // (3b) Corte de leilão ANTES de qualquer escrita financeira (defesa em profundidade: no banco o rollback
-  // da unidade já garantia; na unidade de memória evita título/recebimento órfãos de ato recusado). O replay
-  // acima devolve o recibo original SEM escrever — por isso o corte vem depois dele.
-  assertSettlementBeforeAuctionList(process.status);
-  // (4) Recálculo/congelamento do M03-03 SOB o lock (Q5=A): due, sobre-acumuladas e seleção validados aqui.
-  const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
-  if (!accrual) {
-    throw processNotFoundError();
-  }
-  // Sob a trava: em conferência ninguém paga valor incompleto (nem recebe recibo dele).
-  if (accrual.legacyHold) throw legacyHoldSettlementError(); // LEGACY_HOLD_SETTLE
-  // Data anterior ao dia do congelamento tiraria diárias do devido. Depois da repetição: ato antigo ainda devolve o recibo.
-  if (accrual.frozenAt && deriveBusinessDate(parsed.occurredAt) < deriveBusinessDate(accrual.frozenAt)) throw settlementBeforeFreezeError(); // SETTLE_NOT_BEFORE_FREEZE
-  // O dinheiro entra no caixa aberto agora, e a gaveta não conta o de outro dia. Também depois da repetição.
-  if (parsed.kind === "settlement" && parsed.paymentMethod === "cash" && deriveBusinessDate(parsed.occurredAt) !== input.today) throw settlementCashDateError(); // CASH_ONLY_TODAY
-  const ledger = await unit.charges.listCharges({ tenantId, processId });
-  const state = computeReleaseChargeState(accrual, ledger, settlementStateAsOf(accrual, parsed.occurredAt));
-  const requestedIds = parsed.kind === "settlement" ? parsed.chargeIds : undefined;
-  const selection = selectSettlementLines(state, ledger, requestedIds, parsed.amountCents);
-  // Na parcial nada é estornado: a diária sumiria do devido sem estar no recibo. O ato que cobre tudo faz o acerto.
-  const estornos = selection.coversAll ? buildEstornoInstructions(state, ledger) : []; // PARTIAL_NO_REVERSAL
-  const estornosLiquidos = estornos.filter((estorno) => dailyNetCents(estorno.dailyChargeId, ledger) !== 0); // D7_NET_REVERSAL
-  if (estornosLiquidos.length > 0) await unit.assertFiscalRitoBeforeReversal(tenantId, processId); // D7_SETTLE_REVERSAL
-  // B-PAGOU-PARA-DIARIA — quitou tudo, a diária para. Gravada depois da última escrita do ato.
-  const stopsDailies = selection.coversAll; // PAID_IN_FULL_ONLY
-  const suspendedFrom = auctionSuspensionStart(accrual, process.status);
-  const stoppedAt = stopsDailies ? paidInFullStopAt(accrual, ledger, state, input.registeredAt, suspendedFrom) : undefined;
+  const { accrual, ledger, selection, estornos, suspendedFrom, stoppedAt } = await prepareSettlementInUnit(unit, process, {
+    tenantId, processId, occurredAt: parsed.occurredAt, registeredAt: input.registeredAt, today: input.today,
+    amountCents: parsed.amountCents,
+    ...(parsed.kind === "settlement" ? { chargeIds: parsed.chargeIds, paymentMethod: parsed.paymentMethod } : {}),
+  });
   // (4b) ATO DE RECONCILIAÇÃO — devido ZERO: nenhum dinheiro muda de mão, então NÃO há conta, título,
   // recebimento, recibo nem linha em impound_manual_settlements (a tabela exige title_id/entry_id NOT NULL e
   // CHECK amount > 0 — nenhum predicado é afrouxado). O ato faz só o que o legado fazia: estorno residual das

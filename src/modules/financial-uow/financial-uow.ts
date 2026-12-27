@@ -1,4 +1,5 @@
 import type { ClassificationAction, ClassificationActionRepository } from "../financial-titles/financial-title-classification-prisma.repository.js";
+import { withFinancialMemoryTenantMutex } from "./financial-memory-tenant-mutex.js";
 import { env } from "../../config/env.js";
 import { readMemoryFuelOwner } from "../fleet-finance/fleet-cost-owner.js";
 import type {
@@ -154,13 +155,12 @@ export type MemoryFinancialUowDeps = {
 };
 
 export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
-  private readonly tenantMutex = new Map<string, Promise<void>>();
   private readonly classificationRows: ClassificationAction[] = [];
 
   constructor(private readonly deps: MemoryFinancialUowDeps) {}
 
   async run<T>(tenantId: string, work: (ctx: FinancialUowContext) => Promise<T>): Promise<T> {
-    return this.withTenantMutex(tenantId, async () => {
+    return withFinancialMemoryTenantMutex(tenantId, async () => {
       // UNDO-LOG por JOURNAL: um por repositório, escopado ao tenant desta unidade.
       const titleJournal = new TenantRowJournal(this.deps.titles, tenantId);
       const launchJournal = this.deps.launches ? new TenantRowJournal(this.deps.launches, tenantId) : undefined;
@@ -227,24 +227,6 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         throw error;
       }
     });
-  }
-
-  private async withTenantMutex<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
-    const previous = this.tenantMutex.get(tenantId) ?? Promise.resolve();
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.tenantMutex.set(
-      tenantId,
-      previous.then(() => gate),
-    );
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
   }
 }
 

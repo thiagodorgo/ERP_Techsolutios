@@ -330,11 +330,15 @@ test("T-10 tarifa da porta tem prioridade, preserva zero e ausência", async () 
     const received: (number | undefined)[] = [];
     const outcome = await reconcileWebhookEvent({
       events: {
-        find: async () => ({ status: "received", provider, externalResourceId: "charge_test", externalReference: "patio:test" }),
+        find: async () => ({ status: "received", provider, receivedAt: new Date("2027-01-01T00:00:00Z"),
+          externalResourceId: "pi_test", externalReference: "patio:test" }),
         markStatus: async () => {},
       },
       resolveImpoundPaymentReference: async () => ({ tenantId: "tenant", intentId: "test" }),
-      ports: { [provider]: { getCharge: async () => ({ status: "paid", paidCents: 100, providerFeeCents: fee, raw: { providerFeeCents: legacy } }) } },
+      ports: { [provider]: { getCharge: async () => ({
+        status: "paid", paidCents: 100, providerFeeCents: fee,
+        raw: { id: "pi_test", externalReference: "patio:test", providerIntentId: "pi_test", providerFeeCents: legacy },
+      }) } },
       impoundPayments: { reconcileTrustedImpoundPayment: async (payment: { providerFeeCents?: number }) => {
         assert.equal(Object.hasOwn(payment, "providerFeeCents"), expected !== undefined);
         received.push(payment.providerFeeCents);
@@ -495,7 +499,14 @@ test("A-SERP-01 Checkout local: repetição, consulta, busca, expiração, aviso
     const signature = createHmac("sha256", secret).update("1800000000." + rawBody).digest("hex");
     return adapter.verifyWebhook({ rawBody, query: {}, headers: { "stripe-signature": "t=1800000000,v1=" + signature } });
   };
-  for (const event of [await signed("payment_intent.succeeded", intent), await signed("checkout.session.async_payment_succeeded", session)]) {
+  const captureUpdate = {
+    id: "ch_capture", payment_intent: intent.id, metadata: { external_reference: "patio:segunda" },
+  };
+  for (const event of [
+    await signed("payment_intent.succeeded", intent),
+    await signed("checkout.session.async_payment_succeeded", session),
+    await signed("charge.updated", captureUpdate),
+  ]) {
     assert.equal(event.chargeId, second.chargeId);
     assert.equal(event.externalReference, "patio:segunda");
   }

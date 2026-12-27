@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
+import type { OnlinePaymentReceipt, OnlinePaymentTrail, OnlinePaymentUnitStore } from "../impound-payments/impound-payment.online-apply.js";
+import type { InMemoryImpoundPaymentRepository } from "../impound-payments/impound-payment.repository.js";
 import { InMemoryOnlineIngressStore } from "../impound-payments/impound-payment.online-money.js";
 import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
 import { entryCorrectedNotice } from "../impound/impound-billing-entry.js";
@@ -1440,6 +1442,10 @@ export function withReceiptEntryNotice(
 
 // Unidade de memória: a unidade financeira é a MemoryFinancialUnitOfWork (mutex por tenant + undo-log), o
 // ledger é o repositório singleton recebido. O estorno no pátio passa pela mesma fila da origem que a reentrada.
+type MemoryPaymentReceipt = OnlinePaymentReceipt & { tenantId: string };
+const memoryPaymentReceipts = new WeakMap<InMemoryOnlineIngressStore, Map<string, MemoryPaymentReceipt>>();
+const memoryPaymentTrail = new WeakMap<InMemoryOnlineIngressStore, Map<string, OnlinePaymentTrail[]>>();
+
 export function createMemorySettlementUnitRunner(
   charges: InMemoryChargeRepository,
   impound: Pick<InMemoryImpoundRepository, "findProcessById" | "undoReleasedInYard" | "hasOpenReturn" | "withReentryOriginLock"> & Partial<Pick<InMemoryImpoundRepository, "captureOnlineSettlementState">>,
@@ -1451,8 +1457,15 @@ export function createMemorySettlementUnitRunner(
   reversals: SettlementReversalStore = memorySettlementReversalStore,
   // B-LEI-RETIRADA-QUITADO — repositório de leilão de memória (opcional; sem ele, a porta devolve "nada a retirar").
   auction?: { captureSettlementLots?(tenantId: string, processId: string): () => void; withdrawAfterFullSettlementAtomic(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }> },
+  paymentRepository?: InMemoryImpoundPaymentRepository,
 ): SettlementUnitRunner {
   const onlineMoney = settlements === memoryManualSettlementStore ? memoryOnlineIngressStore : createMemoryOnlineIngressStore(settlements);
+  let receipts = memoryPaymentReceipts.get(onlineMoney);
+  if (!receipts) memoryPaymentReceipts.set(onlineMoney, receipts = new Map());
+  let trailByTenant = memoryPaymentTrail.get(onlineMoney);
+  if (!trailByTenant) memoryPaymentTrail.set(onlineMoney, trailByTenant = new Map());
+  const paymentReceipts = receipts;
+  const paymentTrail = trailByTenant;
   return {
     async run(tenantId, work, reopenProcessId) {
       const uow = await createDefaultFinancialUnitOfWork();
@@ -1464,9 +1477,80 @@ export function createMemorySettlementUnitRunner(
         const restoreOnlineActs = settlements instanceof InMemoryManualSettlementStore ? settlements.captureOnlineActs(tenantId) : undefined;
         const onlineUndo: (() => void)[] = [];
         const onlineProcesses = new Set<string>();
+        const paymentRepo = async () => paymentRepository ??
+          (await import("../impound-payments/impound-payment.service.js")).getMemoryImpoundPaymentRepositoryForTests();
+        const onlinePayments: OnlinePaymentUnitStore = {
+          async isPeriodOpen(month) {
+            const { getMemoryFinancialPeriodCloseRepositoryForTests } = await import("../financial-titles/financial-title.service.js");
+            return !await getMemoryFinancialPeriodCloseRepositoryForTests().isPeriodClosed(tenantId, month);
+          },
+          async read(input) {
+            const repo = await paymentRepo();
+            const intent = await repo.findById(tenantId, input.intentId);
+            if (!intent) return;
+            const ref = repo.readOnlineReference(tenantId, input.intentId) ?? null;
+            const receipts = [...paymentReceipts.values()]
+              .filter(row => row.tenantId === tenantId && row.intentId === intent.id)
+              .sort((left, right) => left.id.localeCompare(right.id));
+            const receipt = receipts.find(row => row.provider === input.provider && row.chargeId === input.chargeId);
+            const events = receipt ? onlineMoney.listReceiptEvents(tenantId, receipt.id) : [];
+            return {
+              intent, ref, receipts, events: [...events].sort((left, right) => left.id.localeCompare(right.id)),
+              ledger: repo.readOnlineLedger(tenantId, intent.id, "charge:" + input.method, input.ledgerReference),
+            };
+          },
+          async saveReceipt(receipt, isNew) {
+            const before = paymentReceipts.get(receipt.id);
+            if (isNew && [...paymentReceipts.values()].some(row => row.provider === receipt.provider && row.chargeId === receipt.chargeId)) {
+              const { OnlineChargeBindingConflict } = await import("../impound-payments/impound-payment.online-apply.js");
+              throw new OnlineChargeBindingConflict("The provider charge is already linked.");
+            }
+            if (!isNew && before?.tenantId !== tenantId) throw new Error("Online receipt is outside the unit.");
+            onlineUndo.push(() => {
+              if (before) paymentReceipts.set(receipt.id, before);
+              else paymentReceipts.delete(receipt.id);
+            });
+            paymentReceipts.set(receipt.id, before ? {
+              ...before, grossCents: receipt.grossCents, paidCents: receipt.paidCents,
+              appliedCents: receipt.appliedCents, heldCents: receipt.heldCents, refundedCents: receipt.refundedCents,
+              heldReason: receipt.heldReason, pendingCode: receipt.pendingCode,
+              originAccountId: before.originAccountId ?? receipt.originAccountId,
+            } : { ...receipt, tenantId });
+          },
+          async readActNumber(receiptId) {
+            const receipt = paymentReceipts.get(receiptId);
+            if (receipt?.tenantId !== tenantId) throw new Error("Online receipt is outside the unit.");
+            return receipt.nextActNumber;
+          },
+          async incrementAct(receiptId, actNumber) {
+            const receipt = paymentReceipts.get(receiptId);
+            if (receipt?.tenantId !== tenantId || receipt.nextActNumber !== actNumber) {
+              throw new Error("The online settlement reservation no longer matches the receipt.");
+            }
+            onlineUndo.push(() => paymentReceipts.set(receiptId, receipt));
+            paymentReceipts.set(receiptId, { ...receipt, nextActNumber: receipt.nextActNumber + 1 });
+          },
+          async saveIntent(intent, providerId) {
+            onlineUndo.push((await paymentRepo()).replaceOnlineIntent(intent, providerId));
+          },
+          async appendTrail(trail) {
+            const before = paymentTrail.get(tenantId);
+            onlineUndo.push(() => {
+              if (before) paymentTrail.set(tenantId, before);
+              else paymentTrail.delete(tenantId);
+            });
+            paymentTrail.set(tenantId, [...(before ?? []), trail]);
+          },
+        };
+        async function lockProcessYard(process: SettlementProcessRef): Promise<ChargeLockedYardScope> {
+          const yard = process.yardId && yards ? await yards.findYardById(tenantId, process.yardId) : undefined;
+          return { yardFinancialAccountId: yard?.financialAccountId ?? null };
+        }
         const execute = () => work({
           fin,
           onlineMoney,
+          onlinePayments,
+          lockProcessYard,
           captureOnlineSettlement(tenant, processId) {
             if (tenant !== tenantId) throw new Error("Online settlement is outside the financial unit.");
             if (onlineProcesses.has(processId)) return;
@@ -1516,10 +1600,7 @@ export function createMemorySettlementUnitRunner(
           },
           // B-LEG-M03-03r — memória: sem recorte de pátio (o impound de memória é organização inteira).
           // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio do processo (null sem pátio ou sem conta).
-          async assertActorScopeAfterProcessLock(_actor, process): Promise<ChargeLockedYardScope> {
-            const yard = process.yardId && yards ? await yards.findYardById(tenantId, process.yardId) : undefined;
-            return { yardFinancialAccountId: yard?.financialAccountId ?? null };
-          },
+          assertActorScopeAfterProcessLock: (_actor, process) => lockProcessYard(process),
           assertFiscalRitoBeforeReversal: (tenant, process) => assertMemoryFiscalRito(tenant, process),
           ...withReceiptEntryNotice(settlements, (tenant, processId) => loadMemoryReceiptSources(impound, tenant, processId)),
           // F2b — memória: a marca de retenção vai ao repositório de anexos de memória (merge de metadata).

@@ -1,5 +1,6 @@
 import { Prisma, type ImpoundSettlementReversal, type PrismaClient } from "@prisma/client";
 
+import { PrismaOnlinePaymentStore } from "../impound-payments/impound-payment.online-store.prisma.js";
 import { PrismaOnlineIngressStore } from "../impound-payments/impound-payment.online-money.prisma.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
@@ -1461,6 +1462,7 @@ type OnlineAllocationRecord = {
 
 type SettlementRecord = {
   readonly online_allocations?: readonly OnlineAllocationRecord[];
+  readonly online_unlinks?: readonly { readonly settlement_id: string }[];
   readonly id: string;
   readonly origin: string;
   readonly payment_intent_id: string | null;
@@ -1501,6 +1503,7 @@ function mapStoredSettlement(record: SettlementRecord, lines: readonly StoredMan
     paymentIntentId: record.payment_intent_id,
     receiptId: record.receipt_id,
     actNumber: record.act_n,
+    ...(record.online_unlinks?.length ? { onlineUnlinked: true } : {}),
     postingDate: record.posting_date ? dbDateToStr(record.posting_date) : null,
     ...(record.origin === "online" && record.online_allocations?.length ? {
       allocations: record.online_allocations.map(({ money_event_id, service_cents, money_event }) => {
@@ -1574,7 +1577,10 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
   async findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined> {
     const record = await this.tx.impoundManualSettlement.findFirst({
       where: { tenant_id: tenantId, actor_user_id: actorUserId, client_action_id: clientActionId },
-      include: { lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } } },
+      include: {
+        lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } },
+        online_unlinks: { where: { tenant_id: tenantId }, select: { settlement_id: true }, take: 1 },
+      },
     });
     if (!record) return undefined;
     const lines = (record as unknown as { lines: Array<{ charge_id: string; amount: Prisma.Decimal }> }).lines.map((line) => ({
@@ -1587,7 +1593,10 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
   async findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined> {
     const record = await this.tx.impoundManualSettlement.findFirst({
       where: { tenant_id: tenantId, id: settlementId },
-      include: { lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } } },
+      include: {
+        lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } },
+        online_unlinks: { where: { tenant_id: tenantId }, select: { settlement_id: true }, take: 1 },
+      },
     });
     if (!record) return undefined;
     const lines = (record as unknown as { lines: Array<{ charge_id: string; amount: Prisma.Decimal }> }).lines.map((line) => ({
@@ -1702,6 +1711,15 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
             where: { tenant_id: tenant, yard_id: yardId, account_id: accountId, status: "open" }, // YARD_ACCOUNT_CASH
           })) > 0,
         onlineMoney: new PrismaOnlineIngressStore(tx),
+        onlinePayments: new PrismaOnlinePaymentStore(tx, tenantId),
+        async lockProcessYard(process) {
+          if (!process.yardId) return { yardFinancialAccountId: null };
+          const rows = await tx.$queryRaw<Array<{ financial_account_id: string | null }>>`
+            SELECT financial_account_id FROM yards
+            WHERE tenant_id = ${tenantId}::uuid AND id = ${process.yardId}::uuid FOR SHARE
+          `;
+          return { yardFinancialAccountId: rows[0]?.financial_account_id ?? null };
+        },
         captureOnlineSettlement: () => undefined,
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),

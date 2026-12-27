@@ -388,7 +388,7 @@ type IntentRecord = {
   readonly updated_at: Date;
 };
 
-function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
+export function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -426,7 +426,7 @@ function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
 
 // O banco garante "exatamente uma" conta e o par grupo + conexão de grupo (CHECKs da M-REC-1). Linha fora disso é defeito:
 // falha fechada, nunca uma conta inventada.
-function mapAccount(row: Pick<IntentRecord, "payment_connection_id" | "payment_group_id" | "payment_group_connection_id">): IntentAccount {
+export function mapAccount(row: Pick<IntentRecord, "payment_connection_id" | "payment_group_id" | "payment_group_connection_id">): IntentAccount {
   if (row.payment_group_connection_id && row.payment_group_id && !row.payment_connection_id) {
     return { scope: "group", groupId: row.payment_group_id, groupConnectionId: row.payment_group_connection_id };
   }
