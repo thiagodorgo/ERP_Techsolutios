@@ -26,6 +26,7 @@ const REGISTRO = JSON.parse(readFileSync(new URL("../config/requisitos-de-criaca
 /** `cadastro` (inteiro) ou `cadastro.campo` que a rota não permite medir aqui. Nunca se presume o resultado. */
 const NAO_MEDIDOS: Record<string, string> = {
   checklistTemplateComponent: "não há rota que crie o componente isolado; ele nasce dentro do POST do modelo de checklist",
+  providerConnection: "a rota grava direto no Postgres, sem versão em memória; cada campo ausente é medido em tests/b-prov-f1-service.test.ts",
   vehicleTrackingBinding: "não há POST na API; o vínculo é gravado por script de operação",
   yardTransfer: "não há rota que crie a troca isolada; ela nasce dentro da saída para outro pátio, medida em tests/b-troca-patio.test.ts",
 };
