@@ -50,9 +50,14 @@ export type ProviderReconciliation = Readonly<{
 
 export type OpenProviderReconciliation = Omit<ProviderReconciliation, "id" | "status" | "openedAt" | "closedAt" | "decidedBy" | "decisionNote" | "createdAt">;
 
+export type ProviderReconciliationFilters = Readonly<{
+  tenantId?: string;
+  status?: ProviderReconciliation["status"];
+}>;
+
 export interface ProviderReconciliationRepository {
   projectFee?(input: FeeProjection, now: Date): Promise<ProviderReconciliation>;
-  list(): Promise<readonly ProviderReconciliation[]>;
+  list(filters?: ProviderReconciliationFilters): Promise<readonly ProviderReconciliation[]>;
   get(id: string): Promise<ProviderReconciliation | null>;
   openOrUpdate(input: OpenProviderReconciliation, now: Date): Promise<ProviderReconciliation>;
   close(id: string, actorId: string, note: string, now: Date): Promise<ProviderReconciliation | null>;
@@ -62,8 +67,12 @@ export class InMemoryProviderReconciliationRepository implements ProviderReconci
   readonly #rows = new Map<string, ProviderReconciliation>();
   readonly #byLedger = new Map<string, string>();
 
-  async list(): Promise<readonly ProviderReconciliation[]> {
-    return [...this.#rows.values()].sort((a, b) => b.openedAt.getTime() - a.openedAt.getTime());
+  async list({ tenantId, status }: ProviderReconciliationFilters = {}): Promise<readonly ProviderReconciliation[]> {
+    return [...this.#rows.values()]
+      .filter((row) =>
+        (tenantId === undefined || row.tenantId === tenantId) &&
+        (status === undefined || row.status === status))
+      .sort((a, b) => b.openedAt.getTime() - a.openedAt.getTime());
   }
 
   async get(id: string): Promise<ProviderReconciliation | null> {

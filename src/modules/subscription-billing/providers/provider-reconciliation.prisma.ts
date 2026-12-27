@@ -6,14 +6,22 @@ import {
   type FeeProjection,
   type OpenProviderReconciliation,
   type ProviderReconciliation,
+  type ProviderReconciliationFilters,
   type ProviderReconciliationRepository,
 } from "./provider-reconciliation.repository.js";
 
 export class PrismaProviderReconciliationRepository implements ProviderReconciliationRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async list(): Promise<readonly ProviderReconciliation[]> {
-    return (await this.prisma.billingProviderReconciliation.findMany({ orderBy: [{ opened_at: "desc" }, { id: "asc" }] })).map(mapRow);
+  async list({ tenantId, status }: ProviderReconciliationFilters = {}): Promise<readonly ProviderReconciliation[]> {
+    const rows = await this.prisma.billingProviderReconciliation.findMany({
+      where: {
+        ...(tenantId === undefined ? {} : { tenant_id: tenantId }),
+        ...(status === undefined ? {} : { status }),
+      },
+      orderBy: [{ opened_at: "desc" }, { id: "asc" }],
+    });
+    return rows.map(mapRow);
   }
 
   async get(id: string): Promise<ProviderReconciliation | null> {
