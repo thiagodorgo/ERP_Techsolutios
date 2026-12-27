@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-r-2712-t13",
+  "reason": "Acessos autorizados dos vagões do trem R de 27/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/reconciliation-prisma.repository.ts\tPrismaLegacyReconciliationRepository.payoutSummary\ttx.legacyImportBatch\tlegacyImportBatch.findFirst\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "RELATORIOREPASSE: lê só o resumo de repasse de um lote de importação, filtrado por organização e lote, dentro da transação protegida. Autorizado em 27/12."
+    }
+  ]
+}
