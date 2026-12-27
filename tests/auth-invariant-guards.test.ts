@@ -173,6 +173,22 @@ test("guard 6 — literal authType: \"jwt\" em posição de valor só no middlew
   );
 });
 
+test("guard 6b — só a releitura no banco pode marcar o solicitante da troca de e-mail", () => {
+  const source = "src/modules/auth/repositories/revalidated-requester.ts";
+  const brand = findMatches(srcFiles, /\brevalidatedRequesterBrand\b/);
+
+  assert.deepEqual(
+    brand.map(({ file, text }) => ({ file, text })),
+    [
+      { file: source, text: 'const revalidatedRequesterBrand: unique symbol = Symbol("RevalidatedRequester");' },
+      { file: source, text: "readonly [revalidatedRequesterBrand]: true;" },
+      { file: source, text: "[revalidatedRequesterBrand]: true," },
+    ],
+    "a marca privada deve ter uma única aplicação, no módulo que relê o solicitante",
+  );
+  assert.deepEqual(findMatches(srcFiles, /\bas\s+RevalidatedRequester\b/), [], "a marca exige releitura no banco");
+});
+
 test("guard 7 — session_replication_role não aparece em src/** (o contorno do append-only é só de manutenção)", () => {
   const matches = findMatches(srcFiles, /session_replication_role/);
 
