@@ -11,7 +11,7 @@ import {
 } from "../core-saas/access-scope/branch-resource-scope.js";
 import { AuctionError } from "./auction.types.js";
 import { parseRequiredUuid } from "./auction.validators.js";
-import type { AuctionLotDispatchRepository } from "./auction-lot-dispatch.repository.js";
+import { AuctionLotDispatchPackageOutdatedError, type AuctionLotDispatchRepository } from "./auction-lot-dispatch.repository.js";
 import { canAccessLotVehicles, lotDispatchNotFound } from "./auction-lot-dispatch.scope.js";
 import { auctioneerNotFound, type ScopedAuctionLotDispatchListItem } from "./auction-lot-dispatch.types.js";
 import { issueLotLink } from "./auction-lot-link.js";
@@ -159,6 +159,16 @@ export class AuctionLotDispatchService {
       downloadToken: { id: downloadId, hash: download.nonceHash, expiresAt: download.expiresAt },
       confirmToken: { id: confirmId, hash: confirm.nonceHash, expiresAt: confirm.expiresAt },
       resend,
+    }).catch((error: unknown) => {
+      if (error instanceof AuctionLotDispatchPackageOutdatedError) {
+        throw new AuctionError(
+          409,
+          "LOT_DISPATCH_PACKAGE_OUTDATED",
+          "lot_dispatch_package_outdated",
+          "Prepare um novo pacote com os veículos que restaram antes de reenviar.",
+        );
+      }
+      throw error;
     });
     return { ...attempt, mail };
   }

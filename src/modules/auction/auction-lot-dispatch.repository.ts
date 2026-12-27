@@ -11,6 +11,13 @@ import type {
   DispatchAuctioneer,
 } from "./auction-lot-dispatch.types.js";
 
+export class AuctionLotDispatchPackageOutdatedError extends Error {
+  constructor() {
+    super("lot_dispatch_package_outdated");
+    this.name = "AuctionLotDispatchPackageOutdatedError";
+  }
+}
+
 // B-LEG-M06-09 (F1) — porta do repositório de dispatch. Fail-closed: todo acesso é tenant-first
 // e passa pelo contexto RLS (a implementação Prisma usa `withTenantRls`).
 export interface AuctionLotDispatchRepository {

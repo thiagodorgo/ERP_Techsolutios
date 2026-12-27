@@ -88,3 +88,51 @@ test("envio: a migração conta repetidos e pode subir novamente após a volta",
     await client.end();
   }
 });
+
+test("T-E09/reenvio: pacote desatualizado preserva tentativas, links e fila", async () => {
+  await withAuctionPackageFixture(async ({ client, org, eventId, repository, addLot, addAuctioneer }) => {
+    const actor = { tenantId: org.tenantId, userId: org.userId };
+    const service = new AuctionLotDispatchService(repository, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] }, { providerAvailable: true });
+    await addLot("001");
+    const withdrawn = await addLot("002");
+    const dispatch = await service.create(actor, eventId, { auctioneer_id: await addAuctioneer() });
+    const where = { tenant_id: org.tenantId, dispatch_id: dispatch.id };
+    const markSent = async (attemptId: string) => {
+      await client.auctionLotDispatchAttempt.update({ where: { id: attemptId }, data: { status: "SENT" } });
+      await client.auctionLotDispatch.update({ where: { id: dispatch.id }, data: { status: "SENT" } });
+    };
+    const snapshot = async () => ({
+      dispatch: await client.auctionLotDispatch.findUniqueOrThrow({ where: { id: dispatch.id } }),
+      attempts: await client.auctionLotDispatchAttempt.findMany({ where, orderBy: { attempt_no: "asc" } }),
+      links: await client.auctionLotDispatchToken.findMany({ where, orderBy: { id: "asc" } }),
+      outbox: await client.auctionLotDispatchOutbox.findMany({ where, orderBy: { id: "asc" } }),
+    });
+
+    await client.auctionLotDispatch.update({
+      where: { id: dispatch.id },
+      data: { status: "READY", artifact_ref: "original.zip" },
+    });
+    const first = await service.send(actor, eventId, dispatch.id);
+    await markSent(first.attemptId);
+    const originalOutboxCount = await client.auctionLotDispatchOutbox.count({ where });
+    const resend = () => service.send(actor, eventId, dispatch.id, {}, true);
+    const current = await resend();
+    assert.equal(current.attemptNo, 2);
+    await markSent(current.attemptId);
+
+    await client.auctionLot.update({
+      where: { id: withdrawn.id },
+      data: { withdrawn_at: new Date(), withdrawn_by: org.userId, withdraw_reason: "Retirado" },
+    });
+    const before = await snapshot();
+    assert.deepEqual(before.attempts.map(({ id }) => id), [first.attemptId, current.attemptId]);
+    assert.equal(before.links.filter(({ revoked_at }) => revoked_at === null).length, 2);
+    assert.equal(before.outbox.length, originalOutboxCount + 1);
+    assert.equal(before.dispatch.artifact_ref, "original.zip");
+    await assert.rejects(resend, {
+      statusCode: 409, code: "LOT_DISPATCH_PACKAGE_OUTDATED", reason: "lot_dispatch_package_outdated",
+      message: "Prepare um novo pacote com os veículos que restaram antes de reenviar.",
+    });
+    assert.deepEqual(await snapshot(), before);
+  });
+});
