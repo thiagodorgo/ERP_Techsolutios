@@ -385,3 +385,22 @@ test("T-7: diferença do principal fica em overpayment e duplicado conserva dest
     client_action_id: "operator-confirmation", note: "Outro pedido",
   }), { statusCode: 409, reason: "client_action_id_reused" });
 });
+
+test("retido com dois ingressos usa a data da última alocação necessária", async () => {
+  const w = await setup(600, paidAt, registeredAt);
+  const process = await w.impound.findProcessById(w.tenantId, w.process.id);
+  assert.ok(process);
+  w.impound.seedProcessForTests({ ...process, status: "LOTTED" });
+  const later = new Date("2027-02-02T12:00:00Z");
+  const observed = await applyOnlinePayment(w.runner, { ...w.input, captures: [
+    { providerFactKey: "first", grossCents: 440, occurredAt: paidAt },
+    { providerFactKey: "second", grossCents: 660, occurredAt: later },
+  ] });
+  assert.equal(observed.outcome, "applied");
+  w.impound.seedProcessForTests({ ...process, status: "ACTIVE_CUSTODY" });
+  const receipt = await w.apply();
+  assert.equal(receipt.allocations?.length, 2);
+  assert.equal(receipt.paidAt, later.toISOString());
+  assert.deepEqual(await w.apply(), receipt);
+});
+
