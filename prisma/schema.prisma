@@ -7672,6 +7672,8 @@ model AuctionAttempt {
   tenant               Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process              ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
 
+  sale_winner          AuctionSaleWinner?
+
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
   @@index([tenant_id, process_id, outcome])
@@ -9483,4 +9485,19 @@ model ProviderConnectionCredential {
   revoked_at DateTime? @db.Timestamptz(6)
 
   @@map("provider_connection_credentials")
+}
+
+model AuctionSaleWinner {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String         @db.Uuid
+  sale_id         String         @db.Uuid
+  name            String
+  document_type   String
+  document_number String
+  recorded_by     String         @db.Uuid
+  created_at      DateTime       @default(now()) @db.Timestamptz(6)
+  sale            AuctionAttempt @relation(fields: [tenant_id, sale_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, sale_id], map: "auction_sale_winners_tenant_sale_key")
+  @@map("auction_sale_winners")
 }

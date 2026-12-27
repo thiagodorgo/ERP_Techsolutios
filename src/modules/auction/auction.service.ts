@@ -1,3 +1,4 @@
+import { parseCsv } from "../../infra/csv.js";
 import { randomUUID } from "node:crypto";
 import { notifySettledLotsAfterCommit, type SettledLotNotifier } from "./auction-settled-notice.js";
 import { env } from "../../config/env.js";
@@ -95,6 +96,10 @@ const EVENT_LOT_LINE_REASONS: Record<EventLotLineCode, string> = {
 // Linha devolvida pela importação (§2.8: sem arrematante, sem nota; `changed` leva só nomes de campo).
 type ImportLine = { readonly row: number; readonly status: string; readonly code?: string; readonly reason?: string; readonly attempt_id?: string; readonly changed?: readonly string[] };
 
+export function toPublicReceipt(row: AuctionResultImportRowRecord): ImportLine {
+  return { row: row.rowNumber, status: row.status, code: row.errorCode, reason: row.errorReason, attempt_id: row.attemptId };
+}
+
 function tallyImport(lines: readonly ImportLine[]) {
   const count = (status: string) => lines.filter((line) => line.status === status).length;
   const rejectedCount = count("REJECTED");
@@ -106,6 +111,35 @@ function tallyImport(lines: readonly ImportLine[]) {
 function assertDirectRecyclingEnabled(): void {
   if (env.AUCTION_INTERNAL_CONDUCT_ENABLED === true) return;
   throw new AuctionError(409, "AUCTION_GUARD_FAILED", "direct_recycling_disabled", "A reciclagem direta está desativada. O veículo continua no pátio.");
+}
+
+function parseSaleWinner(body: RawRecord, actorId: string | undefined) {
+  const fields = [
+    ["winner_name", "nome"],
+    ["winner_document_type", "tipo do documento"],
+    ["winner_document_number", "número do documento"],
+  ] as const;
+  const values = fields.map(([key]) => body[key]);
+  if (values.every((value) => value == null || (typeof value === "string" && value.trim() === ""))) return undefined;
+  const missing = fields.filter(([key]) => {
+    const value = body[key];
+    return typeof value !== "string" || !value.trim();
+  });
+  if (missing.length > 0) {
+    const labels = missing.map(([, label]) => label).join(", ");
+    throw new AuctionError(422, "AUCTION_INVALID", "winner_incomplete", `Preencha os campos do arrematante: ${labels}.`);
+  }
+  if (!actorId) {
+    throw new AuctionError(422, "AUCTION_INVALID", "auction_winner_author_required", "Identifique o usuário responsável pelo registro do arrematante.");
+  }
+  const [name, documentType, documentNumber] = fields.map(([key, label]) => {
+    const value = (body[key] as string).trim();
+    if (value.length > 200) {
+      throw new AuctionError(422, "AUCTION_INVALID", `${key}_too_long`, `O campo ${label} do arrematante deve ter até 200 caracteres.`);
+    }
+    return value;
+  });
+  return { actorId, winner: { name, documentType, documentNumber } };
 }
 
 export class AuctionService {
@@ -557,6 +591,7 @@ export class AuctionService {
     const fileDate = readAuctionDate(body);
     const acceptAuctionDate = body.accept_auction_date === true;
     const winnerRef = parseOptionalLabel(body.winner_ref ?? body.winnerRef, "winner_ref");
+    const winner = parseSaleWinner(body, actor.userId);
     const soldAmount = parseOptionalMoney(body.sold_amount ?? body.soldAmount, "sold_amount");
     const saleNoteReference = parseOptionalLabel(body.sale_note_reference ?? body.saleNoteReference, "sale_note_reference");
     // Rodada que já arrematou: a mesma venda, ainda de pé, é repetição; qualquer diferença recusa antes de tocar em
@@ -564,12 +599,18 @@ export class AuctionService {
     const saved = await this.repository.getState(actor.tenantId, normalizedId);
     const existing = saved?.attempts.find((attempt) => attempt.roundNumber === roundNumber);
     if (saved && existing?.outcome === "SOLD") {
-      assertSameSale(existing, saved.attempts, { soldAmount, winnerRef, saleNoteReference });
+      const declaredSale = { soldAmount, winnerRef, saleNoteReference };
+      assertSameSale(existing, saved.attempts, declaredSale);
       if (fileDate !== undefined && fileDate !== existing.auctionedOn) {
         const linkedEvent = eventId ?? saved.edicts.find((edict) => edict.roundNumber === roundNumber)?.eventId;
         const calendar = await this.repository.getSaleCalendar(actor.tenantId, normalizedId, linkedEvent);
         const date = requireAuctionOn(calendar, fileDate, acceptAuctionDate, new Date());
         assertSameRecordedAuctionDay(existing.auctionedOn, date);
+      }
+      if (winner) {
+        return this.repository.recordSaleWinnerAtomic({
+          tenantId: actor.tenantId, processId: normalizedId, roundNumber, eventId, ...declaredSale, ...winner,
+        });
       }
       return { attempt: existing, created: false, status: saved.status };
     }
@@ -603,6 +644,7 @@ export class AuctionService {
       eventId,
       roundNumber,
       winnerRef,
+      winner: winner?.winner,
       soldAmount,
       saleNoteReference,
       lotNumber,
@@ -875,17 +917,18 @@ export class AuctionService {
 
   // Arquivo já processado: o recibo conta o que aconteceu naquele dia. A venda dele que hoje não vale mais (não paga, ou
   // gravada diferente) não pode voltar como concluída. Só lê: o recibo guardado não muda.
-  private async receiptLine(tenantId: string, receipt: AuctionResultImportRowRecord, line: (name: string) => string | undefined): Promise<ImportLine> {
-    const stored: ImportLine = { row: receipt.rowNumber, status: receipt.status, code: receipt.errorCode, reason: receipt.errorReason, attempt_id: receipt.attemptId };
-    const settled = receipt.status === "APPLIED" || receipt.status === "REPLAYED";
-    if (!receipt.processId || (!settled && receipt.errorCode !== RESULT_DIFFERS_LINE_CODE)) return stored;
+  private async receiptLine(tenantId: string, row: AuctionResultImportRowRecord, line: (name: string) => string | undefined): Promise<ImportLine> {
+    const receipt = toPublicReceipt(row);
+    const stored = receipt;
+    const settled = row.status === "APPLIED" || row.status === "REPLAYED";
+    if (!row.processId || (!settled && row.errorCode !== RESULT_DIFFERS_LINE_CODE)) return stored;
     const outcome = line("outcome") as AuctionOutcome;
-    const state = await this.repository.getState(tenantId, receipt.processId);
+    const state = await this.repository.getState(tenantId, row.processId);
     const attempt = state?.attempts.find((candidate) => candidate.roundNumber === Number(line("round_number")));
     if (!state || !attempt) return stored;
     try {
       if (outcome !== "SOLD" || attempt.outcome !== "SOLD") {
-        await this.assertSameOutcome(tenantId, receipt.processId, attempt.roundNumber, outcome);
+        await this.assertSameOutcome(tenantId, row.processId, attempt.roundNumber, outcome);
       } else {
         assertSameSale(attempt, state.attempts, {
           soldAmount: parseOptionalMoney(line("sold_amount"), "sold_amount"),
@@ -940,6 +983,9 @@ export class AuctionService {
           outcome: item.outcome,
           sold_amount: item.sold_amount,
           winner_ref: item.winner_ref,
+          winner_name: item.winner_name,
+          winner_document_type: item.winner_document_type,
+          winner_document_number: item.winner_document_number,
           sale_note_reference: item.sale_note_reference,
           lot_number: item.lot_number,
           external_ref: item.external_ref,
@@ -999,10 +1045,13 @@ export class AuctionService {
     const fileSha256 = createHash("sha256").update(fileContent, "utf8").digest("hex");
 
     // Parse estrutural (422 antes de QUALQUER linha de negócio): cabeçalho e enumeração de linhas.
-    const lines = fileContent.split(/\r?\n/).filter((l) => l.trim().length > 0);
-    const header = lines[0] ?? "";
-    const dataLines = lines.slice(1);
-    const headers = header.split(",").map((h) => h.trim());
+    const nonblankRecords = (delimiter: "," | ";") => parseCsv(fileContent, delimiter)
+      .filter(({ cells, closedQuotes }) => !closedQuotes || cells.length > 1 || cells[0]?.trim());
+    let [header, ...dataLines] = nonblankRecords(",");
+    if (header?.cells.length === 1 && header.cells[0]?.includes(";")) {
+      [header, ...dataLines] = nonblankRecords(";");
+    }
+    const headers = header?.closedQuotes ? header.cells.map((cell) => cell.trim()) : [];
     if (headers.filter((h) => h.length > 0).length === 0 || !headers.includes("outcome") || !headers.includes("round_number")) {
       throw new AuctionError(422, "AUCTION_INVALID", "import_header_invalid", "CSV header must include outcome and round_number columns.");
     }
@@ -1013,10 +1062,16 @@ export class AuctionService {
       const idx = headers.indexOf(name);
       return idx >= 0 ? (cols[idx] ?? "").trim() : undefined;
     };
-    const lineReader = (rowNumber: number) => {
-      const cols = (dataLines[rowNumber - 2] ?? "").split(",");
-      return (name: string) => getCol(cols, name);
-    };
+    const lineReader = (rowNumber: number) => (name: string) => getCol(dataLines[rowNumber - 2]?.cells ?? [], name);
+    const invalidLines = new Map<number, ImportLine>();
+    for (const [index, { cells, closedQuotes }] of dataLines.entries()) {
+      const row = index + 2;
+      if (!closedQuotes) {
+        invalidLines.set(row, { row, status: "REJECTED", code: "CSV_INVALID_QUOTES", reason: "A linha contém um campo com aspas não fechadas." });
+      } else if (cells.length !== headers.length) {
+        invalidLines.set(row, { row, status: "REJECTED", code: "CSV_COLUMN_COUNT", reason: "A quantidade de colunas da linha difere do cabeçalho." });
+      }
+    }
 
     // Idempotência de arquivo (a): replay do MESMO sha em batch TERMINAL (COMPLETE/PARTIAL) → MESMO batch + recibos já
     // persistidos, sem novo efeito. Batch PROCESSING/INTERRUPTED (janela de crash entre o commit do ato e a gravação do
@@ -1025,8 +1080,13 @@ export class AuctionService {
     const reconcile = existing !== undefined && (existing.status === "PROCESSING" || existing.status === "INTERRUPTED");
     if (existing && !reconcile) {
       const receipts = (await this.repository.listResultImportRows?.(actor.tenantId, existing.id)) ?? [];
-      const lines: ImportLine[] = [];
-      for (const receipt of receipts) lines.push(await this.receiptLine(actor.tenantId, receipt, lineReader(receipt.rowNumber)));
+      const lines = [...invalidLines.values()];
+      for (const receipt of receipts) {
+        if (!invalidLines.has(receipt.rowNumber)) {
+          lines.push(await this.receiptLine(actor.tenantId, receipt, lineReader(receipt.rowNumber)));
+        }
+      }
+      lines.sort((a, b) => a.row - b.row);
       return { importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount, ...tallyImport(lines), rows: lines, created: false };
     }
 
@@ -1040,8 +1100,8 @@ export class AuctionService {
     // Materializa recibos PENDING por row_number (R2 §2.3.3; sem PII) — só para linhas SEM recibo persistido.
     for (let i = 0; i < dataLines.length; i++) {
       const lineNo = i + 2;
-      if (receiptByRow.has(lineNo)) continue;
-      const cols = (dataLines[i] ?? "").split(",");
+      if (receiptByRow.has(lineNo) || invalidLines.has(lineNo)) continue;
+      const { cells: cols } = dataLines[i]!;
       const outcome = getCol(cols, "outcome") ?? "";
       await this.saveImportReceipt(actor.tenantId, importId, lineNo, {
         outcome: outcome || undefined, externalRef: getCol(cols, "external_ref"),
@@ -1053,9 +1113,10 @@ export class AuctionService {
     // Contadores partem dos vereditos terminais JÁ persistidos (reconciliação não pode recontar um APPLIED como novo).
     let appliedCount = 0;
     let replayedCount = 0;
-    let rejectedCount = 0;
+    let rejectedCount = invalidLines.size;
     const rows: ImportLine[] = [];
     for (const persisted of persistedReceipts) {
+      if (invalidLines.has(persisted.rowNumber)) continue;
       if (persisted.status === "APPLIED") appliedCount++;
       else if (persisted.status === "REPLAYED") replayedCount++;
       else if (persisted.status === "REJECTED") rejectedCount++;
@@ -1063,8 +1124,13 @@ export class AuctionService {
 
     // Processa em ordem determinística (nunca paralelo)
     for (let i = 0; i < dataLines.length; i++) {
-      const cols = (dataLines[i] ?? "").split(",");
       const lineNo = i + 2;
+      const invalid = invalidLines.get(lineNo);
+      if (invalid) {
+        rows.push(invalid);
+        continue;
+      }
+      const { cells: cols } = dataLines[i]!;
       // Veredito terminal já persistido → preserva intocado (recibo + contador já contados acima).
       const persisted = receiptByRow.get(lineNo);
       if (persisted && (persisted.status === "APPLIED" || persisted.status === "REPLAYED" || persisted.status === "REJECTED")) {
@@ -1108,6 +1174,9 @@ export class AuctionService {
         const itemBody: RawRecord = {
           round_number: roundNumber, outcome,
           sold_amount: getCol(cols, "sold_amount"), winner_ref: getCol(cols, "winner_ref"),
+          winner_name: getCol(cols, "winner_name"),
+          winner_document_type: getCol(cols, "winner_document_type"),
+          winner_document_number: getCol(cols, "winner_document_number"),
           sale_note_reference: getCol(cols, "sale_note_reference"), lot_number: getCol(cols, "lot_number") || undefined,
           external_ref: externalRef || undefined, origin: "FILE_IMPORT",
           auction_on: readAuctionDate(Object.fromEntries(headers.map((name, index) => [name, cols[index]]))),
@@ -1152,7 +1221,7 @@ export class AuctionService {
         const ae = err instanceof AuctionError ? err : null;
         rejectedCount++;
         const code = resultLineCode(ae?.reason) ?? "ERROR";
-        const reason = ae?.message ?? String(err);
+        const reason = ae?.message ?? (err instanceof ImpoundError ? err.message : "Não foi possível registrar o resultado.");
         rows.push({ row: lineNo, status: "REJECTED", code, reason, ...(ae?.changed ? { changed: ae.changed } : {}) });
         await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, processId: ae?.changed ? targetProcessId : undefined, status: "REJECTED", errorCode: code, errorReason: reason });
       }

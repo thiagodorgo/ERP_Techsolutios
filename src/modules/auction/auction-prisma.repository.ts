@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { PrismaAuctionWinnerRepository } from "./auction-winner.repository.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { canWriteBranchResource } from "../core-saas/access-scope/branch-resource-scope.js";
 import type { EffectiveUserAccessScope, UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -67,6 +68,7 @@ import {
   type RecordAttemptInput,
   type RecordAttemptResult,
   type RecordSaleInput,
+  type RecordSaleWinnerInput,
   type RecordSaleResult,
   type RegisterEdictInput,
   type RegisterEdictResult,
@@ -658,6 +660,24 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     return { status: "LOTTED", attempts: await this.listAttempts(input.tenantId, input.processId), edicts: await this.listEdicts(input.tenantId, input.processId) };
   }
 
+  async recordSaleWinnerAtomic(input: RecordSaleWinnerInput): Promise<RecordSaleResult> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (input.eventId) await this.assertActiveEventLotTx(input.tenantId, input.eventId, input.processId);
+    const attempts = await this.listAttempts(input.tenantId, input.processId);
+    const sale = attempts.find((attempt) => attempt.roundNumber === input.roundNumber && attempt.outcome === "SOLD");
+    if (!sale) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_sale_not_standing", "A rodada não tem uma venda confirmada.");
+    }
+    assertSameSale(sale, attempts, input);
+    await new PrismaAuctionWinnerRepository().save(this.client, {
+      ...input.winner, tenantId: input.tenantId, saleId: sale.id, recordedBy: input.actorId,
+    });
+    return { attempt: sale, created: false, status: locked.status as ImpoundStatus };
+  }
+
   // ARREMATE (LOTTED→AUCTIONED): idempotente por round_number (partial-unique). Re-verifica sob FOR UPDATE (winner +
   // sold>=min_bid + nota) + INSERT SOLD (winner/sold_amount/sale_note_reference) + AUCTION_SOLD; o congelamento ocorre no fechamento.
   async getSaleCalendar(tenantId: string, processId: string, eventId?: string, lockEvent = false): Promise<AuctionSaleCalendar> {
@@ -703,6 +723,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
   async recordSaleAtomic(
     input: RecordSaleInput, _accrue?: AuctionSaleAccrual, checkAccrual = assertSaleDailiesAccrued,
   ): Promise<RecordSaleResult> {
+    if (input.winner && !input.actorId) throw new Error("auction_winner_author_required");
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -717,6 +738,11 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
           const edict = await this.readEdictForRound(input.tenantId, input.processId, input.roundNumber);
           const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict?.eventId, true);
           assertSameRecordedAuctionDay(existing.auctionedOn, requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt));
+        }
+        if (input.winner && input.actorId) {
+          await new PrismaAuctionWinnerRepository().save(this.client, {
+            ...input.winner, tenantId: input.tenantId, saleId: existing.id, recordedBy: input.actorId,
+          });
         }
         return { attempt: existing, created: false, status: locked.status as ImpoundStatus };
       }
@@ -793,6 +819,11 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       throw error;
     }
     const attempt = mapAttempt(attemptRow);
+    if (input.winner && input.actorId) {
+      await new PrismaAuctionWinnerRepository().save(this.client, {
+        ...input.winner, tenantId: input.tenantId, saleId: attempt.id, recordedBy: input.actorId,
+      });
+    }
     // B-LEG-M06-04 §2.2: fecha suspensão AUCTION e seta frozen_at no arremate (não no fechamento)
     await this.closeDailySuspensionTx(input.tenantId, input.processId, auctionSuspensionEnd(saleStopAt, context.suspensions));
     await this.client.impoundProcess.update({
@@ -1736,6 +1767,10 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
 
   lotAuctionAtomic(input: LotAuctionInput): Promise<AuctionStateSnapshot> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).lotAuctionAtomic(input));
+  }
+
+  recordSaleWinnerAtomic(input: RecordSaleWinnerInput): Promise<RecordSaleResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).recordSaleWinnerAtomic(input));
   }
 
   getSaleCalendar(tenantId: string, processId: string, eventId?: string): Promise<AuctionSaleCalendar> {

@@ -8,6 +8,7 @@ import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn, type 
 import { randomUUID } from "node:crypto";
 import { canWriteBranchResource } from "../core-saas/access-scope/branch-resource-scope.js";
 import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type ScopedResource, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { MemoryAuctionWinnerRepository } from "./auction-winner.repository.js";
 import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 
@@ -35,6 +36,7 @@ import {
   type RecordAttemptInput,
   type RecordAttemptResult,
   type RecordSaleInput,
+  type RecordSaleWinnerInput,
   type RecordSaleResult,
   type RegisterEdictInput,
   type RegisterEdictResult,
@@ -833,6 +835,7 @@ export interface AuctionRepository {
   setAppraisalAtomic(input: SetAppraisalInput): Promise<AuctionEdict>;                 // UPDATE edital: appraisal+min_bid (sigilosos)
   prepareAuctionAtomic(input: PrepareAuctionInput): Promise<AuctionStateSnapshot>;     // AUCTION_ELIGIBLE→AUCTION_PREP
   lotAuctionAtomic(input: LotAuctionInput): Promise<AuctionStateSnapshot>;             // AUCTION_PREP→LOTTED
+  recordSaleWinnerAtomic(input: RecordSaleWinnerInput): Promise<RecordSaleResult>;
   getSaleCalendar(tenantId: string, processId: string, eventId?: string): Promise<AuctionSaleCalendar>;
   recordSaleAtomic(input: RecordSaleInput, accrue?: AuctionSaleAccrual, checkAccrual?: AuctionSaleAccrualCheck): Promise<RecordSaleResult>;                 // LOTTED→AUCTIONED (grava SOLD)
   closeAuctionAtomic(input: CloseAuctionInput): Promise<AuctionStateSnapshot>;         // AUCTIONED→AUCTION_CLOSED
@@ -1061,6 +1064,7 @@ const NO_PICKUP_SCOPE: EffectiveUserAccessScope = { organizationWide: false, bra
 // repo de MEMÓRIA (ler o processo + transicionar/encadear a cadeia) + a checagem de liberação em curso. Perfis são
 // injetados por teste (auction.service os lê via port, não por aqui).
 export class InMemoryAuctionRepository implements AuctionRepository {
+  readonly winners = new MemoryAuctionWinnerRepository();
   private samePersonDeps?: MemorySamePersonDeps;
   private readonly samePersonExceptions: MemorySamePersonException[] = [];
   private readonly samePersonAuditEvents: unknown[] = [];
@@ -1521,6 +1525,24 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     return { status: "LOTTED", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
   }
 
+  async recordSaleWinnerAtomic(input: RecordSaleWinnerInput): Promise<RecordSaleResult> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (input.eventId && !(await this.findActiveLotInEvent(input.tenantId, input.eventId, { processId: input.processId }))) throw lotNotInEventError();
+    const attempts = this.attemptsFor(input.tenantId, input.processId);
+    const sale = attempts.find((attempt) => attempt.roundNumber === input.roundNumber && attempt.outcome === "SOLD");
+    if (!sale) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_sale_not_standing", "A rodada não tem uma venda confirmada.");
+    }
+    assertSameSale(sale, attempts, input);
+    await this.winners.save(undefined, {
+      ...input.winner, tenantId: input.tenantId, saleId: sale.id, recordedBy: input.actorId,
+    });
+    return { attempt: sale, created: false, status: process.status };
+  }
+
   // ARREMATE (LOTTED→AUCTIONED): idempotente por round_number (SOLD). Re-verifica sob o lock (winner + sold>=min_bid +
   // nota) + GRAVA a linha SOLD (winner/soldAmount/noteRef) + AUCTION_SOLD na cadeia + setFrozenAt=TRUE (T_stop §5).
   async getSaleCalendar(tenantId: string, processId: string, eventId?: string): Promise<AuctionSaleCalendar> {
@@ -1548,6 +1570,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   private async recordSaleInMemory(
     input: RecordSaleInput, accrue: AuctionSaleAccrual | undefined, checkAccrual: AuctionSaleAccrualCheck,
   ): Promise<RecordSaleResult> {
+    if (input.winner && !input.actorId) throw new Error("auction_winner_author_required");
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -1561,6 +1584,11 @@ export class InMemoryAuctionRepository implements AuctionRepository {
           const linkedEvent = input.eventId ?? this.edictFor(input.tenantId, input.processId, input.roundNumber)?.eventId;
           const calendar = await this.getSaleCalendar(input.tenantId, input.processId, linkedEvent);
           assertSameRecordedAuctionDay(existing.auctionedOn, requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt));
+        }
+        if (input.winner && input.actorId) {
+          await this.winners.save(undefined, {
+            ...input.winner, tenantId: input.tenantId, saleId: existing.id, recordedBy: input.actorId,
+          });
         }
         return { attempt: existing, created: false, status: process.status };
       }
@@ -1632,20 +1660,30 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       createdAt: now,
       updatedAt: now,
     };
-    // B-LEG-M06-04 §2.2: fecha a suspensão AUCTION no arremate (espelha o repo Prisma recordSaleAtomic) — a diária
-    // deixa de ser suspensa no mesmo instante em que a dívida congela (não no fechamento).
-    const suspensions = await this.impound.listDailySuspensions(input.tenantId, input.processId);
-    await this.impound.closeDailySuspension(input.tenantId, input.processId, auctionSuspensionEnd(saleStopAt, suspensions));
-    await this.impound.applyTransition({
-      tenantId: input.tenantId,
-      processId: input.processId,
-      expectedFrom: input.expectedFrom,
-      to: "AUCTIONED",
-      setEnteredAt: false,
-      setFrozenAt: true,
-      freezeAt: saleStopAt,
-      event: { type: "AUCTION_SOLD", payload: buildAuctionSoldEventPayload(attempt, soldAmount, maskEdictReference(input.saleNoteReference)), occurredAt: input.occurredAt, actorId: input.actorId },
-    });
+    try {
+      if (input.winner && input.actorId) {
+        await this.winners.save(undefined, {
+          ...input.winner, tenantId: input.tenantId, saleId: attempt.id, recordedBy: input.actorId,
+        });
+      }
+      // B-LEG-M06-04 §2.2: fecha a suspensão AUCTION no arremate (espelha o repo Prisma recordSaleAtomic) — a diária
+      // deixa de ser suspensa no mesmo instante em que a dívida congela (não no fechamento).
+      const suspensions = await this.impound.listDailySuspensions(input.tenantId, input.processId);
+      await this.impound.closeDailySuspension(input.tenantId, input.processId, auctionSuspensionEnd(saleStopAt, suspensions));
+      await this.impound.applyTransition({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        expectedFrom: input.expectedFrom,
+        to: "AUCTIONED",
+        setEnteredAt: false,
+        setFrozenAt: true,
+        freezeAt: saleStopAt,
+        event: { type: "AUCTION_SOLD", payload: buildAuctionSoldEventPayload(attempt, soldAmount, maskEdictReference(input.saleNoteReference)), occurredAt: input.occurredAt, actorId: input.actorId },
+      });
+    } catch (error) {
+      if (input.winner) this.winners.discardNewSale(input.tenantId, attempt.id);
+      throw error;
+    }
     this.attempts.push(attempt);
     return { attempt, created: true, status: "AUCTIONED" };
   }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { parseCsv } from "../../infra/csv.js";
 import { CloudCostError, type ParsedAwsCurLineItem } from "./aws-cur.types.js";
 
 const fields = {
@@ -23,7 +24,7 @@ const fields = {
 } as const;
 
 export function parseAwsCurCsv(csv: string): readonly ParsedAwsCurLineItem[] {
-  const rows = parseCsv(csv);
+  const rows = parseCsv(csv).map(({ cells }) => cells).filter((row) => row.some((cell) => cell.trim()));
 
   if (rows.length < 2) {
     throw new CloudCostError(400, "AWS_CUR_INVALID", "csv_empty", "AWS CUR CSV must contain headers and at least one data row.");
@@ -84,52 +85,6 @@ function mapRecord(record: Record<string, string>, rowNumber: number): ParsedAws
     ...line,
     rawLineHash: hashLine(line),
   };
-}
-
-function parseCsv(csv: string): string[][] {
-  const rows: string[][] = [];
-  let current = "";
-  let row: string[] = [];
-  let inQuotes = false;
-  const input = csv.replace(/^\uFEFF/, "");
-
-  for (let index = 0; index < input.length; index += 1) {
-    const char = input[index];
-    const next = input[index + 1];
-
-    if (char === '"' && inQuotes && next === '"') {
-      current += '"';
-      index += 1;
-      continue;
-    }
-
-    if (char === '"') {
-      inQuotes = !inQuotes;
-      continue;
-    }
-
-    if (char === "," && !inQuotes) {
-      row.push(current);
-      current = "";
-      continue;
-    }
-
-    if ((char === "\n" || char === "\r") && !inQuotes) {
-      if (char === "\r" && next === "\n") index += 1;
-      row.push(current);
-      rows.push(row);
-      current = "";
-      row = [];
-      continue;
-    }
-
-    current += char;
-  }
-
-  row.push(current);
-  rows.push(row);
-
-  return rows.filter((item) => item.some((cell) => cell.trim()));
 }
 
 function toRecord(headers: readonly string[], row: readonly string[]): Record<string, string> {

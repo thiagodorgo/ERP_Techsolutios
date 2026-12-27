@@ -383,6 +383,7 @@ export type LotAuctionInput = {
 // (string),noteRef(masc),attemptId}). Idempotente por round_number.
 // B-LEG-M06-04: seta frozen_at e debt_snapshot no arremate (não no fechamento).
 export type RecordSaleInput = {
+  readonly winner?: Pick<AuctionSaleWinner, "name" | "documentType" | "documentNumber">;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // LOTTED
@@ -402,6 +403,13 @@ export type RecordSaleInput = {
   readonly saleStopAt?: Date; // corte calculado no serviço e revalidado sob a trava
   readonly actorId?: string;
   readonly occurredAt: Date;
+};
+
+export type RecordSaleWinnerInput = Pick<RecordSaleInput,
+  "tenantId" | "processId" | "roundNumber" | "eventId" | "winnerRef" | "soldAmount" | "saleNoteReference"
+> & {
+  readonly winner: NonNullable<RecordSaleInput["winner"]>;
+  readonly actorId: string;
 };
 
 // Resultado da venda: a linha SOLD + created (false = idempotência por round_number).
@@ -719,3 +727,9 @@ export type AuctionPickupState = {
   readonly versionCount: number;
   readonly pickup?: AuctionPickupRecord;
 };
+
+export type AuctionSaleWinnerInput = {
+  tenantId: string; saleId: string; name: string; documentType: string;
+  documentNumber: string; recordedBy: string;
+};
+export type AuctionSaleWinner = AuctionSaleWinnerInput & { createdAt: Date };
