@@ -299,7 +299,7 @@ if (!connectionString) {
     const versions = await call(chefe, "GET", `${doc(procA, documentId)}/versions`);
     assert.equal(versions.status, 200, JSON.stringify(versions.body));
     assert.equal(versions.body.versions[0].payload.winnerRef, "Arrematante 01");
-    assert.equal(await partyLogs(chefe.userId), baseParty + 2, "histórico positivo trilha (uma por documento)");
+    assert.equal(await partyLogs(chefe.userId), baseParty + 3, "histórico positivo trilha cada versão");
 
     for (const negado of [semPessoal, semDinheiro]) {
       const antesTrilha = await partyLogs(negado.userId);
@@ -327,6 +327,33 @@ if (!connectionString) {
       assert.ok(item.id && item.title && item.version, `${negado.name}: metadados públicos preservados`);
       assert.ok(!JSON.stringify(colecao.body).includes("Arrematante"), `${negado.name}: winnerRef ausente da coleção`);
       assert.equal(await partyLogs(negado.userId), antesTrilha, `${negado.name}: coleção sem conteúdo não trilha`);
+    }
+  });
+
+  test("G1: coleção e histórico auditam ambas as rodadas entregues", async () => {
+    const documentId = randomUUID();
+    const inserted = await run(`INSERT INTO impound_process_documents
+      (tenant_id, process_id, document_id, document_type, title, version, reason, payload, issued_by, issued_at)
+      SELECT tenant_id, process_id, $3::uuid, document_type, title, version, reason,
+             CASE WHEN version = 1 THEN jsonb_set(payload, '{roundNumber}', '2'::jsonb) ELSE payload END,
+             issued_by, issued_at
+      FROM impound_process_documents WHERE tenant_id = $1::uuid AND process_id = $2::uuid
+        AND document_type = 'AUCTION_COMMITMENT_TERM'`, tenantId, procA, documentId);
+    assert.equal(inserted, 2);
+    for (const [route, field] of [[docs(procA), "items"], [`${doc(procA, documentId)}/versions`, "versions"]] as const) {
+      const partyBefore = await partyLogs(chefe.userId);
+      const auditBefore = await actAudits();
+      const reply = await call(chefe, "GET", route);
+      assert.equal(reply.status, 200, JSON.stringify(reply.body));
+      const rows = reply.body[field].filter((item: any) => item.documentId === documentId);
+      assert.deepEqual(rows.map((item: any) => item.payload.roundNumber), [1, 2]);
+      assert.equal(await partyLogs(chefe.userId), partyBefore + (field === "items" ? 3 : 1));
+      assert.equal(await actAudits(), auditBefore + 1, "rodada sem autorização gera trilha de ato");
+      const [audit] = await query<{ entity_id: string; metadata: any }>(
+        `SELECT entity_id, metadata FROM audit_logs WHERE tenant_id = $1::uuid AND entity_id = $2
+         AND action = 'impound.document.commitment_term.access' ORDER BY created_at DESC LIMIT 1`, tenantId, documentId);
+      assert.equal(audit!.entity_id, documentId);
+      assert.deepEqual(audit!.metadata, { processId: procA, purpose: "read" });
     }
   });
 

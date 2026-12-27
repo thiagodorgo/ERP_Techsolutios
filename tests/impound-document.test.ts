@@ -378,6 +378,32 @@ async function seedCommitmentProcess(repository: InMemoryImpoundDocumentReposito
 const is403Compromisso = (error: unknown) =>
   error instanceof ImpoundDocumentError && error.statusCode === 403 && error.reason === "commitment_term_permission_required";
 
+for (const porta of ["coleção", "histórico"] as const) {
+  test(`G1: ${porta} audita cada versão de rodadas com e sem vínculo`, async () => {
+    const { service, repository } = setup();
+    const base = await actor();
+    const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+    const { processId, documentId } = await seedCommitmentProcess(repository, base.tenantId);
+    const partyId = randomUUID();
+    repository.registerPickupAuthorizationForTests(base.tenantId, processId, 2, partyId);
+    await repository.createDocumentVersion({
+      tenantId: base.tenantId, processId, documentId, documentType: "AUCTION_COMMITMENT_TERM",
+      title: "Compromisso", reason: "Nova rodada", issuedBy: base.userId,
+      payload: { winnerRef: "ARR-002", soldAmount: "2000.00", roundNumber: 2 },
+    }, 2);
+    const rows = porta === "coleção"
+      ? await service.listDocuments(authorized, processId)
+      : await service.listDocumentVersions(authorized, processId, documentId);
+    assert.deepEqual(rows.map((row) => row.payload.roundNumber), [2, 1]);
+    assert.equal(repository.countDataAccessLogsForTests(), 1);
+    assert.equal(repository.dataAccessLogEntriesForTests()[0].partyId, partyId);
+    assert.equal(repository.countActAuditLogsForTests(), 1, "rodada sem autorização deve ter trilha de ato");
+    const audit = repository.actAuditLogEntriesForTests()[0];
+    assert.equal(audit.entityId, documentId);
+    assert.deepEqual(audit.metadata, { processId, purpose: "read" });
+  });
+}
+
 test("B-LEG-M06-06 T-BDB05-COMPROMISSO: leitura sem as duas chaves não abre o conteúdo (403 na cabeça/histórico, metadados seguros na coleção)", async () => {
   const { service, repository } = setup();
   const base = await actor();

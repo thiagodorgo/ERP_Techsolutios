@@ -102,7 +102,7 @@ export class ImpoundDocumentService {
   // ── Documentos versionados ────────────────────────────────────────────────────────────────────────────────
   // B-LEG-M06-06 — coleção mista: sem as duas chaves o compromisso sai com metadados seguros (payload vazio;
   // o DTO completa o contrato com payload null) e os demais documentos seguem a própria política (E-03). Com
-  // as duas chaves, a trilha auditada é gravada ANTES da entrega, uma por documento (auditoria mínima).
+  // as duas chaves, cada versão entregue é auditada ANTES da entrega.
   async listDocuments(actor: ImpoundActorContext, processId: string): Promise<readonly ImpoundProcessDocument[]> {
     const validProcessId = await this.requireProcess(actor, processId);
     const documents = await this.repository.listDocumentsForProcess(actor.tenantId, validProcessId);
@@ -111,12 +111,8 @@ export class ImpoundDocumentService {
     if (!canReadAuctionCommitmentTerm(actor)) {
       return documents.map((document) => document.documentType === "AUCTION_COMMITMENT_TERM" ? { ...document, payload: {} } : document);
     }
-    const heads = new Map<string, ImpoundProcessDocument>();
-    for (const document of commitments) {
-      if (!heads.has(document.documentId)) heads.set(document.documentId, document);
-    }
     await this.repository.runInTransaction(actor.tenantId, async (tx) => {
-      for (const document of heads.values()) {
+      for (const document of commitments) {
         await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, document.payload, "read");
       }
     });
@@ -148,7 +144,9 @@ export class ImpoundDocumentService {
     if (head?.documentType === "AUCTION_COMMITMENT_TERM") {
       this.assertCommitmentTermCapability(actor); // 403 antes de qualquer gravação
       await this.repository.runInTransaction(actor.tenantId, async (tx) => {
-        await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, head.documentId, head.payload, "read");
+        for (const version of versions) {
+          await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, version.documentId, version.payload, "read");
+        }
       });
     }
     return versions;
