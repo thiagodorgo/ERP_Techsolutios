@@ -430,7 +430,8 @@ const memoryRepository = new InMemoryImpoundDocumentRepository();
 let defaultServicePromise: Promise<ImpoundDocumentService> | undefined;
 
 export function createMemoryImpoundDocumentService(): ImpoundDocumentService {
-  return new ImpoundDocumentService(memoryRepository, undefined, getMemoryUserAccessScopeStoreForTests());
+  const scopeReader: UserAccessScopeReader = getMemoryUserAccessScopeStoreForTests();
+  return new ImpoundDocumentService(memoryRepository, undefined, scopeReader);
 }
 
 export function getMemoryImpoundDocumentRepositoryForTests(): InMemoryImpoundDocumentRepository {
