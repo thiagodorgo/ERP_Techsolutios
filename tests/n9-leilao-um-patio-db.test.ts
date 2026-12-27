@@ -36,6 +36,7 @@ test("T-N9-DB: sessao persistida recorta eventos, aptos, lotes e totais", async 
           // A criação HTTP escreveu trilha append-only. O modo replica vale só para excluir essa trilha do fixture.
           await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
           await tx.auctionEventChange.deleteMany({ where: { tenant_id: tenantId } });
+          await tx.custodyEvent.deleteMany({ where: { tenant_id: tenantId } });
           await tx.$executeRaw`SET LOCAL session_replication_role = 'origin'`;
           await tx.auctionEvent.deleteMany({ where: { tenant_id: tenantId } });
           await tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
@@ -290,7 +291,7 @@ test("T-N9-DB: sessao persistida recorta eventos, aptos, lotes e totais", async 
     const repo = new RlsPrismaAuctionRepository(failing as unknown as typeof client);
     await assert.rejects(repo.withdrawLotAtomic({
       tenantId, processId, lotId: branchLot.lot.id, eventId: seed.local.id, actorId: whole.userId,
-      expectedProcessStatus: "LOTTED", reclaimExpectedCustodySeq: 0, occurredAt: new Date(), reason: "Teste",
+      expectedProcessStatus: "LOTTED", reclaimExpectedCustodySeq: before.process.custody_seq_head, occurredAt: new Date(), reason: "Teste",
     }), /falha ao marcar lote/);
     assert.deepEqual(await snapshot(), before);
   });

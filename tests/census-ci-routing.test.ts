@@ -16,6 +16,7 @@ test("CI: seleção-base permanece coberta e suíte nova -db entra sem editar YA
   // (concessao, senha, senha-corrida) ou dependem de nenhuma trava alheia (trava-rotas). Em paralelo no mesmo
   // banco, as barreiras das primeiras viravam 503 K14 nas vizinhas.
   assert.deepEqual(result.byDestination["postgres-serial"], [
+    "tests/b-leg-m03-05b-patio-charge-dispatch-db.test.ts",
     "tests/bapporg2s_concessao-db.test.ts",
     "tests/bapporg2s_latencia-db.test.ts",
     "tests/bapporg2s_senha-corrida-db.test.ts",
