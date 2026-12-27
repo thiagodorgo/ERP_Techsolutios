@@ -87,9 +87,12 @@ export function TarifasPage() {
   }
 
   // Serviço/Cliente são IDs no item; a tela resolve o rótulo pela lista de referência.
-  // Vazio = tarifa geral ("Todos"); ID sem correspondência na janela = "—" (nunca vaza UUID cru).
+  // Vazio = tarifa geral ("Todos") ou antiga sem escolha ("A completar"); ID sem correspondência na janela = "—" (nunca vaza UUID cru).
   function renderService(tariff: TariffItem) {
-    if (!tariff.serviceCatalogId) return <span style={mutedStyle}>Todos os serviços</span>;
+    if (!tariff.serviceCatalogId) {
+      // Só quem marcou "vale para todos" é "Todos"; a tarifa antiga sem escolha ainda falta completar.
+      return tariff.appliesToAllServices && !tariff.legacyAllServices ? <span style={mutedStyle}>Todos os serviços</span> : <Chip tone="warning">A completar</Chip>;
+    }
     const label = references.serviceLabelById.get(tariff.serviceCatalogId);
     return label ? <span>{label}</span> : <span style={mutedStyle}>—</span>;
   }
