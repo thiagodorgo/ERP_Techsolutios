@@ -130,6 +130,7 @@
     "POST /api/v1/professional-statements": {"classe": "OUTRO_DONO", "bloco": "B-SEG-USUARIO-ALVO"},
     "POST /api/v1/work-orders/:workOrderId/financial-items": {"classe": "ABERTA"},
     "POST /api/v1/work-orders/:workOrderId/invoice": {"classe": "ABERTA"},
+    "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/finance-reverse": {"classe": "OUTRO_DONO", "bloco": "B-CAIXA-SAIDAS"},
     "PUT /api/v1/commissions/rates/payees/:userId": {"classe": "OUTRO_DONO", "bloco": "B-SEG-USUARIO-ALVO"},
     "PUT /api/v1/parties/external-lookups/limits/:userId": {"classe": "OUTRO_DONO", "bloco": "M09 (cadastro de pessoas)"},
     "PUT /api/v1/parties/legal-entities/branches/:targetId/:partyId": {"classe": "OUTRO_DONO", "bloco": "M09 (cadastro de pessoas)"},
