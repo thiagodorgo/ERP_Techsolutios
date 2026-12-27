@@ -391,7 +391,7 @@ function ProfileBars({ model, alvo, onAlvo }: AlvoProps & { readonly model: User
         </span>
         {model.invites > 0 ? (
           <span>
-            <i style={{ background: "#475569", opacity: 0.6 }} />
+            <i style={{ background: "var(--color-status-audit)", opacity: 0.6 }} />
             convite a resolver
           </span>
         ) : null}
