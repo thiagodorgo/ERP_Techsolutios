@@ -22,8 +22,9 @@ const WITH_PROJECT = { tenantId: TENANT, userId: "actor-a", roles: [] as never[]
 const WITHOUT_PROJECT = { ...WITH_PROJECT, userId: "actor-b", permissions: ["auction:manage", "impound:read"] as never[] };
 
 function candidate(processId: string, branchId: string | null = null): AuctionEligibilityCandidateData {
+  const enteredAt = new Date(Date.now() - 61 * MS_PER_DAY);
   return {
-    processId, enteredAt: new Date(Date.now() - 61 * MS_PER_DAY), branchId, auctionEligibleDay: 60, plate: "ABC-1234",
+    processId, enteredAt, ownerArAt: enteredAt, branchId, auctionEligibleDay: 60, plate: "ABC-1234",
     vehicleLabel: "Fiat Uno", timezone: "America/Sao_Paulo", restrictionAlerts: [], notificationTrailComplete: true,
     chainOk: true, hasActiveRelease: false,
   };

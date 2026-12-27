@@ -3,6 +3,7 @@ import { isNotificationTrailComplete } from "../impound/impound.notifications.js
 import { ChargeError } from "../charging/charge.types.js";
 import { auctionLotVehicleLabel } from "./auction.repository.js";
 import { AuctionError } from "./auction.types.js";
+import { hasRegisteredOwnerNotice } from "./auction.eligibility.js";
 import type {
   AuctionEligibilityCandidatesPort,
   AuctionEligibilityCandidateData,
@@ -18,20 +19,23 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
   readonly candidates: AuctionEligibilityCandidatesPort;
   readonly balance: AuctionEventBalanceSnapshotPort;
 }> {
-  const [{ createPrismaAuctionPorts }, { createPrismaImpoundRepository }, { createPrismaYardRepository }, { createDefaultChargeService }] =
+  const [{ createPrismaAuctionPorts }, { createPrismaImpoundRepository }, { createPrismaYardRepository }, { createDefaultChargeService }, { createDefaultNotificationService }] =
     await Promise.all([
       import("./auction-prisma.repository.js"),
       import("../impound/impound-prisma.repository.js"),
       import("../yard/yard-prisma.repository.js"),
       import("../charging/charge.service.js"),
+      import("../impound/impound.notifications.service.js"),
     ]);
-  const [ports, impound, yards, charge] = await Promise.all([
+  const [ports, impound, yards, charge, notificationService] = await Promise.all([
     createPrismaAuctionPorts(),
     createPrismaImpoundRepository(),
     createPrismaYardRepository(),
     createDefaultChargeService(),
+    createDefaultNotificationService(),
   ]);
 
+  const dispatch = notificationService.dispatchService!;
   const candidates: AuctionEligibilityCandidatesPort = async (tenantId) => {
     // Entram ACTIVE_CUSTODY, AUCTION_ELIGIBLE e AUCTION_PREP (regra 2 do plano): a situação já marcada
     // apto não sai do leilão só por ter avançado da custódia.
@@ -54,6 +58,7 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
     for (const item of result.items) {
       const profile = await ports.profile(tenantId, item.id);
       const notifications = await ports.notifications(tenantId, item.id);
+      const ownerAr = await dispatch.getOwnerArSummary(tenantId, item.id);
       const chain = await ports.verifyChain(tenantId, item.id);
       const hasActiveRelease = await ports.hasActiveRelease(tenantId, item.id);
       const yard = item.yardId ? await yards.findYardById(tenantId, item.yardId) : undefined;
@@ -64,6 +69,8 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
       candidatesData.push({
         processId: item.id,
         enteredAt: item.enteredAt ?? null,
+        ownerArAt: ownerAr.deliveryOrAttemptAt,
+        registeredNotice: hasRegisteredOwnerNotice(notifications),
         branchId: item.branchId ?? null,
         auctionEligibleDay: profile?.auctionEligibleDay ?? 0,
         plate: item.vehiclePlate ?? null,

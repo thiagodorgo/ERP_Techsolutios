@@ -21,7 +21,7 @@ import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js
 import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
-import { AUCTION_ELIGIBILITY_REASONS, activeLotEligibilityReason, auctionDateIsPast, auctionReferenceInstant, auctionRestrictionReasons, isAuctionDeadlineReached, isOwnerInitialSatisfied, matchesEventBranch } from "./auction.eligibility.js";
+import { AUCTION_ELIGIBILITY_REASONS, activeLotEligibilityReason, auctionDateIsPast, auctionNoticeTermReason, auctionReferenceInstant, auctionRestrictionReasons, hasRegisteredOwnerNotice, isOwnerInitialSatisfied, matchesEventBranch, type AuctionNoticeTermCandidate } from "./auction.eligibility.js";
 import { assertAuctionPickupScope, pickupError, pickupReplacementError } from "./auction.repository.js";
 import { buildPartySnapshot, getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
 import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
@@ -108,7 +108,7 @@ function assertDirectRecyclingEnabled(): void {
 export class AuctionService {
   constructor(
     private readonly repository: AuctionRepository,
-    private readonly impound: Pick<ImpoundRepository, "findProcessById" | "getIntakeState">,
+    private readonly impound: Pick<ImpoundRepository, "findProcessById" | "getIntakeState" | "listActiveLegalRestrictions">,
     private readonly profile: AuctionProfilePort,
     private readonly notifications: AuctionNotificationsPort,
     private readonly verifyChainPort: AuctionVerifyChainPort,
@@ -249,19 +249,37 @@ export class AuctionService {
     ]);
     const now = new Date();
 
-    // As 6 flags (fail-closed: perfil ausente ⇒ scope/trilha bloqueiam). Cada uma vira um reason 409 DISTINTO na guarda.
+    const fromEntryEnabled = env.AUCTION_TERM_FROM_ENTRY_ENABLED;
+    const termReason = auctionNoticeTermReason({
+      enteredAt: process.enteredAt,
+      ownerArAt: ownerAr?.deliveryOrAttemptAt,
+      registeredNotice: hasRegisteredOwnerNotice(notifications),
+      auctionEligibleDay: profile?.auctionEligibleDay ?? 0,
+    }, now, fromEntryEnabled);
+    const trailComplete = profile !== undefined && isNotificationTrailComplete(
+      { ownerNotifDays: profile.ownerNotifDays, noticeEdictDay: profile.noticeEdictDay }, notifications,
+    );
+    const ownerInitialSatisfied = isOwnerInitialSatisfied(notifications);
     const gate = {
       scopeNotPublic: profile?.scope !== "PUBLIC_AGREEMENT",
-      deadlineNotReached: !isAuctionDeadlineReached(ownerAr?.deliveryOrAttemptAt, profile?.auctionEligibleDay ?? 0, now),
-      trailIncomplete: !(profile !== undefined && isNotificationTrailComplete({ ownerNotifDays: profile.ownerNotifDays, noticeEdictDay: profile.noticeEdictDay }, notifications)),
-      ownerInitialMissing: !isOwnerInitialSatisfied(notifications),
+      deadlineNotReached: termReason === "deadline_not_reached",
+      trailIncomplete: !trailComplete,
+      ownerInitialMissing: !ownerInitialSatisfied,
+      // Com a chave desligada, preserva a precedência das recusas de trilha e notificação inicial.
+      ownerNoticeMissing: termReason === "owner_notice_missing" && (fromEntryEnabled || (trailComplete && ownerInitialSatisfied)),
       chainBroken: !(chain?.valid === true),
       releaseInProgress,
     };
 
     // resolveTransition = portão 1 (legalidade ACTIVE_CUSTODY→AUCTION_ELIGIBLE) + guardAuctionEligible (PURA; lança o
-    // 409 DISTINTO da 1ª pré-condição faltante). Só chega a markEligibleAtomic se as 6 passarem.
+    // 409 DISTINTO da 1ª pré-condição faltante). A primeira pré-condição faltante impede a gravação.
     const decision = resolveTransition(process, "AUCTION_ELIGIBLE", { auctionEligible: gate });
+    const [restrictionReason] = auctionRestrictionReasons(
+      await this.impound.listActiveLegalRestrictions(actor.tenantId, [normalizedId]),
+    );
+    if (restrictionReason) {
+      throw new AuctionError(409, "AUCTION_GUARD_FAILED", restrictionReason, "An active legal restriction blocks auction eligibility.");
+    }
     const eligibilityCustodyGap = await this.custodyDocumentationGap(actor.tenantId, process);
     if (eligibilityCustodyGap) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", eligibilityCustodyGap, "Custody documentation is incomplete for auction eligibility.");
@@ -1553,11 +1571,10 @@ function listQuery(query: RawRecord): AuctionEventListQuery {
 }
 
 // B-LEG-M06-02 — Dados de um processo candidato à elegibilidade (pré-computados pelo port para evitar N+1 no service).
-export type AuctionEligibilityCandidateData = {
+export type AuctionEligibilityCandidateData = AuctionNoticeTermCandidate & {
   readonly processId: string;
   readonly enteredAt: Date | null;
   readonly branchId: string | null;
-  readonly auctionEligibleDay: number;      // do perfil (JurisdictionProfile)
   readonly plate: string | null;
   readonly vehicleLabel: string | null;
   readonly timezone: string;                // do pátio (yard.timezone); default "America/Sao_Paulo"
@@ -1795,7 +1812,8 @@ export class AuctionEventService {
       const reasons: string[] = [];
       if (auctionDateIsPast(auctionOnStr, now, c.timezone)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventDateInPast);
       if (!matchesEventBranch(event.branchId, c.branchId)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventBranchMismatch);
-      if (!isAuctionDeadlineReached(c.enteredAt ?? undefined, c.auctionEligibleDay, referenceInstant)) reasons.push("deadline_not_reached");
+      const termReason = auctionNoticeTermReason(c, referenceInstant, env.AUCTION_TERM_FROM_ENTRY_ENABLED);
+      if (termReason) reasons.push(termReason);
       // FINANCING e RENAJUD não bloqueiam (T-03: apto com aviso); THEFT, BLOCK, JUDICIAL_CASE bloqueiam
       reasons.push(...auctionRestrictionReasons(c.restrictionAlerts));
       if (!c.notificationTrailComplete) reasons.push("notification_incomplete");
@@ -1925,7 +1943,8 @@ export class AuctionEventService {
         const referenceInstant = auctionReferenceInstant(auctionOnStr, now, candidate.timezone);
         if (auctionDateIsPast(auctionOnStr, now, candidate.timezone)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventDateInPast);
         if (!matchesEventBranch(event.branchId, candidate.branchId)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventBranchMismatch);
-        if (!isAuctionDeadlineReached(candidate.enteredAt ?? undefined, candidate.auctionEligibleDay, referenceInstant)) reasons.push("deadline_not_reached");
+        const termReason = auctionNoticeTermReason(candidate, referenceInstant, env.AUCTION_TERM_FROM_ENTRY_ENABLED);
+        if (termReason) reasons.push(termReason);
         reasons.push(...auctionRestrictionReasons(candidate.restrictionAlerts));
         if (!candidate.notificationTrailComplete) reasons.push("notification_incomplete");
         if (!candidate.chainOk) reasons.push("chain_broken");
@@ -2014,12 +2033,14 @@ const memoryEligibilityCandidatesPort: AuctionEligibilityCandidatesPort = async 
     restrictionMap.set(r.processId, arr);
   }
   const notifs = getMemoryNotificationRepositoryForTests();
+  const dispatch = createMemoryNotificationService().dispatchService!;
   const releases = getMemoryReleaseRepositoryForTests();
   const yards = getMemoryYardRepositoryForTests();
   const candidates: AuctionEligibilityCandidateData[] = [];
   for (const item of result.items) {
     const profile = await memoryAuctionRepository.getAuctionProfile(tenantId, item.id);
     const notifications = await notifs.listNotifications({ tenantId, processId: item.id });
+    const ownerAr = await dispatch.getOwnerArSummary(tenantId, item.id);
     const chain = await memoryVerifyChain(tenantId, item.id);
     const hasActiveRelease = await releases.hasActiveRelease(tenantId, item.id);
     const yard = item.yardId ? await yards.findYardById(tenantId, item.yardId) : undefined;
@@ -2030,6 +2051,8 @@ const memoryEligibilityCandidatesPort: AuctionEligibilityCandidatesPort = async 
     candidates.push({
       processId: item.id,
       enteredAt: item.enteredAt ?? null,
+      ownerArAt: ownerAr.deliveryOrAttemptAt,
+      registeredNotice: hasRegisteredOwnerNotice(notifications),
       branchId: item.branchId ?? null,
       auctionEligibleDay: profile?.auctionEligibleDay ?? 0,
       plate: item.vehiclePlate ?? null,

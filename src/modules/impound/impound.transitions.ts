@@ -164,6 +164,7 @@ export type AuctionEligibleGateInput = {
   readonly scopeNotPublic: boolean;        // scope != PUBLIC_AGREEMENT (pátio privado não roda o leilão do art. 328)
   readonly deadlineNotReached: boolean;    // now < enteredAt + max(auctionEligibleDay, 60)·24h (PISO 60d, fail-closed)
   readonly trailIncomplete: boolean;       // isNotificationTrailComplete === false (I6)
+  readonly ownerNoticeMissing?: boolean;
   readonly ownerInitialMissing: boolean;   // OWNER_INITIAL não ISSUED/WAIVED (PISO independente do perfil)
   readonly chainBroken: boolean;           // verifyChain().valid === false (I2)
   readonly releaseInProgress: boolean;     // hasActiveRelease === true (não-reclamado ⇔ sem liberação em curso)
@@ -451,6 +452,9 @@ function guardAuctionEligible(_process: ImpoundProcess, inputs: TransitionInputs
   if (gate.scopeNotPublic) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_scope_not_public", "Only public-agreement yards run the administrative auction (art. 328).");
   }
+  if (gate.ownerNoticeMissing) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "owner_notice_missing", "The auction requires a registered notice to the owner.");
+  }
   if (gate.trailIncomplete) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_notification_trail_incomplete", "The legal notification trail must be complete before the auction (I6).");
   }
@@ -458,7 +462,7 @@ function guardAuctionEligible(_process: ImpoundProcess, inputs: TransitionInputs
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_owner_initial_missing", "The owner's initial notification must be issued (or waived) before the auction.");
   }
   if (gate.deadlineNotReached) {
-    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_deadline_not_reached", "The auction eligibility deadline from the returned postal/SNE AR has not been reached.");
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_deadline_not_reached", "The auction eligibility deadline has not been reached.");
   }
   if (gate.chainBroken) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_chain_broken", "The custody hash chain must verify before the auction (I2).");

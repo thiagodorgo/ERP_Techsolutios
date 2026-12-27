@@ -40,9 +40,12 @@ const ACTOR_NO_CHARGE: AuctionActorContext & { permissions: readonly string[] } 
 };
 
 function makeCandidate(overrides: Partial<AuctionEligibilityCandidateData> = {}): AuctionEligibilityCandidateData {
+  const enteredAt = overrides.enteredAt === undefined ? new Date(Date.now() - 61 * MS_PER_DAY) : overrides.enteredAt;
   return {
     processId: randomUUID(),
-    enteredAt: new Date(Date.now() - 61 * MS_PER_DAY),
+    enteredAt,
+    ownerArAt: enteredAt ?? undefined,
+    registeredNotice: true,
     branchId: null,
     auctionEligibleDay: 60,
     plate: "ABC-1234",

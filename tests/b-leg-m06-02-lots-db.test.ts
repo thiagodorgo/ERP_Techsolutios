@@ -189,6 +189,7 @@ test("B-LEG-M06-02 T-13: paginação de listEligible com 120 candidatos — tota
     return rows.map((r) => ({
       processId: r.id,
       enteredAt: r.entered_at,
+      ownerArAt: r.entered_at ?? undefined,
       branchId: null as string | null,
       auctionEligibleDay: 60,
       plate: null as string | null,
@@ -262,6 +263,7 @@ test("B-LEG-M06-02 T-16: massas concorrentes com interseção criam um lote ativ
   const candidates = async () => processIds.map((processId) => ({
     processId,
     enteredAt: new Date(Date.now() - 90 * 86_400_000),
+    ownerArAt: new Date(Date.now() - 89 * 86_400_000),
     branchId: null,
     auctionEligibleDay: 60,
     plate: null,
@@ -318,7 +320,7 @@ test("B-LEG-M06-02 T-16b: eventos distintos serializam no lock do processo e o p
   const { AuctionEventService } = await import("../src/modules/auction/auction.service.js");
   const repo = new RlsPrismaAuctionEventRepository(role!.client);
   const candidates = async () => [{
-    processId, enteredAt: new Date(Date.now() - 90 * 86_400_000), branchId: null, auctionEligibleDay: 60,
+    processId, enteredAt: new Date(Date.now() - 90 * 86_400_000), ownerArAt: new Date(Date.now() - 89 * 86_400_000), branchId: null, auctionEligibleDay: 60,
     plate: null, vehicleLabel: null, timezone: "America/Sao_Paulo", restrictionAlerts: [] as readonly { type: string; label: string }[],
     notificationTrailComplete: true, chainOk: true, hasActiveRelease: false,
   }];

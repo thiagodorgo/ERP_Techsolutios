@@ -135,10 +135,16 @@ async function fixture() {
     );
     for (const kind of ["OWNER_INITIAL", "COMPLEMENTARY_EDICT"]) {
       await admin.$queryRawUnsafe(
-        "INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at, issued_at, channel) VALUES ($1::uuid, $2::uuid, $3, 'ISSUED', now(), now(), 'POSTAL')",
-        tenantId, processId, kind,
+        "INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at, issued_at, channel) VALUES ($1::uuid, $2::uuid, $3, 'ISSUED', $4, $4, 'POSTAL')",
+        tenantId, processId, kind, enteredAt,
       );
     }
+    await admin.$executeRaw`
+      INSERT INTO process_notification_dispatches
+        (tenant_id, process_id, notification_id, sequence, channel, ar_number, sent_at, returned_at, result, returned_by)
+      SELECT tenant_id, process_id, id, 1, 'POSTAL', 'AR-TESTE', issued_at, issued_at, 'DELIVERED', gen_random_uuid()
+      FROM process_notifications
+      WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND kind = 'OWNER_INITIAL'`;
     return processId;
   };
 

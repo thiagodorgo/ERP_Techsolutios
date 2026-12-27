@@ -486,8 +486,9 @@ test("RENAJUD-21: Renajud ativo é apto e entra em lote com o alerta", async () 
   resetAll();
   const tenantId = randomUUID();
   const actor: AuctionActorContext = { tenantId, userId: randomUUID(), roles: [], permissions: ["auction:manage", "impound:read", "charging:project"] };
+  const enteredAt = new Date(Date.now() - 61 * DAY);
   const candidate = (...alerts: string[]): AuctionEligibilityCandidateData => ({
-    processId: randomUUID(), enteredAt: new Date(Date.now() - 61 * DAY), branchId: null, auctionEligibleDay: 60,
+    processId: randomUUID(), enteredAt, ownerArAt: enteredAt, branchId: null, auctionEligibleDay: 60,
     plate: "ABC-1234", vehicleLabel: "Fiat Uno", timezone: "America/Sao_Paulo",
     restrictionAlerts: alerts.map((type) => ({ type, label: type })), notificationTrailComplete: true, chainOk: true, hasActiveRelease: false,
   });

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-regua-sem-ar-db.test.ts",
+  "destination": "postgres",
+  "reason": "A lista usa os avisos, retornos de AR e restrições efetivamente gravados no Postgres pelas portas Prisma de produção."
+}

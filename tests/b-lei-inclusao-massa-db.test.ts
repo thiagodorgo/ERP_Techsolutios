@@ -113,8 +113,14 @@ if (!connectionString) {
       for (const kind of ["OWNER_INITIAL", "COMPLEMENTARY_EDICT"]) {
         await tx.$executeRaw`
           INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at, issued_at, channel)
-          VALUES (${t.tenantId}::uuid, ${process.id}::uuid, ${kind}, 'ISSUED', now(), now(), 'POSTAL')`;
+          VALUES (${t.tenantId}::uuid, ${process.id}::uuid, ${kind}, 'ISSUED', ${enteredAt}, ${enteredAt}, 'POSTAL')`;
       }
+      await tx.$executeRaw`
+        INSERT INTO process_notification_dispatches
+          (tenant_id, process_id, notification_id, sequence, channel, ar_number, sent_at, returned_at, result, returned_by)
+        SELECT tenant_id, process_id, id, 1, 'POSTAL', 'AR-TESTE', issued_at, issued_at, 'DELIVERED', gen_random_uuid()
+        FROM process_notifications
+        WHERE tenant_id = ${t.tenantId}::uuid AND process_id = ${process.id}::uuid AND kind = 'OWNER_INITIAL'`;
       return process.id;
     });
     return { ...t, processId, enteredAt };
