@@ -7,6 +7,7 @@ import {
   SCREEN_ACCESS_CATALOG,
   deriveScreenPermissions,
   screenMatchesPath,
+  screensAnswerAlone,
   screensForOperation,
   type ScreenAccessEntry,
 } from "../../navigation/screen-access.registry.js";
@@ -58,7 +59,11 @@ export function requireAnyPermission(permissions: readonly Permission[]) {
       const operationScreens = screensForOperation(request.method, operationPath, {
         routeTemplate: routeTemplate !== undefined,
       });
-      const held = operationScreens.length === 0 || holdsLinkedScreen(tenantContext, permissions, operationScreens);
+      // Telas que respondem sozinhas: a que foi negada sai da conta e decide a que sobrou. Sem nenhuma, 403.
+      const decidingScreens = screensAnswerAlone(request.method, operationPath)
+        ? operationScreens.filter((screen) => !readDeniedPermissions(tenantContext).some((key) => key === screen.permission))
+        : operationScreens;
+      const held = operationScreens.length === 0 || holdsLinkedScreen(tenantContext, permissions, decidingScreens);
       if (!held) {
         await recordPermissionDenied(
           request,

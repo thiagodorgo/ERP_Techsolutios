@@ -171,9 +171,9 @@ test("pagina do caixa: a tela so nasce por concessao e vai so a quem ja quita", 
   assert.deepEqual([item?.path, item?.requiredPermissions, item?.requiredScreenPermissions, item?.requiredModules], ["/patios/caixa", ["charging:settle"], ["screen:patios.cash"], ["patios"]]);
   const telas = (metodo: string, caminho: string) => screensForOperation(metodo, `${CAIXA}${caminho}`, { routeTemplate: true }).map((tela) => tela.id);
   assert.deepEqual([telas("GET", "/movements"), telas("GET", "/history")], [["patios.cash"], ["patios.cash"]]);
-  // As quatro do caixa são da quitação: tirar a tela Caixa de alguém não pode fechá-las.
+  // As quatro do caixa são das duas telas: tirar uma delas de alguém não pode fechá-las (b-pagina-do-caixa-tela-desligada).
   for (const [metodo, caminho] of [["GET", ""], ["GET", "/:cashSessionId"], ["POST", "/open"], ["POST", "/:cashSessionId/close"]] as const) {
-    assert.deepEqual(telas(metodo, caminho), ["patios.releases"], `${metodo} ${caminho}`);
+    assert.deepEqual(telas(metodo, caminho), ["patios.releases", "patios.cash"], `${metodo} ${caminho}`);
   }
 });
 
