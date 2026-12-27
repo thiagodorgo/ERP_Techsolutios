@@ -17,7 +17,13 @@ test("envio: um por leilao e reenvio sem quem saiu", async () => {
     const service = new AuctionLotDispatchService(repository, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] }, { providerAvailable: true });
     const auctioneers = [await addAuctioneer(), await addAuctioneer()];
     const create = (auctioneerId: string) => service.create(actor, eventId, { auctioneer_id: auctioneerId });
-    const dispatches = () => repository.listDispatches(org.tenantId, eventId);
+    const dispatches = () => repository.listDispatches(org.tenantId, eventId, {
+      organizationWide: true,
+      branchIds: new Set(),
+      yardIds: new Set(),
+      teamIds: new Set(),
+      authorityIds: new Set(),
+    });
 
     const inactive = await addLot("009");
     await client.auctionLot.update({ where: { id: inactive.id }, data: { status: "CANCELLED" } });
