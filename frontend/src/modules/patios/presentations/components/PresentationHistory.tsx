@@ -79,8 +79,9 @@ function Photos({ item, context, onRefused }: Props) {
     [context, item.processId, item.id, item.version, item.state],
   );
   const { load, retry } = useLoad(read, onRefused);
-  const [open, setOpen] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const photos = load.status === "ready" ? load.value : [];
+  const openIndex = photos.findIndex((photo) => photo.id === openId);
   return (
     <div className="pat-ab-detail-col" data-fotos-reparo="">
       <span className="pat-ab-detail-label">Fotos do reparo</span>
@@ -90,14 +91,14 @@ function Photos({ item, context, onRefused }: Props) {
       {photos.length > 0 ? (
         <div className="inspection-photos__gallery-thumbs">
           {photos.map((photo, index) => (
-            <button key={photo.id} type="button" aria-label={`Abrir foto do reparo ${index + 1}`} onClick={() => setOpen(index)}>
+            <button key={photo.id} type="button" aria-label={`Abrir foto do reparo ${index + 1}`} onClick={() => setOpenId(photo.id)}>
               <Thumb photo={photo} context={context} />
               <span>{formatInstantDateTime(photo.createdAt)}</span>
             </button>
           ))}
         </div>
       ) : null}
-      {open !== null && photos[open] ? <PhotoGallery key={item.id} photos={photos.map(asGalleryPhoto)} index={open} context={context} onIndex={setOpen} onClose={() => setOpen(null)} /> : null}
+      {openIndex >= 0 ? <PhotoGallery photos={photos.map(asGalleryPhoto)} index={openIndex} context={context} onIndex={(index) => setOpenId(photos[index]?.id ?? null)} onClose={() => setOpenId(null)} /> : null}
     </div>
   );
 }
