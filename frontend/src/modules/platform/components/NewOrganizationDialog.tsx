@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { Alert, Modal, StepList } from "../../../components/ui";
+import { Alert, Button, Modal, StepList } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
-import { interpretAdminInvitation, toInvitationStatus } from "../../users/users.adapter";
+import { toInvitationStatus } from "../../users/users.adapter";
 import { createPlatformTenant, createTenantAdminUser, getPlatformTenantById, listPlatformEconomicGroups, listPlatformPlans } from "../platform.service";
 import type { CreatePlatformOrganizationResult, CreateTenantInput, PlatformCatalogPlan, PlatformEconomicGroup, PlatformOrganization, PlatformPlan } from "../platform.types";
 import { OrganizationSetupDialog } from "./OrganizationSetupDialog";
 import { OrganizationAdminDialog } from "./OrganizationAdminDialog";
 import { OrganizationSetupMissing } from "./OrganizationDetailPanel";
+import { useAdminInvitationResend } from "./useAdminInvitationResend";
 
 type CatalogState = "loading" | "ready" | "forbidden" | "error";
 
@@ -22,7 +23,8 @@ export function NewOrganizationResultView({ result, onClose, permissions = [], a
   const [organization, setOrganization] = useState<PlatformOrganization | null>(null);
   const pending = pendingProvisioningSteps(result);
   const invitationStatus = toInvitationStatus(result.invitation?.status);
-  const invitation = invitationStatus && invitationStatus !== "disabled" ? interpretAdminInvitation(invitationStatus, adminEmail) : null;
+  const invite = useAdminInvitationResend({ tenantId: result.organization.id, userId: result.adminUserId, email: adminEmail, status: invitationStatus && invitationStatus !== "disabled" ? invitationStatus : null });
+  const invitation = invite.outcome;
   const refreshOrganization = useCallback(async () => {
     const fresh = await getPlatformTenantById(result.organization.id);
     setOrganization(fresh);
@@ -38,9 +40,9 @@ export function NewOrganizationResultView({ result, onClose, permissions = [], a
   return <>
     <div className="ui-alert ui-alert--info"><strong>Organização criada.</strong> Os complementos abaixo refletem o retorno real da provisão.</div>
     <ul>{(["group", "costCenter", "profile", "subscription", "admin"] as const).map((key) => <li key={key}>{key === "group" ? "Grupo" : key === "costCenter" ? "Centro de custo padrão" : key === "profile" ? "Dados da empresa" : key === "subscription" ? "Plano" : "Administrador"}: {result.provisioning[key].status === "done" ? "Concluído" : result.provisioning[key].status === "failed" ? "Falhou" : "Pendente"}</li>)}</ul>
-    {invitation ? (invitationStatus === "sent"
-      ? <p role="status">{invitation.message}</p>
-      : <div role="alert"><Alert title="Atenção" tone="warning">{invitation.message}</Alert></div>) : null}
+    {invitation ? (invitation.resend
+      ? <div role="alert"><Alert title="Atenção" tone="warning">{invitation.message}</Alert>{invite.resend ? <Button type="button" onClick={invite.resend} disabled={invite.sending}>{invite.sending ? "Reenviando…" : "Reenviar convite"}</Button> : null}</div>
+      : <p role="status">{invitation.message}</p>) : null}
     {result.temporaryPassword ? <div className="platform-organizations__temporary-password"><p>A senha provisória aparece somente agora.</p><code aria-label="Senha provisória">{result.temporaryPassword}</code><button type="button" className="pat-btn" onClick={() => void copyPassword()}>{copied ? "Copiada" : "Copiar"}</button></div> : null}
     {organization ? <OrganizationSetupMissing organization={organization} permissions={permissions} actionsAllowed onAction={(action) => { if (action === "setup-plan") setSetup("plan"); else if (action === "setup-profile") setSetup("profile"); else if (action === "admin") setAdmin(true); }} /> : null}
     <div className="platform-organizations__dialog-actions">

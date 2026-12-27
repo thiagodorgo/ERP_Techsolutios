@@ -225,10 +225,11 @@ test("T-18 reenviar convite mostra a mensagem fixa de cada resposta", async () =
 
 // ---- console da plataforma -------------------------------------------------------------------------------------------
 const ORGANIZATION = { id: "org-nova", name: "Organização Nova" };
-// Decisão do dono (Q1 = A): e-mail que falha → avisa e orienta "Reenviar convite", sem senha. A plataforma não
-// alcança a rota de reenvio da organização nova (404), então aqui o aviso diz onde o botão existe, sem oferecê-lo.
-const ADMIN_FAILED =
-  'Administrador criado, mas o convite não foi enviado. Use "Reenviar convite": fica em Usuários, ao editar essa pessoa, para quem administra a organização. Por aqui ainda não é possível reenviar.';
+// Decisão do dono (Q1 = A): e-mail que falha → avisa e oferece "Reenviar convite", sem senha. A plataforma reenvia
+// pela rota da organização indicada (P-1240).
+const ADMIN_FAILED = "Administrador criado, mas o convite não foi enviado. Reenvie agora ou em alguns minutos.";
+const ADMIN_LIMITED = "Administrador criado, mas o limite de convites por hora foi atingido. Reenvie mais tarde.";
+const ADMIN_MESSAGE = { failed: ADMIN_FAILED, rate_limited: ADMIN_LIMITED, sent: `Convite enviado para ${EMAIL}.` } as const;
 
 test("T-19 console avisa quando o convite do administrador nao saiu", async () => {
   serve({});
@@ -247,8 +248,8 @@ test("T-19 console avisa quando o convite do administrador nao saiu", async () =
     await type(inputs[1], EMAIL);
     await click(buttons(view.container, "Criar administrador")[0]);
     assert.equal(done, 0, `${status}: a janela não fecha calada`);
-    assert.ok(text(dialog(view.container)).includes(status === "sent" ? `Convite enviado para ${EMAIL}.` : ADMIN_FAILED), status);
-    assert.equal(buttons(view.container, "Reenviar convite").length, 0);
+    assert.ok(text(dialog(view.container)).includes(ADMIN_MESSAGE[status]), status);
+    assert.equal(buttons(view.container, "Reenviar convite").length, status === "sent" ? 0 : 1, status);
     assert.ok(!text(view.container).includes("Esqueci minha senha"), status);
     await click(buttons(dialog(view.container), "Fechar").at(-1));
     assert.equal(done, 1, status);
@@ -265,7 +266,27 @@ test("T-19 console avisa quando o convite do administrador nao saiu", async () =
     );
     assert.ok(text(view.container).includes(message), status);
     assert.ok(!text(view.container).includes("Esqueci minha senha"), status);
-    assert.equal(buttons(view.container, "Reenviar convite").length, 0);
+    assert.equal(buttons(view.container, "Reenviar convite").length, 0, "sem a identidade não há o que reenviar");
+    await view.unmount();
+  }
+});
+
+test("P-1240 a plataforma reenvia o convite do administrador da organização indicada", async () => {
+  const route = `POST /platform/tenants/${ORGANIZATION.id}/admin-user/u9/invite`;
+  const provisioning = { group: { status: "done" }, costCenter: { status: "done" }, profile: { status: "skipped" }, subscription: { status: "skipped" }, admin: { status: "done" } } as const;
+  const cases = [
+    [{ status: 202, body: { data: { accepted: true } } }, `Convite reenviado para ${EMAIL}.`, 0],
+    [{ status: 429 }, "Muitos convites agora. Tente de novo mais tarde.", 1],
+  ] as const;
+  for (const [reply, message, again] of cases) {
+    serve({ [`GET /platform/tenants/${ORGANIZATION.id}`]: () => ({ status: 500 }), [route]: () => reply });
+    const view = await mount(
+      h(NewOrganizationResultView, { result: { organization: ORGANIZATION as never, provisioning, invitation: { status: "failed" }, adminUserId: "u9" }, onClose: () => {}, adminEmail: EMAIL }),
+    );
+    await click(buttons(view.container, "Reenviar convite")[0]);
+    assert.deepEqual(posts().map((call) => call.key), [route]);
+    assert.ok(text(view.container).includes(message), message);
+    assert.equal(buttons(view.container, "Reenviar convite").length, again, message);
     await view.unmount();
   }
 });

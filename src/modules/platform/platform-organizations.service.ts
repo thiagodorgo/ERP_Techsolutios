@@ -86,6 +86,7 @@ export class PlatformOrganizationsService {
     const subscription = await this.runOptional(input.plan, async () => { await this.subscriptions.putSubscription(row.id, { planCode: input.plan!.code, validFrom: new Date() }); });
     let temporaryPassword: string | undefined;
     let invitation: CreationInvitationStatus | undefined;
+    let adminUserId: string | undefined;
     let admin: ProvisioningStep;
     if (!input.admin) admin = { status: "skipped" };
     else if (group.status === "failed") admin = { status: "skipped", reason: "group_step_failed" };
@@ -97,13 +98,13 @@ export class PlatformOrganizationsService {
         // criação não gera provisória e nada muda.
         if (created.temporaryPassword !== undefined) {
           const invited = withCreationInvitation(created, await sendCreationInvitation({ tenantId: row.id, userId: created.id, actorUserId, active: true }));
-          temporaryPassword = invited.temporaryPassword; invitation = invited.invitation.status;
+          temporaryPassword = invited.temporaryPassword; invitation = invited.invitation.status; adminUserId = created.id;
         }
         admin = { status: "done" };
       } catch (error) { admin = failed(error); }
     }
     const organization = await this.toOrganization(row, resolvedGroup);
-    return { organization, provisioning: { group, costCenter, profile, subscription, admin }, ...(temporaryPassword ? { temporaryPassword } : {}), ...(invitation ? { invitation: { status: invitation } } : {}) };
+    return { organization, provisioning: { group, costCenter, profile, subscription, admin }, ...(temporaryPassword ? { temporaryPassword } : {}), ...(invitation ? { invitation: { status: invitation } } : {}), ...(adminUserId ? { adminUserId } : {}) };
   }
 
   async updateTenant(id: string, input: UpdatePlatformTenantDto, actorUserId: string): Promise<PlatformOrganization> {
