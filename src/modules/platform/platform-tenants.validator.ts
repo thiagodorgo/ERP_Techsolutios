@@ -58,8 +58,9 @@ export function parseUpdatePlatformTenantModulesDto(body: Record<string, unknown
   return { enabledModules: CANONICAL_MODULE_KEYS.filter((key) => wanted.has(key)) };
 }
 export function parseCreateTenantAdminDto(body: Record<string, unknown>): CreateTenantAdminDto {
-  assertKnownFields(body, new Set(["name", "email"]));
-  const result = { name: requiredText(body.name, "name"), email: requiredText(body.email, "email") };
+  assertKnownFields(body, new Set(["name", "email", "accessScope"]));
+  if (body.accessScope !== undefined && body.accessScope !== "ORGANIZATION") bad("access_scope_required", "Selecione empresa inteira.", 422);
+  const result = { name: requiredText(body.name, "name"), email: requiredText(body.email, "email"), ...(body.accessScope === "ORGANIZATION" ? { accessScope: "ORGANIZATION" as const } : {}) };
   assertEmail(result.email); return result;
 }
 function assertKnownFields(body: Record<string, unknown>, fields: ReadonlySet<string>): void { const unknown = Object.keys(body).find((key) => !fields.has(key)); if (unknown) bad("unknown_field", `Unknown field: ${unknown}.`); }

@@ -89,7 +89,7 @@ test("B-SEG-ADMIN-ESCOPO CA-01 em memória: o primeiro administrador nasce com a
   const semAdmin = await platform.createTenant({ name: "Filial Dois", group: { id: legacy.id } }, PLATAFORMA);
   const { user: adminDois } = await platform.createTenantAdminUser(
     semAdmin.organization.id,
-    { name: "Admin Dois", email: "dois@example.invalid" },
+    { name: "Admin Dois", email: "dois@example.invalid", accessScope: "ORGANIZATION" },
     PLATAFORMA,
   );
   assert.deepEqual(await escopos(semAdmin.organization.id, adminDois.id), ["ORGANIZATION"]);
@@ -128,8 +128,13 @@ test("B-SEG-ADMIN-ESCOPO CA-02 em memória: só o primeiro ativo, só pelo conso
   const [primeiro] = registry.listUsersForTenant(tenantId);
   assert.ok(primeiro);
 
-  const segundo = await platform.createTenantAdminUser(tenantId, { name: "Admin B", email: "b@example.invalid" }, PLATAFORMA);
-  assert.deepEqual(await escopos(tenantId, segundo.user.id), [], "já há quem defina o alcance do segundo");
+  await assert.rejects(
+    platform.createTenantAdminUser(tenantId, { name: "Admin B", email: "b@example.invalid" }, PLATAFORMA),
+    (error: unknown) => (error as { reason?: string }).reason === "access_scope_required",
+  );
+  assert.equal(registry.listUsersForTenant(tenantId).length, 1);
+  const segundo = await platform.createTenantAdminUser(tenantId, { name: "Admin B", email: "b@example.invalid", accessScope: "ORGANIZATION" }, PLATAFORMA);
+  assert.deepEqual(await escopos(tenantId, segundo.user.id), ["ORGANIZATION"]);
 
   // Pela rota da organização, o campo do corpo é ignorado — com alcance total já concedido e também sem ninguém com ele.
   await comServidor(core, async (baseUrl) => {
@@ -152,7 +157,7 @@ test("B-SEG-ADMIN-ESCOPO CA-02 em memória: só o primeiro ativo, só pelo conso
     tenantId, userId: primeiro.id, actorUserId: primeiro.id, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
   });
   registry.updateUser({ tenantId, userId: primeiro.id, status: "inactive" });
-  const terceiro = await platform.createTenantAdminUser(tenantId, { name: "Admin C", email: "c@example.invalid" }, PLATAFORMA);
+  const terceiro = await platform.createTenantAdminUser(tenantId, { name: "Admin C", email: "c@example.invalid", accessScope: "ORGANIZATION" }, PLATAFORMA);
   assert.deepEqual(await escopos(tenantId, terceiro.user.id), ["ORGANIZATION"]);
 
   await assert.rejects(

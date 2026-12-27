@@ -66,11 +66,11 @@ if (!connectionString) {
     return data.organization.id;
   }
 
-  async function criarAdminPeloConsole(h: PlatOrgRealHarness, tenantId: string): Promise<string> {
+  async function criarAdminPeloConsole(h: PlatOrgRealHarness, tenantId: string, escolha = true): Promise<string> {
     const response = await requestJson(h.baseUrl, `/api/v1/platform/tenants/${tenantId}/admin-user`, {
       method: "POST",
       headers: h.platformHeaders,
-      body: { name: "Admin do console", email: `console-${sufixo()}@example.com` },
+      body: { name: "Admin do console", email: `console-${sufixo()}@example.com`, ...(escolha ? { accessScope: "ORGANIZATION" } : {}) },
     });
     assert.equal(response.status, 201, JSON.stringify(response.body));
     return (response.body.data as { user: { id: string } }).user.id;
@@ -190,13 +190,32 @@ if (!connectionString) {
     const tenantId = await criarOrganizacao(h, "T02A", true);
     const { id: primeiro } = await h.admin.user.findFirstOrThrow({ where: { tenant_id: tenantId } });
 
-    const segundo = await criarAdminPeloConsole(h, tenantId);
-    assert.deepEqual(await linhas(h, tenantId), [organizacaoInteira(primeiro)], "o segundo administrador nasce sem linha");
+    const antes = await Promise.all([
+      h.admin.user.count({ where: { tenant_id: tenantId } }),
+      h.admin.userRoleAssignment.count({ where: { tenant_id: tenantId } }),
+      h.admin.localAuthCredential.count({ where: { tenant_id: tenantId } }),
+      linhas(h, tenantId),
+    ]);
+    const recusado = await requestJson(h.baseUrl, `/api/v1/platform/tenants/${tenantId}/admin-user`, {
+      method: "POST", headers: h.platformHeaders,
+      body: { name: "Sem escolha", email: `sem-escolha-${sufixo()}@example.com` },
+    });
+    assert.equal(recusado.status, 422, JSON.stringify(recusado.body));
+    assert.match(JSON.stringify(recusado.body), /access_scope_required/);
+    assert.deepEqual(await Promise.all([
+      h.admin.user.count({ where: { tenant_id: tenantId } }),
+      h.admin.userRoleAssignment.count({ where: { tenant_id: tenantId } }),
+      h.admin.localAuthCredential.count({ where: { tenant_id: tenantId } }),
+      linhas(h, tenantId),
+    ]), antes);
+    const segundo = await criarAdminPeloConsole(h, tenantId, true);
+    assert.deepEqual((await linhas(h, tenantId)).sort((a, b) => a.user_id.localeCompare(b.user_id)),
+      [organizacaoInteira(primeiro), organizacaoInteira(segundo)].sort((a, b) => a.user_id.localeCompare(b.user_id)));
     const auditoria = await h.admin.auditLog.findFirstOrThrow({
       where: { tenant_id: tenantId, action: "user.created", entity_id: segundo },
     });
     const metadata = auditoria.metadata as Record<string, unknown>;
-    assert.equal("accessScope" in metadata, false, "a auditoria não anuncia alcance que não nasceu");
+    assert.equal(metadata.accessScope, "ORGANIZATION");
     assert.equal(metadata.platformActorUserId, h.actor.userId);
 
     // Pela rota da organização o campo do corpo não grava nada: `firstManagerScope` e `platformActorUserId`
@@ -337,9 +356,11 @@ if (!connectionString) {
     assert.equal((await ler(`/users/${operadorB}/access-scope`, headersB)).status, 200);
     assert.equal((await ler(`/yards/${patioB}`, headersB)).status, 200);
 
-    // O segundo administrador de B não ganhou linha de alcance, e mesmo assim gere as pessoas da organização dele: sem
-    // alcance gravado, o administrador vale empresa inteira (B-DEPLOY-ACESSOS-INICIAIS F6), também na leitura do pátio.
+    // O segundo administrador de B já nasce com a linha pelo console; apagá-la simula a conta ANTIGA, que segue gerindo
+    // as pessoas da organização: sem alcance gravado, o administrador vale empresa inteira (fallback F6 da emenda
+    // D-DONO-2312, mantido até a trava de subida), também na leitura do pátio.
     const segundoB = await criarAdminPeloConsole(h, orgB);
+    await h.admin.userAccessScope.deleteMany({ where: { tenant_id: orgB, user_id: segundoB } }); // Simula conta antiga.
     const headersSegundo = await prepararAdministrador(h, orgB, segundoB);
     assert.equal((await ler(`/users/${operadorB}/access-scope`, headersSegundo)).status, 200);
     assert.equal((await ler(`/yards/${patioB}`, headersSegundo)).status, 200);

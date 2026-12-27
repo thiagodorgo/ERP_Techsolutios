@@ -330,7 +330,7 @@ test("C13: completar cada passo pela rota própria tira o item de missing", asyn
   const admin = await requestJson(h.baseUrl, `/api/v1/platform/tenants/${organization.id}/admin-user`, {
     method: "POST",
     headers: h.platformHeaders,
-    body: { name: "Admin C13", email: `c13-${suffix}@example.com` },
+    body: { name: "Admin C13", email: `c13-${suffix}@example.com`, accessScope: "ORGANIZATION" },
   });
   assert.equal(admin.status, 201, JSON.stringify(admin.body));
   assert.equal((await setupOf(h, organization.id)).missing.includes("admin"), false);
@@ -395,7 +395,7 @@ test("C17: o 1º administrador e a rota admin-user cadastram o usuário com pape
   const second = await requestJson(h.baseUrl, `/api/v1/platform/tenants/${data.organization.id}/admin-user`, {
     method: "POST",
     headers: h.platformHeaders,
-    body: { name: "Admin C17 B", email: emailB },
+    body: { name: "Admin C17 B", email: emailB, accessScope: "ORGANIZATION" },
   });
   assert.equal(second.status, 201, JSON.stringify(second.body));
   assert.ok((((second.body.data as { temporaryPassword?: string }).temporaryPassword)?.length ?? 0) > 0);
@@ -464,7 +464,7 @@ test("C18: falha forçada na atribuição do papel não grava usuário em nenhum
 
     const emailB = `c18-b-${suffix}@example.com`;
     const failedRoute = await requestJson(h2.baseUrl, `/api/v1/platform/tenants/${seedOrganization.id}/admin-user`, {
-      method: "POST", headers: h2.platformHeaders, body: { name: "Admin C18 B", email: emailB },
+      method: "POST", headers: h2.platformHeaders, body: { name: "Admin C18 B", email: emailB, accessScope: "ORGANIZATION" },
     });
     assert.equal(failedRoute.status, 400, JSON.stringify(failedRoute.body));
     assert.equal(failedRoute.body.error?.reason, "invalid_request");
@@ -476,7 +476,7 @@ test("C18: falha forçada na atribuição do papel não grava usuário em nenhum
     await assegurarPapeisGlobais(h2, ["tenant_admin"]);
     const emailC = `c18-c-${suffix}@example.com`;
     const control = await requestJson(h2.baseUrl, `/api/v1/platform/tenants/${seedOrganization.id}/admin-user`, {
-      method: "POST", headers: h2.platformHeaders, body: { name: "Admin C18 C", email: emailC },
+      method: "POST", headers: h2.platformHeaders, body: { name: "Admin C18 C", email: emailC, accessScope: "ORGANIZATION" },
     });
     assert.equal(control.status, 201, JSON.stringify(control.body));
     await assertSingleTenantAdmin(h2, seedOrganization.id, emailC);

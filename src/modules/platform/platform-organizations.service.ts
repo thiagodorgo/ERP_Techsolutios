@@ -169,7 +169,8 @@ export class PlatformOrganizationsService {
     const row = await this.requireTenant(id); this.assertNotPlatform(row);
     if (row.status !== "active") throw new CoreSaasError(400, "BAD_REQUEST", "inactive_tenant", "Organization is not active.");
     if (!this.core) throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "core_saas_unavailable", "Core SaaS is unavailable.");
-    const user = await this.core.createUser({ tenantId: id, name: input.name, email: input.email, roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId) });
+    if (input.accessScope !== "ORGANIZATION") throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "access_scope_required", "Selecione empresa inteira.");
+    const user = await this.core.createUser({ tenantId: id, name: input.name, email: input.email, roles: ["tenant_admin"], actorUserId, platformActorUserId: actorUserId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
     const access = await this.groups.nominateIfFirst(row.id, user.id, actorUserId);
     const base = { user: { id: user.id, name: user.name, email: user.email }, ...(access ? { access } : {}) };
     if (user.temporaryPassword === undefined) return base;
@@ -177,8 +178,7 @@ export class PlatformOrganizationsService {
     return { ...base, invitation: invited.invitation, ...(invited.temporaryPassword ? { temporaryPassword: invited.temporaryPassword } : {}) };
   }
 
-  // B-SEG-ADMIN-ESCOPO — os dois caminhos do console pedem o alcance do primeiro gestor; o store só o grava se a
-  // organização ainda não tiver ninguém ativo com alcance total. O ator da plataforma segue para a auditoria.
+  // B-SEG-ADMIN-ESCOPO — o cadastro inicial conserva o bootstrap do primeiro gestor.
   private firstManager(platformActorUserId: string) { return { firstManagerScope: "organization", platformActorUserId } as const; }
   private async createRecord(name: string, group: { readonly id: string } | null, actorUserId: string) { try { return await this.organizations.create({ name, group, actorUserId }); } catch (error) { throw translate(error); } }
   private async requireTenant(id: string) { const row = await this.organizations.findById(id); if (!row) throw new CoreSaasError(404, "NOT_FOUND", "platform_tenant_not_found", "Platform tenant not found."); return row; }

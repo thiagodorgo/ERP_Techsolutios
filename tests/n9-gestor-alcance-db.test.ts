@@ -478,7 +478,7 @@ test("T-7B · console conclui alcance quando provisiona o grupo ou nomeia a prim
     tenant_id: emptyTenant.id, group_id: group.id, valid_from: new Date("2024-01-01"),
   } });
   const admin = await post(`${tenants}/${emptyTenant.id}/admin-user`, {
-    name: "Primeiro administrador", email: `admin-${randomUUID()}@example.invalid`,
+    name: "Primeiro administrador", email: `admin-${randomUUID()}@example.invalid`, accessScope: "ORGANIZATION",
   });
   assert.equal(admin.status, 201, JSON.stringify(admin.body));
   assert.deepEqual(admin.body.data.access, [{ organizationName: emptyTenant.name, status: "done" }]);

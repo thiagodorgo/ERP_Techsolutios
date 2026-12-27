@@ -314,7 +314,7 @@ if (!connectionString) {
         const platform = await createDefaultPlatformOrganizationsService(service);
         const result = await platform.createTenantAdminUser(
           tenant.id,
-          { name: "Admin de plataforma", email: `b1-platform-${suffix}@example.com` },
+          { name: "Admin de plataforma", email: `b1-platform-${suffix}@example.com`, accessScope: "ORGANIZATION" },
           admin.id,
         );
 

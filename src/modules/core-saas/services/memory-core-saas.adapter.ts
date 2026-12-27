@@ -60,7 +60,13 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
     if (input.firstManagerScope && !input.roles.includes(TENANT_ADMIN_ROLE)) {
       throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "first_manager_scope_requires_admin", "Organization-wide scope at creation requires the administrator role.");
     }
-    if (!input.firstManagerScope) return this.registry.createUser(input, actor);
+    if (!input.firstManagerScope) {
+      const user = this.registry.createUser(input, actor);
+      if (input.platformActorUserId && input.scopes?.length) {
+        await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: user.tenantId, userId: user.id, actorUserId: user.id, scopes: input.scopes });
+      }
+      return user;
+    }
 
     const user = this.registry.createUser(input, actor);
     await this.grantFirstManagerScope(user);
