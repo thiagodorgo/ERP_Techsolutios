@@ -59,9 +59,17 @@ export type AuctionLotDispatchListItem = {
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly prepareError?: string;
+  readonly confirmedAt?: Date | null;
+  readonly attempts?: readonly {
+    readonly attemptNo: number;
+    readonly status: string;
+    readonly startedAt: string | null;
+    readonly completedAt: string | null;
+    readonly createdAt: string;
+  }[];
 };
 
-export type ScopedAuctionLotDispatchListItem = AuctionLotDispatchListItem & {
+export type ScopedAuctionLotDispatchListItem = Omit<AuctionLotDispatchListItem, "confirmedAt" | "attempts"> & {
   readonly branchId: string | null;
   readonly vehicleYardIds: readonly (string | null)[];
 };
