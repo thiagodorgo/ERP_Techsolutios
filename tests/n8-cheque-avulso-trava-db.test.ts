@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { createPgAdapter, createPrismaClient } from "../src/database/pg-connection.js";
+import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaChequeRepository } from "../src/modules/cheques/cheque-prisma.repository.js";
@@ -29,7 +29,7 @@ test("T-N8-DB: dois clears avulsos esperam na leitura travada e só um lança", 
   assert.ok(connection, "DATABASE_URL deve apontar para o banco migrado da suíte.");
   const applicationNames = [buildApplicationName("n8-cheque-a"), buildApplicationName("n8-cheque-b")] as const;
   const clients = applicationNames.map((applicationName) => new PrismaClient({
-    adapter: new PrismaPg({ connectionString: withApplicationName(connection, applicationName) }),
+    adapter: createPgAdapter(withApplicationName(connection, applicationName)),
     transactionOptions: { timeout: 30_000 },
   }));
   const [client] = clients;
@@ -108,7 +108,7 @@ test("T-N8-DB: dois clears avulsos esperam na leitura travada e só um lança", 
 test("T-N9-DB: 20 compensações avulsas simultâneas gravam com o pool padrão", { timeout: 60_000 }, async (t) => {
   const connectionString = process.env.DATABASE_URL;
   assert.ok(connectionString, "DATABASE_URL deve apontar para o banco migrado da suíte.");
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  const client = createPrismaClient(connectionString);
   t.after(() => client.$disconnect());
 
   const { id: tenantId } = await client.tenant.create({
