@@ -146,7 +146,8 @@ async function world(tenantId: string = randomUUID(), dueCents = 1000) {
   const entries = (month: string) => getMemoryFinancialEntryRepositoryForTests().findByCompetencia(tenantId, month);
   const read = () => runner.run(tenantId, unit => unit.onlinePayments.read(input, false));
   const acts = () => runner.listSettlementsByProcess(tenantId, process.id);
-  return { tenantId, actor, process, impound, yardId, other, account, intent, intents, charges, addCharge, line, runner, input, entries, read, acts };
+  const setAccountCurrency = (currency: string) => accounts.update({ tenantId, financialAccountId: account.id, currency });
+  return { tenantId, actor, process, impound, yardId, other, account, intent, intents, charges, addCharge, line, runner, input, entries, read, acts, setAccountCurrency };
 }
 
 function deferred() {
@@ -288,14 +289,13 @@ test("B4/B6: 1099 → 1100 → 1150 efetiva o serviço uma vez e retém a sobra"
 
 test("B5/B6: conta indisponível preserva observação e retomada fixa a conta do pátio", async () => {
   const w = await world();
-  const yards = getMemoryYardRepositoryForTests();
-  await yards.updateYard({ tenantId: w.tenantId, yardId: w.yardId, financialAccountId: null });
+  await w.setAccountCurrency("USD");
   const first = await applyOnlinePayment(w.runner, w.input);
   assert.equal(first.outcome, "pending_reconciliation");
   assert.equal((await w.read())?.events[0]?.state, "observed");
   assert.equal((await w.read())?.intent.heldReason, "yard_account_unavailable");
   assert.equal((await w.entries("2027-01")).length, 0);
-  await yards.updateYard({ tenantId: w.tenantId, yardId: w.yardId, financialAccountId: w.account.id });
+  await w.setAccountCurrency("BRL");
   const next = await applyOnlinePayment(w.runner, w.input);
   assert.ok(next.outcome === "applied" && next.kind === "settled", JSON.stringify(next));
   assert.equal((await w.read())?.receipts[0]?.originAccountId, w.account.id);
@@ -650,7 +650,6 @@ test("B3: conferência do legado e congelamento retêm com ingresso efetivado", 
 
 test("BO43: a fonte muda entre a pré-leitura e FOR UPDATE com janeiro e fevereiro abertos", async () => {
   const w = await world();
-  const yards = getMemoryYardRepositoryForTests();
   const changedAt = new Date("2027-02-02T12:00:00Z");
   let first = true;
   const runner: Pick<SettlementUnitRunner, "run"> = {
@@ -658,13 +657,13 @@ test("BO43: a fonte muda entre a pré-leitura e FOR UPDATE com janeiro e feverei
       const result = await w.runner.run(tenantId, work);
       if (first) {
         first = false;
-        await yards.updateYard({ tenantId, yardId: w.yardId, financialAccountId: null });
+        await w.setAccountCurrency("USD");
         const observed = await applyOnlinePayment(w.runner, {
           ...w.input, captures: [{ ...w.input.captures[0], occurredAt: changedAt }],
         });
         assert.equal(observed.outcome, "pending_reconciliation");
         assert.equal((await w.entries("2027-02")).length, 0);
-        await yards.updateYard({ tenantId, yardId: w.yardId, financialAccountId: w.account.id });
+        await w.setAccountCurrency("BRL");
       }
       return result;
     },
