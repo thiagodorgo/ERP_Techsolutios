@@ -367,7 +367,7 @@ function ProfileBars({ model, alvo, onAlvo }: AlvoProps & { readonly model: User
               key={profile.key}
               type="button"
               aria-pressed={alvo === key}
-              aria-label={`${profile.label}: ${profile.count} usuários, ${profile.active} ativos — filtrar a lista`}
+              aria-label={`${profile.label}: ${profile.count} usuários, ${profile.active} ativos${profile.invites > 0 ? `, ${profile.invites} com convite a resolver` : ""} — filtrar a lista`}
               onClick={() => onAlvo(key)}
             >
               <span className="users-bars__label">
@@ -376,7 +376,8 @@ function ProfileBars({ model, alvo, onAlvo }: AlvoProps & { readonly model: User
               </span>
               <span className="users-bars__track" aria-hidden="true">
                 <b style={{ width: `${((profile.active / max) * 100).toFixed(1)}%`, background: profile.color }} />
-                <b style={{ width: `${(((profile.count - profile.active) / max) * 100).toFixed(1)}%`, background: profile.color, opacity: 0.3 }} />
+                {profile.invites > 0 ? <b style={{ width: `${((profile.invites / max) * 100).toFixed(1)}%`, background: profile.color, opacity: 0.6 }} /> : null}
+                <b style={{ width: `${(((profile.count - profile.active - profile.invites) / max) * 100).toFixed(1)}%`, background: profile.color, opacity: 0.3 }} />
               </span>
               <span className="users-bars__n">{profile.count}</span>
             </button>
@@ -388,6 +389,12 @@ function ProfileBars({ model, alvo, onAlvo }: AlvoProps & { readonly model: User
           <i style={{ background: "#475569" }} />
           ativos
         </span>
+        {model.invites > 0 ? (
+          <span>
+            <i style={{ background: "#475569", opacity: 0.6 }} />
+            convite a resolver
+          </span>
+        ) : null}
         <span>
           <i style={{ background: "#475569", opacity: 0.3 }} />
           inativos

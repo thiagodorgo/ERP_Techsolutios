@@ -88,7 +88,7 @@ const GROUPS_C: Record<Recency, { label: string; fg: string; bg: string; note: s
   dormente: { label: "Sem acesso há mais de 30 dias", fg: "#B91C1C", bg: "#FEE2E2", note: "revisar: o acesso ainda é necessário?" },
   nunca: { label: "Nunca acessaram", fg: "#7E22CE", bg: "#F3E8FF", note: "cobrar o primeiro acesso" },
   inativo: { label: "Inativos", fg: "#475569", bg: "#F1F5F9", note: "sem acesso até serem reativados" },
-  desconhecido: { label: "Ativos", fg: "#475569", bg: "#F1F5F9", note: "último acesso indisponível para o seu perfil" },
+  desconhecido: { label: "Último acesso indisponível", fg: "#475569", bg: "#F1F5F9", note: "o seu perfil não consulta os acessos" },
 };
 
 function ProfileCell({ row }: { readonly row: UserAccessRow }) {

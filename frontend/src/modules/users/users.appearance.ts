@@ -238,7 +238,7 @@ function matchesFilter(key: string, row: UserAccessRow, now: Date): boolean {
 }
 
 // ── Contagens das três aparências ─────────────────────────────────────────────
-export type ProfileCount = { readonly key: string; readonly label: string; readonly count: number; readonly active: number; readonly color: string };
+export type ProfileCount = { readonly key: string; readonly label: string; readonly count: number; readonly active: number; readonly invites: number; readonly color: string };
 export type RecencyCount = { readonly key: Recency; readonly label: string; readonly count: number; readonly color: string };
 export type MonthCount = { readonly key: string; readonly label: string; readonly count: number; readonly cumulative: number };
 
@@ -306,7 +306,7 @@ export function buildUsersAccessModel(rows: readonly UserAccessRow[], sources: A
   let openSessions = 0;
   let usersWithSession = 0;
   let inactiveWithSession = 0;
-  const profileMap = new Map<string, { count: number; active: number }>();
+  const profileMap = new Map<string, { count: number; active: number; invites: number }>();
   const recencyMap = new Map<Recency, number>();
   const monthMap = new Map<string, number>();
   const months = lastTwelveMonths(now);
@@ -324,10 +324,11 @@ export function buildUsersAccessModel(rows: readonly UserAccessRow[], sources: A
     const roles = distinctRoles(user);
     if (roles.size > 1) multipleProfiles += 1;
     for (const role of roles) {
-      const entry = profileMap.get(role) ?? { count: 0, active: 0 };
+      const entry = profileMap.get(role) ?? { count: 0, active: 0, invites: 0 };
       entry.count += 1;
-      // A barra por perfil separa ativos de INATIVOS: quem tem convite a resolver não é inativo.
-      if (user.status === "active") entry.active += 1;
+      // Quem tem convite a resolver não é ativo nem inativo: tem o próprio trecho na barra por perfil.
+      if (situation === "active") entry.active += 1;
+      else if (hasOpenInvitation(user)) entry.invites += 1;
       profileMap.set(role, entry);
     }
     recencyMap.set(row.recency, (recencyMap.get(row.recency) ?? 0) + 1);
@@ -371,7 +372,7 @@ export function buildUsersAccessModel(rows: readonly UserAccessRow[], sources: A
     usersWithSession: sessionsKnown ? usersWithSession : null,
     inactiveWithSession: sessionsKnown ? inactiveWithSession : null,
     profiles: [...profileMap.entries()]
-      .map(([key, value]) => ({ key, label: userRoleLabel(key), count: value.count, active: value.active, color: profileTone(key).color }))
+      .map(([key, value]) => ({ key, label: userRoleLabel(key), count: value.count, active: value.active, invites: value.invites, color: profileTone(key).color }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "pt-BR")),
     recency: (accessKnown ? RECENCY_ORDER : (["inativo", "desconhecido"] as const)).map((key) => ({
       key,
