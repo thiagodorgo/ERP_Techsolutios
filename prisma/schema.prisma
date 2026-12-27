@@ -3155,6 +3155,21 @@ model FinancialTitle {
 // duplicidade (organização + ator + client_action_id, índice único SQL) e o total lançado; NUNCA
 // muda depois de gravado (gatilho só-inserção) e tem RLS ligado e forçado — os três vivem só no SQL
 // da migration 20261205150000 (precedente declarado: comentário do parent_title_id neste arquivo).
+// Recibo imutável da classificação; a barreira de concorrência é o índice único da migração.
+model FinancialTitleClassificationAction {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String   @db.Uuid
+  actor_user_id      String   @db.Uuid
+  client_action_id   String
+  request_hash       String
+  title_id           String   @db.Uuid
+  cost_center_id     String   @db.Uuid
+  origin_category_id String   @db.Uuid
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([tenant_id, actor_user_id, client_action_id], map: "financial_title_classification_actions_actor_key")
+  @@map("financial_title_classification_actions")
+}
 model FinancialTitleLaunch {
   id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id           String   @db.Uuid

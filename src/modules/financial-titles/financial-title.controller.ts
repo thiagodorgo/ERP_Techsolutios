@@ -130,6 +130,11 @@ export class FinancialTitleController {
     return { body: toFinancialTitleHistoryDto(result) };
   }
 
+  async classify(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.classify(actor, readRouteParam(request.params.financialTitleId), (request.body ?? {}) as Record<string, unknown>);
+    return { data: { title_id: result.titleId, cost_center_id: result.costCenterId, origin_category_id: result.originCategoryId, created_at: result.createdAt.toISOString() } };
+  }
   async update(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;

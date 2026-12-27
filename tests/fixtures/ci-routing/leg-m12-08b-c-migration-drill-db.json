@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m12-08b-c-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita a reversão da migração de classificação por prefixo e confere as definições do catálogo no PostgreSQL."
+}

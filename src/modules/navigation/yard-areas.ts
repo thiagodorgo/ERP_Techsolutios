@@ -173,6 +173,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /financial-titles/:financialTitleId",
     "PATCH /financial-titles/:financialTitleId/status",
     "POST /financial-titles",
+    "POST /financial-titles/:financialTitleId/classification",
     "POST /financial-titles/:financialTitleId/pay",
     "POST /financial-titles/installments",
     "POST /financial-titles/installments/preview",

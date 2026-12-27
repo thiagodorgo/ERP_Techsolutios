@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M12-08bc-classification-actions",
+  "reason": "Inclui a tabela de recibos de classificação financeira por organização.",
+  "decisionRef": "prisma/migrations/20270105140501_leg_m12_08b_classification_actions/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "financial_title_classification_actions" }
+  ]
+}

@@ -1,3 +1,4 @@
+import { PrismaClassificationActionRepository } from "../financial-titles/financial-title-classification-prisma.repository.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
@@ -40,6 +41,14 @@ export function createFinancialUowContextForTx(
       return !!fuel && fuel.is_active && fuel.payment_mode !== "not_informed";
     },
     titles: new PrismaFinancialTitleRepository(tx),
+    classificationActions: new PrismaClassificationActionRepository(tx),
+    validateClassification: async (centerId, originId) => {
+      const [center, origin] = await Promise.all([
+        tx.costCenter.findFirst({ where: { tenant_id: tenantId, id: centerId, is_active: true }, select: { id: true } }),
+        tx.financialCategory.findFirst({ where: { id: originId, kind: "ORIGEM", is_active: true, OR: [{ tenant_id: tenantId }, { tenant_id: null }] }, select: { id: true } }),
+      ]);
+      return { center: !!center, origin: !!origin };
+    },
     // B-LEG-M04-02b (§3.4) — a reivindicação da chave roda NA transação da unidade: o ON CONFLICT
     // DO NOTHING espera o vencedor e o rollback desfaz lançamento e parcelas juntos.
     launches: new PrismaFinancialTitleLaunchRepository(tx),

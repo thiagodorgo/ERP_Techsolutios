@@ -3082,3 +3082,6 @@ O ingresso conserva a data efetiva do pagamento, a data contábil e a conta hist
 ### Conta de abastecimento e alcance de pátio
 
 Na edição financeira de abastecimento, a conta é conferida novamente na mesma unidade, depois de travar o abastecimento e antes de gravar. A operação recusa a edição se a conta deixar de estar ao alcance do ator.
+### Classificação de título financeiro
+
+`POST /api/v1/financial-titles/:financialTitleId/classification` exige permissão de atualização do lado do título. Recebe `cost_center_id`, `origin_category_id` (UUIDs obrigatórios) e `client_action_id` (identificador obrigatório de até 120 caracteres). `financial_category_id` não é aceito. Centro e origem devem estar ativos e visíveis à organização; a origem deve ter o tipo ORIGEM. Título de outra organização responde 404. Uma repetição da mesma chave pelo mesmo ator e com o mesmo pedido retorna o recibo original; usar a chave com outro pedido responde 409. O recibo contém `title_id`, `cost_center_id`, `origin_category_id` e `created_at`. A atualização, o histórico e o recibo são gravados juntos.

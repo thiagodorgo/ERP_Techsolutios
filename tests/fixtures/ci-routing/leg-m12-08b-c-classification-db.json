@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m12-08b-c-classification-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita classificação financeira e atomicidade em PostgreSQL com papel sem bypass, organizações e pátios distintos."
+}
