@@ -46,6 +46,7 @@ import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
 import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, InspectionVersionsTab, type CorrectionSubmitResult } from "./InspectionSection";
 import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
+import { LegacyPhotosSection } from "./LegacyPhotosSection";
 import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
 import { ProcessStatusChip } from "./ProcessStatusChip";
@@ -499,6 +500,8 @@ function DossieContent({
             <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={onReload} />
           </Card>
         ) : null}
+
+        {effectiveTab === "photos" ? <LegacyPhotosSection processId={process.id} context={context} /> : null}
 
         {/* Ω-VID PR-08 — aba "Checklist do Guincho": só é ALCANÇÁVEL para quem tem checklist_runs:read (a aba nem
             aparece sem a permissão — dossieTabsFor); o painel ainda defende com o estado "denied" (backend é a

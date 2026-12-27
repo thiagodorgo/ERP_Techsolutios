@@ -660,14 +660,19 @@ function Kpi({ label, value, active, danger, onClick }: { readonly label: string
   return <button type="button" aria-pressed={active} className={active ? "is-active" : ""} onClick={onClick}><span>{label}</span><strong className={danger && value > 0 ? "is-danger" : ""}>{value}</strong></button>;
 }
 
-function PhotoThumb({ photo, context }: { readonly photo: InspectionPhotoItem; readonly context: ProcessesApiContext }) {
+function PhotoThumb({ photo, context }: { readonly photo: GalleryPhoto; readonly context: ProcessesApiContext }) {
   const { state } = useInspectionPhoto(photo.fileUrl, context);
   if (state.status === "loading") return <span>Carregando…</span>;
   if (state.status === "error") return <span>Prévia indisponível</span>;
   return <img src={state.url} alt="Prévia da foto" loading="lazy" />;
 }
 
-export function PhotoGallery({ photos, index, context, onIndex, onClose }: { readonly photos: readonly InspectionPhotoItem[]; readonly index: number; readonly context: ProcessesApiContext; readonly onIndex: (index: number) => void; readonly onClose: () => void }) {
+/** A foto que o visualizador mostra. `caption` substitui data e autor (fotos do sistema antigo, que não os têm). */
+export type GalleryPhoto =
+  | (Pick<InspectionPhotoItem, "id" | "fileUrl" | "createdAt" | "uploadedByName"> & { readonly caption?: undefined })
+  | { readonly id: string; readonly fileUrl: string; readonly caption: string };
+
+export function PhotoGallery({ photos, index, context, onIndex, onClose }: { readonly photos: readonly GalleryPhoto[]; readonly index: number; readonly context: ProcessesApiContext; readonly onIndex: (index: number) => void; readonly onClose: () => void }) {
   const photo = photos[index]!;
   const { state } = useInspectionPhoto(photo.fileUrl, context);
   useEffect(() => {
@@ -687,14 +692,14 @@ export function PhotoGallery({ photos, index, context, onIndex, onClose }: { rea
         <Button type="button" variant="secondary" aria-label="Próxima foto" onClick={() => onIndex((index + 1) % photos.length)}><ChevronRight aria-hidden /></Button>
       </div>
       <div className="inspection-photos__gallery-actions">
-        <span><Expand size={14} aria-hidden /> {formatDateTime(photo.createdAt)} · {photo.uploadedByName ?? "Autor não identificado"}</span>
+        <span><Expand size={14} aria-hidden /> {photo.caption ?? `${formatDateTime(photo.createdAt)} · ${photo.uploadedByName ?? "Autor não identificado"}`}</span>
         {state.status === "ready" ? <a className="ui-button ui-button--secondary ui-button--sm" href={state.url} download><Download size={14} aria-hidden /> Baixar</a> : null}
       </div>
       <div className="inspection-photos__gallery-thumbs" aria-label="Miniaturas da galeria">
         {photos.map((item, itemIndex) => (
           <button key={item.id} type="button" className={itemIndex === index ? "is-active" : ""} aria-label={`Abrir foto ${itemIndex + 1}`} aria-pressed={itemIndex === index} onClick={() => onIndex(itemIndex)}>
             <PhotoThumb photo={item} context={context} />
-            <span>{formatDateTime(item.createdAt)}<br />{item.uploadedByName ?? "Autor não identificado"}</span>
+            <span title={item.caption}>{item.caption ?? <>{formatDateTime(item.createdAt)}<br />{item.uploadedByName ?? "Autor não identificado"}</>}</span>
           </button>
         ))}
       </div>

@@ -32,6 +32,9 @@
 .inspection-photos__detail p { margin: 0; }
 .inspection-photos__thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
 .inspection-photos__thumbs button { display: grid; width: 150px; gap: 4px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-panel); padding: 5px; text-align: left; }
+.inspection-photos__tile { display: grid; width: 150px; min-height: 120px; align-content: center; justify-items: center; gap: 6px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-panel); padding: 5px; text-align: center; }
+.inspection-photos__tile p { margin: 0; color: var(--text-muted); font-size: 11px; }
+.inspection-photos__thumbs span, .inspection-photos__thumbs img { max-width: 138px; }
 .inspection-photos__thumbs img { width: 138px; height: 92px; border-radius: 4px; object-fit: cover; }
 .inspection-photos__thumbs span { overflow: hidden; color: var(--text-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .inspection-photos__thumbs b { color: var(--color-status-danger); font-size: 11px; }

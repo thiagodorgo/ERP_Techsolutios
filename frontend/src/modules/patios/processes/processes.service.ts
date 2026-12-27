@@ -66,6 +66,7 @@ import type {
   VehicleLookupItem,
   VehicleLookupQuota,
 } from "./processes.types";
+import { adaptLegacyPhotos, type LegacyPhoto } from "./legacy-photos.logic";
 import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "./yard-transfer.messages";
 import type { IssuingLetterhead } from "../../registry/branches/branches.types";
 
@@ -122,11 +123,17 @@ export async function saveProcessFiltersPreference(context: ProcessesApiContext,
 }
 
 export async function downloadInspectionPhoto(context: ProcessesApiContext, downloadPath: string, signal: AbortSignal): Promise<Blob> {
-  if (!/^\/api\/v1\/impound-processes\/[^/?#]+\/inspection\/photos\/[^/?#]+\/download$/.test(downloadPath)) {
+  if (!/^\/api\/v1\/impound-processes\/[^/?#]+\/(inspection\/photos\/[^/?#]+\/download|legacy-photos\/[^/?#]+\/file)$/.test(downloadPath)) {
     throw new Error("Foto de vistoria indisponível.");
   }
   const result = await apiBlobRequest(downloadPath.slice("/api/v1".length), { ...context, signal });
   return result.blob;
+}
+
+// B-LEILAO-ENVIO-E-RETORNO FA2 — fotos do sistema antigo presas ao processo. Mock → [] (nunca fabrica foto).
+export async function listLegacyPhotos(context: ProcessesApiContext, processId: string): Promise<LegacyPhoto[]> {
+  if (isMockMode()) return [];
+  return adaptLegacyPhotos(await apiRequest<unknown>(`/impound-processes/${processId}/legacy-photos`, context));
 }
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio (mock honesto); erro real → fallback vazio.

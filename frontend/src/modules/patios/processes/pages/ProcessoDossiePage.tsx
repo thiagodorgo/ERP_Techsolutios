@@ -29,6 +29,7 @@ import { InspectionSection } from "../components/InspectionSection";
 import { EditarProcessoModal } from "../components/EditarProcessoModal";
 import { ExitProcessModal, exitActions } from "../components/ExitProcessModal";
 import { InspectionPhotosPanel } from "../components/InspectionPhotosPanel";
+import { LegacyPhotosSection } from "../components/LegacyPhotosSection";
 import { ProcessIdentityCard } from "../components/ProcessIdentityCard";
 import { ProcessFinancialInstitutionCard } from "../components/ProcessFinancialInstitutionCard";
 import { ProcessPeopleCard } from "../components/ProcessPeopleCard";
@@ -324,6 +325,7 @@ export function ProcessoDossiePage() {
               </Card>
             </>
           )}
+          <LegacyPhotosSection processId={process.id} context={context} />
         </div>
       ),
       documents: (
