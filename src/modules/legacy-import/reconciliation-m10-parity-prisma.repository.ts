@@ -82,7 +82,7 @@ export class PrismaLegacyM10ParityRepository implements M10ParityRepository {
         let generatedAt = new Date(0);
         for (const dimension of dimensions) {
           const values = {
-            status: snapshot[dimension].status,
+            status: snapshot[dimension].status === "nothing_compared" ? "blocked" : snapshot[dimension].status,
             result: snapshot[dimension].result satisfies Prisma.InputJsonValue,
             integrity_sha256: integritySha256,
             generated_by: actorId,
@@ -108,6 +108,8 @@ export class PrismaLegacyM10ParityRepository implements M10ParityRepository {
         return {
           reportVersion: M10_PARITY_REPORT_VERSION,
           status: { map_integrity: snapshot.map_integrity.status, field_parity: snapshot.field_parity.status },
+          overallStatus: [snapshot.map_integrity.status, snapshot.field_parity.status].includes("blocked") ? "blocked"
+            : [snapshot.map_integrity.status, snapshot.field_parity.status].includes("nothing_compared") ? "nothing_compared" : "ok",
           integritySha256,
           generatedAt: generatedAt.toISOString(),
         };

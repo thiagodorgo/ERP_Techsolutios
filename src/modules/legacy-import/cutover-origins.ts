@@ -1,5 +1,5 @@
 import type { LegacyImportIssueSeverity, LegacyImportIssueState } from "./legacy-import-issues.types.js";
-import type { LegacyCutoverReadinessReport, LegacyReconciliationSnapshot } from "./reconciliation.types.js";
+import type { LegacyCutoverReadinessReport, LegacyReconciliationSnapshot, M10Counts, M10ParityDimension, M10ParityStatus } from "./reconciliation.types.js";
 
 export const CUTOVER_STAGES = ["T-7", "T0", "opening"] as const;
 export type CutoverStage = (typeof CUTOVER_STAGES)[number];
@@ -87,6 +87,9 @@ export type BoundCutoverOrigin<T> = { readonly identity: CutoverIdentity; readon
 
 export type CutoverOrigins = {
   readonly identity: CutoverIdentity;
+  readonly m10Parity?: BoundCutoverOrigin<Readonly<Record<M10ParityDimension, M10ParityStatus>>> & {
+    readonly counts?: Readonly<Record<M10ParityDimension, M10Counts>>;
+  };
   readonly reconciliation?: LegacyReconciliationSnapshot;
   readonly snapshotFiles?: BoundCutoverOrigin<{
     readonly snapshot: Uint8Array;

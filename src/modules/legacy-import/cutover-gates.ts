@@ -1,3 +1,4 @@
+import { provesM10Comparison } from "./reconciliation.types.js";
 import { createHash } from "node:crypto";
 import { LEGACY_IMPORT_ISSUE_CODES, LEGACY_IMPORT_ISSUE_SEVERITIES, LEGACY_IMPORT_ISSUE_STATES } from "./legacy-import-issues.types.js";
 import {
@@ -80,6 +81,13 @@ function evaluateCutoverOrigins(stage?: CutoverStage, origins?: CutoverOrigins, 
       blockers.push(reason);
     }
   }
+  const parity = origins?.m10Parity;
+  if (!parity) blockers.push("m10_parity_missing");
+  else if (!identity || !matchesCutoverIdentity(parity.identity, identity)) blockers.push("m10_parity_invalid");
+  else if (parity.content.map_integrity === "blocked" || parity.content.field_parity === "blocked") blockers.push("m10_parity_blocked");
+  else if ([parity.content.map_integrity, parity.content.field_parity].includes("nothing_compared") ||
+      !provesM10Comparison(parity.counts?.map_integrity) || !provesM10Comparison(parity.counts?.field_parity)) blockers.push("m10_nothing_compared");
+  else if (parity.content.map_integrity !== "ok" || parity.content.field_parity !== "ok") blockers.push("m10_parity_blocked");
   const status = blockers.length ? "blocked" : "ready";
   if (!stage) return { status, blockers, gates };
   const summary: PublicCutoverSummary = { schema_version: "1", stage, status, decision_refs: CUTOVER_DECISION_REFS, gates, ...counts, ...publicIdentity(identity) };

@@ -78,7 +78,7 @@ test("T-R-11: o serviço exige as duas permissões e só usa a identidade autent
     async generate(tenant, batch, user) {
       calls.push([tenant, batch, user]);
       return {
-        reportVersion: "m10_parity@1", status: { map_integrity: "ok", field_parity: "ok" },
+        reportVersion: "m10_parity@1", status: { map_integrity: "ok", field_parity: "ok" }, overallStatus: "ok",
         integritySha256: "fixture", generatedAt: new Date(0).toISOString(),
       };
     },

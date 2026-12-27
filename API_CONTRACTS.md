@@ -2531,7 +2531,11 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
 `legacy_import:read_reconciliation`. Envie sem corpo ou com `{}`. O servidor usa a organização
 e o usuário autenticados. Um lote concluído retorna `201` com `data.reportVersion` igual a
 `m10_parity@1`, `data.status` por dimensão (`map_integrity` e `field_parity`),
-`data.integritySha256` e `data.generatedAt`. Cada dimensão pode ficar `ok` ou `blocked`.
+`data.overallStatus`, `data.integritySha256` e `data.generatedAt`. Cada dimensão e o estado geral podem ficar
+`ok`, `blocked` ou `nothing_compared`. O último indica ausência de comparação e não autoriza a virada.
+O resultado de cada dimensão informa `acervo`, `compared` e `held`: contagens de registros do acervo,
+registros comparados e registros retidos, respectivamente. Um registro parcialmente retido pode aparecer
+nas duas últimas contagens.
 
 O relatório usa o acervo M14 e o estado do destino no instante da geração. A operação do ERP após
 a virada pode produzir novas diferenças. Divergências da versão 1 ficam em espera, com contagens
@@ -2548,6 +2552,7 @@ A rota responde `400 invalid_batch_id` ou `400 unexpected_body`, `403` sem as pe
 `legacy_reconciliation@1`, `legacy_reconciliation@2` e `m10_parity@1`. Sem parâmetro, devolve a versão antiga quando
 presente e usa a versão M10 nos demais lotes. Versão desconhecida retorna
 `400 invalid_report_version`. A verificação de integridade usa as linhas da versão selecionada.
+Para M10, `data.status` informa o estado geral e `data.dimensionStatuses` os estados por dimensão.
 
 
 ## 5-bis. Acervo do sistema velho — resumo e filtros de pessoas (B-LEG-M11-08b-0)

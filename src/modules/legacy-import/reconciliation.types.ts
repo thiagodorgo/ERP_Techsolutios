@@ -168,7 +168,7 @@ export type LegacyCutoverReadinessReport = {
 
 export const M10_PARITY_REPORT_VERSION = "m10_parity@1";
 export type M10ParityDimension = "map_integrity" | "field_parity";
-export type M10ParityStatus = "ok" | "blocked";
+export type M10ParityStatus = "ok" | "blocked" | "nothing_compared";
 export type M10ParityDifferenceState = "different" | "target_missing" | "map_missing" | "map_duplicate";
 
 export type M10ParityDifference = {
@@ -211,7 +211,22 @@ export type M10ParityMapEntry = {
   notApplicable: number;
 };
 
+export type M10Counts = { acervo: number; compared: number; held: number };
+
+export function provesM10Comparison(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { acervo, compared, held } = value as Partial<M10Counts>;
+  // Uma origem pode ter campos comparados e retidos. Mapas sem acervo também contam como retidos.
+  return typeof acervo === "number" && Number.isSafeInteger(acervo) &&
+    typeof compared === "number" && Number.isSafeInteger(compared) && compared > 0 && compared <= acervo &&
+    typeof held === "number" && Number.isSafeInteger(held) && held >= 0;
+}
+
 type M10ParityDifferences = {
+  status: M10ParityStatus;
+  acervo: number;
+  compared: number;
+  held: number;
   differences: M10ParityDifference[];
   differencesOmitted: number;
 };
@@ -254,6 +269,7 @@ export type M10ParityTargets = ReadonlyMap<string, ReadonlyMap<string, Readonly<
 export type M10ParityReport = {
   reportVersion: typeof M10_PARITY_REPORT_VERSION;
   status: Record<M10ParityDimension, M10ParityStatus>;
+  overallStatus: M10ParityStatus;
   integritySha256: string;
   generatedAt: string;
 };

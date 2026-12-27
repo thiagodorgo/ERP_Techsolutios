@@ -125,6 +125,26 @@ test("05a Postgres: lote, lease, cardinalidade, rollback e replay", async (t) =>
       id: batchId, tenant_id: tenantId, source_snapshot: "synthetic", extractor_version: "fixture",
       transformer_version: "fixture", dictionary_version: "fixture", scope: "archive", state: "done",
     } });
+    await t.test("N8: lote vazio persiste blocked e conteúdo nothing_compared", async () => {
+      const report = await run();
+      assert.deepEqual(report.status, { map_integrity: "nothing_compared", field_parity: "nothing_compared" });
+      assert.equal(report.overallStatus, "nothing_compared");
+      const persisted = await rows();
+      assert.equal(persisted.length, 2);
+      for (const row of persisted) {
+        assert.equal(row.status, "blocked");
+        assert.equal((row.result as { status: string }).status, "nothing_compared");
+      }
+      const reader = new LegacyReconciliationService(new PrismaLegacyReconciliationRepository(role.client), {
+        listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+      });
+      const actor = { tenantId, userId: actorId, roles: [], explicitPermissions: true,
+        permissions: ["legacy_import:read", "legacy_import:read_reconciliation"] as const };
+      const read = await reader.get(actor, batchId, "m10_parity@1");
+      assert.equal(read.status, report.overallStatus);
+      assert.deepEqual(read.dimensionStatuses, report.status);
+      await admin.legacyReconciliationResult.deleteMany({ where: { tenant_id: tenantId, import_batch_id: batchId } });
+    });
     const archived = await admin.historicalRecord.create({ data: {
       tenant_id: tenantId, import_batch_id: batchId, source_system: sourceSystem, source_table: sourceTable,
       source_key: sourceKey, record_class: "work", period_state: "historical", payload_schema_version: "reboques@1",

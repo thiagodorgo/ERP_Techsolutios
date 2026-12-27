@@ -87,6 +87,11 @@ export function buildM10ParitySnapshot(input: {
   const mapDifferences = { differences: [] as M10ParityDifference[], differencesOmitted: 0 };
   const fieldDifferences = { differences: [] as M10ParityDifference[], differencesOmitted: 0 };
   const maps = new Map<string, M10ParityMapEntry>();
+  const mapArchive = new Set<string>();
+  const mapCompared = new Set<string>();
+  const fieldArchive = new Set<string>();
+  const fieldCompared = new Set<string>();
+  const fieldHeld = new Set<string>();
 
   function mapEntry(sourceTable: string, targetModel: string, owner: M10ParityMapEntry["owner"]) {
     const key = JSON.stringify([sourceTable, targetModel, owner]);
@@ -99,6 +104,8 @@ export function buildM10ParitySnapshot(input: {
   }
 
   function assessMap(record: M10ParityArchiveRecord, model: string, owner: M10ParityMapEntry["owner"], key = record.source_key, mapped = lookup({ ...record, source_key: key }, model)) {
+    mapArchive.add(record.id);
+    mapCompared.add(record.id);
     const entry = mapEntry(record.source_table, model, owner);
     entry.acervo++;
     if (mapped.state === "found") {
@@ -129,6 +136,10 @@ export function buildM10ParitySnapshot(input: {
   for (const record of records) {
     const row = asFields(record.payload);
     const ownFields = fieldsByTable.get(record.source_table) ?? [];
+    const projected = ownFields.filter(({ catalog }) => "targetColumn" in catalog);
+    if (projected.length) fieldArchive.add(record.id);
+    const beforeCompared = projected.reduce((sum, { result }) => sum + result.compared, 0);
+    const beforeHeld = projected.reduce((sum, { result }) => sum + result.held, 0);
     const comparedModels = new Map<string, Lookup | null>();
     const resolve = (table: string, key: string, model: string) =>
       lookup({ ...record, source_table: table, source_key: key }, model);
@@ -161,6 +172,9 @@ export function buildM10ParitySnapshot(input: {
       }
     }
 
+    if (projected.reduce((sum, { result }) => sum + result.compared, 0) > beforeCompared) fieldCompared.add(record.id);
+    if (projected.reduce((sum, { result }) => sum + result.held, 0) > beforeHeld) fieldHeld.add(record.id);
+
     if (inspectionTables.has(record.source_table)) assessMap(record, "ChecklistRun", "M02");
     if (partyTables.has(record.source_table)) {
       const keys = partyOrigins.get(lookupKey(record, "Party"));
@@ -173,11 +187,15 @@ export function buildM10ParitySnapshot(input: {
 
   // Mapas do lote sem acervo comparável contam em espera, uma vez por origem.
   const absentArchive = new Map<string, Set<string>>();
+  const heldMapOrigins = new Set<string>();
+  const projectedGroups = new Set(fields.flatMap(({ catalog }) => "targetColumn" in catalog
+    ? [JSON.stringify([catalog.sourceTable, catalog.targetModel])] : []));
   for (const map of input.maps) {
     if (map.import_batch_id !== input.batchId) continue;
     const key = lookupKey(map, map.target_model);
     if (seenM09.has(key)) continue;
     const group = JSON.stringify([map.source_table, map.target_model]);
+    if (projectedGroups.has(group)) heldMapOrigins.add(key);
     if (!absentArchive.has(group)) absentArchive.set(group, new Set());
     absentArchive.get(group)!.add(key);
   }
@@ -197,14 +215,16 @@ export function buildM10ParitySnapshot(input: {
     entry.notApplicable = entry.acervo;
   }
   const projectionAppeared = input.maps.some((map) => map.source_table === "veiculos" && map.target_model === "WorkOrder");
+  const mapStatus = mapDifferences.differences.length > 0 ? "blocked" : mapCompared.size === 0 ? "nothing_compared" : "ok";
+  const fieldStatus = projectionAppeared || fieldDifferences.differences.length > 0 ? "blocked" : fieldCompared.size === 0 ? "nothing_compared" : "ok";
   return {
     map_integrity: {
-      status: mapDifferences.differences.length > 0 ? "blocked" : "ok",
-      result: { maps: [...maps.values()].sort(compareMapEntries), ...mapDifferences },
+      status: mapStatus,
+      result: { status: mapStatus, acervo: mapArchive.size, compared: mapCompared.size, held: heldMapOrigins.size, maps: [...maps.values()].sort(compareMapEntries), ...mapDifferences },
     },
     field_parity: {
-      status: projectionAppeared || fieldDifferences.differences.length > 0 ? "blocked" : "ok",
-      result: { fields: fields.map(({ result }) => result), blockers: projectionAppeared ? ["projection_appeared"] : [], ...fieldDifferences },
+      status: fieldStatus,
+      result: { status: fieldStatus, acervo: fieldArchive.size, compared: fieldCompared.size, held: fieldHeld.size + heldMapOrigins.size, fields: fields.map(({ result }) => result), blockers: projectionAppeared ? ["projection_appeared"] : [], ...fieldDifferences },
     },
   };
 }

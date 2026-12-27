@@ -2,7 +2,7 @@ import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeR
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import type { LegacyReconciliationRepository } from "./reconciliation.repository.js";
-import { M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot } from "./reconciliation.types.js";
+import { provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 
 const DIMENSIONS_BY_VERSION: Readonly<Record<string, readonly string[]>> = {
   "legacy_reconciliation@1": ["counts", "money", "fiscal", "media", "parity"],
@@ -47,10 +47,20 @@ export class LegacyReconciliationService {
         group.some((row) => !dimensions.includes(row.dimension) || row.report_version !== first.report_version || row.integrity_sha256 !== first.integrity_sha256)) {
       throw new LegacyReconciliationHttpError(409, "reconciliation_integrity_mismatch");
     }
+    const m10Statuses = useM10 ? Object.fromEntries(group.map((row) => {
+      const content = row.result;
+      const savedStatus = content && typeof content === "object" && !Array.isArray(content) ? content.status : undefined;
+      if (row.status === "blocked") return [row.dimension, savedStatus === "nothing_compared" ? savedStatus : "blocked"];
+      if (savedStatus === "blocked") return [row.dimension, "blocked"];
+      return [row.dimension, savedStatus === "ok" && provesM10Comparison(content) ? "ok" : "nothing_compared"];
+    })) : undefined;
+    const m10Values = m10Statuses ? Object.values(m10Statuses) : [];
+    const m10Status = m10Values.includes("blocked") ? "blocked" : m10Values.includes("nothing_compared") ? "nothing_compared" : "ok";
     return {
       batchId,
       version: first.report_version,
-      status: group.some((row) => row.status === "blocked") ? "blocked" : "ready",
+      status: useM10 ? m10Status : group.some((row) => row.status === "blocked") ? "blocked" : "ready",
+      ...(m10Statuses ? { dimensionStatuses: m10Statuses } : {}),
       integritySha256: first.integrity_sha256,
       generatedAt: group.reduce((latest, row) => row.updated_at > latest ? row.updated_at : latest, first.updated_at).toISOString(),
       dimensions: Object.fromEntries(group.map((row) => [row.dimension, row.result])),

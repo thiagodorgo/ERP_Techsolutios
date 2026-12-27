@@ -37,8 +37,9 @@ test("T-10A-01: até os dezoito hashes fabricados pelo chamador deixam a prontid
   for (const input of [validReadiness, { ...validReadiness, gate_evidence: proofs }]) {
     const result = validateCutoverReadiness(input);
     assert.equal(result.status, "blocked");
-    assert.equal(result.blockers.length, 18);
-    assert.equal(new Set(result.blockers).size, 18);
+    assert.equal(result.blockers.length, 19);
+    assert.equal(new Set(result.blockers).size, 19);
+    assert.ok(result.blockers.includes("m10_parity_missing"));
     for (const id of Object.keys(proofs)) assert.deepEqual(Object.keys(result.gates[id as keyof typeof result.gates]), ["passed", "reason"], id);
   }
 });
