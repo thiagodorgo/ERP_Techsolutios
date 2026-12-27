@@ -484,8 +484,8 @@ if (!connectionString) {
       const input = { tenantId: org.tenantId, unitIds: [org.childUnitId], now, limit: 1, offset: 0 };
       const page = await queue.listPresentations(input);
       assert.equal(page.total, 1);
-      assert.deepEqual(page.items.map(item => [item.presentationId, item.processId, item.dueAt, item.state]), [
-        [presentation.id, org.processId, dueAt, "OVERDUE"],
+      assert.deepEqual(page.items.map(item => [item.presentationId, item.processId, item.dueAt, item.state, item.overdue]), [
+        [presentation.id, org.processId, dueAt, "NOTIFIED", true],
       ]);
       assert.deepEqual(await queue.listPresentations({ ...input, offset: 1 }), { items: [], total: 1 });
     } finally {

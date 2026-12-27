@@ -59,6 +59,7 @@ import type {
   PortalDashboardEntry,
 } from "./authority-portal-queue.service.js";
 import type {
+  PortalPresentationHistoryItem,
   PortalQueuePresentationRow,
   PortalQueueProcessRow,
 } from "./authority-portal-queue.repository.js";
@@ -108,7 +109,8 @@ export type PortalPresentationItemDto = {
   readonly processId: string;
   readonly vehiclePlate: string | null;
   readonly dueAt: string;
-  readonly state: "OPEN" | "OVERDUE";
+  readonly state: PortalQueuePresentationRow["state"];
+  readonly overdue: boolean;
 };
 
 export type PortalPresentationPageDto = {
@@ -118,6 +120,27 @@ export type PortalPresentationPageDto = {
   readonly offset: number;
 };
 
+export function toPortalPresentationItemDto(row: PortalQueuePresentationRow): PortalPresentationItemDto {
+  return {
+    presentationId: row.presentationId,
+    processId: row.processId,
+    vehiclePlate: row.vehiclePlate,
+    dueAt: row.dueAt.toISOString(),
+    state: row.state,
+    overdue: row.overdue,
+  };
+}
+
+export function toPortalPresentationHistoryDto(history: readonly PortalPresentationHistoryItem[]) {
+  return {
+    items: history.map(item => ({
+      type: item.type,
+      occurredAt: item.occurredAt?.toISOString() ?? null,
+      state: item.state,
+    })),
+  };
+}
+
 export function toPortalPresentationPageDto(page: {
   readonly items: readonly PortalQueuePresentationRow[];
   readonly total: number;
@@ -125,13 +148,7 @@ export function toPortalPresentationPageDto(page: {
   readonly offset: number;
 }): PortalPresentationPageDto {
   return {
-    items: page.items.map((row) => ({
-      presentationId: row.presentationId,
-      processId: row.processId,
-      vehiclePlate: row.vehiclePlate,
-      dueAt: row.dueAt.toISOString(),
-      state: row.state,
-    })),
+    items: page.items.map(toPortalPresentationItemDto),
     total: page.total,
     limit: page.limit,
     offset: page.offset,

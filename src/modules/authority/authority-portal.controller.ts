@@ -229,12 +229,15 @@ import {
 } from "./authority-portal-queue.service.js";
 import {
   toPortalDashboardDto,
+  toPortalPresentationHistoryDto,
+  toPortalPresentationItemDto,
   toPortalPresentationPageDto,
   toPortalQueuePageDto,
   toPortalQueuesMetadataDto,
   type PortalQueueMetadataDto,
 } from "./authority-portal.dto.js";
 import { parseQueuePagination } from "./authority-portal.validators.js";
+import { PORTAL_PRESENTATION_STATES } from "./authority-portal-queue.repository.js";
 
 export type AuthorityPortalQueueServiceResolver = () => Promise<AuthorityPortalQueueService>;
 
@@ -281,10 +284,33 @@ export class AuthorityPortalQueueController {
   async presentations(request: Request): Promise<ControllerResult> {
     const ctx = this.context(request);
     if ("status" in ctx) return ctx;
+    const requestedState = request.query.state;
+    const state = PORTAL_PRESENTATION_STATES.find(value => value === requestedState);
+    if (requestedState !== undefined && state === undefined) {
+      return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+    }
     const service = await this.resolveQueueService();
-    const result = await service.presentations(ctx);
+    const result = await service.presentations(ctx, state);
     if (result.kind !== "ok") return this.deny(result.kind);
     return { status: 200, body: { data: toPortalPresentationPageDto(result.value) } };
+  }
+
+  async presentation(request: Request, includeHistory = false): Promise<ControllerResult> {
+    const service = await this.resolveQueueService();
+    const result = await service.presentation({
+      authorization: authorization(request), ip: clientIp(request), userAgent: userAgent(request),
+    }, {
+      processId: String(request.params.processId ?? ""),
+      presentationId: String(request.params.presentationId ?? ""),
+    }, includeHistory);
+    if (result.kind === "not_found") {
+      return { status: 404, body: { error: { code: "NOT_FOUND", message: "Recurso não encontrado." } } };
+    }
+    if (result.kind !== "ok") return this.deny(result.kind);
+    const data = includeHistory
+      ? toPortalPresentationHistoryDto(result.value.history)
+      : toPortalPresentationItemDto(result.value.row);
+    return { status: 200, body: { data } };
   }
 
   async dashboard(request: Request): Promise<ControllerResult> {

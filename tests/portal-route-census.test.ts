@@ -16,6 +16,9 @@ const CLOSED_PORTAL_ROTAS = [
   "GET /portal/v1/authority/official-justice",
   "GET /portal/v1/authority/other-destinations",
   "GET /portal/v1/authority/presentations",
+  "GET /portal/v1/authority/presentations/:processId/:presentationId",
+  "GET /portal/v1/authority/presentations/:processId/:presentationId/history",
+  "GET /portal/v1/authority/presentations/:processId/:presentationId/print",
   "GET /portal/v1/authority/presentations/:processId/:presentationId/repair-photos",
   "GET /portal/v1/authority/presentations/:processId/:presentationId/repair-photos/:opaqueRef",
   "GET /portal/v1/authority/queues",
@@ -59,8 +62,8 @@ before(async () => {
   rotas = [...new Set(percurso.rotas.map((route) => `${route.method} ${route.path}`))].sort();
 });
 
-test("B-M2: o portal monta exatamente as 37 rotas fechadas", () => {
-  assert.equal(rotas.length, 37, `rotas enumeradas: ${rotas.length}`);
+test("B-M2: o portal monta exatamente as 40 rotas fechadas", () => {
+  assert.equal(rotas.length, 40, `rotas enumeradas: ${rotas.length}`);
   assert.deepEqual(rotas, CLOSED_PORTAL_ROTAS);
 });
 

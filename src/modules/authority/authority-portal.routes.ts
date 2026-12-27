@@ -177,6 +177,18 @@ export function createAuthorityPortalRouter(
     handle((request) => queueController.presentations(request)),
   );
   router.get(
+    "/presentations/:processId/:presentationId",
+    handle((request) => queueController.presentation(request)),
+  );
+  router.get(
+    "/presentations/:processId/:presentationId/history",
+    handle((request) => queueController.presentation(request, true)),
+  );
+  router.get(
+    "/presentations/:processId/:presentationId/print",
+    handle((request) => queueController.presentation(request, true)),
+  );
+  router.get(
     "/dashboard",
     handle((request) => queueController.dashboard(request)),
   );

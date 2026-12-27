@@ -488,7 +488,7 @@ test("M05-08a T-A14: fila antiga da autoridade continua mostrando obrigação no
   assert.equal(page.total, 1);
   assert.deepEqual(page.items, [{
     presentationId: presentation.id, processId: process.id, vehiclePlate: process.vehiclePlate,
-    dueAt, state: "OVERDUE",
+    dueAt, state: "NOTIFIED", overdue: true,
   }]);
   await scene.service.complete(scene.user, process.id, presentation.id, await presentationAct(scene.user.tenantId, presentation.id, now));
   assert.deepEqual(await portal.listPresentations(input), { items: [], total: 0 });

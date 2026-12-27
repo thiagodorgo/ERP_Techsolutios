@@ -13,6 +13,9 @@ import {
   InMemoryAuthorityPortalQueueRepository,
   type AuthorityPortalQueueCredentialReader,
   type AuthorityPortalQueueRepository,
+  type PortalPresentationHistoryItem,
+  type PortalPresentationSubject,
+  type PortalQueuePresentationInput,
   type PortalQueuePresentationRow,
   type PortalQueueProcessRow,
 } from "./authority-portal-queue.repository.js";
@@ -81,6 +84,9 @@ export type PortalQueueResult<T> =
   | { readonly kind: "session_invalid" }
   | { readonly kind: "rate_limited" };
 
+// Sanear antes do cast uuid da consulta, mantendo o mesmo resultado de um ID inexistente.
+const PRESENTATION_ROUTE_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
 export type PortalQueuePageDto<T> = {
   readonly items: readonly T[];
   readonly total: number;
@@ -144,10 +150,10 @@ export class AuthorityPortalQueueService {
     return this.settle(startMs, { kind: "ok", value: { ...page, limit: ctx.pagination.limit, offset: ctx.pagination.offset } });
   }
 
-  // GET /presentations (A-8) — obrigações de reapresentação pendentes (OPEN/OVERDUE por due_at) dos
-  // processos do escopo.
+  // Sem filtro, a fila e o dashboard continuam contando somente as obrigações pendentes.
   async presentations(
     ctx: PortalQueueRequestContext,
+    state?: PortalQueuePresentationInput["state"],
   ): Promise<PortalQueueResult<PortalQueuePageDto<PortalQueuePresentationRow>>> {
     const startMs = this.clock();
     const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
@@ -158,9 +164,29 @@ export class AuthorityPortalQueueService {
       limit: ctx.pagination.limit,
       offset: ctx.pagination.offset,
       now: new Date(this.clock()),
+      state,
     });
     await this.readContext.log("QUEUE_LISTED", "AUTHORIZED", authorized);
     return this.settle(startMs, { kind: "ok", value: { ...page, limit: ctx.pagination.limit, offset: ctx.pagination.offset } });
+  }
+
+  async presentation(
+    ctx: Omit<PortalQueueRequestContext, "pagination">,
+    subject: Pick<PortalPresentationSubject, "processId" | "presentationId">,
+    includeHistory: boolean,
+  ): Promise<PortalQueueResult<{ row: PortalQueuePresentationRow; history: readonly PortalPresentationHistoryItem[] }> | { kind: "not_found" }> {
+    const startMs = this.clock();
+    const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
+    if ("kind" in authorized) return this.settle(startMs, authorized);
+    const result = authorized.unitIds.length > 0
+      && PRESENTATION_ROUTE_ID.test(subject.processId) && PRESENTATION_ROUTE_ID.test(subject.presentationId)
+      ? await this.deps.queue.findPresentation({
+          processId: subject.processId.toLowerCase(), presentationId: subject.presentationId.toLowerCase(),
+          tenantId: this.deps.tenantId, unitIds: authorized.unitIds, now: new Date(this.clock()),
+        }, includeHistory)
+      : undefined;
+    await this.readContext.log("QUEUE_LISTED", result ? "AUTHORIZED" : "NOT_FOUND", authorized);
+    return this.settle(startMs, result ? { kind: "ok", value: result } : { kind: "not_found" });
   }
 
   // GET /dashboard (A-9) — contadores das MESMAS consultas das filas (soma byte-a-byte: T-009 compara o
