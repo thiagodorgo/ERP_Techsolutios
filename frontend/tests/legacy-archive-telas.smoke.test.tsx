@@ -17,7 +17,6 @@ function issue(over: Partial<LegacyImportIssue> = {}): LegacyImportIssue {
     id: "iss-1",
     importBatchId: "lote-1",
     sourceTable: "veiculos",
-    sourceKeyRef: "ref-opaca-1",
     issueCode: "DATE_IMPOSSIBLE",
     severity: "blocking",
     state: "open",
@@ -40,7 +39,7 @@ test("T6: linha aberta mostra o detalhe embaixo com as ações para quem pode de
   const html = holdsHtml("iss-1", true);
   assert.match(html, /aria-expanded="true"/);
   assert.match(html, /Placa fora do formato/);
-  assert.match(html, /Referência de origem/);
+  assert.doesNotMatch(html, /Referência de origem/);
   assert.match(html, /Data impossível/);
   assert.doesNotMatch(html, /DATE_IMPOSSIBLE/);
   assert.match(html, />Aceitar no arquivo</);

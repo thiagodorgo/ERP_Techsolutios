@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { seedActiveRemovalClassification } from "./helpers/fiscal-classification-fixture.js";
 
 import { FiscalService } from "../src/modules/fiscal/fiscal.service.js";
 import type { TenantFiscalSetting } from "../src/modules/fiscal/fiscal.types.js";
@@ -34,7 +35,8 @@ test("T-25 situação e cancel usam o emissor da nota", async () => {
     { assertAccess: async () => {} },
   );
   const request = await documentService.buildIssueRequest(tenantId, {
-    id: randomUUID(), issuerSettingId: originalId, actorId: randomUUID(), recipientSnapshot: {} as never, serviceSnapshot: {} as never,
+    id: randomUUID(), issuerSettingId: originalId, actorId: randomUUID(), recipientSnapshot: {} as never,
+    serviceSnapshot: { municipalServiceCode: "14.01" } as FiscalDocument["serviceSnapshot"],
   } as FiscalDocument);
   assert.equal(request.issuer.document, "issuer-A");
   assert.equal(request.issuer.credentialSecretRef, "opaque-A");
@@ -68,7 +70,7 @@ test("T-12 job consulta somente nota devida da organização e respeita próxima
     tenantId: tenant, processId: randomUUID(), chargeId: randomUUID(), actorId,
     clientActionId: randomUUID(), now: new Date(),
     recipient: { role: "OWNER", partyId: randomUUID() },
-    classification: { id: randomUUID(), status: "ACTIVE", serviceCode: "06.04", description: "Remoção" },
+    classification: await seedActiveRemovalClassification(tenant, actorId),
     taxRule: { id: randomUUID(), status: "ACTIVE", approvedBy: actorId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
     issuerSetting: { id: originalId, issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308" },
   } as unknown as ReserveFiscalDocumentInput);
@@ -163,7 +165,7 @@ test("T-21 despacho antigo não revalida documento após troca de posse", async 
   const input = {
     tenantId, processId, chargeId, actorId, clientActionId: randomUUID(), now: new Date(),
     recipient: { role: "OWNER", partyId: randomUUID() },
-    classification: { id: randomUUID(), status: "ACTIVE", serviceCode: "06.04", description: "Remoção" },
+    classification: await seedActiveRemovalClassification(tenantId, actorId),
     taxRule: { id: randomUUID(), status: "ACTIVE", approvedBy: actorId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
     issuerSetting: { id: randomUUID(), issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308" },
   } as unknown as ReserveFiscalDocumentInput;

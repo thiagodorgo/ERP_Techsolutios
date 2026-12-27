@@ -276,6 +276,8 @@ async function setup() {
 }
 
 async function openRepairObligation(actor: ImpoundActorContext, process: ImpoundProcess) {
+  const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: actor.tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, status: "RELEASED_FOR_REPAIR" });
   getMemoryPresentationRepositoryForTests().registerForRepairReleaseForTests({
     id: randomUUID(),

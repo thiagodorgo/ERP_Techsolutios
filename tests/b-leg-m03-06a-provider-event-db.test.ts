@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { createPrismaClient } from "../src/database/pg-connection.js";
 
 import { InMemoryStatementChargeRepository } from "../src/modules/subscription-billing/charges/charges.repository.js";
 import { RlsPrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
@@ -141,7 +142,12 @@ if (!connectionString) {
       outbox: new InMemoryOutboxRepository({
         readStatement: async (tenantId, statementId) => {
           const statement = await statements.findStatement(tenantId, statementId);
-          return statement && { status: statement.status, reopenedAt: statement.reopenedAt, totalCents: statement.totalCents };
+          return statement && {
+            status: statement.status, reopenedAt: statement.reopenedAt, totalCents: statement.totalCents,
+            paidCents: statement.paidCents,
+            providerPayments: (await statements.listPayments(tenantId, statementId))
+              .map(payment => ({ source: payment.source, externalChargeId: payment.externalChargeId })),
+          };
         },
         clock: () => NOW,
       }),
@@ -223,8 +229,7 @@ if (!connectionString) {
   });
 
   test("setup: base própria migrada, papel NOSUPERUSER NOBYPASSRLS e repositórios reais", async () => {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    admin = new PrismaClient({ adapter: (await import("../src/database/pg-connection.js")).createPgAdapter(connectionString!) });
+    admin = createPrismaClient(connectionString!);
     const base = decodeURIComponent(new URL(connectionString!).pathname.replace(/^\//, "")) || "postgres";
     databaseName = `${base}_m06a_rv_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
     await admin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
@@ -233,7 +238,7 @@ if (!connectionString) {
     targetUrl = url.toString();
     const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
     execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: targetUrl }, stdio: "pipe" });
-    db = new PrismaClient({ adapter: (await import("../src/database/pg-connection.js")).createPgAdapter(targetUrl) });
+    db = createPrismaClient(targetUrl);
     role = await createEphemeralRole(db, targetUrl);
     impoundRepo = new RlsPrismaImpoundPaymentRepository(role.client);
     const [posture] = (await db.$queryRawUnsafe(`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1`, role.roleName)) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
@@ -283,6 +288,7 @@ if (!connectionString) {
       provider: "asaas",
       externalEventId: "evt_04b_apply",
       externalResourceId: "pay_2",
+      receivedAt: NOW,
       paidCents: 10350,
       providerFeeCents: 100,
     });
@@ -341,6 +347,7 @@ if (!connectionString) {
         provider: "asaas",
         externalEventId: `evt_forge_${forged.slice(0, 8)}`,
         externalResourceId: "pay_1",
+        receivedAt: NOW,
         paidCents: 10350,
         providerFeeCents: 100,
       });
@@ -349,7 +356,7 @@ if (!connectionString) {
     assert.equal(applyCapture.length, 0, "tenant forjado nunca chega à aplicação");
 
     // controle positivo: o dono de verdade aplica.
-    const ok = await port.reconcileTrustedImpoundPayment({ tenantId: tenantA, intentId: intentOwner, provider: "asaas", externalEventId: "evt_owner", externalResourceId: "pay_1", paidCents: 10350, providerFeeCents: 100 });
+    const ok = await port.reconcileTrustedImpoundPayment({ tenantId: tenantA, intentId: intentOwner, provider: "asaas", externalEventId: "evt_owner", externalResourceId: "pay_1", receivedAt: NOW, paidCents: 10350, providerFeeCents: 100 });
     assert.equal(ok, "applied");
     assert.equal(applyCapture.length, 1);
 

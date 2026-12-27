@@ -4,6 +4,8 @@ import { useState, type ReactNode } from "react";
 import { FISCAL_SITUATION, RECIPIENT_LABEL, formatBrl } from "../fiscal-documents.labels";
 import { FISCAL_RECIPIENT_ROLES, type FiscalRecipientRole } from "../fiscal-documents.types";
 import type { NfseRow } from "../nfse-process-rows";
+import type { PendingFiscalService } from "../useNfsePreviews";
+import { FiscalServiceNotice, FiscalServiceShortcut } from "./FiscalServiceNotice";
 
 // B-NFSE-TELA (F3) — o pedido de emissão das notas de serviço de um processo. Três formas, uma por aparência da ficha
 // (referência `nfse-3opcoes.reference.html`): A = janela de UM serviço, como a do sistema anterior; B = janela em passos
@@ -18,6 +20,10 @@ export type NfseIssueOutcome = {
   readonly text: string;
   /** O nome do serviço quando o pedido saiu: a linha pode sair da lista antes de a pessoa ler o resultado. */
   readonly service?: string;
+  /** F19 — nada saiu: a cobrança está sem serviço fiscal. Traz o caminho para configurar. */
+  readonly pendingService?: PendingFiscalService;
+  /** F19 — nenhum pedido novo saiu nesta tentativa: enquanto a lista não mostrar a nota, a frase fica como está. */
+  readonly unsent?: true;
   /** Resultado DESCONHECIDO: o que falta conferir, e com o que comparar (`before` = a nota que o serviço tinha). */
   readonly followUp?: { readonly kind: "confirm" | "retry"; readonly before: string | null; readonly role: FiscalRecipientRole };
 };
@@ -27,11 +33,13 @@ export function NfseIssueResults({
   rows,
   outcomes,
   busy,
+  yardId = null,
   onRecheck,
   onRetry,
 }: {
   readonly rows: readonly NfseRow[];
   readonly outcomes: readonly NfseIssueOutcome[];
+  readonly yardId?: string | null;
   readonly busy: boolean;
   readonly onRecheck?: () => void;
   readonly onRetry?: () => void;
@@ -45,12 +53,13 @@ export function NfseIssueResults({
           <li
             key={outcome.chargeId}
             role={outcome.ok ? "status" : "alert"}
-            className={outcome.ok ? "pat-banner pat-banner--info" : outcome.followUp ? "pat-banner pat-banner--warning" : "pat-banner pat-banner--error"}
+            className={outcome.ok ? "pat-banner pat-banner--info" : outcome.followUp || outcome.pendingService ? "pat-banner pat-banner--warning" : "pat-banner pat-banner--error"}
             style={{ margin: 0 }}
           >
             <span>
               <b>{outcome.service ?? rows.find((item) => item.chargeId === outcome.chargeId)?.service ?? "Serviço"}:</b> {outcome.text}
             </span>
+            {outcome.pendingService ? <FiscalServiceShortcut pending={outcome.pendingService} yardId={yardId} /> : null}
           </li>
         ))}
       </ul>
@@ -78,6 +87,10 @@ export function NfseIssueForm({
   mode,
   busy,
   outcomes,
+  yardId = null,
+  pendingOf = () => null,
+  checking = false,
+  onVerify = () => undefined,
   onSubmit,
   onClose,
   onRecheck,
@@ -88,6 +101,11 @@ export function NfseIssueForm({
   readonly mode: "single" | "steps" | "inline";
   readonly busy: boolean;
   readonly outcomes: readonly NfseIssueOutcome[] | null;
+  readonly yardId?: string | null;
+  /** F19 — a cobrança sem serviço fiscal, pelo que o servidor respondeu na prévia. */
+  readonly pendingOf?: (chargeId: string) => PendingFiscalService | null;
+  readonly checking?: boolean;
+  readonly onVerify?: () => void;
   readonly onSubmit: (role: FiscalRecipientRole, chargeIds: readonly string[]) => void;
   readonly onClose?: () => void;
   readonly onRecheck?: () => void;
@@ -97,7 +115,10 @@ export function NfseIssueForm({
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set(initialSelected));
   const [step, setStep] = useState(1);
   const chosen = rows.filter((row) => selected.has(row.chargeId));
-  const canSend = role !== null && chosen.length > 0 && !busy;
+  // Cobrança sem serviço fiscal não conta como nota a emitir; o envio confere cada uma de novo no servidor.
+  const ready = chosen.filter((row) => pendingOf(row.chargeId) === null);
+  const left = chosen.length - ready.length;
+  const canSend = role !== null && ready.length > 0 && !busy;
 
   const roleField = (
     <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
@@ -140,6 +161,7 @@ export function NfseIssueForm({
               </span>
               <b style={{ fontVariantNumeric: "tabular-nums" }}>{formatBrl(row.amount)}</b>
             </label>
+            {!outcomes && pendingOf(row.chargeId) ? <FiscalServiceNotice pending={pendingOf(row.chargeId)!} yardId={yardId} checking={checking} onRecheck={onVerify} /> : null}
           </li>
         ))}
       </ul>
@@ -153,17 +175,22 @@ export function NfseIssueForm({
         Emitir para: <b>{role ? RECIPIENT_LABEL[role] : "—"}</b>
       </span>
       <span>
-        {chosen.length === 1 ? "1 nota" : `${chosen.length} notas`}: {chosen.map((row) => row.service).join(", ")}
+        {ready.length === 1 ? "1 nota" : `${ready.length} notas`}{ready.length > 0 ? `: ${ready.map((row) => row.service).join(", ")}` : ""}
       </span>
+      {left > 0 && !outcomes ? (
+        <span role="note" className="pat-banner pat-banner--warning nfse-aviso">
+          {left === 1 ? "1 cobrança fica de fora" : `${left} cobranças ficam de fora`}: falta escolher o serviço fiscal ({chosen.filter((row) => pendingOf(row.chargeId)).map((row) => row.service).join(", ")}).
+        </span>
+      ) : null}
     </div>
   );
 
-  const results = outcomes ? <NfseIssueResults rows={rows} outcomes={outcomes} busy={busy} onRecheck={onRecheck} onRetry={onRetry} /> : null;
+  const results = outcomes ? <NfseIssueResults rows={rows} outcomes={outcomes} busy={busy} yardId={yardId} onRecheck={onRecheck} onRetry={onRetry} /> : null;
 
   const sendButton = (
     <button type="button" className="pat-btn pat-btn--primary" disabled={!canSend} onClick={() => role && onSubmit(role, chosen.map((row) => row.chargeId))}>
       <Send size={14} aria-hidden="true" />
-      {busy ? "Enviando…" : chosen.length > 1 ? `Emitir ${chosen.length} notas` : "Emitir nota"}
+      {busy ? "Enviando…" : ready.length > 1 ? `Emitir ${ready.length} notas` : "Emitir nota"}
     </button>
   );
 

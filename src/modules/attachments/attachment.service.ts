@@ -7,7 +7,14 @@ import {
   type AttachmentEntityDescriptor,
   type AttachmentEntityResolver,
 } from "./attachment-entity-resolver.js";
-import { InMemoryAttachmentRepository, type AttachmentRepository } from "./attachment.repository.js";
+import {
+  assertAttachmentNotRetained,
+  ENTRY_INSPECTION_LOGO_RETENTION,
+  EXIT_DOCUMENT_LOGO_RETENTION,
+  InMemoryAttachmentRepository,
+  RECEIPT_LOGO_RETENTION,
+  type AttachmentRepository,
+} from "./attachment.repository.js";
 import { readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
 import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evidence/upload-gate.js";
 import {
@@ -39,6 +46,11 @@ const logger = createLogger();
 export type OwnProfilePhotoScope = { readonly tenantId: string; readonly userId: string };
 
 const PROFILE_PHOTO_MIME_TYPES = ["image/jpeg", "image/png"] as const;
+const PRINTED_LOGO_RETENTION_KEYS = [
+  ENTRY_INSPECTION_LOGO_RETENTION,
+  RECEIPT_LOGO_RETENTION,
+  ...Object.values(EXIT_DOCUMENT_LOGO_RETENTION),
+];
 
 export class AttachmentService {
   constructor(
@@ -174,12 +186,20 @@ export class AttachmentService {
   }
 
   /** Narrow binary read for the branch logo. Authorization to use this path belongs to BranchService. */
-  async getBranchLogoDownload(tenantId: string, branchId: string, attachmentId: string): Promise<AttachmentDownload> {
+  async getBranchLogoDownload(
+    tenantId: string,
+    branchId: string,
+    attachmentId: string,
+    { requirePrintedRetention = false }: { readonly requirePrintedRetention?: boolean } = {},
+  ): Promise<AttachmentDownload> {
     const attachment = await this.repository.findById(tenantId, attachmentId);
     if (!attachment) {
       throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
     }
     if (attachment.entityType !== "branch" || attachment.entityId !== branchId) {
+      throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
+    }
+    if (requirePrintedRetention && !PRINTED_LOGO_RETENTION_KEYS.some((key) => attachment.metadata[key] === true)) {
       throw new AttachmentError(404, "ATTACHMENT_NOT_FOUND", "attachment_not_found", "Attachment was not found.");
     }
     if (attachment.status !== "stored") {
@@ -294,17 +314,8 @@ export class AttachmentService {
     if (attachment.entityType === FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE) {
       throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_manual_document", "Os arquivos da nota lançada à mão são mantidos.");
     }
-    // B-LEG-M03-04b (F2b) — logo congelado num recibo de quitação: o recibo é imutável e não se apaga, então o
-    // anexo marcado (pela PK já carregada, sem consultar receipt_snapshot) nunca sofre exclusão lógica nem física.
-    // Troca/remoção do logo da filial segue desvinculando-o da filial; linha e blob ficam para a reimpressão.
-    if (attachment.metadata.retainedForManualSettlementReceipt === true) {
-      throw new AttachmentError(
-        409,
-        "ATTACHMENT_RETAINED",
-        "attachment_retained_by_receipt",
-        "Attachment is retained by a settlement receipt and cannot be deleted.",
-      );
-    }
+    // Troca ou remoção desvincula o logo da filial. O anexo retido fica disponível para reimpressão.
+    assertAttachmentNotRetained(attachment);
     const descriptor = this.resolver.descriptorFor(attachment.entityType);
     if (descriptor) {
       await this.assertWritable(actor, descriptor, attachment.entityId);

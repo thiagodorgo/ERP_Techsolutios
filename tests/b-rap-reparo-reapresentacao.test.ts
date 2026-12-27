@@ -133,9 +133,9 @@ test("Correção, baixa e lista ocultam outro pátio com 404 e zero escrita", as
     id: randomUUID(), tenantId: user.tenantId, processId: blocked.id, kind: "FOR_REPAIR", status: "AUTHORIZED",
     repairDeadline: new Date("2026-12-20T12:00:00.000Z"),
   });
-  const unrestricted = new PresentationService(repository, undefined, impound);
+  const unrestricted = new PresentationService(repository, undefined, impound, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
   const created = await unrestricted.create(user, blocked.id);
-  const service = new PresentationService(repository, undefined, impound, yardScope(user.userId, user.tenantId, allowedYard, blocked.profileId));
+  const service = new PresentationService(repository, undefined, impound, yardScope(user.userId, user.tenantId, allowedYard));
 
   assert.equal((await service.list(user, {})).total, 0);
   await assert.rejects(
@@ -165,7 +165,7 @@ test("M05-08a criação exige acesso ao pátio e não grava fora do escopo", asy
       repairDeadline: new Date("2026-12-20T12:00:00.000Z"),
     });
   }
-  const service = new PresentationService(repository, undefined, impound, yardScope(user.userId, user.tenantId, yard, blocked.profileId));
+  const service = new PresentationService(repository, undefined, impound, yardScope(user.userId, user.tenantId, yard));
   await assert.rejects(() => service.create(user, blocked.id),
     (error: unknown) => error instanceof PresentationError && error.statusCode === 404 && error.reason === "presentation_not_found");
   assert.equal((await repository.list({ tenantId: user.tenantId, limit: 25, offset: 0, now: new Date() })).total, 0);
@@ -186,10 +186,10 @@ test("M05-08a anulação exige acesso ao pátio e não altera outro pátio", asy
       repairDeadline: new Date("2026-12-20T12:00:00.000Z"),
     });
   }
-  const unrestricted = new PresentationService(repository, undefined, impound);
+  const unrestricted = new PresentationService(repository, undefined, impound, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
   const blockedPresentation = await unrestricted.create(user, blocked.id);
   const allowedPresentation = await unrestricted.create(user, allowed.id);
-  const service = new PresentationService(repository, undefined, impound, yardScope(user.userId, user.tenantId, yard, blocked.profileId));
+  const service = new PresentationService(repository, undefined, impound, yardScope(user.userId, user.tenantId, yard));
   const before = await repository.findById(user.tenantId, blocked.id, blockedPresentation.id);
   const eventsBefore = await impound.listEvents(user.tenantId, blocked.id);
   await assert.rejects(() => service.void(user, blocked.id, blockedPresentation.id, { reason: "Duplicidade" }),

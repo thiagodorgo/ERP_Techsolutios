@@ -517,6 +517,7 @@ type SeedData = {
   readonly tenantB: Tenant;
   readonly managerA: User;
   readonly managerB: User;
+  readonly workshopReviewerA: User;
   readonly operatorA: User;
   readonly financeA: User;
   readonly auditorA: User;
@@ -587,7 +588,10 @@ function seedCoreSaas(service: {
   const auditorA = service.createUser({ tenantId: tenantA.id, name: "Auditor A", email: "maint-auditor-a@example.com", roles: ["auditor"] });
   const viewerA = service.createUser({ tenantId: tenantA.id, name: "Viewer A", email: "maint-viewer-a@example.com", roles: ["viewer"] });
 
-  return { tenantA, tenantB, managerA, managerB, operatorA, financeA, auditorA, viewerA };
+  const workshopReviewerA = service.createUser({
+    tenantId: tenantA.id, name: "Gestor de oficina", email: "oficina-revisor@example.test", roles: ["manager"],
+  });
+  return { tenantA, tenantB, managerA, managerB, workshopReviewerA, operatorA, financeA, auditorA, viewerA };
 }
 
 async function createVehicle(baseUrl: string, tenant: Tenant, user: User, plate: string): Promise<string> {
@@ -705,3 +709,60 @@ async function closeServer(server: Server): Promise<void> {
     });
   });
 }
+
+test("[CA-08] POST oficina sem chave é 403 e não altera a manutenção", async () => {
+  await withMaintenanceApi(async ({ baseUrl, seed }) => {
+    const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "WSA1A11");
+    const order = await createMaintenance(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, description: "Oficina" });
+    const response = await requestJson(baseUrl, `/api/v1/maintenance-orders/${order.id}/workshop`, {
+      method: "POST", headers: authHeaders(seed.tenantA, seed.managerA, "manager"), body: { status: "confirmed" },
+    });
+    assert.equal(response.status, 403);
+    assert.equal(response.body.error.reason, "permission_required");
+    const reread = await requestJson(baseUrl, `/api/v1/maintenance-orders/${order.id}`, { headers: authHeaders(seed.tenantA, seed.managerA, "manager") });
+    assert.equal(reread.body.data.workshopStatus, "scheduled");
+    assert.equal(reread.body.data.vehicleStoppedAt, null);
+  });
+});
+
+test("[CA-06/09] POST oficina confirma, recusa outra organização e restaura", async () => {
+  const [{ ROLE_PERMISSIONS }, { createMemorySupplierService, getMemorySupplierRepositoryForTests, resetSupplierRuntimeForTests }, { randomUUID }] = await Promise.all([
+    import("../src/modules/core-saas/permissions/catalog.js"), import("../src/modules/suppliers/supplier.service.js"), import("node:crypto"),
+  ]);
+  const permissions = ROLE_PERMISSIONS.manager as string[];
+  permissions.push("maintenance_orders:workshop"); // simula concessão nominal já autorizada, só durante este teste
+  resetSupplierRuntimeForTests();
+  try {
+    await withMaintenanceApi(async ({ baseUrl, seed }) => {
+      const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "WSB2B22");
+      const branch = randomUUID();
+      const directory = getMemorySupplierRepositoryForTests().accessDirectory;
+      directory.grant(seed.tenantA.id, seed.managerA.id, { type: "ORGANIZATION", resourceId: null });
+      directory.grant(seed.tenantA.id, seed.workshopReviewerA.id, { type: "ORGANIZATION", resourceId: null });
+      directory.registerTarget(seed.tenantA.id, "BRANCH", branch);
+      const supplier = await createMemorySupplierService().create({ tenantId: seed.tenantA.id, userId: seed.managerA.id, roles: ["manager"], permissions: ["suppliers:workshop"] }, {
+        name: "Oficina", document: "123", phone: "11", isWorkshop: true, accessScopes: [{ type: "BRANCH", resourceId: branch }],
+      });
+      const order = await createMaintenance(baseUrl, seed.tenantA, seed.managerA, { vehicle_id: vehicleId, supplier_id: supplier.id, scheduled_for: "2027-01-10T10:00:00Z", description: "Agendamento" });
+      const call = (tenant: Tenant, user: User, status: string) => requestJson(baseUrl, `/api/v1/maintenance-orders/${order.id}/workshop`, {
+        method: "POST", headers: authHeaders(tenant, user, "manager"), body: { status },
+      });
+      const cross = await call(seed.tenantB, seed.managerB, "confirmed");
+      assert.equal(cross.status, 404);
+      const self = await call(seed.tenantA, seed.managerA, "confirmed");
+      assert.equal(self.status, 403);
+      assert.equal(self.body.error.reason, "self_workshop_confirmation");
+      const confirmed = await call(seed.tenantA, seed.workshopReviewerA, "confirmed");
+      assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+      assert.equal(confirmed.body.data.workshopStatus, "confirmed");
+      assert.ok(confirmed.body.data.vehicleStoppedAt);
+      const canceled = await call(seed.tenantA, seed.managerA, "canceled");
+      assert.equal(canceled.status, 200, JSON.stringify(canceled.body));
+      assert.ok(canceled.body.data.vehicleRestoredAt);
+    });
+  } finally {
+    const index = permissions.indexOf("maintenance_orders:workshop");
+    if (index >= 0) permissions.splice(index, 1);
+    resetSupplierRuntimeForTests();
+  }
+});

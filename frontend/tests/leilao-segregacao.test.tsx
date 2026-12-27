@@ -156,3 +156,12 @@ test("segregacao: a inadimplencia pela tela usa uma rodada nova", async () => {
     await mounted.unmount();
   }
 });
+
+// P-LEVRAZOES-2512 — a retirada pelo arrematante também recusa quem registrou a venda; a frase não pode ser a genérica.
+test("segregacao: a recusa da retirada por quem registrou o arremate diz o que fazer", async () => {
+  const { auctionActionErrorMessage } = await import("../src/modules/patios/auction/auction.adapter");
+  assert.equal(
+    auctionActionErrorMessage("self_pickup_forbidden", 403),
+    "Você registrou este arremate. A retirada do veículo precisa ser registrada por outra pessoa com acesso ao leilão.",
+  );
+});

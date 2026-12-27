@@ -32,6 +32,10 @@ import { PATIO_CHARGE_PROVIDER } from "../../impound-payments/patio-charge.dispa
 import { createImpoundSettlementAdapter } from "../../impound-payments/impound-payment.provider-event.js";
 import { runImpoundPaymentExpiry } from "../../impound-payments/impound-payment.expiry.js";
 import { createPrismaImpoundPaymentRepository } from "../../impound-payments/impound-payment-prisma.repository.js";
+import { projectConfirmedStripe05bFee } from "../providers/provider-reconciliation.service.js";
+import { applyOnlinePayment, bindingMatches, type OnlinePaymentInput } from "../../impound-payments/impound-payment.online-apply.js";
+import type { ImpoundPaymentIntent, ResolvedImpoundPayment, TrustedImpoundPayment } from "../../impound-payments/impound-payment.types.js";
+import type { SettlementUnitRunner } from "../../charging/charge.types.js";
 
 /** As portas dos provedores de PAGAMENTO ligados. Canal desligado ou cofre indisponível → nenhuma. B-ASS-08c1b (P4): o
  * predicado "ligado" é o de `paymentProviderOn` (`channel-state.ts`), o MESMO que a rota `/charge` usa. */
@@ -216,18 +220,128 @@ async function createPatioDispatch(vault: VaultRuntime): Promise<ChannelDeps["pa
 }
 
 /** Monta as dependências de UMA rodada de job (as portas refletem os provedores ligados AGORA). */
-export async function createChannelRuntime(): Promise<ChannelDeps> {
+export type ConfirmedStripePatioSettlement = {
+  readonly tenantId: string;
+  readonly yardId: string;
+  readonly intentId: string;
+  readonly ledgerId: string;
+  readonly settlementId: string;
+  readonly providerIntentId: string;
+  readonly providerChargeId: string;
+  readonly expectedProviderFeeCents?: number;
+  readonly platformMarginCents?: number;
+  readonly facts: readonly {
+    readonly moneyEventId: string;
+    readonly factKey: string;
+    readonly grossCents: number;
+    readonly occurredAt: Date;
+    readonly allocatedCents: number;
+    readonly fee?: { readonly movementId: string; readonly cents: number };
+  }[];
+};
+
+type ProjectConfirmedStripe05bFee = (confirmed: ConfirmedStripePatioSettlement) => Promise<void>;
+
+export function composePatioSettlement(deps: {
+  readonly runner: Pick<SettlementUnitRunner, "run">;
+  readonly resolveReference: (reference: string) => Promise<ResolvedImpoundPayment | null>;
+  readonly findIntent: (tenantId: string, intentId: string) => Promise<ImpoundPaymentIntent | undefined>;
+  readonly now?: () => Date;
+  readonly projectConfirmedStripe05bFee?: ProjectConfirmedStripe05bFee;
+  readonly persistStripeFee?: boolean;
+}) {
+  async function boundInput(notice: TrustedImpoundPayment): Promise<OnlinePaymentInput | undefined> {
+    const stripe = notice.stripeCharge;
+    const paidAt = notice.providerPaidAt;
+    if (notice.provider !== PATIO_CHARGE_PROVIDER || !stripe?.chargeId?.startsWith("ch_") ||
+        !stripe.intentId.startsWith("pi_") || !stripe.method || notice.paidCents === undefined ||
+        !paidAt || !Number.isFinite(paidAt.getTime())) return;
+    const intent = await deps.findIntent(notice.tenantId, notice.intentId);
+    if (!intent || intent.provider !== PATIO_CHARGE_PROVIDER) return;
+    const methods = intent.methods.filter(method => method === stripe.method ||
+      (stripe.method === "card" && (method === "credit_card" || method === "debit_card")));
+    if (methods.length !== 1) return;
+    return {
+      tenantId: notice.tenantId, intentId: intent.id, provider: PATIO_CHARGE_PROVIDER, chargeId: stripe.chargeId,
+      providerIntentId: stripe.intentId, reference: `patio:${intent.id}`,
+      ...(notice.externalResourceId.startsWith("cs_") ? { providerSessionId: notice.externalResourceId } : {}),
+      ledgerReference: stripe.ledgerReference, method: methods[0], account: intent.account,
+      grossCents: notice.paidCents, providerAdjustmentPending: stripe.adjustmentPending,
+      registeredAt: deps.now?.(), retainOnIngressRetry: true,
+      stripeCumulativeCapture: { previousCents: stripe.previousCapturedCents },
+      captures: [{
+        providerFactKey: stripe.chargeId, grossCents: notice.paidCents,
+        occurredAt: paidAt,
+      }],
+    };
+  }
+
+  async function reproject(
+    input: OnlinePaymentInput,
+    notice: TrustedImpoundPayment,
+    committed?: { readonly settlementId: string; readonly ledgerId: string },
+  ) {
+    if (!deps.projectConfirmedStripe05bFee && !deps.persistStripeFee) return;
+    await deps.runner.run(input.tenantId, async unit => {
+      let settlementId = committed?.settlementId;
+      let ledgerId = committed?.ledgerId;
+      if (!settlementId) {
+        const read = await unit.onlinePayments.read(input, false);
+        if (!read || !bindingMatches(read, input) || !read.ledger || !read.intent.createdBy) return;
+        const receipt = read.receipts.find(row => row.chargeId === input.chargeId && row.provider === input.provider);
+        if (!receipt || receipt.isDuplicate || receipt.providerIntentId !== input.providerIntentId || receipt.nextActNumber < 2) return;
+        const act = await unit.settlements.findByAction(input.tenantId, read.intent.createdBy,
+          `online:${receipt.id}:${receipt.nextActNumber - 1}`);
+        if (!act) return;
+        settlementId = act.id;
+        ledgerId = read.ledger.id;
+      }
+      await projectConfirmedStripe05bFee({
+        tenantId: input.tenantId, unit, notice, ledgerId, now: deps.now?.(), project: deps.projectConfirmedStripe05bFee,
+      }, settlementId);
+    });
+  }
+
+  return createImpoundSettlementAdapter({
+    resolveReference: deps.resolveReference,
+    apply: async notice => {
+      const input = await boundInput(notice);
+      if (!input) return "pending_reconciliation";
+      const result = await applyOnlinePayment(deps.runner, input);
+      if (result.outcome === "applied") {
+        if (result.kind === "settled") {
+          await reproject(input, notice, { settlementId: result.receipt.settlementId, ledgerId: result.ledgerId });
+        }
+        if (result.kind === "replay") await reproject(input, notice);
+      }
+      return result.outcome;
+    },
+    ...(deps.projectConfirmedStripe05bFee || deps.persistStripeFee ? {
+      async reproject(notice) {
+        const input = await boundInput(notice);
+        if (input) await reproject(input, notice);
+      },
+    } : {}),
+  });
+}
+
+export async function createChannelRuntime(options: {
+  readonly projectConfirmedStripe05bFee?: ProjectConfirmedStripe05bFee;
+} = {}): Promise<ChannelDeps> {
   const [vault, statements] = await Promise.all([createDefaultVaultRuntime(), createDefaultStatementRuntime()]);
   const repos = await repositories(statements.repository);
   const patioDispatch = await createPatioDispatch(vault);
   const [ports, invoicePorts, invoiceIntents] = await Promise.all([enabledPaymentPorts(vault), enabledInvoicePorts(vault), invoiceIntentsNow(vault)]);
-  // B-LEG-M03-06a — a perna do PÁTIO, só no modo `prisma` (na memória, ausente → `pending_reconciliation`). Fail-closed: o
-  // adaptador resolve o vínculo interno, mas NÃO aplica enquanto a 05b não entregar `apply` — todo evento `patio:` validado
-  // fica `pending_reconciliation` (recibo `received` retomável), zero efeito financeiro.
   const impoundRepository = env.CORE_SAAS_PERSISTENCE === "prisma" ? await createPrismaImpoundPaymentRepository() : undefined;
   const resolveImpoundPaymentReference = impoundRepository ? (ref: string) => impoundRepository.resolveImpoundPaymentReference(ref) : undefined;
-  const impoundPayments = impoundRepository
-    ? createImpoundSettlementAdapter({ resolveReference: (ref) => impoundRepository.resolveImpoundPaymentReference(ref) })
+  const impoundPayments = impoundRepository && resolveImpoundPaymentReference
+    ? composePatioSettlement({
+        resolveReference: resolveImpoundPaymentReference,
+        findIntent: (tenantId, intentId) => impoundRepository.findById(tenantId, intentId),
+        runner: await (await import("../../charging/charge-prisma.repository.js")).createPrismaSettlementUnitRunner(),
+        projectConfirmedStripe05bFee: options.projectConfirmedStripe05bFee,
+        persistStripeFee: true,
+      })
     : undefined;
   // (D)/(B): a intenção de nota nasce na transação do settlement — SEMPRE configurada na composição de produção. B-ASS-08c2
   // (§4.1 item 1): o `issueTarget` (o ligado; senão o configurado mais recente; senão o Focus NFe) e os ligados, pelo MESMO

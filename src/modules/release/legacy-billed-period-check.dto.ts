@@ -1,5 +1,5 @@
 import { suggestConference, type ReviewEvidence } from "./legacy-billed-period-evidence.js";
-import { buildAccrualParams, computeDuePeriods, localDateStr } from "../charging/charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, effectiveAsOf, localDateStr } from "../charging/charge.accrual.js";
 import type { AccrualContext, ProcessCharge } from "../charging/charge.types.js";
 import { confirmLegacyPaidStop, dailyNetCents, openNonDailyCents } from "../charging/charge.repository.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "../charging/charge.validators.js";
@@ -150,7 +150,7 @@ export function buildLegacyCheckEffect(input: {
   const { context, lines, through, now } = input;
   const paidStop = previewPaidStop({ paidOnText: input.paidOnText, through, otherCharges: input.otherCharges, lines, timezone: context.timezone, now });
   const stopped = paidStop.paidStopDay !== null;
-  const asOf = context.frozenAt ? new Date(Math.min(now.getTime(), context.frozenAt.getTime())) : now;
+  const asOf = effectiveAsOf(context.frozenAt, now);
   // A parada GRAVADA sai da conta: aqui vale a resposta que a pessoa está editando.
   const due = stopped ? [] : computeDuePeriods(buildAccrualParams({ ...context, legacyBilledThrough: through, legacyPaidStopAt: undefined }, asOf));
   const horizon = stopped ? [] : legacyHorizon(context, through, now);

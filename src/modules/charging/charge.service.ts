@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { createLogger } from "../../infra/logging/logger.js";
+import { notifySettledLotsAfterCommit, type SettledLotNotifier } from "../auction/auction-settled-notice.js";
 
 import { deriveBusinessDate, deriveCompetencia } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
@@ -24,7 +25,7 @@ import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tarif
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
 import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
 import { ChargeEntryItemError, canonicalEntryRequestHash, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
-import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, effectiveAsOf, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
   computeReleaseChargeState,
@@ -95,6 +96,7 @@ import {
   type RemovalUnitRunner,
   type ReleaseChargeState,
   type ServiceCatalogMetaResolver,
+  type SettlementProcessRef,
   type SettlementUnitContext,
   type SettlementUnitResolver,
   type SettlementUnitRunner,
@@ -119,6 +121,7 @@ import {
   parseSettlementReversalBody,
   toMoneyString,
   type SettlementBody,
+  type SettlementPaymentMethod,
 } from "./charge.validators.js";
 
 type RawRecord = Record<string, unknown>;
@@ -207,6 +210,7 @@ export class ChargeService {
     // B-LEG-M03-04b (F2b) — leitor do binário do logo congelado no recibo (anexo da filial, por PK). Fica no FIM
     // para não deslocar nenhum chamador posicional; injetável para teste.
     private readonly resolveReceiptLogoReader: () => Promise<ReceiptLogoReader> = defaultReceiptLogoReader,
+    private readonly notifySettledLots: SettledLotNotifier = notifySettledLotsAfterCommit,
   ) {}
 
   // B-LEG-M03-08a — o motor da varredura deste serviço, entregue à unidade do ato.
@@ -712,13 +716,11 @@ export class ChargeService {
 
     let cap: ChargeStatementCap | undefined;
     const reference = requested ?? now;
-    const frozenWins = ctx.frozenAt !== undefined && ctx.frozenAt.getTime() < reference.getTime();
-    const asOfSource: ChargeStatement["asOfSource"] = frozenWins ? "frozen" : requested ? "requested" : "now";
-    let asOf = reference;
+    const asOfSource: ChargeStatement["asOfSource"] = ctx.frozenAt ? "frozen" : requested ? "requested" : "now";
+    const asOf = effectiveAsOf(ctx.frozenAt, reference);
     let overAccruedDailies = 0;
     let projection: ChargeStatement["projection"];
     if (ctx.enteredAt) {
-      asOf = frozenWins && ctx.frozenAt ? ctx.frozenAt : reference;
       const params = buildAccrualParams(ctx, asOf);
       const summary = summarizeAccrual(params);
       cap = { model: ctx.model, cap: ctx.cap, capCount: summary.capCount, nDue: summary.nDue, nCharged: summary.nCharged, nAccrue: summary.nAccrue, capReached: summary.capReached, dailyFreeAllowance: params.dailyFreeAllowance ?? null, dailyItemCap: params.dailyItemCap ?? null };
@@ -852,7 +854,7 @@ export class ChargeService {
     const competencia = deriveCompetencia(parsed.occurredAt);
     const runner = await this.resolveSettlementUnit(this.postDailies);
     try {
-      return await runLedgerWrite(() => runner.run(actor.tenantId, (unit) =>
+      const { result, lotIds } = await runLedgerWrite(() => runner.run(actor.tenantId, (unit) =>
         runManualSettlementInUnit(unit, {
           today: deriveBusinessDate(now),
           actor,
@@ -867,6 +869,8 @@ export class ChargeService {
           registeredAt: now,
         }),
       ));
+      if (lotIds.length > 0) await this.notifySettledLots({ tenantId: actor.tenantId, lotIds, actorId: actor.userId });
+      return result;
     } catch (error) {
       if (error instanceof ManualSettlementDuplicateActionError) {
         // P2002 abortou a transação (NADA foi gravado): relê o vencedor FORA da tx — mesmo fingerprint ⇒
@@ -960,8 +964,9 @@ export class ChargeService {
           paidAt: settlement.paidAt,
           origin: settlement.origin,
           now: new Date(),
-          duePeriods: (accrual, now) => computeDuePeriods(buildAccrualParams(accrual, accrual.frozenAt && accrual.frozenAt < now ? accrual.frozenAt : now)),
+          duePeriods: (accrual, now) => computeDuePeriods(buildAccrualParams(accrual, effectiveAsOf(accrual.frozenAt, now))),
         }),
+        parsed.vehicleLocation === "IN_YARD" ? normalizedProcessId : undefined,
       ));
     } catch (error) {
       if (!(error instanceof SettlementReversalDuplicateError)) throw error;
@@ -1126,7 +1131,7 @@ export class ChargeService {
     let capReached = false;
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (ctx?.enteredAt) {
-      const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+      const asOf = effectiveAsOf(ctx.frozenAt, now);
       capReached = summarizeAccrual(buildAccrualParams(ctx, asOf)).capReached;
     }
     return { currency, items, capReached, totalDueCents, ...(underReview ? { underReview } : {}) };
@@ -1143,7 +1148,7 @@ export class ChargeService {
     const lines = await this.repository.listCharges({ tenantId, processId });
     let dailyItemCap = 0;
     if (ctx.enteredAt) {
-      const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+      const asOf = effectiveAsOf(ctx.frozenAt, now);
       dailyItemCap = buildAccrualParams(ctx, asOf).dailyItemCap ?? 0;
     }
     return { lines, dailyItemCap };
@@ -1256,7 +1261,7 @@ export class ChargeService {
     now: Date,
   ): Promise<number> {
     if (ctx.legacyHold) return 0; // em conferência: a correção da entrada não falha nem lança; a diária sai depois
-    const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+    const asOf = effectiveAsOf(ctx.frozenAt, now);
     const params = buildAccrualParams(ctx, asOf);
     const newPeriods = computeDuePeriods(params);
     const pad = (n: number): string => String(n).padStart(2, "0");
@@ -1306,7 +1311,7 @@ export class ChargeService {
 
   // ── Motor de diárias (I4) — acumulação de UM processo. Usado pelo SWEEP e (futuro PR-10/14) pelo congelamento
   // com asOf=frozen_at. Idempotente/DST-safe/fail-closed. Recalculabilidade (RN-DIA-05): só CRIA faltantes.
-  async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string, warn: AccrualWarn = warnAccrual): Promise<AccrueProcessResult> {
+  async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string, warn: AccrualWarn = warnAccrual, excludedDailyIds?: ReadonlySet<string>): Promise<AccrueProcessResult> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx) return { examined: false, accrued: 0, errors: 0 };
     // Do sistema antigo e ainda não "conferido": nada é lançado. É ERRO, e não "nada a fazer", porque é o erro que faz a
@@ -1315,7 +1320,7 @@ export class ChargeService {
     // DEPOIS da conferência: sem data de entrada não há diária, mas o veículo em conferência também não sai.
     if (!ctx.enteredAt) return { examined: false, accrued: 0, errors: 0 };
 
-    const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now; // congelamento RN-DIA-04
+    const asOf = effectiveAsOf(ctx.frozenAt, now); // congelamento RN-DIA-04
     const params = buildAccrualParams(ctx, asOf);
     const periods = computeDuePeriods(params);
     const maxExisting = await this.repository.maxDailyPeriodSeq(tenantId, processId);
@@ -1323,7 +1328,7 @@ export class ChargeService {
     // uma DAILY estornada (líquido zero) deixa o período devido outra vez. Sem DAILY persistida (max=0) não há
     // cobertura e a leitura do ledger é dispensável. A autoridade da idempotência segue no repo, sob a trava.
     const ledgerLines = maxExisting === 0 ? [] : await this.repository.listCharges({ tenantId, processId });
-    const uncoveredPeriodSeqs = dailyUncoveredPeriodSeqs(ledgerLines, periods);
+    const uncoveredPeriodSeqs = dailyUncoveredPeriodSeqs(ledgerLines, periods, excludedDailyIds);
 
     let accrued = 0;
     let errors = 0;
@@ -1357,6 +1362,7 @@ export class ChargeService {
           tenantId,
           processId,
           duePeriodSeq: period.periodSeq,
+          excludedDailyIds,
           refDateOccurrence: occurrence,
           refDate: period.refDate,
           unitAmount: toMoneyString(tariff.unitPrice),
@@ -1754,7 +1760,7 @@ export function computeSettleable(state: ReleaseChargeState, lines: readonly Pro
 }
 
 // Congelado, a conta é a do congelamento: no próprio dia, um horário anterior a ele não tira diária do devido.
-function settlementStateAsOf(accrual: AccrualContext, instant: Date): Date {
+export function settlementStateAsOf(accrual: AccrualContext, instant: Date): Date {
   return accrual.frozenAt && accrual.frozenAt.getTime() > instant.getTime() ? accrual.frozenAt : instant;
 }
 
@@ -1873,7 +1879,55 @@ async function readSettlementPreviewInUnit(
   };
 }
 
-async function runManualSettlementInUnit(unit: SettlementUnitContext, input: ManualSettlementUnitInput): Promise<ManualSettlementResult> {
+/** The caller owns the process lock and has already handled replay. */
+export async function prepareSettlementInUnit(
+  unit: SettlementUnitContext,
+  process: SettlementProcessRef,
+  input: {
+    tenantId: string;
+    processId: string;
+    occurredAt: Date;
+    registeredAt: Date;
+    today?: string | undefined;
+    paymentMethod?: SettlementPaymentMethod | undefined;
+    chargeIds?: readonly string[] | undefined;
+    amountCents?: number | undefined;
+  },
+) {
+  const { tenantId, processId } = input;
+  // (3b) Corte de leilão ANTES de qualquer escrita financeira (defesa em profundidade: no banco o rollback
+  // da unidade já garantia; na unidade de memória evita título/recebimento órfãos de ato recusado). O replay
+  // acima devolve o recibo original SEM escrever — por isso o corte vem depois dele.
+  assertSettlementBeforeAuctionList(process.status);
+  // (4) Recálculo/congelamento do M03-03 SOB o lock (Q5=A): due, sobre-acumuladas e seleção validados aqui.
+  const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
+  if (!accrual) {
+    throw processNotFoundError();
+  }
+  // Sob a trava: em conferência ninguém paga valor incompleto (nem recebe recibo dele).
+  if (accrual.legacyHold) throw legacyHoldSettlementError(); // LEGACY_HOLD_SETTLE
+  // Data anterior ao dia do congelamento tiraria diárias do devido. Depois da repetição: ato antigo ainda devolve o recibo.
+  if (accrual.frozenAt && deriveBusinessDate(input.occurredAt) < deriveBusinessDate(accrual.frozenAt)) throw settlementBeforeFreezeError(); // SETTLE_NOT_BEFORE_FREEZE
+  // O dinheiro entra no caixa aberto agora, e a gaveta não conta o de outro dia. Também depois da repetição.
+  if (input.paymentMethod === "cash" && deriveBusinessDate(input.occurredAt) !== input.today) throw settlementCashDateError(); // CASH_ONLY_TODAY
+  const ledger = await unit.charges.listCharges({ tenantId, processId });
+  const state = computeReleaseChargeState(accrual, ledger, settlementStateAsOf(accrual, input.occurredAt));
+  const selection = selectSettlementLines(state, ledger, input.chargeIds, input.amountCents ?? computeSettleable(state, ledger).totalDueCents);
+  // Na parcial nada é estornado: a diária sumiria do devido sem estar no recibo. O ato que cobre tudo faz o acerto.
+  const estornos = selection.coversAll ? buildEstornoInstructions(state, ledger) : []; // PARTIAL_NO_REVERSAL
+  const estornosLiquidos = estornos.filter((estorno) => dailyNetCents(estorno.dailyChargeId, ledger) !== 0); // D7_NET_REVERSAL
+  if (estornosLiquidos.length > 0) await unit.assertFiscalRitoBeforeReversal(tenantId, processId); // D7_SETTLE_REVERSAL
+  // B-PAGOU-PARA-DIARIA — quitou tudo, a diária para. Gravada depois da última escrita do ato.
+  const stopsDailies = selection.coversAll; // PAID_IN_FULL_ONLY
+  const suspendedFrom = auctionSuspensionStart(accrual, process.status);
+  const stoppedAt = stopsDailies ? paidInFullStopAt(accrual, ledger, state, input.registeredAt, suspendedFrom) : undefined;
+  return { accrual, ledger, state, selection, estornos, suspendedFrom, stoppedAt };
+}
+
+async function runManualSettlementInUnit(
+  unit: SettlementUnitContext,
+  input: ManualSettlementUnitInput,
+): Promise<{ result: ManualSettlementResult; lotIds: readonly string[] }> {
   const { tenantId, actorUserId, processId, parsed, fingerprint, account, competencia } = input;
   // (1) Período PRIMEIRO: advisory SHARED antes de qualquer row lock (regra do lar único, DIN-008). O settle
   // não tem fast-fail próprio de período — a autoridade é o guard compartilhado com o payTitle.
@@ -1891,37 +1945,15 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   if (existing) {
     if (existing.requestFingerprint === fingerprint) {
       if (await unit.reversals.findBySettlement(tenantId, existing.id)) throw settlementReversedError(); // SETTLE_REPLAY_REVERSED
-      return { kind: "settlement", replayed: true, receipt: existing.receipt };
+      return { result: { kind: "settlement", replayed: true, receipt: existing.receipt }, lotIds: [] };
     }
     throw duplicateSettlementActionError();
   }
-  // (3b) Corte de leilão ANTES de qualquer escrita financeira (defesa em profundidade: no banco o rollback
-  // da unidade já garantia; na unidade de memória evita título/recebimento órfãos de ato recusado). O replay
-  // acima devolve o recibo original SEM escrever — por isso o corte vem depois dele.
-  assertSettlementBeforeAuctionList(process.status);
-  // (4) Recálculo/congelamento do M03-03 SOB o lock (Q5=A): due, sobre-acumuladas e seleção validados aqui.
-  const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
-  if (!accrual) {
-    throw processNotFoundError();
-  }
-  // Sob a trava: em conferência ninguém paga valor incompleto (nem recebe recibo dele).
-  if (accrual.legacyHold) throw legacyHoldSettlementError(); // LEGACY_HOLD_SETTLE
-  // Data anterior ao dia do congelamento tiraria diárias do devido. Depois da repetição: ato antigo ainda devolve o recibo.
-  if (accrual.frozenAt && deriveBusinessDate(parsed.occurredAt) < deriveBusinessDate(accrual.frozenAt)) throw settlementBeforeFreezeError(); // SETTLE_NOT_BEFORE_FREEZE
-  // O dinheiro entra no caixa aberto agora, e a gaveta não conta o de outro dia. Também depois da repetição.
-  if (parsed.kind === "settlement" && parsed.paymentMethod === "cash" && deriveBusinessDate(parsed.occurredAt) !== input.today) throw settlementCashDateError(); // CASH_ONLY_TODAY
-  const ledger = await unit.charges.listCharges({ tenantId, processId });
-  const state = computeReleaseChargeState(accrual, ledger, settlementStateAsOf(accrual, parsed.occurredAt));
-  const requestedIds = parsed.kind === "settlement" ? parsed.chargeIds : undefined;
-  const selection = selectSettlementLines(state, ledger, requestedIds, parsed.amountCents);
-  // Na parcial nada é estornado: a diária sumiria do devido sem estar no recibo. O ato que cobre tudo faz o acerto.
-  const estornos = selection.coversAll ? buildEstornoInstructions(state, ledger) : []; // PARTIAL_NO_REVERSAL
-  const estornosLiquidos = estornos.filter((estorno) => dailyNetCents(estorno.dailyChargeId, ledger) !== 0); // D7_NET_REVERSAL
-  if (estornosLiquidos.length > 0) await unit.assertFiscalRitoBeforeReversal(tenantId, processId); // D7_SETTLE_REVERSAL
-  // B-PAGOU-PARA-DIARIA — quitou tudo, a diária para. Gravada depois da última escrita do ato.
-  const stopsDailies = selection.coversAll; // PAID_IN_FULL_ONLY
-  const suspendedFrom = auctionSuspensionStart(accrual, process.status);
-  const stoppedAt = stopsDailies ? paidInFullStopAt(accrual, ledger, state, input.registeredAt, suspendedFrom) : undefined;
+  const { accrual, ledger, selection, estornos, suspendedFrom, stoppedAt } = await prepareSettlementInUnit(unit, process, {
+    tenantId, processId, occurredAt: parsed.occurredAt, registeredAt: input.registeredAt, today: input.today,
+    amountCents: parsed.amountCents,
+    ...(parsed.kind === "settlement" ? { chargeIds: parsed.chargeIds, paymentMethod: parsed.paymentMethod } : {}),
+  });
   // (4b) ATO DE RECONCILIAÇÃO — devido ZERO: nenhum dinheiro muda de mão, então NÃO há conta, título,
   // recebimento, recibo nem linha em impound_manual_settlements (a tabela exige title_id/entry_id NOT NULL e
   // CHECK amount > 0 — nenhum predicado é afrouxado). O ato faz só o que o legado fazia: estorno residual das
@@ -1943,17 +1975,20 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     if (stoppedAt && moneyAlreadyPaid) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: new Date() });
     // B-LEI-RETIRADA-QUITADO — acerto de valor zero só retira se já entrou dinheiro no processo (mesma condição da diária).
     // AUCTION_WITHDRAW_PAID_IN_FULL (acerto sem dinheiro): a condição exige `moneyAlreadyPaid`.
-    if (moneyAlreadyPaid) {
-      await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt);
-    }
+    const lotIds = moneyAlreadyPaid
+      ? await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt)
+      : [];
     return {
-      kind: "reconciliation",
-      processId,
-      settledTotal: reconciled.settledTotal,
-      settledCount: reconciled.settledCount,
-      estornoCount: reconciled.estornoCount,
-      chargeIds: reconciled.chargeIds,
-      note: parsed.note,
+      result: {
+        kind: "reconciliation",
+        processId,
+        settledTotal: reconciled.settledTotal,
+        settledCount: reconciled.settledCount,
+        estornoCount: reconciled.estornoCount,
+        chargeIds: reconciled.chargeIds,
+        note: parsed.note,
+      },
+      lotIds,
     };
   }
   // (4c) ATO DE DINHEIRO — invariante fail-closed: a conta foi validada no fast-fail de pool ANTES de abrir a

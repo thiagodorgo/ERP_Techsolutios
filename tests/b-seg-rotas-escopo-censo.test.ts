@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 597;
+const TETO_LEGADO = 596;
 
 // Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
 // (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
@@ -110,6 +110,18 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files",
     "GET /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files/:attachmentId",
     "POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/files",
+    // F19, LV e FROTAELINK (K): vínculo municipal, confirmação da vistoria e gestão de links têm alcance revalidado.
+    "GET /api/v1/fiscal/yards/:yardId/charge-service-links",
+    "PUT /api/v1/fiscal/yards/:yardId/charge-service-links",
+    "POST /api/v1/fiscal/service-classifications/:classificationId/activate",
+    "PUT /api/v1/fiscal/service-classifications/:classificationId/municipal-evidence",
+    "POST /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
+    "POST /api/v1/purchase-quotes/:quoteId/share",
+    "POST /api/v1/purchase-quotes/:quoteId/share/revoke",
+    "POST /api/v1/financial-titles/:financialTitleId/classification",
+    "POST /api/v1/maintenance-orders/:maintenanceOrderId/workshop",
+    "POST /api/v1/impound-processes/:processId/documents/:documentType/issue-and-print", // TS-1, F06
+    "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/eligibility", // FISCUNIAO
   ];
   for (const rota of rotasPatioDosTrens) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");

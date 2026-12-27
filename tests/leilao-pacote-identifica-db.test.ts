@@ -1,3 +1,4 @@
+import { scopeFromPersistedRows } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -34,6 +35,7 @@ test("lote: preparo grava sequência, preserva número e exclui documento antigo
     const recipientEmail = auctioneerSnapshot.email;
     async function prepare() {
       const dispatch = await repository.createDispatch({
+        scope: scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]),
         tenantId: org.tenantId, actorId: org.userId, branchId: null, eventId, auctioneerId, auctioneerSnapshot, recipientEmail,
       });
       let output: Buffer | undefined;

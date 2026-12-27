@@ -487,7 +487,15 @@ test("T-GRP-HTTP-2 · o 422 tenant_in_another_group leva a lista (tenantIds) no 
 function prismaClientWhoseInsertThrows(error: Error): PrismaClient {
   const tx = {
     $executeRaw: async () => 1,
+    $queryRaw: async (sql: TemplateStringsArray, id: string) =>
+      sql.join("").includes("FROM economic_groups") ? [{ id }] : [{ id: "a" }],
+    tenant: {
+      findMany: async () => [{ id: "a" }],
+      findUnique: async () => null,
+    },
     economicGroupMember: {
+      findFirst: async () => null,
+      findMany: async () => [],
       create: async () => {
         throw error;
       },

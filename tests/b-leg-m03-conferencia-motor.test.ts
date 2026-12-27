@@ -8,7 +8,7 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 import { env } from "../src/config/env.js";
-import { computeDuePeriods, summarizeAccrual, type AccrualParams } from "../src/modules/charging/charge.accrual.js";
+import { localDateStr, computeDuePeriods, summarizeAccrual, type AccrualParams } from "../src/modules/charging/charge.accrual.js";
 import {
   computeReleaseChargeState,
   createChargeServiceWithResolver,
@@ -383,7 +383,7 @@ test("conferencia: venda recusada quando a conferencia vira divergente antes de 
   await auction.lotAuctionAtomic({ ...base, expectedFrom: "AUCTION_PREP" });
   const sell = () => auction.recordSaleAtomic({
     ...base, expectedFrom: "LOTTED", winnerRef: "Arrematante 1", soldAmount: "8000.00", saleNoteReference: "NOTA-1",
-    chargeBasis: { expectedDailyCount: 0, enteredAt: ENTRY, frozenAt: base.occurredAt }, debtSnapshotAmount: "0.00", debtSnapshotAt: base.occurredAt,
+    auctionOn: localDateStr(base.occurredAt, "America/Sao_Paulo"),
   });
   conference(ctx, { status: "divergent" });
   await assert.rejects(sell(), reasonIs("auction_gate_unresolved"));

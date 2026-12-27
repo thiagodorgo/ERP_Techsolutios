@@ -9,6 +9,10 @@ import {
   LocalAuthCredentialRepository,
   type ShareableLocalAuthCredential,
 } from "../../auth/repositories/local-auth-credential.repository.js";
+import {
+  liveMarks, lockEconomicGroup, lockGroupTenants, resolveManagerOrigin, resolvePlatformTenantId,
+} from "../../subscription-billing/economic-groups/economic-group-manager-origin.js";
+import { GroupManagerRepositoryError } from "../../subscription-billing/economic-groups/economic-group-managers.repository.js";
 import { normalizePairIdentity } from "../../auth/services/identity-resolver.js";
 import { EnterpriseAuditLogService } from "../audit/audit-log.service.js";
 import {
@@ -34,6 +38,7 @@ import {
   assertOrganizationViewTargetBelowActor,
   assertRoleAssignmentWithinHierarchy,
   assertSelfChangeAllowed,
+  assertScheduledExitAdminCoverage,
   assertTargetBelowActor,
   assertTenantAdminAssignmentAllowed,
   lastTenantAdminError,
@@ -64,6 +69,7 @@ import {
   type CreateUserInput,
   type GrantedUserAccess,
   type GrantUserAccessInput,
+  type InternalGroupManagerAccessInput,
   type InitialCredentialInput,
   type ListTenantOptions,
   type Tenant,
@@ -363,120 +369,9 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
   }
 
   async grantAccess(input: GrantUserAccessInput): Promise<GrantedUserAccess> {
-    return withTenantRlsBudget(this.prismaClient, input.tenantId, USER_CREATION_BUDGET, async (tx) => {
-      const txUsers = new UserRepository(tx);
-      const txRoles = new RoleRepository(tx);
-      const txUserRoles = new UserRoleRepository(tx);
-      const credentials = new LocalAuthCredentialRepository(tx);
-      // B-APP-ORG-2S (S2a) — a concessao passa pela MESMA linha 'em_curso' e pela MESMA volta da criacao
-      // (1.8.1 §3): quem chega depois espera, e a volta le a vigencia do grupo na hora.
-      const creationSeq = await openCreationLog(tx, input);
-      const peers = await probeGroupPeers(tx, input);
-
-      // 0 identidade no grupo vigente: o 404 uniforme (G3, G4, G6). Mais de uma (legado): 409, nada criado (G5).
-      if (peers.identityIds.length === 0) throw new LoginNotFoundInGroupError();
-      if (peers.identityIds.length > 1) throw new LoginAmbiguousInGroupError();
-
-      const user = await txUsers.createWithRoleAssignments({
-        tenant_id: input.tenantId,
-        branch_id: null,
-        name: input.name,
-        email: input.email,
-        status: "active",
-        ...(input.cpf !== undefined ? { document_key: input.cpf } : {}), // USR-PATIO:cpf-no-dar-acesso
-      });
-      // A identidade do login que ja existe no grupo, nunca uma identidade nova para o par de Y (MS3).
-      const identityId = peers.identityIds[0];
-
-      // A credencial do par de origem, lida com FOR SHARE no contexto de RLS do patio de origem (papel sem
-      // bypass): a troca de senha em voo termina antes, e a copia sai com o hash que ficou (MD2).
-      const loginOrigins = loginOriginsOf(peers.origins, identityId);
-      if (loginOrigins.length === 0) throw new LoginNotFoundInGroupError();
-      if (loginOrigins.length > 1) throw new LoginAmbiguousInGroupError();
-      const originTenantId = loginOrigins[0].tenantId;
-      let origin: ShareableLocalAuthCredential | null = null;
-
-      try {
-        await setTenantRlsContext(tx, originTenantId);
-        origin = await credentials.findForShareByEmailForTenant(input.email, originTenantId);
-      } catch (error) {
-        // A reposicao do GUC nunca toma o lugar do erro que ja esta subindo (1.8.3.17, I1): o prazo esgotado na
-        // leitura da origem chega inteiro a quem responde 503. So a falha da reposicao e engolida.
-        await setTenantRlsContext(tx, input.tenantId).catch(() => undefined);
-        throw error;
-      }
-
-      await setTenantRlsContext(tx, input.tenantId);
-
-      if (!origin) throw new LoginNotFoundInGroupError();
-
-      const role = await txRoles.findByKeyForTenant("field_technician", input.tenantId);
-      if (!role) throw new Error("Role is not assignable to tenant: field_technician");
-      await txUserRoles.assignRole({
-        tenant_id: input.tenantId,
-        user_id: user.id,
-        role_id: role.id,
-        branch_id: null,
-      });
-
-      // B-USUARIOS-POR-PATIO F2 — "dar acesso" grava o alcance na mesma transação, com a mesma régua da criação.
-      const grantScopeRows = await prepareInitialAccessScopeRows(tx, input.tenantId, user.id, input.scopes ?? []);
-      await txUsers.createInitialAccessScopes(grantScopeRows); // USR-PATIO:dar-acesso-grava-alcance
-      const grantScopeCount = await tx.userAccessScope.count({ where: { tenant_id: input.tenantId, user_id: user.id } });
-      if (grantScopeCount === 0) throw accessScopeRequiredError();
-      await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: user.id });
-
-      const actorId = isUuid(input.actorUserId ?? "")
-        ? (
-            await tx.user.findFirst({
-              where: { id: input.actorUserId!, tenant_id: input.tenantId },
-              select: { id: true },
-            })
-          )?.id ?? null
-        : null;
-
-      const link = await new IdentityLinkRepository(tx).createForPair({
-        identity_id: identityId,
-        tenant_id: input.tenantId,
-        user_id: user.id,
-        attached_via: "concessao",
-      });
-      await new IdentityLinkEventRepository(tx).append({
-        link_id: link.id,
-        from_identity_id: null,
-        to_identity_id: identityId,
-        event: "concessao",
-        tenant_id: input.tenantId,
-        user_id: user.id,
-        actor_tenant_id: input.tenantId,
-        actor_user_id: actorId,
-      });
-      await credentials.insertCopy(input.tenantId, user.id, origin);
-      await confirmAccessGrant(tx, input, creationSeq, user.id, originTenantId);
-
-      await new EnterpriseAuditLogService(new AuditLogRepository(tx)).record({
-        tenantId: input.tenantId,
-        actorId,
-        actorType: actorId ? "user" : "system",
-        action: "user.access_granted",
-        resourceType: "user",
-        resourceId: user.id,
-        outcome: "success",
-        severity: "info",
-        metadata: {
-          email: user.email,
-          role: "field_technician",
-          temporary_credential_pending: origin.must_change_password,
-        },
-      });
-
-      const savedUser = await txUsers.findByIdForTenant(user.id, input.tenantId);
-
-      // Uso interno do processo: a identidade e o patio de origem nunca saem pela rota (G1, MS9).
-      return { user: mapUserFromPrisma(savedUser ?? user), identityId, originTenantId };
-    });
+    return withTenantRlsBudget(this.prismaClient, input.tenantId, USER_CREATION_BUDGET, (tx) =>
+      grantAccessInTransaction(tx, { ...input, asGroupManager: false }));
   }
-
 
   // B-APP-ORG-2S (S1) — o registro do perdedor, em transacao curta propria: linha 'cancelado' com
   // numero maior que o do vencedor e a auditoria do patio que tentou. Nunca guarda o patio vencedor.
@@ -638,6 +533,9 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       // B-DEPLOY-ACESSOS-INICIAIS (F6) — renomear, desativar, reativar ou trocar o perfil só de quem não alcança mais que o
       // autor. Vem depois das recusas por cargo e da recusa do último administrador, que têm motivo próprio.
       assertWriterMayTouchTarget(reach, input.userId); // USR-PATIO:cabe
+      if (removesOrgWideAdmin) {
+        await assertScheduledExitAdminCoverage(tx, input.tenantId, [input.userId]);
+      }
 
       const rolesChanged = input.roles !== undefined && !hasSameRoleKeys(currentRoles, input.roles);
       const changesProfile = rolesChanged || nextState.status !== current.status ||
@@ -1128,4 +1026,160 @@ function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value,
   );
+}
+
+type AccessGrantInput = (GrantUserAccessInput & { readonly asGroupManager: false }) | InternalGroupManagerAccessInput;
+
+export async function grantAccessInTransaction(
+  tx: Prisma.TransactionClient,
+  input: AccessGrantInput,
+): Promise<GrantedUserAccess> {
+  const destinationTenantId = input.tenantId;
+  const txUsers = new UserRepository(tx);
+  const txRoles = new RoleRepository(tx);
+  const txUserRoles = new UserRoleRepository(tx);
+  const credentials = new LocalAuthCredentialRepository(tx);
+  // B-APP-ORG-2S (S2a) — a concessao passa pela MESMA linha 'em_curso' e pela MESMA volta da criacao
+  // (1.8.1 §3): quem chega depois espera, e a volta le a vigencia do grupo na hora.
+  const managerOrigin = input.asGroupManager ? await resolveOriginFromManagerMark(tx, input) : undefined;
+  const email = managerOrigin?.credential.email ?? input.email;
+  const creationSeq = await openCreationLog(tx, { tenantId: destinationTenantId, email, ...(input.actorUserId ? { actorUserId: input.actorUserId } : {}) });
+  const commonPeers = input.asGroupManager ? undefined : await findGrantPeers(tx, input);
+  const user = await txUsers.createWithRoleAssignments({
+    tenant_id: input.tenantId,
+    branch_id: null,
+    name: managerOrigin?.name ?? input.name,
+    email,
+    status: "active",
+    ...(input.cpf !== undefined ? { document_key: input.cpf } : {}), // USR-PATIO:cpf-no-dar-acesso
+  });
+
+  const origin = managerOrigin ?? await resolveOriginByEmail(tx, input, commonPeers);
+  const { identityId, tenantId: originTenantId } = origin;
+  const roleKey = input.asGroupManager ? "tenant_admin" : "field_technician";
+  const role = await txRoles.findByKeyForTenant(roleKey, destinationTenantId);
+  if (!role) throw new Error(`Role is not assignable to tenant: ${roleKey}`);
+  await txUserRoles.assignRole({
+    tenant_id: input.tenantId,
+    user_id: user.id,
+    role_id: role.id,
+    branch_id: null,
+  });
+
+  // B-USUARIOS-POR-PATIO F2 — "dar acesso" grava o alcance na mesma transação, com a mesma régua da criação.
+  const grantScopeRows = await prepareInitialAccessScopeRows(tx, input.tenantId, user.id, input.asGroupManager ? [{ scopeType: "ORGANIZATION", resourceId: null }] : input.scopes ?? []);
+  await txUsers.createInitialAccessScopes(grantScopeRows); // USR-PATIO:dar-acesso-grava-alcance
+  const grantScopeCount = await tx.userAccessScope.count({ where: { tenant_id: input.tenantId, user_id: user.id } });
+  if (grantScopeCount === 0) throw accessScopeRequiredError();
+  await assertWriterCoversTarget(tx, { tenantId: input.tenantId, actorUserId: input.actorUserId, targetUserId: user.id });
+
+  const actorId = isUuid(input.actorUserId ?? "")
+    ? (
+        await tx.user.findFirst({
+          where: { id: input.actorUserId!, tenant_id: input.tenantId },
+          select: { id: true },
+        })
+      )?.id ?? null
+    : null;
+
+  const link = await new IdentityLinkRepository(tx).createForPair({
+    identity_id: identityId,
+    tenant_id: input.tenantId,
+    user_id: user.id,
+    attached_via: "concessao",
+  });
+  await new IdentityLinkEventRepository(tx).append({
+    link_id: link.id,
+    from_identity_id: null,
+    to_identity_id: identityId,
+    event: "concessao",
+    tenant_id: input.tenantId,
+    user_id: user.id,
+    actor_tenant_id: input.tenantId,
+    actor_user_id: actorId,
+  });
+  await credentials.insertCopy(input.tenantId, user.id, origin.credential);
+  if (input.asGroupManager) {
+    await confirmAccessGrant(tx, input, creationSeq, user.id, origin.tenantId);
+  } else {
+    await confirmAccessGrant(tx, { tenantId: input.tenantId, email: input.email }, creationSeq, user.id, originTenantId);
+  }
+
+  await new EnterpriseAuditLogService(new AuditLogRepository(tx)).record({
+    tenantId: input.tenantId,
+    actorId,
+    actorType: actorId ? "user" : "system",
+    action: "user.access_granted",
+    resourceType: "user",
+    resourceId: user.id,
+    outcome: "success",
+    severity: "info",
+    metadata: {
+      email: user.email,
+      role: roleKey,
+      temporary_credential_pending: origin.credential.must_change_password,
+    },
+  });
+
+  const savedUser = await txUsers.findByIdForTenant(user.id, input.tenantId);
+
+  // Uso interno do processo: a identidade e o patio de origem nunca saem pela rota (G1, MS9).
+  return { user: mapUserFromPrisma(savedUser ?? user), identityId, originTenantId };
+}
+
+async function resolveOriginFromManagerMark(tx: Prisma.TransactionClient, input: InternalGroupManagerAccessInput) {
+  const destinationTenantId = input.tenantId;
+  if (!isUuid(input.groupManagerGrantId)) throw new GroupManagerRepositoryError("group_manager_origin_invalid");
+  await lockEconomicGroup(tx, input.groupId);
+  let originFailed = false;
+  try {
+    const platformTenantId = await resolvePlatformTenantId(tx);
+    const liveManagers = await liveMarks(tx, platformTenantId, input.groupId);
+    if (liveManagers.length > 1) throw new GroupManagerRepositoryError("group_manager_origin_ambiguous");
+    const row = liveManagers.find(({ id }) => id === input.groupManagerGrantId);
+    if (!row) throw new GroupManagerRepositoryError("group_manager_origin_invalid");
+    await lockGroupTenants(tx, [destinationTenantId, ...(row.origin_tenant_id ? [row.origin_tenant_id] : [])]);
+    const manager = { ...row, today: input.today, destinationTenantId };
+    const origin = await resolveManagerOrigin(tx, manager);
+    return origin;
+  } catch (error) {
+    originFailed = true;
+    throw error;
+  } finally {
+    await setTenantRlsContext(tx, destinationTenantId).catch((error) => {
+      if (!originFailed) throw error;
+    });
+  }
+}
+
+async function findGrantPeers(tx: Prisma.TransactionClient, input: GrantUserAccessInput) {
+  const peers = await probeGroupPeers(tx, input);
+  const [identityId, otherIdentity] = peers.identityIds;
+  if (!identityId) throw new LoginNotFoundInGroupError();
+  if (otherIdentity) throw new LoginAmbiguousInGroupError();
+  return { identityId, origins: peers.origins };
+}
+
+async function resolveOriginByEmail(
+  tx: Prisma.TransactionClient,
+  input: GrantUserAccessInput,
+  knownPeers?: Awaited<ReturnType<typeof findGrantPeers>>,
+) {
+  const peers = knownPeers ?? await findGrantPeers(tx, input);
+  const { identityId } = peers;
+  const loginOrigins = loginOriginsOf(peers.origins, identityId);
+  if (loginOrigins.length === 0) throw new LoginNotFoundInGroupError();
+  if (loginOrigins.length > 1) throw new LoginAmbiguousInGroupError();
+  const originTenantId = loginOrigins[0]!.tenantId;
+  let credential: ShareableLocalAuthCredential | null;
+  try {
+    await setTenantRlsContext(tx, originTenantId);
+    credential = await new LocalAuthCredentialRepository(tx).findForShareByEmailForTenant(input.email, originTenantId);
+  } catch (error) {
+    await setTenantRlsContext(tx, input.tenantId).catch(() => undefined);
+    throw error;
+  }
+  await setTenantRlsContext(tx, input.tenantId);
+  if (!credential) throw new LoginNotFoundInGroupError();
+  return { tenantId: originTenantId, identityId, name: input.name, credential };
 }

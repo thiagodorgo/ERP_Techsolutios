@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-vistoria-antiga-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confirmação de vistoria antiga com sessão, alcance de pátio, isolamento de organização e gravação idempotente no PostgreSQL."
+}

@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { beforeBranchResourceLockForTests, canWriteBranchResourcesInTx } from "../core-saas/access-scope/branch-resource-scope.js";
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
 import type {
   CreateIssuerSettingInput,
@@ -29,9 +30,11 @@ export function fiscalMembershipDay(now: Date): Date {
 export class PrismaFiscalRepository implements FiscalRepository {
   constructor(private readonly tx: Tx, private readonly clock: FiscalClock = systemFiscalClock) {}
 
-  async list(tenantId: string): Promise<FiscalConfiguration> {
+  async list(tenantId: string, includeServiceClassifications = true): Promise<FiscalConfiguration> {
     const [services, taxRules, issuerSettings] = await Promise.all([
-      this.tx.fiscalServiceClassification.findMany({ where: { tenant_id: tenantId }, orderBy: { created_at: "asc" } }),
+      includeServiceClassifications
+        ? this.tx.fiscalServiceClassification.findMany({ where: { tenant_id: tenantId }, orderBy: { created_at: "asc" } })
+        : [],
       this.tx.fiscalTaxRule.findMany({ where: { tenant_id: tenantId }, orderBy: { created_at: "asc" } }),
       this.tx.tenantFiscalSetting.findMany({ where: { tenant_id: tenantId }, orderBy: { created_at: "asc" } }),
     ]);
@@ -62,6 +65,11 @@ export class PrismaFiscalRepository implements FiscalRepository {
   }
 
   async createServiceClassification(input: CreateServiceClassificationInput): Promise<FiscalServiceClassification> {
+    const actor = { tenantId: input.tenantId, userId: input.createdBy };
+    await beforeBranchResourceLockForTests(actor);
+    if (!(await canWriteBranchResourcesInTx(this.tx, actor, [input.branchId ?? null]))) {
+      throw new FiscalError(403, "FORBIDDEN", "branch_scope_forbidden", "The actor cannot change service classifications of this branch.");
+    }
     const duplicate = () => new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "fiscal_service_code_exists", "A non-retired service classification already uses this code.");
     const existing = await this.tx.fiscalServiceClassification.findFirst({
       where: { tenant_id: input.tenantId, service_code: input.serviceCode, status: { not: "RETIRED" } },
@@ -292,8 +300,9 @@ export async function listFiscalConfigurationInTransaction(
   tx: Tx,
   actorTenantId: string,
   businessDay: Date,
+  includeServiceClassifications = true,
 ): Promise<FiscalConfiguration> {
-  const local = await new PrismaFiscalRepository(tx).list(actorTenantId);
+  const local = await new PrismaFiscalRepository(tx).list(actorTenantId, includeServiceClassifications);
   assertTenantRows([...local.serviceClassifications, ...local.taxRules, ...local.issuerSettings], actorTenantId);
   const localOnly: FiscalConfiguration = {
     serviceClassifications: local.serviceClassifications,
@@ -355,8 +364,8 @@ export async function createPrismaFiscalRepository(): Promise<RlsPrismaFiscalRep
   return new RlsPrismaFiscalRepository(prisma);
 }
 
-function mapService(row: ServiceRow): FiscalServiceClassification {
-  return { id: row.id, tenantId: row.tenant_id, branchId: row.branch_id ?? undefined, allBranches: row.branch_id === null, legacyDuplicate: row.legacy_duplicate, serviceCode: row.service_code, nationalServiceCode: row.national_service_code ?? undefined, municipalServiceCode: row.municipal_service_code ?? undefined, cnaeCode: row.cnae_code ?? undefined, description: row.description, isWithheld: row.is_withheld, isCte: row.is_cte, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), createdBy: row.created_by, createdAt: row.created_at };
+export function mapService(row: ServiceRow): FiscalServiceClassification {
+  return { id: row.id, tenantId: row.tenant_id, branchId: row.branch_id ?? undefined, allBranches: row.all_branches, legacyDuplicate: row.legacy_duplicate, serviceCode: row.service_code, nationalServiceCode: row.national_service_code ?? undefined, municipalServiceCode: row.municipal_service_code ?? undefined, serviceMunicipalityCode: row.service_municipality_code ?? undefined, municipalSourceRef: row.municipal_source_ref ?? undefined, approvedBy: row.approved_by ?? undefined, approvedAt: row.approved_at ?? undefined, cnaeCode: row.cnae_code ?? undefined, description: row.description, isWithheld: row.is_withheld, isCte: row.is_cte, status: fiscalStatus(row.status), effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), createdBy: row.created_by, createdAt: row.created_at };
 }
 function mapTaxRule(row: TaxRuleRow): FiscalTaxRule {
   return { id: row.id, tenantId: row.tenant_id, economicGroupId: row.economic_group_id ?? undefined, yardId: row.yard_id ?? undefined, supersedesRuleId: row.supersedes_rule_id ?? undefined, scopeType: taxScope(row.scope_type), taxLevel: taxLevel(row.tax_level), taxCode: row.tax_code, ratePercent: row.rate_percent.toString(), regime: row.regime, incidenceMunicipalityCode: row.incidence_municipality_code ?? undefined, status: fiscalStatus(row.status), legacyDuplicate: row.legacy_duplicate, effectiveFrom: dateText(row.effective_from), effectiveTo: dateText(row.effective_to), source: row.source ?? undefined, approvedBy: row.approved_by ?? undefined, approvedAt: row.approved_at ?? undefined, createdBy: row.created_by, createdAt: row.created_at };

@@ -397,6 +397,22 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredModules: ["finance"],
     tenantOnly: true,
   },
+  // F19 — Configurações → Financeiro: só a chave fiscal, sem a de parâmetros gerais.
+  // A leitura GET /fiscal/configuration aceita também fiscal_documents:read: ligada a esta tela, ela recusaria quem lê as notas
+  // sem administrar o cadastro (Auditoria somada a um perfil do sistema antigo). A permissão da rota decide.
+  {
+    id: "tenant.fiscalConfiguration",
+    label: "Configuração fiscal",
+    description: "Serviço fiscal de cada cobrança por pátio.",
+    path: "/administrator/settings/finance/fiscal",
+    icon: "Receipt",
+    group: "finance",
+    order: 426,
+    status: "implemented",
+    requiredPermissions: ["fiscal_config:manage"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+  },
   {
     id: "finance.payments",
     label: "Pagamentos",
@@ -1406,6 +1422,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/maintenance-orders/odometer-suggestion",
       "GET /api/v1/maintenance-orders/:maintenanceOrderId",
       "PATCH /api/v1/maintenance-orders/:maintenanceOrderId",
+      "POST /api/v1/maintenance-orders/:maintenanceOrderId/workshop",
       "POST /api/v1/maintenance-orders/:maintenanceOrderId/items",
       "PATCH /api/v1/maintenance-orders/:maintenanceOrderId/items/:itemId",
       "DELETE /api/v1/maintenance-orders/:maintenanceOrderId/items/:itemId",

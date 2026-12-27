@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { findVisibleSupplierById } from "../suppliers/supplier.service.js";
 import {
   accountNotLinkedToYardError,
@@ -866,6 +867,51 @@ export class FinancialTitleService {
     return { items: await changes.listByTitle(actor.tenantId, title.id, limit) };
   }
 
+  async classify(actor: FinancialTitleActorContext, financialTitleId: string, body: RawRecord) {
+    const current = await this.getWritable(actor, financialTitleId);
+    assertTitleDirection(actor, "update", current.direction);
+    if (Object.prototype.hasOwnProperty.call(body, "financial_category_id") || Object.prototype.hasOwnProperty.call(body, "financialCategoryId")) {
+      throw new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", "invalid_field", "financial_category_id is not accepted.");
+    }
+    const costCenterId = parseRequiredUuid(body.cost_center_id, "cost_center_id");
+    const originCategoryId = parseRequiredUuid(body.origin_category_id, "origin_category_id");
+    const clientActionId = parseOptionalClientActionId(body.client_action_id);
+    if (!clientActionId) throw clientActionIdRequiredError();
+    const requestHash = createHash("sha256").update(JSON.stringify({ title_id: current.id, cost_center_id: costCenterId, origin_category_id: originCategoryId })).digest("hex");
+    const uow = await this.resolveUow();
+    return uow.run(actor.tenantId, async (ctx) => {
+      const scope = await ctx.lockActorYardScope(actor.userId);
+      if (!canSeeFinancialRow(scope, current.yardId)) throw titleNotFoundError();
+      await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
+      const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, current.id);
+      if (!locked || locked.deletedAt != null || !canSeeFinancialRow(scope, locked.yardId)) throw titleNotFoundError();
+      assertTitleDirection(actor, "update", locked.direction);
+      const existing = await ctx.classificationActions.findByKey(actor.tenantId, actor.userId, clientActionId);
+      if (existing) {
+        if (existing.requestHash !== requestHash) throw clientActionConflictError();
+        return existing;
+      }
+      const valid = ctx.validateClassification ? await ctx.validateClassification(costCenterId, originCategoryId) : {
+        center: await this.classificationResolver.costCenter(actor.tenantId, costCenterId),
+        origin: this.classificationResolver.originCategory ? await this.classificationResolver.originCategory(actor.tenantId, originCategoryId) : false,
+      };
+      if (!valid.center) throw invalidCostCenterReferenceError();
+      if (!valid.origin) throw invalidOriginCategoryReferenceError();
+      const receipt = await ctx.classificationActions.claim({ tenantId: actor.tenantId, actorUserId: actor.userId, clientActionId, requestHash, titleId: locked.id, costCenterId, originCategoryId });
+      if (!receipt) {
+        const previous = await ctx.classificationActions.findByKey(actor.tenantId, actor.userId, clientActionId);
+        if (!previous || previous.requestHash !== requestHash) throw clientActionConflictError();
+        return previous;
+      }
+      const updated = await ctx.titles.update({ tenantId: actor.tenantId, financialTitleId: locked.id, costCenterId, originCategoryId, updatedBy: actor.userId });
+      if (updated.outcome === "not_found") throw titleNotFoundError();
+      if (updated.outcome === "amount_below_paid") throw amountBelowPaidError();
+      if (updated.outcome === "title_has_active_abatement") throw titleHasActiveAbatementError();
+      const changes = updatedChanges(locked, updated.title);
+      if (Object.keys(changes).length) await ctx.titleChanges.record({ tenantId: actor.tenantId, titleId: locked.id, kind: "updated", changes, actorUserId: actor.userId });
+      return receipt;
+    });
+  }
   async update(actor: FinancialTitleActorContext, financialTitleId: string, body: RawRecord): Promise<FinancialTitle> {
     return (await this.updateInternal(actor, financialTitleId, body)).title;
   }

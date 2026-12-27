@@ -8,7 +8,7 @@ import {
   type NfseIssueRequest,
   type NfseIssuerPort,
 } from "./nfse-issuer.port.js";
-import { stableNfseDispatchKey, type FiscalDocument } from "./fiscal-document.types.js";
+import { readMunicipalServiceCode, stableNfseDispatchKey, type FiscalDocument } from "./fiscal-document.types.js";
 
 export const NFSE_DISPATCH_LEASE_MS = 30_000;
 
@@ -52,7 +52,7 @@ export async function dispatchNextPendingNfse(
 }
 
 // Resolução de despacho parado (SENT com lease expirado, ou UNKNOWN): consulta o provedor pela chave estável
-// ANTES de reenviar. Achou ⇒ reconcilia sem reenvio; não achou ⇒ reenvio com a MESMA chave (dedupe no provedor).
+// ANTES de reenviar. Sem código municipal no retrato, a nota pode ser reconciliada por consulta.
 export async function resolveStalledNfseDispatch(
   tenantId: string,
   dependencies: NfseDispatchDependencies,
@@ -68,12 +68,9 @@ export async function resolveStalledNfseDispatch(
   try {
     lookup = await dependencies.issuer.lookup(stableKey);
   } catch (error) {
-    if (error instanceof NfseDispatchClosedError) {
-      await dependencies.repository.releaseLease(tenantId, leased.id, generation);
-      return { documentId: leased.id, outcome: "closed" };
-    }
     const changed = await dependencies.repository.markUnknown(tenantId, leased.id, new Date(), generation);
-    return { documentId: leased.id, outcome: changed ? "unknown" : "already_resolved" };
+    if (!changed) return { documentId: leased.id, outcome: "already_resolved" };
+    return { documentId: leased.id, outcome: error instanceof NfseDispatchClosedError ? "closed" : "unknown" };
   }
   if (lookup.found) {
     if (lookup.rejected) {
@@ -84,11 +81,13 @@ export async function resolveStalledNfseDispatch(
       const changed = await dependencies.repository.markProcessing(tenantId, leased.id, lookup.externalId, new Date(), generation);
       return { documentId: leased.id, outcome: changed ? "resolved-by-lookup" : "already_resolved" };
     }
-    const changed = await dependencies.repository.markUnknown(tenantId, leased.id, new Date(), generation);
-    return { documentId: leased.id, outcome: changed ? "unknown" : "already_resolved" };
   }
-  const outcome = await runDispatch(leased, tenantId, dependencies, now, leaseMs);
-  return { documentId: leased.id, outcome };
+  if (!lookup.found && readMunicipalServiceCode(leased.serviceSnapshot)) {
+    const outcome = await runDispatch(leased, tenantId, dependencies, now, leaseMs);
+    return { documentId: leased.id, outcome };
+  }
+  const changed = await dependencies.repository.markUnknown(tenantId, leased.id, new Date(), generation);
+  return { documentId: leased.id, outcome: changed ? "unknown" : "already_resolved" };
 }
 
 async function runDispatch(

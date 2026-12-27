@@ -7,16 +7,16 @@ import {
 } from "../../../database/rls.js";
 import {
   groupOfTenantOn,
+  membershipBoundaries,
   todayBusinessDate,
   type MemberRow,
-} from "../../subscription-billing/economic-groups/membership.rules.js";
+} from "../../economic-groups/membership.rules.js";
 import { groupProbeClock } from "./group-peer-probe.js";
-import { isLastActiveTenantAdmin } from "./tenant-admin-guard.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-APP-ORG-2S-c (SC, D3-2) — a saída do grupo derruba os acessos na hora. O par `concessao` de Y só
-// vale enquanto Y e o pátio de origem do login (`origin_tenant_id`) estão no MESMO grupo vigente no
-// dia de negócio de São Paulo. A conferência roda no uso (a saída agendada não grava transação no dia
+// vale enquanto Y e a organização de origem do login (`origin_tenant_id`) mantêm o mesmo grupo
+// desde a concessão até o dia de negócio de São Paulo. A conferência roda no uso (a saída agendada não grava transação no dia
 // em que passa a valer), por isso o veredito é lido por requisição, nunca guardado.
 //
 // Import-safe: este módulo NÃO importa `database/prisma.ts` por declaração — o `session-liveness`
@@ -49,7 +49,7 @@ function toMemberRow(row: MembershipDbRow): MemberRow {
 // A conferência roda DENTRO de transações que já têm o GUC da organização corrente (withTenantRls/
 // withTenantRlsBudget/braço de tenant do findMembershipForIdentity); trocar de novo aqui só
 // acrescenta um round-trip ao caminho quente (HD1).
-async function readMembershipRows(
+export async function readMembershipRows(
   tx: Prisma.TransactionClient,
   tenantId: string,
 ): Promise<MemberRow[]> {
@@ -66,18 +66,16 @@ async function readMembershipRows(
 
 // A origem do acesso: a linha `concessao` do registro de criações do par. A origem mora no
 // `origin_tenant_id` gravado pela concessão (S2a); nunca no vínculo de identidade.
-async function readGrantOrigin(
+export async function readGrantOrigin(
   tx: Prisma.TransactionClient,
   tenantId: string,
   userId: string,
-): Promise<string | null> {
-  const row = await tx.userCreationLog.findFirst({
+) {
+  return tx.userCreationLog.findFirst({
     where: { tenant_id: tenantId, user_id: userId, state: "concessao" },
     orderBy: { seq: "desc" },
-    select: { origin_tenant_id: true },
+    select: { origin_tenant_id: true, created_at: true },
   });
-
-  return row?.origin_tenant_id ?? null;
 }
 
 // A conferência pura: o par (tenantId, userId) é um acesso `concessao` cuja origem saiu do grupo?
@@ -95,46 +93,57 @@ export async function isGrantOutsideGroup(
 
   const day = todayBusinessDate(groupProbeClock.now());
 
-  // O grupo do par (GUC já = tenantId) e o da origem (troca de GUC, restaurada ao final).
-  const ownGroup = groupOfTenantOn(await readMembershipRows(tx, tenantId), tenantId, day);
-  const originTenantId = await readGrantOrigin(tx, tenantId, userId);
-
-  let originGroup: string | null = null;
-
-  if (originTenantId !== null && originTenantId !== tenantId) {
-    try {
-      await setTenantRlsContext(tx, originTenantId);
-      originGroup = groupOfTenantOn(await readMembershipRows(tx, originTenantId), originTenantId, day);
-    } finally {
-      await setTenantRlsContext(tx, tenantId);
-    }
-  } else if (originTenantId === tenantId) {
-    originGroup = ownGroup;
-  }
-
-  const inside = ownGroup !== null && ownGroup === originGroup;
-
-  return !inside;
+  const grant = await readGrantOrigin(tx, tenantId, userId);
+  if (!grant?.origin_tenant_id) return true;
+  const ownRows = await readMembershipRows(tx, tenantId);
+  const originRows = await readOriginMembershipRows(tx, tenantId, grant.origin_tenant_id, ownRows);
+  return !grantSharesGroupThrough(tenantId, grant.origin_tenant_id, todayBusinessDate(grant.created_at), day, ownRows, originRows);
 }
 
-// O desfecho da queda, na mesma transação: o usuário de Y fica inativo, as sessões dele caem e a
-// auditoria de Y grava `user.access_ended_group_exit`. Idempotente por construção (updateMany).
-//
-// B-DEVADMUNICO-2412 (P-VOTOS-2512-39) — a queda NÃO pode deixar a organização sem administrador ATIVO.
-// A mesma trava da organização do updateUser (FOR NO KEY UPDATE em `tenants`) põe duas quedas ao mesmo
-// tempo em fila; a conta é a MESMA regra (`last_tenant_admin`, qualquer alcance): se o alvo é o último
-// administrador ativo, a queda é adiada, o usuário segue ativo e devolve `false` para o chamador não
-// encerrar a sessão. Nos demais casos, devolve `true` (caiu agora ou já estava inativo).
+export async function readOriginMembershipRows(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  originTenantId: string,
+  ownRows: MemberRow[],
+): Promise<MemberRow[]> {
+  if (tenantId === originTenantId) return ownRows;
+  try {
+    await setTenantRlsContext(tx, originTenantId);
+    return await readMembershipRows(tx, originTenantId);
+  } finally {
+    await setTenantRlsContext(tx, tenantId);
+  }
+}
+
+function membershipBoundariesSince(grantedOn: string, day: string, ownRows: readonly MemberRow[], originRows: readonly MemberRow[]) {
+  const days = membershipBoundaries([...ownRows, ...originRows], grantedOn < day ? grantedOn : day, day);
+  return days.at(-1) === day ? days : [...days, day];
+}
+
+export function grantSharesGroupThrough(
+  tenantId: string,
+  originTenantId: string,
+  grantedOn: string,
+  day: string,
+  ownRows: readonly MemberRow[],
+  originRows: readonly MemberRow[],
+): boolean {
+  const daysToCheck = membershipBoundariesSince(grantedOn, day, ownRows, originRows);
+  const initialGroup = groupOfTenantOn(ownRows, tenantId, daysToCheck[0]!);
+  return daysToCheck.every((boundary) => {
+    const destinationGroup = groupOfTenantOn(ownRows, tenantId, boundary);
+    const originGroup = groupOfTenantOn(originRows, originTenantId, boundary);
+    if (destinationGroup !== null && destinationGroup !== initialGroup) return false;
+    return destinationGroup !== null && destinationGroup === originGroup;
+  });
+}
+
+// Quem chama já travou o destino. A troca de estado, as sessões e a trilha pertencem ao mesmo tx.
 async function endGrant(
   tx: Prisma.TransactionClient,
   tenantId: string,
   userId: string,
-): Promise<boolean> {
-  await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${tenantId}::uuid FOR NO KEY UPDATE`;
-  if (await isLastActiveTenantAdmin(tx, tenantId, userId)) {
-    return false;
-  }
-
+): Promise<void> {
   const ended = await tx.user.updateMany({
     where: { id: userId, tenant_id: tenantId, status: "active" },
     data: { status: "inactive" },
@@ -146,7 +155,7 @@ async function endGrant(
   });
 
   // A queda se audita uma vez: só quem tirou o usuário de ativo grava a linha (C1-04, J-625).
-  if (ended.count === 0) return true;
+  if (ended.count === 0) return;
 
   const [{ EnterpriseAuditLogService }, { AuditLogRepository }] = await Promise.all([
     import("../audit/audit-log.service.js"),
@@ -163,8 +172,13 @@ async function endGrant(
     outcome: "success",
     severity: "warning",
   });
+}
 
-  return true;
+export async function endMembershipExitGrants(tx: Prisma.TransactionClient, grants: readonly GrantGuardInput[]): Promise<void> {
+  for (const { tenantId, userId } of grants) {
+    await setTenantRlsContext(tx, tenantId);
+    await endGrant(tx, tenantId, userId);
+  }
 }
 
 // A conferência COM desfecho: usada pelos pontos que já têm sessão (sessão viva, active-tenant e
@@ -179,7 +193,10 @@ export async function grantEndedByGroupExit(
     return false;
   }
 
-  return endGrant(tx, input.tenantId, input.userId);
+  await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`;
+  if (!(await isGrantOutsideGroup(tx, input.tenantId, input.userId))) return false;
+  await endGrant(tx, input.tenantId, input.userId);
+  return true;
 }
 
 // A conferência SEM desfecho para o candidato do Entrar (ainda não há sessão): só filtra.

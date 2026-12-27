@@ -11,6 +11,11 @@ export type GroupManagerAccount = {
   readonly userName: string;
 };
 
+export type ManagerAccess = {
+  readonly organizationName: string;
+  readonly status: "done" | "manual_review" | "email_conflict" | "failed";
+};
+
 export type GroupManager = {
   readonly id: string;
   readonly tenantId: string;
@@ -23,6 +28,7 @@ export type GroupManager = {
   readonly revokedBy: string | null;
   readonly revokedAt: Date | null;
   readonly accounts: readonly GroupManagerAccount[];
+  readonly access?: readonly ManagerAccess[];
 };
 
 export type GroupManagerSelection = {
@@ -41,7 +47,8 @@ export type GrantGroupManagerInput = {
 export interface EconomicGroupManagersRepository {
   list(groupId: string, today: string): Promise<GroupManager[] | null>;
   grant(input: GrantGroupManagerInput): Promise<GroupManager>;
-  nominateIfFirst(input: GrantGroupManagerInput, firstPair: { tenantId: string; userId: string }): Promise<void>;
+  nominateIfFirst(input: GrantGroupManagerInput, firstPair: { tenantId: string; userId: string }): Promise<readonly ManagerAccess[] | void>;
+  resumeInitialManagerAccess(groupId: string, today: string): Promise<{ access: readonly ManagerAccess[] }>;
   revoke(groupId: string, managerId: string, actorUserId: string | null): Promise<boolean>;
 }
 
@@ -95,25 +102,55 @@ export class InMemoryEconomicGroupManagersRepository implements EconomicGroupMan
       if (!selection && previous) throw new GroupManagerRepositoryError("already_group_manager");
       if (selection && live.length > 1) throw new GroupManagerRepositoryError("group_manager_origin_ambiguous");
       const accounts = await this.accountsForGroup(groupId, input.today);
-      if (!selection) return this.withAccounts(this.recordInitial(groupId, requireEligibleFirstAccount(accounts), actorUserId), accounts);
+      if (!selection) {
+        const manager = this.withAccounts(this.recordInitial(groupId, requireEligibleFirstAccount(accounts), actorUserId), accounts);
+        return { ...manager, access: this.accessOf(manager, accounts) };
+      }
 
       const origin = accounts.find((row) => row.tenantId === selection.organizationId && row.userId === selection.userId);
       if (!origin || origin.status !== "active" || !origin.organizationWideAdmin) throw new GroupManagerRepositoryError("group_manager_origin_invalid");
       if (previous?.identityId === origin.identityId) throw new GroupManagerRepositoryError("already_group_manager");
       if (previous) this.recordRevocation(previous, actorUserId);
       const current = this.recordGrant(groupId, origin, actorUserId, { reason: selection.reason, previousManagerId: previous?.id ?? null });
-      return this.withAccounts(current, accounts);
+      return { ...this.withAccounts(current, accounts), access: this.accessOf(current, accounts) };
     });
   }
 
-  async nominateIfFirst(input: GrantGroupManagerInput, pair: { tenantId: string; userId: string }): Promise<void> {
-    await this.write(async () => {
+  async nominateIfFirst(input: GrantGroupManagerInput, pair: { tenantId: string; userId: string }): Promise<readonly ManagerAccess[] | void> {
+    return this.write(async () => {
       if (!this.groupExists(input.groupId)) throw new GroupManagerRepositoryError("group_not_found");
       if (this.liveMarks(input.groupId).length > 0) return;
       const accounts = await this.accountsForGroup(input.groupId, input.today);
       const first = firstGroupAccount(accounts);
       if (first?.tenantId !== pair.tenantId || first.userId !== pair.userId) return;
-      this.recordInitial(input.groupId, requireEligibleFirstAccount(accounts), input.actorUserId);
+      const mark = this.recordInitial(input.groupId, requireEligibleFirstAccount(accounts), input.actorUserId);
+      return this.accessOf(mark, accounts);
+    });
+  }
+
+  async resumeInitialManagerAccess(groupId: string, today: string, managerId?: string) {
+    return this.write(async () => {
+      if (!this.groupExists(groupId)) throw new GroupManagerRepositoryError("group_not_found");
+      const liveManagers = this.liveMarks(groupId);
+      if (liveManagers.length > 1) throw new GroupManagerRepositoryError("group_manager_origin_ambiguous");
+      const [manager] = liveManagers;
+      if (!manager) throw new GroupManagerRepositoryError("group_manager_required");
+      if (managerId && manager.id !== managerId) throw new GroupManagerRepositoryError("group_manager_origin_invalid");
+      const accounts = await this.accountsForGroup(groupId, today);
+      const origin = accounts.find((account) => account.tenantId === manager.originTenantId && account.userId === manager.originUserId);
+      if (!origin || origin.identityId !== manager.identityId || origin.status !== "active" || !origin.organizationWideAdmin) {
+        throw new GroupManagerRepositoryError("group_manager_origin_invalid");
+      }
+      return { access: this.accessOf(manager, accounts) };
+    });
+  }
+
+  private accessOf(manager: GroupManager, accounts: readonly GroupAccount[]): ManagerAccess[] {
+    const organizations = new Map(accounts.map((account) => [account.tenantId, account.organizationName]));
+    return [...organizations].map(([tenantId, organizationName]) => {
+      const account = accounts.find((item) => item.tenantId === tenantId && item.identityId === manager.identityId);
+      const status = account ? account.status === "active" && account.organizationWideAdmin ? "done" : "manual_review" : "failed";
+      return { organizationName, status };
     });
   }
 
@@ -179,7 +216,7 @@ export class InMemoryEconomicGroupManagersRepository implements EconomicGroupMan
 export class GroupManagerRepositoryError extends Error {
   constructor(readonly reason:
     | "platform_organization_missing" | "group_not_found" | "already_group_manager" | "group_manager_required"
-    | "group_manager_origin_invalid" | "group_manager_origin_ambiguous" | "group_without_account"
+    | "group_manager_origin_invalid" | "group_manager_origin_ambiguous" | "group_manager_access_incomplete" | "group_without_account"
     | "first_account_inactive" | "first_account_not_admin") {
     super(reason);
     this.name = "GroupManagerRepositoryError";

@@ -8,8 +8,9 @@ import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { JobEnvelope, JobPayload } from "../../infra/jobs/job.types.js";
 import { resolveStoredAttachmentDownload } from "../attachments/attachment.storage.js";
-import { canAccessScopedResource, scopeFromPersistedRows } from "../core-saas/access-scope/user-access-scope.js";
-import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { canAccessLotVehicles } from "./auction-lot-dispatch.scope.js";
 import { PrismaLegacyArchiveReadRepository } from "../legacy-archive/legacy-archive-prisma.repository.js";
 import { LegacyProcessPhotoGateway } from "../legacy-archive/legacy-process-photos.js";
 import { standardizePhoto } from "../owner-portal/photo-standardizer.js";
@@ -39,13 +40,13 @@ type PrepareRow = {
   vehicle_category: string | null; days_in_yard: number; renajud: boolean; photo_refs: string[];
 };
 
-async function loadPrepareSnapshot(client: PrismaClient, tenantId: string, dispatchId: string): Promise<{
+async function loadPrepareSnapshot(client: PrismaClient, tenantId: string, dispatchId: string, accessScopes: UserAccessScopeReader): Promise<{
   version: number; snapshot: LotPackageSnapshot;
 }> {
   return withTenantRls(client, tenantId, async (tx) => {
     // A trava do evento serializa a numeração com os demais preparos e com a inclusão de lotes.
-    const [dispatch] = await tx.$queryRaw<Array<{ event_id: string; version: number; created_by: string }>>`
-      SELECT d.event_id::text, d.version, d.created_by::text
+    const [dispatch] = await tx.$queryRaw<Array<{ event_id: string; version: number; actor_id: string; branch_id: string | null; event_branch_id: string | null }>>`
+      SELECT d.event_id::text, d.version, d.created_by::text AS actor_id, d.branch_id::text, e.branch_id::text AS event_branch_id
         FROM auction_lot_dispatches d
         JOIN auction_events e ON e.tenant_id=d.tenant_id AND e.id=d.event_id
        WHERE d.tenant_id=${tenantId}::uuid AND d.id=${dispatchId}::uuid AND d.status='PREPARING'
@@ -97,7 +98,12 @@ async function loadPrepareSnapshot(client: PrismaClient, tenantId: string, dispa
        ORDER BY CASE WHEN l.lot_number ~ '^[0-9]+$' THEN l.lot_number::numeric END NULLS LAST, l.lot_number, l.id
     `;
     if (!rows.length) throw new Error("lot_prepare_unavailable");
-    const scope = scopeFromPersistedRows(await resolveCanonicalUserAccessScopes(tx, dispatch.created_by, tenantId));
+    const scope = await resolveActorAccessScope(accessScopes, { tenantId, userId: dispatch.actor_id });
+    if (!canAccessScopedResource(scope, { branchId: dispatch.branch_id }) ||
+        !canAccessScopedResource(scope, { branchId: dispatch.event_branch_id }) ||
+        !canAccessLotVehicles(scope, rows.map(row => row.yard_id))) {
+      throw new LotPrepareScopeChanged();
+    }
     return {
       version: dispatch.version,
       snapshot: {
@@ -187,47 +193,90 @@ function createDefaultArtifactStore(): AuctionLotArtifactStore {
   return new LocalAuctionLotArtifactStore(path.resolve(env.CHECKLIST_STORAGE_LOCAL_DIR, env.AUCTION_LOT_ARTIFACT_PREFIX));
 }
 
+class LotPrepareScopeChanged extends Error {
+  constructor() {
+    super("lot_prepare_scope_changed");
+  }
+}
+
+async function failPreparation(client: PrismaClient, tenantId: string, dispatchId: string, reason: string, attempts: number): Promise<void> {
+  await withTenantRls(client, tenantId, (tx) => tx.$executeRaw`
+    WITH failed AS (
+      UPDATE auction_lot_dispatches SET status='FAILED',updated_at=now()
+       WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='PREPARING'
+       RETURNING id
+    )
+    UPDATE auction_lot_dispatch_outboxes o
+       SET status='FAILED',payload=coalesce(o.payload,'{}'::jsonb) ||
+           jsonb_build_object('prepare_error',${reason}::text,'prepare_attempts',${attempts}::int)
+      FROM failed
+     WHERE o.tenant_id=${tenantId}::uuid AND o.dispatch_id=failed.id
+       AND o.event_type='auction.lot_dispatch.created'
+  `);
+}
+
 export function createAuctionLotDispatchPrepareJobHandler(dependencies?: {
-  client: PrismaClient; store: AuctionLotArtifactStore;
+  client: PrismaClient; store: AuctionLotArtifactStore; accessScopes?: UserAccessScopeReader;
 }) {
   return async (payload: JobPayload, job: JobEnvelope): Promise<void> => {
     const tenantId = job.tenantId;
     const dispatchId = typeof payload.dispatch_id === "string" ? payload.dispatch_id : "";
     if (!tenantId || !dispatchId) throw new Error("lot_prepare_job_context_required");
     const client = dependencies?.client ?? (await import("../../database/prisma.js")).prisma;
-    const store = dependencies?.store ?? createDefaultArtifactStore();
-    if (env.NODE_ENV === "production") await store.assertPermanentRetention({ prefix: tenantId });
-    const { version, snapshot } = await loadPrepareSnapshot(client, tenantId, dispatchId);
-    const stagingRoot = path.resolve(env.CHECKLIST_STORAGE_LOCAL_DIR, ".auction-lot-staging");
-    await mkdir(stagingRoot, { recursive: true });
-    const tempDirectory = await mkdtemp(path.join(stagingRoot, "package-"));
-    const filePath = path.join(tempDirectory, "package.zip");
+    const accessScopes = dependencies?.accessScopes ?? new RlsUserAccessScopeRepository(client);
+    let failureReason = "lot_prepare_read_failed";
     try {
-      const legacyPhotos = new LegacyProcessPhotoGateway(new PrismaLegacyArchiveReadRepository(client));
-      const result = await buildLotPackage(
-        snapshot,
-        (ref) => readAndStandardizePhoto(client, tenantId, ref),
-        createWriteStream(filePath, { flags: "wx" }),
-        async function* (processId) {
-          for await (const photo of readLegacyLotPhotos(legacyPhotos, tenantId, processId)) {
-            yield await standardizeLotPhoto(photo);
-          }
-        },
-      );
-      const artifact = await store.put({ tenantId, dispatchId, version, filePath, sha256: result.sha256, bytes: result.bytes });
-      await assertPreparedArtifact(store, { tenantId, ref: artifact.ref }, result.bytes);
-      await withTenantRls(client, tenantId, async (tx) => {
-        const changed = await tx.$executeRaw`
-          UPDATE auction_lot_dispatches
-             SET status='READY',artifact_ref=${artifact.ref},artifact_sha256=${result.sha256},artifact_bytes=${result.bytes},ready_at=now(),updated_at=now()
-           WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='PREPARING'
-        `;
-        if (changed !== 1) throw new Error("lot_prepare_state_changed");
-      });
-    } finally {
-      await rm(tempDirectory, { recursive: true, force: true });
+      const { version, snapshot } = await loadPrepareSnapshot(client, tenantId, dispatchId, accessScopes);
+      failureReason = "lot_prepare_artifact_failed";
+      const store = dependencies?.store ?? createDefaultArtifactStore();
+      if (env.NODE_ENV === "production") await store.assertPermanentRetention({ prefix: tenantId });
+      await writePreparedArtifact(client, store, tenantId, dispatchId, version, snapshot);
+    } catch (error) {
+      const attempts = job.attempts + 1;
+      if (error instanceof LotPrepareScopeChanged) {
+        await failPreparation(client, tenantId, dispatchId, error.message, attempts);
+        return;
+      }
+      if (attempts >= job.maxAttempts) {
+        await failPreparation(client, tenantId, dispatchId, failureReason, attempts);
+      }
+      throw error;
     }
   };
+}
+
+async function writePreparedArtifact(
+  client: PrismaClient, store: AuctionLotArtifactStore, tenantId: string, dispatchId: string, version: number, snapshot: LotPackageSnapshot,
+): Promise<void> {
+  const stagingRoot = path.resolve(env.CHECKLIST_STORAGE_LOCAL_DIR, ".auction-lot-staging");
+  await mkdir(stagingRoot, { recursive: true });
+  const tempDirectory = await mkdtemp(path.join(stagingRoot, "package-"));
+  const filePath = path.join(tempDirectory, "package.zip");
+  try {
+    const legacyPhotos = new LegacyProcessPhotoGateway(new PrismaLegacyArchiveReadRepository(client));
+  const result = await buildLotPackage(
+      snapshot,
+      (ref) => readAndStandardizePhoto(client, tenantId, ref),
+      createWriteStream(filePath, { flags: "wx" }),
+      async function* (processId) {
+        for await (const photo of readLegacyLotPhotos(legacyPhotos, tenantId, processId)) {
+          yield await standardizeLotPhoto(photo);
+        }
+      },
+    );
+    const artifact = await store.put({ tenantId, dispatchId, version, filePath, sha256: result.sha256, bytes: result.bytes });
+    await assertPreparedArtifact(store, { tenantId, ref: artifact.ref }, result.bytes);
+    await withTenantRls(client, tenantId, async (tx) => {
+      const changed = await tx.$executeRaw`
+        UPDATE auction_lot_dispatches
+           SET status='READY',artifact_ref=${artifact.ref},artifact_sha256=${result.sha256},artifact_bytes=${result.bytes},ready_at=now(),updated_at=now()
+         WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='PREPARING'
+      `;
+      if (changed !== 1) throw new Error("lot_prepare_state_changed");
+    });
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
 }
 
 type SendRow = {
@@ -235,6 +284,7 @@ type SendRow = {
   sender_email: string; cc_emails: string[]; subject: string;
   download_id: string; download_hash: string; download_expires_at: Date;
   confirm_id: string; confirm_hash: string; confirm_expires_at: Date;
+  has_withdrawn_lot: boolean;
 };
 
 async function loadSend(client: PrismaClient, tenantId: string, attemptId: string): Promise<SendRow> {
@@ -243,7 +293,10 @@ async function loadSend(client: PrismaClient, tenantId: string, attemptId: strin
       SELECT d.id::text AS dispatch_id,d.recipient_email,d.artifact_ref,a.id::text AS attempt_id,
              a.sender_email,a.cc_emails,a.subject,
              dt.id::text AS download_id,dt.token_hash AS download_hash,dt.expires_at AS download_expires_at,
-             ct.id::text AS confirm_id,ct.token_hash AS confirm_hash,ct.expires_at AS confirm_expires_at
+             ct.id::text AS confirm_id,ct.token_hash AS confirm_hash,ct.expires_at AS confirm_expires_at,
+             EXISTS (SELECT 1 FROM auction_lot_dispatch_items i
+               JOIN auction_lots l ON l.tenant_id=i.tenant_id AND l.id=i.lot_id
+              WHERE i.tenant_id=${tenantId}::uuid AND i.dispatch_id=d.id AND l.withdrawn_at IS NOT NULL) AS has_withdrawn_lot
         FROM auction_lot_dispatch_attempts a
         JOIN auction_lot_dispatches d ON d.tenant_id=a.tenant_id AND d.id=a.dispatch_id
         JOIN auction_lot_dispatch_tokens dt ON dt.tenant_id=a.tenant_id AND dt.attempt_id=a.id AND dt.kind='DOWNLOAD'
@@ -278,6 +331,10 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
     if (!tenantId || !attemptId) throw new Error("lot_send_job_context_required");
     const prisma = dependencies?.client ?? (await import("../../database/prisma.js")).prisma;
     const row = await loadSend(prisma, tenantId, attemptId);
+    if (row.has_withdrawn_lot) {
+      await markOutcome(prisma, tenantId, row, { errorCode: "lot_changed_before_send" });
+      return;
+    }
     const download = await issueLotLink({ tenantId, tokenId: row.download_id, kind: "DOWNLOAD", now: new Date(row.download_expires_at.getTime() - LOT_LINK_TTL_MS) });
     const confirm = await issueLotLink({ tenantId, tokenId: row.confirm_id, kind: "CONFIRM", now: new Date(row.confirm_expires_at.getTime() - LOT_LINK_TTL_MS) });
     if (download.nonceHash !== row.download_hash || confirm.nonceHash !== row.confirm_hash) throw new Error("lot_link_hash_mismatch");

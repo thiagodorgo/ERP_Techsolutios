@@ -1,13 +1,14 @@
-import { Printer, X } from "lucide-react";
+import { FilePlus2, Printer, X } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { Alert, Button, Skeleton } from "../../../../../components/ui";
+import { Alert, Button, Select, Skeleton } from "../../../../../components/ui";
 import { fetchBranchLogoObjectUrl } from "../../../../registry/branches/branches.service";
 import { decodeImageInBrowser, useDecodedLogo, type IssuingLogoState } from "../../../../registry/branches/useIssuingBranch";
-import { EXIT_DOCUMENT_LABELS } from "../../exit-documents.adapter";
-import { ExitDocumentError, registerPrint } from "../../exit-documents.service";
-import type { ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../../exit-documents.types";
+import { EXIT_DOCUMENT_LABELS, isVersionedExitDocument } from "../../exit-documents.adapter";
+import { ExitDocumentError, issueAndPrintExitDocument, registerPrint } from "../../exit-documents.service";
+import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../../exit-documents.types";
+import { formatDateTime } from "../../processes.adapter";
 import { useExitDocumentLoad } from "../../useExitDocuments";
 import { AutorizacaoTransporteDocument } from "./AutorizacaoTransporteDocument";
 import { TermoCondutorDocument } from "./TermoCondutorDocument";
@@ -17,6 +18,9 @@ import { TermoOficinaDocument } from "./TermoOficinaDocument";
 // overlay, mesma folha A4 com `@page`, mesmo logo pela rota autenticada da filial). Fail-closed: o clique em Imprimir
 // registra a impressão no servidor (POST …/prints) e SÓ DEPOIS do 201 chama `window.print()`; sem o registro, o papel
 // não sai. Imprimir fica desabilitado até a carga chegar e o logo estar decidido. Só a folha vai para o papel.
+// B-LEG-M02-12 — os termos do condutor e da oficina saem do RETRATO que o servidor guarda ao emitir. Já emitido, a folha
+// abre com o retrato e "Imprimir" repete esse retrato; "Emitir de novo" guarda outro, com os dados de hoje. Ainda não
+// emitido, a folha é uma prévia. `window.print()` só corre com o retrato devolvido pelo servidor já desenhado.
 const overlay: CSSProperties = { position: "fixed", inset: 0, background: "rgba(15,23,42,.5)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 24, overflow: "auto", zIndex: 60 };
 const sheet: CSSProperties = { background: "var(--color-neutral-0)", borderRadius: 12, width: "min(760px, 100%)", boxShadow: "0 20px 45px rgba(15,23,42,.25)" };
 const header: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 20px", borderBottom: "1px solid var(--border-subtle)" };
@@ -35,18 +39,23 @@ const PRINT_STYLE = `@media screen {
   .exit-document-noprint { display: none !important; }
 }`;
 
-/** Filial cujo logo o documento indica; sem logo ou sem filial, não há imagem a buscar. */
-function logoBranchId(payload: ExitDocumentPayload): string | null {
-  return payload.print.letterhead.hasLogo && payload.print.letterhead.branchId ? payload.print.letterhead.branchId : null;
+function logoSource(payload: ExitDocumentPayload): string | null {
+  const { branchId, hasLogo, logoAttachmentId } = payload.print.letterhead;
+  if (isVersionedExitDocument(payload.documentType) && logoAttachmentId !== undefined) {
+    return logoAttachmentId ? `${branchId ?? ""}:${logoAttachmentId}` : null;
+  }
+  return hasLogo && branchId ? branchId : null;
 }
 
 async function loadLogo(
   context: ExitDocumentsApiContext,
-  branchId: string,
+  source: string,
 ): Promise<Extract<IssuingLogoState, { status: "ready" | "unavailable" }>> {
+  const [branchId, attachmentId] = source.split(":", 2);
+  if (!branchId) return { status: "unavailable" };
   let createdUrl: string | null = null;
   try {
-    const logoUrl = await fetchBranchLogoObjectUrl(context, branchId);
+    const logoUrl = await fetchBranchLogoObjectUrl(context, branchId, attachmentId);
     createdUrl = logoUrl;
     await decodeImageInBrowser(logoUrl);
     return { status: "ready", logoUrl };
@@ -79,29 +88,60 @@ export function ExitDocumentPrint({
   readonly onPrinted?: (record: ExitDocumentPrintRecord) => void;
 }) {
   const { load, retry } = useExitDocumentLoad(context, processId, documentType);
-  const payload = load.status === "ready" ? load.payload : null;
-  const logo = useDecodedLogo(context, payload ? logoBranchId(payload) : null, loadLogo);
+  const versioned = isVersionedExitDocument(documentType);
+  const [returned, setReturned] = useState<readonly ExitDocumentIssue[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [pendingPrint, setPendingPrint] = useState<ExitDocumentPrintRecord | null>(null);
+  const loadedIssues = load.status === "ready" ? load.issues : [];
+  // O retrato devolvido pelo servidor vale sobre o que a lista trouxe: na reimpressão ele é a última versão do termo.
+  const issues = [
+    ...returned.filter((issue) => !loadedIssues.some((item) => item.documentId === issue.documentId)),
+    ...loadedIssues.map((issue) => returned.find((item) => item.documentId === issue.documentId) ?? issue),
+  ];
+  const current = issues.find((issue) => issue.documentId === selectedId) ?? issues[0] ?? null;
+  const payload = load.status === "ready" ? (current?.payload ?? load.payload) : null;
+  const logo = useDecodedLogo(context, payload ? logoSource(payload) : null, loadLogo);
   const [registering, setRegistering] = useState(false);
   const [registerError, setRegisterError] = useState<string | null>(null);
-  const printReady = payload !== null && logo.status !== "loading" && !registering;
+  const logoSettled = logo.status !== "loading";
+  const printReady = payload !== null && logoSettled && !registering && pendingPrint === null;
   const label = EXIT_DOCUMENT_LABELS[documentType];
 
-  async function handlePrint() {
+  // O retrato devolvido já está na folha e o logo dele está decidido: só agora o papel sai.
+  useEffect(() => {
+    if (!pendingPrint || !logoSettled) return;
+    setPendingPrint(null);
+    window.print();
+    onPrinted?.(pendingPrint);
+  }, [pendingPrint, logoSettled, onPrinted]);
+
+  async function handlePrint(reissue = false) {
     if (!context) return;
     setRegisterError(null);
     setRegistering(true);
     let record: ExitDocumentPrintRecord;
     try {
-      record = await registerPrint(context, processId, documentType);
+      if (isVersionedExitDocument(documentType)) {
+        const issued = await issueAndPrintExitDocument(context, processId, documentType, reissue ? undefined : current?.documentId);
+        setReturned((list) => [issued.issue, ...list.filter((issue) => issue.documentId !== issued.issue.documentId)]);
+        setSelectedId(issued.issue.documentId);
+        record = issued.record;
+      } else {
+        record = await registerPrint(context, processId, documentType);
+      }
     } catch (error) {
       setRegistering(false);
       setRegisterError(error instanceof ExitDocumentError ? error.message : "Não foi possível registrar a impressão. Tente de novo.");
+      // Sem resposta, a emissão pode ter sido guardada: relê antes de oferecer outra.
+      if (versioned && !(error instanceof ExitDocumentError && error.status >= 400 && error.status < 500)) retry();
       return;
     }
     setRegistering(false);
-    window.print();
-    onPrinted?.(record);
+    setPendingPrint(record);
   }
+
+  const preview = versioned && payload !== null && current === null;
+  const printAction = preview ? "Emitir e imprimir" : "Imprimir";
 
   return (
     <div style={overlay} role="presentation">
@@ -113,8 +153,13 @@ export function ExitDocumentPrint({
             <p style={{ fontSize: 12, color: "var(--color-status-draft)", margin: "2px 0 0" }}>Documento de saída do veículo</p>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <Button type="button" variant="secondary" size="sm" onClick={() => void handlePrint()} disabled={!printReady} aria-label={`Imprimir ${label.toLowerCase()}`}>
-              <Printer size={14} aria-hidden /> {registering ? "Registrando…" : printReady ? "Imprimir" : "Preparando…"}
+            {current ? (
+              <Button type="button" variant="ghost" size="sm" onClick={() => void handlePrint(true)} disabled={!printReady} aria-label={`Emitir de novo ${label.toLowerCase()}`}>
+                <FilePlus2 size={14} aria-hidden /> Emitir de novo
+              </Button>
+            ) : null}
+            <Button type="button" variant="secondary" size="sm" onClick={() => void handlePrint()} disabled={!printReady} aria-label={`${printAction} ${label.toLowerCase()}`}>
+              <Printer size={14} aria-hidden /> {registering ? "Registrando…" : printReady ? printAction : "Preparando…"}
             </Button>
             <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Fechar documento">
               <X size={14} aria-hidden />
@@ -150,6 +195,38 @@ export function ExitDocumentPrint({
               <Alert title="A impressão não foi registrada" tone="danger">
                 {registerError} O documento não foi impresso.
               </Alert>
+            </div>
+          ) : null}
+          {versioned && payload?.print.letterhead.logoAttachmentId && logo.status === "unavailable" ? (
+            <div className="exit-document-noprint">
+              <Alert title="Não foi possível carregar o logo guardado" tone="warning">
+                O documento pode ser impresso sem o logo.
+              </Alert>
+            </div>
+          ) : null}
+          {preview ? (
+            <div className="exit-document-noprint">
+              <Alert title="Prévia, ainda não emitida">
+                A folha mostra os dados de hoje. Ao emitir, eles ficam guardados neste termo e não mudam mais.
+              </Alert>
+            </div>
+          ) : null}
+          {current ? (
+            <div className="exit-document-noprint">
+              <Alert title={`Emitido em ${formatDateTime(current.issuedAt)}`}>
+                A folha repete os dados guardados nessa emissão, mesmo que o cadastro tenha mudado. Para usar os dados de hoje, emita de novo.
+              </Alert>
+            </div>
+          ) : null}
+          {current && issues.length > 1 ? (
+            <div className="exit-document-noprint">
+              <Select label="Emissão" value={current.documentId} disabled={!printReady} onChange={(event) => setSelectedId(event.target.value)}>
+                {issues.map((issue) => (
+                  <option key={issue.documentId} value={issue.documentId}>
+                    {formatDateTime(issue.issuedAt)}
+                  </option>
+                ))}
+              </Select>
             </div>
           ) : null}
           {payload ? (

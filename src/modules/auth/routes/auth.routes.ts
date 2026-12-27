@@ -44,6 +44,7 @@ import type { LocalAuthLoginResult } from "../types/auth.types.js";
 import type { verifyPassword } from "../services/password.service.js";
 import type { ICoreSaasService } from "../../core-saas/services/core-saas-service.interface.js";
 import { publishAuditLogCreated } from "../../core-saas/audit/audit-log.service.js";
+import { grantEndedByGroupExit } from "../../core-saas/services/grant-group-guard.js";
 import { CoreSaasError } from "../../core-saas/types/core-saas.types.js";
 import {
   createPersistentRbacContextMiddleware,
@@ -240,16 +241,22 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   // Abre a sessão DENTRO da unidade travada do 2º fator (`tx`): ela nasce junto com o consumo do passe ou não nasce.
   const secondFactorSessionOpener = async (request: Request): Promise<SecondFactorSessionOpener<SecondFactorSession>> => {
     const sessions = await resolveSessionService();
-    return async (pair, method, tx) => ({
-      pair,
-      login: await (tx ? sessions.within(tx) : sessions).createSession({
-        tenant_id: pair.tenant.id,
-        user_id: pair.user.id,
-        user_agent: readHeader(request.headers["user-agent"]),
-        ip_address: request.ip,
-        second_factor_method: method,
-      }),
-    });
+    return async (pair, method, tx) => {
+      if (tx && (await grantEndedByGroupExit(tx, { tenantId: pair.tenant.id, userId: pair.user.id }))) {
+        // A sessão, o consumo do desafio e a auditoria de sucesso compartilham a transação.
+        throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+      }
+      return {
+        pair,
+        login: await (tx ? sessions.within(tx) : sessions).createSession({
+          tenant_id: pair.tenant.id,
+          user_id: pair.user.id,
+          user_agent: readHeader(request.headers["user-agent"]),
+          ip_address: request.ip,
+          second_factor_method: method,
+        }),
+      };
+    };
   };
 
   const sendCompletedSecondFactorLogin = async (input: {
@@ -1208,12 +1215,21 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
             response.status(403).json({ error: { code: "FORBIDDEN", reason: "target_not_manageable", message: "The target user is outside the actor's access scope." } });
             return;
           }
-          await accountSecurity.resendInvitation(actor.tenantId, targetUserId, actor.userId);
+          await accountSecurity.resendInvitation(actor.tenantId, targetUserId, actor.userId, actor);
         } else {
+          if (env.CORE_SAAS_PERSISTENCE === "prisma") throw new AccountSecurityError("account_security_unavailable", 503);
           await accountSecurity.issueInvitation(actor.tenantId, targetUserId, actor.userId);
         }
         response.status(202).json({ data: { accepted: true } });
       } catch (error) {
+        if (error instanceof CoreSaasError && error.statusCode === 404 && error.reason === "user_not_found") {
+          response.status(404).json({ error: { code: "NOT_FOUND", reason: "user_not_found", message: "User was not found for this organization." } });
+          return;
+        }
+        if (error instanceof CoreSaasError && error.reason === "target_not_manageable") {
+          sendRouteError(response, error);
+          return;
+        }
         sendAccountSecurityError(response, error);
       }
     },

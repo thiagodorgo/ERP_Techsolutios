@@ -182,7 +182,7 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
     case "release_freeze_retroactive":
       return "Não é possível congelar o total antes do fim do último período de diária já acumulado.";
     case "release_renajud_active":
-      return "Veículo com Renajud ativo não pode ser liberado. Dê baixa na restrição, siga pela entrega do leilão ou registre a saída por ordem judicial.";
+      return "Veículo com Renajud ativo não pode ser liberado. Encerre a restrição em Restrições legais, na ficha do veículo, ou peça a quem tem essa permissão.";
     // Gate de consumação (salto B) — 5 reasons DISTINTOS (ordem de guardReleaseGate)
     case "release_reconciliation_pending":
       return "Reconcilie as diárias acumuladas além do congelamento antes de consumar a liberação.";
@@ -300,6 +300,47 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
       if (status === 404) return "Recurso da liberação não encontrado. Recarregue o dossiê.";
       if (status === 409) return "O estado do processo mudou. Recarregue o dossiê e tente novamente.";
       return "Não foi possível concluir a ação de liberação.";
+  }
+}
+
+// B-LEG-M09-05 (P-M09-05-TELA-POS-SAIDA) — as recusas de revogar DEPOIS da saída. As de texto e as que valem igual antes da
+// saída seguem a tabela acima; aqui ficam as que ali falam de liberação em andamento, e as da abertura do retorno.
+export function exitRevocationErrorMessage(reason: string | null | undefined, status?: number): string {
+  switch (reason) {
+    case "return_process_forbidden":
+      return "Revogar a saída abre um processo de retorno, e o seu perfil não pode abrir processos. Peça a quem pode.";
+    case "process_not_found":
+    case "not_found":
+      return "Este processo não foi encontrado nos pátios em que você trabalha.";
+    case "release_not_found":
+      return "Não há saída autorizada registrada neste processo para revogar.";
+    case "release_authority_missing":
+    case "release_authority_decision_missing":
+      return "Esta saída não tem uma autorização registrada para revogar.";
+    case "release_authority_self_revert":
+      return "Quem autorizou a saída não pode revogá-la. Peça a outra pessoa com essa permissão.";
+    case "release_already_revoked":
+      return "A autorização desta saída já foi revogada.";
+    case "reentry_origin_already_reentered":
+      return "Este veículo já tem um processo de retorno aberto. Nada foi mudado.";
+    case "reentry_origin_not_exited":
+    case "reentry_origin_exit_missing":
+      return "Não foi possível confirmar a data da saída deste veículo. Nada foi mudado.";
+    case "reentry_yard_timezone_missing":
+      return "O pátio deste veículo está sem fuso horário no cadastro. Peça ao administrador para completar e tente de novo.";
+    case "invalid_client_action_id":
+      return "Não foi possível identificar este envio. Recarregue a página e tente de novo.";
+    case "revert_client_action_payload_mismatch":
+    case "reentry_client_action_payload_mismatch":
+      return "Este pedido já foi registrado com outro texto. Recarregue a página para ver o que vale.";
+    case "actor_required":
+      return "A sua sessão terminou. Entre de novo para revogar a saída.";
+    case "screen_permission_required":
+      return SCREEN_OPERATION_DENIED_MESSAGE;
+    default:
+      if (status === 401) return "A sua sessão terminou. Entre de novo para revogar a saída.";
+      if (status === 403) return "Você não tem permissão para revogar a saída deste veículo.";
+      return releaseActionErrorMessage(reason, status);
   }
 }
 
@@ -890,9 +931,10 @@ function receiptText(input: Record<string, unknown> | undefined, key: string): s
   return value;
 }
 
-function receiptMoney(input: Record<string, unknown>, key: string): string {
+function receiptMoney(input: Record<string, unknown>, key: string, signed = false): string {
   const value = receiptText(input, key);
-  if (!RECEIPT_MONEY.test(value)) throw new ReceiptContractError();
+  const magnitude = signed && value.startsWith("-") ? value.slice(1) : value;
+  if (!RECEIPT_MONEY.test(magnitude)) throw new ReceiptContractError();
   return value;
 }
 
@@ -976,16 +1018,19 @@ export function adaptSettlementReceipt(response: unknown): SettlementReceipt {
     lines: data.lines.map((raw) => {
       const line = readRecord(raw);
       if (!line) throw new ReceiptContractError();
+      const chargeId = receiptText(line, "chargeId");
+      const kind = optional(line, "kind") ?? undefined;
+      const amount = receiptMoney(line, "amount", kind === "ADJUSTMENT");
       return {
-        key: receiptText(line, "chargeId"),
-        kind: optional(line, "kind") ?? undefined,
+        key: amount.startsWith("-") ? `${chargeId}:credit` : chargeId,
+        kind,
         kindLabel: receiptText(line, "kindLabel"),
         description: optional(line, "description"),
         refDate: optional(line, "refDate"),
         quantity: optional(line, "quantity"),
         quantityCap: optional(line, "quantityCap"),
         unitAmount: optional(line, "unitAmount"),
-        amount: receiptMoney(line, "amount"),
+        amount,
       };
     }),
     reversedAt: reversal ? receiptInstant(reversal, "reversedAt") : null,

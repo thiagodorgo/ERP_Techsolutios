@@ -306,7 +306,7 @@ if (!connectionString) {
       },
     };
     const service = new ExternalLookupService(repository, provider, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] }, () => new Date("2026-12-03T15:00:00.000Z"));
-    await service.configureDailyLimit(actor, userA, 1);
+    await repository.setDailyLimit(tenantA, userA, 1, userA);
     await assert.rejects(() => service.lookupOwner(actor, processA),
       (error: unknown) => error instanceof ExternalLookupError && error.statusCode === 503 && error.code === "EXTERNAL_LOOKUP_UNAVAILABLE" && error.reason === "provider_unavailable");
     assert.equal(await usedCount(tenantA, userA, "2026-12-03"), 0, "a cota voltou no dia CONGELADO da reserva");

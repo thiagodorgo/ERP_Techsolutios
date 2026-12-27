@@ -166,7 +166,7 @@ test("T-F05b-gravação: concessão retirada durante a fotografia impede todos o
 });
 
 
-test("T-F05b-app: a lista e o saldo respeitam o pátio e a gravação mantém o alcance de edição", async () => {
+test("T-F05b-app: lista, saldo e montagem respeitam o alcance do pátio", async () => {
   const [{ app }, { seedEligibleProcess }, { getMemoryImpoundRepositoryForTests },
     { getMemoryAuctionEventRepositoryForTests }, { getMemoryUserAccessScopeStoreForTests },
     { getMemoryBranchRepositoryForTests }, { getMemoryYardRepositoryForTests }] = await Promise.all([
@@ -237,9 +237,9 @@ test("T-F05b-app: a lista e o saldo respeitam o pátio e a gravação mantém o 
     assert.equal(whole.status, 200, JSON.stringify(whole.body));
     assert.equal(whole.body.total, 2);
     assert.deepEqual(new Set(whole.body.items.map((item: { process_id: string }) => item.process_id)), new Set([ownId, foreignId]));
-    const denied = await request(yardActor, "lots", { process_id: ownId });
-    assert.equal(denied.status, 403);
-    assert.equal(denied.body.error.reason, "branch_scope_forbidden");
+    const denied = await request(yardActor, "lots", { process_ids: [ownId, foreignId] });
+    assert.equal(denied.status, 404);
+    assert.equal(denied.body.error.reason, "process_not_found");
     assert.equal((await repo.listLots(tenantId, event.id, 0, 10)).total, 0);
     const mixed = await request(branchActor, "lots", { process_ids: [ownId, foreignId] }, branchEvent.id);
     assert.equal(mixed.status, 404, JSON.stringify(mixed.body));

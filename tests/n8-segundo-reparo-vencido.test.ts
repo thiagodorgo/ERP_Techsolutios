@@ -46,7 +46,12 @@ test("duas obrigações preservam a primeira marca e dois avisos, inclusive na r
 });
 
 test("erro diferente com mensagem igual ao motivo do conflito continua sendo falha", async () => {
-  const error = new NotificationError(409, "OTHER", "other", "repair_presentation_notice_conflict");
+  const error = new NotificationError(409, "NOTIFICATION_CONFLICT", "other", "repair_presentation_notice_conflict");
+  await assert.rejects(setup(error).service.markOverdueTenant("tenant", now), error);
+});
+
+test("outro código com o motivo do conflito continua sendo falha", async () => {
+  const error = new NotificationError(409, "OTHER", "repair_presentation_notice_conflict", "mensagem variável");
   await assert.rejects(setup(error).service.markOverdueTenant("tenant", now), error);
 });
 

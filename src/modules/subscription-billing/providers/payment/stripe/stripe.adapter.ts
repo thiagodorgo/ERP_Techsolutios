@@ -1,6 +1,7 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 import {
+  BillingHttpError,
   ProviderNotConfiguredError,
   ProviderRateLimitedError,
   ProviderUnavailableError,
@@ -18,7 +19,10 @@ import type {
   ExternalChargeCandidate,
   PaymentMethod,
   PaymentProviderPort,
+  PatioChargeLookupContext,
   ProviderDescription,
+  ProviderDisputeMovement,
+  ProviderRefundFact,
   RegisterWebhookInput,
   RegisterWebhookResult,
   VerifyWebhookInput,
@@ -39,10 +43,30 @@ import { stripeStatusToOurs } from "./stripe.state-map.js";
 export type StripeSecretKind = "api_token" | "webhook_secret";
 export type StripeSecretReader = (kind: StripeSecretKind) => Promise<string | null>;
 
-type StripeBalanceTransaction = { readonly fee?: number; readonly currency?: string };
+type StripeBalanceTransaction = {
+  readonly id?: string;
+  readonly source?: string;
+  readonly fee?: number;
+  readonly currency?: string;
+  readonly amount?: number;
+  readonly created?: number;
+};
 
 type StripeCharge = {
+  readonly id?: string;
+  readonly payment_intent?: string;
+  readonly currency?: string;
+  readonly amount_captured?: number;
   readonly amount_refunded?: number;
+  readonly captured?: boolean;
+  readonly paid?: boolean;
+  readonly disputed?: boolean;
+  readonly created?: number;
+  readonly metadata?: Readonly<Record<string, string>>;
+  readonly payment_method_details?: {
+    readonly type?: string;
+    readonly card?: { readonly multicapture?: { readonly status?: string } };
+  };
   /** Nulo enquanto a captura assíncrona ainda não gerou a movimentação de saldo. */
   readonly balance_transaction?: string | StripeBalanceTransaction | null;
 };
@@ -58,6 +82,39 @@ type StripeIntent = {
   readonly metadata?: Readonly<Record<string, string>>;
   /** Nulo até a primeira tentativa de confirmação; id quando não expandido. */
   readonly latest_charge?: string | StripeCharge | null;
+};
+
+type StripeRefund = {
+  readonly id?: string;
+  readonly payment_intent?: string;
+  readonly charge?: string;
+  readonly currency?: string;
+  readonly amount?: number;
+  readonly status?: string;
+  readonly balance_transaction?: string | StripeBalanceTransaction | null;
+};
+
+type StripeDispute = {
+  readonly id?: string;
+  readonly created?: number;
+  readonly payment_intent?: string;
+  readonly charge?: string;
+  readonly currency?: string;
+  readonly amount?: number;
+  readonly status?: string;
+  readonly balance_transactions?: readonly (string | StripeBalanceTransaction)[];
+};
+
+type StripeEvent = {
+  readonly id?: string;
+  readonly type?: string;
+  readonly created?: number;
+  readonly account?: string;
+  readonly livemode?: boolean;
+  readonly data?: {
+    readonly object?: Partial<StripeIntent> & StripeCharge & Pick<StripeDispute, "charge">;
+    readonly previous_attributes?: { readonly amount_captured?: number };
+  };
 };
 
 type CheckoutSession = {
@@ -90,6 +147,33 @@ function checkoutStatus(session: CheckoutSession): ChargeStatus {
 }
 
 type StripeList = { readonly data?: readonly StripeIntent[]; readonly has_more?: boolean };
+
+function isResourceId(value: unknown, prefix: string): value is string {
+  return typeof value === "string" && value.startsWith(prefix) &&
+    /^[a-zA-Z0-9_-]+$/.test(value.slice(prefix.length));
+}
+
+function isDisputeEvent(event: StripeEvent): boolean {
+  return event.type === "charge.dispute.created" || event.type === "charge.dispute.closed" ||
+    event.type === "charge.dispute.updated" || event.type === "charge.dispute.funds_withdrawn" ||
+    event.type === "charge.dispute.funds_reinstated";
+}
+
+function isPatioAdjustmentEvent(event: StripeEvent): boolean {
+  return event.type === "charge.refunded" || isDisputeEvent(event);
+}
+
+function captureMovementIdFromEvent(event: StripeEvent): string | undefined {
+  if (event.type === "payment_intent.succeeded") return undefined;
+  const movement = event.data?.object?.balance_transaction;
+  return typeof movement === "string" ? movement : movement?.id;
+}
+
+function timestampOf(seconds: unknown): string | undefined {
+  if (!isPositiveCents(seconds)) return undefined;
+  const instant = new Date(seconds * 1000);
+  return Number.isFinite(instant.getTime()) ? instant.toISOString() : undefined;
+}
 
 function isPositiveCents(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0;
@@ -223,7 +307,8 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     return session;
   }
 
-  async getCharge(chargeId: string): Promise<ChargeLookup> {
+  async getCharge(chargeId: string, patio?: PatioChargeLookupContext): Promise<ChargeLookup> {
+    if (patio) return this.lookupPatioCharge(chargeId, patio);
     if (chargeId.startsWith("cs_")) {
       const session = await this.session(chargeId);
       const status = checkoutStatus(session);
@@ -240,6 +325,397 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       headers: await this.authHeaders(),
     });
     return this.lookupIntent(intent, { id: intent.id, status: intent.status ?? "unknown" });
+  }
+
+  private async lookupPatioCharge(resourceId: string, patio: PatioChargeLookupContext): Promise<ChargeLookup> {
+    const pending: ChargeLookup = { status: "pending", raw: {} };
+    const session = resourceId.startsWith("cs_") ? await this.session(resourceId) : undefined;
+    const providerIntentId = session
+      ? typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id
+      : resourceId;
+    if (!isResourceId(providerIntentId, "pi_") || !patio.externalReference.startsWith("patio:") ||
+        (session && (session.currency !== "brl" || session.metadata?.external_reference !== patio.externalReference))) return pending;
+
+    const headers = await this.authHeaders();
+    const intent = await this.call<StripeIntent>({
+      op: "getCharge", method: "GET",
+      path: `/payment_intents/${pathId(providerIntentId)}?expand[]=latest_charge.balance_transaction`,
+      headers,
+    });
+    if (intent.id !== providerIntentId || intent.currency !== "brl" ||
+        (session && session.amount_total !== intent.amount)) return pending;
+
+    const event = await this.lookupPatioEvent(patio.externalEventId, headers);
+    if (!event) return pending;
+    const adjustmentEvent = isPatioAdjustmentEvent(event);
+    const binding = adjustmentEvent ? await this.lookupAdjustmentBinding(event, headers, intent) : undefined;
+    const checkout = binding?.session ?? session ?? (intent.metadata?.external_reference
+      ? undefined : await this.lookupPatioSession(intent, headers));
+    const reference = binding?.reference ?? intent.metadata?.external_reference ?? checkout?.metadata?.external_reference;
+    if (reference !== patio.externalReference) return pending;
+
+    const raw = {
+      id: resourceId, externalReference: reference, providerIntentId,
+      ...(checkout ? { providerSessionId: checkout.id } : {}),
+      ledgerReference: checkout?.metadata?.ledger_reference ?? intent.metadata?.ledger_reference,
+    };
+    if (intent.amount_received === 0 && !binding) return { status: "pending", paidCents: 0, raw };
+
+    const latest = intent.latest_charge;
+    const latestId = typeof latest === "string" ? latest : latest?.id;
+    const eventChargeId = this.captureEventChargeId(event, intent.id);
+    if (!binding && !eventChargeId) return pending;
+    const charge = binding?.charge ?? (eventChargeId && eventChargeId !== latestId
+      ? await this.readStripeCharge(eventChargeId, headers)
+      : typeof latest === "string" ? await this.readStripeCharge(latest, headers) : latest);
+    if (!isPositiveCents(intent.amount_received) || !charge || !isResourceId(charge.id, "ch_") ||
+        charge.payment_intent !== providerIntentId || charge.currency !== intent.currency ||
+        charge.captured !== true || charge.paid !== true || !isPositiveCents(charge.amount_captured) ||
+        charge.amount_captured > intent.amount_received ||
+        (!binding && charge.id === latestId && charge.amount_captured !== intent.amount_received) ||
+        charge.payment_method_details?.card?.multicapture?.status === "available") return pending;
+
+    const { amount_refunded: refundedCents, disputed } = charge;
+    if (refundedCents === undefined || !Number.isSafeInteger(refundedCents) || refundedCents < 0 ||
+        refundedCents > charge.amount_captured || typeof disputed !== "boolean" ||
+        (event.type === "charge.refunded" && (refundedCents === 0 ||
+          (event.data?.object?.amount_refunded ?? 0) > refundedCents))) {
+      throw new ProviderValidationError("Stripe charge adjustment values could not be confirmed.");
+    }
+    const refunds = refundedCents > 0 ? await this.lookupRefunds(charge.id, intent.id, refundedCents, headers) : [];
+    const dispute = binding?.dispute ?? (disputed ? await this.lookupChargeDispute(charge.id, headers) : undefined);
+    const disputeFacts = dispute ? await this.lookupDisputeFacts(dispute, charge, headers) : undefined;
+    if (disputeFacts && refunds.length > 0) {
+      // Mesma ordem de competência e chave dos fatos usada pelo consumidor financeiro.
+      const movements = [
+        ...refunds.map(refund => ({ at: refund.refundedAt, key: refund.refundId, delta: -refund.amountCents })),
+        ...disputeFacts.disputeMovements.map(movement => ({
+          at: movement.occurredAt, key: movement.movementId,
+          delta: movement.kind === "credit" ? movement.amountCents : -movement.amountCents,
+        })),
+      ].sort((left, right) => left.at.localeCompare(right.at) || left.key.localeCompare(right.key));
+      let remaining = charge.amount_captured;
+      for (const { delta } of movements) {
+        remaining += delta;
+        if (remaining < 0 || remaining > charge.amount_captured) {
+          throw new ProviderValidationError("Stripe charge adjustments exceed the confirmed capture balance.");
+        }
+      }
+    }
+    const adjustmentPending = refundedCents > 0 || disputeFacts !== undefined;
+    const capture = this.captureEvidence(event, patio, intent, charge);
+    if (!adjustmentPending && (!capture || intent.status !== "succeeded")) return pending;
+
+    const fullCapture = capture?.capturedCents === charge.amount_captured && capture.previousCapturedCents === undefined;
+    // Para um incremento, a associação precisa vir da fotografia do evento, não do acumulado atual.
+    const eventMovementId = !adjustmentEvent && capture ? captureMovementIdFromEvent(event) : undefined;
+    const specific = isResourceId(eventMovementId, "txn_") && capture && !fullCapture;
+    const transaction = specific
+      ? await this.lookupCaptureMovement({ ...charge, balance_transaction: eventMovementId }, headers)
+      : fullCapture || adjustmentEvent ? await this.lookupCaptureMovement(charge, headers) : undefined;
+    const increment = capture && capture.capturedCents - (capture.previousCapturedCents ?? 0);
+    const feeMovementId = isResourceId(transaction?.id, "txn_") && transaction.source === charge.id &&
+      transaction.currency === "brl" && (specific ? transaction.amount === increment :
+        fullCapture ? transaction.amount === undefined || transaction.amount === charge.amount_captured :
+          transaction.amount === charge.amount_captured)
+      ? transaction.id : undefined;
+    const providerFeeCents = feeMovementId && transaction ? feeCentsOf(transaction) : undefined;
+    const paidAt = capture?.paidAt ?? (adjustmentEvent && feeMovementId ? timestampOf(transaction?.created) : undefined);
+    const status = disputeFacts?.disputeResult === "lost" ? "charged_back"
+      : disputeFacts?.open ? "chargeback_disputed"
+      : refundedCents === charge.amount_captured ? "refunded"
+      : refundedCents > 0 ? "partially_refunded"
+      : stripeStatusToOurs(intent.status ?? "");
+    return {
+      status,
+      paidCents: adjustmentPending ? charge.amount_captured : capture?.capturedCents,
+      refundedCents,
+      refunds,
+      disputed,
+      ...(disputeFacts ? {
+        disputeId: disputeFacts.disputeId, disputedCents: disputeFacts.disputedCents, disputedAt: disputeFacts.disputedAt,
+        disputeResult: disputeFacts.disputeResult, disputeMovements: disputeFacts.disputeMovements,
+      } : {}),
+      ...(paidAt ? { paidAt } : {}),
+      ...(providerFeeCents === undefined ? {} : { providerFeeCents }),
+      raw: {
+        ...raw, providerChargeId: charge.id, method: charge.payment_method_details?.type, feeMovementId,
+        ...(capture?.previousCapturedCents === undefined ? {} : { previousCapturedCents: capture.previousCapturedCents }),
+        ...(adjustmentPending && capture ? { capturedOnEventCents: capture.capturedCents } : {}),
+        adjustmentPending,
+      },
+    };
+  }
+
+  private async lookupPatioEvent(id: string | undefined, headers: Readonly<Record<string, string>>): Promise<StripeEvent | undefined> {
+    if (!isResourceId(id, "evt_")) return undefined;
+    // O recibo guarda evt_, e a releitura usa a mesma credencial da cobrança, sem delegação Connect.
+    const response = await this.client.request({
+      op: "getCaptureEvent", method: "GET", path: `/events/${pathId(id)}`, headers,
+    });
+    if (response.status === 404) return undefined;
+    if (response.status < 200 || response.status >= 300) {
+      throw new ProviderUnavailableError("Stripe event could not be retrieved.");
+    }
+    const event = await response.json<StripeEvent>();
+    if (event?.id !== id || typeof event.type !== "string" || !this.isWebhookAccount(event) || !event.data?.object) {
+      throw new ProviderValidationError("Unexpected Stripe event binding.");
+    }
+    return event;
+  }
+
+  private isWebhookAccount(event: StripeEvent): boolean {
+    return event.account === undefined &&
+      (this.expectedWebhookLivemode === undefined || event.livemode === this.expectedWebhookLivemode);
+  }
+
+  private captureEventChargeId(event: StripeEvent, intentId: string): string | undefined {
+    const object = event.data?.object;
+    if (event.type === "payment_intent.succeeded" && object?.id === intentId) {
+      const id = typeof object.latest_charge === "string" ? object.latest_charge : object.latest_charge?.id;
+      return isResourceId(id, "ch_") ? id : undefined;
+    }
+    if ((event.type === "charge.succeeded" || event.type === "charge.captured" || event.type === "charge.updated") &&
+        object?.payment_intent === intentId && isResourceId(object.id, "ch_")) return object.id;
+    return undefined;
+  }
+
+  private captureEvidence(
+    event: StripeEvent, patio: PatioChargeLookupContext, intent: StripeIntent, charge: StripeCharge,
+  ): { paidAt: string; capturedCents: number; previousCapturedCents?: number } | undefined {
+    if (this.captureEventChargeId(event, intent.id) !== charge.id) return undefined;
+    const object = event.data?.object;
+    const intentSucceeded = event.type === "payment_intent.succeeded";
+    const capturedCents = intentSucceeded ? object?.amount_received : object?.amount_captured;
+    if (!isPositiveCents(capturedCents) || charge.amount_captured === undefined || capturedCents > charge.amount_captured) {
+      return undefined;
+    }
+
+    const previous = event.data?.previous_attributes?.amount_captured;
+    const captureUpdate = event.type === "charge.updated" && isPositiveCents(previous) && previous < capturedCents;
+    const proof = intentSucceeded
+      ? object?.status === "succeeded" && object.currency === "brl" &&
+        object.metadata?.external_reference === patio.externalReference
+      : (event.type === "charge.captured" || event.type === "charge.succeeded" || captureUpdate) &&
+        object?.currency === "brl" && object.captured === true && object.paid === true;
+    const paidAt = timestampOf(event.created);
+    if (!proof || !paidAt) return undefined;
+    return { capturedCents, paidAt, ...(captureUpdate ? { previousCapturedCents: previous } : {}) };
+  }
+
+  private async lookupCaptureMovement(
+    charge: StripeCharge, headers: Readonly<Record<string, string>>,
+  ): Promise<StripeBalanceTransaction | null | undefined> {
+    const id = charge.balance_transaction;
+    if (typeof id !== "string") return id;
+    try {
+      const response = await this.client.request({
+        op: "getBalanceTransaction", method: "GET", path: `/balance_transactions/${pathId(id)}`, headers,
+      });
+      if (response.status >= 200 && response.status < 300) {
+        const candidate = await response.json<StripeBalanceTransaction>();
+        if (candidate?.id === id) return candidate;
+      }
+    } catch (error) {
+      if (!(error instanceof BillingHttpError)) throw error;
+    }
+    return undefined;
+  }
+
+  private async readStripeCharge(id: string, headers: Readonly<Record<string, string>>): Promise<StripeCharge> {
+    if (!isResourceId(id, "ch_")) throw new ProviderValidationError("Invalid Stripe charge identity.");
+    const charge = await this.call<StripeCharge>({
+      op: "getEventCharge", method: "GET", path: `/charges/${pathId(id)}?expand[]=balance_transaction`, headers,
+    }, "Stripe charge was not found.");
+    if (charge?.id !== id) throw new ProviderValidationError("Unexpected Stripe charge.");
+    return charge;
+  }
+
+  private async lookupPatioSession(
+    intent: StripeIntent, headers: Readonly<Record<string, string>>,
+  ): Promise<CheckoutSession | undefined> {
+    const page = await this.call<{ data?: CheckoutSession[]; has_more?: boolean }>({
+      op: "resolveSession", method: "GET", path: `/checkout/sessions?payment_intent=${pathId(intent.id)}`, headers,
+    }, "Stripe Checkout could not be confirmed.");
+    if (page?.has_more !== false || !Array.isArray(page.data) || page.data.length > 1) {
+      throw new ProviderValidationError("Stripe Checkout identity is ambiguous.");
+    }
+    if (page.data.length === 0) return undefined;
+    const session = page.data[0];
+    if (!session || !isResourceId(session.id, "cs_") || session.payment_intent !== intent.id ||
+        session.currency !== intent.currency || !isPositiveCents(session.amount_total) ||
+        session.amount_total !== intent.amount ||
+        (session.metadata?.external_reference !== undefined && intent.metadata?.external_reference !== undefined &&
+          session.metadata.external_reference !== intent.metadata.external_reference)) {
+      throw new ProviderValidationError("Unexpected Stripe Checkout binding.");
+    }
+    return session;
+  }
+
+  private async lookupAdjustmentBinding(
+    event: StripeEvent, headers: Readonly<Record<string, string>>, knownIntent?: StripeIntent,
+  ): Promise<{ charge: StripeCharge; intent: StripeIntent; dispute?: StripeDispute; session?: CheckoutSession; reference: string }> {
+    const object = event.data?.object;
+    let dispute: StripeDispute | undefined;
+    let chargeId = object?.id;
+    if (isDisputeEvent(event)) {
+      if (!isResourceId(object?.id, "dp_")) throw new ProviderValidationError("Invalid Stripe dispute identity.");
+      dispute = await this.call<StripeDispute>({
+        op: "getDispute", method: "GET", path: `/disputes/${pathId(object.id)}`, headers,
+      }, "Stripe dispute was not found.");
+      if (dispute?.id !== object.id || dispute.charge !== object.charge) {
+        throw new ProviderValidationError("Unexpected Stripe dispute binding.");
+      }
+      chargeId = dispute.charge;
+    }
+    if (!isResourceId(chargeId, "ch_")) throw new ProviderValidationError("Invalid Stripe event charge identity.");
+    const charge = await this.readStripeCharge(chargeId, headers);
+    const intentId = charge.payment_intent;
+    if (!isResourceId(intentId, "pi_") || (object?.payment_intent != null && object.payment_intent !== intentId) ||
+        (dispute && (dispute.payment_intent !== intentId || dispute.currency !== charge.currency))) {
+      throw new ProviderValidationError("Unexpected Stripe event PaymentIntent binding.");
+    }
+    const intent = knownIntent ?? await this.call<StripeIntent>({
+      op: "getEventIntent", method: "GET", path: `/payment_intents/${pathId(intentId)}`, headers,
+    }, "Stripe PaymentIntent was not found.");
+    if (intent?.id !== intentId || intent.currency !== "brl" || charge.currency !== intent.currency) {
+      throw new ProviderValidationError("Unexpected Stripe PaymentIntent.");
+    }
+    const session = await this.lookupPatioSession(intent, headers);
+    const reference = intent.metadata?.external_reference ?? session?.metadata?.external_reference;
+    if (typeof reference !== "string" || !reference.startsWith("patio:") || reference.length <= "patio:".length) {
+      throw new ProviderValidationError("Stripe yard reference could not be confirmed.");
+    }
+    return { charge, intent, dispute, session, reference };
+  }
+
+  private async readAdjustmentMovement(
+    movement: string | StripeBalanceTransaction | null | undefined,
+    source: string, headers: Readonly<Record<string, string>>,
+  ): Promise<{ id: string; amount: number; at: string }> {
+    const id = typeof movement === "string" ? movement : movement?.id;
+    if (!isResourceId(id, "txn_")) throw new ProviderValidationError("Missing Stripe adjustment movement.");
+    const transaction = typeof movement === "string" ? await this.call<StripeBalanceTransaction>({
+      op: "getAdjustmentMovement", method: "GET", path: `/balance_transactions/${pathId(id)}`, headers,
+    }, "Stripe adjustment movement was not found.") : movement;
+    const at = timestampOf(transaction?.created);
+    const amount = transaction?.amount;
+    if (transaction?.id !== id || transaction.source !== source || transaction.currency !== "brl" ||
+        amount === undefined || !Number.isSafeInteger(amount) || amount === 0 || !at) {
+      throw new ProviderValidationError("Stripe adjustment movement is inconsistent.");
+    }
+    return { id, amount, at };
+  }
+
+  private async lookupRefunds(
+    chargeId: string, intentId: string, total: number, headers: Readonly<Record<string, string>>,
+  ): Promise<readonly ProviderRefundFact[]> {
+    const seen = new Map<string, string>();
+    const movementOwners = new Map<string, string>();
+    const facts: ProviderRefundFact[] = [];
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await this.call<{ data?: StripeRefund[]; has_more?: boolean }>({
+        op: "listChargeRefunds", method: "GET",
+        path: `/refunds?charge=${pathId(chargeId)}&limit=100&expand[]=data.balance_transaction` +
+          (cursor ? "&starting_after=" + pathId(cursor) : ""),
+        headers,
+      }, "Stripe refund page was not found.");
+      if (!Array.isArray(page?.data) || typeof page.has_more !== "boolean" || (cursor && page.data.length === 0)) {
+        throw new ProviderValidationError("Incomplete Stripe refund list.");
+      }
+      for (const refund of page.data) {
+        if (!isResourceId(refund?.id, "re_") || refund.charge !== chargeId || refund.payment_intent !== intentId ||
+            refund.currency !== "brl" || !isPositiveCents(refund.amount) ||
+            !["succeeded", "pending", "failed", "canceled", "requires_action"].includes(refund.status ?? "")) {
+          throw new ProviderValidationError("Unexpected Stripe refund binding or amount.");
+        }
+        const movement = refund.status === "succeeded"
+          ? await this.readAdjustmentMovement(refund.balance_transaction, refund.id, headers)
+          : undefined;
+        if (movement) {
+          const owner = movementOwners.get(movement.id);
+          if (movement.amount !== -refund.amount || (owner !== undefined && owner !== refund.id)) {
+            throw new ProviderValidationError("Stripe refund movement does not match the refund.");
+          }
+          movementOwners.set(movement.id, refund.id);
+        }
+        const proof = JSON.stringify([refund.status, refund.amount, movement?.id, movement?.at]);
+        const previous = seen.get(refund.id);
+        if (previous !== undefined) {
+          if (previous !== proof) throw new ProviderValidationError("Conflicting Stripe refund identity.");
+          continue;
+        }
+        seen.set(refund.id, proof);
+        if (movement) facts.push({
+          refundId: refund.id, movementId: movement.id, amountCents: refund.amount, refundedAt: movement.at,
+        });
+      }
+      if (!page.has_more) break;
+      const next = page.data.at(-1)?.id;
+      if (!next || cursors.has(next)) throw new ProviderValidationError("Incomplete Stripe refund pagination.");
+      cursors.add(next);
+      cursor = next;
+    }
+    if (facts.reduce((sum, fact) => sum + fact.amountCents, 0) !== total) {
+      throw new ProviderValidationError("Stripe refund total does not match the confirmed movements.");
+    }
+    return facts.sort((left, right) => left.refundedAt.localeCompare(right.refundedAt) || left.refundId.localeCompare(right.refundId));
+  }
+
+  private async lookupChargeDispute(chargeId: string, headers: Readonly<Record<string, string>>): Promise<StripeDispute> {
+    const page = await this.call<{ data?: StripeDispute[]; has_more?: boolean }>({
+      op: "listChargeDisputes", method: "GET", path: `/disputes?charge=${pathId(chargeId)}`, headers,
+    }, "Stripe dispute list was not found.");
+    if (page?.has_more !== false || !Array.isArray(page.data) || page.data.length !== 1 || !page.data[0]) {
+      throw new ProviderValidationError("Stripe charge dispute identity could not be confirmed.");
+    }
+    return page.data[0];
+  }
+
+  private async lookupDisputeFacts(
+    dispute: StripeDispute, charge: StripeCharge, headers: Readonly<Record<string, string>>,
+  ): Promise<{
+    disputeId: string; disputedCents: number; disputedAt: string; disputeResult?: "won" | "lost";
+    disputeMovements: ProviderDisputeMovement[]; open: boolean;
+  }> {
+    const disputedAt = timestampOf(dispute.created);
+    if (!disputedAt || !isResourceId(dispute.id, "dp_") || dispute.charge !== charge.id ||
+        dispute.payment_intent !== charge.payment_intent || dispute.currency !== charge.currency ||
+        !isPositiveCents(dispute.amount) || dispute.amount > (charge.amount_captured ?? 0) ||
+        !Array.isArray(dispute.balance_transactions)) {
+      throw new ProviderValidationError("Stripe dispute values could not be confirmed.");
+    }
+    const disputeResult = dispute.status === "won" || dispute.status === "lost" ? dispute.status : undefined;
+    const financialOpen = dispute.status === "needs_response" || dispute.status === "under_review";
+    const open = financialOpen || dispute.status === "warning_needs_response" || dispute.status === "warning_under_review";
+    if (!open && !disputeResult && dispute.status !== "warning_closed" && dispute.status !== "prevented") {
+      throw new ProviderValidationError("Unknown Stripe dispute status.");
+    }
+
+    const movements = new Map<string, ProviderDisputeMovement>();
+    for (const transaction of dispute.balance_transactions) {
+      const movement = await this.readAdjustmentMovement(transaction, dispute.id, headers);
+      const fact: ProviderDisputeMovement = {
+        movementId: movement.id, kind: movement.amount < 0 ? "debit" : "credit",
+        amountCents: Math.abs(movement.amount), occurredAt: movement.at,
+      };
+      const prior = movements.get(movement.id);
+      if (prior && (prior.kind !== fact.kind || prior.amountCents !== fact.amountCents || prior.occurredAt !== fact.occurredAt)) {
+        throw new ProviderValidationError("Conflicting Stripe dispute movement identity.");
+      }
+      movements.set(movement.id, fact);
+    }
+    const disputeMovements = [...movements.values()].sort((left, right) =>
+      left.occurredAt.localeCompare(right.occurredAt) || left.movementId.localeCompare(right.movementId));
+    const debited = disputeMovements.filter(fact => fact.kind === "debit").reduce((sum, fact) => sum + fact.amountCents, 0);
+    const credited = disputeMovements.filter(fact => fact.kind === "credit").reduce((sum, fact) => sum + fact.amountCents, 0);
+    if (debited > dispute.amount || credited > debited || ((financialOpen || disputeResult) && debited !== dispute.amount) ||
+        (disputeResult === "won" ? credited !== debited : credited !== 0)) {
+      throw new ProviderValidationError("Stripe dispute movements do not prove the dispute balance.");
+    }
+    return { disputeId: dispute.id, disputedCents: dispute.amount, disputedAt, disputeResult, disputeMovements, open };
   }
 
   private async lookupIntent(intent: StripeIntent, raw: ChargeLookup["raw"]): Promise<ChargeLookup> {
@@ -349,9 +825,20 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     return { chargeId: intent.id, status: stripeStatusToOurs(intent.status ?? "") };
   }
 
-  async refund(chargeId: string, amountCents?: number): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }> {
+  async refund(
+    chargeId: string,
+    amountCents?: number,
+    options?: { readonly idempotencyKey: string },
+  ): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }> {
     if (amountCents !== undefined && !isPositiveCents(amountCents)) {
       throw new ProviderValidationError("Invalid refund amount.");
+    }
+    const requestedKey = options?.idempotencyKey;
+    if (amountCents !== undefined && requestedKey === undefined) {
+      throw new ProviderValidationError("A partial refund requires an idempotency key.");
+    }
+    if (requestedKey !== undefined && (typeof requestedKey !== "string" || !/^[!-~]{1,240}$/.test(requestedKey))) {
+      throw new ProviderValidationError("Invalid refund idempotency key.");
     }
     let intentId = chargeId;
     if (chargeId.startsWith("cs_")) {
@@ -361,20 +848,99 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       }
       intentId = session.payment_intent.id;
     }
-    const remaining = await this.assertRefundable(intentId, amountCents);
-    const refund = await this.call<{ readonly payment_intent?: string; readonly status?: string }>({
+    const { received, refunded, stripeChargeId } = await this.assertRefundable(intentId, amountCents);
+    const key = requestedKey === undefined ? `refund:full:${intentId}` : `refund:request:${requestedKey}`;
+    const keyHash = createHash("sha256").update(key).digest("hex");
+    const refundKind = amountCents === undefined ? "total" : "partial";
+    const headers = await this.authHeaders();
+    type RefundResult = {
+      readonly payment_intent?: string;
+      readonly amount?: number;
+      readonly status?: string;
+    };
+    type ListedRefund = RefundResult & {
+      readonly id?: string;
+      readonly charge?: string;
+      readonly metadata?: Readonly<Record<string, string>>;
+    };
+    const resultOf = (refund: RefundResult, chargeRefunded: number | undefined): {
+      readonly chargeId: string; readonly status: ChargeStatus;
+    } => {
+      if (refund.payment_intent !== intentId) throw new ProviderUnavailableError("Unexpected refund payment.");
+      if (!isPositiveCents(refund.amount) || refund.amount > received ||
+          (amountCents !== undefined && refund.amount !== amountCents)) {
+        throw new ProviderUnavailableError("Unexpected refund amount.");
+      }
+      if (refund.status !== "succeeded") return { chargeId, status: "unknown" };
+      if (!isPositiveCents(chargeRefunded) || chargeRefunded < refund.amount || chargeRefunded > received ||
+          (amountCents === undefined && chargeRefunded !== received)) {
+        throw new ProviderUnavailableError("Unexpected refunded amount on the charge.");
+      }
+      return { chargeId, status: chargeRefunded === received ? "refunded" : "partially_refunded" };
+    };
+
+    // A metadata permanece disponível depois que o Stripe descarta a chave de idempotência.
+    const query = new URLSearchParams({ payment_intent: intentId });
+    const cursors = new Set<string>();
+    while (true) {
+      const page = await this.call<{ data?: readonly ListedRefund[]; has_more?: boolean }>({
+        op: "refund.list",
+        method: "GET",
+        path: `/refunds?${query}`,
+        headers,
+      }).catch((error: unknown) => {
+        if (error instanceof ProviderRateLimitedError) throw error;
+        throw new ProviderUnavailableError("Stripe refunds could not be listed.");
+      });
+      if (!Array.isArray(page?.data) || typeof page.has_more !== "boolean" ||
+          page.data.some((entry) => typeof entry?.id !== "string" || !entry.id)) {
+        throw new ProviderUnavailableError("Unexpected Stripe refund list.");
+      }
+      const match = page.data.find((entry) => entry.metadata?.refund_key_hash === keyHash);
+      if (match) {
+        if (match.charge !== stripeChargeId || match.metadata?.refund_kind !== refundKind) {
+          throw new ProviderUnavailableError("Unexpected charge or kind on the listed refund.");
+        }
+        return resultOf(match, refunded);
+      }
+      if (!page.has_more) break;
+      const cursor = page.data.at(-1)?.id;
+      if (!cursor || cursors.has(cursor)) throw new ProviderUnavailableError("Incomplete Stripe refund list.");
+      cursors.add(cursor);
+      query.set("starting_after", cursor);
+    }
+
+    // O cabeçalho continua protegendo chamadas concorrentes dentro da janela do Stripe.
+    const response = await this.client.request({
       op: "refund",
       method: "POST",
       path: "/refunds",
-      headers: await this.authHeaders(),
+      headers: { ...headers, "Idempotency-Key": key },
       formBody: {
         payment_intent: intentId,
         ...(amountCents === undefined ? {} : { amount: String(amountCents) }),
+        "expand[]": "charge",
+        "metadata[refund_key_hash]": keyHash,
+        "metadata[refund_kind]": refundKind,
       },
     });
-    if (refund.payment_intent !== intentId) throw new ProviderUnavailableError("Unexpected refund payment.");
-    const settled: ChargeStatus = amountCents !== undefined && amountCents < remaining ? "partially_refunded" : "refunded";
-    return { chargeId, status: refund.status === "succeeded" ? settled : "unknown" };
+    if (response.status === 400) {
+      const problem = await response.json<{ readonly error?: { readonly code?: string } }>().catch(() => undefined);
+      if (problem?.error?.code === "amount_too_large" || problem?.error?.code === "charge_already_refunded") {
+        throw new ProviderValidationError("The refund exceeds the remaining amount.");
+      }
+    }
+    if (response.status === 429) throw new ProviderRateLimitedError(response.retryAfterMs ?? 0);
+    if (response.status === 401 || response.status === 403) throw new ProviderNotConfiguredError("Stripe rejected the configured credential.");
+    if (response.status < 200 || response.status >= 300) throw new ProviderUnavailableError("Stripe returned an unavailable response.");
+    const refund = await response.json<RefundResult & {
+      readonly charge?: string | (StripeCharge & { readonly id?: string }) | null;
+    }>();
+    const returnedCharge = refund?.charge;
+    if (typeof returnedCharge !== "object" || returnedCharge === null || returnedCharge.id !== stripeChargeId) {
+      throw new ProviderUnavailableError("Unexpected charge on the Stripe refund response.");
+    }
+    return resultOf(refund, returnedCharge.amount_refunded);
   }
 
   async registerWebhook(_input: RegisterWebhookInput): Promise<RegisterWebhookResult> {
@@ -393,29 +959,52 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     if (ageSeconds > 300) return { ok: false };
     const expected = createHmac("sha256", secret).update(`${timestamp}.${input.rawBody}`, "utf8").digest("hex");
     if (!signatures.some((candidate) => safeEqualHex(candidate, expected))) return { ok: false };
-    let event;
+    let event: StripeEvent;
     try {
-      event = JSON.parse(input.rawBody) as {
-        id?: string; type?: string; livemode?: boolean; account?: string; data?: { object?: StripeIntent };
-      };
+      event = JSON.parse(input.rawBody) as StripeEvent;
     } catch {
       return { ok: false };
     }
-    if (!event || (this.expectedWebhookLivemode !== undefined &&
-        (event.livemode !== this.expectedWebhookLivemode || event.account !== undefined))) return { ok: false };
+    if (!event || !this.isWebhookAccount(event)) return { ok: false };
     const object = event.data?.object;
+    if (isPatioAdjustmentEvent(event)) {
+      if (!isResourceId(event.id, "evt_")) return { ok: false };
+      try {
+        const binding = await this.lookupAdjustmentBinding(event, await this.authHeaders());
+        return { ok: true, eventId: event.id, kind: event.type, chargeId: binding.intent.id, externalReference: binding.reference };
+      } catch (error) {
+        if (error instanceof ProviderValidationError) return { ok: false };
+        throw error;
+      }
+    }
     let chargeId = object?.id;
-    const reference = object?.metadata?.external_reference;
+    let reference = object?.metadata?.external_reference;
+    if (event.type === "charge.updated" && reference?.startsWith("patio:") && chargeId?.startsWith("ch_")) {
+      chargeId = object?.payment_intent;
+      if (!chargeId?.startsWith("pi_")) return { ok: false };
+    }
     if (chargeId?.startsWith("pi_") && reference?.startsWith("patio:")) {
       const page = await this.call<{ data?: CheckoutSession[]; has_more?: boolean }>({
         op: "resolveSession", method: "GET",
         path: `/checkout/sessions?payment_intent=${pathId(chargeId)}`,
         headers: await this.authHeaders(),
       });
-      const session = page.data?.[0];
-      if (page.has_more !== false || page.data?.length !== 1 || !session?.id?.startsWith("cs_") ||
-          session.payment_intent !== chargeId || session.metadata?.external_reference !== reference) return { ok: false };
-      chargeId = session.id;
+      if (page.has_more !== false || !Array.isArray(page.data) || page.data.length > 1) return { ok: false };
+      const session = page.data[0];
+      if (session) {
+        if (!isResourceId(session.id, "cs_") || session.payment_intent !== chargeId ||
+            session.metadata?.external_reference !== reference) return { ok: false };
+        chargeId = session.id;
+        reference = session.metadata.external_reference;
+      } else {
+        const intent = await this.call<StripeIntent>({
+          op: "getEventIntent", method: "GET", path: `/payment_intents/${pathId(chargeId)}`,
+          headers: await this.authHeaders(),
+        });
+        const confirmed = intent?.metadata?.external_reference;
+        if (intent?.id !== chargeId || intent.currency !== "brl" || confirmed !== reference) return { ok: false };
+        reference = confirmed;
+      }
     }
     return { ok: true, eventId: event.id, kind: event.type, chargeId, externalReference: reference };
   }
@@ -462,13 +1051,13 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     };
   }
 
-  /**
-   * Relê a cobrança antes do reembolso e recusa o que passar do saldo ainda não reembolsado. Os parciais anteriores
-   * vêm de `amount_refunded`. Devolve o saldo restante. Entre esta leitura e o POST o
-   * Stripe continua sendo a autoridade sobre o saldo.
-   */
-  private async assertRefundable(chargeId: string, amountCents: number | undefined): Promise<number> {
-    const intent = await this.call<StripeIntent>({
+  /** Valida a cobrança em BRL e lê sua identidade e os valores usados na conferência. */
+  private async assertRefundable(chargeId: string, amountCents: number | undefined): Promise<{
+    readonly received: number; readonly refunded: number; readonly stripeChargeId: string;
+  }> {
+    const intent = await this.call<StripeIntent & {
+      readonly latest_charge?: string | (StripeCharge & { readonly id?: string }) | null;
+    }>({
       op: "refund.getCharge",
       method: "GET",
       path: `/payment_intents/${pathId(chargeId)}?expand[]=latest_charge`,
@@ -478,15 +1067,17 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     const received = intent.amount_received;
     if (!isPositiveCents(received)) throw new ProviderValidationError("The charge has no received amount to refund.");
     const charge = intent.latest_charge;
-    const refunded = typeof charge === "object" && charge !== null ? charge.amount_refunded : undefined;
-    if (refunded === undefined || !Number.isSafeInteger(refunded) || refunded < 0) {
+    if (typeof charge !== "object" || charge === null || typeof charge.id !== "string" || !charge.id) {
+      throw new ProviderValidationError("The identity of the charge to refund is unknown.");
+    }
+    const refunded = charge.amount_refunded;
+    if (refunded === undefined || !Number.isSafeInteger(refunded) || refunded < 0 || refunded > received) {
       throw new ProviderValidationError("The refunded amount of the charge is unknown.");
     }
-    const remaining = received - refunded;
-    if (remaining <= 0 || (amountCents !== undefined && amountCents > remaining)) {
-      throw new ProviderValidationError("The refund exceeds the remaining amount.");
+    if (amountCents !== undefined && amountCents > received) {
+      throw new ProviderValidationError("The refund exceeds the received amount.");
     }
-    return remaining;
+    return { received, refunded, stripeChargeId: charge.id };
   }
 
   private nativeSplitDisabled(): never {
@@ -499,8 +1090,9 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     return { Authorization: `Bearer ${token}` };
   }
 
-  private async call<T = unknown>(request: BillingHttpRequest): Promise<T> {
+  private async call<T = unknown>(request: BillingHttpRequest, missingMessage?: string): Promise<T> {
     const response = await this.client.request(request);
+    if (response.status === 404 && missingMessage) throw new ProviderValidationError(missingMessage);
     if (response.status === 429) throw new ProviderRateLimitedError(response.retryAfterMs ?? 0);
     if (response.status === 401 || response.status === 403) throw new ProviderNotConfiguredError("Stripe rejected the configured credential.");
     if (response.status < 200 || response.status >= 300) throw new ProviderUnavailableError("Stripe returned an unavailable response.");

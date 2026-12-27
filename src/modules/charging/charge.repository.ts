@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
+import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
+import { ledgerMethod } from "../impound-payments/impound-payment.types.js";
+import type { OnlinePaymentReceipt, OnlinePaymentTrail, OnlinePaymentUnitStore } from "../impound-payments/impound-payment.online-apply.js";
+import type { InMemoryImpoundPaymentRepository } from "../impound-payments/impound-payment.repository.js";
+import { InMemoryOnlineIngressStore } from "../impound-payments/impound-payment.online-money.js";
 import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
 import { entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
@@ -47,7 +52,7 @@ import {
   type StoredManualSettlement,
 } from "./charge.types.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { buildAccrualParams, computeDuePeriods, endOfLocalDay, localDateStr, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, effectiveAsOf, endOfLocalDay, localDateStr, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
@@ -236,11 +241,13 @@ export function dailyNetCents(dailyChargeId: string, lines: readonly ProcessChar
 // dispensa de pessoa e o dia deixaria de ser cobrado. Texto novo entra como item novo, e o antigo fica.
 export const SETTLEMENT_DAILY_REVERSAL_TEXT = "Estorno de diária sobre-acumulada (reconciliação de liberação)";
 export const ENTRY_CORRECTION_DAILY_REVERSAL_TEXT = "Estorno de diária sobre-acumulada (correção da data de entrada)";
+export const AUCTION_DAILY_REVERSAL_TEXT = "Estorno de diária posterior ao dia do leilão";
 export const SYSTEM_DAILY_REVERSAL_TEXTS: readonly string[] = [
   SETTLEMENT_DAILY_REVERSAL_TEXT,
   ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
   // Gravado pela conferência do sistema antigo (src/modules/release/legacy-billed-period-check-prisma.repository.ts).
   "Estorno: diária já cobrada pelo sistema antigo",
+  AUCTION_DAILY_REVERSAL_TEXT,
 ];
 
 export function isSystemDailyReversalText(text: string | null | undefined): boolean {
@@ -433,7 +440,8 @@ export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<str
 //   · a já paga cobre qualquer dia, primeiro os sem ajuste de pessoa (senão o dia com desconto seria pago cheio);
 //   · a não paga e sem ajuste cobre só dia sem ajuste;
 //   · a não paga e com ajuste não cobre dia nenhum: o desconto é do dia dela.
-export function dailyUncoveredPeriodSeqs(lines: readonly ProcessCharge[], periods: readonly DuePeriod[]): ReadonlySet<number> {
+export function dailyUncoveredPeriodSeqs(book: readonly ProcessCharge[], periods: readonly DuePeriod[], excludedDailyIds?: ReadonlySet<string>): ReadonlySet<number> {
+  const lines = excludedDailyIds?.size ? book.filter((line) => !excludedDailyIds.has(line.id)) : book;
   const exactCoverage = dailyCoverageByRefDate(lines);
   const occurrences = new Map<string, number>();
   const remaining: DuePeriod[] = [];
@@ -929,7 +937,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const periodSeq =
       input.duePeriodSeq === undefined
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
-        : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt);
+        : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt, input.excludedDailyIds);
     if (periodSeq === undefined) return { created: false };
     // B-GRV-DESCONTO-PARCIAL — lido ANTES de gravar a linha nova: depois dela, a última linha do dia seria ela mesma.
     const lines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
@@ -990,7 +998,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const memoryCtx = await this.loadAccrualContext(tenantId, processId);
     if (memoryCtx?.legacyHold) throw legacyHoldUnderLockError();
     if (memoryCtx?.enteredAt) {
-      const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
+      const memoryAsOf = effectiveAsOf(memoryCtx.frozenAt, occurredAt);
       const memoryDueCount = summarizeAccrual(buildAccrualParams(memoryCtx, memoryAsOf)).nAccrue;
       if (periodSeq > memoryDueCount) {
         throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
@@ -1009,13 +1017,14 @@ export class InMemoryChargeRepository implements ChargeRepository {
     refDate: string,
     refDateOccurrence: number,
     occurredAt: Date,
+    excludedDailyIds?: ReadonlySet<string>,
   ): Promise<number | undefined> {
     const memoryCtx = await this.loadAccrualContext(tenantId, processId);
     if (!memoryCtx?.enteredAt) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     if (memoryCtx.legacyHold) throw legacyHoldUnderLockError();
-    const memoryAsOf = memoryCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), memoryCtx.frozenAt.getTime())) : occurredAt;
+    const memoryAsOf = effectiveAsOf(memoryCtx.frozenAt, occurredAt);
     const periods = computeDuePeriods(buildAccrualParams(memoryCtx, memoryAsOf));
     const due = periods[duePeriodSeq - 1];
     const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
@@ -1023,7 +1032,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     const lines = await this.listCharges({ tenantId, processId });
-    if (!dailyUncoveredPeriodSeqs(lines, periods).has(duePeriodSeq)) return undefined;
+    if (!dailyUncoveredPeriodSeqs(lines, periods, excludedDailyIds).has(duePeriodSeq)) return undefined;
     return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 
@@ -1245,6 +1254,10 @@ export function settlementStateChangedError(): ChargeError {
   );
 }
 
+export function reversalReturnInProgressError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "reversal_return_in_progress", "There is a return in progress for this vehicle.");
+}
+
 export class InMemorySettlementReversalStore implements SettlementReversalStore {
   private readonly rows: StoredSettlementReversal[] = [];
 
@@ -1311,6 +1324,7 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
       receiptId: input.origin === "online" ? input.receiptId : null,
       actNumber: input.origin === "online" ? input.actNumber : null,
       postingDate: input.origin === "online" ? input.postingDate : null,
+      ...(input.origin === "online" && input.allocations ? { allocations: structuredClone(input.allocations) } : {}),
       tenantId: input.tenantId,
       processId: input.processId,
       actorUserId: input.actorUserId,
@@ -1358,16 +1372,47 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
 
   // B-GRV-ESTORNO-QUITACAO — o lançamento nasceu de uma quitação do pátio? (lido pelo Financeiro ao desfazer.)
   hasEntry(tenantId: string, entryId: string): boolean {
-    return this.rows.some((row) => row.tenantId === tenantId && row.entryId === entryId);
+    return memoryOnlineIngressStore.hasEntry(tenantId, entryId) ||
+      this.rows.some((row) => row.tenantId === tenantId && row.entryId === entryId);
+  }
+
+  appliedToOnlineEvent(tenantId: string, eventId: string): number {
+    return this.rows.reduce((total, row) => {
+      if (row.tenantId !== tenantId || row.origin !== "online") return total;
+      return total + (row.allocations?.find((item) => item.moneyEventId === eventId)?.serviceCents ?? 0);
+    }, 0);
+  }
+
+  captureOnlineActs(tenantId: string): () => void {
+    const previous = new Set(this.rows.filter((row) => row.tenantId === tenantId && row.origin === "online"));
+    return () => {
+      for (let index = this.rows.length - 1; index >= 0; index -= 1) {
+        const row = this.rows[index]!;
+        if (row.tenantId === tenantId && row.origin === "online" && !previous.has(row)) this.rows.splice(index, 1);
+      }
+    };
   }
 
   reset(): void {
     this.rows.length = 0;
+    if (this === memoryManualSettlementStore) memoryOnlineIngressStore.reset();
   }
 }
 
 const memorySettlementReversalStore = new InMemorySettlementReversalStore();
 const memoryManualSettlementStore = new InMemoryManualSettlementStore(memorySettlementReversalStore);
+
+function createMemoryOnlineIngressStore(settlements: ManualSettlementStore): InMemoryOnlineIngressStore {
+  return new InMemoryOnlineIngressStore(async (tenantId, accountId) => {
+    const account = await getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId);
+    return account && { id: account.id, currency: account.currency, isActive: account.isActive };
+  }, (tenantId, eventId) => {
+    if (!(settlements instanceof InMemoryManualSettlementStore)) throw new Error("Online memory settlement requires the local act store.");
+    return settlements.appliedToOnlineEvent(tenantId, eventId);
+  });
+}
+
+const memoryOnlineIngressStore = createMemoryOnlineIngressStore(memoryManualSettlementStore);
 
 export function getMemorySettlementReversalStoreForTests(): InMemorySettlementReversalStore {
   return memorySettlementReversalStore;
@@ -1401,11 +1446,14 @@ export function withReceiptEntryNotice(
 }
 
 // Unidade de memória: a unidade financeira é a MemoryFinancialUnitOfWork (mutex por tenant + undo-log), o
-// ledger é o repositório singleton recebido e a "trava" do processo é o findProcessById (memória é
-// single-thread; corrida real só no Postgres).
+// ledger é o repositório singleton recebido. O estorno no pátio passa pela mesma fila da origem que a reentrada.
+type MemoryPaymentReceipt = OnlinePaymentReceipt & { tenantId: string };
+const memoryPaymentReceipts = new WeakMap<InMemoryOnlineIngressStore, Map<string, MemoryPaymentReceipt>>();
+const memoryPaymentTrail = new WeakMap<InMemoryOnlineIngressStore, Map<string, OnlinePaymentTrail[]>>();
+
 export function createMemorySettlementUnitRunner(
   charges: InMemoryChargeRepository,
-  impound: Pick<InMemoryImpoundRepository, "findProcessById" | "undoReleasedInYard">,
+  impound: Pick<InMemoryImpoundRepository, "findProcessById" | "undoReleasedInYard" | "hasOpenReturn" | "withReentryOriginLock"> & Partial<Pick<InMemoryImpoundRepository, "captureOnlineSettlementState">>,
   // B-LEG-M03-08a — o motor de diárias do serviço que abriu a unidade.
   postDailies: DailyPoster,
   settlements: ManualSettlementStore = memoryManualSettlementStore,
@@ -1413,24 +1461,116 @@ export function createMemorySettlementUnitRunner(
   yards?: Pick<YardRepository, "findYardById" | "findSpotById" | "findAreaById" | "allocate" | "snapshotSpots">,
   reversals: SettlementReversalStore = memorySettlementReversalStore,
   // B-LEI-RETIRADA-QUITADO — repositório de leilão de memória (opcional; sem ele, a porta devolve "nada a retirar").
-  auction?: { withdrawAfterFullSettlementAtomic(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }> },
+  auction?: { captureSettlementLots?(tenantId: string, processId: string): () => void; withdrawAfterFullSettlementAtomic(input: { tenantId: string; processId: string; actorId?: string; occurredAt: Date }): Promise<{ withdrawn: boolean; lotIds: readonly string[] }> },
+  paymentRepository?: InMemoryImpoundPaymentRepository,
 ): SettlementUnitRunner {
+  const onlineMoney = settlements === memoryManualSettlementStore ? memoryOnlineIngressStore : createMemoryOnlineIngressStore(settlements);
+  let receipts = memoryPaymentReceipts.get(onlineMoney);
+  if (!receipts) memoryPaymentReceipts.set(onlineMoney, receipts = new Map());
+  let trailByTenant = memoryPaymentTrail.get(onlineMoney);
+  if (!trailByTenant) memoryPaymentTrail.set(onlineMoney, trailByTenant = new Map());
+  const paymentReceipts = receipts;
+  const paymentTrail = trailByTenant;
   return {
-    async run(tenantId, work) {
+    async run(tenantId, work, reopenProcessId) {
       const uow = await createDefaultFinancialUnitOfWork();
-      // B-LEG-M03-08a — a transação do banco desfaz os dias lançados quando o ato recusa depois; aqui é à mão. A trilha
-      // de memória não volta atrás; no banco volta.
-      const posted = new Set<string>();
-      let restorePaidStops: (() => void) | undefined;
-      let restoreReturn: (() => void) | undefined;
-      return uow.run(tenantId, async (fin) => {
-        restorePaidStops = charges.snapshotPaidStops(tenantId);
-        return work({
+      const run = () => uow.run(tenantId, async (fin) => {
+        const posted = new Set<string>();
+        const restorePaidStops = charges.snapshotPaidStops(tenantId);
+        let restoreReturn: (() => void) | undefined;
+        const restoreOnline = onlineMoney.snapshot(tenantId);
+        const restoreOnlineActs = settlements instanceof InMemoryManualSettlementStore ? settlements.captureOnlineActs(tenantId) : undefined;
+        const onlineUndo: (() => void)[] = [];
+        const onlineProcesses = new Set<string>();
+        const paymentRepo = async () => paymentRepository ??
+          (await import("../impound-payments/impound-payment.service.js")).getMemoryImpoundPaymentRepositoryForTests();
+        const onlinePayments: OnlinePaymentUnitStore = {
+          async isPeriodOpen(month) {
+            const { getMemoryFinancialPeriodCloseRepositoryForTests } = await import("../financial-titles/financial-title.service.js");
+            return !await getMemoryFinancialPeriodCloseRepositoryForTests().isPeriodClosed(tenantId, month);
+          },
+          async read(input) {
+            const repo = await paymentRepo();
+            const intent = await repo.findById(tenantId, input.intentId);
+            if (!intent) return;
+            const method = ledgerMethod(input.method, intent.methods);
+            if (!method) return;
+            const ref = repo.readOnlineReference(tenantId, input.intentId) ?? null;
+            const receipts = [...paymentReceipts.values()]
+              .filter(row => row.tenantId === tenantId && row.intentId === intent.id)
+              .sort((left, right) => left.id.localeCompare(right.id));
+            const receipt = receipts.find(row => row.provider === input.provider && ("receiptId" in input ? row.id === input.receiptId : row.chargeId === input.chargeId));
+            const events = receipt ? onlineMoney.listReceiptEvents(tenantId, receipt.id) : [];
+            return {
+              intent, ref, receipts, events: [...events].sort((left, right) => left.id.localeCompare(right.id)),
+              ledger: repo.readOnlineLedger(tenantId, intent.id, "charge:" + method, input.ledgerReference),
+            };
+          },
+          async saveReceipt(receipt, isNew) {
+            const before = paymentReceipts.get(receipt.id);
+            if (isNew && [...paymentReceipts.values()].some(row => row.provider === receipt.provider && row.chargeId === receipt.chargeId)) {
+              const { OnlineChargeBindingConflict } = await import("../impound-payments/impound-payment.online-apply.js");
+              throw new OnlineChargeBindingConflict("The provider charge is already linked.");
+            }
+            if (!isNew && before?.tenantId !== tenantId) throw new Error("Online receipt is outside the unit.");
+            onlineUndo.push(() => {
+              if (before) paymentReceipts.set(receipt.id, before);
+              else paymentReceipts.delete(receipt.id);
+            });
+            paymentReceipts.set(receipt.id, before ? {
+              ...before, grossCents: receipt.grossCents, paidCents: receipt.paidCents,
+              appliedCents: receipt.appliedCents, heldCents: receipt.heldCents, refundedCents: receipt.refundedCents,
+              heldReason: receipt.heldReason, pendingCode: receipt.pendingCode,
+              originAccountId: before.originAccountId ?? receipt.originAccountId,
+            } : { ...receipt, tenantId });
+          },
+          async readActNumber(receiptId) {
+            const receipt = paymentReceipts.get(receiptId);
+            if (receipt?.tenantId !== tenantId) throw new Error("Online receipt is outside the unit.");
+            return receipt.nextActNumber;
+          },
+          async incrementAct(receiptId, actNumber) {
+            const receipt = paymentReceipts.get(receiptId);
+            if (receipt?.tenantId !== tenantId || receipt.nextActNumber !== actNumber) {
+              throw new Error("The online settlement reservation no longer matches the receipt.");
+            }
+            onlineUndo.push(() => paymentReceipts.set(receiptId, receipt));
+            paymentReceipts.set(receiptId, { ...receipt, nextActNumber: receipt.nextActNumber + 1 });
+          },
+          async saveIntent(intent, providerId) {
+            onlineUndo.push((await paymentRepo()).replaceOnlineIntent(intent, providerId));
+          },
+          async appendTrail(trail) {
+            const before = paymentTrail.get(tenantId);
+            onlineUndo.push(() => {
+              if (before) paymentTrail.set(tenantId, before);
+              else paymentTrail.delete(tenantId);
+            });
+            paymentTrail.set(tenantId, [...(before ?? []), trail]);
+          },
+        };
+        async function lockProcessYard(process: SettlementProcessRef): Promise<ChargeLockedYardScope> {
+          const yard = process.yardId && yards ? await yards.findYardById(tenantId, process.yardId) : undefined;
+          return { yardFinancialAccountId: yard?.financialAccountId ?? null };
+        }
+        const execute = () => work({
           fin,
+          onlineMoney,
+          onlinePayments,
+          lockProcessYard,
+          captureOnlineSettlement(tenant, processId) {
+            if (tenant !== tenantId) throw new Error("Online settlement is outside the financial unit.");
+            if (onlineProcesses.has(processId)) return;
+            onlineProcesses.add(processId);
+            const restoreImpound = impound.captureOnlineSettlementState?.(tenant, processId);
+            const restoreLots = auction?.captureSettlementLots?.(tenant, processId);
+            onlineUndo.push(charges.captureProcessCharges(tenant, processId), () => restoreImpound?.(), () => restoreLots?.());
+          },
           charges,
           reversals,
           lockReturnSpot: async () => undefined,
           async undoReleasedInYard(input) {
+            if (impound.hasOpenReturn(input.tenantId, input.processId)) throw reversalReturnInProgressError();
             const spot = await yards?.findSpotById(input.tenantId, input.spotId);
             const area = spot && await yards?.findAreaById(input.tenantId, spot.areaId);
             if (!spot || !area || area.yardId !== input.yardId || spot.status !== "FREE") throw new ChargeError(409, "CHARGE_CONFLICT", "spot_not_available", "The spot is not available in this yard.");
@@ -1467,24 +1607,31 @@ export function createMemorySettlementUnitRunner(
           },
           // B-LEG-M03-03r — memória: sem recorte de pátio (o impound de memória é organização inteira).
           // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio do processo (null sem pátio ou sem conta).
-          async assertActorScopeAfterProcessLock(_actor, process): Promise<ChargeLockedYardScope> {
-            const yard = process.yardId && yards ? await yards.findYardById(tenantId, process.yardId) : undefined;
-            return { yardFinancialAccountId: yard?.financialAccountId ?? null };
-          },
+          assertActorScopeAfterProcessLock: (_actor, process) => lockProcessYard(process),
           assertFiscalRitoBeforeReversal: (tenant, process) => assertMemoryFiscalRito(tenant, process),
           ...withReceiptEntryNotice(settlements, (tenant, processId) => loadMemoryReceiptSources(impound, tenant, processId)),
           // F2b — memória: a marca de retenção vai ao repositório de anexos de memória (merge de metadata).
           async retainReceiptLogo(tenant, attachmentId): Promise<boolean> {
             const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
-            return getMemoryAttachmentRepositoryForTests().markRetainedForManualSettlementReceipt(tenant, attachmentId);
+            const attachments = getMemoryAttachmentRepositoryForTests();
+            if (onlineProcesses.size > 0) onlineUndo.push(attachments.captureReceiptLogo(tenant, attachmentId));
+            return attachments.markRetainedForManualSettlementReceipt(tenant, attachmentId);
           },
         });
-      }).catch((error: unknown) => {
-        charges.discardUnitCharges(posted);
-        restorePaidStops?.();
-        restoreReturn?.();
-        throw error;
+        try {
+          return await execute();
+        } catch (error) {
+          // Restore the online effects before the financial unit gives up the tenant mutex.
+          for (const undo of onlineUndo.reverse()) undo();
+          restoreOnlineActs?.();
+          restoreOnline();
+          charges.discardUnitCharges(posted);
+          restorePaidStops();
+          restoreReturn?.();
+          throw error;
+        }
       });
+      return reopenProcessId === undefined ? run() : impound.withReentryOriginLock(tenantId, reopenProcessId, run);
     },
     async peekSettlement(tenantId, actorUserId, clientActionId) {
       const stored = await settlements.findByAction(tenantId, actorUserId, clientActionId);

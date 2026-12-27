@@ -52,6 +52,7 @@ const AVULSOS_V2 = [
 
 // (a2) A pilha do app — verbatim da sonda de referência (Emenda 1 §E1.3 passo 4).
 const INVOICE_PILHA: Record<string, { sem_resposta?: string; fonte?: string; definicao?: string; roteador?: string; alvo?: string }> = {
+  redactPurchaseQuoteSharePath: { sem_resposta: "só mascara originalUrl dos links públicos de cotação para diagnóstico e sempre chama next()" },
   helmet: { sem_resposta: "cabeçalhos de segurança; chama next()" },
   cors: { sem_resposta: "responde só ao preflight OPTIONS, sem corpo de erro" },
   createSubscriptionBillingWebhookRouterForApp: { sem_resposta: "webhook em BILLING_WEBHOOK_MOUNT_PATH; fora desse caminho chama next() (app.ts:119-125)" },

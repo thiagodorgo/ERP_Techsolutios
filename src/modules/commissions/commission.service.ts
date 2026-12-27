@@ -67,7 +67,7 @@ export class CommissionService {
     private readonly settlementCollaborators?: CommissionSettlementCollaborators,
     private readonly usersReach = resolveUsersReach,
   ) {
-    this.rateService = new CommissionRateService(repository);
+    this.rateService = new CommissionRateService(repository, usersReach);
   }
 
   upsertPayeeRate(
@@ -78,8 +78,17 @@ export class CommissionService {
     return this.rateService.upsertPayeeRate(actor, payeeUserId, body);
   }
 
-  listCurrentRates(actor: CommissionActorContext): Promise<CommissionPayeeRateRecord[]> {
-    return this.rateService.listCurrentRates(actor);
+  async listCurrentRates(actor: CommissionActorContext): Promise<CommissionPayeeRateRecord[]> {
+    // usuario-alvo=comissao-taxas
+    return this.rateService.listCurrentRates(actor, await this.readablePayeeIds(actor));
+  }
+
+  private async readablePayeeIds(actor: CommissionActorContext): Promise<readonly string[] | undefined> {
+    const userIds = await this.repository.listTenantUserIds(actor.tenantId);
+    const { actorScope, scopeOf } = await this.usersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds });
+    return actorScope.organizationWide ? undefined : userIds.filter((id) =>
+      canReadUserTarget(actorScope, scopeOf(id), isSamePerson(actor.userId, id)),
+    );
   }
 
   listPayeeRateHistory(actor: CommissionActorContext, payeeUserId: unknown): Promise<CommissionPayeeRateRecord[]> {
@@ -163,9 +172,11 @@ export class CommissionService {
     return this.repository.createPolicy(input, { requireUniqueActiveName: true });
   }
 
-  listBasisEvents(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionBasisEvent>> {
+  async listBasisEvents(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionBasisEvent>> {
+    // usuario-alvo=comissao-base
     return this.repository.listBasisEvents({
       tenantId: actor.tenantId,
+      allowedPayeeIds: await this.readablePayeeIds(actor),
       sourceType: optionalString(query.sourceType ?? query.source_type, 80),
       sourceId: optionalString(query.sourceId ?? query.source_id, 120),
       status: query.status ? parseBasisEventStatus(query.status) : undefined,
@@ -199,11 +210,13 @@ export class CommissionService {
     return this.repository.createBasisEvent(input);
   }
 
-  listCalculations(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionCalculation>> {
+  async listCalculations(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionCalculation>> {
     const { from, to } = parseDateRange(query.from, query.to);
 
+    // usuario-alvo=comissao-calculos
     return this.repository.listCalculations({
       tenantId: actor.tenantId,
+      allowedPayeeIds: await this.readablePayeeIds(actor),
       status: parseCalculationStatus(query.status),
       payeeId: parseOptionalUuid(query.payeeId ?? query.payee_id, "payeeId"),
       bucket: parseOptionalBucket(query.bucket),
@@ -242,19 +255,23 @@ export class CommissionService {
     });
   }
 
-  getOverview(actor: CommissionActorContext, query: RawRecord): Promise<CommissionOverviewResult> {
+  async getOverview(actor: CommissionActorContext, query: RawRecord): Promise<CommissionOverviewResult> {
     const { from, to } = parseDateRange(query.from, query.to);
+    // usuario-alvo=comissao-visao-geral
     return this.repository.getOverview({
       tenantId: actor.tenantId,
+      allowedPayeeIds: await this.readablePayeeIds(actor),
       from,
       to,
     });
   }
 
-  listPayees(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionPayeeRow>> {
+  async listPayees(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionPayeeRow>> {
     const { from, to } = parseDateRange(query.from, query.to);
+    // usuario-alvo=comissao-beneficiarios
     return this.repository.listPayees({
       tenantId: actor.tenantId,
+      allowedPayeeIds: await this.readablePayeeIds(actor),
       from,
       to,
       bucket: parseOptionalBucket(query.bucket),
@@ -274,12 +291,13 @@ export class CommissionService {
   ): Promise<CommissionPayeeOverviewResult> {
     const payeeUserId = parseRequiredUuid(userIdParam, "userId");
     const months = parseOverviewMonths(query.months);
-    const result = await this.repository.getPayeeOverview({
-      tenantId: actor.tenantId,
-      payeeUserId,
-      months,
-      isMine: false,
+    // usuario-alvo=comissao-visao
+    const { actorScope, scopeOf } = await this.usersReach({
+      tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [payeeUserId],
     });
+    const result = canReadUserTarget(actorScope, scopeOf(payeeUserId), isSamePerson(actor.userId, payeeUserId))
+      ? await this.repository.getPayeeOverview({ tenantId: actor.tenantId, payeeUserId, months, isMine: false })
+      : null;
     if (!result) {
       throw new CommissionError(
         404,
@@ -308,8 +326,10 @@ export class CommissionService {
   async summarizeStatements(actor: CommissionActorContext, query: RawRecord): Promise<CommissionSummaryResult> {
     const { from, to } = parseDateRange(query.from, query.to);
     const payeeId = parseOptionalUuid(query.payeeId ?? query.payee_id, "payeeId");
+    // usuario-alvo=comissao-resumo
     const summary = await this.repository.summarizeCalculationsByPayee({
       tenantId: actor.tenantId,
+      allowedPayeeIds: await this.readablePayeeIds(actor),
       payeeId,
       from,
       to,
@@ -332,9 +352,11 @@ export class CommissionService {
     return { ...summary, from, to };
   }
 
-  listStatements(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionStatement>> {
+  async listStatements(actor: CommissionActorContext, query: RawRecord): Promise<ListResult<CommissionStatement>> {
+    // usuario-alvo=comissao-extratos
     return this.repository.listStatements({
       tenantId: actor.tenantId,
+      allowedPayeeIds: await this.readablePayeeIds(actor),
       status: parseStatementStatus(query.status),
       payeeId: parseOptionalUuid(query.payeeId ?? query.payee_id, "payeeId"),
       limit: parseLimit(query.limit),

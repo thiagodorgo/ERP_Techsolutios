@@ -252,6 +252,9 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
     }
     if (input.patch.kind === "reassign" && input.patch.towVehicleId !== undefined) {
       await this.assertTowVehicleAvailable(input.tenantId, input.patch.towVehicleId);
+    } else if (input.patch.kind === "status" && input.expected.status === "draft" && input.patch.status === "assigned") {
+      const current = await this.findById(input.tenantId, input.dispatchId);
+      if (current?.towVehicleId) await this.assertTowVehicleAvailable(input.tenantId, current.towVehicleId);
     }
     const updated = await this.client.fieldDispatch.updateManyAndReturn({
       where: {
@@ -296,7 +299,14 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
          AND v.is_active = true
        LIMIT 1
        FOR SHARE OF v, b`;
-    if (rows.length === 1) return;
+    if (rows.length === 1) {
+      // A consulta vem depois do FOR SHARE; confirmar oficina toma FOR UPDATE na mesma viatura.
+      const maintenance = await this.client.$queryRaw<Array<{ active: boolean }>>`
+        SELECT EXISTS (SELECT 1 FROM maintenance_orders WHERE tenant_id = ${tenantId}::uuid AND vehicle_id = ${towVehicleId}::uuid
+          AND is_active AND (status = 'em_execucao' OR workshop_status IN ('confirmed', 'in_service'))) AS active`;
+      if (!maintenance[0]?.active) return;
+      throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "vehicle_in_maintenance", "Vehicle is in maintenance.");
+    }
     throw new FieldDispatchError(
       422,
       "FIELD_DISPATCH_TOW_VEHICLE_UNAVAILABLE",

@@ -8,6 +8,8 @@ import express from "express";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
+import { accountsInOrganization } from "../src/modules/subscription-billing/economic-groups/first-group-account.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { todayBusinessDate } from "../src/modules/subscription-billing/economic-groups/membership.rules.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
@@ -41,11 +43,14 @@ let token: string;
 let limitedToken: string;
 let actorId: string;
 let core: ICoreSaasService;
+let credential: Awaited<ReturnType<typeof import("../src/modules/auth/services/password.service.js").hashPassword>>;
 
 before(async () => {
   assert.ok(process.env.DATABASE_URL);
   const { prisma } = await import("../src/database/prisma.js");
   db = prisma;
+  const { hashPassword } = await import("../src/modules/auth/services/password.service.js");
+  credential = await hashPassword("SenhaValidaParaFixture!123");
   platformId = (await db.tenant.upsert({
     where: { slug: "platform" }, update: {}, create: { name: "Plataforma", slug: "platform" },
   })).id;
@@ -107,6 +112,9 @@ async function seedAccount(tenantId: string, options: {
   if (!options.identityId) await db.authIdentity.create({ data: { id: identityId } });
   await db.authIdentityLink.create({ data: { tenant_id: tenantId, user_id: user.id, identity_id: identityId, attached_via: "backfill" } });
   await db.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: options.roleId ?? adminRoleId } });
+  await db.localAuthCredential.create({ data: { tenant_id: tenantId, user_id: user.id, email,
+    password_hash: credential.password_hash, password_algorithm: credential.password_algorithm,
+  } });
   if (options.restricted) {
     const branch = await db.branch.create({ data: { tenant_id: tenantId, name: "Filial da conta", code: user.id } });
     await db.userAccessScope.create({ data: {
@@ -139,6 +147,35 @@ async function seedGroup(tenantIds: readonly string[]) {
   await db.economicGroupMember.createMany({ data: tenantIds.map((tenant_id) => ({ tenant_id, group_id: group.id, valid_from: day })) });
   return group.id;
 }
+
+test("T-N9-3 · accountsInOrganization devolve só a organização pedida sob papel sem BYPASSRLS", async () => {
+  const tenantA = await seedTenant();
+  const tenantB = await seedTenant();
+  const outsideTenant = await seedTenant();
+  await seedGroup([tenantA, tenantB]);
+  const accountA = await seedAccount(tenantA);
+  const accountB = await seedAccount(tenantB, { identityId: accountA.identityId });
+  await seedAccount(outsideTenant, { identityId: accountA.identityId });
+
+  const role = await createEphemeralRole(db, process.env.DATABASE_URL!);
+  try {
+    await role.client.$transaction(async (tx) => {
+      const roles = await tx.$queryRaw<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean }[]>`
+        SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
+      `;
+      assert.deepEqual(roles, [{ rolname: role.roleName, rolsuper: false, rolbypassrls: false }]);
+      for (const account of [accountA, accountB]) {
+        const organization = { id: account.tenantId, name: "Organização de teste", status: "active" };
+        const accounts = await accountsInOrganization(tx, organization, day, { identityId: account.identityId });
+        assert.deepEqual(accounts.map(({ tenantId, userId, identityId }) => ({ tenantId, userId, identityId })), [
+          { tenantId: account.tenantId, userId: account.userId, identityId: account.identityId },
+        ]);
+      }
+    });
+  } finally {
+    await role.drop();
+  }
+});
 
 async function withApp(
   work: (call: (method: string, path: string, body?: unknown, authorization?: string) => Promise<{ status: number; body: any }>) => Promise<void>,

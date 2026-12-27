@@ -618,6 +618,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly holds = new Map<string, ImpoundHold>();
   private readonly voidActions = new Map<string, ImpoundVoidAction>();
   private readonly reentries = new Map<string, ImpoundReentry>();
+  private readonly reentryOriginQueue = new Map<string, Promise<void>>();
   private readonly voidFinancialFacts = new Map<string, { hasIssuedCharge: boolean; hasSentNotification: boolean; hasExit: boolean }>();
   private readonly entryCorrectionQueue = new Map<string, Promise<void>>();
   // B-LEG-M12-12C — test-only: o retrato de cobrança do perfil (escopo + catálogo da diária) e o vínculo
@@ -1249,6 +1250,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if ((await this.listLegalRestrictions(process.tenantId, process.id)).some((item) => isActiveRenajud(item, now))) throw physicalExitBlockedError(to.status);
   }
 
+  /** Espelho do Prisma: no retorno a entrada nunca é antes do dia seguinte à saída. */
+  private arrivalEnteredAt(process: ImpoundProcess, arrivalAt: Date): Date {
+    const entryFloor = [...this.reentries.values()]
+      .find((item) => item.tenantId === process.tenantId && item.newProcessId === process.id)?.declaredEnteredAt;
+    return entryFloor && entryFloor > arrivalAt ? entryFloor : arrivalAt;
+  }
+
   async applyTransition(input: ApplyTransitionInput): Promise<ImpoundProcess> {
     const process = await this.findProcessById(input.tenantId, input.processId);
     if (!process) {
@@ -1263,8 +1271,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const patched: ImpoundProcess = {
       ...process,
       status: input.to,
-      enteredAt: input.setEnteredAt ? process.enteredAt ?? process.declaredEnteredAt ?? input.event.occurredAt : process.enteredAt,
-      frozenAt: input.setFrozenAt ? input.event.occurredAt : process.frozenAt,
+      enteredAt: input.setEnteredAt ? process.enteredAt ?? process.declaredEnteredAt ?? this.arrivalEnteredAt(process, input.event.occurredAt) : process.enteredAt,
+      frozenAt: input.setFrozenAt ? input.freezeAt ?? input.event.occurredAt : process.frozenAt,
       sealNumber: input.sealNumber ?? process.sealNumber,
     };
     const eventCount = this.events.length;
@@ -1438,7 +1446,30 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { process: appended.process, voidAction: action };
   }
 
-  async reenterProcessAtomic(input: ReenterProcessInput): Promise<ImpoundReentryResult> {
+  async withReentryOriginLock<T>(tenantId: string, originProcessId: string, work: () => Promise<T>): Promise<T> {
+    const key = `${tenantId}:${originProcessId}`;
+    const run = (this.reentryOriginQueue.get(key) ?? Promise.resolve()).then(work);
+    const settled = run.then(() => undefined, () => undefined);
+    this.reentryOriginQueue.set(key, settled);
+    try {
+      return await run;
+    } finally {
+      if (this.reentryOriginQueue.get(key) === settled) this.reentryOriginQueue.delete(key);
+    }
+  }
+
+  hasOpenReturn(tenantId: string, originProcessId: string): boolean {
+    return [...this.processes.values()].some((process) =>
+      process.tenantId === tenantId && process.originProcessId === originProcessId
+      && !process.voidedAt && OPEN_PROCESS_STATUSES.has(process.status),
+    );
+  }
+
+  reenterProcessAtomic(input: ReenterProcessInput): Promise<ImpoundReentryResult> {
+    return this.withReentryOriginLock(input.tenantId, input.originProcessId, () => this.reenterWithOriginLocked(input));
+  }
+
+  private async reenterWithOriginLocked(input: ReenterProcessInput): Promise<ImpoundReentryResult> {
     const origin = await this.findProcessById(input.tenantId, input.originProcessId);
     if (!origin || origin.yardId !== input.yardId) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
@@ -1476,7 +1507,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       vehicleUnidentified: origin.vehicleUnidentified, unidentifiedReason: origin.unidentifiedReason,
       yardId: origin.yardId, profileId: origin.profileId, branchId: origin.branchId, uopId: origin.uopId,
       originAuthority: origin.originAuthority, identityId: origin.identityId, originProcessId: origin.id,
-      declaredEnteredAt, createdBy: input.actorId, updatedBy: input.actorId,
+      declaredEnteredAt: input.entryOnArrival ? undefined : declaredEnteredAt,
+      createdBy: input.actorId, updatedBy: input.actorId,
       openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: "reentry" }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
     const reentry: ImpoundReentry = {
@@ -1929,12 +1961,24 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return true;
   }
 
-  async closeDailySuspension(tenantId: string, processId: string, endedAt: Date): Promise<boolean> {
+  async closeDailySuspension(
+    tenantId: string, processId: string, endedAt: Date, options?: { cancelFutureLegacyFreeze: true },
+  ): Promise<boolean> {
     const index = this.dailySuspensions.findIndex(
       (suspension) => suspension.tenantId === tenantId && suspension.processId === processId && suspension.endedAt === undefined,
     );
     if (index < 0) return false;
-    this.dailySuspensions[index] = { ...this.dailySuspensions[index], endedAt };
+    const open = this.dailySuspensions[index]!;
+    const cancelled = options?.cancelFutureLegacyFreeze && open.reason === "LEGACY_FREEZE" && endedAt < open.startedAt;
+    if (cancelled) {
+      for (const [position, period] of this.dailySuspensions.entries()) {
+        if (period.tenantId === tenantId && period.processId === processId && period.reason === "AUCTION"
+          && period.startedAt <= endedAt && period.endedAt?.getTime() === open.startedAt.getTime()) {
+          this.dailySuspensions[position] = { ...period, endedAt };
+        }
+      }
+    }
+    this.dailySuspensions[index] = { ...open, startedAt: cancelled ? endedAt : open.startedAt, endedAt };
     return true;
   }
 
@@ -1945,12 +1989,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .map((suspension) => ({ from: suspension.startedAt, to: suspension.endedAt }));
   }
 
-  async clearLegacyFreeze(tenantId: string, processId: string): Promise<boolean> {
+  async clearLegacyFreeze(tenantId: string, processId: string, statusBeforeTransition?: ImpoundStatus): Promise<boolean> {
     const process = await this.findProcessById(tenantId, processId);
     if (!process) return false;
     if (!process.frozenAt) return false;
     if (!["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED"].includes(process.status)) return false;
-    const memoryLegacySuspensionOpened = this.openLegacySuspension(process);
+    const memoryLegacySuspensionOpened = this.openLegacySuspension({ ...process, status: statusBeforeTransition ?? process.status });
     void memoryLegacySuspensionOpened;
     this.processes.set(process.id, { ...process, frozenAt: undefined });
     return true;
@@ -2339,6 +2383,31 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { inspection: corrected, version, previous };
   }
 
+  // Prepara a versão original sem publicá-la antes de o termo e a impressão serem bem-sucedidos.
+  async prepareInspectionVersionForDocument(tenantId: string, processId: string): Promise<{
+    version: IntakeInspectionVersion;
+    commit: () => void;
+  }> {
+    const process = await this.findProcessById(tenantId, processId);
+    const inspection = await this.findInspectionByProcess(tenantId, processId);
+    if (!inspection?.completedAt) throw inspectionNotCompletedError();
+    const latest = (await this.listInspectionVersions(tenantId, processId)).at(-1);
+    const photos = latest ? [] : await this.listInspectionPhotos(tenantId, inspection.id);
+    const version: IntakeInspectionVersion = latest ?? {
+      id: randomUUID(), tenantId, processId, inspectionId: inspection.id, version: 1,
+      state: "ORIGINAL", snapshot: buildInspectionVersionSnapshot(inspection, photos),
+      authorId: inspection.completedBy, createdAt: new Date(),
+    };
+    return { version, commit: () => {
+      const current = this.inspections.get(processId);
+      const currentLatest = this.inspectionVersions.filter((v) => v.tenantId === tenantId && v.processId === processId).at(-1);
+      if (this.processes.get(processId) !== process || current !== inspection || currentLatest?.id !== latest?.id) {
+        throw new ImpoundError(409, "IMPOUND_INSPECTION_CONFLICT", "inspection_changed", "A vistoria foi alterada durante a emissão.");
+      }
+      if (!latest) this.inspectionVersions.push(version);
+    } };
+  }
+
   async listInspectionVersions(tenantId: string, processId: string): Promise<readonly IntakeInspectionVersion[]> {
     return this.inspectionVersions
       .filter((version) => version.tenantId === tenantId && version.processId === processId)
@@ -2599,15 +2668,34 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return this.findProcessById(tenantId, processId);
   }
 
+  captureOnlineSettlementState(tenantId: string, processId: string): () => void {
+    const restoreProcess = this.captureProcessState(tenantId, processId);
+    const belongs = (row: { tenantId: string; processId: string }) => row.tenantId === tenantId && row.processId === processId;
+    const suspensions = this.dailySuspensions.filter(belongs);
+    return () => {
+      for (let index = this.dailySuspensions.length - 1; index >= 0; index -= 1) {
+        if (belongs(this.dailySuspensions[index]!)) this.dailySuspensions.splice(index, 1);
+      }
+      this.dailySuspensions.push(...suspensions);
+      restoreProcess();
+    };
+  }
+
   // Captura o registro, os eventos e as âncoras de UM processo; a função devolvida repõe exatamente esse estado
   // (remove o que foi acrescentado depois), sem tocar outro processo.
   private captureProcessState(tenantId: string, processId: string): () => void {
     const process = this.processes.get(processId);
     const events = new Set(this.events);
     const anchors = new Set(this.anchors);
+    const suspensions = this.dailySuspensions.filter((row) => row.tenantId === tenantId && row.processId === processId);
     return () => {
       if (process) this.processes.set(processId, process);
       else this.processes.delete(processId);
+      for (let index = this.dailySuspensions.length - 1; index >= 0; index -= 1) {
+        const row = this.dailySuspensions[index]!;
+        if (row.tenantId === tenantId && row.processId === processId) this.dailySuspensions.splice(index, 1);
+      }
+      this.dailySuspensions.push(...suspensions);
       for (let index = this.events.length - 1; index >= 0; index -= 1) {
         const event = this.events[index]!;
         if (event.tenantId === tenantId && event.processId === processId && !events.has(event)) this.events.splice(index, 1);

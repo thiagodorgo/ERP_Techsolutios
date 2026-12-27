@@ -4,6 +4,8 @@ import { EnterpriseAuditLogService, type AuditLogWriter } from "../../core-saas/
 import { readWriterAndTargetReach } from "../../core-saas/access-scope/effective-reach.js";
 import { canManageUserTarget, canReadUserTarget } from "../../core-saas/access-scope/user-access-scope.js";
 import { targetNotManageableError } from "../../core-saas/services/tenant-admin-guard.js";
+import type { AuthenticatedActor } from "../types/auth.types.js";
+import { IdentityLinkService } from "./identity-link.service.js";
 import { AuthSessionRepository } from "../repositories/auth-session.repository.js";
 
 // -----------------------------------------------------------------------------
@@ -98,8 +100,8 @@ export class SessionAdminService {
     });
   }
 
-  async revokeSession(actor: SessionAdminActor, sessionId: string): Promise<{ readonly revoked: true }> {
-    return this.runWithTenantContext(actor.tenantId, async (tx) => {
+  async revokeSession(actor: SessionAdminActor | AuthenticatedActor, sessionId: string): Promise<{ readonly revoked: true }> {
+    const result = await this.runWithTenantContext(actor.tenantId, async (tx) => {
       const repository = new AuthSessionRepository(tx);
       // tenant_id no where => sessão de OUTRO tenant nunca casa (RLS + escopo) => 404 honesto,
       // sem vazar a existência cross-tenant.
@@ -111,6 +113,11 @@ export class SessionAdminService {
       const reach = await this.resolveReach(tx, actor, existing.user_id); // usuario-alvo=sessoes-revogar
       if (!reach.read) throw sessionNotFound();
       if (!reach.manage) throw targetNotManageableError();
+
+      const allowed = await IdentityLinkService.checkAdministrativeTarget(
+        tx, actor, existing.user_id, "user.session_revoke_denied", this.createAuditLogRepository,
+      );
+      if (!allowed) return null;
 
       // Idempotente: se já revogada, updateMany count=0, mas o estado terminal é o mesmo => 200 revoked:true
       // (D-Ω4C: revogar 2× não é conflito). A revogação NOVA (count=1) grava a trilha auth.session.revoked.
@@ -133,8 +140,10 @@ export class SessionAdminService {
         });
       }
 
-      return { revoked: true };
+      return { revoked: true } as const;
     });
+    if (!result) throw targetNotManageableError();
+    return result;
   }
 
   async accessHistory(

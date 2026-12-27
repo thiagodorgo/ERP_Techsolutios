@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-alvob4-comissao-leitura-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere o filtro nos contadores e nas somas do Prisma e as portas de comissão e teto por alcance gravado com sessão real."
+}

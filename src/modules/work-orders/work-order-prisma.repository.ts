@@ -2,6 +2,10 @@ import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { buildRemovalYardChangeNoticesInTx } from "../authority/authority-removal-triage.notice.js";
+import { PrismaNotificationRepository } from "../notifications/notification-prisma.repository.js";
+import { recordNotificationUsage } from "../notifications/notification.service.js";
+import type { Notification } from "../notifications/notification.types.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard, resolveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { PrismaWorkOrderFinancialItemRepository } from "../work-order-financials/work-order-financial-prisma.repository.js";
@@ -1261,8 +1265,9 @@ export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
   // `withTenantRls`: a troca, o evento e a auditoria voltam juntos se qualquer um falhar.
   async runYardChangeUnit<T>(input: ChangeWorkOrderYardUnitInput, work: (unit: ChangeWorkOrderYardUnit) => Promise<T>): Promise<T> {
     const { tenantId, workOrderId, actorUserId, yardId } = input;
+    const issuedNotices: Notification[] = [];
     try {
-      return await withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const result = await withTenantRls(this.prismaClient, tenantId, async (tx) => {
         const repository = new PrismaWorkOrderRepository(tx);
         let newYardRefusal: WorkOrderError | undefined;
         try {
@@ -1314,23 +1319,36 @@ export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
             });
             // OS-PATIO-F3:chamado — o chamado aberto da OS vai junto (mesma organização). Encerrado não muda; sem chamado, nada.
             // No MESMO tx: se a gravação do chamado falhar, a troca inteira desfaz. Só identificadores nossos (ids) no rastro.
-            const removalCallIds = (
-              await tx.authorityRemovalRequest.findMany({
-                where: { tenant_id: tenantId, work_order_id: workOrderId, status: { in: ["OPEN", "RECEIVED"] } },
-                select: { id: true },
-              })
-            ).map((row) => row.id);
+            const openCalls = await tx.authorityRemovalRequest.findMany({
+              where: { tenant_id: tenantId, work_order_id: workOrderId, status: { in: ["OPEN", "RECEIVED"] } },
+              select: { id: true, yard_id: true, credential_id: true, plate: true, address: true, location_note: true },
+            });
+            const removalCallYardChanges = openCalls.map(({ id, yard_id }) => ({ id, fromYardId: yard_id, toYardId }));
+            const removalMetadata = removalCallYardChanges.length
+              ? { removalCallIds: removalCallYardChanges.map(({ id }) => id), removalCallYardChanges }
+              : {};
+            const occurredAt = new Date();
             await tx.authorityRemovalRequest.updateMany({
               where: { tenant_id: tenantId, work_order_id: workOrderId, status: { in: ["OPEN", "RECEIVED"] } },
-              data: { yard_id: toYardId, updated_at: new Date() },
+              data: { yard_id: toYardId, updated_at: occurredAt },
             });
+            const notifications = new PrismaNotificationRepository(tx);
+            for (const call of openCalls) {
+              if (call.yard_id === toYardId) continue;
+              const notices = await buildRemovalYardChangeNoticesInTx(tx, {
+                tenantId, callId: call.id, credentialId: call.credential_id, plate: call.plate ?? undefined,
+                address: call.address ?? call.location_note ?? undefined, yardIds: [toYardId], contentYardId: toYardId, occurredAt,
+              });
+              // A chave de abertura preserva o aviso de quem já o recebeu.
+              issuedNotices.push(...await notifications.createManyIfAbsent(notices));
+            }
             await repository.createEvent({
               tenantId,
               workOrderId,
               eventType: "work_order_yard_changed",
               actorUserId,
               message: fromYardId ? "Pátio responsável trocado." : "Pátio responsável informado.",
-              metadata: { fromYardId, toYardId, ...(reason ? { reason } : {}), ...(removalCallIds.length ? { removalCallIds } : {}) },
+              metadata: { fromYardId, toYardId, ...(reason ? { reason } : {}), ...removalMetadata },
             });
             // Importado aqui: o repositório de auditoria abre o cliente do banco ao carregar, e este arquivo também carrega em memória.
             const { AuditLogRepository } = await import("../core-saas/repositories/audit-log.repository.js");
@@ -1343,12 +1361,14 @@ export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
               resourceId: workOrderId,
               outcome: "success",
               severity: "info",
-              metadata: { fromYardId, toYardId, ...(removalCallIds.length ? { removalCallIds } : {}) }, // OS-PATIO-F3:auditoria (o texto do motivo fica só no evento)
+              metadata: { fromYardId, toYardId, ...removalMetadata }, // OS-PATIO-F3:auditoria (o texto do motivo fica só no evento)
             });
             return read();
           },
         });
       });
+      for (const notice of issuedNotices) recordNotificationUsage(notice);
+      return result;
     } catch (error) {
       const busy = isCreateWaitExpired(error) || (error instanceof WorkOrderError && error.reason === "work_order_create_busy");
       throw busy ? yardChangeBusyError() : error;

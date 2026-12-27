@@ -8,6 +8,7 @@ import {
   type FiscalDocumentsPage,
   type FiscalDocumentStatus,
   type FiscalRecipientRole,
+  type NfseEligibility,
 } from "./fiscal-documents.types";
 
 // B-NFSE-TELA (F2) — adaptador defensivo: o corpo do servidor é `unknown` até provar a forma. Dinheiro só passa se for
@@ -131,6 +132,18 @@ export function adaptFiscalDocumentDetail(body: unknown): FiscalDocumentDetail {
     archivedAt: optStr(data.archivedAt),
     capabilities: adaptCapabilities(data.capabilities),
   };
+}
+
+/** Resposta 200 da prévia. A pendente vem como recusa (422) e é o serviço que a reconhece. */
+export function adaptNfseEligibility(body: unknown): NfseEligibility {
+  const data = record(unwrap(body), "prévia da nota");
+  const canManageSelectedYard = data.canManageSelectedYard === true;
+  if (data.status === "ready") return { status: "ready", canManageSelectedYard };
+  if (data.status === "reserved") {
+    const document = record(data.document, "nota da prévia");
+    return { status: "reserved", canManageSelectedYard, document: { id: str(document.id, "id"), status: adaptStatus(document.status) } };
+  }
+  throw new FiscalContractError("situação da prévia inválida");
 }
 
 /** `POST …/refresh|cancel|archive` → a situação gravada. Nunca lê `capabilities` (vêm sempre falsas nesta resposta). */

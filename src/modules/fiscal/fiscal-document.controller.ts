@@ -2,7 +2,7 @@ import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
-import { toFiscalDocumentDto, toFiscalDocumentReadDto, toFiscalDocumentListDto, toFiscalDocumentPageItemDto } from "./fiscal.dto.js";
+import { toFiscalDocumentDto, toIssuedNfseDto, toFiscalDocumentReadDto, toFiscalDocumentListDto, toFiscalDocumentPageItemDto } from "./fiscal.dto.js";
 import type { FiscalDocumentService } from "./fiscal-document.service.js";
 
 export type FiscalDocumentServiceResolver = () => Promise<FiscalDocumentService>;
@@ -19,7 +19,21 @@ export class FiscalDocumentController {
       status: result.document.status,
       replayed: result.replayed,
     });
-    return { status: 202, data: toFiscalDocumentDto(result.document) };
+    return { status: 202, data: toIssuedNfseDto(result.document) };
+  }
+
+  async eligibility(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.issueEligibility(actor, this.target(request), request.query);
+    const { status, canManageSelectedYard } = result;
+    if (status === "pending") {
+      const { code, reason, message } = result.error;
+      return { status: 422, body: { error: { code, reason, message }, data: { status, canManageSelectedYard } } };
+    }
+    const data = status === "reserved"
+      ? { status, canManageSelectedYard, document: toIssuedNfseDto(result.document) }
+      : { status, canManageSelectedYard };
+    return { status: 200, body: { data } };
   }
 
   async status(request: Request) {

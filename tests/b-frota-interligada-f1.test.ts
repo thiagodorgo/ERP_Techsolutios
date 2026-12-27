@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { InMemoryFuelLogRepository } from "../src/modules/fuel-logs/fuel-log.repository.js";
+import { NO_FINANCIAL_REACH } from "../src/modules/financial-entries/financial-yard-scope.js";
 import { FuelLogService, type FuelLogUnitOfWork } from "../src/modules/fuel-logs/fuel-log.service.js";
 import { InMemoryFinancialTitleRepository, periodClosedError } from "../src/modules/financial-titles/financial-title.repository.js";
 import { InMemoryFinancialTitleChangeRepository } from "../src/modules/financial-titles/financial-title-change.repository.js";
@@ -13,7 +14,7 @@ const actor: FuelLogActorContext = { tenantId: randomUUID(), userId: randomUUID(
 const vehicle = randomUUID();
 const supplier = randomUUID();
 
-function fixture() {
+function fixture(scope?: typeof NO_FINANCIAL_REACH) {
   const fuelLogs = new InMemoryFuelLogRepository();
   const titles = new InMemoryFinancialTitleRepository();
   const changes = new InMemoryFinancialTitleChangeRepository();
@@ -27,7 +28,7 @@ function fixture() {
   } });
   const flags = { abatement: false, cheque: false, closed: "" };
   const finance = {
-    titles: observedTitles, titleChanges: changes,
+    titles: observedTitles, titleChanges: changes, lockActorYardScope: async () => scope,
     abatements: { findActiveByTitle: async () => flags.abatement ? { id: "abatement" } : undefined },
     cheques: { findPendingByTitle: async () => flags.cheque ? [{ id: "cheque" }] : [] },
     suppliers: { findById: async () => ({ id: supplier, name: "Fornecedor de teste" }) },
@@ -96,6 +97,31 @@ test("[FI-04] desativar retira a conta e reativar cria outra", async () => {
   const after = await titles.findActiveBySource(actor.tenantId, "fuel_log", first.fuelLog.id, "payable");
   assert.ok(after);
   assert.notEqual(after.id, before.id);
+});
+
+test("[FI-03] autor corrige o gasto e sua conta automática sem alcance financeiro", async () => {
+  const { service, fuelLogs, titles } = fixture(NO_FINANCIAL_REACH);
+  const { fuelLog } = await service.create(actor, {
+    vehicle_id: vehicle, supplier_id: supplier, station_type: "external", fueled_at: "2026-07-10T12:00:00Z",
+    liters: 30, total_value: 123.45, odometer: 1000,
+  });
+  const readTitle = () => titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLog.id, "payable");
+  const before = await readTitle();
+  assert.ok(before);
+  assert.equal(before.yardId, undefined);
+
+  await assert.rejects(
+    () => service.update({ ...actor, userId: randomUUID() }, fuelLog.id, { total_value: 200 }),
+    { reason: "title_not_found" },
+  );
+  assert.equal((await fuelLogs.findById(actor.tenantId, fuelLog.id))?.totalValue, 123.45);
+  assert.deepEqual(await readTitle(), before);
+
+  await service.update(actor, fuelLog.id, { total_value: 100 });
+  const after = await readTitle();
+  assert.equal(after?.id, before.id);
+  assert.equal(after?.amount, 100);
+  assert.equal(after?.yardId, undefined);
 });
 
 test("[FI-08] título gerido pela frota não muda valor nem é excluído no Financeiro", async () => {
@@ -250,7 +276,7 @@ test("[FI-03] alteração financeira compara sob trava depois de prender o perí
   });
   events.length = 0;
   await service.update(actor, first.fuelLog.id, { total_value: 123.45 });
-  assert.deepEqual(events, ["source", "period:2026-07", "source", "period:2026-07", "lock"]);
+  assert.deepEqual(events, ["source", "period:2026-07", "source", "source", "period:2026-07", "lock"]);
 });
 
 test("[FI-05] rollback em memória não apaga outro abastecimento da organização", async () => {

@@ -1,12 +1,21 @@
 import "dotenv/config";
 
+import "./helpers/forcar-prisma.js";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import express from "express";
 import test, { after } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { attachAuthenticatedActor, signAccessToken } from "../src/modules/auth/index.js";
+import { createPersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createMaintenanceOrderRouter } from "../src/modules/maintenance-orders/maintenance-order.routes.js";
+import { createYardAreaGate } from "../src/modules/navigation/yard-area-gate.middleware.js";
+import { RlsPrismaVehicleRepository } from "../src/modules/vehicles/vehicle-prisma.repository.js";
 import { RlsPrismaMaintenanceOrderRepository } from "../src/modules/maintenance-orders/maintenance-order-prisma.repository.js";
 import {
   MaintenanceOrderService,
@@ -349,13 +358,336 @@ if (!connectionString) {
     await assert.rejects(() => admin.$executeRawUnsafe(`UPDATE purchase_quotes SET status = 'aberta' WHERE id = $1::uuid`, quote.id));
   });
 
+  test("T-SHARE-DB RLS, FK tenant-first, hash, validade, revogação e concorrência", async () => {
+    const [a, b] = [await quoteWorld(), await quoteWorld()];
+    const y1 = await a.yard("permitido"), y2 = await a.yard("negado");
+    const inYard = await a.quoteActor([{ type: "YARD", resourceId: y1 }]);
+    const outYard = await a.quoteActor([{ type: "YARD", resourceId: y2 }]);
+    const otherTenant = await b.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
+    const owner = await a.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
+    const quote = await a.quotes.create(owner, { supplier_id: a.supplier.id, yard_id: y1, title: "Peça", items: [{ description: "Filtro", quantity: "2", unit_value: "10.00" }] });
+    for (const actor of [outYard, otherTenant]) {
+      await assert.rejects(() => a.quotes.share(actor, quote.id), isQuoteErr(404, "not_found"));
+      await assert.rejects(() => a.quotes.revokeShare(actor, quote.id), isQuoteErr(404, "not_found"));
+    }
+    const [policy] = await admin.$queryRaw<Array<{ enabled: boolean; forced: boolean }>>`
+      SELECT relrowsecurity AS enabled, relforcerowsecurity AS forced FROM pg_class WHERE oid = 'purchase_quote_share_access'::regclass`;
+    assert.deepEqual(policy, { enabled: true, forced: true });
+    const [fk] = await admin.$queryRaw<Array<{ def: string }>>`
+      SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'purchase_quote_share_access_tenant_quote_fkey'`;
+    assert.equal(fk?.def, "FOREIGN KEY (tenant_id, purchase_quote_id) REFERENCES purchase_quotes(tenant_id, id) ON UPDATE CASCADE ON DELETE CASCADE");
+    const [idx] = await admin.$queryRaw<Array<{ indexdef: string }>>`
+      SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'purchase_quotes_share_token_hash_key'`;
+    assert.equal(idx?.indexdef.replace(/\s+/g, " ").trim(), "CREATE UNIQUE INDEX purchase_quotes_share_token_hash_key ON public.purchase_quotes USING btree (share_token_hash)");
+    const beforeRefusal = await a.snapshot();
+    await assert.rejects(() => a.quotes.share(inYard, quote.id), isQuoteErr(403, "costs_hidden"));
+    assert.equal(await a.snapshot(), beforeRefusal);
+    const issued = await a.quotes.share(owner, quote.id);
+    const [row] = await admin.$queryRaw<Array<{ share_token_hash: string; share_snapshot: unknown }>>`
+      SELECT share_token_hash, share_snapshot FROM purchase_quotes WHERE id = ${quote.id}::uuid`;
+    assert.equal(row?.share_token_hash, createHash("sha256").update(issued.token).digest("hex"));
+    assert.equal(JSON.stringify(row).includes(issued.token), false);
+    await a.quotes.update(owner, quote.id, { title: "Editada" });
+    const outcomes = await Promise.all(Array.from({ length: 8 }, () => a.quotes.consumeShare(issued.token, "remote")));
+    assert.equal(outcomes.filter(Boolean).length, 1);
+    assert.equal(outcomes.find(Boolean)?.title, "Peça");
+    const audit = await admin.$queryRaw<Array<{ consumed: boolean; remote_hash: string | null }>>`
+      SELECT consumed, remote_hash FROM purchase_quote_share_access WHERE purchase_quote_id = ${quote.id}::uuid`;
+    assert.equal(audit.filter((event) => event.consumed).length, 1);
+    assert.equal(audit.length, 8);
+    assert.equal(JSON.stringify(audit).includes(issued.token), false);
+    const second = await a.quotes.share(owner, quote.id);
+    await a.quotes.revokeShare(owner, quote.id);
+    assert.equal(await a.quotes.consumeShare(second.token, null), undefined);
+    const third = await a.quotes.share(owner, quote.id);
+    await admin.$executeRaw`UPDATE purchase_quotes SET share_token_expires_at = now() - interval '1 second' WHERE id = ${quote.id}::uuid`;
+    assert.equal(await a.quotes.consumeShare(third.token, null), undefined);
+    assert.equal(await a.quotes.consumeShare(randomUUID(), null), undefined);
+    const isolated = await role!.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${b.tenantId}, true)`;
+      return tx.purchaseQuoteShareAccess.findMany({ where: { purchase_quote_id: quote.id } });
+    });
+    assert.deepEqual(isolated, []);
+  });
+
+  test("T-SHARE-VOID-DB cotacao anulada ou excluida responde 404 sem consumir o link", async () => {
+    const w = await quoteWorld();
+    const owner = await w.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
+    const yard = await w.yard("Cotacao");
+    const createQuote = () => w.quotes.create(owner, {
+      supplier_id: w.supplier.id,
+      yard_id: yard,
+      title: "Cotacao encerrada",
+      items: [{ description: "Filtro", quantity: "1", unit_value: "10.00" }],
+    });
+    const annulled = await createQuote();
+    const deleted = await createQuote();
+    const annulledLink = await w.quotes.share(owner, annulled.id);
+    const deletedLink = await w.quotes.share(owner, deleted.id);
+    await w.quotes.update(owner, annulled.id, { status: "void" });
+    await admin.purchaseQuote.delete({ where: { id: deleted.id } });
+
+    const [{ default: express }, { createPublicPurchaseQuoteShareRouter }] = await Promise.all([
+      import("express"), import("../src/modules/purchase-quotes/purchase-quote.routes.js"),
+    ]);
+    const app = express();
+    app.use("/shared", createPublicPurchaseQuoteShareRouter(async () => w.quotes));
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/shared`;
+      const missing = await fetch(`${base}/${randomUUID()}`);
+      assert.equal(missing.status, 404);
+      const missingBody = await missing.json();
+      for (const { token } of [annulledLink, deletedLink]) {
+        const response = await fetch(`${base}/${token}`);
+        assert.equal(response.status, 404);
+        assert.deepEqual(await response.json(), missingBody);
+      }
+      const row = await admin.purchaseQuote.findUniqueOrThrow({
+        where: { id: annulled.id },
+        select: { share_token_used_at: true },
+      });
+      assert.equal(row.share_token_used_at, null);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  test("T-SHARE-HTTP-DB JWT, isolamento de pátio e consumo simultâneo pela rota", async () => {
+    const [{ default: express }, { attachAuthenticatedActor }, { signAccessToken }, { createPurchaseQuoteRouter, createPublicPurchaseQuoteShareRouter }] = await Promise.all([
+      import("express"), import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+      import("../src/modules/auth/services/jwt.service.js"), import("../src/modules/purchase-quotes/purchase-quote.routes.js"),
+    ]);
+    const w = await quoteWorld();
+    const y1 = await w.yard("acessível"), y2 = await w.yard("restrito");
+    const allowed = await w.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
+    const restricted = await w.quoteActor([{ type: "YARD", resourceId: y1 }]);
+    const outside = await w.quoteActor([{ type: "YARD", resourceId: y2 }]);
+    const noPermission = await w.quoteActor([{ type: "YARD", resourceId: y1 }]);
+    const quote = await w.quotes.create(allowed, { supplier_id: w.supplier.id, yard_id: y1, title: "Rota", items: [{ description: "Filtro", quantity: "1", unit_value: "10.00" }] });
+    const jwt = async (actor: PurchaseQuoteActorContext) => signAccessToken({ user_id: actor.userId, tenant_id: actor.tenantId, email: "sintetico@example.invalid", roles: ["manager"] });
+    const app = express();
+    app.use("/api/v1/purchase-quotes/shared", createPublicPurchaseQuoteShareRouter(async () => w.quotes));
+    app.use(attachAuthenticatedActor());
+    app.use("/api/v1", createPurchaseQuoteRouter({
+      resolveService: async () => w.quotes,
+      resolveAuthorization: async ({ userId }) => ({ source: "persistent_rbac", roles: ["manager"], permissions: userId === noPermission.userId ? [] : ["purchase_quotes:share"] }),
+    }));
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/v1/purchase-quotes`;
+    const post = async (actor: PurchaseQuoteActorContext, suffix: string) => fetch(`${base}/${suffix}`, { method: "POST", headers: { authorization: `Bearer ${await jwt(actor)}` } });
+    try {
+      assert.equal((await post(noPermission, `${quote.id}/share`)).status, 403);
+      const inaccessible = await post(outside, `${quote.id}/share`);
+      const missing = await post(allowed, `${randomUUID()}/share`);
+      assert.equal(inaccessible.status, 404); assert.equal(missing.status, 404);
+      assert.deepEqual(await inaccessible.json(), await missing.json());
+      const beforeRefusal = await w.snapshot();
+      const refused = await post(restricted, `${quote.id}/share`);
+      assert.equal(refused.status, 403);
+      assert.equal(JSON.stringify(await refused.json()).includes("token"), false);
+      assert.equal(await w.snapshot(), beforeRefusal);
+      const issue = await post(allowed, `${quote.id}/share`);
+      assert.equal(issue.status, 201);
+      const { data } = await issue.json() as { data: { token: string } };
+      const responses = await Promise.all(Array.from({ length: 6 }, () => fetch(`${base}/shared/${data.token}`)));
+      assert.equal(responses.filter((response) => response.status === 200).length, 1);
+      assert.equal(responses.filter((response) => response.status === 404).length, 5);
+      const success = await responses.find((response) => response.status === 200)!.json();
+      assert.equal(JSON.stringify(success).includes(w.tenantId), false);
+      assert.equal(JSON.stringify(success).includes(y1), false);
+      const audit = await admin.purchaseQuoteShareAccess.findMany({ where: { tenant_id: w.tenantId, purchase_quote_id: quote.id } });
+      assert.equal(audit.length, 6);
+      assert.equal(audit.filter((event) => event.consumed).length, 1);
+      assert.equal(JSON.stringify(audit).includes(data.token), false);
+
+      const reissue = await post(allowed, `${encodeURIComponent(` ${quote.id.toUpperCase()} `)}/share`);
+      assert.equal(reissue.status, 201);
+      const { data: replacement } = await reissue.json() as { data: { token: string } };
+      const replacementUrl = `${base}/shared/${replacement.token}`;
+      const pair = await Promise.all([fetch(replacementUrl), fetch(replacementUrl)]);
+      assert.deepEqual(pair.map((response) => response.status).sort(), [200, 404]);
+      assert.equal((await post(allowed, `${quote.id}/share/revoke`)).status, 200);
+      const shareEvents = await admin.auditLog.findMany({
+        where: { tenant_id: w.tenantId, entity: "purchase_quote", entity_id: quote.id },
+      });
+      assert.deepEqual(shareEvents.map((event) => event.action).sort(), [
+        "purchase_quote.share_issued", "purchase_quote.share_issued", "purchase_quote.share_revoked",
+      ]);
+      for (const event of shareEvents) {
+        assert.equal(event.actor_user_id, allowed.userId);
+        for (const token of [data.token, replacement.token]) {
+          assert.equal(JSON.stringify(event).includes(token), false);
+          assert.equal(JSON.stringify(event).includes(createHash("sha256").update(token).digest("hex")), false);
+        }
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+
+  test("[CA-06] T-06-db agendamento para o veículo e restaura ao concluir", async () => {
+    const w = await world();
+    const shop = await w.suppliers.create(w.org, completeSupplier(w.branch, { name: "Oficina", isWorkshop: true }));
+    const reviewer = await w.user([{ type: "ORGANIZATION", resourceId: null }]);
+    const actor = { ...reviewer, permissions: [...reviewer.permissions, "maintenance_orders:workshop"] } as MaintenanceOrderActorContext;
+    const service = new MaintenanceOrderService(w.repository, {
+      resolveVehicle: async (a, id) => a.tenantId === w.tenantId && id === w.vehicleId,
+      resolveSupplier: createSupplierReferenceResolver(async () => w.suppliers),
+      resolveWorkshopVehicle: async (a, id) => a.tenantId === w.tenantId && id === w.vehicleId,
+      resolveWorkshopSupplier: async (a, id) => (await w.suppliers.get(a, id)).isWorkshop,
+    });
+    const body = { vehicle_id: w.vehicleId, supplier_id: shop.id, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" };
+    const one = await service.create(w.org, body);
+    const two = await service.create(w.org, body);
+    const index = await admin.$queryRaw<Array<{ indexdef: string }>>`SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'maintenance_orders_active_workshop_vehicle_key'`;
+    assert.equal(index.length, 1);
+    assert.equal(index[0].indexdef.replace(/\s+/g, " ").trim(), "CREATE UNIQUE INDEX maintenance_orders_active_workshop_vehicle_key ON public.maintenance_orders USING btree (tenant_id, vehicle_id) WHERE (is_active AND (workshop_status = ANY (ARRAY['confirmed'::text, 'in_service'::text])))");
+    const confirmed = await service.workshop(actor, one.id, { status: "confirmed" });
+    assert.equal(confirmed.workshopStatus, "confirmed");
+    assert.ok(confirmed.vehicleStoppedAt);
+    assert.equal(await service.hasActiveMaintenance(actor, w.vehicleId), true);
+    const before = await w.orderRow(two.id);
+    await assert.rejects(() => service.workshop(actor, two.id, { status: "confirmed" }), isMaintErr(409, "workshop_vehicle_conflict"));
+    assert.equal(await w.orderRow(two.id), before);
+    await assert.rejects(() => admin.$executeRaw`UPDATE maintenance_orders SET is_active = false WHERE id = ${one.id}::uuid`);
+    await service.workshop(actor, one.id, { status: "in_service" });
+    const done = await service.workshop(actor, one.id, { status: "done" });
+    assert.ok(done.vehicleRestoredAt);
+    assert.equal(await service.hasActiveMaintenance(actor, w.vehicleId), false);
+    await service.workshop(actor, two.id, { status: "confirmed" });
+    await service.workshop(actor, two.id, { status: "canceled" });
+    assert.equal(await service.hasActiveMaintenance(actor, w.vehicleId), false);
+  });
+
+  test("[CA-08/09] POST oficina usa concessão individual e o pátio da sessão", async () => {
+    const w = await world();
+    const other = await world();
+    assert.ok(role);
+    const allowedYard = await w.yard("permitido");
+    const outsideYard = await w.yard("fora do alcance");
+    const reviewer = await w.user([{ type: "YARD", resourceId: allowedYard }]);
+    await admin.vehicle.update({ where: { id: w.vehicleId }, data: { base_yard_id: allowedYard } });
+    const outsideVehicle = await admin.vehicle.create({ data: {
+      tenant_id: w.tenantId, plate: "CSX1A23", model: "Viatura", base_yard_id: outsideYard,
+    } });
+    const shop = await w.suppliers.create(w.org, completeSupplier(w.branch, {
+      name: "Oficina do pátio", isWorkshop: true, accessScopes: [{ type: "YARD", resourceId: allowedYard }],
+    }));
+    const outsideShop = await w.suppliers.create(w.org, completeSupplier(w.branch, {
+      name: "Oficina fora do alcance", isWorkshop: true, accessScopes: [{ type: "YARD", resourceId: outsideYard }],
+    }));
+    const body = { vehicle_id: w.vehicleId, supplier_id: shop.id, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Agendamento" };
+    const own = await w.maintenance.create(w.org, body);
+    const competing = await w.maintenance.create(w.org, body);
+    const outside = await w.maintenance.create(w.org, { ...body, vehicle_id: outsideVehicle.id });
+    const supplierOutside = await w.maintenance.create(w.org, { ...body, supplier_id: outsideShop.id });
+    const foreignShop = await other.suppliers.create(other.org, completeSupplier(other.branch, {
+      name: "Oficina da outra organização", isWorkshop: true,
+    }));
+    const foreign = await other.maintenance.create(other.org, { ...body, vehicle_id: other.vehicleId, supplier_id: foreignShop.id });
+
+    const workshopPermission = await admin.permission.findUniqueOrThrow({ where: { key: "maintenance_orders:workshop" } });
+    assert.equal(await admin.rolePermission.count({ where: { permission_id: workshopPermission.id } }), 0);
+    const rolePermissions = await Promise.all(["maintenance_orders:update", "screen:fleet.maintenance"].map((key) =>
+      admin.permission.upsert({ where: { key }, update: {}, create: { key, description: key } }),
+    ));
+    const manager = await admin.role.create({ data: {
+      tenant_id: w.tenantId, key: "manager", name: "Gestor da oficina", scope: "tenant",
+      role_permissions: { create: rolePermissions.map(({ id }) => ({ permission_id: id })) },
+    } });
+    await admin.userRoleAssignment.createMany({ data: [reviewer, w.org].map((actor) => ({
+      tenant_id: actor.tenantId, user_id: actor.userId, role_id: manager.id,
+    })) });
+    const grant = (actor: MaintenanceOrderActorContext) => admin.userPermissionGrant.create({ data: {
+      tenant_id: w.tenantId, user_id: actor.userId, permission_id: workshopPermission.id,
+      effect: "allow", reason: "Concessão sintética do teste", created_by: w.org.userId, updated_by: w.org.userId,
+    } });
+    const token = (actor: MaintenanceOrderActorContext) => signAccessToken({
+      tenant_id: actor.tenantId, user_id: actor.userId, email: "oficina@example.test", roles: ["manager"],
+    });
+
+    const vehicles = new RlsPrismaVehicleRepository(role.client);
+    const service = new MaintenanceOrderService(w.repository, {
+      resolveSupplier: createSupplierReferenceResolver(async () => w.suppliers),
+      resolveWorkshopVehicle: async (actor, id) => Boolean(await vehicles.findVisibleById(actor, id)),
+      resolveWorkshopSupplier: async (actor, id) => {
+        try {
+          return (await w.suppliers.get(actor, id)).isWorkshop;
+        } catch (error) {
+          if (error instanceof SupplierError && error.statusCode === 404) return false;
+          throw error;
+        }
+      },
+    });
+    const app = express();
+    app.use(express.json());
+    app.use("/api/v1", attachAuthenticatedActor(), createYardAreaGate(), createMaintenanceOrderRouter(
+      async () => service, createPersistentAuthorizationResolver(role.client),
+    ));
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const call = async (bearer: string, id: string, status = "confirmed") => {
+      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/maintenance-orders/${id}/workshop`, {
+        method: "POST", headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+
+    try {
+      const reviewerToken = await token(reviewer);
+      const readRows = async () => [
+        await w.orderRow(own.id), await w.orderRow(outside.id),
+        await w.orderRow(supplierOutside.id), await other.orderRow(foreign.id),
+      ];
+      const before = await readRows();
+      const denied = await call(reviewerToken, own.id);
+      assert.equal(denied.status, 403, JSON.stringify(denied.body));
+      assert.equal(denied.body.error.reason, "permission_required");
+      await grant(reviewer);
+      await grant(w.org);
+      const self = await call(await token(w.org), own.id);
+      assert.equal(self.status, 403, JSON.stringify(self.body));
+      assert.equal(self.body.error.reason, "self_workshop_confirmation");
+      const absent = await call(reviewerToken, randomUUID());
+      assert.equal(absent.status, 404, JSON.stringify(absent.body));
+      for (const id of [outside.id, supplierOutside.id, foreign.id]) {
+        assert.deepEqual(await call(reviewerToken, id), absent);
+      }
+      assert.deepEqual(await call(reviewerToken, supplierOutside.id, "canceled"), absent);
+      assert.deepEqual(await readRows(), before);
+      const confirmed = await call(reviewerToken, own.id);
+      assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+      assert.equal(confirmed.body.data.workshopStatus, "confirmed");
+      assert.ok(confirmed.body.data.vehicleStoppedAt);
+      const competingBefore = await w.orderRow(competing.id);
+      const conflict = await call(reviewerToken, competing.id);
+      assert.equal(conflict.status, 409, JSON.stringify(conflict.body));
+      assert.equal(conflict.body.error.reason, "workshop_vehicle_conflict");
+      assert.equal(await w.orderRow(competing.id), competingBefore);
+      const canceled = await call(reviewerToken, own.id, "canceled");
+      assert.equal(canceled.status, 200, JSON.stringify(canceled.body));
+      assert.ok(canceled.body.data.vehicleRestoredAt);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
 }
 
 async function cleanup(admin: PrismaClient, tenantIds: readonly string[]): Promise<void> {
+  const scope = { tenant_id: { in: [...tenantIds] } };
+  await admin.userPermissionGrant.deleteMany({ where: scope });
+  await admin.userRoleAssignment.deleteMany({ where: scope });
+  await admin.role.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
   await admin.$transaction(async (tx) => {
     await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
     for (const table of [
-      "audit_logs", "purchase_quote_items", "purchase_quotes", "operational_approvals", "inventory_items",
+      "audit_logs", "purchase_quote_share_access", "purchase_quote_items", "purchase_quotes", "operational_approvals", "inventory_items",
       "maintenance_orders", "vehicles", "supplier_access_scopes", "suppliers",
       "user_access_scopes", "yards", "branches", "users",
     ]) {

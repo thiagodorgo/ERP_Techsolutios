@@ -191,6 +191,7 @@ const LIFECYCLE_CATALOG: Catalog = {
     { name: "fiscal_documents_cancel_dispatch_chk", definition: "CHECK ((cancel_dispatch_state = ANY (ARRAY['NONE'::text, 'PENDING'::text, 'SENT'::text, 'UNKNOWN'::text, 'DONE'::text, 'FAILED'::text])))" },
     { name: "fiscal_documents_cancel_reason_chk", definition: "CHECK (((cancel_requested_at IS NULL) OR (cancel_reason IS NOT NULL)))" },
     { name: "fiscal_documents_cancelling_reason_chk", definition: "CHECK (((status <> 'CANCELLING'::text) OR (NULLIF(btrim(cancel_reason), ''::text) IS NOT NULL)))" },
+    { name: "fiscal_documents_issue_identity_chk", definition: "CHECK ((((issue_identity_version IS NULL) AND (issue_reissue IS NULL)) OR ((issue_identity_version IS NOT NULL) AND (issue_identity_version = 2) AND (issue_reissue IS NOT NULL))))" },
     { name: "fiscal_documents_cancelling_requested_at_chk", definition: "CHECK (((status <> 'CANCELLING'::text) OR (cancel_requested_at IS NOT NULL)))" },
     { name: "fiscal_documents_status_chk", definition: "CHECK ((status = ANY (ARRAY['DRAFT'::text, 'PROCESSING'::text, 'UNKNOWN'::text, 'CONFIRMED'::text, 'REJECTED'::text, 'CANCELLING'::text, 'CANCELLED'::text])))" },
   ].sort((a, b) => a.name.localeCompare(b.name)),

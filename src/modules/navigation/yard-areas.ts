@@ -45,6 +45,8 @@ export const YARD_AREAS: readonly YardArea[] = [
   // O console da plataforma é o único prefixo inteiro: a guarda dele recusa quem é de organização.
   { method: "*", pattern: "/platform/**", area: "plataforma", class: "FORA_DA_TRAVA", owner: null, reach: [], evidence: null },
 
+  { method: "GET", pattern: "/purchase-quotes/shared/:token", area: "cotacao-publica", class: "FORA_DA_TRAVA", owner: null, reach: [], evidence: null },
+
   // ---- Rotas que chegam em outro PR e já têm classe, para não nascerem trancadas ----
   // A lista mínima de veículos para alocar a OS (F3 deste bloco).
   { method: "GET", pattern: "/work-orders/vehicle-options", area: "viaturas-da-os", class: "DA_ORGANIZACAO",
@@ -171,6 +173,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /financial-titles/:financialTitleId",
     "PATCH /financial-titles/:financialTitleId/status",
     "POST /financial-titles",
+    "POST /financial-titles/:financialTitleId/classification",
     "POST /financial-titles/:financialTitleId/pay",
     "POST /financial-titles/installments",
     "POST /financial-titles/installments/preview",
@@ -418,7 +421,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "documentos-do-processo", class: "SEPARA", owner: null,
-    reach: ["impound:notify", "impound:read", "release:process", "screen:patios:termos:imprimir"],
+    reach: ["impound:notify", "impound:read", "release:process", "screen:patios:termos:imprimir", "impound:inspect"],
     evidence: "tests/b-seg-recorte-f06-children-db.test.ts",
   }, [
     "GET /impound-processes/:processId/documents",
@@ -426,12 +429,18 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/documents/:documentId",
     "GET /impound-processes/:processId/documents/:documentId/versions",
     "POST /impound-processes/:processId/documents/:documentId/versions",
-    "POST /impound-processes/:processId/documents/:documentType/issue-and-print",
     "GET /impound-processes/:processId/qr-label",
     "GET /impound-qr/:code",
     "GET /impound-processes/:processId/received-documents",
     "POST /impound-processes/:processId/received-documents",
     "POST /impound-processes/:processId/received-documents/:documentId/void",
+  ]),
+  ...area({
+    area: "documentos-do-processo", class: "SEPARA", owner: null,
+    reach: ["release:process", "screen:patios:termos:imprimir", "impound:inspect"],
+    evidence: "tests/b-seg-recorte-f06-children-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/documents/:documentType/issue-and-print",
   ]),
   ...area({
     area: "pessoas-do-processo", class: "SEPARA", owner: null,
@@ -489,6 +498,13 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "PUT /users/:userId/organization-view",
     "DELETE /users/:userId/organization-view",
+  ]),
+  ...area({
+    area: "vistoria-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:record_entry_inspection"],
+    evidence: "tests/leilao-vistoria-antiga-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/legacy-inspection-confirmation",
   ]),
   // As fotos do sistema antigo no processo (B-LEILAO-ENVIO-E-RETORNO FA1): o recorte é o do processo.
   ...area({
@@ -602,12 +618,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-leg-m06-01c-p-auction-scope-db.test.ts",
   }, [
     "GET /impound-processes/auction-funnel",
-    "GET /auction-events/summary",
-    "GET /auction-events/:eventId/lots",
     "POST /auction-events/:eventId/publish",
     "POST /auction-events/:eventId/results",
     "POST /auction-events/:eventId/result-import",
-    "POST /auction-events/:eventId/lots/:lotId/withdraw",
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
@@ -679,6 +692,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /impound-processes/:processId/manual-fiscal-documents/:documentId/files/:attachmentId",
   ]),
   ...area({
+    area: "notas-fiscais", class: "SEPARA", owner: null,
+    reach: ["fiscal_documents:issue", "screen:patios:processo:nfse"],
+    evidence: "tests/n9-f19-emissao-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/charges/:chargeId/nfse/eligibility",
+  ]),
+  ...area({
     area: "regras-fiscais", class: "SEPARA", owner: null,
     reach: ["fiscal_config:manage", "fiscal_documents:read"],
     evidence: "tests/b-seg-rotas-fiscal-config-patio-db.test.ts",
@@ -688,10 +708,20 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /fiscal/tax-rules",
   ]),
   ...area({
+    area: "regras-fiscais", class: "SEPARA", owner: null,
+    reach: ["fiscal_config:manage"],
+    evidence: "tests/n9-f19-vinculo-db.test.ts",
+  }, [
+    "GET /fiscal/yards/:yardId/charge-service-links",
+    "PUT /fiscal/yards/:yardId/charge-service-links",
+    "PUT /fiscal/service-classifications/:classificationId/municipal-evidence",
+    "POST /fiscal/service-classifications/:classificationId/activate",
+  ]),
+  ...area({
     area: "compras", class: "SEPARA", owner: null,
     reach: [
       "purchase_orders:approve", "purchase_orders:create", "purchase_orders:read", "purchase_orders:update",
-      "purchase_quotes:approve", "purchase_quotes:create", "purchase_quotes:read",
+      "purchase_quotes:approve", "purchase_quotes:create", "purchase_quotes:read", "purchase_quotes:share",
       "screen:fleet.purchase-orders",
     ],
     evidence: "tests/b-frota-compras-db.test.ts",
@@ -708,6 +738,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /purchase-quotes/:quoteId",
     "POST /purchase-quotes/:quoteId/approve",
     "POST /purchase-quotes/:quoteId/reject",
+    "POST /purchase-quotes/:quoteId/share",
+    "POST /purchase-quotes/:quoteId/share/revoke",
   ]),
   ...area({
     area: "prestadores", class: "SEPARA", owner: null,
@@ -846,13 +878,28 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["auction:manage", "impound:read"],
     evidence: null,
   }, [
-    "GET /auction-events",
     "POST /auction-events",
-    "GET /auction-events/:eventId",
     "PATCH /auction-events/:eventId",
     "POST /auction-events/:eventId/cancel",
+  ]),
+  ...area({
+    area: "eventos-de-leilao-por-alcance", class: "SEPARA", owner: null,
+    reach: ["auction:manage", "impound:read"],
+    evidence: "tests/n9-leilao-um-patio-db.test.ts",
+  }, [
+    "GET /auction-events",
+    "GET /auction-events/summary",
+    "GET /auction-events/:eventId",
+    "GET /auction-events/:eventId/lots",
     "GET /auction-events/:eventId/eligible",
     "POST /auction-events/:eventId/lots",
+  ]),
+  ...area({
+    area: "retirada-de-lote-por-alcance", class: "SEPARA", owner: null,
+    reach: ["auction:manage", "impound:transition"],
+    evidence: "tests/n9-leilao-um-patio-db.test.ts",
+  }, [
+    "POST /auction-events/:eventId/lots/:lotId/withdraw",
   ]),
   ...area({
     area: "financeiro", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
@@ -945,28 +992,40 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /commissions/policies",
   ]),
   ...area({
+    area: "comissoes-por-alcance", class: "SEPARA", owner: null,
+    reach: ["commissions:manage_policy", "commissions:read"],
+    evidence: "tests/n7-alvob4-comissao-leitura-db.test.ts",
+  }, [
+    "GET /commissions/basis-events",
+    "GET /commissions/calculations",
+    "GET /commissions/overview",
+    "GET /commissions/payees",
+    "GET /commissions/payees/:userId/overview",
+    "GET /commissions/rates",
+    "PUT /commissions/rates/payees/:userId",
+    "GET /commissions/rates/payees/:userId/history",
+    "GET /commissions/statements",
+    "GET /commissions/statements/summary",
+  ]),
+  ...area({
+    area: "liquidacao-de-comissoes-por-alcance", class: "SEPARA", owner: null,
+    reach: ["commissions:settle"],
+    evidence: "tests/b-seg-usuario-alvo-comissao-dinheiro-db.test.ts",
+  }, [
+    "POST /commissions/settlements",
+  ]),
+  ...area({
     area: "comissoes-e-extrato", class: "FECHADA", owner: "B-SEG-USUARIO-ALVO",
     reach: [
-      "commissions:calculate", "commissions:manage_policy", "commissions:read", "commissions:settle",
+      "commissions:calculate", "commissions:read",
       "professional_statements:create", "professional_statements:read", "professional_statements:update",
       "screen:fleet.statement", "screen:fleet.statementDetail",
     ],
     evidence: null,
   }, [
-    "GET /commissions/basis-events",
     "POST /commissions/basis-events",
-    "GET /commissions/calculations",
-    "GET /commissions/overview",
-    "GET /commissions/payees",
-    "GET /commissions/payees/:userId/overview",
     "GET /commissions/policies",
-    "GET /commissions/rates",
-    "PUT /commissions/rates/payees/:userId",
-    "GET /commissions/rates/payees/:userId/history",
     "POST /commissions/reconcile",
-    "POST /commissions/settlements",
-    "GET /commissions/statements",
-    "GET /commissions/statements/summary",
     "GET /professional-statements",
     "POST /professional-statements",
     "GET /professional-statements/:groupId",
@@ -1327,6 +1386,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /vehicles",
     "GET /vehicles/:vehicleId",
     "PATCH /vehicles/:vehicleId",
+  ]),
+  ...area({
+    area: "oficina-por-patio", class: "SEPARA", owner: null,
+    reach: ["maintenance_orders:update", "maintenance_orders:workshop", "screen:fleet.maintenance"],
+    evidence: "tests/b-frota-compras-db.test.ts",
+  }, [
+    "POST /maintenance-orders/:maintenanceOrderId/workshop",
   ]),
   ...area({
     area: "frota", class: "DA_ORGANIZACAO", owner: null,

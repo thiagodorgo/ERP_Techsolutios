@@ -105,9 +105,14 @@ function exportRows(report: BillingReport): string[][] {
   if (report.items.length !== report.total) throw new Error("INCOMPLETE_BILLING_EXPORT");
   const rows = report.items.map((item) => {
     const lines = item.lines ?? [item];
-    const events = lines.flatMap((row) => row.eventKind
-      ? [`${row.date ?? ""} ${row.eventKind === "receipt" ? "Recebimento" : "Estorno"} ${row.amount}`]
-      : []);
+    const events = lines.flatMap((row) => {
+      if (!row.eventKind) return [];
+      const event = row.eventKind === "receipt" ? "Recebimento" : "Estorno";
+      const negative = row.amount.startsWith("-");
+      const credit = row.eventKind === "receipt" ? negative : !negative && row.amount !== "0.00";
+      const description = credit && row.description ? ` ${row.description}` : "";
+      return [`${row.date ?? ""} ${event}${description} ${row.amount}`];
+    });
     const historical = lines.flatMap((row) => row.source === "historical"
       ? [`${row.description ?? ""}: ${row.selected ? "Selecionado" : "Não selecionado"}`]
       : []);

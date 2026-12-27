@@ -58,6 +58,7 @@ import {
   type ReleasePartiesPort,
   type ReleaseRequirementCheck,
   type ReleaseView,
+  type RevertAfterExitInput,
   type UndoApprovalResult,
   type ReleaseTerm,
   type ReleaseTermReaders,
@@ -364,10 +365,10 @@ export class ReleaseService {
     return { recipientName: party.displayName, recipientDocument: party.documentKey, recipientRelationship: relationship, recipientPartyId, invoiceRecipientRole };
   }
 
-  // B-LEG-M01-06a — contato de quem retira (T-09/T-10), usado por setRecipient e pelo dossiê de reparo; o start padrão
-  // não grava contato. Com pessoa escolhida, o retrato sai dos contatos CORRENTES dela (PHONE e ADDRESS) e o corpo
-  // explícito vence campo a campo. Contato do cadastro que não cabe na coluna ou não é telefone válido fica de fora: o
-  // gate cobra o campo, em vez de o ato falhar. changedParty: a pessoa mudou, então o que ela não tem é apagado (null).
+  // A abertura padrão, a edição do retirador e a montagem do dossiê de reparo gravam os contatos resolvidos aqui.
+  // Com pessoa escolhida na organização, os contatos atuais (PHONE e ADDRESS) completam o retrato campo a campo.
+  // O corpo explícito prevalece. Do cadastro, entram apenas telefone válido e valores que cabem nas colunas.
+  // Na troca de pessoa, null sinaliza contato ausente. setRecipient recusa se isso remover um contato obrigatório já gravado.
   private async resolveRecipientContacts(
     tenantId: string,
     explicit: RecipientContactFields,
@@ -754,7 +755,11 @@ export class ReleaseService {
   }
 
   // POST /impound-processes/:id/release/revert — B-LEG-M09-05 (release:revert + impound:transition).
-  async revert(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ReleaseView> {
+  async revert(
+    actor: { tenantId: string; userId?: string; permissions?: readonly string[] },
+    processId: string,
+    body: RawRecord,
+  ): Promise<ReleaseView> {
     const scope = await this.requireScope(actor);
     const normalizedId = parseRequiredUuid(processId, "processId");
     const occurredAt = new Date();
@@ -773,6 +778,12 @@ export class ReleaseService {
     }
     if (!actor.userId) throw new ReleaseError(403, "RELEASE_FORBIDDEN", "actor_required", "An authenticated user is required.");
     const requestHash = createHash("sha256").update(JSON.stringify({ reason, reference })).digest("hex");
+    const returnProcessRequired = process.status === "RELEASED";
+    if (returnProcessRequired) {
+      return this.revertAfterExit(actor, scope, process, {
+        tenantId: actor.tenantId, processId: normalizedId, reason, reference, actorUserId: actor.userId, clientActionId, requestHash, occurredAt,
+      });
+    }
     const replay = await this.repository.findReversalByClientAction(actor.tenantId, actor.userId, clientActionId);
     const view = replay
       ? { release: await this.repository.findReleaseById(actor.tenantId, replay.releaseId) }
@@ -794,6 +805,22 @@ export class ReleaseService {
       requestHash,
       occurredAt,
     });
+  }
+
+  // Depois da saída a revogação abre custódia no pátio: pede o alcance e a permissão da reentrada (rota /reentry).
+  private async revertAfterExit(
+    actor: { permissions?: readonly string[] },
+    scope: EffectiveUserAccessScope,
+    process: ImpoundProcess,
+    input: Omit<RevertAfterExitInput, "yardId">,
+  ): Promise<ReleaseView> {
+    if (!canAccessRequiredYard(scope, process.yardId)) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (!actor.permissions?.includes("impound:create")) {
+      throw new ReleaseError(403, "RELEASE_FORBIDDEN", "return_process_forbidden", "Revoking after the exit opens a new custody process and requires permission to create it.");
+    }
+    return this.repository.revertAfterExitAtomic({ ...input, yardId: process.yardId as string });
   }
 
   // POST /impound-processes/:id/release/approve/undo — B-AUTORIZACAO-INTERNA-DESFAZER. Quem pode, e sobre qual autorização,

@@ -1,3 +1,5 @@
+import { canManageUserTarget, canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import type { Role } from "../core-saas/permissions/catalog.js";
 import type { CommissionRepository } from "./commission.repository.js";
 import {
@@ -24,7 +26,10 @@ const SELF_RATE_EXCEPTION_ROLES: ReadonlySet<Role> = new Set([
 ]);
 
 export class CommissionRateService {
-  constructor(private readonly repository: CommissionRepository) {}
+  constructor(
+    private readonly repository: CommissionRepository,
+    private readonly usersReach = resolveUsersReach,
+  ) {}
 
   async upsertPayeeRate(
     actor: CommissionActorContext,
@@ -37,7 +42,17 @@ export class CommissionRateService {
     const reason = parseRateReason(body.reason);
     const expectedRuleId = parseExpectedRuleId(body.expectedRuleId ?? body.expected_rule_id);
 
-    const isSelf = payeeUserId === actor.userId;
+    // usuario-alvo=comissao-taxa-gravar
+    const isSelf = isSamePerson(payeeUserId, actor.userId);
+    const { actorScope, scopeOf } = await this.usersReach({
+      tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [payeeUserId],
+    });
+    const targetScope = scopeOf(payeeUserId);
+    if (!canReadUserTarget(actorScope, targetScope, isSelf)) throw payeeNotFoundError();
+    if (!canManageUserTarget(actorScope, targetScope, isSelf)) {
+      throw new CommissionError(403, "FORBIDDEN", "target_not_manageable", "Esta pessoa está fora do seu alcance.");
+    }
+
     // B-COMISSAO:nao-define-a-propria
     if (isSelf && !hasSelfRateExceptionRole(actor.roles)) {
       throw new CommissionError(
@@ -106,12 +121,19 @@ export class CommissionRateService {
     });
   }
 
-  async listCurrentRates(actor: CommissionActorContext): Promise<CommissionPayeeRateRecord[]> {
-    return this.repository.listCurrentPayeeRates(actor.tenantId);
+  async listCurrentRates(actor: CommissionActorContext, allowedPayeeIds?: readonly string[]): Promise<CommissionPayeeRateRecord[]> {
+    return this.repository.listCurrentPayeeRates(actor.tenantId, allowedPayeeIds);
   }
 
   async listPayeeHistory(actor: CommissionActorContext, rawUserId: unknown): Promise<CommissionPayeeRateRecord[]> {
     const payeeUserId = parseRequiredUuid(rawUserId, "userId");
+    // usuario-alvo=comissao-taxa-historico
+    const { actorScope, scopeOf } = await this.usersReach({
+      tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [payeeUserId],
+    });
+    if (!canReadUserTarget(actorScope, scopeOf(payeeUserId), isSamePerson(actor.userId, payeeUserId))) {
+      throw payeeNotFoundError();
+    }
     const history = await this.repository.listPayeeRateHistory(actor.tenantId, payeeUserId);
     if (!history) {
       throw payeeNotFoundError();

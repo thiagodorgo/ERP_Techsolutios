@@ -113,6 +113,11 @@ if (!connectionString) {
       const alvoA = await novoUsuario(A, "alvo-a");
       const adminB = await novoUsuario(B, "adm-b", COM);
       const alvoB = await novoUsuario(B, "alvo-b");
+      await admin.userAccessScope.createMany({
+        data: [adminA, adminB].map(({ id: user_id, tenantId: tenant_id }) => ({
+          tenant_id, user_id, scope_type: "ORGANIZATION" as const, created_by: user_id, updated_by: user_id,
+        })),
+      });
 
       const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repos, { signAccessToken }] = await Promise.all([
         import("../src/app.js"),

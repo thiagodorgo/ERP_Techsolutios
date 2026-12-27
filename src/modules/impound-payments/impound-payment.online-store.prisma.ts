@@ -1,0 +1,178 @@
+import type { Prisma } from "@prisma/client";
+
+import { PrismaFinancialPeriodCloseRepository } from "../financial-titles/financial-title-prisma.repository.js";
+import { centsToMoney } from "../charging/charge.validators.js";
+import { mapAccount, mapIntent } from "./impound-payment-prisma.repository.js";
+import { mapMoneyEvent } from "./impound-payment.online-money.prisma.js";
+import {
+  OnlineChargeBindingConflict, type StripeActLookup, type OnlinePaymentIdentity, type OnlinePaymentReading, type OnlinePaymentReceipt, type OnlinePaymentTrail, type OnlinePaymentUnitStore,
+} from "./impound-payment.online-apply.js";
+import { ledgerMethod, type HeldReason, type ImpoundPaymentIntent } from "./impound-payment.types.js";
+
+export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
+  constructor(private readonly tx: Prisma.TransactionClient, private readonly tenantId: string) {}
+
+  async projectStripeFee(input: import("../subscription-billing/providers/provider-reconciliation.repository.js").FeeProjection, now: Date) {
+    if (input.tenantId !== this.tenantId) throw new Error("Fee projection outside settlement unit.");
+    const { projectFeeInTx } = await import("../subscription-billing/providers/provider-reconciliation.prisma.js");
+    await projectFeeInTx(this.tx, input, now);
+  }
+
+  async isPeriodOpen(month: string): Promise<boolean> {
+    return !await new PrismaFinancialPeriodCloseRepository(this.tx).isPeriodClosed(this.tenantId, month);
+  }
+
+  async read(input: OnlinePaymentIdentity | StripeActLookup, lock: boolean): Promise<OnlinePaymentReading | undefined> {
+    const tx = this.tx;
+    const tenantId = this.tenantId;
+    const where = { tenant_id: tenantId, id: input.intentId };
+    if (lock) {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM impound_payment_intents
+        WHERE tenant_id = ${tenantId}::uuid AND id = ${input.intentId}::uuid FOR UPDATE
+      `;
+      if (!rows.length) return;
+      await tx.$queryRaw`
+        SELECT intent_id FROM impound_payment_refs
+        WHERE tenant_id = ${tenantId}::uuid AND intent_id = ${input.intentId}::uuid FOR UPDATE
+      `;
+      await tx.$queryRaw`
+        SELECT id FROM impound_payment_receipts
+        WHERE tenant_id = ${tenantId}::uuid AND intent_id = ${input.intentId}::uuid
+          AND provider = ${input.provider}
+          AND (${"receiptId" in input ? input.receiptId : null}::uuid = id
+            OR ${"chargeId" in input ? input.chargeId : null} = external_charge_id) FOR UPDATE
+      `;
+    }
+    const row = await tx.impoundPaymentIntent.findFirst({ where });
+    if (!row) return;
+    const refRow = await tx.impoundPaymentRef.findFirst({ where: { tenant_id: tenantId, intent_id: input.intentId } });
+    const receipts = await tx.impoundPaymentReceipt.findMany({
+      where: { tenant_id: tenantId, intent_id: input.intentId },
+      orderBy: { id: "asc" },
+    });
+    const receipt = receipts.find(item => item.provider === input.provider && ("receiptId" in input ? item.id === input.receiptId : item.external_charge_id === input.chargeId));
+    const events = receipt ? await tx.impoundPaymentMoneyEvent.findMany({
+      where: { tenant_id: tenantId, receipt_id: receipt.id },
+      orderBy: { id: "asc" },
+    }) : [];
+    const method = ledgerMethod(input.method, row.methods);
+    if (!method) return;
+    const ledgers = await tx.impoundPaymentLedger.findMany({
+      where: {
+        tenant_id: tenantId, intent_id: input.intentId, operation: "charge:" + method,
+        provider: input.provider, ...(input.ledgerReference ? { external_reference: input.ledgerReference } : {}),
+      },
+      take: 2,
+      select: {
+        id: true, amount_cents: true, service_due_cents: true, yard_id: true, currency: true,
+        provider_fee_cents: true, platform_margin_cents: true,
+        provider_charge_id: true, external_reference: true,
+        parts: { where: { tenant_id: tenantId }, orderBy: { kind: "asc" } },
+      },
+    });
+    const ledger = ledgers.length === 1 ? ledgers[0] : null;
+    return {
+      intent: mapIntent(row),
+      ref: refRow && { provider: refRow.provider, account: mapAccount(refRow), externalChargeId: refRow.external_charge_id },
+      ledger: ledger && {
+        id: ledger.id, amountCents: ledger.amount_cents, serviceDueCents: ledger.service_due_cents,
+        yardId: ledger.yard_id, currency: ledger.currency,
+        providerFeeCents: ledger.provider_fee_cents, platformMarginCents: ledger.platform_margin_cents,
+        providerChargeId: ledger.provider_charge_id, externalReference: ledger.external_reference,
+        parts: ledger.parts.map(part => ({
+          kind: part.kind as import("./impound-payment-ledger.service.js").LedgerPart["kind"],
+          amountCents: part.amount_cents, recipientRef: part.recipient_ref,
+        })),
+      },
+      receipts: receipts.map(mapReceipt),
+      events: events.map(mapMoneyEvent),
+    };
+  }
+
+  async saveReceipt(receipt: OnlinePaymentReceipt, isNew: boolean): Promise<void> {
+    const balances = {
+      gross_cents: BigInt(receipt.grossCents), service_cents: BigInt(receipt.paidCents),
+      applied_service_cents: BigInt(receipt.appliedCents), held_service_cents: BigInt(receipt.heldCents),
+      refunded_service_cents: BigInt(receipt.refundedCents), held_reason: receipt.heldReason ?? null,
+      pending_code: receipt.pendingCode,
+    };
+    if (isNew) {
+      try {
+        await this.tx.impoundPaymentReceipt.create({ data: {
+          ...balances, id: receipt.id, tenant_id: this.tenantId, intent_id: receipt.intentId,
+          provider: receipt.provider, external_charge_id: receipt.chargeId, provider_payment_intent_id: receipt.providerIntentId,
+          provider_paid_at: receipt.providerPaidAt, is_duplicate: receipt.isDuplicate,
+        } });
+      } catch (error) {
+        const prismaError = error as { code?: string; meta?: { target?: string | string[] } };
+        const target = prismaError?.meta?.target;
+        if (prismaError?.code === "P2002" &&
+          (target === "impound_payment_receipts_charge_key" ||
+            Array.isArray(target) && target.length === 2 && target.includes("provider") && target.includes("external_charge_id"))) {
+          throw new OnlineChargeBindingConflict("The provider charge is already linked.");
+        }
+        throw error;
+      }
+      return;
+    }
+    await this.tx.impoundPaymentReceipt.update({
+      where: { tenant_id_id: { tenant_id: this.tenantId, id: receipt.id } }, data: balances,
+    });
+  }
+
+  async readActNumber(receiptId: string): Promise<number> {
+    const receipt = await this.tx.impoundPaymentReceipt.findUniqueOrThrow({
+      where: { tenant_id_id: { tenant_id: this.tenantId, id: receiptId } },
+      select: { next_act_n: true },
+    });
+    return receipt.next_act_n;
+  }
+
+  async incrementAct(receiptId: string, actNumber: number): Promise<void> {
+    const advanced = await this.tx.impoundPaymentReceipt.updateMany({
+      where: { tenant_id: this.tenantId, id: receiptId, next_act_n: actNumber },
+      data: { next_act_n: { increment: 1 } },
+    });
+    if (advanced.count !== 1) throw new Error("The online settlement reservation no longer matches the receipt.");
+  }
+
+  async saveIntent(intent: ImpoundPaymentIntent, originalProviderId: string): Promise<void> {
+    const { tenantId } = this;
+    await this.tx.impoundPaymentIntent.update({
+      where: { tenant_id_id: { tenant_id: tenantId, id: intent.id } },
+      data: {
+        status: intent.status, paid_amount: centsToMoney(intent.paidCents), applied_amount: centsToMoney(intent.appliedCents),
+        held_amount: centsToMoney(intent.heldCents), refunded_amount: centsToMoney(intent.refundedCents),
+        held_reason: intent.heldReason ?? null, external_charge_id: intent.externalChargeId ?? null,
+        settled_charge_ids: [...intent.settledChargeIds], settled_at: intent.settledAt ?? null,
+        updated_by: intent.updatedBy ?? null, updated_at: intent.updatedAt,
+      },
+    });
+    await this.tx.impoundPaymentRef.updateMany({
+      where: { tenant_id: tenantId, intent_id: intent.id, OR: [{ external_charge_id: null }, { external_charge_id: "" }] },
+      data: { external_charge_id: originalProviderId },
+    });
+  }
+
+  async appendTrail(trail: OnlinePaymentTrail): Promise<void> {
+    await this.tx.auditLog.create({ data: {
+      tenant_id: this.tenantId, actor_user_id: trail.actorUserId ?? null,
+      action: trail.action, entity: "impound_payment_intent", entity_id: trail.intentId,
+      metadata: { appliedCents: trail.appliedCents, heldCents: trail.heldCents, reason: trail.reason ?? null, origin: "online" },
+    } });
+  }
+}
+
+function mapReceipt(row: Prisma.ImpoundPaymentReceiptGetPayload<Record<never, never>>): OnlinePaymentReceipt {
+  return {
+    id: row.id, intentId: row.intent_id, provider: row.provider, chargeId: row.external_charge_id,
+    providerIntentId: row.provider_payment_intent_id, providerPaidAt: row.provider_paid_at,
+    paidCents: Number(row.service_cents), grossCents: Number(row.gross_cents),
+    appliedCents: Number(row.applied_service_cents), heldCents: Number(row.held_service_cents),
+    refundedCents: Number(row.refunded_service_cents), heldReason: (row.held_reason ?? undefined) as HeldReason | undefined,
+    isDuplicate: row.is_duplicate, pendingCode: row.pending_code, nextActNumber: row.next_act_n,
+    originAccountId: row.origin_account_id,
+    providerAdjustmentPending: row.refunded_observed_cents > row.refunded_cents || !!row.dispute_id && !row.dispute_result,
+  };
+}

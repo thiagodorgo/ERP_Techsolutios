@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-recf13-pendencias-importacao-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita a derivação por SHA-256, os vínculos de pátio do acervo e a resolução na mesma transação sob RLS."
+}

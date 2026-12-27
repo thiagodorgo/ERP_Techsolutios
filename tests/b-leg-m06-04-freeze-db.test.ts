@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -218,7 +219,7 @@ if (!connectionString) {
   }
 
   const edictBody = (round = 1) => ({ round_number: round, classification: "CONSERVED", edict_reference: `EDITAL-${round}/2026`, published_at: new Date(Date.now() - 30 * MS_PER_DAY).toISOString(), business_days: 15 });
-  const saleBody = (amount = "8000.00", round = 1) => ({ round_number: round, winner_ref: `Arrematante ${round}`, sold_amount: amount, sale_note_reference: `NOTA-${round}` });
+  const saleBody = (amount = "8000.00", round = 1) => ({ round_number: round, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: `Arrematante ${round}`, sold_amount: amount, sale_note_reference: `NOTA-${round}` });
 
   async function resaleEdictAndAppraisal(ctx: Ctx, round: number): Promise<void> {
     const auction = await createDefaultAuctionService();
@@ -239,10 +240,14 @@ if (!connectionString) {
     const auction = await createDefaultAuctionService();
     const charge = await createDefaultChargeService();
 
-    // Preparação (rodada 1) abre o período AUCTION.
+    // Preparação da rodada 1 com histórico anterior à mudança.
     await auction.registerEdict(actor(ctx), ctx.processId, edictBody());
     await auction.setAppraisal(actor(ctx), ctx.processId, { round_number: 1, appraisal_amount: "10000.00", min_bid_amount: "5000.00" });
     await auction.prepareForAuction(actor(ctx), ctx.processId, { round_number: 1 });
+    // Lote antigo: a pausa já existia antes da contagem contínua.
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundDailySuspension.create({
+      data: { tenant_id: ctx.tenantId, process_id: ctx.processId, started_at: new Date(), reason: "AUCTION" },
+    }));
     const afterPrep = trailShape(await suspensions(ctx));
     assert.deepEqual(afterPrep, { abertos: 1, trilha: ["AUCTION:aberto"] });
     await auction.lotForAuction(actor(ctx), ctx.processId, { round_number: 1 });

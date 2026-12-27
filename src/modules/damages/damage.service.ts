@@ -32,7 +32,9 @@ import {
   DamageError,
 } from "./damage.types.js";
 import {
+  assertDamageChargeable,
   assertDamageStatusTransition,
+  damageStatementLocked,
   parseCusto,
   parseDamageStatus,
   parseDescricao,
@@ -169,7 +171,7 @@ export class DamageService {
     // Guards de honestidade (D-Ω4C-DANO-MONEY, 422) — antes de gravar: cobrar exige valor total e amount ≤ total.
     const charging = !inGarage && responsibleAmount !== undefined;
     if (charging) {
-      this.assertChargeable(custoReal, responsibleAmount as number);
+      assertDamageChargeable(custoReal, responsibleAmount as number);
     }
 
     // A damage always starts on `registrado`; later status changes go through the
@@ -463,7 +465,6 @@ export class DamageService {
       amount = parseResponsibleAmount(rawAmount) as number;
       installmentTotal = parseResponsibleInstallmentTotal(rawInstallments);
       firstDueDate = parseResponsibleFirstDueDate(rawFirstDueDate) as Date;
-      this.assertChargeable(damage.custoReal, amount);
     } else {
       reason = parseDiscountReason(body.reason);
       if (reason.length < DAMAGE_DISCOUNT_REASON_MIN) {
@@ -682,26 +683,6 @@ export class DamageService {
     }
   }
 
-  // D-Ω4C-DANO-MONEY (422) — cobrar exige o valor total do dano e o desconto não pode exceder esse total.
-  private assertChargeable(custoReal: number | undefined, amount: number): void {
-    if (custoReal === undefined) {
-      throw new DamageError(
-        422,
-        "DAMAGE_UNPROCESSABLE",
-        "damage_total_required",
-        "custoReal (Valor Total do Dano) é obrigatório para lançar o desconto no extrato do profissional.",
-      );
-    }
-    if (amount - custoReal > 1e-9) {
-      throw new DamageError(
-        422,
-        "DAMAGE_UNPROCESSABLE",
-        "responsible_amount_exceeds_total",
-        "responsibleAmount (Profissional R$) não pode exceder o Valor Total do Dano (custoReal).",
-      );
-    }
-  }
-
   private async applyResponsibleStatementEffect(
     actor: DamageActorContext,
     damage: Damage,
@@ -738,17 +719,6 @@ export class DamageService {
     const resolver = this.references.resolveResponsibleUser;
     return resolver ? resolver(actor, operatorProfileId) : undefined;
   }
-}
-
-// D-Ω4C-DANO-TRAVA — espelha o alerta amarelo do AutEM: com débito ativo no extrato, a exclusão e algumas
-// alterações (o valor total) só voltam a ser possíveis quando as parcelas forem removidas do extrato.
-function damageStatementLocked(): DamageError {
-  return new DamageError(
-    409,
-    "DAMAGE_CONFLICT",
-    "damage_statement_locked",
-    "O valor do dano já se encontra no extrato do profissional. A exclusão e algumas alterações não podem ser feitas até que todas as parcelas sejam removidas do mesmo.",
-  );
 }
 
 function numbersEqual(a: number | undefined, b: number | undefined): boolean {

@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import { parseBusinessDate } from "../../../config/business-time.js";
 import { setTenantRlsContext } from "../../../database/rls.js";
@@ -50,7 +50,8 @@ type LinkedAccount = {
   name: string;
   status: string;
   created_at: Date;
-  organization_wide_admin: boolean;
+  tenant_admin: boolean;
+  organization_wide: boolean;
 };
 
 export async function membershipOn(tx: Prisma.TransactionClient, tenantId: string, day: Date) {
@@ -69,31 +70,31 @@ export async function accountsInOrganization(
   tx: Prisma.TransactionClient,
   tenant: GroupOrganization,
   memberSince: Date,
-  filter: { userId?: string; identityId?: string } = {},
-): Promise<GroupAccount[]> {
+  filter: { userId?: string; identityId?: string; lockIdentity?: boolean } = {},
+): Promise<(GroupAccount & { tenantAdmin: boolean; organizationWide: boolean })[]> {
   await setTenantRlsContext(tx, tenant.id);
   const rows = await tx.$queryRaw<LinkedAccount[]>`
     SELECT u.id AS user_id, link.identity_id, u.name, u.status, u.created_at,
+      EXISTS (
+        SELECT 1 FROM user_role_assignments ura
+        JOIN roles r ON r.id = ura.role_id AND r.key = 'tenant_admin'
+        WHERE ura.tenant_id = u.tenant_id AND ura.user_id = u.id
+      ) AS tenant_admin,
       (
-        EXISTS (
-          SELECT 1 FROM user_role_assignments ura
-          JOIN roles r ON r.id = ura.role_id AND r.key = 'tenant_admin'
-          WHERE ura.tenant_id = u.tenant_id AND ura.user_id = u.id
-        ) AND (
-          NOT EXISTS (
-            SELECT 1 FROM user_access_scopes s
-            WHERE s.tenant_id = u.tenant_id AND s.user_id = u.id
-          ) OR EXISTS (
-            SELECT 1 FROM user_access_scopes s
-            WHERE s.tenant_id = u.tenant_id AND s.user_id = u.id AND s.scope_type = 'ORGANIZATION'
-          )
+        NOT EXISTS (
+          SELECT 1 FROM user_access_scopes s
+          WHERE s.tenant_id = u.tenant_id AND s.user_id = u.id
+        ) OR EXISTS (
+          SELECT 1 FROM user_access_scopes s
+          WHERE s.tenant_id = u.tenant_id AND s.user_id = u.id AND s.scope_type = 'ORGANIZATION'
         )
-      ) AS organization_wide_admin
+      ) AS organization_wide
     FROM auth_identity_links link
     JOIN users u ON u.tenant_id = link.tenant_id AND u.id = link.user_id
     WHERE link.tenant_id = ${tenant.id}::uuid
       AND (${filter.userId ?? null}::uuid IS NULL OR u.id = ${filter.userId ?? null}::uuid)
       AND (${filter.identityId ?? null}::uuid IS NULL OR link.identity_id = ${filter.identityId ?? null}::uuid)
+    ${filter.lockIdentity ? Prisma.sql`FOR SHARE OF link` : Prisma.empty}
   `;
   return rows.map((row) => ({
     tenantId: tenant.id,
@@ -102,7 +103,9 @@ export async function accountsInOrganization(
     name: row.name,
     organizationName: tenant.name,
     status: tenant.status === "active" ? row.status : "inactive",
-    organizationWideAdmin: row.organization_wide_admin,
+    organizationWideAdmin: row.tenant_admin && row.organization_wide,
+    tenantAdmin: row.tenant_admin,
+    organizationWide: row.organization_wide,
     createdAt: row.created_at,
     memberSince: parseBusinessDate(memberSince.toISOString().slice(0, 10)),
   }));

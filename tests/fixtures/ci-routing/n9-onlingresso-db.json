@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-onlingresso-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita competência, vínculo, saldo e rollback do ingresso on-line na unidade Prisma."
+}

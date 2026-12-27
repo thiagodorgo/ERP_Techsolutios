@@ -133,6 +133,10 @@ const NOTIFICACOES: NavItem = { label: "Notificações", path: "/notifications",
 // governada por notifications:create; o esconde-fino (governed path) a oculta de quem não tem a permissão.
 const CENTRAL_NOTIFICACOES: NavItem = { label: "Central de Notificações", path: "/controle/notificacoes", icon: BellRing };
 const CONFIGURACOES: NavItem = { label: "Configurações", path: "/administrator/settings", icon: Settings };
+// F19 — Configurações → Financeiro: tela própria, sem a permissão dos parâmetros gerais. O item só aparece com a chave da rota
+// (`canAccessFiscalConfiguration`); o servidor é a autoridade de cada leitura e gravação.
+export const FISCAL_CONFIGURATION_PATH = "/administrator/settings/finance/fiscal";
+const CONFIGURACAO_FISCAL: NavItem = { label: "Configuração fiscal", path: "/administrator/settings/finance/fiscal", icon: Receipt };
 const AUDITORIA: NavItem = { label: "Auditoria", path: "/audit", icon: ScrollText };
 // B-LEG-M11-08 (fatia 08b) — o acervo do sistema velho, logo depois de Auditoria. A rota decide quem entra (`read_yard` ou
 // as três chaves de pessoas); o esconde-fino do menu do servidor (`computeHiddenNavPaths`) tira o item de quem não o tem.
@@ -207,7 +211,7 @@ const G_GESTAO_FULL: NavGroup = {
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, AUDITORIA, ACERVO, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, CONFIGURACAO_FISCAL, AUDITORIA, ACERVO, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -277,7 +281,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
     { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA] },
-    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, MINHA_ASSINATURA] },
+    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACAO_FISCAL, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
   // e o backend negava 24 dos 28 itens que o menu oferecia. Cada item aqui tem guard que o papel TEM
@@ -377,6 +381,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/controle/notificacoes",
   "/administrator/checklists",
   "/administrator/settings",
+  "/administrator/settings/finance/fiscal",
   "/administrator/subscription",
   "/legacy-archive",
 ]);
@@ -478,6 +483,11 @@ export function canAccessGuincheiros(permissions: readonly string[]): boolean {
   return permissions.includes("tow_drivers:read");
 }
 
+/** F19 — predicado único da Configuração fiscal: a mesma chave da rota e do servidor, nunca a dos parâmetros gerais. */
+export function canAccessFiscalConfiguration(permissions: readonly string[]): boolean {
+  return permissions.includes("fiscal_config:manage");
+}
+
 /** B-LEG-M12-08b-b — leitura de uma das coleções E chave nominal da tela. */
 export function canAccessFinancialClassifications(permissions: readonly string[]): boolean {
   const hasRead = permissions.includes("cost_centers:read") || permissions.includes("financial_categories:read");
@@ -564,6 +574,9 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessGuincheiros(permissions)) {
     hidden.add(GUINCHEIROS.path);
+  }
+  if (permissions && !canAccessFiscalConfiguration(permissions)) {
+    hidden.add(CONFIGURACAO_FISCAL.path);
   }
   // As filas de saída fecham por conta própria, com ou sem menu do servidor: com as permissões da sessão em mãos,
   // falta de qualquer parcela esconde (mesmo contrato de Leilões: sem permissões informadas, não se esconde nada aqui).

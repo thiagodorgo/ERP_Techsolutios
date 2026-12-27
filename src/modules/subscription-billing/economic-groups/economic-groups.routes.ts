@@ -12,6 +12,7 @@ import { createDefaultOverviewRuntime } from "../overview/overview.factory.js";
 import { trailMetadata } from "../overview/overview.trail.js";
 import { SubscriptionBillingError } from "../plans/plan-types.js";
 import type { PlatformAuditWriter } from "../plans/platform-audit.js";
+import { GroupExitConflict } from "./group-exit.projection.js";
 import type { GroupDetail, GroupMemberView, GroupView } from "./economic-groups.service.js";
 
 export function createEconomicGroupsPlatformRouter(): Router {
@@ -33,7 +34,8 @@ export function createEconomicGroupsPlatformRouter(): Router {
       const group = await runtime.groups.createGroup({
         name: textOf(body.name), notes: notesOf(body.notes), actorId, tenantIds: (body.tenantIds ?? []) as string[],
       });
-      response.status(201).json({ data: groupDto(group) });
+      const { access } = await runtime.groups.completeInitialManagerAccess(group.id, group.managerId);
+      response.status(201).json({ data: groupDto(group), access });
     } catch (error) {
       if (sendTenantInAnotherGroup(response, error)) return;
       throw error;
@@ -80,7 +82,7 @@ export function createEconomicGroupsPlatformRouter(): Router {
         actorId: actorOf(request),
       });
     } catch (error) {
-      if (sendTenantInAnotherGroup(response, error)) return;
+      if (sendGroupExitConflict(response, error) || sendTenantInAnotherGroup(response, error)) return;
       throw error;
     }
     response.status(200).json({ data: detailDto(detail) });
@@ -118,6 +120,13 @@ function requireGroupCreationPermissions(): PlatformGate {
  * só este erro ganha um campo, e só o do contrato. Todo o resto segue pelo `sendRouteError` da casa, que não muda
  * (J-566, achado C3-1). A lista é o subconjunto das organizações que o próprio pedido mandou.
  */
+export function sendGroupExitConflict(response: Response, error: unknown): boolean {
+  if (!(error instanceof GroupExitConflict)) return false;
+  const { statusCode, code, reason, message, organizations } = error;
+  response.status(statusCode).json({ error: { code, reason, message, organizations } });
+  return true;
+}
+
 function sendTenantInAnotherGroup(response: Response, error: unknown): boolean {
   if (!(error instanceof SubscriptionBillingError) || error.reason !== "tenant_in_another_group") return false;
   const tenantIds = (error as { readonly tenantIds?: unknown }).tenantIds;
@@ -160,7 +169,7 @@ function memberDto(member: GroupMemberView) {
 }
 
 function detailDto(detail: GroupDetail) {
-  return { ...groupDto(detail), members: detail.members.map(memberDto), manager: detail.manager };
+  return { ...groupDto(detail), members: detail.members.map(memberDto), manager: detail.manager, managerAccessPending: detail.managerAccessPending };
 }
 
 function bodyOf(request: Request): Record<string, unknown> {

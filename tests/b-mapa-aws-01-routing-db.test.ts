@@ -75,6 +75,7 @@ const actor = (tenantId: string): GeoRoutingActor => ({
 function service(fetches: { value: number }) {
   const values = new Map<string, string>();
   return new GeoRoutingService({
+    yards: { async listYards(input) { return { items: [], total: 1, limit: input.limit, offset: input.offset }; } },
     enabled: true,
     loadEndpoints: loadRouteEndpointsForTenant,
     now: () => new Date("2026-12-20T12:00:00Z"),

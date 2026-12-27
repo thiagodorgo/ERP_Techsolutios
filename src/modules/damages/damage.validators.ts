@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import {
   DAMAGE_DISCOUNT_DECISIONS,
   DAMAGE_GRAVIDADES,
@@ -15,6 +17,38 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}
 /** Rounds money to 2 decimal places (invariante Decimal(12,2) do extrato). */
 export function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+// A criação e a memória mantêm a validação numérica. No Postgres, o teto é
+// comparado com o Decimal da linha travada, sem arredondar o custo para cima.
+export function assertDamageChargeable(custoReal: number | Prisma.Decimal | null | undefined, amount: number): void {
+  if (custoReal == null) {
+    throw new DamageError(
+      422,
+      "DAMAGE_UNPROCESSABLE",
+      "damage_total_required",
+      "custoReal (Valor Total do Dano) é obrigatório para lançar o desconto no extrato do profissional.",
+    );
+  }
+  if (typeof custoReal === "number" ? amount - custoReal > 1e-9 : custoReal.lt(amount)) {
+    throw new DamageError(
+      422,
+      "DAMAGE_UNPROCESSABLE",
+      "responsible_amount_exceeds_total",
+      "responsibleAmount (Profissional R$) não pode exceder o Valor Total do Dano (custoReal).",
+    );
+  }
+}
+
+// D-Ω4C-DANO-TRAVA: a exclusão e a alteração do custo voltam a ser possíveis
+// depois que todas as parcelas do dano são removidas do extrato.
+export function damageStatementLocked(): DamageError {
+  return new DamageError(
+    409,
+    "DAMAGE_CONFLICT",
+    "damage_statement_locked",
+    "O valor do dano já se encontra no extrato do profissional. A exclusão e algumas alterações não podem ser feitas até que todas as parcelas sejam removidas do mesmo.",
+  );
 }
 
 /**

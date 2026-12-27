@@ -87,6 +87,16 @@ export class MaintenanceOrderController {
     };
   }
 
+  async workshop(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const order = await service.workshop(actor, readRouteParam(request.params.maintenanceOrderId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "maintenance_order.workshop_transition", resourceType: "maintenance_order", resourceId: order.id,
+      outcome: "success", severity: "info", metadata: { workshopStatus: order.workshopStatus },
+    });
+    return { data: toMaintenanceOrderDto(order) };
+  }
+
   // GET /maintenance-orders/odometer-suggestion?vehicleId= — sugestão derivada honesta (null sem histórico).
   async odometerSuggestion(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);

@@ -229,13 +229,22 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
 
   /** O chamado aberto acompanha o veículo que mudou de pátio; devolve os que mudaram. */
   moveOpenCallsToYard(tenantId: string, workOrderId: string, yardId: string): string[] {
-    const moved: string[] = [];
-    this.rows.forEach((row, index) => {
-      if (row.tenantId !== tenantId || row.workOrderId !== workOrderId || !["OPEN", "RECEIVED"].includes(row.status)) return;
-      this.rows[index] = { ...row, yardId };
-      moved.push(row.id);
+    const staged = this.stageOpenCallYardChanges(tenantId, workOrderId, yardId);
+    staged.commit();
+    return staged.changes.map(({ id }) => id);
+  }
+
+  stageOpenCallYardChanges(tenantId: string, workOrderId: string, yardId: string) {
+    const updates = this.rows.flatMap((row, index) => {
+      if (row.tenantId !== tenantId || row.workOrderId !== workOrderId || !["OPEN", "RECEIVED"].includes(row.status)) return [];
+      return [{ index, change: { id: row.id, fromYardId: row.yardId, toYardId: yardId } }];
     });
-    return moved;
+    return {
+      changes: updates.map(({ change }) => change),
+      commit: () => {
+        for (const { index } of updates) this.rows[index] = { ...this.rows[index]!, yardId };
+      },
+    };
   }
 
   readForTests(): readonly Row[] {
@@ -250,15 +259,19 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
 // Singleton in-memory COMPARTILHADO (mesmo espírito de getMemoryAuthorityCredentialRepository/getMemoryWorkOrder
 // RepositoryForTests): permite que o runtime de authority-release-approval (PR-19) enxergue as MESMAS solicitações
 // que o runtime de authority-removal (PR-18b) originou em modo dev/memory (paridade com o Prisma, 1 tabela só).
-let memoryRemovalRepository: InMemoryAuthorityRemovalRepository | undefined;
+let memoryRemovalRepositories = new WeakMap<InMemoryWorkOrderRepository, InMemoryAuthorityRemovalRepository>();
 
 export function getMemoryAuthorityRemovalRepository(workOrders: InMemoryWorkOrderRepository): InMemoryAuthorityRemovalRepository {
-  memoryRemovalRepository ??= new InMemoryAuthorityRemovalRepository(workOrders);
-  return memoryRemovalRepository;
+  let repository = memoryRemovalRepositories.get(workOrders);
+  if (!repository) {
+    repository = new InMemoryAuthorityRemovalRepository(workOrders);
+    memoryRemovalRepositories.set(workOrders, repository);
+  }
+  return repository;
 }
 
 export function resetMemoryAuthorityRemovalRepositoryForTests(): void {
-  memoryRemovalRepository = undefined;
+  memoryRemovalRepositories = new WeakMap();
 }
 
 // ── Prisma (produção) ───────────────────────────────────────────────────────────────────────────────────────────

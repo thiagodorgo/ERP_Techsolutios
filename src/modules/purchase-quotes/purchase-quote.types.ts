@@ -8,6 +8,7 @@ export const PURCHASE_QUOTE_PERMISSIONS = {
   read: "purchase_quotes:read",
   create: "purchase_quotes:create",
   approve: "purchase_quotes:approve",
+  share: "purchase_quotes:share",
 } as const;
 
 // draft → submitted → approved|rejected → void. `void` também a partir do rascunho; nunca com a decisão pendente.

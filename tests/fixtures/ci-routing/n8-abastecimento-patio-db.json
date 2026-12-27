@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-abastecimento-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "A edição financeira respeita o alcance por pátio gravado no banco e não altera dados ao recusar."
+}

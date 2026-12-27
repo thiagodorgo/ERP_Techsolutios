@@ -116,10 +116,15 @@ test("varredura (memória): processo com duas obrigações vencidas recebe a not
   assert.equal(created.get(processId)?.toISOString(), older.toISOString());
 });
 
-test("varredura (memória): falha em todas as reapresentações sobe como erro da organização", async () => {
+test("varredura (memória): uma única reapresentação presa retorna 0 e pode ser retomada", async () => {
   const processId = randomUUID();
-  const { mark } = await memoryPresentations([{ id: randomUUID(), processId, dueAt: new Date("2026-12-01T00:00:00.000Z") }], new Set([processId]));
-  await assert.rejects(mark, /falha injetada/);
+  const failing = new Set([processId]);
+  const { mark, created } = await memoryPresentations([{ id: randomUUID(), processId, dueAt: new Date("2026-12-01T00:00:00.000Z") }], failing);
+  assert.equal(await mark(), 0);
+  assert.equal(created.has(processId), false, "a falha não conta como marcação");
+  failing.clear();
+  assert.equal(await mark(), 1, "a obrigação continua pendente para a próxima varredura");
+  assert.equal(created.has(processId), true);
 });
 
 // ── PostgreSQL ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -222,8 +227,8 @@ if (!connectionString) {
       tenantId,
       dueAt,
     );
-    const [first] = await admin.$queryRawUnsafe<Array<{ process_id: string }>>(
-      "SELECT process_id::text AS process_id FROM impound_presentations WHERE tenant_id = $1::uuid ORDER BY id ASC LIMIT 1",
+    const [first] = await admin.$queryRawUnsafe<Array<{ id: string; process_id: string }>>(
+      "SELECT id::text, process_id::text FROM impound_presentations WHERE tenant_id = $1::uuid ORDER BY id ASC LIMIT 1",
       tenantId,
     );
     let failing = true;
@@ -233,10 +238,16 @@ if (!connectionString) {
         return super.markDue(input);
       }
     }
-    const service = new PresentationService(new RlsPrismaPresentationRepository(role.client), new NotificationService(new FailingOnce(role.client)));
+    const repository = new RlsPrismaPresentationRepository(role.client);
+    const service = new PresentationService(repository, new NotificationService(new FailingOnce(role.client)));
 
     assert.equal(await service.markOverdueTenant(tenantId, now), 501);
     assert.deepEqual(await notified(tenantId, "REPAIR_PRESENTATION_OVERDUE"), { total: 501, processes: 501 });
+    assert.equal(await admin.processNotification.count({
+      where: { tenant_id: tenantId, process_id: first.process_id, kind: "REPAIR_PRESENTATION_OVERDUE" },
+    }), 0, "as 501 marcações são das outras obrigações");
+    const [pending] = await repository.listOverdueCandidates(tenantId, now, 1);
+    assert.equal(pending?.id, first.id, "a obrigação presa permanece disponível para a varredura");
     failing = false;
     assert.equal(await service.markOverdueTenant(tenantId, now), 1, "a que falhou é tentada de novo");
     assert.equal(await service.markOverdueTenant(tenantId, now), 0, "repetir não duplica");

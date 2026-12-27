@@ -3,6 +3,8 @@
 // do recorte continua fora nos dois modos; valor inválido de `archived` dá 422 `list_query_invalid`.
 // Vermelho-controle: na ref (sem o filtro), a arquivada soma no total.
 import assert from "node:assert/strict";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
+import { getMemoryFiscalLinkStore, getMemoryFiscalRepositoryForTests } from "../src/modules/fiscal/fiscal.service.js";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
@@ -105,20 +107,35 @@ test("T-51 memória: o pátio fora do recorte continua fora nos dois modos", asy
 // cancelada só passa com `reissue: true`. O serviço e o repositório são os do produto; só o ledger e a configuração
 // fiscal são dublês. Vermelho-controle: no head da revisão, o pedido comum grava a segunda nota.
 
-function issueHarness() {
+async function issueHarness() {
   const tenantId = randomUUID();
   const processId = randomUUID();
-  const yardId = randomUUID();
+  const { id: yardId } = await getMemoryYardRepositoryForTests().createYard({
+    tenantId, name: "Pátio do ensaio de reemissão", address: "Rua de Teste", timezone: "America/Sao_Paulo", cityIbgeCode: "3550308",
+  });
   const who = { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["fiscal_documents:issue"] };
   const documents = new InMemoryFiscalDocumentRepository({
     loadProcess: async () => ({ status: "RELEASED", yardId, removalDocumentNumber: null }),
-    loadCharge: async (_tenant, _process, chargeId) => ({ id: chargeId, kind: "REMOVAL", totalAmount: "150.00", currency: "BRL", description: null, refDate: null, settledAt: new Date() }),
+    loadCharge: async (_tenant, _process, chargeId) => ({ id: chargeId, kind: "ADDITIONAL", totalAmount: "150.00", currency: "BRL", description: null, refDate: null, settledAt: new Date(),
+      fiscalOrigin: { kind: "ADDITIONAL", serviceCatalogId: null, tariffId: null, billingMode: null } }),
     loadYard: async () => ({ id: yardId, cityIbgeCode: "3550308" }),
   });
   const active = { status: "ACTIVE", approvedBy: who.userId, approvedAt: new Date() };
-  const classification = { ...active, id: randomUUID(), serviceCode: "06.04", description: "Remoção", isCte: false };
+  const fiscal = getMemoryFiscalRepositoryForTests();
+  const classification = await fiscal.createServiceClassification({
+    tenantId, createdBy: who.userId, serviceCode: "06.04", description: "Encargo adicional", isCte: false,
+    isWithheld: false, allBranches: true, effectiveFrom: "2020-01-01",
+  });
+  fiscal.changeMunicipalClassification(who, classification.id, {
+    serviceMunicipalityCode: "3550308", municipalServiceCode: "14.01",
+    municipalSourceRef: "https://municipio.example/diario/2026-01/lei-1#14.01",
+  });
+  fiscal.changeMunicipalClassification(who, classification.id, active);
+  await getMemoryFiscalLinkStore().run(who, (session) => session.saveLink(
+    yardId, { kind: "ADDITIONAL", serviceCatalogId: null }, classification.id,
+  ));
   const taxRule = { ...active, id: randomUUID(), yardId, scopeType: "YARD", taxLevel: "MUNICIPAL", regime: "1", ratePercent: "5", taxCode: "ISS" };
-  const issuer = { ...active, id: randomUUID(), issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/ensaio" };
+  const issuer = { ...active, id: randomUUID(), scopeType: "TENANT", issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://fiscal/ensaio" };
   const role = {
     role: "OWNER", partyId: randomUUID(), effectiveAt: new Date(),
     snapshot: {
@@ -143,7 +160,7 @@ function issueHarness() {
 const reasonIs = (reason: string, statusCode: number) => (error: { reason?: string; statusCode?: number }) => error.reason === reason && error.statusCode === statusCode;
 
 test("T-58 memória: última nota cancelada — o pedido comum recebe 409 reissue_required e não grava; com reissue: true, passa (M60)", async () => {
-  const { issue, setStatus, count } = issueHarness();
+  const { issue, setStatus, count } = await issueHarness();
   const chargeId = randomUUID();
   const first = (await issue(chargeId)).document;
   assert.equal(first.status, "DRAFT", "a primeira nota sai sem reissue, como hoje");
@@ -159,7 +176,7 @@ test("T-58 memória: última nota cancelada — o pedido comum recebe 409 reissu
 });
 
 test("T-58 memória: a recusa é só daquele serviço; os outros do lote saem", async () => {
-  const { issue, setStatus } = issueHarness();
+  const { issue, setStatus } = await issueHarness();
   const [cancelled, fresh, rejected] = [randomUUID(), randomUUID(), randomUUID()];
   setStatus((await issue(cancelled)).document.id, "CANCELLED");
   setStatus((await issue(rejected)).document.id, "REJECTED");
@@ -168,7 +185,7 @@ test("T-58 memória: a recusa é só daquele serviço; os outros do lote saem", 
 });
 
 test("T-58 memória: a repetição da mesma chave devolve a mesma nota, mesmo depois de cancelada; não nasce outra", async () => {
-  const { issue, setStatus, count } = issueHarness();
+  const { issue, setStatus, count } = await issueHarness();
   const chargeId = randomUUID();
   const key = { client_action_id: `ca-${randomUUID()}` };
   const first = await issue(chargeId, key);

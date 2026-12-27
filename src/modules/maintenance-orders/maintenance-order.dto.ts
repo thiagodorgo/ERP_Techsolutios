@@ -31,6 +31,9 @@ export function toMaintenanceOrderDto(order: MaintenanceOrder, detail: Maintenan
   return {
     id: order.id,
     vehicleId: order.vehicleId,
+    workshopStatus: order.workshopStatus ?? "scheduled",
+    vehicleStoppedAt: order.vehicleStoppedAt?.toISOString() ?? null,
+    vehicleRestoredAt: order.vehicleRestoredAt?.toISOString() ?? null,
     type: order.type,
     status: order.status,
     scheduledFor: order.scheduledFor ? order.scheduledFor.toISOString() : null,
@@ -63,6 +66,9 @@ export function toMaintenanceOrderListDto(
       return {
         id: order.id,
         vehicleId: order.vehicleId,
+        workshopStatus: order.workshopStatus ?? "scheduled",
+        vehicleStoppedAt: order.vehicleStoppedAt?.toISOString() ?? null,
+        vehicleRestoredAt: order.vehicleRestoredAt?.toISOString() ?? null,
         type: order.type,
         status: order.status,
         scheduledFor: order.scheduledFor ? order.scheduledFor.toISOString() : null,

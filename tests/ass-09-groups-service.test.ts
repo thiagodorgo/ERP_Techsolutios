@@ -291,7 +291,15 @@ function deadlockErrors(): Array<[string, Error]> {
 function failingPrismaClient(insertError: Error | null, transactionError: Error | null = null): PrismaClient {
   const tx = {
     $executeRaw: async () => 1,
+    $queryRaw: async (sql: TemplateStringsArray, id: string) =>
+      sql.join("").includes("FROM economic_groups") ? [{ id }] : [{ id: A }],
+    tenant: {
+      findMany: async () => [{ id: A }],
+      findUnique: async () => null,
+    },
     economicGroupMember: {
+      findFirst: async () => null,
+      findMany: async () => [],
       create: async (args: { readonly data: Record<string, unknown> }) => {
         if (insertError) throw insertError;
         const now = new Date("2026-10-01T15:00:00.000Z");

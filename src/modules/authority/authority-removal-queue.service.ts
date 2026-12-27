@@ -15,14 +15,16 @@ import {
   type AuthorityRemovalTriagePatch,
 } from "./authority-removal-queue.types.js";
 import { AuthorityRemovalTriageService } from "./authority-removal-triage.service.js";
+import { authorityRemovalReachYards } from "./authority-removal.types.js";
 
-// Os pátios que dizem quem alcança o pedido: o dele e o do processo da OS. Trava o processo e depois, numa consulta só e em
-// ordem de id, esses pátios e os que a escrita vai usar (`alsoLock`).
+// Trava o processo e depois os pátios do chamado, do processo e da escrita (`alsoLock`), em ordem de id.
+// O alcance vem do pátio explícito do chamado ativo quando ele já tem pátio.
 export async function resolveCallYardCandidatesInTx(
   tx: Prisma.TransactionClient,
   tenantId: string,
   callYardId: string | null,
   workOrderId: string | null,
+  status: string,
   alsoLock: readonly string[] = [],
 ): Promise<readonly string[]> {
   let processYardId: string | null = null;
@@ -34,14 +36,13 @@ export async function resolveCallYardCandidatesInTx(
     `;
     processYardId = processes[0]?.yard_id ?? null;
   }
-  const candidates = [...new Set([callYardId, processYardId].filter((value): value is string => value !== null))];
-  const locked = [...new Set([...candidates, ...alsoLock])];
+  const locked = [...new Set([callYardId, processYardId, ...alsoLock].filter((value): value is string => value !== null))];
   if (locked.length > 0) {
     await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM yards WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${locked}::uuid[]) ORDER BY id FOR SHARE
     `;
   }
-  return candidates;
+  return authorityRemovalReachYards(status, callYardId, processYardId);
 }
 
 function preferenceFrom(value: unknown): AuthorityRemovalAlarmPreference {

@@ -52,6 +52,7 @@ const ISSUE_SCREEN_PERMISSION = "screen:patios:processo:nfse";
 const VALID_CPF = "39053344705";
 const SECRET_REF = "secret://fiscal/ensaio-m0702a-rota";
 const ALLOWLIST = ["currency", "id", "recipientRole", "status", "totalAmount"];
+const ISSUE_ALLOWLIST = [...ALLOWLIST, "municipalServiceCode", "provisionMunicipalityCode", "serviceCode"].sort();
 
 type SeededProcess = {
   readonly processId: string;
@@ -83,6 +84,7 @@ type Deps = {
   chargeService: any;
   partyRoles: any;
   fiscal: any;
+  links: import("../src/modules/fiscal/fiscal-charge-link.js").FiscalLinkStore;
 };
 
 type HttpResponse = { status: number; body: any };
@@ -100,7 +102,7 @@ test("T-09-P2-R tenant_admin, manager e finance com ação+tela e pátio autoriz
         { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
       );
       assert.equal(issued.status, 202, `${role} recebe as duas chaves aprovadas`);
-      assert.deepEqual(Object.keys(issued.body.data).sort(), ALLOWLIST);
+      assert.deepEqual(Object.keys(issued.body.data).sort(), ISSUE_ALLOWLIST);
     }
 
     const platformHeaders = headers(tenantA, userFor("platform_admin"), "platform_admin");
@@ -296,7 +298,7 @@ test("A7 rota: resposta e auditoria nunca vazam PII, segredo, chave de storage o
       assert.equal(raw.includes("payloadDigest"), false);
       assert.equal(raw.includes("documentKey"), false);
       assert.equal(raw.includes("postalCode"), false);
-      assert.deepEqual(Object.keys(response.body.data).sort(), ALLOWLIST);
+      assert.deepEqual(Object.keys(response.body.data).sort(), response === issued ? ISSUE_ALLOWLIST : ALLOWLIST);
     }
   });
 });
@@ -314,6 +316,7 @@ test("F19 POST NFSe sem classificação vigente retorna 422 antes de reservar", 
       { recipientRole: "OWNER", client_action_id: randomUUID() },
     );
     assert.equal(reserve.mock.callCount(), 0);
+    assert.equal(await documents.leaseNextPending(tenantA.id, new Date(), 30_000), undefined);
     assert.deepEqual(await documents.listByProcessIds(tenantA.id, [processA.processId]), []);
     assert.deepEqual([result.status, result.body.error?.reason], [422, "fiscal_classification_missing"]);
   }, { classificationStartsInFuture: true });
@@ -375,6 +378,7 @@ async function withApi(
     chargeService: chargeModule.createMemoryChargeService(),
     partyRoles: partyModule.getMemoryProcessPartyRoleRepositoryForTests(),
     fiscal: fiscalModule.getMemoryFiscalRepositoryForTests(),
+    links: fiscalModule.getMemoryFiscalLinkStore(),
   };
 
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
@@ -447,7 +451,7 @@ async function seedReleasedProcess(deps: Deps, tenantId: string, amounts: readon
     const charge = await deps.charges.createManualCharge({
       tenantId,
       processId: process.id,
-      kind: index === 0 ? "REMOVAL" : "ADDITIONAL",
+      kind: "ADDITIONAL",
       description: index === 0 ? "Remocao" : "Encargo adicional",
       quantity: "1.00",
       unitAmount: amount,
@@ -485,15 +489,14 @@ async function seedReleasedProcess(deps: Deps, tenantId: string, amounts: readon
   return { processId: process.id, yardId: yard.id, chargeIds, unsettledChargeId: unsettled.id };
 }
 
-// D1: perfil fiscal por patio - classificacao unica ACTIVE (vinculo do P3 sem resposta), regra municipal
-// aprovada do patio e emissor com credencial opaca. Tudo ACTIVE de proposito: o que a main tem e DRAFT.
+// Perfil fiscal por patio, com vinculo, regra municipal aprovada e emissor com credencial opaca.
 async function seedActiveFiscalConfiguration(
   deps: Deps, tenantId: string, yardId: string, classificationStartsInFuture = false,
 ): Promise<void> {
   const classification = await deps.fiscal.createServiceClassification({
     tenantId, createdBy: randomUUID(), serviceCode: "06.04", description: "Estadia e remocao de veiculos",
-    isWithheld: false, isCte: false,
-    effectiveFrom: classificationStartsInFuture ? "9999-01-01" : undefined,
+    isWithheld: false, isCte: false, allBranches: true,
+    effectiveFrom: classificationStartsInFuture ? "9999-01-01" : "2020-01-01",
   });
   const taxRule = await deps.fiscal.createTaxRule({
     tenantId, createdBy: randomUUID(), scopeType: "YARD", yardId, taxLevel: "MUNICIPAL",
@@ -503,7 +506,12 @@ async function seedActiveFiscalConfiguration(
     tenantId, createdBy: randomUUID(), scopeType: "TENANT", issuerDocument: "12345678000190", dpsSeries: "00001",
     issuerMunicipalityCode: "3550308", credentialSecretRef: SECRET_REF,
   });
-  activate(classification);
+  activate(classification, {
+    serviceMunicipalityCode: "3550308", municipalServiceCode: "14.01",
+    municipalSourceRef: "https://municipio.example/diario/2026-01/lei-1#14.01",
+  });
+  await deps.links.run({ tenantId, userId: randomUUID(), roles: [], permissions: [] }, (session) =>
+    session.saveLink(yardId, { kind: "ADDITIONAL", serviceCatalogId: null }, classification.id));
   activate(taxRule, { approvedBy: randomUUID(), approvedAt: new Date() });
   activate(issuerSetting);
 }

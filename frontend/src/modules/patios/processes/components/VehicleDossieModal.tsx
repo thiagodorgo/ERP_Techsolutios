@@ -2,6 +2,7 @@ import { Printer } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Link } from "react-router-dom";
 
 import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -20,7 +21,7 @@ import { useStatement } from "../../charges/useStatement";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
-import { getVehicleLabel } from "../processes.adapter";
+import { deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import { correctInspection } from "../processes.service";
 import type {
   ChecklistRunSummaryItem,
@@ -364,6 +365,11 @@ function DossieContent({
           <h3 style={titleStyle}>{getVehicleLabel(process)}</h3>
           <ProcessStatusChip status={process.status} label={process.statusLabel} />
           {correction && inCorrection ? <Chip tone="warning">Vistoria em correção</Chip> : null}
+          {process.originProcessId ? (
+            <Link to={`/patios/processos/${encodeURIComponent(process.originProcessId)}`} style={{ color: "var(--color-status-info)", fontSize: "var(--text-sm)", textDecoration: "underline" }} data-acao="abrir-processo-de-origem">
+              Retorno do veículo: abrir o processo de origem
+            </Link>
+          ) : null}
           {/* Ω-VID PR-10 — Imprimir / Salvar (window.print → o diálogo do navegador cobre imprimir E "Salvar como
               PDF"). Escondido na impressão (dossie-print__hide) — o botão não sai no documento. */}
           <div className="dossie-print__hide" style={{ marginLeft: "auto" }}>
@@ -548,7 +554,7 @@ function DossieContent({
           />
         ) : null}
 
-        {effectiveTab === "release" ? <LiberacaoPanel process={process} statement={statement} context={context} onDone={onReloadAll} /> : null}
+        {effectiveTab === "release" ? <LiberacaoPanel process={process} statement={statement} context={context} onDone={onReloadAll} returnProcessId={deriveReturnProcess(events, process.id)} /> : null}
 
         {effectiveTab === "auction" ? (
           <>

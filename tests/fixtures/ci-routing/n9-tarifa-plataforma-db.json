@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-tarifa-plataforma-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita o ato Stripe e a tarifa composta, recorte da baixa, replay, conflito e recuperação após commit no PostgreSQL."
+}

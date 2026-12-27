@@ -52,6 +52,20 @@ export type ChargeResult = {
   readonly boletoUrl?: string;
 };
 
+export type ProviderRefundFact = {
+  readonly refundId: string;
+  readonly movementId: string;
+  readonly amountCents: number;
+  readonly refundedAt: string;
+};
+
+export type ProviderDisputeMovement = {
+  readonly movementId: string;
+  readonly kind: "debit" | "credit";
+  readonly amountCents: number;
+  readonly occurredAt: string;
+};
+
 export type ChargeLookup = {
   readonly status: ChargeStatus;
   readonly payUrl?: string;
@@ -65,6 +79,14 @@ export type ChargeLookup = {
   readonly providerFeeCents?: number;
   /** D3/§12.2: `PAYMENT_AWAITING_CHARGEBACK_REVERSAL` → chargeback_disputed com disputa vencida pendente. */
   readonly disputeWonPending?: boolean;
+  readonly refundedCents?: number;
+  readonly refunds?: readonly ProviderRefundFact[];
+  readonly disputed?: boolean;
+  readonly disputeId?: string;
+  readonly disputedCents?: number;
+  readonly disputedAt?: string;
+  readonly disputeResult?: "won" | "lost";
+  readonly disputeMovements?: readonly ProviderDisputeMovement[];
   /** A resposta crua do provedor, para a máquina de estados do B-ASS-08. */
   readonly raw: Readonly<Record<string, unknown>>;
 };
@@ -112,13 +134,23 @@ export type ConnectionTestResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly code: "credential_rejected" | "provider_unavailable" | "rate_limited" | "not_configured" };
 
+export type PatioChargeLookupContext = {
+  readonly externalReference: string;
+  readonly externalEventId?: string;
+};
+
 export interface PaymentProviderPort {
   ensureCustomer(profile: CustomerProfile): Promise<{ readonly customerId: string }>;
   createCharge(input: CreateChargeInput): Promise<ChargeResult>;
-  getCharge(chargeId: string): Promise<ChargeLookup>;
+  getCharge(chargeId: string, patio?: PatioChargeLookupContext): Promise<ChargeLookup>;
   listChargesByExternalReference(ref: string): Promise<readonly ExternalChargeCandidate[]>;
   cancelCharge(chargeId: string): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }>;
-  refund(chargeId: string, amountCents?: number): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }>;
+  /** No Stripe, um valor explícito exige a mesma chave da operação original a cada nova tentativa. */
+  refund(
+    chargeId: string,
+    amountCents?: number,
+    options?: { readonly idempotencyKey: string },
+  ): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }>;
   registerWebhook(input: RegisterWebhookInput): Promise<RegisterWebhookResult>;
   verifyWebhook(input: VerifyWebhookInput): Promise<VerifyWebhookResult>;
   testConnection(): Promise<ConnectionTestResult>;

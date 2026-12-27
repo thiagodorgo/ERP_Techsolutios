@@ -1,3 +1,5 @@
+import { capForActiveYards } from "./active-yard-cap.js";
+import type { YardRepository } from "../yard/yard.repository.js";
 import { env } from "../../config/env.js";
 import { deriveBusinessDate, endOfBusinessDay } from "../../config/business-time.js";
 import { getRedisClient, type RedisClient } from "../../infra/redis/redis.client.js";
@@ -32,6 +34,7 @@ export type RouteEndpointLoader = (
 ) => Promise<RouteEndpoints | null>;
 
 export type GeoRoutingServiceOptions = {
+  readonly yards: Pick<YardRepository, "listYards">;
   readonly client: Pick<AmazonLocationClient, "calculateRoute">;
   readonly redis: RedisCommands;
   readonly loadEndpoints: RouteEndpointLoader;
@@ -95,7 +98,8 @@ export class GeoRoutingService {
       const cached = await readCachedRoute(this.options.redis, key);
       if (cached) return { ...cached, workOrderId: item.workOrderId };
 
-      const tenantCap = kind === "toll" ? this.options.tollTenantCap : this.options.routeTenantCap;
+      const perYardCap = kind === "toll" ? this.options.tollTenantCap : this.options.routeTenantCap;
+      const tenantCap = await capForActiveYards(this.options.yards, actor.tenantId, perYardCap);
       const globalCap = kind === "toll" ? this.options.tollGlobalCap : this.options.routeGlobalCap;
       if (!(await consumeDailyCap(this.options.redis, actor.tenantId, kind, tenantCap, now))) {
         return straightLineFallback(item.workOrderId, endpoints.start, endpoints.destination, "daily_cap", now);
@@ -248,6 +252,12 @@ export const loadRouteEndpointsForTenant: RouteEndpointLoader = async (
 
 export function createDefaultGeoRoutingService(): GeoRoutingService {
   return new GeoRoutingService({
+    yards: { async listYards(input) {
+      const yards = env.CORE_SAAS_PERSISTENCE === "prisma"
+        ? await (await import("../yard/yard-prisma.repository.js")).createPrismaYardRepository()
+        : (await import("../yard/yard.service.js")).getMemoryYardRepositoryForTests();
+      return yards.listYards(input);
+    } },
     client: new AmazonLocationClient({
       region: env.AWS_LOCATION_REGION,
       serverKey: env.AWS_LOCATION_SERVER_KEY,

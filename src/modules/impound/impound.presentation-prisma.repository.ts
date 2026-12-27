@@ -142,7 +142,9 @@ export class PrismaPresentationRepository implements PresentationRepository {
     const scope = input.scope ?? {
       organizationWide: true,
       yardIds: new Set<string>(),
+      authorityIds: new Set<string>(),
     };
+    // segrecorte:f07b:lista-prisma predicate
     return Prisma.sql`
       WITH params AS (
         SELECT ${input.tenantId}::uuid AS tenant_id,
@@ -154,6 +156,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
                ${input.offset}::int AS off
              , ${scope.organizationWide}::boolean AS organization_wide
              , ${[...scope.yardIds]}::uuid[] AS yard_ids
+             , ${[...scope.authorityIds]}::uuid[] AS authority_ids
       ),
       authorized AS (
         SELECT p.*,
@@ -178,7 +181,8 @@ export class PrismaPresentationRepository implements PresentationRepository {
          CROSS JOIN params
          WHERE p.tenant_id = params.tenant_id
            AND (params.organization_wide
-             OR pr.yard_id = ANY(params.yard_ids))
+             OR pr.yard_id = ANY(params.yard_ids)
+             OR pr.profile_id = ANY(params.authority_ids))
       ),
       matched AS (
         SELECT p.* FROM authorized p CROSS JOIN params

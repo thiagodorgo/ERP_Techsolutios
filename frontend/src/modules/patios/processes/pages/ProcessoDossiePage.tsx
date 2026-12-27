@@ -23,6 +23,7 @@ import { NotificationsDossierSection } from "../../notifications/components/Noti
 import { ReceivedDocumentsSection } from "../../notifications/components/ReceivedDocumentsSection";
 import { ChecklistRunsPanel } from "../components/ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
+import { EncerrarRestricao } from "../components/EncerrarRestricao";
 import { IntegritySeal } from "../components/IntegritySeal";
 import { InspectionSection } from "../components/InspectionSection";
 import { EditarProcessoModal } from "../components/EditarProcessoModal";
@@ -44,7 +45,7 @@ import { ProcessoDossieViewA } from "../components/aparencias/ProcessoDossieView
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/ProcessoDossieViewA";
 import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
-import { deriveActiveHold, deriveDuplicateOf, getVehicleLabel } from "../processes.adapter";
+import { deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
@@ -191,6 +192,14 @@ export function ProcessoDossiePage() {
                 {" · Repetido de outro processo. "}
                 <Link to={`/patios/processos/${encodeURIComponent(duplicateOf)}`} style={{ color: "var(--color-status-info)", textDecoration: "underline" }} data-acao="abrir-processo-que-ficou">
                   Abrir o processo que ficou
+                </Link>
+              </>
+            ) : null}
+            {process.originProcessId ? (
+              <>
+                {" · Retorno do veículo depois de uma saída. "}
+                <Link to={`/patios/processos/${encodeURIComponent(process.originProcessId)}`} style={{ color: "var(--color-status-info)", textDecoration: "underline" }} data-acao="abrir-processo-de-origem">
+                  Abrir o processo de origem
                 </Link>
               </>
             ) : null}
@@ -385,11 +394,12 @@ export function ProcessoDossiePage() {
               void reload();
               void reloadStatement();
             }}
-            fiscalTrigger={process.status === "RELEASED" ? <NfseReleaseTrigger processId={process.id} lines={statement?.lines ?? null} /> : null}
+            returnProcessId={deriveReturnProcess(events, process.id)}
+            fiscalTrigger={process.status === "RELEASED" ? <NfseReleaseTrigger processId={process.id} yardId={process.yardId} lines={statement?.lines ?? null} /> : null}
           />
           {/* B-NFSE-TELA (F3) — as notas fiscais de serviço do processo, logo depois da Liberação (referência
               `nfse-3opcoes.reference.html`); o painel segue a aparência da ficha. */}
-          <NfseProcessPanel processId={process.id} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance={appearance} />
+          <NfseProcessPanel processId={process.id} yardId={process.yardId} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance={appearance} />
           <ExitDocumentsPanel processId={process.id} context={context} />
         </>
       ),
@@ -430,6 +440,7 @@ export function ProcessoDossiePage() {
       documentsCount,
       initialSection: location.hash === "#vistoria-fotos" ? "vistoria" : null,
       now,
+      restrictionsAction: <EncerrarRestricao key={process.id} process={process} context={context} onClosed={() => void reload()} />,
     };
     // A aparência é escolha PESSOAL do usuário; as três mostram os mesmos dados e as mesmas ações.
     view = (

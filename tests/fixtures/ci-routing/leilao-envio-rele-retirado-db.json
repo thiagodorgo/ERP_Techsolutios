@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-envio-rele-retirado-db.test.ts",
+  "destination": "postgres",
+  "reason": "A leitura dos itens e a revogação dos links exigem PostgreSQL com contexto da organização."
+}

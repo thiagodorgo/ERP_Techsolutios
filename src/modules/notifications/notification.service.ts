@@ -12,13 +12,17 @@ import type {
 import { NotificationError as NotificationRouteError, projectNotificationMetadata } from "./notification.types.js";
 import {
   InMemoryNotificationRepository,
+  type NotificationInboxScope,
   type NotificationRepository,
 } from "./notification.repository.js";
 import { hiddenFleetSources } from "./fleet-notice-access.js";
 import { NotificationRecipientResolver } from "./notification.recipient-resolver.js";
 import { hideUnreadableWorkOrders, type ReadableWorkOrdersResolver } from "./notification.work-order-visibility.js";
 
-import { hideUnreadableRemovalNotices, removalNoticeResolver, type ReadableRemovalNoticesResolver } from "./notification.removal-visibility.js";
+import {
+  hideUnreadableRemovalNotices, removalNoticeResolver, REMOVAL_NOTICE_SOURCE, REMOVAL_OPENING_NOTICE,
+  type ReadableRemovalNoticesResolver,
+} from "./notification.removal-visibility.js";
 
 export class NotificationService {
   constructor(
@@ -35,7 +39,7 @@ export class NotificationService {
       metadata: sanitizeNotificationMetadata(input.metadata),
     });
 
-    this.recordNotificationUsage(notification);
+    recordNotificationUsage(notification);
 
     return notification;
   }
@@ -49,7 +53,7 @@ export class NotificationService {
     );
 
     for (const notification of notifications) {
-      this.recordNotificationUsage(notification);
+      recordNotificationUsage(notification);
     }
 
     return notifications;
@@ -57,58 +61,62 @@ export class NotificationService {
 
   async listMyNotifications(actor: NotificationActorContext, filters: ListNotificationFilters = {}): Promise<readonly Notification[]> {
     const notifications = await this.repository.listByRecipient({
-      tenantId: actor.tenantId,
-      recipientUserId: actor.userId,
-      hiddenSourceTypes: hiddenFleetSources(actor.permissions), // lista
+      ...await this.inboxScope(actor, filters.status),
       filters,
     });
     return hideUnreadableRemovalNotices(this.readableRemovalNotices, actor, await hideUnreadableWorkOrders(this.readableWorkOrders, actor, notifications));
   }
 
-  countUnread(actor: NotificationActorContext): Promise<number> {
-    return this.repository.countUnread({
-      tenantId: actor.tenantId,
-      recipientUserId: actor.userId,
-      hiddenSourceTypes: hiddenFleetSources(actor.permissions), // contagem
-    });
+  async countUnread(actor: NotificationActorContext): Promise<number> {
+    return this.repository.countUnread(await this.inboxScope(actor, "unread"));
   }
 
   async markAsRead(actor: NotificationActorContext, notificationId: string): Promise<Notification> {
     const notification = await this.repository.markAsRead({
-      tenantId: actor.tenantId,
-      recipientUserId: actor.userId,
-      hiddenSourceTypes: hiddenFleetSources(actor.permissions), // ler
+      ...await this.inboxScope(actor),
       notificationId,
     });
 
-    if (!notification) {
-      throw new NotificationRouteError(404, "NOTIFICATION_NOT_FOUND", "notification_not_found", "Notification not found.");
-    }
-
-    return (await hideUnreadableRemovalNotices(this.readableRemovalNotices, actor, await hideUnreadableWorkOrders(this.readableWorkOrders, actor, [notification])))[0] ?? notification;
+    return this.readUpdatedNotification(actor, notification);
   }
 
-  markAllAsRead(actor: NotificationActorContext): Promise<number> {
-    return this.repository.markAllAsRead({
-      tenantId: actor.tenantId,
-      recipientUserId: actor.userId,
-      hiddenSourceTypes: hiddenFleetSources(actor.permissions), // ler todos
-    });
+  async markAllAsRead(actor: NotificationActorContext): Promise<number> {
+    return this.repository.markAllAsRead(await this.inboxScope(actor, "unread"));
   }
 
   async archiveNotification(actor: NotificationActorContext, notificationId: string): Promise<Notification> {
     const notification = await this.repository.archive({
-      tenantId: actor.tenantId,
-      recipientUserId: actor.userId,
-      hiddenSourceTypes: hiddenFleetSources(actor.permissions), // arquivar
+      ...await this.inboxScope(actor),
       notificationId,
     });
 
+    return this.readUpdatedNotification(actor, notification);
+  }
+
+  private async readUpdatedNotification(actor: NotificationActorContext, notification: Notification | null): Promise<Notification> {
     if (!notification) {
       throw new NotificationRouteError(404, "NOTIFICATION_NOT_FOUND", "notification_not_found", "Notification not found.");
     }
+    const workOrderVisible = await hideUnreadableWorkOrders(this.readableWorkOrders, actor, [notification]);
+    // Uma troca concorrente pode ocorrer depois que a ação já foi gravada.
+    const [visible] = await hideUnreadableRemovalNotices(this.readableRemovalNotices, actor, workOrderVisible, { keepRedactedOpening: true });
+    return visible!;
+  }
 
-    return (await hideUnreadableRemovalNotices(this.readableRemovalNotices, actor, await hideUnreadableWorkOrders(this.readableWorkOrders, actor, [notification])))[0] ?? notification;
+  private async inboxScope(actor: NotificationActorContext, status?: ListNotificationFilters["status"]): Promise<NotificationInboxScope> {
+    const scope = {
+      tenantId: actor.tenantId,
+      recipientUserId: actor.userId,
+      hiddenSourceTypes: hiddenFleetSources(actor.permissions),
+    };
+    if (!this.readableRemovalNotices) return scope;
+
+    // Aplica o recorte antes do limite da lista e da contagem.
+    const candidates = await this.repository.listByRecipient({
+      ...scope, unbounded: true, filters: { sourceType: REMOVAL_NOTICE_SOURCE, type: REMOVAL_OPENING_NOTICE, status },
+    });
+    const visible = new Set((await hideUnreadableRemovalNotices(this.readableRemovalNotices, actor, candidates)).map(({ id }) => id));
+    return { ...scope, hiddenNotificationIds: candidates.filter(({ id }) => !visible.has(id)).map(({ id }) => id) };
   }
 
   /**
@@ -143,37 +151,38 @@ export class NotificationService {
       })),
     );
   }
+}
 
-  private recordNotificationUsage(notification: Notification): void {
-    recordCloudUsageBestEffort({
-      tenantId: notification.tenantId,
-      sourceType: "notification",
-      sourceId: notification.id,
-      metricKey: "notification.created",
-      quantity: 1,
-      unit: "count",
-      occurredAt: notification.createdAt,
-      idempotencyKey: `${notification.id}:notification.created`,
-      metadata: {
-        type: notification.type,
-        severity: notification.severity,
-        sourceType: notification.sourceType,
-      },
-    });
-    recordCloudUsageBestEffort({
-      tenantId: notification.tenantId,
-      sourceType: "notification",
-      sourceId: notification.id,
-      metricKey: "notifications_count",
-      quantity: 1,
-      unit: "count",
-      occurredAt: notification.createdAt,
-      idempotencyKey: `${notification.id}:notifications_count`,
-      metadata: {
-        type: notification.type,
-      },
-    });
-  }
+/** Registra consumo após confirmar a escrita, inclusive para quem usa a transação de outro módulo. */
+export function recordNotificationUsage(notification: Notification): void {
+  recordCloudUsageBestEffort({
+    tenantId: notification.tenantId,
+    sourceType: "notification",
+    sourceId: notification.id,
+    metricKey: "notification.created",
+    quantity: 1,
+    unit: "count",
+    occurredAt: notification.createdAt,
+    idempotencyKey: `${notification.id}:notification.created`,
+    metadata: {
+      type: notification.type,
+      severity: notification.severity,
+      sourceType: notification.sourceType,
+    },
+  });
+  recordCloudUsageBestEffort({
+    tenantId: notification.tenantId,
+    sourceType: "notification",
+    sourceId: notification.id,
+    metricKey: "notifications_count",
+    quantity: 1,
+    unit: "count",
+    occurredAt: notification.createdAt,
+    idempotencyKey: `${notification.id}:notifications_count`,
+    metadata: {
+      type: notification.type,
+    },
+  });
 }
 
 type NotificationTemplate = Pick<

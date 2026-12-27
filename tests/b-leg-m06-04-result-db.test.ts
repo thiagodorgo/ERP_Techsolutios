@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -211,7 +212,7 @@ if (!connectionString) {
     const rows = await withTenantRls(client, ctx.tenantId, (tx) =>
       tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO auction_events (tenant_id, name, auction_on, status, version, client_action_id, created_by, updated_by)
-        VALUES (${ctx.tenantId}::uuid, 'Leilão Resultado', (now() + interval '10 day')::date, 'DRAFT', 1, gen_random_uuid(), ${ctx.userId}::uuid, ${ctx.userId}::uuid)
+        VALUES (${ctx.tenantId}::uuid, 'Leilão Resultado', ${localDateStr(new Date(), "America/Sao_Paulo")}::date, 'DRAFT', 1, gen_random_uuid(), ${ctx.userId}::uuid, ${ctx.userId}::uuid)
         RETURNING id`,
     );
     assert.ok(rows[0]?.id, "evento de certame criado");
@@ -246,7 +247,7 @@ if (!connectionString) {
     const ctxA = await seed("T-11-A", "AUCTION_ELIGIBLE");
     await toLotted(ctxA, 1);
     await auction.recordSale(actor(ctxA), ctxA.processId, {
-      round_number: 1, winner_ref: "Arrematante A", sold_amount: "8000.00", sale_note_reference: "NF-A",
+      round_number: 1, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: "Arrematante A", sold_amount: "8000.00", sale_note_reference: "NF-A",
       lot_number: "L-A-1", external_ref: "EXT-A",
     });
     const listA = await attempts(ctxA);
@@ -289,7 +290,7 @@ if (!connectionString) {
     const ctx = await seed("T-12", "AUCTION_ELIGIBLE");
     await toLotted(ctx, 1);
     const auction = await createDefaultAuctionService();
-    const body = { round_number: 1, winner_ref: "Arrematante", sold_amount: "8000.00", sale_note_reference: "NF-CONC" };
+    const body = { round_number: 1, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: "Arrematante", sold_amount: "8000.00", sale_note_reference: "NF-CONC" };
 
     const [a, b] = await Promise.allSettled([
       auction.recordSale(actor(ctx), ctx.processId, body),
@@ -382,7 +383,7 @@ if (!connectionString) {
       // recordSale do tenant B no processId do tenant A → 404 sem vazar dado e ZERO escrita.
       const auction = await createDefaultAuctionService();
       await assert.rejects(
-        () => auction.recordSale(actor(ctxB), ctxA.processId, { round_number: 1, winner_ref: "X", sold_amount: "8000.00", sale_note_reference: "NF-X" }),
+        () => auction.recordSale(actor(ctxB), ctxA.processId, { round_number: 1, winner_ref: "X", sold_amount: "8000.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NF-X" }),
         (err: unknown) => (err as { statusCode?: number; reason?: string }).statusCode === 404 && (err as { reason?: string }).reason === "process_not_found",
         "recordSale cross-tenant deve dar 404 process_not_found",
       );

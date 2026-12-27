@@ -44,6 +44,8 @@ export type ProcessoDossieViewProps = {
   /** Seção pedida pelo endereço (ex.: `vistoria` para `#vistoria-fotos`). */
   readonly initialSection: string | null;
   readonly now: Date;
+  /** Ação do cartão de restrições (encerrar), montada pela página. */
+  readonly restrictionsAction?: ReactNode;
 };
 
 export const NOT_INFORMED = "Não informado";
@@ -107,7 +109,7 @@ function RestrictionRows({ rows }: { readonly rows: readonly LegalRestriction[] 
 }
 
 /** Restrições legais da ficha: as ativas com tipo, motivo, origem e datas; as encerradas ficam recolhidas. */
-export function LegalRestrictionsCard({ process, now }: { readonly process: ProcessDetail; readonly now: Date }) {
+export function LegalRestrictionsCard({ process, now, action }: { readonly process: ProcessDetail; readonly now: Date; readonly action?: ReactNode }) {
   const [showClosed, setShowClosed] = useState(false);
   const all = process.legalRestrictions ?? [];
   const active = all.filter((item) => isActiveRestriction(item, now));
@@ -135,6 +137,7 @@ export function LegalRestrictionsCard({ process, now }: { readonly process: Proc
             ) : null}
           </>
         )}
+        {action}
       </Card>
     </div>
   );
@@ -193,12 +196,12 @@ export function ReleaseChecksCard({ release, failed }: { readonly release: Relea
   );
 }
 
-export function ProcessoDossieViewA({ process, header, banners, sections, release, releaseFailed, now }: ProcessoDossieViewProps) {
+export function ProcessoDossieViewA({ process, header, banners, sections, release, releaseFailed, now, restrictionsAction }: ProcessoDossieViewProps) {
   return (
     <div data-aparencia="A" className="page-stack">
       {header}
       {banners}
-      <LegalRestrictionsCard process={process} now={now} />
+      <LegalRestrictionsCard process={process} now={now} action={restrictionsAction} />
       <OperationalProfileCard profile={process.operationalProfile} />
       {sections.identity}
       {sections.integrity}

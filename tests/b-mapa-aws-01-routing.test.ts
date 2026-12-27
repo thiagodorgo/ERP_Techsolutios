@@ -80,6 +80,7 @@ function makeService(options: {
     redis,
     calls,
     service: new GeoRoutingService({
+    yards: { async listYards(input) { return { items: [], total: 1, limit: input.limit, offset: input.offset }; } },
       client: client as any,
       redis,
       loadEndpoints: options.loader ?? (async () => endpoints),

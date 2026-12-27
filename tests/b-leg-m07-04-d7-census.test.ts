@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 // B-LEG-M07-04 (04c-D7) — T04C-15: censo de "todo escritor de estorno do ledger passa pela guarda D7".
 //
@@ -96,12 +97,57 @@ test("T04C-15 C-1 — todo sítio que escreve process_charges está nos dois rep
 
 // ------------------------------------------------------------------------------------------------- C-2
 
+const SETTLEMENT_CORE = "src/modules/charging/charge.settlement-core.ts";
+
+function isReceiptProjection(file: string, adjustment: ts.PropertyAssignment): boolean {
+  const line = adjustment.parent;
+  const push = line.parent;
+  if (file !== SETTLEMENT_CORE || !ts.isCallExpression(push) || !ts.isPropertyAccessExpression(push.expression)) {
+    return false;
+  }
+  const { expression: receiver, name } = push.expression;
+  return ts.isIdentifier(receiver) && receiver.text === "receiptLines" && name.text === "push" &&
+    line.properties.some((property) =>
+      ts.isPropertyAssignment(property) && property.name.getText() === "chargeId" && property.initializer.getText() === "charge.id"
+    );
+}
+
+function adjustmentSites(file: string, source: string): number {
+  if (!source.includes("ADJUSTMENT")) return 0;
+  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  let sites = 0;
+  function visit(node: ts.Node): void {
+    if (
+      ts.isPropertyAssignment(node) &&
+      (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) && node.name.text === "kind" &&
+      ts.isStringLiteralLike(node.initializer) && node.initializer.text === "ADJUSTMENT" &&
+      !isReceiptProjection(file, node)
+    ) sites++;
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  return sites;
+}
+
 test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de cobrança (4 e 4)", () => {
-  // 3 → 4 em B-GRV-DESCONTO-PARCIAL F2: o ajuste mantido que acompanha a diária relançada nasce em accrueDailyCharge.
-  // O faturamento mensal (B-LEG-M13-04) só FILTRA ajustes na leitura (2 vezes): não pode ter escrita nenhuma.
-  const BILLING = "src/modules/reports/billing/billing.repository.ts";
-  assert.deepEqual(tally(/kind: "ADJUSTMENT"/g), { [CH_PRISMA]: 4, [CH_MEMORY]: 4, [BILLING]: 2 });
-  assert.equal(count(FILES.get(BILLING)!, /(?<!auditLog)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw|INSERT INTO|UPDATE "/g), 0, "o faturamento só lê (a única gravação é a auditoria da consulta)");
+  // Sem exceção para arquivo inteiro: uma projeção de charge.id em receiptLines não cria ProcessCharge.
+  // Qualquer literal em contexto desconhecido entra no censo. Os filtros do faturamento ficam sob guarda de somente leitura.
+  const billing = "src/modules/reports/billing/billing.repository.ts";
+  const out: Record<string, number> = {};
+  for (const [file, source] of FILES) {
+    if (file === billing) continue;
+    const sites = adjustmentSites(file, source);
+    if (sites > 0) out[file] = sites;
+  }
+  assert.deepEqual(out, { [CH_PRISMA]: 4, [CH_MEMORY]: 4 });
+  assert.equal(adjustmentSites(billing, FILES.get(billing)!), 2);
+  assert.equal(count(FILES.get(billing)!, /(?<!auditLog)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw|INSERT INTO|UPDATE "/g), 0, "o faturamento só lê (a única gravação é a auditoria da consulta)");
+
+  // Controle negativo local: o mesmo literal numa chamada de escrita do ledger volta a contar.
+  const core = FILES.get(SETTLEMENT_CORE)!;
+  const writer = core.replace(/receiptLines\.push(?=\(\{\s*chargeId: charge\.id,\s*kind: "ADJUSTMENT")/, "unit.charges.createManualCharge");
+  assert.notEqual(writer, core);
+  assert.equal(adjustmentSites(SETTLEMENT_CORE, writer), 1);
 });
 
 // ------------------------------------------------------------------------------------------------- C-3
@@ -118,7 +164,7 @@ test("T04C-15 C-3 — forma de chamada fecha os três pontos (Emenda 4 V2)", () 
     "src/modules/impound/impound.repository.ts": 2,
     [IMP_PRISMA]: 1,
   });
-  // .settleProcess( fora de charge*.repository.ts: reconciliação no serviço e quitação no miolo compartilhado.
+  // A reconciliação zero fica no serviço; balcão e on-line dividem a escrita monetária no miolo.
   assert.deepEqual(tallyOutside(/\.settleProcess\(/g, [CH_PRISMA, CH_MEMORY]), {
     [CH_SERVICE]: 1,
     "src/modules/charging/charge.settlement-core.ts": 1,
@@ -126,7 +172,9 @@ test("T04C-15 C-3 — forma de chamada fecha os três pontos (Emenda 4 V2)", () 
   // .reverseDailyCharges( fora de charge*.repository.ts: o chamador reconcileDailyAccrual e, desde
   // B-LEG-M03-CONFERENCIA-PERIODO F2, a correção da conferência do sistema antigo. Ela não grava estorno próprio: passa pela
   // mesma função, que confere o rito fiscal (D7_ENTRY_CORRECTION) antes da 1ª escrita.
+  // L0A também estorna as diárias posteriores ao leilão, após a guarda fiscal de reverseAuctionDailies.
   assert.deepEqual(tallyOutside(/\.reverseDailyCharges\(/g, [CH_PRISMA, CH_MEMORY]), {
+    "src/modules/auction/auction.repository.ts": 1,
     [CH_SERVICE]: 1,
     "src/modules/release/legacy-billed-period-check-prisma.repository.ts": 1,
   });
@@ -141,7 +189,6 @@ const ORDER = [
   { file: CH_PRISMA, method: "async createManualCharge(", marker: "D7_MANUAL_NEGATIVE_ADJUSTMENT", write: ".processCharge.create({" },
   { file: CH_PRISMA, method: "async reverseDailyCharges(", marker: "D7_ENTRY_CORRECTION", write: ".processCharge.create({" },
   { file: CH_MEMORY, method: "async createManualCharge(", marker: "D7_MEMORY_NEGATIVE_ADJUSTMENT", write: "this.charges.push(charge)" },
-  { file: CH_SERVICE, method: "async function runManualSettlementInUnit(", marker: "D7_SETTLE_REVERSAL", write: "settleProcess({" },
   { file: "src/modules/release/release-prisma.repository.ts", method: "async revertReleaseAtomic(", marker: "D7_RELEASE_REVERT", write: "INSERT INTO release_authority_reversals" },
   { file: "src/modules/release/release.repository.ts", method: "async revertReleaseAtomic(", marker: "D7_RELEASE_REVERT", write: "this.reversals.push({" },
   // B-LEG-M03-08a — estorno da quitação. A âncora é a PRIMEIRA escrita do ato: o contra-lançamento no caixa, com a
@@ -176,6 +223,28 @@ test("T04C-15 C-4 — o marcador fica antes da 1ª escrita do método (guarda ef
       markerAt < writeAt,
       `A guarda ${item.marker} tem de vir ANTES de ${item.write} em ${item.file} (hoje: ${markerAt} vs ${writeAt}).`,
     );
+  }
+});
+
+test("T04C-15 C-4 — balcão e on-line verificam o rito na preparação compartilhada antes do ato", () => {
+  const charging = FILES.get(CH_SERVICE)!;
+  const online = FILES.get("src/modules/impound-payments/impound-payment.online-apply.ts")!;
+  const preparationStart = charging.indexOf("export async function prepareSettlementInUnit(");
+  const manualStart = charging.indexOf("async function runManualSettlementInUnit(");
+  const onlineStart = online.indexOf("async function applyUnderLocks(");
+  assert.ok(preparationStart >= 0 && manualStart > preparationStart && onlineStart >= 0);
+  const preparation = charging.slice(preparationStart, manualStart);
+  const manual = charging.slice(manualStart);
+  const automatic = online.slice(onlineStart);
+  assert.equal(count(charging, /D7_SETTLE_REVERSAL/g), 1);
+  assert.match(preparation, /if \(estornosLiquidos\.length > 0\) await unit\.assertFiscalRitoBeforeReversal\(tenantId, processId\); \/\/ D7_SETTLE_REVERSAL/);
+  for (const { body, write } of [
+    { body: manual, write: "settleProcess({" },
+    { body: manual, write: "postSettlementMoneyInUnit(unit, {" },
+    { body: automatic, write: "recordOnlineSettlementInUnit(unit, {" },
+  ]) {
+    const prepare = body.indexOf("await prepareSettlementInUnit(");
+    assert.ok(prepare >= 0 && body.indexOf(write) > prepare, write);
   }
 });
 

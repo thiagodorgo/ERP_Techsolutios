@@ -1,3 +1,5 @@
+import type { ClassificationAction, ClassificationActionRepository } from "../financial-titles/financial-title-classification-prisma.repository.js";
+import { withFinancialMemoryTenantMutex } from "./financial-memory-tenant-mutex.js";
 import { env } from "../../config/env.js";
 import { readMemoryFuelOwner } from "../fleet-finance/fleet-cost-owner.js";
 import type {
@@ -86,6 +88,8 @@ import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-ac
 export interface FinancialUowContext {
   /** Posse da conta, lida na transação corrente, sem conceder acesso à Frota. */
   isFleetManagedFuelLog(sourceId: string): Promise<boolean>;
+  readonly classificationActions: ClassificationActionRepository;
+  readonly validateClassification?: (centerId: string, originId: string) => Promise<{ center: boolean; origin: boolean }>;
   readonly titles: FinancialTitleRepository;
   // B-LEG-M04-02b (§3.4) — o ato de lançar NA MESMA unidade dos títulos: a reivindicação da chave
   // (claim, INSERT ... ON CONFLICT DO NOTHING) e as N parcelas commitam ou morrem juntas.
@@ -151,12 +155,12 @@ export type MemoryFinancialUowDeps = {
 };
 
 export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
-  private readonly tenantMutex = new Map<string, Promise<void>>();
+  private readonly classificationRows: ClassificationAction[] = [];
 
   constructor(private readonly deps: MemoryFinancialUowDeps) {}
 
   async run<T>(tenantId: string, work: (ctx: FinancialUowContext) => Promise<T>): Promise<T> {
-    return this.withTenantMutex(tenantId, async () => {
+    return withFinancialMemoryTenantMutex(tenantId, async () => {
       // UNDO-LOG por JOURNAL: um por repositório, escopado ao tenant desta unidade.
       const titleJournal = new TenantRowJournal(this.deps.titles, tenantId);
       const launchJournal = this.deps.launches ? new TenantRowJournal(this.deps.launches, tenantId) : undefined;
@@ -168,8 +172,14 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
       const customerJournal = new TenantRowJournal(this.deps.customers, tenantId);
       const supplierJournal = new TenantRowJournal(this.deps.suppliers, tenantId);
 
+      const pendingActions: ClassificationAction[] = [];
+      const findAction = (tenant: string, actor: string, key: string) => [...this.classificationRows, ...pendingActions].find((r) => r.tenantId === tenant && r.actorUserId === actor && r.clientActionId === key);
       const ctx: FinancialUowContext = {
         isFleetManagedFuelLog: (sourceId) => readMemoryFuelOwner(tenantId, sourceId),
+        classificationActions: {
+          findByKey: async (tenant, actor, key) => findAction(tenant, actor, key),
+          claim: async (action) => { if (findAction(action.tenantId, action.actorUserId, action.clientActionId)) return undefined; const row = { ...action, createdAt: new Date() }; pendingActions.push(row); return row; },
+        },
         titles: journaledTitles(this.deps.titles, titleJournal),
         launches: this.deps.launches && launchJournal ? journaledLaunches(this.deps.launches, launchJournal) : missingLaunchesRepository(),
         titleChanges:
@@ -200,7 +210,9 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
       };
 
       try {
-        return await work(ctx);
+        const result = await work(ctx);
+        this.classificationRows.push(...pendingActions);
+        return result;
       } catch (error) {
         // Ordem inversa da escrita, como antes; cada journal só mexe nos ids que a unidade tocou.
         titleChangeJournal?.rollback();
@@ -215,24 +227,6 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         throw error;
       }
     });
-  }
-
-  private async withTenantMutex<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
-    const previous = this.tenantMutex.get(tenantId) ?? Promise.resolve();
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.tenantMutex.set(
-      tenantId,
-      previous.then(() => gate),
-    );
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
   }
 }
 

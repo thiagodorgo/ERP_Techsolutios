@@ -4,7 +4,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { EnterpriseAuditLogService, type AuditLogWriter } from "../../core-saas/audit/audit-log.service.js";
 import { readWriterAndTargetReach } from "../../core-saas/access-scope/effective-reach.js";
-import { canManageUserTarget, canReadUserTarget } from "../../core-saas/access-scope/user-access-scope.js";
+import { canManageUserTarget, canReadUserTarget, isSamePerson } from "../../core-saas/access-scope/user-access-scope.js";
 import { isPlatformRole } from "../../core-saas/permissions/catalog.js";
 import { resetActorRank, resetTargetRank } from "../../core-saas/permissions/role-hierarchy.js";
 import { generateInitialPassword } from "../../authority/authority-password.js";
@@ -337,13 +337,13 @@ export class IdentityLinkService {
         // precisa passar para a org B enquanto o contexto da requisição é a A.
         await setTenantRlsContext(tx, input.tenantId);
 
-        let provedLink = await this.selectLinkOfPairForUpdate(tx, input.tenantId, login.user.id);
+        let provedLink = await IdentityLinkService.selectLinkOfPairForUpdate(tx, input.tenantId, login.user.id);
 
         if (!provedLink) {
           // Par provado ainda sem vínculo (fora do backfill): normaliza o PAR PROVADO — a
           // credencial dele acabou de ser provada — e trava.
           await normalizePairIdentity(tx, input.tenantId, login.user.id);
-          provedLink = await this.selectLinkOfPairForUpdate(tx, input.tenantId, login.user.id);
+          provedLink = await IdentityLinkService.selectLinkOfPairForUpdate(tx, input.tenantId, login.user.id);
         }
 
         if (!provedLink) {
@@ -860,12 +860,12 @@ export class IdentityLinkService {
           await lockPasswordFamily(tx, actor.tenantId, target.id);
           const hintedIdentityId = await this.identityOfPair(tx, actor.tenantId, target.id);
           if (hintedIdentityId !== null) await this.lockEarlierLinksOfIdentity(tx, actor.tenantId, hintedIdentityId, deadline);
-          let pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+          let pairLink = await IdentityLinkService.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
 
           if (!pairLink) {
             // Par sem vínculo ainda (fora do backfill): normaliza e trava.
             await normalizePairIdentity(tx, actor.tenantId, target.id);
-            pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+            pairLink = await IdentityLinkService.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
           }
 
           if (!pairLink) {
@@ -989,10 +989,10 @@ export class IdentityLinkService {
       await lockPasswordFamily(tx, actor.tenantId, target.id);
       const hintedIdentityId = await this.identityOfPair(tx, actor.tenantId, target.id);
       if (hintedIdentityId !== null) await this.lockEarlierLinksOfIdentity(tx, actor.tenantId, hintedIdentityId, deadline);
-      let pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+      let pairLink = await IdentityLinkService.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
       if (!pairLink) {
         await normalizePairIdentity(tx, actor.tenantId, target.id);
-        pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+        pairLink = await IdentityLinkService.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
       }
       if (!pairLink) throw resetUnavailableError();
       if (hintedIdentityId !== null && pairLink.identity_id !== hintedIdentityId) {
@@ -1092,12 +1092,12 @@ export class IdentityLinkService {
           // vem da linha do próprio par sob FOR UPDATE.
           const hintedIdentityId = await this.identityOfPair(tx, actor.tenantId, target.id);
           if (hintedIdentityId !== null) await this.lockEarlierLinksOfIdentity(tx, actor.tenantId, hintedIdentityId, resetDeadline);
-          let pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+          let pairLink = await IdentityLinkService.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
 
           if (!pairLink) {
             // Par sem vínculo ainda (fora do backfill): normaliza e trava.
             await normalizePairIdentity(tx, actor.tenantId, target.id);
-            pairLink = await this.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
+            pairLink = await IdentityLinkService.selectLinkOfPairForUpdate(tx, actor.tenantId, target.id);
           }
 
           if (!pairLink) {
@@ -1210,7 +1210,7 @@ export class IdentityLinkService {
   ): Promise<GroupManagerCheck | undefined> {
     const actorHasOrgAdmin = actor.roles.includes("tenant_admin");
     const actorHasPlatform = actor.roles.some((role) => isPlatformRole(role));
-    const groupManagerCheck = await this.assertTargetIsNotGroupManager(tx, actor, targetUserId, deadline);
+    const groupManagerCheck = await IdentityLinkService.assertTargetIsNotGroupManager(tx, actor, targetUserId, deadline);
 
     if (!actorHasOrgAdmin && !actorHasPlatform) {
       const actorRank = resetActorRank(actor.roles);
@@ -1229,18 +1229,17 @@ export class IdentityLinkService {
   // marca viva DESSE grupo; e o ator não tem papel de plataforma. A marca é lida pelo braço de IDENTIDADE da política
   // (nunca pela organização da plataforma), sob o contexto temporário de `withTargetIdentityRlsContext`, com o canário de
   // identidade. Marca viva → `GroupManagerResetForbiddenError`; senão a hierarquia segue.
-  private async assertTargetIsNotGroupManager(
+  private static async assertTargetIsNotGroupManager(
     tx: Prisma.TransactionClient,
-    actor: AuthenticatedActor | RevalidatedRequester,
+    actor: AuthenticatedActor | RevalidatedRequester | Pick<AuthenticatedActor, "tenantId" | "userId">,
     targetUserId: string,
     deadline: number,
   ): Promise<GroupManagerCheck | undefined> {
-    const actorHasPlatform = actor.roles.some((role) => isPlatformRole(role));
-    if (actorHasPlatform) return;
+    if ("roles" in actor && actor.roles.some(isPlatformRole)) return;
 
     await setTenantRlsContext(tx, actor.tenantId);
     const day = todayBusinessDate(resetGroupClock.now());
-    const groupId = await this.groupOfTenantToday(tx, actor.tenantId, day);
+    const groupId = await IdentityLinkService.groupOfTenantToday(tx, actor.tenantId, day);
     if (groupId === null) return;
 
     const liveGroup = await tx.$queryRaw<Array<{ id: string }>>`
@@ -1250,6 +1249,7 @@ export class IdentityLinkService {
     `;
     if (liveGroup.length === 0) return;
 
+    if (!("roles" in actor)) throw resetUnavailableError();
     const decision = await withTargetIdentityRlsContext(tx, actor, targetUserId, async (identityId) => {
       if (identityId === null) return { checkedIdentityId: null, marked: false };
 
@@ -1271,6 +1271,41 @@ export class IdentityLinkService {
     if (decision.marked) throw new GroupManagerResetForbiddenError();
 
     return { checkedIdentityId: decision.checkedIdentityId };
+  }
+
+  // A própria pessoa conserva o alcance original destas duas operações. Os resets mantêm a
+  // regra própria. A recusa só grava a auditoria, que precisa confirmar antes da resposta 403.
+  static async checkAdministrativeTarget(
+    tx: Prisma.TransactionClient,
+    actor: AuthenticatedActor | Pick<AuthenticatedActor, "tenantId" | "userId">,
+    targetUserId: string,
+    action: "user.session_revoke_denied" | "user.invitation_resend_denied",
+    createAuditLogRepository: AuditLogRepositoryFactory | undefined,
+  ): Promise<boolean> {
+    if (isSamePerson(actor.userId, targetUserId)) return true;
+    try {
+      const check = await IdentityLinkService.assertTargetIsNotGroupManager(
+        tx, actor, targetUserId, Date.now() + ADMIN_RESET_BUDGET.timeout,
+      );
+      if (check) {
+        // A trava da família precede a do vínculo, como no reset de senha.
+        if (action === "user.invitation_resend_denied") await lockPasswordFamily(tx, actor.tenantId, targetUserId);
+        const link = await IdentityLinkService.selectLinkOfPairForUpdate(tx, actor.tenantId, targetUserId);
+        if (link) assertGroupManagerCheckHolds(check, link.identity_id);
+        else if (check.checkedIdentityId !== null) throw resetUnavailableError();
+      }
+      return true;
+    } catch (error) {
+      if (!(error instanceof GroupManagerResetForbiddenError) || !createAuditLogRepository) {
+        throw administrativeSecurityUnavailable();
+      }
+      try {
+        await IdentityLinkService.recordGroupManagerDenial(createAuditLogRepository(tx), actor, targetUserId, action);
+      } catch {
+        throw administrativeSecurityUnavailable();
+      }
+      return false;
+    }
   }
 
   // B-SEG-RESET-GESTOR-GRUPO (§3.3 do plano) — a recusa do gestor do grupo: grava a auditoria de negação e lança o
@@ -1303,17 +1338,26 @@ export class IdentityLinkService {
     if (!createAuditLogRepository) throw resetUnavailableError();
 
     await withTenantRls(this.prisma, actor.tenantId, async (tx) => {
-      await new EnterpriseAuditLogService(createAuditLogRepository(tx)).record({
-        tenantId: actor.tenantId,
-        actorId: actor.userId,
-        actorType: "user",
-        action,
-        resourceType: "user",
-        resourceId: targetUserId,
-        outcome: "denied",
-        severity: "warning",
-        metadata: { reason: "target_not_manageable" },
-      });
+      await IdentityLinkService.recordGroupManagerDenial(createAuditLogRepository(tx), actor, targetUserId, action);
+    });
+  }
+
+  private static async recordGroupManagerDenial(
+    writer: AuditLogWriter,
+    actor: Pick<AuthenticatedActor, "tenantId" | "userId">,
+    targetUserId: string,
+    action: GroupManagerResetDeniedAction | "user.session_revoke_denied" | "user.invitation_resend_denied",
+  ): Promise<void> {
+    await new EnterpriseAuditLogService(writer).record({
+      tenantId: actor.tenantId,
+      actorId: actor.userId,
+      actorType: "user",
+      action,
+      resourceType: "user",
+      resourceId: targetUserId,
+      outcome: "denied",
+      severity: "warning",
+      metadata: { reason: "target_not_manageable" },
     });
   }
 
@@ -1683,7 +1727,7 @@ export class IdentityLinkService {
     }
   }
 
-  private async selectLinkOfPairForUpdate(
+  private static async selectLinkOfPairForUpdate(
     tx: Prisma.TransactionClient,
     tenantId: string,
     userId: string,
@@ -1749,7 +1793,7 @@ export class IdentityLinkService {
     const ownVia = pairLink.attached_via;
     const day = todayBusinessDate(resetGroupClock.now());
     await setTenantRlsContext(tx, activeTenantId);
-    const ownGroupId = await this.groupOfTenantToday(tx, activeTenantId, day);
+    const ownGroupId = await IdentityLinkService.groupOfTenantToday(tx, activeTenantId, day);
     const peers = new Set<string>();
     const family: ResetPair[] = [];
     const others = await tx.tenant.findMany({
@@ -1793,7 +1837,7 @@ export class IdentityLinkService {
         throw resetUnavailableError();
       }
 
-      if (ownGroupId !== null && (await this.groupOfTenantToday(tx, other.id, day)) === ownGroupId) peers.add(other.id);
+      if (ownGroupId !== null && (await IdentityLinkService.groupOfTenantToday(tx, other.id, day)) === ownGroupId) peers.add(other.id);
       if (link.attachedVia === "religacao" || ownVia === "religacao") throw identityLinkedElsewhereError();
       if (!peers.has(other.id)) { if (link.userActive) throw identityLinkedElsewhereError(); continue; }
       family.push({ tenantId: other.id, userId: link.userId });
@@ -1872,7 +1916,7 @@ export class IdentityLinkService {
 
   // B-APP-ORG-2S (1.8.3 §2.3) — o grupo vigente de UM pátio no dia de São Paulo, lido sob o GUC dele (o
   // chamador já o pôs). Dois vínculos no mesmo dia falham fechado (`MembershipOverlapError` → 503).
-  private async groupOfTenantToday(
+  private static async groupOfTenantToday(
     tx: Prisma.TransactionClient,
     tenantId: string,
     day: string,
@@ -2007,6 +2051,10 @@ export function resetUnavailableError(): IdentityLinkError {
     "reset_unavailable",
     "The password reset could not be completed. Nothing was changed; try again.",
   );
+}
+
+function administrativeSecurityUnavailable(): IdentityLinkError {
+  return identityLinkError(503, "SERVICE_UNAVAILABLE", "account_security_unavailable", "Account security is unavailable.");
 }
 
 // O prazo da transação do reset venceu → 503 fixo (a verificação não vale mais).

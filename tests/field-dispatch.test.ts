@@ -340,3 +340,35 @@ function actor(tenantId: string, userId: string) {
     ],
   } as never;
 }
+
+test("[CA-06] despacho não usa veículo parado em oficina", async () => {
+  const [{ createMemoryFieldDispatchService, resetFieldDispatchRuntimeForTests },
+    { createMemoryWorkOrderService, resetWorkOrderRuntimeForTests },
+    { getMemoryMaintenanceOrderRepositoryForTests, resetMaintenanceOrderRuntimeForTests },
+    { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }, { randomUUID }] = await Promise.all([
+    import("../src/modules/field-dispatch/index.js"), import("../src/modules/work-orders/index.js"),
+    import("../src/modules/maintenance-orders/index.js"), import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"), import("../src/modules/core-saas/store/core-saas.store.js"), import("node:crypto"),
+  ]);
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = core.createTenant({ name: "Oficina", modules: ["work_orders", "field_operations"] });
+  const manager = core.createUser({ tenantId: tenant.id, name: "Gestor", email: `${randomUUID()}@example.invalid`, roles: ["manager"] });
+  const operator = core.createUser({ tenantId: tenant.id, name: "Técnico", email: `${randomUUID()}@example.invalid`, roles: ["technician"] });
+  const vehicleId = randomUUID();
+  const maintenance = getMemoryMaintenanceOrderRepositoryForTests();
+  const supplierId = randomUUID();
+  const order = await maintenance.create({
+    tenantId: tenant.id, vehicleId, type: "corretiva", status: "agendada", description: "Manutenção",
+    supplierId, scheduledFor: new Date("2027-01-10T10:00:00Z"),
+  });
+  await maintenance.transitionWorkshop(tenant.id, order.id, "scheduled", "confirmed", manager.id, supplierId);
+  const os = await createMemoryWorkOrderService().create(actor(tenant.id, manager.id), { title: "OS" });
+  const dispatch = createMemoryFieldDispatchService(new MemoryCoreSaasAdapter(core));
+  try {
+    await assert.rejects(() => dispatch.create(actor(tenant.id, manager.id), { workOrderId: os.id, operatorUserId: operator.id, towVehicleId: vehicleId }),
+      (e: any) => e.statusCode === 409 && e.reason === "vehicle_in_maintenance");
+    assert.equal((await dispatch.list(actor(tenant.id, manager.id), {})).total, 0);
+  } finally {
+    resetFieldDispatchRuntimeForTests(); resetWorkOrderRuntimeForTests(); resetMaintenanceOrderRuntimeForTests();
+  }
+});

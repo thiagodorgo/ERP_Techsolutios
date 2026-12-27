@@ -23,6 +23,8 @@ export type ImpoundPaymentIntentDto = {
   readonly accountScope: "group" | "organization";
   readonly payUrl: string | null;
   readonly pixCopyPaste: string | null;
+  readonly boletoLine: string | null;
+  readonly boletoUrl: string | null;
   readonly expiresAt: string;
   readonly settledAt: string | null;
   readonly reversedAt: string | null;
@@ -48,6 +50,8 @@ export function toImpoundPaymentIntentDto(intent: ImpoundPaymentIntent): Impound
     accountScope: intent.account.scope,
     payUrl: intent.payUrl ?? null,
     pixCopyPaste: intent.pixCopyPaste ?? null,
+    boletoLine: intent.boletoLine ?? null,
+    boletoUrl: intent.boletoUrl ?? null,
     expiresAt: intent.expiresAt.toISOString(),
     settledAt: intent.settledAt?.toISOString() ?? null,
     reversedAt: intent.reversedAt?.toISOString() ?? null,

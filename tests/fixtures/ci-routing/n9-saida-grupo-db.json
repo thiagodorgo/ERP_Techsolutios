@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-saida-grupo-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita a vigência dos vínculos de grupos e a cobertura administrativa no PostgreSQL."
+}

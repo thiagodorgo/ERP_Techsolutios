@@ -62,14 +62,18 @@ export class CreationLogNotConfirmedError extends Error {
 // registro interno. A resposta e a auditoria publica nunca revelam o patio de origem.
 export async function confirmAccessGrant(
   tx: Prisma.TransactionClient,
-  input: CreationLogInput,
+  input: CreationLogInput & { readonly groupManagerGrantId?: string },
   creationSeq: bigint,
   userId: string,
   originTenantId: string,
 ): Promise<void> {
+  const { groupManagerGrantId } = input;
   const confirmed = await tx.userCreationLog.updateMany({
     where: { seq: creationSeq, tenant_id: input.tenantId, state: "em_curso" },
-    data: { state: "concessao", user_id: userId, origin_tenant_id: originTenantId },
+    data: {
+      state: "concessao", user_id: userId, origin_tenant_id: originTenantId,
+      group_manager_grant_id: groupManagerGrantId ?? null,
+    },
   });
   if (confirmed.count !== 1) throw new CreationLogNotConfirmedError();
 }

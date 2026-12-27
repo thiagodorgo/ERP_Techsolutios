@@ -341,6 +341,8 @@ export class FieldDispatchService {
       });
     }
 
+    await this.assertWorkshopVehicleAvailable(actor, towVehicleId);
+
     // Ω3-c (E1/E3) — congela o snapshot ANTES de criar o despacho (freeze→create; falha após o freeze deixa a
     // OS com snapshot órfão, inócuo — nunca despacho sem checklist). Idempotente: re-despacho re-congela com o
     // template vigente daquele momento.
@@ -895,6 +897,7 @@ export class FieldDispatchService {
         userId: current.operatorUserId,
         operatorId: current.operatorUserId,
       });
+      await this.assertWorkshopVehicleAvailable(actor, current.towVehicleId ?? undefined);
     }
 
     // B-O6R-09 (P1/P2/P4 do plano v2) — o status, o carimbo e o evento numa transação só, CONDICIONADA ao status e ao
@@ -966,6 +969,14 @@ export class FieldDispatchService {
     return updated;
   }
 
+  private async assertWorkshopVehicleAvailable(actor: FieldDispatchActorContext, vehicleId: string | undefined): Promise<void> {
+    if (!vehicleId) return;
+    const { createDefaultMaintenanceOrderService } = await import("../maintenance-orders/maintenance-order.service.js");
+    if (await (await createDefaultMaintenanceOrderService()).hasActiveMaintenance(actor, vehicleId)) {
+      throw new FieldDispatchError(409, "FIELD_DISPATCH_CONFLICT", "vehicle_in_maintenance", "Vehicle is in maintenance.");
+    }
+  }
+
   async reassign(actor: FieldDispatchActorContext, dispatchId: string, body: RawRecord): Promise<FieldDispatch> {
     const current = await this.getForRead(actor, dispatchId); // OS-PATIO:despacho-reatribuir
     assertNonTerminalStatus(current.status);
@@ -988,6 +999,8 @@ export class FieldDispatchService {
       userId: operatorUserId,
       operatorId: operatorUserId,
     });
+
+    await this.assertWorkshopVehicleAvailable(actor, towVehicleId);
 
     // B-O6R-09 (P1/P2/P4 do plano v2) — a reatribuição e o evento numa transação só, condicionada ao status e ao técnico
     // validados; a OS é atribuída ao técnico novo dentro dela (`beforeCommit`). Se a OS recusa, o despacho fica

@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -246,9 +247,9 @@ test("sale: winner obrigatório, sold>=min_bid, nota obrigatória (3 reasons DIS
   await makeLotted(ctx, auction, who);
 
   // Sem winner → sale_winner_missing.
-  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, sold_amount: "9000.00", sale_note_reference: "NOTA-1" }), is409("sale_winner_missing"));
+  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, sold_amount: "9000.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NOTA-1" }), is409("sale_winner_missing"));
   // sold_amount abaixo do mínimo (8000) → sale_below_min_bid.
-  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "7999.99", sale_note_reference: "NOTA-1" }), is409("sale_below_min_bid"));
+  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "7999.99", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NOTA-1" }), is409("sale_below_min_bid"));
   // Sem nota → sale_note_missing.
   await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9000.00" }), is409("sale_note_missing"));
 
@@ -267,7 +268,7 @@ test("arremate OK: LOTTED→AUCTIONED grava SOLD (winner/sold/nota) + AUCTION_SO
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
 
-  const result = await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", sale_note_reference: "NOTA-2026/77", notes: "sigiloso" });
+  const result = await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NOTA-2026/77", notes: "sigiloso" });
   assert.equal(result.created, true);
   assert.equal(result.status, "AUCTIONED");
   assert.equal(result.attempt.outcome, "SOLD");
@@ -301,8 +302,8 @@ test("arremate OK: LOTTED→AUCTIONED grava SOLD (winner/sold/nota) + AUCTION_SO
 
   // Idempotência: 2º sale da MESMA rodada = no-op (não re-transiciona, não duplica AUCTION_SOLD).
   // B-LEILAO-ENVIO-E-RETORNO V1: só a MESMA venda é repetição; outra venda na mesma rodada é recusada dizendo o que mudou.
-  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Outro", sold_amount: "20000.00", sale_note_reference: "NOTA-X" }), is409("auction_result_differs"));
-  const dup = await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", sale_note_reference: "NOTA-2026/77" });
+  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Outro", sold_amount: "20000.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NOTA-X" }), is409("auction_result_differs"));
+  const dup = await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NOTA-2026/77" });
   assert.equal(dup.created, false);
   assert.equal(dup.attempt.soldAmount, "9500.00", "mantém o primeiro arremate");
   const soldEvents = (await getMemoryImpoundRepositoryForTests().listEvents(tenantId, ctx.processId)).filter((e) => e.type === "AUCTION_SOLD");
@@ -316,7 +317,7 @@ test("consumação: AUCTIONED→AUCTION_CLOSED exige pagamento confirmado; sem c
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
-  await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", sale_note_reference: "NOTA-2026/77" });
+  await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NOTA-2026/77" });
   const custodySeq = (await getMemoryAuctionRepositoryForTests().getState(ctx.tenantId, ctx.processId))?.custodySeqHead;
 
   await assert.rejects(() => auction.closeAuction(who, ctx.processId, { round_number: 1 }), is409("close_payment_unconfirmed"));
@@ -334,7 +335,7 @@ test("inadimplência (art. 42): AUCTIONED→LOTTED registra NO_PAYMENT sem criar
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
-  await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", sale_note_reference: "NOTA-2026/77" });
+  await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NOTA-2026/77" });
   const frozenAfterSale = (await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId))?.frozenAt;
   assert.ok(frozenAfterSale, "o arremate preenche frozen_at (B-LEG-M06-04 §2.2: congelamento no instante do arremate)");
 
@@ -398,7 +399,7 @@ test("reclamar APÓS o arremate (AUCTIONED) é ILEGAL pela FSM → 409 invalid_t
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
-  await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", sale_note_reference: "NOTA-2026/77" });
+  await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NOTA-2026/77" });
   const custodySeq = (await getMemoryAuctionRepositoryForTests().getState(ctx.tenantId, ctx.processId))?.custodySeqHead;
 
   // Já AUCTIONED: reclaim → AUCTIONED→ACTIVE_CUSTODY não existe em IMPOUND_TRANSITIONS → invalid_transition (mesmo com reason).
@@ -437,12 +438,12 @@ test("CRÍTICO-1: vender uma rodada NÃO-LOTADA (rebaixar reserva / SCRAP) → 4
   await makeLotted(ctx, auction, who); // lota a rodada 1 (reserva 8000)
 
   // PROBE-1: vender como rodada 2 (reserva 100) a 100 → BLOQUEADO (rodada 2 não é a LOTADA).
-  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 2, winner_ref: "X", sold_amount: "100.00", sale_note_reference: "N" }), is409("sale_round_not_lotted"));
+  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 2, winner_ref: "X", sold_amount: "100.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "N" }), is409("sale_round_not_lotted"));
   // PROBE-5: vender como rodada 9 SCRAP a 50 → BLOQUEADO (um bem-SUCATA jamais é vendido; a rodada não é a LOTADA).
-  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 9, winner_ref: "X", sold_amount: "50.00", sale_note_reference: "N" }), is409("sale_round_not_lotted"));
+  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 9, winner_ref: "X", sold_amount: "50.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "N" }), is409("sale_round_not_lotted"));
 
   // A rodada LOTADA (1) a >= a reserva REAL (8000) vende OK.
-  const ok = await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9000.00", sale_note_reference: "NOTA" });
+  const ok = await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9000.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NOTA" });
   assert.equal(ok.attempt.outcome, "SOLD");
   assert.equal(ok.attempt.soldAmount, "9000.00");
 });
@@ -458,7 +459,7 @@ test("CRÍTICO-1: adulterar o edital LOTADO pós-lote → recordSale re-verifica
   let who = actor(tenantId);
   await makeLotted(ctx, auction, who);
   repo.mutateEdictForTests(tenantId, ctx.processId, 1, { classification: "SCRAP" });
-  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "X", sold_amount: "9000.00", sale_note_reference: "N" }), is409("sale_round_not_conserved"));
+  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "X", sold_amount: "9000.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "N" }), is409("sale_round_not_conserved"));
 
   // (b) tornar o edital da rodada lotada incompleto (business_days < 15) após o lote → a venda re-verifica e bloqueia.
   const tenant2 = await reset();
@@ -466,7 +467,7 @@ test("CRÍTICO-1: adulterar o edital LOTADO pós-lote → recordSale re-verifica
   who = actor(tenant2);
   await makeLotted(ctx, auction, who);
   getMemoryAuctionRepositoryForTests().mutateEdictForTests(tenant2, ctx.processId, 1, { businessDays: 1 });
-  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "X", sold_amount: "9000.00", sale_note_reference: "N" }), is409("sale_round_edict_incomplete"));
+  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "X", sold_amount: "9000.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "N" }), is409("sale_round_edict_incomplete"));
 });
 
 // ── MÉDIO-2 (junta): a reserva CONGELA no lote — setAppraisal em LOTTED é bloqueado ──────────────────────────────
@@ -482,5 +483,5 @@ test("MÉDIO-2: setAppraisal em LOTTED → 409 appraisal_locked_after_lot (não 
     is409("appraisal_locked_after_lot"),
   );
   // A reserva permanece 8000: vender a 1.00 continua bloqueado (sold < min_bid).
-  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "X", sold_amount: "1.00", sale_note_reference: "N" }), is409("sale_below_min_bid"));
+  await assert.rejects(() => auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "X", sold_amount: "1.00", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "N" }), is409("sale_below_min_bid"));
 });

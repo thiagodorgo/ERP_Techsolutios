@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-tarifa-plataforma-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita a definição integral do CHECK, preservação de legado, ida, volta, reentrada e mutação do ramo matched no PostgreSQL."
+}

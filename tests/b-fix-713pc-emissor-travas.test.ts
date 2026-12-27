@@ -91,6 +91,7 @@ function recipientSnapshot(): FiscalDocumentRecipient {
 function serviceSnapshot(businessDate: string): FiscalDocumentServiceSnapshot {
   return {
     serviceCode: "06.04",
+    municipalServiceCode: "14.01",
     description: "Estadia e remocao de veiculos",
     amountCents: "15000",
     issCents: "750",

@@ -8,26 +8,34 @@ import { Modal } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import {
+  FISCAL_SERVICE_PENDING,
   FISCAL_SITUATION,
   ISSUE_CHECKING,
+  ISSUE_NOT_CHECKED,
+  ISSUE_PREVIOUS_UNCONFIRMED,
+  ISSUE_YARD_CHANGED,
   RECIPIENT_LABEL,
   aboutList,
   canIssueNfse,
   canReadFiscalDocuments,
   formatBrl,
   formatDateTime,
+  isFiscalServicePending,
   isIssueConflict,
+  isLegacyIntentUnknown,
   isUnknownActionOutcome,
   issueRefusalMessage,
   issueUnknownOutcome,
   newClientActionId,
 } from "../fiscal-documents.labels";
-import { issueNfse } from "../fiscal-documents.service";
-import type { FiscalDocumentsPage, FiscalRecipientRole } from "../fiscal-documents.types";
+import { issueNfse, previewNfse } from "../fiscal-documents.service";
+import type { FiscalDocumentsPage, FiscalDocumentStatus, FiscalRecipientRole } from "../fiscal-documents.types";
 import { buildNfseRows, countRows, type NfseChargeLine, type NfseRow } from "../nfse-process-rows";
 import { useFiscalDocuments } from "../useFiscalDocuments";
 import { isPrintable } from "../nfse-print";
+import { useNfsePreviews, type PendingFiscalService } from "../useNfsePreviews";
 import { useNfsePrint } from "../useNfsePrint";
+import { FiscalServiceNotice, FiscalServiceShortcut } from "./FiscalServiceNotice";
 import { NfseIssueForm, NfseIssueResults, acceptedText, type NfseIssueOutcome } from "./NfseIssueForm";
 import { NfsePrintAction } from "./NfsePrintAction";
 
@@ -52,7 +60,8 @@ function Prop({ label, children }: { readonly label: string; readonly children: 
   );
 }
 
-function Pill({ row }: { readonly row: NfseRow }) {
+function Pill({ row, pending = null }: { readonly row: NfseRow; readonly pending?: PendingFiscalService | null }) {
+  if (pending) return <StatusPill sm label="Falta serviço fiscal" bg="color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" fg="var(--color-status-warning)" />;
   const tone = FISCAL_SITUATION[row.situation];
   return <StatusPill sm label={tone.label} bg={tone.bg} fg={tone.fg} />;
 }
@@ -61,18 +70,24 @@ function Pill({ row }: { readonly row: NfseRow }) {
 function settleOutcomes(outcomes: readonly NfseIssueOutcome[], page: FiscalDocumentsPage | null): readonly NfseIssueOutcome[] {
   return outcomes.map((outcome) => {
     if (!outcome.followUp) return { ...outcome, text: aboutList(outcome.text, page !== null) };
-    const { ok, text, followUp } = issueUnknownOutcome(page, outcome.chargeId, outcome.followUp.before);
+    const { before } = outcome.followUp;
+    const latest = page?.items.find((document) => document.chargeId === outcome.chargeId) ?? null;
+    if (outcome.unsent && (latest === null || latest.id === before)) return outcome;
+    const { ok, text, followUp } = issueUnknownOutcome(page, outcome.chargeId, before);
     return { ...outcome, ok, text, followUp: followUp ? { ...outcome.followUp, kind: followUp } : undefined };
   });
 }
 
 export function NfseProcessPanel({
   processId,
+  yardId = null,
   released,
   lines,
   appearance,
 }: {
   readonly processId: string;
+  /** O pátio do processo: trocou, a prévia anterior não vale mais. */
+  readonly yardId?: string | null;
   readonly released: boolean;
   /** As linhas da guia de débitos (`null` = o perfil não lê a guia, ou ela ainda não chegou). */
   readonly lines: readonly NfseChargeLine[] | null;
@@ -111,13 +126,22 @@ export function NfseProcessPanel({
   rowsNow.current = rows;
 
   const context = list.context;
+  const scopeKey = JSON.stringify([context.tenantId ?? null, processId, yardId]);
+  const scopeNow = useRef(scopeKey);
+  scopeNow.current = scopeKey;
+  // F19 — o aviso antes de emitir. O gesto "Emitir de novo" tem prévia própria: o servidor o avalia como reemissão.
+  const previews = useNfsePreviews({ context, processId, yardId, chargeIds: issuable.map((row) => row.chargeId), lines, enabled: canIssue && list.data !== null });
+  const reissueId = dialog?.reissue ? dialog.chargeIds[0]! : (rows.find((row) => row.chargeId === openKey && row.reissuable)?.chargeId ?? null);
+  const reissuePreview = useNfsePreviews({ context, processId, yardId, chargeIds: reissueId ? [reissueId] : [], lines, reissue: true, enabled: canIssue && list.data !== null });
+  const previewOf = (row: NfseRow) => (row.reissuable ? reissuePreview : previews);
+  const pendingOf = (row: NfseRow) => (row.issuable || row.reissuable ? previewOf(row).pendingOf(row.chargeId) : null);
   const refresh = list.refresh;
   const reread = useCallback(() => refresh(true), [refresh]);
   const print = useNfsePrint(context, reread);
   // Quem decide se a nota sai é o SERVIDOR: a lista desta tela pode estar atrasada. A intenção de reemitir (`reissue`) só
   // sai do gesto na própria linha; o lote nunca a manda, e o servidor recusa o serviço cuja última nota foi cancelada.
   const submit = useCallback(
-    async (requests: readonly { readonly chargeId: string; readonly role: FiscalRecipientRole }[], reissue: boolean, previous: readonly NfseIssueOutcome[]) => {
+    async (requests: readonly { readonly chargeId: string; readonly role: FiscalRecipientRole; readonly before?: string | null }[], reissue: boolean, previous: readonly NfseIssueOutcome[]) => {
       const scope = reissue ? "reissue" : "batch";
       if (inflight.current[scope] || requests.length === 0) return;
       inflight.current[scope] = true;
@@ -131,18 +155,59 @@ export function NfseProcessPanel({
         setResults(results);
       };
       try {
-        for (const { chargeId, role } of requests) {
+        for (const { chargeId, role, ...request } of requests) {
           const row = rowsNow.current.find((item) => item.chargeId === chargeId);
-          const before = row?.document?.id ?? null;
+          // A nova tentativa é do MESMO pedido: compara com a nota que o serviço tinha quando ele saiu, e a chave não muda.
+          const before = request.before !== undefined ? request.before : (row?.document?.id ?? null);
           const service = row?.service;
           const keyId = `${chargeId}:${role}:${before ?? "sem-nota"}`;
           const clientActionId = sendKeys.current.get(keyId) ?? newClientActionId();
           sendKeys.current.set(keyId, clientActionId);
+          const target = { processId, chargeId };
+          const attempt = { recipientRole: role, clientActionId };
+          const pending = (eligibility: PendingFiscalService | null) =>
+            put({ chargeId, service, ok: false, text: FISCAL_SERVICE_PENDING, pendingService: { canManageSelectedYard: eligibility?.canManageSelectedYard === true } });
+          const notSent = (text: string) => put({ chargeId, service, ok: false, text, unsent: true, followUp: { kind: "retry", before, role } });
+          const accepted = (status: FiscalDocumentStatus) => put({ chargeId, service, ok: status !== "CANCELLED" && status !== "REJECTED", text: acceptedText(status) });
+          // Primeiro a consulta, com a chave desta tentativa: ação já reservada volta como está, sem pedido novo.
+          try {
+            const eligibility = await previewNfse(context, target, { attempt, reissue });
+            if (eligibility.status === "reserved") {
+              accepted(eligibility.document.status);
+              continue;
+            }
+            if (scopeNow.current !== scopeKey) {
+              put({ chargeId, service, ok: false, text: ISSUE_YARD_CHANGED });
+              continue;
+            }
+            if (eligibility.status !== "ready") {
+              pending(eligibility);
+              continue;
+            }
+          } catch (error) {
+            if (isLegacyIntentUnknown(error)) notSent(ISSUE_PREVIOUS_UNCONFIRMED);
+            else if (isUnknownActionOutcome(error)) notSent(ISSUE_NOT_CHECKED);
+            else {
+              put({ chargeId, service, ok: false, text: issueRefusalMessage(error) });
+              if (isIssueConflict(error)) sendKeys.current.delete(keyId);
+            }
+            continue;
+          }
           try {
             const issued = await issueNfse(context, { processId, chargeId }, { recipientRole: role, clientActionId, reissue });
-            put({ chargeId, service, ok: issued.status !== "CANCELLED" && issued.status !== "REJECTED", text: acceptedText(issued.status) });
+            accepted(issued.status);
           } catch (error) {
-            if (isUnknownActionOutcome(error)) {
+            if (isFiscalServicePending(error)) {
+              // A configuração mudou depois da prévia: o mesmo aviso, com o atalho que o servidor disser agora.
+              const again = await previewNfse(context, target, { attempt, reissue }).catch(() => null);
+              if (again?.status === "reserved") accepted(again.document.status);
+              else pending(again);
+            } else if (isLegacyIntentUnknown(error)) {
+              // Pedido antigo com esta chave: a nota dele se recupera pela consulta, com a MESMA chave e sem pedido novo.
+              const recovered = await previewNfse(context, target, { attempt, reissue }).catch(() => null);
+              if (recovered?.status === "reserved") accepted(recovered.document.status);
+              else notSent(ISSUE_PREVIOUS_UNCONFIRMED);
+            } else if (isUnknownActionOutcome(error)) {
               // Queda de rede ou 5xx: a nota pode ter sido gravada. Nada se afirma antes de reler o servidor.
               put({ chargeId, service, ok: false, text: ISSUE_CHECKING, followUp: { kind: "confirm", before, role } });
             } else {
@@ -158,7 +223,7 @@ export function NfseProcessPanel({
         setSending(false);
       }
     },
-    [context, processId, refresh],
+    [context, processId, refresh, scopeKey],
   );
 
   /** "Conferir de novo": só relê o servidor; nenhum pedido de emissão sai daqui. */
@@ -180,7 +245,7 @@ export function NfseProcessPanel({
   /** "Tentar de novo": repete só os pedidos que o servidor não mostra, com a mesma chave; os outros resultados ficam. */
   const retry = (reissue: boolean) => {
     const current = (reissue ? reissueOutcomes : outcomes) ?? [];
-    const requests = current.flatMap((outcome) => (outcome.followUp?.kind === "retry" ? [{ chargeId: outcome.chargeId, role: outcome.followUp.role }] : []));
+    const requests = current.flatMap((outcome) => (outcome.followUp?.kind === "retry" ? [{ chargeId: outcome.chargeId, role: outcome.followUp.role, before: outcome.followUp.before }] : []));
     void submit(requests, reissue, current);
   };
 
@@ -213,7 +278,7 @@ export function NfseProcessPanel({
     const sending = reissue ? reissueBusy : busy;
     return (
       <div role="group" aria-label={reissue ? "Resultado da nova nota" : "Resultado da emissão"} style={{ marginBottom: 12 }}>
-        <NfseIssueResults rows={rows} outcomes={current} busy={sending} onRecheck={() => void recheck(reissue)} onRetry={() => retry(reissue)} />
+        <NfseIssueResults rows={rows} outcomes={current} busy={sending} yardId={yardId} onRecheck={() => void recheck(reissue)} onRetry={() => retry(reissue)} />
         {sending ? null : (
           <button type="button" className="pat-link" onClick={() => (reissue ? setReissueOutcomes : setOutcomes)(null)}>
             Dispensar
@@ -302,7 +367,7 @@ export function NfseProcessPanel({
         render: (row) =>
           row.document?.recipientRole ? RECIPIENT_LABEL[row.document.recipientRole] : <span className="pat-cell-muted">{row.situation === "TO_ISSUE" ? "escolhido ao emitir" : "—"}</span>,
       },
-      { key: "status", header: "SITUAÇÃO", width: 190, render: (row) => <Pill row={row} /> },
+      { key: "status", header: "SITUAÇÃO", width: 190, render: (row) => <Pill row={row} pending={pendingOf(row)} /> },
       {
         key: "number",
         header: appearance === "B" ? "ANDAMENTO" : "NÚMERO",
@@ -326,7 +391,7 @@ export function NfseProcessPanel({
         onSort={() => undefined}
         onRowClick={(row) => setOpenKey((current) => (current === row.chargeId ? null : row.chargeId))}
         expandedKey={openKey}
-        cellTitle={(row, key) => (key === "service" ? row.service : key === "status" ? FISCAL_SITUATION[row.situation].label : undefined)}
+        cellTitle={(row, key) => (key === "service" ? row.service : key === "status" ? (pendingOf(row) ? FISCAL_SERVICE_PENDING : FISCAL_SITUATION[row.situation].label) : undefined)}
         renderDetail={(row) => (
           <div className="pat-ab-detail-content">
             <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
@@ -336,12 +401,13 @@ export function NfseProcessPanel({
               </div>
               <div className="pat-ab-detail-col">
                 <Prop label="Situação">
-                  <Pill row={row} />
+                  <Pill row={row} pending={pendingOf(row)} />
                 </Prop>
                 <Prop label="Enviada à prefeitura">{formatDateTime(row.document?.issuedAt)}</Prop>
                 {row.note ? <Prop label="Por quê">{row.note}</Prop> : null}
               </div>
             </div>
+            {pendingOf(row) ? <FiscalServiceNotice pending={pendingOf(row)!} yardId={yardId} checking={previewOf(row).checking} onRecheck={() => void previewOf(row).refresh()} /> : null}
             {row.situation === "STUCK" ? (
               <p role="note" style={{ fontSize: 12, color: "var(--color-status-service)", margin: "8px 0 0" }}>
                 Em processamento há 2 dias ou mais: o cálculo de débitos do pátio fica travado até a prefeitura responder.
@@ -424,7 +490,7 @@ export function NfseProcessPanel({
             <Send size={15} aria-hidden="true" />
             Próximo passo: emitir {issuable.length > 1 ? `${issuable.length} notas` : "1 nota"}
           </b>
-          <NfseIssueForm key={issuable.map((row) => row.chargeId).join(",")} rows={issuable} initialSelected={issuable.map((row) => row.chargeId)} mode="inline" busy={busy} outcomes={null} onSubmit={(role, ids) => void submit(ids.map((chargeId) => ({ chargeId, role })), false, [])} />
+          <NfseIssueForm key={issuable.map((row) => row.chargeId).join(",")} rows={issuable} initialSelected={issuable.map((row) => row.chargeId)} mode="inline" busy={busy} outcomes={null} yardId={yardId} pendingOf={previews.pendingOf} checking={previews.checking} onVerify={() => void previews.refresh()} onSubmit={(role, ids) => void submit(ids.map((chargeId) => ({ chargeId, role })), false, [])} />
         </div>
       ) : null}
       {resultsBox(false)}
@@ -443,6 +509,10 @@ export function NfseProcessPanel({
             mode={appearance === "B" && !dialog.reissue ? "steps" : "single"}
             busy={dialog.reissue ? reissueBusy : busy}
             outcomes={dialog.reissue ? reissueOutcomes : outcomes}
+            yardId={yardId}
+            pendingOf={dialog.reissue ? reissuePreview.pendingOf : previews.pendingOf}
+            checking={dialog.reissue ? reissuePreview.checking : previews.checking}
+            onVerify={() => void (dialog.reissue ? reissuePreview : previews).refresh()}
             onSubmit={(role, ids) => void submit(ids.map((chargeId) => ({ chargeId, role })), dialog.reissue === true, [])}
             onClose={closeDialog}
             onRecheck={() => void recheck(dialog.reissue === true)}
@@ -455,18 +525,22 @@ export function NfseProcessPanel({
 }
 
 /** O gatilho na Liberação concluída: as notas ficam prontas; ninguém emite sem querer (referência, `gatilho`). */
-export function NfseReleaseTrigger({ processId, lines }: { readonly processId: string; readonly lines: readonly NfseChargeLine[] | null }) {
+export function NfseReleaseTrigger({ processId, yardId = null, lines }: { readonly processId: string; readonly yardId?: string | null; readonly lines: readonly NfseChargeLine[] | null }) {
   const { can } = usePermissions();
   const perms = useMemo(() => ({ has: can }), [can]);
   const canRead = canReadFiscalDocuments(perms);
   const canIssue = canIssueNfse(perms);
   const query = useMemo(() => ({ page: 1, pageSize: 100, processId }), [processId]);
   const list = useFiscalDocuments(query, { enabled: canRead });
+  const rows = useMemo(() => (list.data ? buildNfseRows(lines, list.data.items, true) : []), [lines, list.data]);
+  const issuable = rows.filter((row) => row.issuable);
+  const previews = useNfsePreviews({ context: list.context, processId, yardId, chargeIds: issuable.map((row) => row.chargeId), lines, enabled: canRead && canIssue });
   if (!canRead || !list.data) return null;
-  const rows = buildNfseRows(lines, list.data.items, true);
   const counts = countRows(rows);
   const toIssue = (counts.TO_ISSUE ?? 0) + (counts.REJECTED ?? 0);
   if (rows.length === 0) return null;
+  // F19 — o que falta configurar aparece já na liberação; o atalho segue a mesma regra do aviso da linha.
+  const waiting = issuable.map((row) => previews.pendingOf(row.chargeId)).filter((item) => item !== null);
   const detail = [
     counts.CONFIRMED ? `${counts.CONFIRMED} ${counts.CONFIRMED > 1 ? "emitidas" : "emitida"}` : null,
     (counts.PROCESSING ?? 0) + (counts.STUCK ?? 0) + (counts.DRAFT ?? 0) ? `${(counts.PROCESSING ?? 0) + (counts.STUCK ?? 0) + (counts.DRAFT ?? 0)} em processamento na prefeitura` : null,
@@ -480,7 +554,9 @@ export function NfseReleaseTrigger({ processId, lines }: { readonly processId: s
       <span style={{ flex: 1 }}>
         <b>{toIssue ? (toIssue === 1 ? "1 nota de serviço a emitir" : `${toIssue} notas de serviço a emitir`) : "Notas desta liberação sem pendência"}</b>
         {detail ? ` · ${detail}` : ""}
+        {waiting.length > 0 ? ` · ${waiting.length === 1 ? "1 sem serviço fiscal definido" : `${waiting.length} sem serviço fiscal definido`}` : ""}
       </span>
+      {waiting.length > 0 ? <FiscalServiceShortcut pending={{ canManageSelectedYard: waiting.every((item) => item.canManageSelectedYard) }} yardId={yardId} /> : null}
       {toIssue ? (
         canIssue ? (
           <a className="pat-btn pat-btn--primary" href={`#${NFSE_PANEL_ANCHOR}`}>

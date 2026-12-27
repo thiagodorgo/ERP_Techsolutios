@@ -145,6 +145,7 @@ const FiscalDocumentsPage = lazy(() => import("./modules/finance/pages/InvoicesP
 const RemuneracoesPage = lazy(() => import("./modules/finance/commissions/pages/RemuneracoesPage").then((m) => ({ default: m.RemuneracoesPage })));
 const ChequesPage = lazy(() => import("./modules/finance/cheques/ChequesPage").then((m) => ({ default: m.ChequesPage })));
 const FechamentoPage = lazy(() => import("./modules/finance/period-closes/FechamentoPage").then((m) => ({ default: m.FechamentoPage })));
+const FiscalConfigurationPage = lazy(() => import("./modules/finance/fiscal-configuration/pages/FiscalConfigurationPage"));
 const MySubscriptionPage = lazy(() => import("./modules/settings/subscription/MySubscriptionPage").then((m) => ({ default: m.MySubscriptionPage })));
 const LegacyArchivePage = lazy(() => import("./modules/legacy-archive/pages/LegacyArchivePage").then((m) => ({ default: m.LegacyArchivePage })));
 const LegacyHoldsPage = lazy(() => import("./modules/legacy-archive/pages/LegacyHoldsPage").then((m) => ({ default: m.LegacyHoldsPage })));
@@ -1082,6 +1083,15 @@ export function App() {
               element={
                 <PermissionGuard permissions={["tenant_settings:read", "tenant.manage", "tenant:manage"]}>
                   <TenantSettingsPage />
+                </PermissionGuard>
+              }
+            />
+            {/* F19 — Configurações → Financeiro → Configuração fiscal: guard próprio, sem a permissão dos parâmetros gerais. */}
+            <Route
+              path="/administrator/settings/finance/fiscal"
+              element={
+                <PermissionGuard permissions={["fiscal_config:manage"]}>
+                  <FiscalConfigurationPage />
                 </PermissionGuard>
               }
             />

@@ -128,7 +128,8 @@ export interface ExternalLookupRepository {
   setDailyLimit(tenantId: string, userId: string, dailyLimit: number | null, actorId: string): Promise<void>;
   reserve(tenantId: string, userId: string, now: Date, processId: string, clientActionId?: string): Promise<ExternalLookupReservation>;
   getQuotaState(tenantId: string, userId: string, now: Date): Promise<ExternalLookupQuotaState>;
-  listLimits(tenantId: string, now: Date, page: ExternalLookupPage): Promise<ExternalLookupLimitPage>;
+  listLimitUserIds(tenantId: string): Promise<string[]>;
+  listLimits(tenantId: string, now: Date, page: ExternalLookupPage & { readonly allowedUserIds?: readonly string[] }): Promise<ExternalLookupLimitPage>;
   listCallsByProcess(tenantId: string, processId: string, page: ExternalLookupPage): Promise<ExternalLookupCallPage>;
   recordResult(input: RecordLookupInput): Promise<ExternalLookupOutcome>;
   recordUnappliedResult(input: RecordLookupInput): Promise<ExternalLookupOutcome>;

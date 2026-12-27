@@ -1,6 +1,7 @@
 import { Router, type Request } from "express";
 
 import { SubscriptionBillingError } from "../plans/plan-types.js";
+import { sendGroupExitConflict } from "./economic-groups.routes.js";
 import { parseGroupManagerBody } from "./economic-group-managers.service.js";
 import { handleAsyncRoute, readRouteParam } from "../../core-saas/routes/http.js";
 import { requirePlatformPermission, resolvePlatformWriteContext } from "../../platform/platform-permissions.js";
@@ -18,13 +19,23 @@ export function createEconomicGroupManagersPlatformRouter(): Router {
   router.post("/economic-groups/:groupId/managers", resolvePlatformWriteContext, requirePlatformPermission("platform:users:create_admin"), handleAsyncRoute(async (request, response) => {
     const service = await createDefaultEconomicGroupManagersService();
     const actor = actorOf(request);
-    const selection = parseGroupManagerBody(request.body);
-    const manager = await service.grant({
-      groupId: readRouteParam(request.params.groupId),
-      actorUserId: actor.userId,
-      ...(selection ? { selection } : {}),
-    });
-    response.status(201).json({ data: dto(manager) });
+    const groupId = readRouteParam(request.params.groupId);
+    const command = parseGroupManagerBody(request.body);
+    const isResumeCommand = command !== undefined && "resumePendingAccess" in command;
+    if (isResumeCommand) {
+      response.status(200).json(await service.resumeInitialManagerAccess(groupId));
+      return;
+    }
+    try {
+      const manager = await service.grant({
+        groupId,
+        actorUserId: actor.userId,
+        ...(command ? { selection: command } : {}),
+      });
+      response.status(201).json({ data: dto(manager), access: manager.access ?? [] });
+    } catch (error) {
+      if (!sendGroupExitConflict(response, error)) throw error;
+    }
   }));
 
   router.delete("/economic-groups/:groupId/managers/:managerId", resolvePlatformWriteContext, requirePlatformPermission("platform:users:create_admin"), handleAsyncRoute(async (request, response) => {

@@ -25,12 +25,27 @@ export type PurchaseQuoteTransition = {
   readonly at: Date;
 };
 
+/** Snapshot público, sem identificadores de organização, pátio ou outros recursos internos. */
+export type SharedPurchaseQuote = {
+  readonly supplier: string | null;
+  readonly title: string;
+  readonly total: string;
+  readonly items: readonly { readonly description: string; readonly partNumber: string | null; readonly quantity: string; readonly unitValue: string }[];
+};
+
+export function makeShareSnapshot(quote: PurchaseQuote): SharedPurchaseQuote {
+  const items = quote.items.map((item) => ({ description: item.description, partNumber: item.part_number, quantity: item.quantity, unitValue: item.unit_value }));
+  return { supplier: quote.supplier_name, title: quote.title, total: computeQuoteTotal(quote.items), items };
+}
+
 /**
  * As operações da cotação dentro de UMA unidade (em banco: uma transação sob o contexto RLS da organização). A pendência
  * de aprovação é criada pela MESMA unidade (envio atômico: estado `submitted` + pendência + vínculo, ou nada).
  */
 export interface PurchaseQuoteStore {
   findById(tenantId: string, id: string): Promise<PurchaseQuote | undefined>;
+  createShare(tenantId: string, id: string, yardId: string | null, hash: string, expiresAt: Date): Promise<boolean>;
+  revokeShare(tenantId: string, id: string, yardId: string | null, at: Date): Promise<boolean>;
   list(input: ListPurchaseQuotesInput): Promise<ListPurchaseQuotesResult>;
   create(input: CreatePurchaseQuoteInput): Promise<PurchaseQuote>;
   /** Edição do rascunho por CAS (`status = 'draft'`); `undefined` se não existe ou deixou de ser rascunho. */
@@ -43,6 +58,7 @@ export interface PurchaseQuoteStore {
 
 export interface PurchaseQuoteRepository {
   withTenant<T>(tenantId: string, work: (store: PurchaseQuoteStore) => Promise<T>): Promise<T>;
+  consumeShare(hash: string, at: Date, remoteHash: string | null): Promise<SharedPurchaseQuote | undefined>;
   reset?(): void;
 }
 
@@ -50,6 +66,8 @@ type MemoryQuote = Omit<PurchaseQuote, "items"> & { items: PurchaseQuoteItem[] }
 
 export class InMemoryPurchaseQuoteRepository implements PurchaseQuoteRepository, PurchaseQuoteStore {
   private readonly quotes = new Map<string, MemoryQuote>();
+  private readonly shares = new Map<string, { tenantId: string; quoteId: string; hash: string; expiresAt: Date; usedAt: Date | null; revokedAt: Date | null; snapshot: SharedPurchaseQuote }>();
+  readonly shareAccess: { tenantId: string; quoteId: string; openedAt: Date; consumed: boolean; remoteHash: string | null }[] = [];
 
   constructor(private readonly approvals: ApprovalRepository = getMemoryApprovalRepository()) {}
 
@@ -59,11 +77,42 @@ export class InMemoryPurchaseQuoteRepository implements PurchaseQuoteRepository,
 
   reset(): void {
     this.quotes.clear();
+    this.shares.clear();
+    this.shareAccess.length = 0;
   }
 
   async findById(tenantId: string, id: string): Promise<PurchaseQuote | undefined> {
     const quote = this.quotes.get(id);
     return quote && quote.tenant_id === tenantId ? clone(quote) : undefined;
+  }
+
+  async createShare(tenantId: string, id: string, yardId: string | null, hash: string, expiresAt: Date): Promise<boolean> {
+    const quote = this.quotes.get(id);
+    if (!quote || quote.tenant_id !== tenantId || quote.yard_id !== yardId) return false;
+    this.shares.set(id, { tenantId, quoteId: id, hash, expiresAt, usedAt: null, revokedAt: null, snapshot: makeShareSnapshot(quote) });
+    return true;
+  }
+
+  async revokeShare(tenantId: string, id: string, yardId: string | null, at: Date): Promise<boolean> {
+    const quote = this.quotes.get(id);
+    if (!quote || quote.tenant_id !== tenantId || quote.yard_id !== yardId) return false;
+    const share = this.shares.get(id);
+    if (share) {
+      share.revokedAt = at;
+      this.shareAccess.push({ tenantId, quoteId: id, openedAt: at, consumed: false, remoteHash: null });
+    }
+    return true;
+  }
+
+  async consumeShare(hash: string, at: Date, remoteHash: string | null): Promise<SharedPurchaseQuote | undefined> {
+    const share = [...this.shares.values()].find((candidate) => candidate.hash === hash);
+    if (!share) return undefined;
+    const quote = this.quotes.get(share.quoteId);
+    if (!quote) return undefined;
+    const consumed = quote.status !== "void" && !share.usedAt && !share.revokedAt && share.expiresAt.getTime() > at.getTime();
+    if (consumed) share.usedAt = at;
+    this.shareAccess.push({ tenantId: share.tenantId, quoteId: share.quoteId, openedAt: at, consumed, remoteHash });
+    return consumed ? structuredClone(share.snapshot) : undefined;
   }
 
   async list(input: ListPurchaseQuotesInput): Promise<ListPurchaseQuotesResult> {

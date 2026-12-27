@@ -1,0 +1,283 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-k-2712-t13",
+  "reason": "Acessos autorizados para os vagões do trem K de 27/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/core-saas/services/grant-group-guard.ts\t-.endGrant\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "SAIDAGRUPO: a mesma trava da organização passou de endGrant a grantEndedByGroupExit."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tPrismaCoreSaasStore.grantAccess\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts\t-.liveMarks\ttx.economicGroupManager\teconomicGroupManager.findMany\teconomic_group_managers\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: a consulta ou trava idêntica passou ao arquivo de origem da gestão."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts\t-.lockEconomicGroup\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: a consulta ou trava idêntica passou ao arquivo de origem da gestão."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts\t-.lockGroupTenants\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: a consulta ou trava idêntica passou ao arquivo de origem da gestão."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew IdentityLinkEventRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew IdentityLinkRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew LocalAuthCredentialRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew RoleRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew UserRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×2",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/grant-group-guard.ts\t-.grantEndedByGroupExit\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "SAIDAGRUPO: tenants | lê/trava | mesma trava do destino antes do desfecho | tenants.id = input.tenantId:196 (antiga chave -.endGrant migra para esta função)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.readActiveGroupExitAccounts\ttx.user\tuser.findMany\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "SAIDAGRUPO: users | lê | cobertura e concessões ativas | filtro tenant_id:151."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.readActiveGroupExitAccounts\ttx.user\tuser.findMany.select.access_scopes\tuser_access_scopes\tPARAMETRO(tx)\t×1",
+      "reason": "SAIDAGRUPO: user_access_scopes | lê | alcance integral | filtro tenant_id:164."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.readActiveGroupExitAccounts\ttx.user\tuser.findMany.select.auth_identity_links\tauth_identity_links\tPARAMETRO(tx)\t×1",
+      "reason": "SAIDAGRUPO: auth_identity_links | lê | identifica conta de concessão | filtro tenant_id:166."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.readActiveGroupExitAccounts\ttx.user\tuser.findMany.select.role_assignments\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "SAIDAGRUPO: user_role_assignments | lê | associação de administrador | filtro tenant_id:161."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.readActiveGroupExitAccounts\ttx.user\tuser.findMany.select.role_assignments.where.role\troles\tPARAMETRO(tx)\t×1",
+      "reason": "SAIDAGRUPO: roles | lê | chave tenant_admin | associação filtrada por tenant_id:161."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\t-.grantAccessInTransaction\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\t-.grantAccessInTransaction\ttx.userAccessScope\tuserAccessScope.count\tuser_access_scopes\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE e B-USUARIOS-POR-PATIO F2: grantAccessInTransaction confere a linha de alcance gravada para o usuário da organização de destino, no mesmo executor de escrita. Substitui PrismaCoreSaasStore.grantAccess no ponto anterior de chamada. Prova original T-16 em tests/b-usuarios-criar-com-patio-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.legacy-inspection-prisma.repository.ts\t-.findConfirmation\ttx.legacyInspectionConfirmation\tlegacyInspectionConfirmation.findUnique\tlegacy_inspection_confirmations\tPARAMETRO(tx)\t×1",
+      "reason": "LV: lê posição ou confirmação pela organização e pelo processo com o executor do mesmo contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.legacy-inspection-prisma.repository.ts\t-.readPosition\ttx\tRAW-SQL($queryRaw)\tcustody_events\tPARAMETRO(tx)\t×1",
+      "reason": "LV: lê posição ou confirmação pela organização e pelo processo com o executor do mesmo contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.legacy-inspection-prisma.repository.ts\t-.readPosition\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "LV: lê posição ou confirmação pela organização e pelo processo com o executor do mesmo contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/database/rls.ts\t-.setPurchaseQuoteShareHash\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "FROTAELINK: a política de compartilhamento restringe a leitura ao resumo do link; a organização da auditoria vem da cotação encontrada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-quotes/purchase-quote-prisma.repository.ts\tRlsPrismaPurchaseQuoteRepository.consumeShare\ttx\tRAW-SQL($queryRaw)\tpurchase_quotes\t$TRANSACTION-SEM-SETTER-PROVADO\t×2",
+      "reason": "FROTAELINK: a política de compartilhamento restringe a leitura ao resumo do link; a organização da auditoria vem da cotação encontrada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-quotes/purchase-quote-prisma.repository.ts\tRlsPrismaPurchaseQuoteRepository.consumeShare\ttx.purchaseQuoteShareAccess\tpurchaseQuoteShareAccess.create\tpurchase_quote_share_access\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "FROTAELINK: a política de compartilhamento restringe a leitura ao resumo do link; a organização da auditoria vem da cotação encontrada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-access.ts\t-.accessStatus\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "SAIDAGRUPO: users | lê | verifica somente se o e-mail inteiro já está ocupado no destino | src/modules/subscription-billing/economic-groups/economic-group-manager-access.ts:44 (tenant_id = tenant.id), após accountsInOrganization fixar o contexto do mesmo tenant em first-group-account.ts:75.."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-access.ts\t-.endManagerGrant\ttx.authSession\tauthSession.updateMany\tauth_sessions\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-access.ts\t-.endManagerGrant\ttx.user\tuser.updateMany\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-access.ts\t-.endManagerGrants\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-access.ts\t-.isWideAdmin\ttx.userAccessScope\tuserAccessScope.findMany\tuser_access_scopes\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-access.ts\t-.isWideAdmin\ttx.userRoleAssignment\tuserRoleAssignment.findFirst\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-access.ts\t-.isWideAdmin\ttx.userRoleAssignment\tuserRoleAssignment.findFirst.where.role\troles\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-access.ts\t-.readManagerGrants\ttx.userCreationLog\tuserCreationLog.findMany\tuser_creation_log\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-origin.ts\t-.liveMarks\ttx.economicGroupManager\teconomicGroupManager.findMany\teconomic_group_managers\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-origin.ts\t-.lockEconomicGroup\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-origin.ts\t-.lockGroupTenants\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-groups.prisma.ts\tPrismaEconomicGroupsRepository.applyMembershipChanges\ttx.economicGroupMember\teconomicGroupMember.findFirst\teconomic_group_members\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "SAIDAGRUPO: economic_group_members | lê | relê vínculo fechado | GUC:234 e filtro tenant_id:243."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/economic-groups.prisma.ts\tPrismaEconomicGroupsRepository.applyMembershipChanges\ttx.economicGroupMember\teconomicGroupMember.updateMany\teconomic_group_members\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "SAIDAGRUPO: economic_group_members | grava | fecha vínculo da organização | GUC:234 e filtro tenant_id:239."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/group-exit.projection.ts\t-.groupExitMemberIds\ttx.economicGroupMember\teconomicGroupMember.findFirst\teconomic_group_members\tPARAMETRO(tx)\t×1",
+      "reason": "SAIDAGRUPO: economic_group_members | lê | descobre membros vigentes e agendados | GUC:36 e filtro tenant_id:38."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/economic-groups/group-exit.projection.ts\t-.readGroupExitMemberships\ttx.economicGroupMember\teconomicGroupMember.findMany\teconomic_group_members\tPARAMETRO(tx)\t×1",
+      "reason": "SAIDAGRUPO: economic_group_members | lê | recarrega todas as vigências do membro travado | GUC:49, filtro tenant_id:50 e canário:58."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew IdentityLinkEventRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew IdentityLinkRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew LocalAuthCredentialRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew LocalAuthCredentialRepository(tx)\tPARAMETRO(tx)\t×2",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew RoleRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew RoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew UserRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew UserRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx de callback de withTenantRlsBudget)\t×1",
+      "reason": "GESTORALCANCE: a chamada de concessão migrou para grantAccessInTransaction; preserva as demais ocorrências no callback anterior."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/core-saas/store/prisma-core-saas.store.ts\tnew UserRoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-access.ts\tnew AuditLogRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/subscription-billing/economic-groups/economic-group-manager-origin.ts\tnew LocalAuthCredentialRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "GESTORALCANCE: relê ou aplica a concessão no contexto da organização de origem ou destino; travas globais usam o ID do recurso."
+    }
+  ]
+}

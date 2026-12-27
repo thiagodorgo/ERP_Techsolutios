@@ -12,7 +12,16 @@ export class FiscalController {
 
   async list(request: Request) {
     const [service, actor] = await this.context(request);
-    return { data: toFiscalConfigurationDto(await service.listConfigurationForActor(actor)) };
+    const [configuration, municipal] = await Promise.all([
+      service.listConfigurationForActor(actor), service.municipalConfigurationForActor(actor),
+    ]);
+    return { data: {
+      ...toFiscalConfigurationDto(configuration),
+      ...(municipal && { municipalConfiguration: {
+        configurableYards: municipal.configurableYards,
+        classifications: municipal.classifications.map(({ item, ...capabilities }) => ({ ...toServiceDto(item), ...capabilities })),
+      } }),
+    } };
   }
 
   async createService(request: Request) {
@@ -20,6 +29,26 @@ export class FiscalController {
     const created = await service.createServiceClassification(actor, request.body ?? {});
     await this.audit(request, "fiscal.service_classification.created", created.id, { status: created.status, serviceCode: created.serviceCode });
     return { status: 201, data: toServiceDto(created) };
+  }
+
+  async listChargeServiceLinks(request: Request) {
+    const [service, actor] = await this.context(request);
+    return { data: await service.listChargeServiceLinks(actor, String(request.params.yardId)) };
+  }
+
+  async saveChargeServiceLink(request: Request) {
+    const [service, actor] = await this.context(request);
+    return { data: await service.saveChargeServiceLink(actor, String(request.params.yardId), request.body ?? {}) };
+  }
+
+  async recordMunicipalEvidence(request: Request) {
+    const [service, actor] = await this.context(request);
+    return { data: await service.recordMunicipalEvidence(actor, String(request.params.classificationId), request.body ?? {}) };
+  }
+
+  async activateServiceClassification(request: Request) {
+    const [service, actor] = await this.context(request);
+    return { data: await service.activateServiceClassification(actor, String(request.params.classificationId)) };
   }
 
   async createTaxRule(request: Request) {

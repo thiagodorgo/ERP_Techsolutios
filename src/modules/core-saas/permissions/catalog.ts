@@ -299,6 +299,7 @@ export const PERMISSION_CATALOG = [
   "maintenance_orders:read",
   "maintenance_orders:create",
   "maintenance_orders:update",
+  "maintenance_orders:workshop",
   "fines:read",
   "fines:create",
   "fines:update",
@@ -326,6 +327,7 @@ export const PERMISSION_CATALOG = [
   "purchase_quotes:read",
   "purchase_quotes:create",
   "purchase_quotes:approve",
+  "purchase_quotes:share",
   "field_location:read",
   "field_location:send",
   "field_location:history",
@@ -576,6 +578,7 @@ export const PURCHASE_QUOTE_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Perm
   "purchase_quotes:read",
   "purchase_quotes:create",
   "purchase_quotes:approve",
+  "purchase_quotes:share",
 ]);
 
 export const PURCHASE_ORDER_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
@@ -597,6 +600,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     key !== "auction:pickup_authorization_revoke" &&
     key !== "users:grant_organization_view" &&
     key !== "suppliers:workshop" &&
+    key !== "maintenance_orders:workshop" &&
     !PURCHASE_QUOTE_BORN_BLOCKED.has(key) &&
     !PURCHASE_ORDER_BORN_BLOCKED.has(key),
 );
@@ -1082,6 +1086,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   // administradores recebem a chave de tela (a rota/menu continuam exigindo tow_drivers:read). Ref: a regra
   // geral do dono para telas de cadastro dos administradores (mesma fonte de costCenters/financialClassifications).
   { permission: "screen:registry.guincheiros", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
+  // F19 — Configuração fiscal: tela de cadastro pela mesma regra; ler e gravar seguem em fiscal_config:manage, que os três já têm.
+  { permission: "screen:tenant.fiscalConfiguration", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
   { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },
   { permission: "damages:approve_discount", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2027" },
   { permission: "purchase_orders:approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2193" },

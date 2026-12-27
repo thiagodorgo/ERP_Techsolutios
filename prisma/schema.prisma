@@ -7,6 +7,8 @@ datasource db {
 }
 
 model Tenant {
+  financial_title_classification_actions FinancialTitleClassificationAction[]
+  legacy_inspection_confirmations LegacyInspectionConfirmation[]
   provider_connections ProviderConnection[]
   auction_same_person_exceptions AuctionSamePersonException[]
   id                                        String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -43,6 +45,7 @@ model Tenant {
   maintenance_order_items       MaintenanceOrderItem[]
   purchase_quotes               PurchaseQuote[]
   purchase_quote_items          PurchaseQuoteItem[]
+  purchase_quote_share_access   PurchaseQuoteShareAccess[]
   purchase_orders               PurchaseOrder[]
   purchase_order_items          PurchaseOrderItem[]
   purchase_order_receipts       PurchaseOrderReceipt[]
@@ -491,6 +494,7 @@ model GeographicCode {
 }
 
 model User {
+  legacy_inspection_confirmations LegacyInspectionConfirmation[]
   auction_same_person_exceptions AuctionSamePersonException[]
   id                               String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                        String                     @db.Uuid
@@ -848,12 +852,14 @@ model UserCreationLog {
   user_id          String?  @db.Uuid
   actor_user_id    String?  @db.Uuid
   origin_tenant_id String?  @db.Uuid
+  group_manager_grant_id String? @db.Uuid
   state            String
   reason           String?
   created_at       DateTime @default(now()) @db.Timestamptz(6)
   tenant           Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
 
   @@index([tenant_id, seq])
+  @@index([tenant_id, group_manager_grant_id])
   @@map("user_creation_log")
 }
 
@@ -1993,6 +1999,9 @@ model MaintenanceOrder {
   type          String
   status        String                 @default("agendada")
   scheduled_for DateTime?              @db.Timestamptz(6)
+  workshop_status String                @default("scheduled")
+  vehicle_stopped_at DateTime?           @db.Timestamptz(6)
+  vehicle_restored_at DateTime?          @db.Timestamptz(6)
   completed_at  DateTime?              @db.Timestamptz(6)
   cost          Decimal?               @db.Decimal(20, 6)
   supplier      String?
@@ -2444,6 +2453,7 @@ model CycleCountEntry {
 }
 
 model ServiceCatalog {
+  fiscal_charge_service_links FiscalChargeServiceLink[]
   id                                    String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                             String                @db.Uuid
   name                                  String
@@ -2809,6 +2819,11 @@ model PurchaseQuote {
   approval_id   String?   @db.Uuid
   frozen_total  Decimal?  @db.Decimal(12, 2)
   frozen_at     DateTime? @db.Timestamptz(6)
+  share_token_hash String? @unique
+  share_token_expires_at DateTime? @db.Timestamptz(6)
+  share_token_used_at DateTime? @db.Timestamptz(6)
+  share_revoked_at DateTime? @db.Timestamptz(6)
+  share_snapshot Json?
   requested_by  String    @db.Uuid
   submitted_at  DateTime? @db.Timestamptz(6)
   decided_at    DateTime? @db.Timestamptz(6)
@@ -2821,6 +2836,7 @@ model PurchaseQuote {
   approval      OperationalApproval? @relation(fields: [tenant_id, approval_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_quotes_tenant_approval_fkey")
   requester     User                 @relation("PurchaseQuoteRequestedBy", fields: [tenant_id, requested_by], references: [tenant_id, id], onDelete: Restrict, map: "purchase_quotes_tenant_requested_by_fkey")
   items         PurchaseQuoteItem[]
+  share_access  PurchaseQuoteShareAccess[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, status, created_at(sort: Desc)])
@@ -2828,6 +2844,20 @@ model PurchaseQuote {
   @@index([tenant_id, vehicle_id])
   @@index([tenant_id, yard_id])
   @@map("purchase_quotes")
+}
+
+model PurchaseQuoteShareAccess {
+  id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String        @db.Uuid
+  purchase_quote_id String        @db.Uuid
+  opened_at         DateTime      @default(now()) @db.Timestamptz(6)
+  consumed          Boolean
+  remote_hash       String?
+  tenant            Tenant        @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "purchase_quote_share_access_tenant_fkey")
+  quote             PurchaseQuote @relation(fields: [tenant_id, purchase_quote_id], references: [tenant_id, id], onDelete: Cascade, map: "purchase_quote_share_access_tenant_quote_fkey")
+
+  @@index([tenant_id, purchase_quote_id, opened_at], map: "purchase_quote_share_access_tenant_quote_opened_idx")
+  @@map("purchase_quote_share_access")
 }
 
 model PurchaseQuoteItem {
@@ -3098,6 +3128,7 @@ model FinancialTitle {
   launch              FinancialTitleLaunch?  @relation(fields: [tenant_id, launch_id], references: [tenant_id, id], onDelete: Restrict)
   origin_category     FinancialCategory?     @relation("FinancialTitleOriginCategory", fields: [origin_category_id], references: [id], onDelete: Restrict)
   document_type       DocumentType?          @relation(fields: [tenant_id, document_type_id], references: [tenant_id, id], onDelete: Restrict)
+  classification_actions FinancialTitleClassificationAction[]
 
   // Ω4-3 (D-Ω4-C2) → B-SAN3-02 (D-SAN3-02-TITULO-COMPLEMENTAR) — a idempotência anti-refaturamento passou a ter
   // DUAS âncoras: cada item é faturado uma vez (carimbo invoiced_at/title_id) e no MÁX. 1 título ORIGINAL ativo por
@@ -3129,6 +3160,26 @@ model FinancialTitle {
 // duplicidade (organização + ator + client_action_id, índice único SQL) e o total lançado; NUNCA
 // muda depois de gravado (gatilho só-inserção) e tem RLS ligado e forçado — os três vivem só no SQL
 // da migration 20261205150000 (precedente declarado: comentário do parent_title_id neste arquivo).
+// Recibo imutável da classificação; a barreira de concorrência é o índice único da migração.
+model FinancialTitleClassificationAction {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String   @db.Uuid
+  actor_user_id      String   @db.Uuid
+  client_action_id   String
+  request_hash       String
+  title_id           String   @db.Uuid
+  cost_center_id     String   @db.Uuid
+  origin_category_id String   @db.Uuid
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: Cascade, map: "financial_title_classification_actions_tenant_fkey")
+  title FinancialTitle @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Cascade, map: "financial_title_classification_actions_title_fkey")
+  center CostCenter @relation(fields: [tenant_id, cost_center_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Cascade, map: "financial_title_classification_actions_center_fkey")
+  origin FinancialCategory @relation(fields: [origin_category_id], references: [id], onDelete: Restrict, onUpdate: Cascade, map: "financial_title_classification_actions_origin_fkey")
+
+  @@unique([tenant_id, actor_user_id, client_action_id], map: "financial_title_classification_actions_actor_key")
+  @@map("financial_title_classification_actions")
+}
 model FinancialTitleLaunch {
   id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id           String   @db.Uuid
@@ -3546,6 +3597,7 @@ model CostCenter {
   updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   titles      FinancialTitle[]
+  title_classification_actions FinancialTitleClassificationAction[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
@@ -3579,6 +3631,7 @@ model FinancialCategory {
   titles      FinancialTitle[] @relation("FinancialTitleHistoryCategory")
   // B-LEG-M04-02b (§3.6) — segunda relação com o título: a categoria como ORIGEM da conta.
   origin_titles FinancialTitle[] @relation("FinancialTitleOriginCategory")
+  title_classification_actions FinancialTitleClassificationAction[]
   entries     FinancialEntry[] @relation("FinancialEntryHistoryCategory")
 
   @@index([tenant_id, kind, is_active])
@@ -3664,6 +3717,7 @@ model TenantSetting {
 // B-LEG-M07-01 — classificação fiscal versionada de serviço. Linhas importadas nascem DRAFT;
 // nenhuma classificação antiga fica operacional sem aprovação fiscal explícita.
 model FiscalServiceClassification {
+  fiscal_charge_service_links FiscalChargeServiceLink[]
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String    @db.Uuid
   branch_id              String?   @db.Uuid
@@ -3672,6 +3726,8 @@ model FiscalServiceClassification {
   service_code           String
   national_service_code  String?
   municipal_service_code String?
+  service_municipality_code String?
+  municipal_source_ref   String?
   cnae_code              String?
   description            String
   is_withheld            Boolean   @default(false)
@@ -3693,6 +3749,35 @@ model FiscalServiceClassification {
   @@index([tenant_id, service_code, effective_from], map: "fiscal_service_classifications_tenant_service_effective_idx")
     fiscal_documents       FiscalDocument[]
 @@map("fiscal_service_classifications")
+}
+
+model FiscalChargeServiceLink {
+  id                 String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String                      @db.Uuid
+  yard_id            String                      @db.Uuid
+  kind               String
+  service_catalog_id String?                     @db.Uuid
+  classification_id  String                      @db.Uuid
+  yard               Yard                        @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_charge_service_links_tenant_yard_fkey")
+  service_catalog    ServiceCatalog?              @relation(fields: [tenant_id, service_catalog_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_charge_service_links_tenant_catalog_fkey")
+  classification     FiscalServiceClassification @relation(fields: [tenant_id, classification_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_charge_service_links_tenant_classification_fkey")
+
+  // As duas chaves únicas parciais são mantidas em SQL.
+  @@index([tenant_id, classification_id], map: "fiscal_charge_service_links_classification_idx")
+  @@index([tenant_id, service_catalog_id], map: "fiscal_charge_service_links_service_idx")
+  @@map("fiscal_charge_service_links")
+}
+
+// Saldo derivado mantido exclusivamente pelos gatilhos da F19.
+model FiscalOpenOccupancy {
+  tenant_id   String @db.Uuid
+  fiscal_code String
+  scope_kind  String
+  scope_id    String @db.Uuid
+  open_count  BigInt
+
+  @@id([tenant_id, fiscal_code, scope_kind, scope_id], map: "fiscal_open_occupancy_pkey")
+  @@map("fiscal_open_occupancy")
 }
 
 // B-LEG-M07-01 — correção de imposto cria NOVA versão apontando para a anterior. Não há
@@ -3812,6 +3897,8 @@ model FiscalDocument {
   actor_id              String   @db.Uuid
   client_action_id      String
   payload_digest        String
+  issue_identity_version Int?
+  issue_reissue           Boolean?
   dispatch_state        String   @default("PENDING")
   dispatch_lease_until  DateTime? @db.Timestamptz(6)
   dispatch_generation   Int      @default(0)
@@ -4817,6 +4904,8 @@ model MobileEvidence {
 // `capacity_hint` é advisory — a capacidade REAL é COUNT(spots). Enums validados na APP (sem CHECK de enum
 // no banco). tenant_id 1º em todo índice; RLS ENABLE+FORCE+policy na migração.
 model Yard {
+  legacy_inspection_confirmations LegacyInspectionConfirmation[]
+  fiscal_charge_service_links FiscalChargeServiceLink[]
   id                   String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id            String            @db.Uuid
   branch_id            String?           @db.Uuid
@@ -5656,6 +5745,7 @@ model ExternalLookupCall {
 }
 
 model ImpoundProcess {
+  legacy_inspection_confirmation LegacyInspectionConfirmation?
   auction_same_person_exceptions AuctionSamePersonException[]
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String    @db.Uuid
@@ -6080,6 +6170,26 @@ model AuctionPickupAuthorizationRevocation {
   @@unique([tenant_id, replacement_authorization_id], map: "auction_pickup_authorization_revocations_replacement_key")
   @@index([tenant_id, process_id], map: "auction_pickup_authorization_revocations_tenant_process_idx")
   @@map("auction_pickup_authorization_revocations")
+}
+
+model LegacyInspectionConfirmation {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id             String   @db.Uuid
+  process_id            String   @db.Uuid
+  yard_id               String   @db.Uuid
+  transfer_seq          Int
+  confirmed_by          String   @db.Uuid
+  confirmed_at          DateTime @db.Timestamptz(6)
+  available_photo_count Int
+  opened_photo_count    Int
+
+  tenant  Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "legacy_inspection_confirmations_tenant_fkey")
+  process ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "legacy_inspection_confirmations_process_fkey")
+  yard    Yard           @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "legacy_inspection_confirmations_yard_fkey")
+  author  User           @relation(fields: [tenant_id, confirmed_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "legacy_inspection_confirmations_actor_fkey")
+
+  @@unique([tenant_id, process_id], map: "legacy_inspection_confirmations_tenant_process_key")
+  @@map("legacy_inspection_confirmations")
 }
 
 model AuctionPickup {
@@ -6838,6 +6948,8 @@ model ImpoundPaymentIntent {
   external_charge_id          String?        @unique
   pay_url                     String?
   pix_copy_paste              String?
+  boleto_line                 String?
+  boleto_url                  String?
   expires_at                  DateTime       @db.Timestamptz(6)
   settled_charge_ids          String[]       @db.Uuid
   settled_at                  DateTime?      @db.Timestamptz(6)
@@ -7564,11 +7676,14 @@ model AuctionAttempt {
   external_ref         String? // ref. do leiloeiro / DRV (chave de idempotência externa)
   debt_snapshot_amount Decimal?       @db.Decimal(12, 2) // fotografia da dívida no arremate (base cobrança §5); CHECK >= 0
   debt_snapshot_at     DateTime?      @db.Timestamptz(6) // instante da fotografia (= saleOccurredAt)
+  auctioned_on         DateTime?      @db.Date
   recorded_by          String?        @db.Uuid
   created_at           DateTime       @default(now()) @db.Timestamptz(6)
   updated_at           DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
   tenant               Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process              ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+
+  sale_winner          AuctionSaleWinner?
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
@@ -8336,6 +8451,8 @@ model BillingProviderReconciliation {
   tenant_id                   String                                 @db.Uuid
   yard_id                     String                                 @db.Uuid
   intent_id                   String                                 @db.Uuid
+  fee_basis                   Json?                                  @db.JsonB
+  fee_conflicts               Json                                   @default("[]") @db.JsonB
   expected_provider_fee_cents Int
   actual_provider_fee_cents   Int?
   difference_cents            Int?
@@ -9381,4 +9498,19 @@ model ProviderConnectionCredential {
   revoked_at DateTime? @db.Timestamptz(6)
 
   @@map("provider_connection_credentials")
+}
+
+model AuctionSaleWinner {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String         @db.Uuid
+  sale_id         String         @db.Uuid
+  name            String
+  document_type   String
+  document_number String
+  recorded_by     String         @db.Uuid
+  created_at      DateTime       @default(now()) @db.Timestamptz(6)
+  sale            AuctionAttempt @relation(fields: [tenant_id, sale_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Cascade, map: "auction_sale_winners_sale_fkey")
+
+  @@unique([tenant_id, sale_id], map: "auction_sale_winners_tenant_sale_key")
+  @@map("auction_sale_winners")
 }

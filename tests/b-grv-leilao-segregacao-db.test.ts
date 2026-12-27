@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -235,7 +236,7 @@ if (!connectionString) {
     return withTenantRls(client, ctx.tenantId, async (tx) => {
       const [event] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO auction_events (tenant_id, name, auction_on, status, version, client_action_id, created_by, updated_by)
-        VALUES (${ctx.tenantId}::uuid, 'Leilão Segregação', (now() + interval '10 day')::date, 'DRAFT', 1, gen_random_uuid(), ${ctx.userId}::uuid, ${ctx.userId}::uuid)
+        VALUES (${ctx.tenantId}::uuid, 'Leilão Segregação', ${localDateStr(new Date(), "America/Sao_Paulo")}::date, 'DRAFT', 1, gen_random_uuid(), ${ctx.userId}::uuid, ${ctx.userId}::uuid)
         RETURNING id`;
       return event!.id;
     });
@@ -268,7 +269,7 @@ if (!connectionString) {
     });
   }
 
-  const sale = (round = 1) => ({ round_number: round, winner_ref: "Arrematante", sold_amount: "8000.00", sale_note_reference: `NF-${round}` });
+  const sale = (round = 1) => ({ round_number: round, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), winner_ref: "Arrematante", sold_amount: "8000.00", sale_note_reference: `NF-${round}` });
   const confirm = (round = 1) => ({ round_number: round, payment_confirmed: true });
   type Line = { code?: string; reason?: string };
 

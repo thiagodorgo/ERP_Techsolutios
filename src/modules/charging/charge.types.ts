@@ -151,6 +151,7 @@ export class RemovalDuplicateActionError extends Error {
 }
 
 type AccrueDailyChargeBase = {
+  readonly excludedDailyIds?: ReadonlySet<string>; // linhas que a venda estorna na mesma transação
   readonly tenantId: string;
   readonly processId: string;
   readonly refDate: string; // "YYYY-MM-DD"
@@ -503,7 +504,7 @@ export type ManualSettlementReceiptLine = {
   readonly kind: ChargeKind;
   readonly refDate?: string;
   readonly description?: string;
-  readonly amount: string; // líquido da linha cobrado neste ato (canônico "0.00")
+  readonly amount: string; // decimal canônico; negativo na linha de crédito do retrato
 };
 
 /**
@@ -558,12 +559,20 @@ export type ManualSettlementReceiptPayer = {
 };
 
 export type ManualSettlementReceiptLineV2 = ManualSettlementReceiptLine & {
-  readonly quantity: string;
+  readonly quantity: string | null;
   readonly quantityCap: string | null;
-  readonly unitAmount: string;
+  readonly unitAmount: string | null;
   readonly billingMode: string | null;
   readonly periodSeq: number | null;
 };
+
+export type SettlementOnlineAllocation = Readonly<{
+  moneyEventId: string;
+  entryId: string;
+  serviceCents: number;
+  occurredAt: string;
+  postingDate: string;
+}>;
 
 export type ManualSettlementReceiptV2 = Omit<ManualSettlementReceiptV1, "version" | "lines"> & {
   readonly version: 2;
@@ -571,6 +580,8 @@ export type ManualSettlementReceiptV2 = Omit<ManualSettlementReceiptV1, "version
   /** Agrupamento apenas para fotografias emitidas após esta alteração. */
   readonly dailyGroupingVersion?: 1;
   readonly origin?: "online";
+  readonly postingDate?: string;
+  readonly allocations?: readonly SettlementOnlineAllocation[];
   readonly lines: readonly ManualSettlementReceiptLineV2[];
   readonly letterhead: ManualSettlementReceiptLetterhead;
   readonly payer: ManualSettlementReceiptPayer;
@@ -658,7 +669,9 @@ export type StoredManualSettlement = {
   readonly paymentIntentId: string | null;
   readonly receiptId: string | null;
   readonly actNumber: number | null;
+  readonly onlineUnlinked?: boolean;
   readonly postingDate: string | null;
+  readonly allocations?: readonly SettlementOnlineAllocation[];
   readonly tenantId: string;
   readonly processId: string;
   readonly actorUserId: string;
@@ -703,7 +716,7 @@ export type InsertManualSettlementInput = {
   readonly createdBy: string;
   /** F2b — instante do ato, o MESMO copiado para `issuedAt` do recibo v2 (default: agora). */
   readonly createdAt?: Date;
-} & ({ readonly origin?: "counter" } | OnlineSettlementOrigin);
+} & ({ readonly origin?: "counter" } | (OnlineSettlementOrigin & { readonly allocations?: readonly SettlementOnlineAllocation[] }));
 
 /**
  * Marcador de violação de unicidade do ato (ação/entrada/linha). Lançado DENTRO da tx — no Prisma o P2002
@@ -787,6 +800,10 @@ export type SettlementReceiptListItem = {
  */
 export type SettlementUnitContext = {
   readonly fin: FinancialUowContext;
+  readonly onlinePayments: import("../impound-payments/impound-payment.online-apply.js").OnlinePaymentUnitStore;
+  lockProcessYard(process: SettlementProcessRef): Promise<ChargeLockedYardScope>;
+  readonly onlineMoney: import("../impound-payments/impound-payment.online-money.js").OnlineIngressStore;
+  captureOnlineSettlement(tenantId: string, processId: string): void;
   readonly charges: SettlementChargePort;
   readonly settlements: ManualSettlementStore;
   readonly reversals: SettlementReversalStore; // B-LEG-M03-08a
@@ -821,7 +838,8 @@ export type SettlementUnitContext = {
 
 /** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */
 export interface SettlementUnitRunner {
-  run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>): Promise<T>;
+  /** Ao reabrir custódia, a unidade de memória mantém a trava da origem até concluir ou desfazer o ato. */
+  run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>, reopenProcessId?: string): Promise<T>;
   /** Leitura do vencedor FORA da tx abortada (replay × 409 depois do P2002). */
   /** B-LEG-M03-08a — traz, da MESMA leitura, se o ato já foi estornado (repetir uma quitação estornada recusa). */
   peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<PeekedManualSettlement | undefined>;

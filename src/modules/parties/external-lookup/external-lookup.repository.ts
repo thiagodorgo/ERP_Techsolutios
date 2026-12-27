@@ -79,8 +79,17 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
     return { dailyLimit, usedToday, unsettledToday: reservations, remainingToday, businessDate, resetsAt: new Date(endOfBusinessDay(now).getTime() + 1) };
   }
 
-  async listLimits(tenantId: string, now: Date, page: { limit: number; cursor?: string }) {
-    const rows = [...this.limits.entries()].filter(([key]) => key.startsWith(`${tenantId}:`)).map(([key, dailyLimit]) => ({ userId: key.slice(tenantId.length + 1), dailyLimit }));
+  async listLimitUserIds(tenantId: string): Promise<string[]> {
+    return [...this.limits.keys()]
+      .filter((key) => key.startsWith(`${tenantId}:`))
+      .map((key) => key.slice(tenantId.length + 1));
+  }
+
+  async listLimits(tenantId: string, now: Date, page: ExternalLookupPage & { readonly allowedUserIds?: readonly string[] }) {
+    const allowed = page.allowedUserIds && new Set(page.allowedUserIds);
+    const rows = (await this.listLimitUserIds(tenantId))
+      .filter((userId) => !allowed || allowed.has(userId))
+      .map((userId) => ({ userId }));
     rows.sort((a, b) => (this.users.get(`${tenantId}:${a.userId}`) ?? a.userId).localeCompare(this.users.get(`${tenantId}:${b.userId}`) ?? b.userId) || a.userId.localeCompare(b.userId));
     const offset = page.cursor ? Number(Buffer.from(page.cursor, "base64url").toString("utf8")) : 0;
     const stateRows = await Promise.all(rows.slice(offset, offset + page.limit).map(async (row) => ({ userId: row.userId, name: this.users.get(`${tenantId}:${row.userId}`) ?? row.userId, updatedAt: now, ...await this.getQuotaState(tenantId, row.userId, now) })));

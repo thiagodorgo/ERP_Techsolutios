@@ -1,5 +1,7 @@
 import { env } from "../../config/env.js";
+import { isTransientDbError } from "../../database/transient-db-error.js";
 import { createLogger } from "../../infra/logging/logger.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
 import {
   canAccessScopedResource,
   resolveEffectiveActorAccessScope,
@@ -83,6 +85,7 @@ export class PresentationService {
 
   async findProofSubject(actor: PresentationActorContext, presentationId: string) {
     const id = parseRequiredUuid(presentationId, "presentationId");
+    if (!this.processReader || !this.accessScopes) throw scopeReaderUnavailable();
     const subject = await this.repository.findProofSubject(actor.tenantId, id);
     if (!subject) return undefined;
     await this.assertProcessAccess(actor, subject.processId);
@@ -235,6 +238,8 @@ export class PresentationService {
     let marked = 0;
     let failed = 0;
     let firstFailure: { processId: string; error: unknown } | undefined;
+    let infrastructureFailure: unknown;
+    let notificationFailure: NotificationError | undefined;
     for (const candidate of overdue) {
       try {
         // B-SAIDA-SEM-AUTORIZACAO (avisos) — aviso por OBRIGAÇÃO (a marca é única por processo): o segundo reparo
@@ -252,18 +257,25 @@ export class PresentationService {
             undefined,
             candidate.id,
           ).catch((error: unknown) => {
-            if (error instanceof NotificationError && error.reason === "repair_presentation_notice_conflict") return false;
+            if (
+              error instanceof NotificationError &&
+              error.code === "NOTIFICATION_CONFLICT" &&
+              error.reason === "repair_presentation_notice_conflict"
+            ) return false;
             throw error;
           });
         if (result) marked += 1;
       } catch (error) {
         failed += 1; // isola a obrigação que lança; as demais seguem
         firstFailure ??= { processId: candidate.processId, error };
+        if (isTransientDbError(error)) infrastructureFailure ??= error;
+        if (error instanceof NotificationError) notificationFailure ??= error;
       }
     }
+    if (infrastructureFailure) throw infrastructureFailure;
+    // Se toda marcação falhou, um erro inesperado da notificação impede o registro de saúde da organização.
+    if (notificationFailure && failed === overdue.length) throw notificationFailure;
     if (firstFailure) {
-      // Nenhuma passou: é falha geral (ex.: banco fora do ar). Sobe, e a varredura da organização não conta como feita.
-      if (failed === overdue.length) throw firstFailure.error;
       logger.warn(
         {
           tenantId,
@@ -278,23 +290,23 @@ export class PresentationService {
   }
 
   private async assertProcessAccess(actor: PresentationActorContext, processId: string): Promise<void> {
-    if (!this.processReader) return;
+    if (!this.processReader || !this.accessScopes) throw scopeReaderUnavailable();
+    const scope = await this.resolveScope(actor);
     const process = await this.processReader.findProcessById(actor.tenantId, parseRequiredUuid(processId, "processId"));
-    if (!process || !canAccessScopedResource(await this.resolveScope(actor), { yardId: process.yardId })) {
+    // segrecorte:f07b:processo predicate
+    if (!process || !canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId })) {
       throw new PresentationError(404, "PRESENTATION_NOT_FOUND", "presentation_not_found", "Presentation obligation was not found for this process.");
     }
   }
 
   private async resolveScope(actor: PresentationActorContext): Promise<EffectiveUserAccessScope> {
-    if (this.accessScopes) return resolveEffectiveActorAccessScope(this.accessScopes, actor);
-    return {
-      organizationWide: true,
-      branchIds: new Set(),
-      yardIds: new Set(),
-      teamIds: new Set(),
-      authorityIds: new Set(),
-    };
+    if (!this.accessScopes) throw scopeReaderUnavailable();
+    return resolveEffectiveActorAccessScope(this.accessScopes, actor);
   }
+}
+
+function scopeReaderUnavailable(): PresentationError {
+  return new PresentationError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
 }
 
 const memoryRepository = new InMemoryPresentationRepository(
@@ -320,7 +332,7 @@ export function createMemoryPresentationService(
           )
       : undefined,
   );
-  return new PresentationService(memoryRepository, notificationService, getMemoryImpoundRepositoryForTests());
+  return new PresentationService(memoryRepository, notificationService, getMemoryImpoundRepositoryForTests(), getMemoryUserAccessScopeStoreForTests());
 }
 export function getMemoryPresentationRepositoryForTests() {
   return memoryRepository;

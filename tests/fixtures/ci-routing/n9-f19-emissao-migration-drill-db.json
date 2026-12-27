@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-f19-emissao-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere a identidade v2 e a preservação do documento histórico na migração aditiva, no rollback e na reaplicação."
+}

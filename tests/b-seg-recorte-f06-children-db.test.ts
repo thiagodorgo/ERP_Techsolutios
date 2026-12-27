@@ -7,21 +7,17 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo, Server } from "node:net";
 import test, { after } from "node:test";
 
-import pg from "pg";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 
 const connectionString = process.env.DATABASE_URL;
-// Mesma trava das suítes M02-12: o drill da chave de impressão exige zero concessões dela no banco inteiro.
-const PERMISSION_GRANT_TEST_LOCK = 21212;
 
 if (!connectionString) {
   test("T-F06-DB requires DATABASE_URL", { skip: "PostgreSQL test database required" });
 } else {
   const admin = createPrismaClient(connectionString);
-  let permissionLock: pg.Client | undefined;
   let role: EphemeralRole | undefined;
   let server: Server | undefined;
   let base = "";
@@ -63,12 +59,9 @@ if (!connectionString) {
     for (const key of ["impound:read", "impound:notify", "release:process"]) {
       for (const role of [rbacRole, managerRole]) await q("INSERT INTO role_permissions (role_id,permission_id) VALUES ($1::uuid,$2::uuid)", role, await permission(key));
     }
-    const printPermission = await permission("screen:patios:termos:imprimir");
     async function user(name: string, roleId = rbacRole) {
       const id = await one("INSERT INTO users (tenant_id,name,email,status) VALUES ($1::uuid,$2,$3,'active') RETURNING id::text", tenant, name, `f06-${name}-${tag}@example.invalid`);
       await q("INSERT INTO user_role_assignments (tenant_id,user_id,role_id) VALUES ($1::uuid,$2::uuid,$3::uuid)", tenant, id, roleId);
-      // A chave de impressão é só por concessão individual (nenhum papel a herda).
-      await q("INSERT INTO user_permission_grants (tenant_id,user_id,permission_id,effect,expires_at,reason,created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3::uuid,'allow',now() + interval '30 days','Concessão F06',$2::uuid,$2::uuid)", tenant, id, printPermission);
       return id;
     }
     const userA = await user("a");
@@ -79,9 +72,8 @@ if (!connectionString) {
     return { tenant, otherTenant, userA, userOrg, userNone, a: a.id, b: b.id, other: other.id, documentA: a.document, documentB: b.document, receivedA: a.received, receivedB: b.received };
   }
 
-  // Token assinado, não cabeçalho de desenvolvimento: só pelo token o app resolve papel, chaves e concessão individual
-  // DO BANCO e o portão de módulo lê a organização (`patios`). Pelo cabeçalho as chaves viriam do catálogo do papel,
-  // que nunca inclui a de impressão: a rota de emissão responderia 403 antes de chegar ao recorte.
+  // O token assinado faz o app resolver os papéis e as permissões gravadas no banco,
+  // inclusive release:process, e permite verificar o módulo patios da organização.
   async function request(user: string, method: string, path: string, body?: unknown) {
     const token = await signToken!({ user_id: user, tenant_id: fixture.tenant, email: "f06@example.invalid", roles: ["tenant_admin"] as never });
     const response = await fetch(`${base}/api/v1${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -143,9 +135,6 @@ if (!connectionString) {
   }
 
   test("T-F06-WIRE-DB setup: app real/default Prisma e papel sem bypass", async () => {
-    permissionLock = new pg.Client({ connectionString });
-    await permissionLock.connect();
-    await permissionLock.query("SELECT pg_advisory_lock($1)", [PERMISSION_GRANT_TEST_LOCK]);
     role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url));
     const [posture] = await role.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>("SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user");
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
@@ -235,7 +224,6 @@ if (!connectionString) {
       if (fixture) await admin.userPermissionGrant.deleteMany({ where: { tenant_id: fixture.tenant } });
       await role?.drop();
     } finally {
-      await permissionLock?.end(); // fechar a sessão solta a trava
       await admin.$disconnect();
     }
   });

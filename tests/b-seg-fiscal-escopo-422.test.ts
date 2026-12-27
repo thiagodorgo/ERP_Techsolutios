@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { InMemoryFiscalDocumentRepository } from "../src/modules/fiscal/fiscal-document.repository.js";
 import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
 import { AllowMemoryFiscalOrgAuthorizer, DenyFiscalOrgAuthorizer, type FiscalOrgAuthorizer } from "../src/modules/fiscal/fiscal.service.js";
 
@@ -27,15 +28,25 @@ function fixture(orgAuthorizer: FiscalOrgAuthorizer, yardScope: "own" | "all") {
   ]);
   const calls: string[] = [];
   const record = (name: string) => async () => { calls.push(name); return undefined; };
+  const loadProcessContext = async (tenant: string, processId: string) =>
+    tenant === tenantId ? processes.get(processId) : undefined;
+  const issueRepository = new InMemoryFiscalDocumentRepository({
+    loadProcess: async (tenant, processId) => {
+      const context = await loadProcessContext(tenant, processId);
+      return context && { ...context, status: "RELEASED", removalDocumentNumber: null };
+    },
+    loadCharge: record("loadCharge"),
+    loadYard: record("loadYard"),
+  });
   const documents = {
-    loadProcessContext: async (tenant: string, processId: string) => (tenant === tenantId ? processes.get(processId) : undefined),
+    loadProcessContext,
+    executeIssue: issueRepository.executeIssue.bind(issueRepository),
     findById: async (tenant: string, id: string) => (tenant === tenantId && id === documentInOtherYard
       ? { id, tenantId, processId: otherYard, chargeId: randomUUID(), yardId: OTHER_YARD }
       : undefined),
     findByCharge: record("findByCharge"),
     findLatestTerminalByCharge: record("findLatestTerminalByCharge"),
     listByProcessIds: async () => { calls.push("listByProcessIds"); return []; },
-    reserve: record("reserve"),
   };
   const fiscal = { list: async () => { calls.push("fiscal.list"); throw new Error("fiscal.list não deveria ser chamado"); } };
   const partyRoles = new Proxy({}, { get: (_target, key) => async () => { calls.push(`partyRoles.${String(key)}`); throw new Error("tomador não deveria ser lido"); } });

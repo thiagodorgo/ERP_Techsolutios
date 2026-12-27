@@ -7,9 +7,7 @@ import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import type { ImpoundExpiryRepository, ImpoundExpiryWriteScope, ImpoundPaymentRepository, IntentWriteScope, YardPaymentAccount } from "./impound-payment.repository.js";
-// B-LEG-M03-05 (05b-1-R2, R2.4 item 4) — o livro grava no MESMO `tx` (`writeLedgerInTx`). O repositório do livro com transação
-// PRÓPRIA (`PrismaImpoundPaymentLedgerRepository`) é o que a mutação M-R2-03 troca aqui: importado para a mutação medir a
-// propriedade (atomicidade), não um ReferenceError.
+// B-LEG-M03-05 (05b-1-R2, R2.4 item 4) — o livro grava na mesma transação da intenção.
 import { ImpoundPaymentLedgerError } from "./impound-payment-ledger.service.js";
 import { writeLedgerInTx } from "./impound-payment-ledger.prisma.js";
 import {
@@ -377,6 +375,8 @@ type IntentRecord = {
   readonly external_charge_id: string | null;
   readonly pay_url: string | null;
   readonly pix_copy_paste: string | null;
+  readonly boleto_line: string | null;
+  readonly boleto_url: string | null;
   readonly expires_at: Date;
   readonly settled_charge_ids: readonly string[];
   readonly settled_at: Date | null;
@@ -388,7 +388,7 @@ type IntentRecord = {
   readonly updated_at: Date;
 };
 
-function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
+export function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -410,6 +410,8 @@ function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
     externalChargeId: row.external_charge_id ?? undefined,
     payUrl: row.pay_url ?? undefined,
     pixCopyPaste: row.pix_copy_paste ?? undefined,
+    boletoLine: row.boleto_line ?? undefined,
+    boletoUrl: row.boleto_url ?? undefined,
     expiresAt: row.expires_at,
     settledChargeIds: [...row.settled_charge_ids],
     settledAt: row.settled_at ?? undefined,
@@ -424,7 +426,7 @@ function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
 
 // O banco garante "exatamente uma" conta e o par grupo + conexão de grupo (CHECKs da M-REC-1). Linha fora disso é defeito:
 // falha fechada, nunca uma conta inventada.
-function mapAccount(row: Pick<IntentRecord, "payment_connection_id" | "payment_group_id" | "payment_group_connection_id">): IntentAccount {
+export function mapAccount(row: Pick<IntentRecord, "payment_connection_id" | "payment_group_id" | "payment_group_connection_id">): IntentAccount {
   if (row.payment_group_connection_id && row.payment_group_id && !row.payment_connection_id) {
     return { scope: "group", groupId: row.payment_group_id, groupConnectionId: row.payment_group_connection_id };
   }

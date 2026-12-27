@@ -60,6 +60,19 @@ export type FiscalDocumentsQuery = {
   readonly archived?: boolean;
 };
 
+/** Uma tentativa de emissão: a mesma chave na prévia e no pedido, para o servidor reconhecer a ação já reservada. */
+export type NfseAttempt = { readonly recipientRole: FiscalRecipientRole; readonly clientActionId: string };
+
+/**
+ * F19 — a prévia de UMA cobrança (`GET …/nfse/eligibility`), sem efeito. "pending" = a cobrança não tem serviço fiscal
+ * válido no pátio dela; "reserved" = a ação desta chave já existe e a nota é a que voltou. `canManageSelectedYard` é do
+ * servidor: se quem pediu pode configurar o pátio da cobrança.
+ */
+export type NfseEligibility =
+  | { readonly status: "ready"; readonly canManageSelectedYard: boolean }
+  | { readonly status: "pending"; readonly canManageSelectedYard: boolean }
+  | { readonly status: "reserved"; readonly canManageSelectedYard: boolean; readonly document: { readonly id: string; readonly status: FiscalDocumentStatus } };
+
 /** O que o SERVIDOR diz que o ator pode fazer com a nota (só no detalhe; nunca vale a da resposta de uma ação). */
 export type FiscalDocumentCapabilities = {
   readonly canRefresh: boolean;

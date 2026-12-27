@@ -1,6 +1,7 @@
 // B-LEI-RETIRADA-QUITADO — T-01/T-04/T-05/T-06/T-09 (banco): quem quitou tudo sai do lote.
 // Núcleo `withdrawAfterFullSettlementAtomic` (porta da quitação) e `withdrawSettledAtomic` (retirada à mão),
 // mais a trava de inclusão (`addLot`/`addLots` recusam quitado) e os leitores de lote ativo.
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -373,7 +374,7 @@ if (!connectionString) {
       const now = new Date();
       const sell = (tx: Tx) => new PrismaAuctionRepository(tx).recordSaleAtomic({
         tenantId, processId, eventId, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "150.00",
-        saleNoteReference: "NOTA-T12", actorId: userId, occurredAt: now, debtSnapshotAmount: "0.00", debtSnapshotAt: now,
+        saleNoteReference: "NOTA-T12", actorId: userId, occurredAt: now, auctionOn: localDateStr(now, "America/Sao_Paulo"),
         chargeBasis: { expectedDailyCount: 0, enteredAt, frozenAt: now },
       });
       const withdraw = (tx: Tx) => new PrismaAuctionRepository(tx).withdrawAfterFullSettlementAtomic({ tenantId, processId, actorId: userId, occurredAt: now });

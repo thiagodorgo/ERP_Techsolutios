@@ -107,6 +107,11 @@ export function loginIpBucketKey(secret: string, ip: string): string {
   return createHmac("sha256", domainKey).update(ip.trim().toLowerCase(), "utf8").digest("hex");
 }
 
+// O identificador é compartilhado pelo limite de tentativas e pela auditoria do link público.
+export function purchaseQuoteShareIpHash(ip: string): string {
+  return createHmac("sha256", env.JWT_SECRET).update("purchase-quote-share-ip\0").update(ip).digest("hex");
+}
+
 export class AnonymousLoginService {
   private readonly bucket: TokenBucket;
   private readonly verify: typeof verifyPassword;

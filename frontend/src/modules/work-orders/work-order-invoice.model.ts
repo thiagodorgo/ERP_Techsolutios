@@ -139,6 +139,7 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   "503 work_order_financial_transient_conflict": "Conflito transitório na escrita de item (lançar, editar, apagar); o do faturamento é 503 invoice_transient_conflict.",
   // --- criar título à mão, listar, baixar, editar e apagar TÍTULO (telas do Financeiro)
   "400 due_date_required": "Título à mão sem vencimento; no faturamento o vencimento vazio vira hoje + 30 dias no servidor.",
+  "400 invalid_field": "Campo que a classificação de título não aceita (financial_category_id, na rota própria de classificar); o faturamento da OS não classifica título.",
   "400 invalid_account_reference": "Conta inexistente na baixa ou na edição de título.",
   "400 invalid_cost_center_reference": "Centro de custo inexistente ou inativo na criação/edição de título à mão; o faturamento não referencia centro de custo.",
   "400 invalid_financial_category_reference": "Classificação financeira inexistente ou inativa na criação/edição de título à mão; o faturamento não referencia classificação financeira.",

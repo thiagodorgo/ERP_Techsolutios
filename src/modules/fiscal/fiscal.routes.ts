@@ -37,6 +37,10 @@ export function createFiscalRouter(
   router.use(createPersistentRbacContextMiddleware({ resolveAuthorization }));
   router.get("/fiscal/configuration", requireAnyPermission([FISCAL_PERMISSIONS.read, FISCAL_PERMISSIONS.manage]), handleAsyncRoute(async (request, response) => send(response, await controller.list(request))));
   router.post("/fiscal/service-classifications", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createService(request))));
+  router.get("/fiscal/yards/:yardId/charge-service-links", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.listChargeServiceLinks(request))));
+  router.put("/fiscal/yards/:yardId/charge-service-links", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.saveChargeServiceLink(request))));
+  router.put("/fiscal/service-classifications/:classificationId/municipal-evidence", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.recordMunicipalEvidence(request))));
+  router.post("/fiscal/service-classifications/:classificationId/activate", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.activateServiceClassification(request))));
   router.post("/fiscal/tax-rules", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createTaxRule(request))));
   router.post("/fiscal/issuer-settings", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createIssuerSetting(request))));
   // B-LEG-M07-02a — NFS-e por encargo do pátio. Path de 5 segmentos: sem colisão com charging
@@ -47,6 +51,15 @@ export function createFiscalRouter(
     requirePermission(FISCAL_DOCUMENT_ISSUE_PERMISSION),
     requirePermission(FISCAL_DOCUMENT_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => send(response, await documentController.issue(request))),
+  );
+  router.get(
+    "/impound-processes/:processId/charges/:chargeId/nfse/eligibility",
+    requirePermission(FISCAL_DOCUMENT_ISSUE_PERMISSION),
+    requirePermission(FISCAL_DOCUMENT_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => {
+      const result = await documentController.eligibility(request);
+      response.status(result.status).json(result.body);
+    }),
   );
   router.get(
     "/impound-processes/:processId/charges/:chargeId/nfse",

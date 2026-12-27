@@ -5,7 +5,7 @@
 
 // B-LEG-M01-01b — JUDICIAL_RELEASE_TERM: termo de liberação judicial (status 18 do velho), emitido na saída
 // judicial dedicada. Aditivo ao enum validado na APP (M01-07): não mexe na tabela nem nos tipos existentes.
-export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM", "REPAIR_PRESENTATION_TERM", "JUDICIAL_RELEASE_TERM"] as const;
+export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM", "REPAIR_PRESENTATION_TERM", "JUDICIAL_RELEASE_TERM", "DRIVER_TERM", "REPAIR_SHOP_TERM", "ENTRY_INSPECTION_TERM"] as const;
 export type ImpoundDocumentType = (typeof DOCUMENT_TYPES)[number];
 
 // §2.8/allowlist — o payload congelado é um JSONB-objeto e NUNCA carrega chave de segredo/infraestrutura
@@ -150,7 +150,15 @@ export type IssuedDocumentPrint = {
 
 // Transação opaca da emissão: snapshot (versão), impressão e log de PII sob o MESMO cliente transacional.
 // O serviço só fala com esta interface; os repositórios (memória e Prisma) são quem abrem/envolvem a transação.
+export type VersionedExitDocumentType = "DRIVER_TERM" | "REPAIR_SHOP_TERM";
+
 export interface ImpoundDocumentTransaction {
+  assertEntryScope(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<void>;
+  resolveEntryInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<{ version: import("./impound.intake.types.js").IntakeInspectionVersion; issuerDisplayLabel: string; print: Awaited<ReturnType<typeof import("./impound.document-entry-print.js").buildEntryInspectionPrint>> }>;
+  resolveExitDocument(actor: import("./impound.types.js").ImpoundActorContext, processId: string, documentType: VersionedExitDocumentType): Promise<{
+    fields: import("../parties/process-document.types.js").ExitDocumentPayload;
+    sourceVersion: number;
+  }>;
   createVersionedDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument>;
   createPrint(input: CreateDocumentPrintInput): Promise<ProcessDocumentPrintRecord>;
   createPersonalDataAccessLog(input: CreatePersonalDataAccessLogInput): Promise<void>;

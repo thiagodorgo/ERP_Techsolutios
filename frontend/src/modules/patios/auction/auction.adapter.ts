@@ -106,7 +106,7 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
     case "recycling_release_in_progress":
       return "Há uma liberação em andamento; o veículo não pode ir para reciclagem direta.";
     case "recycling_blocked_by_renajud":
-      return "Veículo com Renajud ativo não pode ir para reciclagem. Dê baixa na restrição antes.";
+      return "Veículo com Renajud ativo não pode ir para reciclagem. Antes, encerre a restrição em Restrições legais, na ficha do veículo, ou peça a quem tem essa permissão.";
     case "direct_recycling_disabled":
       return "A reciclagem direta está desativada. O veículo continua no pátio.";
     // Preparo do certame.
@@ -141,6 +141,8 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "A consumação exige a confirmação do pagamento e da nota (art. 34).";
     case "self_confirmation_forbidden":
       return "Você registrou este arremate. A confirmação do pagamento precisa ser feita por outra pessoa com acesso ao leilão, de qualquer pátio da organização.";
+    case "self_pickup_forbidden":
+      return "Você registrou este arremate. A retirada do veículo precisa ser registrada por outra pessoa com acesso ao leilão.";
     case "sale_author_unknown":
       return "Este arremate não tem registro de quem o fez, por isso o pagamento não pode ser confirmado. Registre a inadimplência e venda o veículo em uma nova rodada.";
     case "default_sale_missing":

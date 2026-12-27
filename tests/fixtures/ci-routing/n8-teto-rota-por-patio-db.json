@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-teto-rota-por-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "A contagem real de pátios ativos determina o teto de rotas."
+}

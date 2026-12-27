@@ -38,7 +38,7 @@ const REQUIRED_FIXTURES = (readJson(contractPaths.t13RequiredFixtures) as { fixt
 const T13_APROVADO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes);
 // Eventos posteriores ao congelado escrito neste arquivo: a comparação inicial os deixa de fora e cada um entra uma vez
 // só, adiante. A soma dos dois passos é conferida contra o contrato inteiro (T13_APROVADO).
-const T13_EVENTOS_APOS_CONVERSAO = ["trem-h-2712-t13.json"] as const;
+const T13_EVENTOS_APOS_CONVERSAO = ["trem-h-2712-t13.json", "trem-j-2712-t13.json", "trem-k-2712-t13.json", "trem-l-2712-t13.json", "trem-m-2712-t13.json"] as const;
 const T13_CONVERSAO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes, {
   exceto: [...T13_EVENTOS_APOS_CONVERSAO],
 });
@@ -1909,10 +1909,6 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
   [
     k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "-.prepareInitialAccessScopeRows", "tx.yard", "yard.count", "yards", "PARAMETRO(tx)", "×1"),
     "B-USUARIOS-POR-PATIO F2 (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO): idem à filial para o pátio — pátio de outra organização/inexistente dá 422 scope_not_available. A consulta filtra tenant_id e id. Provado em tests/b-usuarios-criar-com-patio-db.test.ts (T-17), sob papel NOSUPERUSER NOBYPASSRLS.",
-  ],
-  [
-    k("L1", "src/modules/core-saas/store/prisma-core-saas.store.ts", "PrismaCoreSaasStore.grantAccess", "tx.userAccessScope", "userAccessScope.count", "user_access_scopes", "PARAMETRO(tx de callback de withTenantRlsBudget)", "×1"),
-    "B-USUARIOS-POR-PATIO F2 (D-DONO-2312-ADMINISTRADOR-SO-NASCE-COM-CRITERIO): 'dar acesso' grava o alcance na MESMA transação e confere a linha gravada pelo mesmo userAccessScope.count da criação (a LINHA GRAVADA). Provado em tests/b-usuarios-criar-com-patio-db.test.ts (T-16), sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
   [
     k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.holdMissingCriteria", "tx.legacyImportIssue", "legacyImportIssue.upsert", "legacy_import_issues", "PARAMETRO(tx)", "×1"),

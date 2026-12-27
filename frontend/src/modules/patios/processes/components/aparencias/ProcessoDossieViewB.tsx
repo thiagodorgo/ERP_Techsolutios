@@ -64,7 +64,7 @@ export function RequiredSetsCard({ inspection }: { readonly inspection: Inspecti
 }
 
 export function ProcessoDossieViewB(props: ProcessoDossieViewProps) {
-  const { process, header, banners, sections, inspection, release, releaseFailed, documentsCount, initialSection, now } = props;
+  const { process, header, banners, sections, inspection, release, releaseFailed, documentsCount, initialSection, now, restrictionsAction } = props;
   const [tab, setTab] = useState<TabId>(() => (DOSSIE_TABS.some((item) => item.id === initialSection) ? (initialSection as TabId) : "resumo"));
   const active = activeRestrictions(process, now).length;
   const days = daysInYard(process, now);
@@ -95,7 +95,7 @@ export function ProcessoDossieViewB(props: ProcessoDossieViewProps) {
       <div role="tabpanel" aria-label={DOSSIE_TABS.find((item) => item.id === tab)?.label} className="page-stack">
         {tab === "resumo" ? (
           <>
-            <LegalRestrictionsCard process={process} now={now} />
+            <LegalRestrictionsCard process={process} now={now} action={restrictionsAction} />
             <OperationalProfileCard profile={process.operationalProfile} />
             {sections.integrity}
           </>

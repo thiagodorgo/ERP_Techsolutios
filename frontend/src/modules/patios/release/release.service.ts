@@ -241,6 +241,19 @@ export async function revertRelease(context: ReleaseApiContext, processId: strin
   }
 }
 
+// A mesma rota depois da saída (release:revert + impound:transition + impound:create): a liberação continua concluída e nasce o
+// processo de retorno, que volta em `returnProcessId`. `null`: a resposta não trouxe o retorno.
+export async function revokeExit(context: ReleaseApiContext, processId: string, input: RevertInput): Promise<string | null> {
+  try {
+    const body = { reason: input.reason.trim(), reference: input.reference.trim(), client_action_id: input.clientActionId };
+    const response = await apiRequest<{ readonly returnProcessId?: unknown } | null>(releasePath(processId, "/revert"), { ...context, method: "POST", body });
+    const returned = response?.returnProcessId;
+    return typeof returned === "string" && returned ? returned : null;
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
 // POST /release/consume (impound:transition) — salto B: consuma a liberação (I5 real). 409 IMPOUND_GUARD_FAILED
 // (5 reasons) → PT-BR; o painel recarrega o dossiê (a UI é hint, o backend enforça).
 export async function consumeRelease(context: ReleaseApiContext, processId: string, expectedVersion: string): Promise<ReleaseView | null> {

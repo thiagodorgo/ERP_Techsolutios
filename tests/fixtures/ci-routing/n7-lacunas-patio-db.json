@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-lacunas-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "A perda de alcance entre a leitura e a escrita depende da transação e dos vínculos persistidos no banco."
+}

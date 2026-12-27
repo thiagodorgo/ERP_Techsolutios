@@ -25,7 +25,7 @@ async function setup() {
   const impoundRepository = new InMemoryImpoundRepository();
   const presentationRepository = new InMemoryPresentationRepository(impoundRepository);
   const impound = new ImpoundService(impoundRepository, undefined, undefined, undefined, presentationRepository);
-  const presentations = new PresentationService(presentationRepository);
+  const presentations = new PresentationService(presentationRepository, undefined, impoundRepository, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
   const currentActor = actor();
   const now = new Date();
   const row: ImpoundProcess = {

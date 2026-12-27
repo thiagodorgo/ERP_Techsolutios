@@ -1,4 +1,5 @@
 import {
+  ACCEPTED_PAYMENT_METHODS,
   HELD_REASONS,
   ImpoundPaymentError,
   IntentAccountError,
@@ -109,7 +110,7 @@ export function maskPayerDocument(document: string): string {
   return digits.length === 14 ? `**.***.***/****-${tail}` : `***.***.***-${tail}`;
 }
 
-// P-REC-1 — sem `methods`, os três; com `methods`, um subconjunto não vazio dos três, sem repetição. Boleto não existe.
+// Os meios explícitos usam o conjunto aceito e são normalizados sem repetição.
 export function parseMethods(value: unknown): readonly PaymentMethod[] {
   if (value === undefined || value === null) {
     return PAYMENT_METHODS;
@@ -119,12 +120,12 @@ export function parseMethods(value: unknown): readonly PaymentMethod[] {
   }
   const chosen = new Set<PaymentMethod>();
   for (const item of value) {
-    if (typeof item !== "string" || !(PAYMENT_METHODS as readonly string[]).includes(item)) {
-      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "methods_invalid", `methods must be among: ${PAYMENT_METHODS.join(", ")}.`);
+    if (typeof item !== "string" || !(ACCEPTED_PAYMENT_METHODS as readonly string[]).includes(item)) {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "methods_invalid", `methods must be among: ${ACCEPTED_PAYMENT_METHODS.join(", ")}.`);
     }
     chosen.add(item as PaymentMethod);
   }
-  return PAYMENT_METHODS.filter((method) => chosen.has(method));
+  return ACCEPTED_PAYMENT_METHODS.filter((method) => chosen.has(method));
 }
 
 // P-REC-22b (emenda §3.1) — a conta resolvida tem de ser EXATAMENTE uma das duas formas; `null`, `undefined`, escopo

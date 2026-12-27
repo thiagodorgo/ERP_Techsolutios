@@ -14,6 +14,7 @@ export async function reconcileFleetCostInUnit(
   ctx: FinancialUowContext,
   actor: FleetCostActor,
   cost: FleetCost,
+  assertCurrentTitleAccess?: (title: FinancialTitle) => void,
 ): Promise<FleetCostOutcome> {
   const current = await ctx.titles.findActiveBySource(actor.tenantId, cost.sourceType, cost.sourceId, "payable");
   const amount = roundMoney(cost.amount);
@@ -30,6 +31,7 @@ export async function reconcileFleetCostInUnit(
   if (current) {
     const locked = await ctx.titles.findByIdForUpdate(actor.tenantId, current.id);
     if (!locked || locked.deletedAt) throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "title_status_conflict", "A conta mudou; tente novamente.");
+    assertCurrentTitleAccess?.(locked);
     if (same(locked)) return { kind: "unchanged" };
     if (locked.paidAmount > 0 || locked.abatementAmount > 0 ||
         await ctx.abatements.findActiveByTitle(actor.tenantId, locked.id) ||

@@ -1,5 +1,10 @@
 import type { Prisma } from "@prisma/client";
 
+import type { AuditLogWriter } from "../../core-saas/audit/audit-log.service.js";
+import { targetNotManageableError } from "../../core-saas/services/tenant-admin-guard.js";
+import type { AuthenticatedActor } from "../types/auth.types.js";
+import { IdentityLinkService } from "./identity-link.service.js";
+
 import { LoginSuccessAuditError, type LoginSuccessAuditDetails } from "./local-auth-login.service.js";
 import { hashPassword } from "./password.service.js";
 import {
@@ -74,6 +79,10 @@ export interface AccountSecurityRepository {
   findSecurityUserByEmail(tenantId: string, normalizedEmail: string): Promise<SecurityUser | null>;
   findSecurityUserById(tenantId: string, userId: string): Promise<SecurityUser | null>;
   readPasswordSetupState(tenantId: string, userId: string): Promise<"none" | "provisional" | "own">;
+  runInvitationUnit?<R>(
+    input: { tenantId: string; actorUserId: string; targetUserId: string },
+    work: (repository: AccountSecurityRepository, tx: Prisma.TransactionClient, audit: AuditLogWriter) => Promise<R>,
+  ): Promise<R>;
   replaceInvitation(input: {
     tenantId: string;
     userId: string;
@@ -252,19 +261,29 @@ export class AccountSecurityService {
   }
 
   async issueInvitation(tenantId: string, userId: string, actorUserId: string): Promise<void> {
+    const invitation = await this.storeInvitation(this.repository, tenantId, userId, actorUserId);
+    await this.deliverInvitation(invitation, actorUserId);
+  }
+
+  private async storeInvitation(
+    repository: AccountSecurityRepository,
+    tenantId: string,
+    userId: string,
+    actorUserId: string,
+  ): Promise<AccountSecurityDeliveryInput> {
     if (!this.delivery.isAvailable()) throw new AccountSecurityError("delivery_unavailable", 503);
-    const user = await this.repository.findSecurityUserById(tenantId, userId);
+    const user = await repository.findSecurityUserById(tenantId, userId);
     assertEligible(user);
     // B-SENHA-CONVITE (CA-01/CA-19) — o limite é POR PESSOA e vem ANTES de gravar (o convite anterior continua
     // valendo): a entrega só passa se TODAS as chaves da família tiverem ficha.
-    const personKeys = personLimitKeys(await this.passwordFamilyPairs(tenantId, userId));
+    const personKeys = personLimitKeys(await this.passwordFamilyPairs(tenantId, userId, repository));
     if (this.delivery.admit && !this.delivery.admit({ purpose: "invitation", tenantId, userId, personKeys })) {
       throw new AccountSecurityError("delivery_rate_limited", 429);
     }
     const issuedAt = this.clock().getTime();
     const token = sealActionToken(tenantId, user.email, this.rootSecret, issuedAt);
     const expiresAt = new Date(issuedAt + INVITATION_TTL_MS);
-    await this.repository.replaceInvitation({
+    await repository.replaceInvitation({
       tenantId,
       userId,
       email: user.email,
@@ -272,18 +291,44 @@ export class AccountSecurityService {
       expiresAt,
       actorUserId,
     });
+    return { email: user.email, token, expiresAt, tenantId, userId, personKeys, admitted: Boolean(this.delivery.admit) };
+  }
+
+  private async deliverInvitation(invitation: AccountSecurityDeliveryInput, actorUserId: string): Promise<void> {
+    const { tenantId, userId } = invitation;
     try {
-      await this.delivery.deliverInvitation({ email: user.email, token, expiresAt, tenantId, userId, personKeys, admitted: Boolean(this.delivery.admit) });
+      await this.delivery.deliverInvitation(invitation);
     } catch (error) {
       await this.recordDeliveryFailure(error, { tenantId, userId, actorUserId, purpose: "invitation" });
       throw new AccountSecurityError("delivery_unavailable", 503);
     }
   }
 
-  async resendInvitation(tenantId: string, userId: string, actorUserId: string): Promise<void> {
-    const state = await this.repository.readPasswordSetupState(tenantId, userId);
-    if (state === "own") throw new AccountSecurityError("invitation_not_pending", 409);
-    await this.issueInvitation(tenantId, userId, actorUserId);
+  async resendInvitation(tenantId: string, userId: string, actorUserId: string, actor?: AuthenticatedActor): Promise<void> {
+    const resend = async (repository: AccountSecurityRepository) => {
+      const state = await repository.readPasswordSetupState(tenantId, userId);
+      if (state === "own") throw new AccountSecurityError("invitation_not_pending", 409);
+      return this.storeInvitation(repository, tenantId, userId, actorUserId);
+    };
+
+    // A plataforma já usa a sua própria autorização. No reenvio da organização a
+    // decisão e a troca dos convites são atômicas, com entrega só depois do commit.
+    if (!actor) {
+      await this.deliverInvitation(await resend(this.repository), actorUserId);
+      return;
+    }
+    if (!this.repository.runInvitationUnit || actor.tenantId !== tenantId || actor.userId !== actorUserId) {
+      throw new AccountSecurityError("account_security_unavailable", 503);
+    }
+    const input = { tenantId, actorUserId, targetUserId: userId };
+    const invitation = await this.repository.runInvitationUnit(input, async (repository, tx, audit) => {
+      const allowed = await IdentityLinkService.checkAdministrativeTarget(
+        tx, actor, userId, "user.invitation_resend_denied", () => audit,
+      );
+      return allowed ? resend(repository) : null;
+    });
+    if (!invitation) throw targetNotManageableError();
+    await this.deliverInvitation(invitation, actorUserId);
   }
 
   async acceptInvitation(token: string, password: string): Promise<PasswordConsumptionResult> {
@@ -412,8 +457,12 @@ export class AccountSecurityService {
     return this.consumePassword(token, password, "recovery");
   }
 
-  private async passwordFamilyPairs(tenantId: string, userId: string): Promise<readonly RecoveryPair[]> {
-    return this.repository.familyPairsOf ? this.repository.familyPairsOf(tenantId, userId) : [{ tenantId, userId }];
+  private async passwordFamilyPairs(
+    tenantId: string,
+    userId: string,
+    repository = this.repository,
+  ): Promise<readonly RecoveryPair[]> {
+    return repository.familyPairsOf ? repository.familyPairsOf(tenantId, userId) : [{ tenantId, userId }];
   }
 
   async startMfaEnrollment(input: {

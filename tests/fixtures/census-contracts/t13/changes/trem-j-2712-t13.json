@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-j-2712-t13",
+  "reason": "Acessos autorizados para os vagões do trem J de 27/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-triage.notice.ts\t-.readHolders\ttx.user\tuser.findMany\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "CHAMADOPATIO: lê users para revalidar a audiência do chamado ativo; tenant_id na origem e nas relações compostas, no mesmo contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-triage.notice.ts\t-.readRemovalTriageAudienceInTx\ttx\tRAW-SQL($queryRaw)\tauthority_removal_requests\tPARAMETRO(tx)\t×1",
+      "reason": "CHAMADOPATIO: lê authority_removal_requests para revalidar a audiência do chamado ativo; tenant_id na origem e nas relações compostas, no mesmo contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-triage.notice.ts\t-.readRemovalTriageAudienceInTx\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "CHAMADOPATIO: lê impound_processes para revalidar a audiência do chamado ativo; tenant_id na origem e nas relações compostas, no mesmo contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-triage.notice.ts\t-.readRemovalTriageAudienceInTx\ttx.authorityCredential\tauthorityCredential.findFirst\tauthority_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "CHAMADOPATIO: lê authority_credentials para revalidar a audiência do chamado ativo; tenant_id na origem e nas relações compostas, no mesmo contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/authority/authority-removal-triage.notice.ts\t-.readRemovalTriageAudienceInTx\ttx.authorityCredential\tauthorityCredential.findFirst.select.authority_unit\tauthority_units\tPARAMETRO(tx)\t×1",
+      "reason": "CHAMADOPATIO: lê authority_units para revalidar a audiência do chamado ativo; tenant_id na origem e nas relações compostas, no mesmo contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/damages/damage-prisma.repository.ts\t-.lockDamageCost\ttx\tRAW-SQL($queryRaw)\tdamages\tPARAMETRO(tx)\t×1",
+      "reason": "DANOTETO: relê o custo do dano por tenant_id e id sob trava de linha, na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.listIssues\ttx.legacyImportIssue\tlegacyImportIssue.findMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "F13: consulta pendências de alcance integral com tenant_id na transação da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.queryScopedIssues\ttx\tRAW-SQL($queryRaw)\thistorical_links\tPARAMETRO(tx)\t×1",
+      "reason": "F13: lê historical_links para recortar ou contar pendências; tenant_id na origem e nas junções no contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.queryScopedIssues\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "F13: lê historical_records para recortar ou contar pendências; tenant_id na origem e nas junções no contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.queryScopedIssues\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "F13: lê impound_processes para recortar ou contar pendências; tenant_id na origem e nas junções no contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.queryScopedIssues\ttx\tRAW-SQL($queryRaw)\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "F13: lê legacy_import_issues para recortar ou contar pendências; tenant_id na origem e nas junções no contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.queryScopedIssues\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "F13: lê legacy_record_maps para recortar ou contar pendências; tenant_id na origem e nas junções no contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.queryScopedIssues\ttx\tRAW-SQL($queryRaw)\twork_orders\tPARAMETRO(tx)\t×1",
+      "reason": "F13: lê work_orders para recortar ou contar pendências; tenant_id na origem e nas junções no contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.queryScopedIssues\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "F13: verifica pátio mapeado pela junção tenant_id + yard id, partindo da pendência filtrada pela organização."
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { createMemoryProfessionalStatementService } from "../professional-statements/professional-statement.service.js";
+import { assertDamageChargeable } from "./damage.validators.js";
 import type {
   CreateDamageAttachmentInput,
   CreateDamageInput,
@@ -117,6 +118,10 @@ export class InMemoryDamageRepository implements DamageRepository {
         return { damage: current, replayed: true };
       }
       return undefined;
+    }
+
+    if (input.decision === "charge") {
+      assertDamageChargeable(current.custoReal, input.amount as number);
     }
 
     if (input.decision === "charge" && input.operatorProfileId !== undefined) {

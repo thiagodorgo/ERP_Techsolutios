@@ -25,7 +25,7 @@ export const INSTANTANEO = path.join(RAIZ, "tests", "fixtures", "seg-rotas-escop
 export const BASE_LEGADO = path.join(RAIZ, "tests", "fixtures", "seg-rotas-escopo-legado-base.json");
 export const PREFIXOS_REVISADOS = /^\/api\/v1\/(auth|health|webhooks|me|sessions|impound-qr|tenants|navigation)(\/|$)/i;
 // As quatro moram em src/modules/core-saas/access-scope/user-access-scope.ts: são as que decidem o alcance por pátio.
-export const SIMBOLOS_PROVA = ["canAccessScopedResource", "canAccessRequiredYard", "resolveActorAccessScope", "resolveEffectiveActorAccessScope"];
+export const SIMBOLOS_PROVA = ["canAccessScopedResource", "canAccessRequiredYard", "resolveActorAccessScope", "resolveEffectiveActorAccessScope", "readEffectiveReachInTx"];
 const MOTIVO_LONGO = /^(REVISADO|PUBLICA|SESSAO_PROPRIA): (.{20,})$/s;
 
 export function chaveDaRota(rota) {

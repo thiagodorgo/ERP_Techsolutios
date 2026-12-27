@@ -1,3 +1,4 @@
+import { grantEndedByGroupExit } from "../../core-saas/services/grant-group-guard.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import {
@@ -5,6 +6,8 @@ import {
   LOGIN_LOCKOUT_MINUTES,
 } from "../anonymous-login.constants.js";
 import { setTenantRlsContext, withTenantRls } from "../../../database/rls.js";
+import { assertWriterSeesTarget, readWriterAndTargetReach, writerManagesTarget } from "../../core-saas/access-scope/effective-reach.js";
+import { targetNotManageableError } from "../../core-saas/services/tenant-admin-guard.js";
 import { EnterpriseAuditLogService } from "../../core-saas/audit/audit-log.service.js";
 import { AuditLogRepository } from "../../core-saas/repositories/audit-log.repository.js";
 import {
@@ -58,6 +61,19 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       });
       if (!credential) return "none";
       return credential.must_change_password ? "provisional" : "own";
+    });
+  }
+
+  runInvitationUnit<R>(
+    input: { tenantId: string; actorUserId: string; targetUserId: string },
+    work: (repository: AccountSecurityRepository, tx: Prisma.TransactionClient, audit: AuditLogRepository) => Promise<R>,
+  ): Promise<R> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      // O alcance pode mudar entre a consulta da rota e a abertura da transação.
+      const reach = await readWriterAndTargetReach(tx, input);
+      assertWriterSeesTarget(reach, input.targetUserId);
+      if (!writerManagesTarget(reach)) throw targetNotManageableError();
+      return work(this.within(tx), tx, new AuditLogRepository(tx));
     });
   }
 
@@ -273,17 +289,22 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
 
   // A família vem primeiro, como na troca e na recuperação de senha. Depois tomamos `mfa` e `mfa-login`,
   // na ordem da revogação. Reconferir, consumir, ativar e abrir sessão usam esta ÚNICA transação.
-  runSecondFactorUnit<R>(
+  async runSecondFactorUnit<R>(
     tenantId: string,
     userId: string,
     work: (repository: AccountSecurityRepository, tx: Prisma.TransactionClient) => Promise<R>,
   ): Promise<R> {
-    return withTenantRls(this.client, tenantId, async (tx) => {
+    const ended = Symbol("group-exit");
+    const result = await withTenantRls(this.client, tenantId, async (tx): Promise<R | typeof ended> => {
       await lockPasswordFamily(tx, tenantId, userId);
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa");
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa-login");
+      // Confirme a saída antes de consumir o desafio ou ativar o fator. Lançar aqui desfaria a baixa.
+      if (await grantEndedByGroupExit(tx, { tenantId, userId })) return ended;
       return work(this.within(tx), tx);
     });
+    if (result === ended) throw new AccountSecurityError("invalid_or_expired_challenge", 401);
+    return result;
   }
 
   activateEnrollment(input: Parameters<AccountSecurityRepository["activateEnrollment"]>[0]): Promise<boolean> {

@@ -11,6 +11,7 @@ import { SplitCapabilityError } from "../src/modules/subscription-billing/provid
 import { StripePaymentAdapter } from "../src/modules/subscription-billing/providers/payment/stripe/stripe.adapter.js";
 import { reconcileWebhookEvent } from "../src/modules/subscription-billing/webhooks/reconcile.service.js";
 import { stripeStatusToOurs } from "../src/modules/subscription-billing/providers/payment/stripe/stripe.state-map.js";
+import { chargeId as refundChargeId, fakeStripe } from "./helpers/n8-stripe-refund-server.js";
 
 class FakeHttpClient {
   readonly requests: BillingHttpRequest[] = [];
@@ -219,9 +220,14 @@ test("T-957-02 reembolso valida centavos e BRL antes do POST", async () => {
     scripted({
       "refund.getCharge": ({ path }) =>
         path.endsWith("?expand[]=latest_charge") ? intent : { ...intent, latest_charge: "ch_test" },
-      refund: () => ({ payment_intent: "pi_test", status: "succeeded" }),
+      "refund.list": () => ({ data: [], has_more: false }),
+      refund: ({ formBody }) => {
+        const { amount_refunded: previous } = intent.latest_charge as { amount_refunded: number };
+        const amount = formBody?.amount === undefined ? PAID_INTENT.amount_received - previous : Number(formBody.amount);
+        return { payment_intent: "pi_test", amount, status: "succeeded", charge: { id: "ch_test", amount_refunded: previous + amount } };
+      },
     });
-  const withRefunded = (amountRefunded: unknown) => ({ ...PAID_INTENT, latest_charge: { amount_refunded: amountRefunded } });
+  const withRefunded = (amountRefunded: unknown) => ({ ...PAID_INTENT, latest_charge: { id: "ch_test", amount_refunded: amountRefunded } });
 
   const refused: readonly (readonly [string, Record<string, unknown>, number | undefined])[] = [
     ["zero", withRefunded(0), 0],
@@ -230,9 +236,6 @@ test("T-957-02 reembolso valida centavos e BRL antes do POST", async () => {
     ["inseguro", withRefunded(0), Number.MAX_SAFE_INTEGER + 1],
     ["NaN", withRefunded(0), Number.NaN],
     ["acima do recebido", withRefunded(0), 10_001],
-    ["acima do que resta", withRefunded(6_000), 4_001],
-    ["parcial de cobrança já toda reembolsada", withRefunded(10_000), 1],
-    ["total de cobrança já toda reembolsada", withRefunded(10_000), undefined],
     ["dólar, parcial", { ...withRefunded(0), currency: "usd" }, 100],
     ["dólar, total", { ...withRefunded(0), currency: "usd" }, undefined],
     ["moeda ausente", { ...withRefunded(0), currency: undefined }, 100],
@@ -246,12 +249,13 @@ test("T-957-02 reembolso valida centavos e BRL antes do POST", async () => {
   ];
   for (const [label, intent, amountCents] of refused) {
     const { http, adapter } = attempt(intent);
-    await assert.rejects(adapter.refund("pi_test", amountCents), ProviderValidationError, label);
+    const options = amountCents === undefined ? undefined : { idempotencyKey: "invalid-refund" };
+    await assert.rejects(adapter.refund("pi_test", amountCents, options), ProviderValidationError, label);
     assert.equal(http.posts().length, 0, `${label}: houve POST`);
   }
 
   const invalidId = attempt(withRefunded(0));
-  await assert.rejects(invalidId.adapter.refund("pi_test/../x", 100), ProviderValidationError);
+  await assert.rejects(invalidId.adapter.refund("pi_test/../x", 100, { idempotencyKey: "invalid-payment" }), ProviderValidationError);
   assert.equal(invalidId.http.requests.length, 0);
 
   const accepted: readonly (readonly [string, number, number | undefined, Record<string, string>, string])[] = [
@@ -261,34 +265,35 @@ test("T-957-02 reembolso valida centavos e BRL antes do POST", async () => {
   ];
   for (const [label, amountRefunded, amountCents, form, status] of accepted) {
     const { http, adapter } = attempt(withRefunded(amountRefunded));
-    assert.deepEqual(await adapter.refund("pi_test", amountCents), { chargeId: "pi_test", status }, label);
+    const options = amountCents === undefined ? undefined : { idempotencyKey: "valid-refund" };
+    assert.deepEqual(await adapter.refund("pi_test", amountCents, options), { chargeId: "pi_test", status }, label);
     assert.deepEqual(
       http.requests.map(({ method, path }) => `${method} ${path}`),
-      ["GET /payment_intents/pi_test?expand[]=latest_charge", "POST /refunds"],
+      ["GET /payment_intents/pi_test?expand[]=latest_charge", "GET /refunds?payment_intent=pi_test", "POST /refunds"],
       label,
     );
-    assert.deepEqual(http.posts()[0]?.formBody, form, label);
+    const post = http.posts()[0]?.formBody;
+    assert.match(post?.["metadata[refund_key_hash]"] ?? "", /^[a-f0-9]{64}$/, label);
+    assert.deepEqual(post, {
+      ...form, "expand[]": "charge", "metadata[refund_key_hash]": post?.["metadata[refund_key_hash]"],
+      "metadata[refund_kind]": amountCents === undefined ? "total" : "partial",
+    }, label);
   }
 });
 
-test("T-957-02b parciais repetidos somados não passam do recebido", async () => {
-  let refunded = 0;
-  const { http, adapter } = scripted({
-    "refund.getCharge": () => ({ ...PAID_INTENT, latest_charge: { amount_refunded: refunded } }),
-    refund: ({ formBody }) => {
-      refunded += Number(formBody?.amount);
-      return { payment_intent: "pi_test", status: "succeeded" };
-    },
-  });
-
-  await adapter.refund("pi_test", 4_000);
-  await adapter.refund("pi_test", 4_000);
-  await assert.rejects(adapter.refund("pi_test", 4_000), ProviderValidationError);
-  assert.equal(refunded, 8_000);
-  await adapter.refund("pi_test", 2_000);
-  await assert.rejects(adapter.refund("pi_test", 1), ProviderValidationError);
-  assert.equal(refunded, 10_000);
-  assert.equal(http.posts().length, 3);
+test("T-957-02b parciais repetidos somados não passam do recebido", async (t) => {
+  const stripe = await fakeStripe(t);
+  const adapter = stripe.newAdapter();
+  await adapter.refund(refundChargeId, 4_000, { idempotencyKey: "first-partial" });
+  await adapter.refund(refundChargeId, 4_000, { idempotencyKey: "second-partial" });
+  await assert.rejects(adapter.refund(refundChargeId, 4_000, { idempotencyKey: "above-balance" }), ProviderValidationError);
+  assert.equal(stripe.refunded(), 8_000);
+  await adapter.refund(refundChargeId, 2_000, { idempotencyKey: "last-partial" });
+  await assert.rejects(adapter.refund(refundChargeId, 1, { idempotencyKey: "partial-without-balance" }), ProviderValidationError);
+  await assert.rejects(adapter.refund(refundChargeId), ProviderValidationError);
+  assert.equal(stripe.refunded(), 10_000);
+  assert.equal(stripe.applied(), 3);
+  assert.equal(stripe.posts.length, 6);
 });
 
 test("T-957-03 busca rejeita valor inválido sem zero implícito", async () => {
@@ -325,11 +330,15 @@ test("T-10 tarifa da porta tem prioridade, preserva zero e ausência", async () 
     const received: (number | undefined)[] = [];
     const outcome = await reconcileWebhookEvent({
       events: {
-        find: async () => ({ status: "received", provider, externalResourceId: "charge_test", externalReference: "patio:test" }),
+        find: async () => ({ status: "received", provider, receivedAt: new Date("2027-01-01T00:00:00Z"),
+          externalResourceId: "pi_test", externalReference: "patio:test" }),
         markStatus: async () => {},
       },
       resolveImpoundPaymentReference: async () => ({ tenantId: "tenant", intentId: "test" }),
-      ports: { [provider]: { getCharge: async () => ({ status: "paid", paidCents: 100, providerFeeCents: fee, raw: { providerFeeCents: legacy } }) } },
+      ports: { [provider]: { getCharge: async () => ({
+        status: "paid", paidCents: 100, providerFeeCents: fee,
+        raw: { id: "pi_test", externalReference: "patio:test", providerIntentId: "pi_test", providerFeeCents: legacy },
+      }) } },
       impoundPayments: { reconcileTrustedImpoundPayment: async (payment: { providerFeeCents?: number }) => {
         assert.equal(Object.hasOwn(payment, "providerFeeCents"), expected !== undefined);
         received.push(payment.providerFeeCents);
@@ -345,7 +354,7 @@ test("A-SERP-01 Checkout local: repetição, consulta, busca, expiração, aviso
   const intent = {
     ...PAID_INTENT,
     metadata: { external_reference: "patio:segunda" },
-    latest_charge: { amount_refunded: 0, balance_transaction: { fee: 31, currency: "brl" } },
+    latest_charge: { id: "ch_test", amount_refunded: 0, balance_transaction: { fee: 31, currency: "brl" } },
   };
   type FakeSession = {
     id: string;
@@ -409,8 +418,13 @@ test("A-SERP-01 Checkout local: repetição, consulta, busca, expiração, aviso
       result = session;
     } else if (url.pathname === "/payment_intents/pi_test") {
       result = intent;
+    } else if (url.pathname === "/refunds" && request.method === "GET" && url.searchParams.get("payment_intent") === intent.id) {
+      result = { data: [], has_more: false };
     } else if (url.pathname === "/refunds" && form.get("payment_intent") === intent.id) {
-      result = { payment_intent: intent.id, status: "succeeded" };
+      result = {
+        payment_intent: intent.id, amount: intent.amount_received, status: "succeeded",
+        charge: { id: "ch_test", amount_refunded: intent.amount_received },
+      };
     }
     response.statusCode = result ? 200 : 404;
     response.setHeader("content-type", "application/json");
@@ -485,7 +499,14 @@ test("A-SERP-01 Checkout local: repetição, consulta, busca, expiração, aviso
     const signature = createHmac("sha256", secret).update("1800000000." + rawBody).digest("hex");
     return adapter.verifyWebhook({ rawBody, query: {}, headers: { "stripe-signature": "t=1800000000,v1=" + signature } });
   };
-  for (const event of [await signed("payment_intent.succeeded", intent), await signed("checkout.session.async_payment_succeeded", session)]) {
+  const captureUpdate = {
+    id: "ch_capture", payment_intent: intent.id, metadata: { external_reference: "patio:segunda" },
+  };
+  for (const event of [
+    await signed("payment_intent.succeeded", intent),
+    await signed("checkout.session.async_payment_succeeded", session),
+    await signed("charge.updated", captureUpdate),
+  ]) {
     assert.equal(event.chargeId, second.chargeId);
     assert.equal(event.externalReference, "patio:segunda");
   }

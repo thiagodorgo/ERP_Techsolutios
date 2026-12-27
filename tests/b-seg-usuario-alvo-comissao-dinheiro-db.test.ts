@@ -1,35 +1,26 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import type { AddressInfo } from "node:net";
 import test from "node:test";
-import { sweepTenant } from "./helpers/sweep-tenant.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador } from "./helpers/users-seg-desativado-sessao.js";
 
 test("T-USR-40a–e alcance real na liquidação e reconciliação", async t => {
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
-  const { createPrismaClient } = await import("../src/database/pg-connection.js");
-  const { prisma } = await import("../src/database/prisma.js");
-  const { createApp } = await import("../src/app.js");
-  const { createCoreSaasService } = await import("../src/modules/core-saas/index.js");
-  const admin = createPrismaClient(process.env.DATABASE_URL!);
-  const server = createApp(await createCoreSaasService()).listen(0, "127.0.0.1");
-  let cleanupId: string | undefined;
-  t.after(async () => {
-    server.close();
-    try {
-      if (cleanupId) await sweepTenant(admin, cleanupId, []);
-    } finally {
-      await Promise.all([admin.$disconnect(), prisma.$disconnect()]);
-    }
+  const h = await montarSessaoReal(process.env.DATABASE_URL!);
+  t.after(() => desmontarSessaoReal(h));
+  const { admin } = h;
+  const { tenantId: tenant_id } = await novaOrganizacao(h, "alvob5");
+  await admin.tenant.update({
+    where: { id: tenant_id },
+    data: { modules: ["dashboard", "commissions", "finance"] },
   });
-  await once(server, "listening");
-  const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/api/v1/commissions/";
-  const org = await admin.tenant.create({ data: {
-    name: "Comissões", slug: randomUUID(), status: "active", modules: ["dashboard", "commissions", "finance"],
-  } });
-  const tenant_id = org.id;
-  cleanupId = tenant_id;
+  const role = await admin.role.create({ data: { tenant_id, key: "finance", name: "Financeiro", scope: "tenant" } });
+  for (const key of ["commissions:calculate", "commissions:settle"]) {
+    const permission = await ensurePermission(admin, key);
+    await admin.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+  }
+  const url = h.baseUrl + "/api/v1/commissions/";
   const yard = async () => (await admin.yard.create({ data: { tenant_id, name: randomUUID(), address: "Rua" } })).id;
   const a = await yard();
   const b = await yard();
@@ -44,7 +35,12 @@ test("T-USR-40a–e alcance real na liquidação e reconciliação", async t => 
     }
     return id;
   }
-  const actor = await person(a);
+  const user = await novoUsuario(h, tenant_id, "financeiro", "finance");
+  const actor = user.userId;
+  await admin.userAccessScope.create({ data: {
+    tenant_id, user_id: actor, scope_type: "YARD", yard_id: a, created_by: actor, updated_by: actor,
+  } });
+  const session = await entrar(h, { tenantId: tenant_id, email: user.email, password: user.password });
   const policy = await admin.commissionPolicy.create({ data: {
     tenant_id, name: "Teste", scope: "tenant", vertical: "field_services", effective_from: new Date(),
   } });
@@ -66,7 +62,7 @@ test("T-USR-40a–e alcance real na liquidação e reconciliação", async t => 
   async function post(calculationIds?: string[]) {
     const response = await fetch(url + (calculationIds ? "settlements" : "reconcile"), {
       method: "POST",
-      headers: { "content-type": "application/json", "x-tenant-id": tenant_id, "x-user-id": actor, "x-role": "finance" },
+      headers: { "content-type": "application/json", ...portador(session.accessToken) },
       body: JSON.stringify({ calculationIds }),
     });
     return { status: response.status, body: await response.json() };
@@ -109,4 +105,12 @@ test("T-USR-40a–e alcance real na liquidação e reconciliação", async t => 
   const paid = await snapshot();
   assert.deepEqual(await post([outside]), absent);
   assert.deepEqual(await snapshot(), paid);
+
+  const localUnpaid = await calculation(a);
+  const localResult = await post([localUnpaid]);
+  assert.equal(localResult.status, 200, JSON.stringify(localResult.body));
+  assert.equal(localResult.body.data.settledCount, 1);
+  const [state] = await snapshot();
+  assert.equal(state!.credits, 3);
+  assert.equal(state!.paid, 3);
 });

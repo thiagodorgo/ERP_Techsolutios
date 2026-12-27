@@ -1,0 +1,152 @@
+import type { ProcessPartyRole } from "../parties/process-party.types.js";
+import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
+import {
+  isHistoricalFiscalCharge,
+  resolveChargeFiscalEligibility,
+  type FiscalLinkSession,
+  type FiscalLinkYard,
+  type HistoricalCharge,
+} from "./fiscal-charge-link.js";
+import { computePayloadDigest, type FiscalLedgerCharge, type ReserveFiscalDocumentInput } from "./fiscal-document.repository.js";
+import { FISCAL_DOCUMENT_TYPE, FiscalDocumentError, type FiscalDocument, type FiscalRecipientRole } from "./fiscal-document.types.js";
+import { buildRecipientFromRole } from "./fiscal-document.validators.js";
+import type { FiscalActor, FiscalConfiguration } from "./fiscal.types.js";
+
+export type NfseIssueAttempt = {
+  clientActionId: string;
+  recipientRole: FiscalRecipientRole;
+  reissue: boolean;
+};
+
+export type ScopedNfseIssue = {
+  actor: FiscalActor;
+  processId: string;
+  chargeId: string;
+  attempt?: NfseIssueAttempt;
+  assertYard: (yardId: string | null) => Promise<void>;
+  findRecipient: (role: FiscalRecipientRole) => Promise<ProcessPartyRole | undefined>;
+  resolveSettings: (yardId: string, now: Date, configuration?: FiscalConfiguration) => Promise<Pick<ReserveFiscalDocumentInput, "taxRule" | "issuerSetting">>;
+};
+
+export function mostRecentRecipient(roles: readonly ProcessPartyRole[]) {
+  return [...roles].sort((left, right) => right.effectiveAt.getTime() - left.effectiveAt.getTime())[0];
+}
+
+export async function findIssueReplay(
+  input: ScopedNfseIssue,
+  document: FiscalDocument,
+  recovery: boolean,
+  loadCharge: () => Promise<Pick<FiscalLedgerCharge, "totalAmount" | "currency" | "kind" | "fiscalOrigin"> | undefined>,
+): Promise<FiscalDocument> {
+  await input.assertYard(document.yardId);
+  const attempt = input.attempt!;
+  if (document.tenantId !== input.actor.tenantId || document.actorId !== input.actor.userId
+    || document.clientActionId !== attempt.clientActionId || document.processId !== input.processId
+    || document.chargeId !== input.chargeId || document.documentType !== FISCAL_DOCUMENT_TYPE
+    || document.recipientRole !== attempt.recipientRole || document.recipientSnapshot?.role !== attempt.recipientRole) {
+    throw issueIdentityConflict();
+  }
+  const recipient = await input.findRecipient(attempt.recipientRole);
+  if (!recipient || document.recipientSnapshot.partyId !== recipient.partyId) throw issueIdentityConflict();
+
+  if (document.dpsId) {
+    const charge = await loadCharge();
+    const snapshot = document.serviceSnapshot;
+    if (!charge || document.currency !== charge.currency
+      || document.totalAmount !== charge.totalAmount
+      || (snapshot.chargeKind !== undefined && snapshot.chargeKind !== charge.kind)
+      || (snapshot.chargeServiceCatalogId !== undefined
+        && snapshot.chargeServiceCatalogId !== (charge.fiscalOrigin?.serviceCatalogId ?? null))) {
+      throw issueIdentityConflict();
+    }
+  }
+  if (document.issueIdentityVersion === 2) {
+    if (document.issueReissue !== attempt.reissue) throw issueIdentityConflict();
+    return document;
+  }
+  if (document.issueIdentityVersion != null || document.payloadDigest !== computePayloadDigest({
+    processId: document.processId,
+    chargeId: document.chargeId,
+    recipient: document.recipientSnapshot,
+    classification: { id: document.classificationId },
+    taxRule: { id: document.taxRuleId },
+    issuerSetting: { id: document.issuerSettingId },
+  })) throw issueIdentityConflict();
+
+  if (!recovery && !document.dpsId) {
+    throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "legacy_issue_intent_unknown",
+      "Recupere o documento pela prévia da mesma cobrança com a chave e o papel do tomador da tentativa.");
+  }
+  return document;
+}
+
+export function issueIdentityConflict() {
+  return new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict",
+    "The client action id was already used with a different payload.");
+}
+
+export async function resolveIssueClassification(
+  session: FiscalLinkSession,
+  yard: FiscalLinkYard,
+  charge: HistoricalCharge | undefined,
+  lock: boolean,
+) {
+  if (!charge) throw missingFiscalChargeService();
+  const key = { kind: charge.kind, serviceCatalogId: charge.serviceCatalogId };
+  const link = await session.link(yard.id, key, lock);
+  const classification = link ? await session.classification(link.classificationId, lock) : undefined;
+  const billable = isHistoricalFiscalCharge(charge)
+    && (charge.serviceCatalogId === null || await session.hasCatalogItem(charge.serviceCatalogId));
+  if (!classification) throw missingFiscalChargeService();
+  const reason = resolveChargeFiscalEligibility(yard, key, {
+    classification,
+    billableKeys: billable ? [key] : [],
+  }, todayBusinessDate(new Date()));
+  if (reason) {
+    // O POST conserva os reasons do K para recusas que já existiam.
+    if (lock && reason === "classification_cte") throw missingFiscalChargeService("cte_document_not_supported");
+    if (lock && (reason === "classification_not_active" || reason === "classification_not_effective")) {
+      throw missingFiscalChargeService("fiscal_classification_missing");
+    }
+    throw missingFiscalChargeService();
+  }
+  return classification;
+}
+
+function missingFiscalChargeService(reason = "fiscal_charge_service_required") {
+  return new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", reason,
+    "Escolha o serviço fiscal desta cobrança antes de emitir.");
+}
+
+export async function resolveNewIssue(
+  input: ScopedNfseIssue,
+  yard: FiscalLinkYard,
+  session: FiscalLinkSession,
+  charge: HistoricalCharge | undefined,
+  lock: boolean,
+): Promise<ReserveFiscalDocumentInput | undefined> {
+  const classification = await resolveIssueClassification(session, yard, charge, lock);
+  const attempt = input.attempt;
+  if (!attempt) return undefined;
+
+  const role = await input.findRecipient(attempt.recipientRole);
+  if (!role) {
+    throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_MISSING", "recipient_missing",
+      `No active ${attempt.recipientRole} party is registered on this process.`);
+  }
+  const recipient = buildRecipientFromRole(role);
+  const now = new Date();
+  const settings = await input.resolveSettings(yard.id, now);
+  return {
+    tenantId: input.actor.tenantId,
+    actorId: input.actor.userId,
+    processId: input.processId,
+    chargeId: input.chargeId,
+    clientActionId: attempt.clientActionId,
+    reissue: attempt.reissue,
+    recipient,
+    classification,
+    ...settings,
+    now,
+  };
+}

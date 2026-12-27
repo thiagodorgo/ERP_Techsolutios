@@ -208,6 +208,7 @@ export type AuctionAttempt = {
   readonly externalRef?: string;
   readonly debtSnapshotAmount?: string; // balance da dívida no instante do arremate (Decimal(12,2) string)
   readonly debtSnapshotAt?: Date;
+  readonly auctionedOn?: string;
   readonly recordedBy?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -241,6 +242,10 @@ export type AuctionStateSnapshot = {
   readonly attempts: readonly AuctionAttempt[];
   readonly edicts: readonly AuctionEdict[];
   readonly custodySeqHead?: number;
+};
+
+export type WithdrawSettledSnapshot = AuctionStateSnapshot & {
+  readonly withdrawnLotIds: readonly string[];
 };
 
 // Subconjunto do JurisdictionProfile que o gate de elegibilidade lê (scope + os prazos t0-relativos). Injetado por DI
@@ -378,6 +383,7 @@ export type LotAuctionInput = {
 // (string),noteRef(masc),attemptId}). Idempotente por round_number.
 // B-LEG-M06-04: seta frozen_at e debt_snapshot no arremate (não no fechamento).
 export type RecordSaleInput = {
+  readonly winner?: Pick<AuctionSaleWinner, "name" | "documentType" | "documentNumber">;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // LOTTED
@@ -392,11 +398,18 @@ export type RecordSaleInput = {
   readonly lotNumber?: string;
   readonly externalRef?: string;
   readonly origin?: string; // MANUAL|FILE_IMPORT|LEGACY_IMPORT; default MANUAL
-  readonly chargeBasis: ReleaseChargeBasis; // base de cobrança congelada no arremate
-  readonly debtSnapshotAmount: string; // fotografia do saldo no arremate (Decimal(12,2) string)
-  readonly debtSnapshotAt: Date; // = saleOccurredAt
+  readonly auctionOn?: string; // data informada; pode ser completada pelo evento
+  readonly acceptAuctionDate?: boolean;
+  readonly saleStopAt?: Date; // corte calculado no serviço e revalidado sob a trava
   readonly actorId?: string;
   readonly occurredAt: Date;
+};
+
+export type RecordSaleWinnerInput = Pick<RecordSaleInput,
+  "tenantId" | "processId" | "roundNumber" | "eventId" | "winnerRef" | "soldAmount" | "saleNoteReference"
+> & {
+  readonly winner: NonNullable<RecordSaleInput["winner"]>;
+  readonly actorId: string;
 };
 
 // Resultado da venda: a linha SOLD + created (false = idempotência por round_number).
@@ -714,3 +727,9 @@ export type AuctionPickupState = {
   readonly versionCount: number;
   readonly pickup?: AuctionPickupRecord;
 };
+
+export type AuctionSaleWinnerInput = {
+  tenantId: string; saleId: string; name: string; documentType: string;
+  documentNumber: string; recordedBy: string;
+};
+export type AuctionSaleWinner = AuctionSaleWinnerInput & { createdAt: Date };

@@ -1,3 +1,4 @@
+import { withFinancialMemoryTenantMutex } from "../financial-uow/financial-memory-tenant-mutex.js";
 import { randomUUID } from "node:crypto";
 
 import { getMemoryFinancialEntryRepositoryForTests } from "../financial-entries/financial-entry.service.js";
@@ -115,42 +116,46 @@ export class InMemoryFinancialPeriodCloseStore implements FinancialPeriodCloseSt
   }
 
   async close(tenantId: string, period: string, evaluate: CloseEvaluator): Promise<{ readonly record: FinancialPeriodClose; readonly meta: CloseMeta }> {
-    const existingRow = this.closes.findRow(tenantId, period);
-    const { titles, entries } = await this.loadCompetencia(tenantId, period);
-    const evaluation = evaluate({ existing: existingRow ? mapRow(existingRow) : undefined, titles, entries }); // pode lançar 409/422
-    const now = new Date();
-    const row: FinancialPeriodCloseRow = {
-      id: existingRow?.id ?? randomUUID(),
-      tenantId,
-      period,
-      status: evaluation.write.status,
-      closedAt: evaluation.write.closedAt,
-      closedBy: evaluation.write.closedBy,
-      reopenedAt: existingRow?.reopenedAt,
-      reopenedBy: existingRow?.reopenedBy,
-      reopenReason: existingRow?.reopenReason,
-      snapshot: evaluation.write.snapshot,
-      createdAt: existingRow?.createdAt ?? now,
-      updatedAt: now,
-    };
-    const saved = existingRow ? this.closes.updateRow(row) : this.closes.createRow(row);
-    return { record: mapRow(saved), meta: evaluation.meta };
+    return withFinancialMemoryTenantMutex(tenantId, async () => {
+      const existingRow = this.closes.findRow(tenantId, period);
+      const { titles, entries } = await this.loadCompetencia(tenantId, period);
+      const evaluation = evaluate({ existing: existingRow ? mapRow(existingRow) : undefined, titles, entries }); // pode lançar 409/422
+      const now = new Date();
+      const row: FinancialPeriodCloseRow = {
+        id: existingRow?.id ?? randomUUID(),
+        tenantId,
+        period,
+        status: evaluation.write.status,
+        closedAt: evaluation.write.closedAt,
+        closedBy: evaluation.write.closedBy,
+        reopenedAt: existingRow?.reopenedAt,
+        reopenedBy: existingRow?.reopenedBy,
+        reopenReason: existingRow?.reopenReason,
+        snapshot: evaluation.write.snapshot,
+        createdAt: existingRow?.createdAt ?? now,
+        updatedAt: now,
+      };
+      const saved = existingRow ? this.closes.updateRow(row) : this.closes.createRow(row);
+      return { record: mapRow(saved), meta: evaluation.meta };
+    });
   }
 
   async reopen(tenantId: string, period: string, evaluate: ReopenEvaluator): Promise<FinancialPeriodClose> {
-    const existingRow = this.closes.findRow(tenantId, period);
-    const write = evaluate({ existing: existingRow ? mapRow(existingRow) : undefined }); // lança 422 se não-fechado
-    // existingRow é garantidamente 'closed' aqui (o evaluate lançaria antes, caso contrário).
-    const now = new Date();
-    const row: FinancialPeriodCloseRow = {
-      ...(existingRow as FinancialPeriodCloseRow),
-      status: write.status,
-      reopenedAt: write.reopenedAt,
-      reopenedBy: write.reopenedBy,
-      reopenReason: write.reopenReason,
-      updatedAt: now,
-    };
-    return mapRow(this.closes.updateRow(row));
+    return withFinancialMemoryTenantMutex(tenantId, async () => {
+      const existingRow = this.closes.findRow(tenantId, period);
+      const write = evaluate({ existing: existingRow ? mapRow(existingRow) : undefined }); // lança 422 se não-fechado
+      // existingRow é garantidamente 'closed' aqui (o evaluate lançaria antes, caso contrário).
+      const now = new Date();
+      const row: FinancialPeriodCloseRow = {
+        ...(existingRow as FinancialPeriodCloseRow),
+        status: write.status,
+        reopenedAt: write.reopenedAt,
+        reopenedBy: write.reopenedBy,
+        reopenReason: write.reopenReason,
+        updatedAt: now,
+      };
+      return mapRow(this.closes.updateRow(row));
+    });
   }
 }
 

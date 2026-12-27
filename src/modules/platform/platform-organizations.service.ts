@@ -5,6 +5,7 @@ import { sendCreationInvitation, withCreationInvitation, type CreationInvitation
 import { InMemoryBillingProfileRepository, missingFields, type BillingProfileRepository } from "../subscription-billing/billing-profile/billing-profile.js";
 import { EconomicGroupsService, normalizeGroupName, type GroupDetail } from "../subscription-billing/economic-groups/economic-groups.service.js";
 import { SubscriptionBillingError } from "../subscription-billing/plans/plan-types.js";
+import type { ManagerAccess } from "../subscription-billing/economic-groups/economic-group-managers.repository.js";
 import type { SubscriptionsService } from "../subscription-billing/plans/subscriptions.service.js";
 import { createDefaultSubscriptionsService, getMemoryTenantLookupForTests } from "../subscription-billing/subscription-billing.service.js";
 import { getMemoryOverviewEconomicGroupsForTests, getMemoryOverviewTenantListForTests } from "../subscription-billing/overview/overview.factory.js";
@@ -55,7 +56,7 @@ export class PlatformOrganizationsService {
   }
   async getTenant(id: string): Promise<PlatformOrganization> { return this.toOrganization(await this.requireTenant(id)); }
 
-  async createTenant(input: CreatePlatformTenantDto, actorUserId: string): Promise<CreatePlatformOrganizationResult> {
+  async createTenant(input: CreatePlatformTenantDto, actorUserId: string): Promise<CreatePlatformOrganizationResult & { readonly access?: readonly ManagerAccess[] }> {
     const organizationName = input.name.trim();
     if (!organizationName) throw new CoreSaasError(400, "BAD_REQUEST", "invalid_field", "name is required.");
     const newGroupName = "name" in input.group ? normalizeGroupName(input.group.name) : null;
@@ -76,6 +77,7 @@ export class PlatformOrganizationsService {
       costCenter = failed(error);
     }
 
+    let access: Awaited<ReturnType<EconomicGroupsService["completeInitialManagerAccess"]>>["access"] | undefined;
     let resolvedGroup: OrganizationGroupRef | null = created.group;
     let group: ProvisioningStep = resolvedGroup ? { status: "done" } : { status: "skipped" };
     if (existingGroup && !resolvedGroup) {
@@ -102,7 +104,9 @@ export class PlatformOrganizationsService {
         });
         if (newGroupName !== null) {
           try {
-            resolvedGroup = await this.groups.createGroup({ name: newGroupName, tenantIds: [row.id], actorId: actorUserId });
+            const createdGroup = await this.groups.createGroup({ name: newGroupName, tenantIds: [row.id], actorId: actorUserId });
+            resolvedGroup = createdGroup;
+            ({ access } = await this.groups.completeInitialManagerAccess(createdGroup.id, createdGroup.managerId));
             group = { status: "done" };
           } catch (error) {
             group = failed(error);
@@ -124,7 +128,7 @@ export class PlatformOrganizationsService {
       admin = { status: "skipped", reason: "group_step_failed" };
     }
     const organization = await this.toOrganization(row, resolvedGroup);
-    return { organization, provisioning: { group, costCenter, profile, subscription, admin }, ...(temporaryPassword ? { temporaryPassword } : {}), ...(invitation ? { invitation: { status: invitation } } : {}), ...(adminUserId ? { adminUserId } : {}) };
+    return { organization, provisioning: { group, costCenter, profile, subscription, admin }, ...(access ? { access } : {}), ...(temporaryPassword ? { temporaryPassword } : {}), ...(invitation ? { invitation: { status: invitation } } : {}), ...(adminUserId ? { adminUserId } : {}) };
   }
 
   async updateTenant(id: string, input: UpdatePlatformTenantDto, actorUserId: string): Promise<PlatformOrganization> {
@@ -166,8 +170,8 @@ export class PlatformOrganizationsService {
     if (row.status !== "active") throw new CoreSaasError(400, "BAD_REQUEST", "inactive_tenant", "Organization is not active.");
     if (!this.core) throw new CoreSaasError(503, "SERVICE_UNAVAILABLE", "core_saas_unavailable", "Core SaaS is unavailable.");
     const user = await this.core.createUser({ tenantId: id, name: input.name, email: input.email, roles: ["tenant_admin"], actorUserId, ...this.firstManager(actorUserId) });
-    await this.groups.nominateIfFirst(row.id, user.id, actorUserId);
-    const base = { user: { id: user.id, name: user.name, email: user.email } };
+    const access = await this.groups.nominateIfFirst(row.id, user.id, actorUserId);
+    const base = { user: { id: user.id, name: user.name, email: user.email }, ...(access ? { access } : {}) };
     if (user.temporaryPassword === undefined) return base;
     const invited = withCreationInvitation(user, await sendCreationInvitation({ tenantId: id, userId: user.id, actorUserId, active: true }));
     return { ...base, invitation: invited.invitation, ...(invited.temporaryPassword ? { temporaryPassword: invited.temporaryPassword } : {}) };

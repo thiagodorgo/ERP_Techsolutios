@@ -10,6 +10,30 @@ import {
 } from "./attachment.types.js";
 import { selectStoredCustodyDocuments, type StoredCustodyDocument } from "../release/custody-document-proof.js";
 
+export const RECEIPT_LOGO_RETENTION = "retainedForManualSettlementReceipt";
+export const ENTRY_INSPECTION_LOGO_RETENTION = "retainedForEntryInspectionDocument";
+export const EXIT_DOCUMENT_LOGO_RETENTION = {
+  DRIVER_TERM: "retainedForDriverTerm",
+  REPAIR_SHOP_TERM: "retainedForRepairShopTerm",
+} as const;
+
+export type BranchDocumentLogoRetention =
+  | typeof ENTRY_INSPECTION_LOGO_RETENTION
+  | (typeof EXIT_DOCUMENT_LOGO_RETENTION)[keyof typeof EXIT_DOCUMENT_LOGO_RETENTION];
+
+export function assertAttachmentNotRetained(attachment: Attachment): void {
+  if (attachment.metadata[RECEIPT_LOGO_RETENTION] === true) {
+    throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_receipt", "Attachment is retained by a settlement receipt and cannot be deleted.");
+  }
+  if (attachment.metadata[ENTRY_INSPECTION_LOGO_RETENTION] === true) {
+    throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_entry_inspection", "Attachment is retained by an entry inspection document and cannot be deleted.");
+  }
+  if (attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.DRIVER_TERM] === true ||
+      attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM] === true) {
+    throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_exit_document", "O logo está guardado em um termo de saída e não pode ser excluído.");
+  }
+}
+
 export type CustodyDocumentMutation = {
   readonly tenantId: string;
   readonly processId: string;
@@ -148,18 +172,34 @@ export class InMemoryAttachmentRepository implements AttachmentRepository {
     );
   }
 
+  captureReceiptLogo(tenantId: string, attachmentId: string): () => void {
+    const previous = this.attachments.get(attachmentId);
+    return () => {
+      if (previous?.tenantId === tenantId) this.attachments.set(attachmentId, previous);
+    };
+  }
+
   // B-LEG-M03-04b (F2b) — marca de retenção do logo congelado no recibo: MERGE de chave (nunca sobrescreve o
   // metadata inteiro). Só anexo vivo e armazenado é retido; senão false (o recibo sai sem logo).
   async markRetainedForManualSettlementReceipt(tenantId: string, attachmentId: string): Promise<boolean> {
     const current = await this.findById(tenantId, attachmentId);
     if (!current || current.status !== "stored") return false;
-    this.attachments.set(current.id, { ...current, metadata: { ...current.metadata, retainedForManualSettlementReceipt: true } });
+    this.attachments.set(current.id, { ...current, metadata: { ...current.metadata, [RECEIPT_LOGO_RETENTION]: true } });
+    return true;
+  }
+
+  markRetainedForBranchDocument(tenantId: string, branchId: string, attachmentId: string, key: BranchDocumentLogoRetention): boolean {
+    const current = this.attachments.get(attachmentId);
+    if (!current || current.tenantId !== tenantId || current.deletedAt || current.status !== "stored"
+      || current.entityType !== "branch" || current.entityId !== branchId) return false;
+    this.attachments.set(current.id, { ...current, metadata: { ...current.metadata, [key]: true } });
     return true;
   }
 
   async deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
-    const current = await this.findById(tenantId, attachmentId);
-    if (!current) return undefined;
+    const current = this.attachments.get(attachmentId);
+    if (!current || current.tenantId !== tenantId || current.deletedAt) return undefined;
+    assertAttachmentNotRetained(current);
     if (current.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE) {
       const { getMemoryReleaseRepositoryForTests } = await import("../release/release.service.js");
       if (getMemoryReleaseRepositoryForTests().documentsInUse(tenantId).has(current.id)) throw attachmentSupportsRelease();

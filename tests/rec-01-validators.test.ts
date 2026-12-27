@@ -46,10 +46,12 @@ test("T-DOM-2 · Q5: o documento do pagador sai mascarado, só os 2 últimos dí
   assert.doesNotMatch(maskPayerDocument("52998224725"), /529|982|247/);
 });
 
-test("T-DOM-3 · P-REC-1: sem meios, os três; subconjunto válido; boleto e desconhecido recusados; campo desconhecido → 400", () => {
+test("T-DOM-3 · P-REC-1: sem meios, padrão; boleto e subconjunto válidos; desconhecido recusado; campo desconhecido → 400", () => {
   assert.deepEqual(parseCreateIntentBody({ payerName: "Maria", payerDocument: VALID_CPF }).methods, PAYMENT_METHODS);
   assert.deepEqual(parseCreateIntentBody({ payerName: "Maria", payerDocument: VALID_CPF, methods: ["debit_card", "pix"] }).methods, ["pix", "debit_card"]);
-  for (const methods of [["boleto"], [], ["pix", "cash"], "pix"]) {
+  assert.deepEqual(parseCreateIntentBody({ payerName: "Maria", payerDocument: VALID_CPF, methods: ["boleto"] }).methods, ["boleto"]);
+  assert.deepEqual(parseCreateIntentBody({ payerName: "Maria", payerDocument: VALID_CPF, methods: ["boleto", "pix"] }).methods, ["pix", "boleto"]);
+  for (const methods of [[], ["pix", "cash"], "pix"]) {
     assert.throws(() => parseCreateIntentBody({ payerName: "Maria", payerDocument: VALID_CPF, methods }), reason("methods_invalid"));
   }
   for (const extra of ["tenantId", "amountCents", "connectionId"]) {

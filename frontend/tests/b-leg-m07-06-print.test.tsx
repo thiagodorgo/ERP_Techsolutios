@@ -102,6 +102,7 @@ function installFetch() {
       return json(200, { data: docs.length ? [{ processId: "proc-1", documentTypes: ["NFSE"], canOpen: docs.some((d) => ["CONFIRMED", "CANCELLED"].includes(d.status)) }] : [] });
     }
     if (pathname.endsWith("/nfse/pdf")) return pdf();
+    if (pathname.endsWith("/nfse/eligibility")) return json(200, { data: { status: "ready", canManageSelectedYard: false } });
     if (pathname === "/impound-processes") return json(200, { data: { items: [{ id: "proc-1", status: "RELEASED", vehiclePlate: "ZZZ9Z99" }], pagination: { total: 1, limit: 25, offset: 0 } } });
     return json(200, { data: { items: [] } });
   }) as typeof fetch;

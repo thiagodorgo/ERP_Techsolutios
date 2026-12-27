@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-arrematante-db.test.ts",
+  "destination": "postgres",
+  "reason": "Persistência e isolamento da identidade do arrematante exigem PostgreSQL com RLS e chave estrangeira composta."
+}

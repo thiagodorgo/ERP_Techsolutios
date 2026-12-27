@@ -1,3 +1,4 @@
+import type { ChargeLookup } from "../subscription-billing/providers/payment/payment-provider.port.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { CreateLedgerInput, ImpoundPaymentLedgerSnapshot } from "./impound-payment-ledger.service.js";
 
@@ -63,9 +64,16 @@ export const SETTLED_HELD_REASONS = ["overpayment", "duplicate_payment"] as cons
 export const CANCEL_REASONS = ["cancel", "expire", "manual_settlement", "due_changed", "sibling_funds_held", "connection_retired"] as const;
 export type CancelReason = (typeof CANCEL_REASONS)[number];
 
-// P-REC-1 — os três meios obrigatórios. Boleto fora (L4/Q7: "o boleto atrasa a liberação").
+// P-REC-1 — meios obrigatórios da conexão legada. O Stripe tem requisitos próprios e recusa débito.
 export const PAYMENT_METHODS = ["pix", "credit_card", "debit_card"] as const;
-export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+export const ACCEPTED_PAYMENT_METHODS = [...PAYMENT_METHODS, "boleto"] as const;
+export type PaymentMethod = (typeof ACCEPTED_PAYMENT_METHODS)[number];
+
+export function ledgerMethod(method: string, methods: readonly string[]) {
+  if (method !== "card") return method;
+  const cards = methods.filter(value => value === "credit_card" || value === "debit_card");
+  return cards.length === 1 ? cards[0] : undefined;
+}
 
 // P-REC-3 — só a TAXA DE PÁTIO é cobrável on-line: os encargos exigíveis do ledger do charging (remoção, diária e
 // avulso). Multa e taxa do órgão "por lá" (REGISTRO-PENDENTE.md:86): nenhuma linha nem intenção as representa. O
@@ -144,6 +152,8 @@ export type ImpoundPaymentIntent = {
   readonly externalChargeId?: string;
   readonly payUrl?: string;
   readonly pixCopyPaste?: string;
+  readonly boletoLine?: string;
+  readonly boletoUrl?: string;
   readonly expiresAt: Date;
   readonly settledChargeIds: readonly string[];
   readonly settledAt?: Date;
@@ -239,12 +249,29 @@ export type ProcessReleaseState = {
 // B-LEG-M03-06a — fatia 06a: o envelope CONFIÁVEL que o ingresso global de taxa de pátio entrega ao consumidor, DEPOIS da
 // reconsulta server-side (R-WH-4) e da resolução do vínculo interno. Não carrega segredo, header, corpo bruto nem tenant
 // vindo de payload: vem do nosso índice (`resolveImpoundPaymentReference`) + do resultado da reconsulta do provedor.
-export type TrustedImpoundPayment = {
+export type TrustedImpoundPayment = Pick<ChargeLookup,
+  "refundedCents" | "refunds" | "disputed" | "disputeId" | "disputedCents" | "disputedAt" | "disputeResult" | "disputeMovements"
+> & {
   readonly tenantId: string;
   readonly intentId: string;
   readonly provider: string;
   readonly externalEventId: string;
   readonly externalResourceId: string;
+  readonly receivedAt: Date;
+  readonly providerPaidAt?: Date;
+  readonly chargeStatus?: ChargeLookup["status"];
+  readonly stripeCharge?: {
+    readonly intentId: string;
+    readonly chargeId?: string;
+    readonly sessionId?: string;
+    readonly method?: string;
+    readonly ledgerReference?: string;
+    readonly feeMovementId?: string;
+    /** Bruto acumulado que o aviso de captura prova na data providerPaidAt, quando paidCents traz o bruto atual do ajuste. */
+    readonly capturedOnEventCents?: number;
+    readonly previousCapturedCents?: number;
+    readonly adjustmentPending: boolean;
+  };
   /** `undefined` = a reconsulta não confirmou pagamento (nunca vira zero, R4/E1). */
   readonly paidCents?: number;
   /** `undefined` = a tarifa do provedor ainda não veio (nunca vira zero, R4/E1). */
@@ -265,6 +292,8 @@ export type ResolvedImpoundPayment = {
 // concreta (ledger/aplicador) é da 05b-1/05b-3. Nada aqui recebe segredo, header, raw body ou tenant externo.
 export interface ImpoundSettlementPort {
   reconcileTrustedImpoundPayment(input: TrustedImpoundPayment): Promise<ImpoundReconcileOutcome>;
+  reconcileTrustedImpoundPaymentAdjustment?(input: TrustedImpoundPayment): Promise<ImpoundReconcileOutcome>;
+  reprojectTrustedImpoundPayment?(input: TrustedImpoundPayment): Promise<void>;
 }
 
 export class ImpoundPaymentError extends Error {

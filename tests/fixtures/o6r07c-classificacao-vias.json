@@ -15,6 +15,10 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
+ "MIDDLEWARE / · redactPurchaseQuoteSharePath": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
  "MIDDLEWARE / · rejectMalformedJson": {
   "classe": "MIDDLEWARE",
   "n": 1
@@ -130,6 +134,10 @@
  "MIDDLEWARE /api/v1/provider-connections · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
   "n": 1
+ },
+ "MIDDLEWARE /api/v1/purchase-quotes/shared · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 3
  },
  "MIDDLEWARE /api/v1/sessions · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -671,6 +679,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/fiscal/yards/:yardId/charge-service-links": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/fuel-logs": {
   "classe": "LEITURA",
   "n": 1
@@ -768,6 +780,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/eligibility": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1532,6 +1548,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/purchase-quotes/:quoteId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/purchase-quotes/shared/:token": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2579,6 +2599,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/financial-titles/:financialTitleId/classification": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/financial-titles/:financialTitleId/pay": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2632,6 +2656,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/fiscal/service-classifications": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/service-classifications/:classificationId/activate": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2828,6 +2856,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/judicial-exit": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/legacy-inspection-confirmation": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3064,6 +3096,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/maintenance-orders/:maintenanceOrderId/items": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/maintenance-orders/:maintenanceOrderId/workshop": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3415,6 +3451,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/purchase-quotes/:quoteId/share": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/purchase-quotes/:quoteId/share/revoke": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/service-catalog": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3623,6 +3667,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PUT /api/v1/fiscal/service-classifications/:classificationId/municipal-evidence": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/fiscal/yards/:yardId/charge-service-links": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PUT /api/v1/impound-processes/:processId/inspection": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3748,6 +3800,10 @@
   "n": 1
  },
  "ROTEADOR /api/v1/platform/cloud-usage": {
+  "classe": "ROTEADOR",
+  "n": 1
+ },
+ "ROTEADOR /api/v1/purchase-quotes/shared": {
   "classe": "ROTEADOR",
   "n": 1
  },

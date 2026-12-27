@@ -1,20 +1,23 @@
 import { Prisma, type ImpoundSettlementReversal, type PrismaClient } from "@prisma/client";
 
+import { PrismaOnlinePaymentStore } from "../impound-payments/impound-payment.online-store.prisma.js";
+import { PrismaOnlineIngressStore } from "../impound-payments/impound-payment.online-money.prisma.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
+import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { BILLING_ENTRY_SQL, entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import { ENTRY_YARD_ID_SQL, YardTransferReader } from "../impound/impound-yard-transfer.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
-import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
+import { OPEN_PROCESS_STATUSES, type CanonicalValue, type CustodyEventType } from "../impound/impound.types.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
 import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
 import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, effectiveAsOf, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { assertChargeProcessInScopeInTx } from "./charge.process-access.js";
@@ -31,6 +34,7 @@ import {
   buildSettlementReversalEventPayload,
   carriedAdjustmentDescription,
   carriedDayAdjustmentCents,
+  reversalReturnInProgressError,
   settlementStateChangedError,
   chargeEventType,
   dailyUncoveredPeriodSeqs,
@@ -782,7 +786,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     const periodSeq =
       input.duePeriodSeq === undefined
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
-        : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt);
+        : await this.dueDailyPeriodSeq(input.tenantId, input.processId, input.duePeriodSeq, input.refDate, input.refDateOccurrence, input.occurredAt, input.excludedDailyIds);
     if (periodSeq === undefined) return { created: false };
     // B-GRV-DESCONTO-PARCIAL — lido sob a trava e ANTES de gravar a linha nova: depois dela, a última linha do dia seria ela mesma.
     const lines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
@@ -844,7 +848,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     const lockedCtx = await this.loadAccrualContext(tenantId, processId);
     if (lockedCtx?.legacyHold) throw legacyHoldUnderLockError();
     if (lockedCtx?.enteredAt) {
-      const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
+      const lockedAsOf = effectiveAsOf(lockedCtx.frozenAt, occurredAt);
       const lockedDueCount = summarizeAccrual(buildAccrualParams(lockedCtx, lockedAsOf)).nAccrue;
       if (periodSeq > lockedDueCount) {
         throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
@@ -862,13 +866,14 @@ export class PrismaChargeRepository implements ChargeRepository {
     refDate: string,
     refDateOccurrence: number,
     occurredAt: Date,
+    excludedDailyIds?: ReadonlySet<string>,
   ): Promise<number | undefined> {
     const lockedCtx = await this.loadAccrualContext(tenantId, processId);
     if (!lockedCtx?.enteredAt) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     if (lockedCtx.legacyHold) throw legacyHoldUnderLockError(); // LEGACY_HOLD_LOCK
-    const lockedAsOf = lockedCtx.frozenAt ? new Date(Math.min(occurredAt.getTime(), lockedCtx.frozenAt.getTime())) : occurredAt;
+    const lockedAsOf = effectiveAsOf(lockedCtx.frozenAt, occurredAt);
     const periods = computeDuePeriods(buildAccrualParams(lockedCtx, lockedAsOf));
     const due = periods[duePeriodSeq - 1];
     const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
@@ -876,7 +881,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
     }
     const lines = await this.listCharges({ tenantId, processId });
-    if (!dailyUncoveredPeriodSeqs(lines, periods).has(duePeriodSeq)) return undefined;
+    if (!dailyUncoveredPeriodSeqs(lines, periods, excludedDailyIds).has(duePeriodSeq)) return undefined;
     return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 
@@ -1090,10 +1095,16 @@ export class PrismaChargeRepository implements ChargeRepository {
   }
 
   async undoReleasedInYard(input: { tenantId: string; processId: string; spotId: string; yardId: string | null; actorId: string; occurredAt: Date }): Promise<void> {
-    const spot = await this.client.yardSpot.findFirst({ where: { tenant_id: input.tenantId, id: input.spotId }, include: { area: true } });
-    if (!spot || spot.status !== "FREE" || !input.yardId || spot.area.yard_id !== input.yardId) throw new ChargeError(409, "CHARGE_CONFLICT", "spot_not_available", "The spot is not available in this yard.");
     const head = await this.lockProcess(input.tenantId, input.processId);
     if (!head || head.status !== "RELEASED") throw settlementStateChangedError();
+    // A reentrada e a revogação pós-saída também travam a origem antes de criar o retorno.
+    const openReturn = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: input.tenantId, origin_process_id: input.processId, voided_at: null, status: { in: [...OPEN_PROCESS_STATUSES] } },
+      select: { id: true },
+    });
+    if (openReturn) throw reversalReturnInProgressError();
+    const spot = await this.client.yardSpot.findFirst({ where: { tenant_id: input.tenantId, id: input.spotId }, include: { area: true } });
+    if (!spot || spot.status !== "FREE" || !input.yardId || spot.area.yard_id !== input.yardId) throw new ChargeError(409, "CHARGE_CONFLICT", "spot_not_available", "The spot is not available in this yard.");
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "ACTIVE_CUSTODY", frozen_at: null, billing_entry_locked_at: null, billing_entered_at: null, updated_by: input.actorId } });
     await this.appendChargeEventTx(input.tenantId, input.processId, head, { type: "STATUS_CHANGE", payload: { from: "RELEASED", to: "ACTIVE_CUSTODY", reason: "settlement_reversal" }, occurredAt: input.occurredAt, actorId: input.actorId });
     const { PrismaYardRepository } = await import("../yard/yard-prisma.repository.js");
@@ -1438,7 +1449,22 @@ function dbDateToStr(value: Date): string {
 
 // ── B-LEG-M03-04a — ATO de quitação manual no balcão (Prisma, ligado à transação do ato) ──────────────────
 
+const onlineAllocationSelect = {
+  orderBy: [{ money_event: { occurred_at: "asc" } }, { money_event_id: "asc" }],
+  select: { money_event_id: true, service_cents: true, money_event: { select: {
+    entry_id: true, occurred_at: true, posting_date: true,
+  } } },
+} satisfies Prisma.ImpoundManualSettlement$online_allocationsArgs;
+
+type OnlineAllocationRecord = {
+  money_event_id: string;
+  service_cents: bigint;
+  money_event: { entry_id: string | null; occurred_at: Date; posting_date: Date | null };
+};
+
 type SettlementRecord = {
+  readonly online_allocations?: readonly OnlineAllocationRecord[];
+  readonly online_unlinks?: readonly { readonly settlement_id: string }[];
   readonly id: string;
   readonly origin: string;
   readonly payment_intent_id: string | null;
@@ -1479,7 +1505,17 @@ function mapStoredSettlement(record: SettlementRecord, lines: readonly StoredMan
     paymentIntentId: record.payment_intent_id,
     receiptId: record.receipt_id,
     actNumber: record.act_n,
+    ...(record.online_unlinks?.length ? { onlineUnlinked: true } : {}),
     postingDate: record.posting_date ? dbDateToStr(record.posting_date) : null,
+    ...(record.origin === "online" && record.online_allocations?.length ? {
+      allocations: record.online_allocations.map(({ money_event_id, service_cents, money_event }) => {
+        if (!money_event.entry_id || !money_event.posting_date) throw new Error("Settlement source is missing its posting.");
+        return {
+          moneyEventId: money_event_id, serviceCents: Number(service_cents), entryId: money_event.entry_id,
+          occurredAt: money_event.occurred_at.toISOString(), postingDate: dbDateToStr(money_event.posting_date),
+        };
+      }),
+    } : {}),
     lines,
     createdAt: record.created_at,
   };
@@ -1513,6 +1549,9 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
             receipt_id: input.receiptId,
             act_n: input.actNumber,
             posting_date: new Date(input.postingDate + "T00:00:00.000Z"),
+            ...(input.allocations?.length ? { online_allocations: {
+              create: input.allocations.map((item) => ({ money_event_id: item.moneyEventId, service_cents: item.serviceCents })),
+            } } : {}),
           } : {}),
           created_by: input.createdBy,
           // F2b — o instante do ato é o MESMO copiado para `issuedAt` do recibo v2.
@@ -1525,8 +1564,9 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
             })),
           },
         },
+        include: { online_allocations: onlineAllocationSelect },
       });
-      return mapStoredSettlement(record as unknown as SettlementRecord, input.lines);
+      return mapStoredSettlement(record, input.lines);
     } catch (error) {
       if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") {
         const target = (error as { meta?: { target?: unknown } }).meta?.target;
@@ -1539,7 +1579,10 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
   async findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined> {
     const record = await this.tx.impoundManualSettlement.findFirst({
       where: { tenant_id: tenantId, actor_user_id: actorUserId, client_action_id: clientActionId },
-      include: { lines: true },
+      include: {
+        lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } },
+        online_unlinks: { where: { tenant_id: tenantId }, select: { settlement_id: true }, take: 1 },
+      },
     });
     if (!record) return undefined;
     const lines = (record as unknown as { lines: Array<{ charge_id: string; amount: Prisma.Decimal }> }).lines.map((line) => ({
@@ -1552,7 +1595,10 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
   async findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined> {
     const record = await this.tx.impoundManualSettlement.findFirst({
       where: { tenant_id: tenantId, id: settlementId },
-      include: { lines: true },
+      include: {
+        lines: true, online_allocations: { ...onlineAllocationSelect, where: { tenant_id: tenantId } },
+        online_unlinks: { where: { tenant_id: tenantId }, select: { settlement_id: true }, take: 1 },
+      },
     });
     if (!record) return undefined;
     const lines = (record as unknown as { lines: Array<{ charge_id: string; amount: Prisma.Decimal }> }).lines.map((line) => ({
@@ -1642,13 +1688,13 @@ function mapSettlementReversal(row: ImpoundSettlementReversal): StoredSettlement
   };
 }
 
-/** Unidade do ato: UMA withTenantRls por quitação — contexto financeiro tx-bound (createFinancialUowContextForTx),
- * ledger tx-bound e depósito do ato tx-bound. Nada aqui abre segunda transação. */
+/** Uma transação por tentativa, com financeiro e depósito do ato ligados ao mesmo tx.
+ * Um conflito que o banco desfez repete a unidade inteira, inclusive o ingresso on-line. */
 export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>): Promise<T> {
-    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+    return runLedgerWrite(() => withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const charges = new PrismaChargeRepository(tx);
       return work({
         fin: createFinancialUowContextForTx(tx, tenantId),
@@ -1666,6 +1712,17 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
           (await tx.financialCashSession.count({
             where: { tenant_id: tenant, yard_id: yardId, account_id: accountId, status: "open" }, // YARD_ACCOUNT_CASH
           })) > 0,
+        onlineMoney: new PrismaOnlineIngressStore(tx),
+        onlinePayments: new PrismaOnlinePaymentStore(tx, tenantId),
+        async lockProcessYard(process) {
+          if (!process.yardId) return { yardFinancialAccountId: null };
+          const rows = await tx.$queryRaw<Array<{ financial_account_id: string | null }>>`
+            SELECT financial_account_id FROM yards
+            WHERE tenant_id = ${tenantId}::uuid AND id = ${process.yardId}::uuid FOR SHARE
+          `;
+          return { yardFinancialAccountId: rows[0]?.financial_account_id ?? null };
+        },
+        captureOnlineSettlement: () => undefined,
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),
@@ -1679,7 +1736,7 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
           return new PrismaAuctionSettledWithdrawal(tx).withdrawAfterFullSettlementAtomic({ tenantId, processId, actorId, occurredAt });
         },
       });
-    });
+    }));
   }
 
   peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<PeekedManualSettlement | undefined> {

@@ -893,16 +893,22 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
         : {}),
       read: async () => current!,
       write: async ({ fromYardId, toYardId, reason }) => {
+        const { getMemoryAuthorityRemovalRepository } = await import("../authority/authority-removal.repository.js");
+        const removal = getMemoryAuthorityRemovalRepository(this).stageOpenCallYardChanges(input.tenantId, input.workOrderId, toYardId);
+        const removalMetadata = removal.changes.length
+          ? { removalCallIds: removal.changes.map(({ id }) => id), removalCallYardChanges: removal.changes }
+          : {};
         const updated = { ...current!, yardId: toYardId, updatedAt: new Date() };
-        this.workOrders.set(updated.id, updated);
         await this.createEvent({
           tenantId: input.tenantId,
           workOrderId: input.workOrderId,
           eventType: "work_order_yard_changed",
           actorUserId: input.actorUserId,
           message: fromYardId ? "Pátio responsável trocado." : "Pátio responsável informado.",
-          metadata: { fromYardId, toYardId, ...(reason ? { reason } : {}) },
+          metadata: { fromYardId, toYardId, ...(reason ? { reason } : {}), ...removalMetadata },
         });
+        removal.commit();
+        this.workOrders.set(updated.id, updated);
         return updated;
       },
     });

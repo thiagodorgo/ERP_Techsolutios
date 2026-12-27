@@ -164,7 +164,6 @@ export type LegacyImportIssue = {
   readonly id: string;
   readonly importBatchId: string;
   readonly sourceTable: string;
-  readonly sourceKeyRef: string;
   readonly issueCode: string;
   readonly severity: "blocking" | "review" | "info";
   readonly state: "open" | "resolved" | "accepted" | "promoted";

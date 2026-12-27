@@ -93,6 +93,13 @@ export function createFinancialTitleRouter(
     }),
   );
 
+  router.post(
+    "/financial-titles/:financialTitleId/classification",
+    requireAnyPermission(titleRoutePermissions("update")),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.classify(request));
+    }),
+  );
   // Transição de status (máquina de estado). Usa a permissão de update (é uma mutação de estado).
   router.patch(
     "/financial-titles/:financialTitleId/status",

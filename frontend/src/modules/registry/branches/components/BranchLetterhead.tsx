@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 
+import { textWidth } from "../../../../lib/metrica-helvetica";
 import { formatBranchAddress, formatCnpj } from "../branches.adapter";
 import type { BranchItem, IssuingLetterhead } from "../branches.types";
 import type { IssuingBranchState, IssuingLogoState } from "../useIssuingBranch";
@@ -64,6 +65,33 @@ const TERMO_FONT = [
   { size: 8, bold: false },
   { size: 8, bold: false },
 ] as const;
+
+/** Largura útil das linhas do timbre: do texto até a margem direita do molde. */
+const TERMO_FIELD_WIDTH_PT = 435;
+const TERMO_NAME_TWO_LINES_BELOW = 11;
+
+/** O corpo do molde; texto que passaria da margem sai menor, para não estourar a folha. */
+function fitSize(text: string, size: number, bold: boolean): number {
+  const width = textWidth(text, size, bold);
+  return width <= TERMO_FIELD_WIDTH_PT ? size : Math.floor((size * TERMO_FIELD_WIDTH_PT * 100) / width) / 100;
+}
+
+/** Razão social muito comprida: duas linhas equilibradas, a segunda na posição do molde. */
+function splitName(name: string): readonly [string, string] | null {
+  if (fitSize(name, 16, true) >= TERMO_NAME_TWO_LINES_BELOW) return null;
+  const words = name.split(/\s+/);
+  let best: readonly [string, string] | null = null;
+  let bestWidth = Number.POSITIVE_INFINITY;
+  for (let cut = 1; cut < words.length; cut += 1) {
+    const pair = [words.slice(0, cut).join(" "), words.slice(cut).join(" ")] as const;
+    const width = Math.max(textWidth(pair[0], 1, true), textWidth(pair[1], 1, true));
+    if (width < bestWidth) {
+      best = pair;
+      bestWidth = width;
+    }
+  }
+  return best;
+}
 
 /** Identidade cadastral do emitente no termo (razão social e CNPJ), resolvida por quem chama a partir de cadastro existente. */
 export type LetterheadIssuer = {
@@ -155,19 +183,33 @@ function TermoLetterhead({
           data-branch-logo=""
         />
       ) : null}
-      {TERMO_FIELD_ORDER.map((field, index) => (
-        <text
-          key={field}
-          x={TERMO_TEXT_X}
-          y={TERMO_BASELINES[index]}
-          fontSize={TERMO_FONT[index].size}
-          fontWeight={TERMO_FONT[index].bold ? "bold" : "normal"}
-          fill={TERMO_TEXT_FILL}
-          data-campo={field}
-        >
-          {values[field]}
-        </text>
-      ))}
+      {TERMO_FIELD_ORDER.map((field, index) => {
+        const { size, bold } = TERMO_FONT[index];
+        const twoLines = field === "razao_social" ? splitName(values[field]) : null;
+        const fontSize = twoLines ? Math.min(...twoLines.map((line) => fitSize(line, 12, bold))) : fitSize(values[field], size, bold);
+        return (
+          <text
+            key={field}
+            x={TERMO_TEXT_X}
+            y={TERMO_BASELINES[index]}
+            fontSize={fontSize}
+            fontWeight={bold ? "bold" : "normal"}
+            fill={TERMO_TEXT_FILL}
+            data-campo={field}
+          >
+            {twoLines ? (
+              <>
+                <tspan x={TERMO_TEXT_X} y={TERMO_BASELINES[index] - 14}>{`${twoLines[0]} `}</tspan>
+                <tspan x={TERMO_TEXT_X} y={TERMO_BASELINES[index]}>
+                  {twoLines[1]}
+                </tspan>
+              </>
+            ) : (
+              values[field]
+            )}
+          </text>
+        );
+      })}
     </svg>
   );
 }

@@ -132,16 +132,27 @@ export class PrismaAuctionSettledWithdrawal {
   }
 
   // Fecha o período aberto (se houver) e devolve true. O CHECK (ended_at >= started_at) é do banco.
-  protected async closeDailySuspensionTx(tenantId: string, processId: string, endedAt: Date): Promise<boolean> {
-    const rows = await this.client.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM impound_daily_suspensions
+  protected async closeDailySuspensionTx(
+    tenantId: string, processId: string, endedAt: Date, options?: { cancelFutureLegacyFreeze: true },
+  ): Promise<boolean> {
+    const [open] = await this.client.$queryRaw<Array<{ id: string; started_at: Date; reason: string }>>`
+      SELECT id, started_at, reason FROM impound_daily_suspensions
       WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND ended_at IS NULL
       LIMIT 1
     `;
-    if (rows.length === 0) return false;
+    if (!open) return false;
+    const cancelled = options?.cancelFutureLegacyFreeze && open.reason === "LEGACY_FREEZE" && endedAt < open.started_at;
+    if (cancelled) {
+      // Desfaz a extensão futura da pausa de preparo que terminaria no corte da venda.
+      await this.client.impoundDailySuspension.updateMany({
+        where: { tenant_id: tenantId, process_id: processId, reason: "AUCTION", started_at: { lte: endedAt }, ended_at: open.started_at },
+        data: { ended_at: endedAt },
+      });
+    }
     await this.client.impoundDailySuspension.update({
-      where: { id: rows[0].id },
-      data: { ended_at: endedAt },
+      where: { tenant_id: tenantId, id: open.id },
+      // Preserva o registro da pausa cancelada como intervalo vazio no instante do resgate.
+      data: cancelled ? { started_at: endedAt, ended_at: endedAt } : { ended_at: endedAt },
     });
     return true;
   }
@@ -237,6 +248,7 @@ export type AttemptRecord = {
   readonly external_ref?: string | null;
   readonly debt_snapshot_amount?: Prisma.Decimal | string | null;
   readonly debt_snapshot_at?: Date | null;
+  readonly auctioned_on?: Date | null;
   readonly recorded_by: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
@@ -261,6 +273,7 @@ export function mapAttempt(record: AttemptRecord): AuctionAttempt {
     externalRef: record.external_ref ?? undefined,
     debtSnapshotAmount: record.debt_snapshot_amount === null || record.debt_snapshot_amount === undefined ? undefined : Number(record.debt_snapshot_amount).toFixed(2),
     debtSnapshotAt: record.debt_snapshot_at ?? undefined,
+    auctionedOn: record.auctioned_on?.toISOString().slice(0, 10),
     recordedBy: record.recorded_by ?? undefined,
     createdAt: record.created_at,
     updatedAt: record.updated_at,

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-onlaviso-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita o aviso Stripe, o depósito Prisma do evento, o ingresso na competência da captura e a releitura do ato persistido sem repetir a baixa."
+}

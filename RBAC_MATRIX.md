@@ -158,9 +158,9 @@ O Gestor vê dado pessoal completo por `D-DONO-0412-GESTOR-CARTA-ENDERECO`; `par
 
 ### Emissão e impressão dos termos do ato (B-LEG-M02-12a)
 
-- `screen:patios:termos:imprimir` é **delegated-only**: excluída de `DEFAULT_ADMIN_PERMISSIONS`, não é herdada por NENHUM papel do catálogo (inclusive `super_admin`, `platform_admin` e `tenant_admin`). A migração `20261216093000_add_terms_print_permission` cria apenas a identidade da chave — zero `role_permissions`, zero `user_permission_grants`. Sem concessão individual explícita (`user_permission_grants`, efeito `allow`, com validade e motivo), todo ator recebe **403 `permission_required`** na rota de emissão/impressão.
-- `POST /impound-processes/:id/documents/:documentType/issue-and-print` exige as DUAS chaves em AND, na ordem fechada: 1º a de TELA (`screen:patios:termos:imprimir`), 2º a de DOMÍNIO (`release:process` — o ato de saída que o termo formaliza). Os quatro tipos (`RELEASE_RECEIPT`, `AUCTION_COMMITMENT_TERM`, `REPAIR_PRESENTATION_TERM`, `JUDICIAL_RELEASE_TERM`) compartilham o mesmo par de chaves; o recorte por tipo é de precondition (409), não de permissão.
-- A leitura de documentos e versões não muda: continua `impound:read`. Processo de outra organização → **404 uniforme**, sem confirmar existência.
+- `screen:patios:termos:imprimir` permanece no catálogo como **delegated-only**, excluída de `DEFAULT_ADMIN_PERMISSIONS` e dos papéis do catálogo. A migração `20261216093000_add_terms_print_permission` registra apenas a identidade da chave. Os termos de saída dispensam essa chave (TS-1). A vistoria de entrada continua exigindo a concessão individual da chave e `impound:inspect`.
+- `POST /impound-processes/:id/documents/:documentType/issue-and-print` exige apenas `release:process` para os termos de saída (`RELEASE_RECEIPT`, `AUCTION_COMMITMENT_TERM`, `REPAIR_PRESENTATION_TERM`, `JUDICIAL_RELEASE_TERM`, `DRIVER_TERM`, `REPAIR_SHOP_TERM`). O serviço verifica o alcance do processo e responde 404 fora desse alcance. Cada tipo conserva a pré-condição do ato (409).
+- A leitura usa `impound:read`. O detalhe da vistoria de entrada exige também `screen:patios:termos:imprimir` e `impound:inspect`. Processo de outra organização → **404 uniforme**, sem confirmar existência.
 
 ## Auth and claim alignment
 This matrix assumes the authenticated context includes:

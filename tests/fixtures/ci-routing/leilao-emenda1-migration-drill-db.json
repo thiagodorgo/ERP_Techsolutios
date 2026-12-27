@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-emenda1-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "O roteiro de subida e rollback da migração requer PostgreSQL."
+}

@@ -25,7 +25,7 @@ import {
 type SectionId = "restricoes" | "perfil" | "ident" | "custodia" | "vistoria" | "docs" | "liberacao" | "linha";
 
 export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
-  const { process, header, banners, sections, inspection, release, releaseFailed, documentsCount, initialSection, now } = props;
+  const { process, header, banners, sections, inspection, release, releaseFailed, documentsCount, initialSection, now, restrictionsAction } = props;
   const [open, setOpen] = useState<SectionId | null>(() => (initialSection === "vistoria" ? "vistoria" : "restricoes"));
   const active = activeRestrictions(process, now);
   const days = daysInYard(process, now);
@@ -36,7 +36,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
       id: "restricoes",
       label: "Restrições legais",
       summary: active.length > 0 ? `${active.length} ${active.length === 1 ? "ativa" : "ativas"}: ${active.map((item) => item.typeLabel).join(", ")}` : NO_RESTRICTION_TEXT,
-      content: <LegalRestrictionsCard process={process} now={now} />,
+      content: <LegalRestrictionsCard process={process} now={now} action={restrictionsAction} />,
     },
     {
       id: "perfil",

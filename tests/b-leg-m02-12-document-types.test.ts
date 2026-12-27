@@ -1,0 +1,316 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+process.env.CORE_SAAS_PERSISTENCE = "memory";
+process.env.LOG_LEVEL = "silent";
+
+const [{ createMemoryImpoundDocumentService, getMemoryImpoundDocumentRepositoryForTests, resetImpoundDocumentRuntimeForTests },
+  { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests },
+  { getMemoryUserAccessScopeStoreForTests }, { getMemoryYardRepositoryForTests, resetYardRuntimeForTests },
+  { createMemoryProcessDocumentService }, { isImpoundDocumentType }, { getMemoryBranchRepositoryForTests }] = await Promise.all([
+  import("../src/modules/impound/impound.document.service.js"),
+  import("../src/modules/impound/impound.service.js"),
+  import("../src/modules/core-saas/services/user-access-scope.service.js"),
+  import("../src/modules/yard/yard.service.js"),
+  import("../src/modules/parties/process-document.service.js"),
+  import("../src/modules/impound/impound.document.types.js"),
+  import("../src/modules/branches/branch.service.js"),
+]);
+
+async function fixture(status = "ACTIVE_CUSTODY") {
+  resetImpoundDocumentRuntimeForTests();
+  resetImpoundRuntimeForTests();
+  resetYardRuntimeForTests();
+  getMemoryUserAccessScopeStoreForTests().reset();
+  const { coreSaasService } = await import("../src/modules/core-saas/core-saas-singleton.js");
+  const tenant = coreSaasService.createTenant({ name: "Organização de teste", modules: [] });
+  const user = coreSaasService.createUser({ tenantId: tenant.id, name: "Operador sintético", email: `${randomUUID()}@example.invalid`, roles: ["tenant_admin"] });
+  const tenantId = tenant.id, userId = user.id, id = randomUUID();
+  const actor = { tenantId, userId, roles: ["tenant_admin"], permissions: ["release:process", "screen:patios:termos:imprimir"] } as any;
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  const branch = await getMemoryBranchRepositoryForTests().create({ tenantId, name: "Filial de teste", code: "TESTE", kind: "FILIAL", status: "active",
+    cnpj: null, tradeName: null, stateRegistration: null, phone: null, companyEmail: null, postalCode: null,
+    street: null, number: null, complement: null, district: null, city: null, cityIbge: null, state: null,
+    contactName: null, contactEmail: null, contactPhone: null, accountantName: null, accountantEmail: null, accountantPhone: null });
+  const yard = await getMemoryYardRepositoryForTests().createYard({ tenantId, branchId: branch.id, name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo" });
+  const now = new Date("2026-12-05T12:00:00.000Z");
+  const source = { id, tenantId, vehicleUnidentified: false, vehiclePlate: "SYN0A01", profileId: randomUUID(), status,
+    originAuthority: "Autoridade de teste", yardId: yard.id, custodySeqHead: 7, enteredAt: now, createdAt: now, updatedAt: now } as any;
+  getMemoryImpoundRepositoryForTests().seedProcessForTests(source);
+  getMemoryImpoundDocumentRepositoryForTests().registerProcessForTests(tenantId, id, { yardId: yard.id, authorityId: source.profileId });
+  return { tenantId, actor, id, source, repo: getMemoryImpoundDocumentRepositoryForTests(), service: createMemoryImpoundDocumentService() };
+}
+
+for (const type of ["DRIVER_TERM", "REPAIR_SHOP_TERM"] as const) {
+  test(`T-12B-03/04 ${type}: deriva de M08-06 e reimprime snapshot`, async () => {
+    const f = await fixture();
+    assert.equal(isImpoundDocumentType(type), true);
+    const m08 = await createMemoryProcessDocumentService().issue(f.actor, f.id, type, {});
+    const issued = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, type as any, {});
+    const payload = issued.document.payload as any;
+    assert.equal(payload.schemaVersion, 1);
+    assert.deepEqual(payload.sourceAct, { kind: "CUSTODY_PROCESS", id: f.id, version: 7 });
+    assert.equal(payload.documentFields.process.vehiclePlate, m08.process.vehiclePlate);
+    const { issuedAt: _snapshotTime, ...snapshotFields } = payload.documentFields;
+    const { issuedAt: _sourceTime, ...sourceFields } = m08;
+    assert.deepEqual(snapshotFields, {
+      ...sourceFields,
+      print: { ...sourceFields.print, letterhead: { ...sourceFields.print.letterhead, logoAttachmentId: null } },
+    });
+    assert.deepEqual(payload.documentFields.process, m08.process);
+    assert.deepEqual(payload.documentFields.release, m08.release);
+    assert.equal(payload.documentFields.party, null);
+    assert.equal(issued.print.withPersonalData, false);
+    assert.equal(issued.print.versionedDocumentId, issued.document.id);
+    assert.equal(f.repo.countDocumentVersionsForTests(), 1);
+    assert.equal(f.repo.countPrintsForTests(), 1);
+    getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...f.source, vehiclePlate: "SYN1B02", status: "CLOSED" });
+    const reprint = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, type as any, { documentId: issued.document.documentId });
+    assert.deepEqual(reprint.document.payload, issued.document.payload);
+    assert.equal(f.repo.countDocumentVersionsForTests(), 1);
+    assert.equal(f.repo.countPrintsForTests(), 2);
+  });
+  test(`T-12B ${type}: estado recusado por M08 não grava impressão nem snapshot`, async () => {
+    const f = await fixture("CLOSED");
+    await assert.rejects(f.service.issueAndRegisterDocumentPrint(f.actor, f.id, type as any, {}), (e: any) => e.statusCode === 409);
+    assert.equal(f.repo.countDocumentVersionsForTests(), 0);
+    assert.equal(f.repo.countPrintsForTests(), 0);
+  });
+}
+
+// O serviço real tem de validar a estrutura de saída da fonte ANTES de qualquer escrita.
+test("T-12B-06: segredo aninhado na fonte é recusado sem gravar snapshot ou impressão", async () => {
+  const f = await fixture();
+  const original = f.repo.runInTransaction.bind(f.repo);
+  (f.repo as any).runInTransaction = (tenantId: string, work: any) => original(tenantId, (tx) => work({
+    ...tx,
+    resolveExitDocument: async (...args: any[]) => {
+      const result = await (tx.resolveExitDocument as any)(...args);
+      return { ...result, fields: { ...result.fields, nested: [{ token: "segredo-de-teste" }] } };
+    },
+  }));
+  try {
+    await assert.rejects(f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "DRIVER_TERM" as any, {}),
+      (error: any) => error.statusCode === 400 && error.reason === "forbidden_payload_key");
+    assert.equal(f.repo.countDocumentVersionsForTests(), 0);
+    assert.equal(f.repo.countPrintsForTests(), 0);
+  } finally {
+    (f.repo as any).runInTransaction = original;
+  }
+});
+
+test("T-12B atomicidade: falha de impressão reverte snapshot em memória", async () => {
+  const f = await fixture();
+  const original = f.repo.runInTransaction.bind(f.repo);
+  (f.repo as any).runInTransaction = (tenantId: string, work: any) => original(tenantId, (tx) => work({
+    ...tx,
+    createPrint: async () => { throw new Error("falha sintética ao imprimir"); },
+  }));
+  try {
+    await assert.rejects(f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "DRIVER_TERM", {}), /falha sintética/);
+    assert.equal(f.repo.countDocumentVersionsForTests(), 0);
+    assert.equal(f.repo.countPrintsForTests(), 0);
+  } finally { (f.repo as any).runInTransaction = original; }
+});
+
+test("T-12B atomicidade: erro concorrente não desfaz emissão bem-sucedida", async () => {
+  const f = await fixture();
+  const original = f.repo.runInTransaction.bind(f.repo);
+  let started!: () => void;
+  let release!: () => void;
+  const begun = new Promise<void>((resolve) => { started = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let first = true;
+  (f.repo as any).runInTransaction = (tenantId: string, work: any) => {
+    if (!first) return original(tenantId, work);
+    first = false;
+    return original(tenantId, (tx) => work({
+      ...tx,
+      createPrint: async () => { started(); await gate; throw new Error("impressão recusada"); },
+    }));
+  };
+  try {
+    const failed = f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "DRIVER_TERM", {});
+    // Evita rejeição não observada; asserção é aguardada abaixo após liberar a barreira.
+    const failure = assert.rejects(failed, /impressão recusada/);
+    await begun;
+    const succeeded = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "DRIVER_TERM", {});
+    release();
+    await failure;
+    assert.equal(f.repo.countDocumentVersionsForTests(), 1);
+    assert.equal(f.repo.countPrintsForTests(), 1);
+    assert.equal(succeeded.print.versionedDocumentId, succeeded.document.id);
+  } finally { release(); (f.repo as any).runInTransaction = original; }
+});
+
+test("termos M08 não podem ser emitidos pelo POST genérico sem impressão", async () => {
+  const f = await fixture();
+  for (const documentType of ["DRIVER_TERM", "REPAIR_SHOP_TERM"]) {
+    await assert.rejects(f.service.createDocument(f.actor, f.id, { documentType, title: "Injetado", payload: { value: "cliente" } }),
+      (error: any) => error.statusCode === 400 && error.reason === "issue_and_print_required");
+  }
+  assert.equal(f.repo.countDocumentVersionsForTests(), 0);
+  assert.equal(f.repo.countPrintsForTests(), 0);
+});
+
+test("outro tenant não emite nem reimprime os termos do processo", async () => {
+  const f = await fixture();
+  const emitted = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "DRIVER_TERM", {});
+  const other = { ...f.actor, tenantId: randomUUID(), userId: randomUUID() };
+  await assert.rejects(f.service.issueAndRegisterDocumentPrint(other, f.id, "DRIVER_TERM", {}), (e: any) => e.statusCode === 404);
+  await assert.rejects(f.service.issueAndRegisterDocumentPrint(other, f.id, "DRIVER_TERM", { documentId: emitted.document.documentId }), (e: any) => e.statusCode === 404);
+  assert.equal(f.repo.countPrintsForTests(), 1);
+  assert.equal(f.repo.countDocumentVersionsForTests(), 1);
+});
+
+test("T-12B-08: leitura de filial do processo usa o executor transacional", async () => {
+  const f = await fixture();
+  const { buildTransactionalProcessDocumentService } = await import("../src/modules/parties/process-document.service.js");
+  const branchId = randomUUID();
+  const branchRow = { id: branchId, tenant_id: f.tenantId, name: "Filial na transação", code: "F1", kind: "FILIAL", status: "active", letterhead_geometry: "letterhead_70x70_120x70", created_at: new Date(), updated_at: new Date() };
+  let branchReads = 0;
+  const tx = {
+    impoundProcess: { findFirst: async () => ({ id: f.id, tenant_id: f.tenantId, branch_id: branchId, yard_id: f.source.yardId,
+      profile_id: f.source.profileId, vehicle_unidentified: false, vehicle_plate: "SYN0A01", status: "ACTIVE_CUSTODY",
+      entered_at: f.source.enteredAt, origin_authority: "Autoridade de teste", regime_release_requirements: [],
+      custody_seq_head: 7, created_at: f.source.createdAt, updated_at: f.source.updatedAt }) },
+    userAccessScope: { findMany: async () => [{ scope_type: "ORGANIZATION", branch_id: null }] },
+    yard: { findFirst: async () => ({ id: f.source.yardId, tenant_id: f.tenantId, branch_id: branchId,
+      name: "Pátio de teste", address: "Rua de teste", timezone: "America/Sao_Paulo", active: true, created_at: new Date(), updated_at: new Date() }) },
+    branch: { findFirst: async () => { branchReads++; return branchRow; } },
+    tenant: { findFirst: async () => ({ legal_party_id: null }) },
+  };
+  const service = await buildTransactionalProcessDocumentService(tx as any);
+  const result = await service.issue(f.actor, f.id, "DRIVER_TERM", {});
+  assert.equal(result.process.vehiclePlate, "SYN0A01");
+  // Uma leitura enriquece o processo, a outra monta o timbre: ambas devem usar `tx`.
+  assert.equal(branchReads, 2);
+});
+
+test("T-12B-03: termo da oficina congela dados do reparo ativo do M08-06", async () => {
+  const f = await fixture();
+  const { getMemoryReleaseRepositoryForTests } = await import("../src/modules/release/release.service.js");
+  const deadline = new Date("2027-01-20T12:00:00.000Z");
+  await getMemoryReleaseRepositoryForTests().startForRepairDossier({ tenantId: f.tenantId, processId: f.id,
+    expectedStatus: "ACTIVE_CUSTODY", repairDeadline: deadline, recipientName: "Responsável de teste" });
+  const fromM08 = await createMemoryProcessDocumentService().issue(f.actor, f.id, "REPAIR_SHOP_TERM", {});
+  assert.equal(fromM08.release?.kind, "FOR_REPAIR");
+  assert.equal(fromM08.release?.repairDeadline, deadline.toISOString());
+  const printed = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "REPAIR_SHOP_TERM", {});
+  const documentFields = printed.document.payload.documentFields as typeof fromM08;
+  assert.deepEqual(documentFields.release, fromM08.release);
+  assert.equal(documentFields.party, null);
+});
+
+test("reimpressão e leitura negam usuário de outro pátio na mesma organização", async () => {
+  const f = await fixture();
+  const emitted = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "DRIVER_TERM", {});
+  const outside = { ...f.actor, userId: randomUUID() };
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: f.tenantId, userId: outside.userId,
+    actorUserId: outside.userId, scopes: [{ scopeType: "YARD", resourceId: randomUUID() }] });
+  await assert.rejects(f.service.issueAndRegisterDocumentPrint(outside, f.id, "DRIVER_TERM", { documentId: emitted.document.documentId }),
+    (error: any) => error.statusCode === 404);
+  await assert.rejects(f.service.listDocuments(outside, f.id), (error: any) => error.statusCode === 404);
+  await assert.rejects(f.service.getDocument(outside, f.id, emitted.document.documentId), (error: any) => error.statusCode === 404);
+  assert.equal(f.repo.countPrintsForTests(), 1);
+});
+
+test("T-12B-01: vistoria de entrada concluída gera retrato exato e reimpressão congelada", async () => {
+  const f = await fixture();
+  f.actor.permissions = ["impound:read", "impound:inspect", "screen:patios:termos:imprimir"];
+  const impound = await completeEntry(f);
+  const issued = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "ENTRY_INSPECTION_TERM" as any, {});
+  const payload = issued.document.payload as any;
+  assert.equal(payload.sourceAct.version, 1);
+  assert.equal(payload.issuerDisplayLabel, "Operador sintético");
+  assert.equal(payload.documentFields.observations, "Registro original");
+  assert.equal(payload.documentFields.photos[0].position, "FRONT");
+  const print = payload.documentFields.print;
+  assert.equal(print.title, "CHECKLIST DE ENTRADA DO VEÍCULO");
+  assert.equal(print.paper, "A4");
+  assert.equal(print.pages, 2);
+  assert.deepEqual(print.header.logoPosition, { x: 20, y: 15, width: 70, height: 70 });
+  assert.deepEqual(print.photos.map(({ position, page }: { position: string; page: number }) => [position, page]), [
+    ["FRONT", 1], ["REAR", 1], ["RIGHT", 2], ["LEFT", 2], ["CHASSIS_ID", 2], ["ENGINE", 2],
+    ["ADDITIONAL_01", 2], ["ADDITIONAL_02", 2], ["ADDITIONAL_03", 2], ["ADDITIONAL_04", 2], ["ADDITIONAL_05", 2],
+  ]);
+  assert.equal(print.photos[0].attachmentId, payload.documentFields.photos[0].attachmentId);
+  assert.equal(print.vehicle.title, "Dados do Veículo");
+  assert.deepEqual(print.vehicle.fields.map(({ label }: { label: string }) => label), [
+    "Origem", "Motorista", "Data", "Hora", "Plataforma", "Condutor", "Tipo", "Contato", "Ano", "Cor",
+    "Marca", "Modelo", "Chassi", "Km", "DRV", "Placa", "Renavam", "Destino", "Motivo",
+  ]);
+  assert.equal(print.vehicle.fields[15].value, "SYN0A01");
+  assert.equal(print.vehicle.fields[2].value, "05/12/2026");
+  assert.equal(print.vehicle.fields[3].value, "09:00");
+  assert.equal(print.inspection.title, "Dados da Vistoria");
+  assert.deepEqual(print.signatures.map(({ label }: { label: string }) => label), [
+    "Assinatura do Vistoriador", "Assinatura do Condutor",
+  ]);
+  await impound.correctInspection(f.actor, f.id, { reason: "Correção de conferência", expected_version: 1, observations: "Registro corrigido" });
+  const reprint = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "ENTRY_INSPECTION_TERM" as any, { documentId: issued.document.documentId });
+  assert.deepEqual(reprint.document.payload, payload);
+  const newer = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "ENTRY_INSPECTION_TERM" as any, {});
+  assert.equal((newer.document.payload as any).sourceAct.version, 2);
+  assert.equal((newer.document.payload as any).documentFields.observations, "Registro corrigido");
+});
+
+test("T-12B-01: vistoria de entrada não concluída não grava termo nem impressão", async () => {
+  const f = await fixture();
+  f.actor.permissions = ["impound:read", "impound:inspect", "screen:patios:termos:imprimir"];
+  const { createMemoryImpoundService } = await import("../src/modules/impound/impound.service.js");
+  await createMemoryImpoundService().saveInspection(f.actor, f.id, { observations: "Rascunho sem conclusão" });
+  await assert.rejects(f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "ENTRY_INSPECTION_TERM" as any, {}), (e: any) => e.statusCode === 409);
+  assert.equal(f.repo.countDocumentVersionsForTests(), 0);
+  assert.equal(f.repo.countPrintsForTests(), 0);
+});
+
+
+async function completeEntry(f: Awaited<ReturnType<typeof fixture>>) {
+  const { createMemoryImpoundService } = await import("../src/modules/impound/impound.service.js");
+  const { seedInspectionPhoto } = await import("./helpers/impound-photo-seed.js");
+  const impound = createMemoryImpoundService();
+  getMemoryImpoundRepositoryForTests().setProfileRequiredSetsForTests(f.tenantId, f.source.profileId, ["FRONT"]);
+  await impound.saveInspection(f.actor, f.id, { inspected_at: "2026-12-10T12:00:00Z", agent_name: "Agente teste", bodywork_state: "Regular", paint_state: "Boa", tires_state: "Bons", internal_objects: "Macaco", missing_equipment: "Nenhum", observations: "Registro original", signer_name: "Pessoa sintética", signature_status: "ABSENT" });
+  await seedInspectionPhoto(f.actor, f.id, "FRONT");
+  await impound.completeInspection(f.actor, f.id);
+  return impound;
+}
+
+test("T-12B-07: detalhe e reimpressão exigem tela e vistoria; listagem não expõe conteúdo", async () => {
+  const f = await fixture();
+  f.actor.permissions = ["impound:read", "impound:inspect", "screen:patios:termos:imprimir"];
+  await completeEntry(f);
+  const issued = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "ENTRY_INSPECTION_TERM", {});
+  const { toImpoundDocumentListDto, toImpoundDocumentVersionsDto } = await import("../src/modules/impound/impound.document.dto.js");
+  const documents = await f.service.listDocuments(f.actor, f.id);
+  const versions = await f.service.listDocumentVersions(f.actor, f.id, issued.document.documentId);
+  assert.equal(toImpoundDocumentListDto(documents).items[0]?.payload, null);
+  assert.equal(toImpoundDocumentVersionsDto(versions[0] ?? null, versions).versions[0]?.payload, null);
+  for (const permissions of [["impound:read", "impound:inspect"], ["impound:read", "screen:patios:termos:imprimir"], ["impound:read", "release:process"]]) {
+    const denied = { ...f.actor, permissions } as any;
+    await assert.rejects(f.service.getDocument(denied, f.id, issued.document.documentId), (e: any) => e.statusCode === 403);
+    await assert.rejects(f.service.issueAndRegisterDocumentPrint(denied, f.id, "ENTRY_INSPECTION_TERM", { documentId: issued.document.documentId }), (e: any) => e.statusCode === 403);
+    await assert.rejects(f.service.issueAndRegisterDocumentPrint(denied, f.id, "ENTRY_INSPECTION_TERM", {}), (e: any) => e.statusCode === 403);
+  }
+  assert.equal(f.repo.countDocumentVersionsForTests(), 1);
+  assert.equal(f.repo.countPrintsForTests(), 1);
+});
+
+test("T-12B-08: falha na impressão também desfaz a materialização da versão de vistoria", async () => {
+  const f = await fixture();
+  f.actor.permissions = ["impound:read", "impound:inspect", "screen:patios:termos:imprimir"];
+  await completeEntry(f);
+  const impoundRepo = getMemoryImpoundRepositoryForTests();
+  const original = f.repo.runInTransaction.bind(f.repo);
+  (f.repo as any).runInTransaction = (tenantId: string, work: any) => original(tenantId, (tx) => work({
+    ...tx, createPrint: async () => { throw new Error("impressão recusada"); },
+  }));
+  try {
+    await assert.rejects(f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "ENTRY_INSPECTION_TERM", {}), /impressão recusada/);
+    assert.equal((await impoundRepo.listInspectionVersions(f.tenantId, f.id)).length, 0);
+    assert.equal(f.repo.countDocumentVersionsForTests(), 0);
+    assert.equal(f.repo.countPrintsForTests(), 0);
+  } finally { (f.repo as any).runInTransaction = original; }
+});

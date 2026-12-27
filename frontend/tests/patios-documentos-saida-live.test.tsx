@@ -43,8 +43,11 @@ class ControlledImage {
 
 // Linha do tempo: cada chamada de rede e cada `window.print()`, na ordem em que aconteceram.
 let timeline: string[] = [];
+/** O que estava na folha no instante de cada `window.print()`. */
+let printedSheets: string[] = [];
 (dom.win as unknown as { print: () => void }).print = () => {
   timeline.push("PRINT");
+  printedSheets.push(elements(dom.doc.body, (el) => el.getAttribute("data-exit-folha") !== null).map((el) => text(el)).join("|"));
 };
 
 const React = await import("react");
@@ -132,6 +135,12 @@ type Server = {
   listItems?: unknown[];
   logo?: number;
   payload?: Record<string, unknown>;
+  /** Termos já emitidos, como `GET …/documents` devolve. */
+  issued?: Record<string, unknown>[];
+  /** Respostas do `POST …/issue-and-print`; "network-saved" guarda e perde a resposta. */
+  issue?: (Reply | "network-saved")[];
+  /** Linha que o servidor devolve ao reimprimir, quando a linhagem ganhou versão depois da leitura da tela. */
+  reprint?: Record<string, unknown>;
 };
 let networkGate: Promise<void> | null = null;
 function holdNetwork(): () => void {
@@ -159,23 +168,59 @@ function record(slug: string, id = "print-novo") {
 /** A próxima resposta da fila; a última se repete. */
 const next = (queue: Reply[]) => (queue.length > 1 ? queue.shift()! : queue[0]);
 
+const DOCUMENTS = `/impound-processes/${PID}/documents`;
+let issueBodies: unknown[] = [];
+let issueSeq = 0;
+
+/** Um termo guardado: o retrato traz a placa do dia em que foi emitido. */
+function issuedDocument(documentType: string, documentId: string, plate: string, issuedAt: string) {
+  const documentFields = JSON.parse(JSON.stringify(FIX.casos.exemplo.payload)) as Record<string, any>;
+  documentFields.documentType = documentType;
+  documentFields.process.vehiclePlate = plate;
+  return { id: `linha-${documentId}`, documentId, processId: PID, documentType, version: 1, issuedAt, payload: { schemaVersion: 1, documentFields } };
+}
+
 function installFetch(server: Server) {
   timeline = [];
+  printedSheets = [];
+  issueBodies = [];
   networkGate = null;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const raw = String(input).replace(/^.*\/api\/v1/, "");
-    const path = new URL(`http://x${raw}`).pathname;
-    timeline.push(`${method} ${path}`);
+    const { pathname: path, search } = new URL(`http://x${raw}`);
+    timeline.push(`${method} ${path}${path.endsWith("/logo") ? search : ""}`);
     if (networkGate) await networkGate;
     if (method === "GET" && /^\/branches\/[^/]+\/logo$/.test(path)) {
       if ((server.logo ?? 200) !== 200) return apiError(server.logo!, "logo_error");
+      if (search) return new Response('<svg xmlns="http://www.w3.org/2000/svg"/>', { headers: { "content-type": "image/svg+xml" } });
       return new Response(PNG_BYTES.slice() as BodyInit, { status: 200, headers: { "content-type": "image/png" } });
     }
     if (method === "GET" && path === `${BASE}/prints`) {
       const reply = next(server.list);
       if (reply === "network") throw new TypeError("rede caiu");
       return reply === 200 ? json(200, { data: server.listItems ?? [], meta: { nextBefore: null } }) : apiError(reply, "list_error");
+    }
+    if (method === "GET" && /^\/attachments\/[^/]+\/download$/.test(path)) {
+      return apiError(403, "permission_required");
+    }
+    if (method === "GET" && path === DOCUMENTS) return json(200, { items: server.issued ?? [] });
+    const issueMatch = /\/documents\/([A-Z_]+)\/issue-and-print$/.exec(path);
+    if (method === "POST" && issueMatch) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { documentId?: string };
+      issueBodies.push(body);
+      const reply = next((server.issue ?? [201]) as Reply[]) as Reply | "network-saved";
+      if (reply === "network") throw new TypeError("rede caiu");
+      if (typeof reply === "number" && reply !== 201) return apiError(reply, reply === 409 ? "status_released" : "permission_required");
+      let document = (body.documentId ? server.reprint : undefined) ?? (server.issued ?? []).find((item) => item.documentId === body.documentId);
+      if (!document) {
+        issueSeq += 1;
+        document = issuedDocument(issueMatch[1], `doc-novo-${issueSeq}`, "NOV1A00", "2026-12-20T15:00:00.000Z");
+        server.issued = [...(server.issued ?? []), document];
+      }
+      if (reply === "network-saved") throw new TypeError("rede caiu");
+      const slug = issueMatch[1] === "DRIVER_TERM" ? "driver-term" : "repair-shop-term";
+      return json(201, { data: { document, print: record(slug) } });
     }
     const printMatch = /^\/impound-processes\/[^/]+\/exit-documents\/([a-z-]+)\/prints$/.exec(path);
     if (method === "POST" && printMatch) {
@@ -504,7 +549,7 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   assert.equal(timeline.some((entry) => /\/exit-documents\/[a-z-]+(\/prints)?$/.test(entry) && !entry.endsWith("/exit-documents/prints")), false, "nenhum documento pedido");
   await without.unmount();
 
-  // Com release:process: emite, e a folha abre com a carga do servidor.
+  // TS-1: a liberação habilita emissão e reimpressão de todos os documentos de saída.
   seed(["impound:read", "release:process"]);
   installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
   const withIt = await mount(panelView());
@@ -516,8 +561,195 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   assert.equal(sheets(withIt.container).length, 1, "a folha abriu");
   assert.equal(sheets(withIt.container)[0].getAttribute("data-exit-folha"), "termo-condutor");
   const before = timeline.filter((entry) => entry === `GET ${BASE}/prints`).length;
-  await press(byAria(withIt.container, "Imprimir termo do condutor"), "Imprimir termo do condutor");
-  assert.ok(timeline.includes(`POST ${BASE}/driver-term/prints`), "registrou");
+  await press(byAria(withIt.container, "Emitir e imprimir termo do condutor"), "Emitir e imprimir termo do condutor");
+  assert.ok(timeline.includes(`POST ${DOCUMENTS}/DRIVER_TERM/issue-and-print`), "emitiu e registrou");
   assert.ok(timeline.filter((entry) => entry === `GET ${BASE}/prints`).length > before, "a lista é relida depois do registro");
+  const driverRow = all(withIt.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[1];
+  await press(driverRow, "linha do termo do condutor");
+  assert.ok(buttonByText(withIt.container, "Imprimir de novo"), "release:process habilita a reimpressão do termo");
   await withIt.unmount();
+});
+
+// ================================================ B-LEG-M02-12 ================================================
+
+const TERMOS = [
+  ["DRIVER_TERM", "driver-term", "termo do condutor"],
+  ["REPAIR_SHOP_TERM", "repair-shop-term", "termo da oficina"],
+] as const;
+const VIVA = "ABC1D23"; // a placa do cadastro de hoje, na carga da prévia
+const folhaTexto = (root: MiniDomNode) => sheets(root).map((el) => text(el)).join("|");
+
+test("T-12T-01 emitir imprime o retrato que o servidor guardou, não a prévia", async () => {
+  decodeGate = null;
+  for (const [type, slug, label] of TERMOS) {
+    installFetch({ document: [200], print: [201], list: [200] });
+    const printed: unknown[] = [];
+    const view = await mount(printView(type, (rec) => printed.push(rec)));
+    await settle();
+    assert.match(text(view.container), /Prévia, ainda não emitida/, `${type}: avisa que é prévia`);
+    assert.ok(folhaTexto(view.container).includes(VIVA), `${type}: a prévia tem os dados de hoje`);
+    await press(byAria(view.container, `Emitir e imprimir ${label}`), "Emitir e imprimir");
+    assert.deepEqual(issueBodies, [{}], `${type}: emissão nova, sem dado do cliente`);
+    assert.equal(printedSheets.length, 1, `${type}: imprime uma vez`);
+    assert.ok(printedSheets[0].includes("NOV1A00") && !printedSheets[0].includes(VIVA), `${type}: o papel é o retrato devolvido`);
+    assert.ok(timeline.indexOf(`POST ${DOCUMENTS}/${type}/issue-and-print`) < timeline.indexOf("PRINT"), `${type}: guarda antes de imprimir`);
+    assert.equal(timeline.includes(`POST ${BASE}/${slug}/prints`), false, `${type}: a rota sem retrato não é usada`);
+    assert.equal(printed.length, 1, `${type}: o painel recebe o registro`);
+    assert.match(text(view.container), /Emitido em/, `${type}: passa a mostrar como emitido`);
+    await view.unmount();
+  }
+});
+
+test("T-12T-02 termo já emitido abre e reimprime o retrato, mesmo com o cadastro mudado", async () => {
+  decodeGate = null;
+  for (const [type, slug, label] of TERMOS) {
+    installFetch({ document: [200], print: [201], list: [200], issued: [issuedDocument(type, "doc-1", "ANT1G00", "2026-12-10T15:00:00.000Z"), issuedDocument("RELEASE_RECEIPT", "doc-x", "OUT0000", "2026-12-24T15:00:00.000Z")] });
+    const view = await mount(printView(type));
+    await settle();
+    assert.ok(folhaTexto(view.container).includes("ANT1G00"), `${type}: mostra o emitido`);
+    assert.equal(folhaTexto(view.container).includes(VIVA), false, `${type}: nada do cadastro de hoje`);
+    assert.equal(timeline.includes(`GET ${BASE}/${slug}`), false, `${type}: nem pede os dados de hoje`);
+    await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
+    assert.deepEqual(issueBodies, [{ documentId: "doc-1" }], `${type}: reimprime a emissão existente`);
+    assert.ok(printedSheets.length === 1 && printedSheets[0].includes("ANT1G00"), `${type}: o papel repete o retrato`);
+    await view.unmount();
+  }
+});
+
+test("T-12T-03 emitir de novo guarda outro retrato e o anterior continua disponível", async () => {
+  decodeGate = null;
+  installFetch({ document: [200], print: [201], list: [200], issued: [issuedDocument("DRIVER_TERM", "doc-1", "ANT1G00", "2026-12-10T15:00:00.000Z")] });
+  const view = await mount(printView("DRIVER_TERM"));
+  await settle();
+  await press(byAria(view.container, "Emitir de novo termo do condutor"), "Emitir de novo");
+  assert.deepEqual(issueBodies, [{}], "emissão nova");
+  assert.ok(printedSheets[0].includes("NOV1A00"), "imprime a nova");
+  const [select] = all(view.container, (el) => el.localName === "select");
+  assert.equal(all(select, (el) => el.localName === "option").length, 2, "as duas emissões na escolha");
+  await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: "doc-1" } }));
+  await settle();
+  assert.ok(folhaTexto(view.container).includes("ANT1G00"), "a anterior volta à folha");
+  await press(byAria(view.container, "Imprimir termo do condutor"), "Imprimir a anterior");
+  assert.deepEqual(issueBodies[1], { documentId: "doc-1" });
+  assert.ok(printedSheets[1].includes("ANT1G00"));
+  await view.unmount();
+});
+
+test("T-12T-04 recusa ou falha não imprime; resposta perdida relê antes de oferecer outra emissão", async () => {
+  decodeGate = null;
+  for (const failure of [403, 409] as const) {
+    installFetch({ document: [200], print: [201], list: [200], issue: [failure] });
+    const view = await mount(printView("DRIVER_TERM"));
+    await settle();
+    await press(byAria(view.container, "Emitir e imprimir termo do condutor"), "Emitir");
+    assert.equal(printedSheets.length, 0, `${failure}: não imprime`);
+    assert.match(text(view.container), /O documento não foi impresso\./, `${failure}: avisa`);
+    await view.unmount();
+  }
+  installFetch({ document: [200], print: [201], list: [200], issue: ["network-saved", 201] });
+  const view = await mount(printView("DRIVER_TERM"));
+  await settle();
+  await press(byAria(view.container, "Emitir e imprimir termo do condutor"), "Emitir");
+  assert.equal(printedSheets.length, 0, "sem resposta: não imprime");
+  assert.match(text(view.container), /Emitido em/, "a emissão guardada aparece");
+  await press(byAria(view.container, "Imprimir termo do condutor"), "Imprimir");
+  assert.equal(typeof (issueBodies[1] as { documentId?: string }).documentId, "string", "não nasce uma segunda emissão");
+  await view.unmount();
+});
+
+test("T-12T-09 reimprimir usa o retrato que o servidor devolve, e cada termo aparece uma vez", async () => {
+  decodeGate = null;
+  const first = issuedDocument("DRIVER_TERM", "doc-1", "VEL1A00", "2026-12-18T15:00:00.000Z");
+  const second = { ...issuedDocument("DRIVER_TERM", "doc-1", "VEL2A00", "2026-12-19T15:00:00.000Z"), id: "linha-2", version: 2 };
+  const third = { ...issuedDocument("DRIVER_TERM", "doc-1", "VEL3A00", "2026-12-20T15:00:00.000Z"), id: "linha-3", version: 3 };
+  installFetch({ document: [200], print: [201], list: [200], issued: [first, second], reprint: third });
+  const view = await mount(printView("DRIVER_TERM"));
+  await settle();
+  assert.match(text(sheets(view.container)[0]), /VEL2A00/, "abre com a última versão do termo");
+  assert.equal(all(view.container, (el) => el.localName === "option").length <= 1, true, "um termo só, sem repetir a versão anterior");
+  await press(byAria(view.container, "Imprimir termo do condutor"), "Imprimir");
+  assert.deepEqual(issueBodies, [{ documentId: "doc-1" }]);
+  assert.equal(printedSheets.length, 1);
+  assert.match(printedSheets[0], /VEL3A00/, "o papel traz o retrato devolvido na reimpressão");
+  await view.unmount();
+});
+
+test("T-12T-05 emissão ilegível é erro, nunca os dados de hoje", async () => {
+  const quebrada = issuedDocument("DRIVER_TERM", "doc-1", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  installFetch({ document: [200], print: [201], list: [200], issued: [{ ...quebrada, payload: null } as never] });
+  const view = await mount(printView("DRIVER_TERM"));
+  await settle();
+  assert.equal(sheets(view.container).length, 0, "sem folha");
+  assert.match(text(view.container), /Não foi possível carregar o documento/);
+  assert.equal(timeline.includes(`GET ${BASE}/driver-term`), false, "não troca pelos dados de hoje");
+  await view.unmount();
+});
+
+test("T-JUNTA-02: reabrir e reimprimir os termos usa o anexo guardado após duas trocas de logo", async () => {
+  await act(async () => seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]));
+  decodeGate = null;
+  for (const [type, , label] of TERMOS) {
+    const issued = ["logo-antigo", "logo-segundo", "logo-terceiro"].map((logo, index) => {
+      const doc = issuedDocument(type, `doc-${index}`, "ANT1G00", `2026-12-1${index}T15:00:00.000Z`);
+      Object.assign(doc.payload.documentFields.print.letterhead, { branchId: BRANCH, logoAttachmentId: logo, hasLogo: true });
+      return doc;
+    });
+    installFetch({ document: [200], print: [201], list: [200], issued });
+    const view = await mount(printView(type));
+    try {
+      await settle();
+      assert.ok(timeline.includes(`GET /branches/${BRANCH}/logo?attachmentId=logo-terceiro`), type);
+      const [select] = all(view.container, (el) => el.localName === "select");
+      for (const [id, logo] of [["doc-1", "logo-segundo"], ["doc-0", "logo-antigo"]]) {
+        await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: id } }));
+        await settle();
+        assert.ok(timeline.includes(`GET /branches/${BRANCH}/logo?attachmentId=${logo}`), type);
+        const [image] = all(view.container, (el) => el.getAttribute("data-branch-logo") !== null);
+        assert.match(image?.getAttribute("href") ?? "", /^blob:logo-/, type);
+      }
+      await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
+      assert.deepEqual(issueBodies, [{ documentId: "doc-0" }]);
+      assert.equal(printedSheets.length, 1);
+      assert.equal(timeline.includes(`GET /branches/${BRANCH}/logo`), false);
+      assert.equal(timeline.some((entry) => entry.startsWith("GET /attachments/")), false);
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
+test("T-LOGO-AVISO: falha no logo guardado avisa e permite imprimir os dois termos", async () => {
+  for (const [type, , label] of TERMOS) {
+    const doc = issuedDocument(type, "doc-1", "ANT1G00", "2026-12-10T15:00:00.000Z");
+    Object.assign(doc.payload.documentFields.print.letterhead, { branchId: BRANCH, logoAttachmentId: "logo-antigo", hasLogo: true });
+    installFetch({ document: [200], print: [201], list: [200], issued: [doc], logo: 404 });
+    const view = await mount(printView(type));
+    try {
+      await settle();
+      assert.match(text(view.container), /Não foi possível carregar o logo guardado/);
+      await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
+      assert.equal(printedSheets.length, 1);
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
+test("T-JUNTA-03: retrato antigo sem campo conserva o logo da filial e retrato novo com null sai sem logo", async () => {
+  for (const [type] of TERMOS) {
+    for (const frozen of [false, true]) {
+      const doc = issuedDocument(type, "doc-1", "ANT1G00", "2026-12-10T15:00:00.000Z");
+      Object.assign(doc.payload.documentFields.print.letterhead, { branchId: BRANCH, hasLogo: true },
+        frozen ? { logoAttachmentId: null } : {});
+      installFetch({ document: [200], print: [201], list: [200], issued: [doc] });
+      const view = await mount(printView(type));
+      try {
+        await settle();
+        assert.equal(timeline.includes(`GET /branches/${BRANCH}/logo`), !frozen, type);
+        assert.equal(timeline.some((entry) => entry.startsWith("GET /attachments/")), false);
+      } finally {
+        await view.unmount();
+      }
+    }
+  }
 });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
-import { deriveBusinessDate, deriveCompetencia, parseBusinessDate } from "../src/config/business-time.js";
+import { deriveBusinessDate, deriveCompetencia } from "../src/config/business-time.js";
 import { getMemoryAuctionEventRepositoryForTests } from "../src/modules/auction/auction.service.js";
 import { toManualSettlementReceiptDetailDto } from "../src/modules/charging/charge.dto.js";
 import {
@@ -19,6 +19,7 @@ import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/fina
 import { getMemoryFinancialEntryRepositoryForTests } from "../src/modules/financial-entries/financial-entry.service.js";
 import { getMemoryFinancialPeriodCloseRepositoryForTests, getMemoryFinancialTitleRepositoryForTests } from "../src/modules/financial-titles/financial-title.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
+import { registerOnlineIngressInUnit } from "../src/modules/impound-payments/impound-payment.online-money.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 
 async function world() {
@@ -87,16 +88,17 @@ test("BO11 · balcão recusa estorno de ato on-line antes de escrever", async ()
   const postingDate = deriveBusinessDate(now);
   const competencia = deriveCompetencia(now);
   const paidAt = new Date(now.getTime() - 40 * 86_400_000);
-  const entryDate = parseBusinessDate(postingDate);
   const receipt = await runner.run(tenantId, async (unit) => {
     const locked = await unit.findProcessForUpdate(tenantId, process.id);
     const accrual = await unit.charges.loadAccrualContext(tenantId, process.id);
     assert.ok(locked && accrual);
-    const entry = await unit.fin.entries.create({
-      tenantId, accountId: account.id, amount: 10, currency: "BRL", direction: "in",
-      paymentMethod: "pix", occurredAt: entryDate, competencia, createdBy: actor.userId,
+    const { event } = await registerOnlineIngressInUnit(unit, {
+      tenantId, processId: process.id, paymentIntentId, receiptId,
+      fact: { kind: "capture", providerFactKey: receiptId, grossCents: 1000, occurredAt: paidAt },
+      yardAccountId: account.id, actorUserId: actor.userId, currency: "BRL", paymentMethod: "pix",
+      serviceCents: 1000, resolved: { kind: "open", postingDate, competencia },
     });
-    const result = await postSettlementMoneyInUnit(unit, {
+    const { result } = await postSettlementMoneyInUnit(unit, {
       tenantId, processId: process.id, process: locked, accrual,
       selection: {
         kind: "settlement", coversAll: true, currency: "BRL", totalDueCents: 1000,
@@ -107,13 +109,7 @@ test("BO11 · balcão recusa estorno de ato on-line antes de escrever", async ()
       occurredAt: paidAt, paymentMethod: "pix", clientActionId, requestFingerprint: "a".repeat(64),
       amount: "10.00", amountCents: 1000, titleDescription: "Quitação on-line",
       origin: "online", paymentIntentId, receiptId, actNumber: 1, postingDate,
-      async applyRecordedPayment(title) {
-        const paid = await unit.fin.titles.applyPaymentGuarded({
-          tenantId, financialTitleId: title.id, amount: 10, updatedBy: actor.userId,
-        });
-        assert.equal(paid?.status, "paid");
-        return entry.id;
-      },
+      allocations: [{ moneyEventId: event.id, serviceCents: 1000 }],
     });
     return result.receipt;
   });

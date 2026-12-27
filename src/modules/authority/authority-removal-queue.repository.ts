@@ -12,7 +12,7 @@ import {
   type AuthorityRemovalDetailRow,
   type AuthorityRemovalQueueRow,
 } from "./authority-removal-queue.dto.js";
-import type { JoinedRemovalEntry } from "./authority-removal.types.js";
+import { authorityRemovalReachYards, type JoinedRemovalEntry } from "./authority-removal.types.js";
 import type {
   AuthorityRemovalDetail,
   AuthorityRemovalOptions,
@@ -21,12 +21,15 @@ import type {
   AuthorityRemovalQueuePage,
 } from "./authority-removal-queue.types.js";
 
-// O pátio do pedido OU o do processo da OS dele. Pedido sem pátio nenhum: só quem vê a empresa inteira.
-function buildRemovalYardAccessPredicate(scope: EffectiveUserAccessScope): Prisma.Sql {
+// Mesmo recorte de authorityRemovalReachYards: o pátio explícito do chamado ativo tem precedência.
+export function buildRemovalYardAccessPredicate(scope: EffectiveUserAccessScope): Prisma.Sql {
   if (scope.organizationWide) return Prisma.sql`TRUE`;
   const yardIds = [...scope.yardIds];
   if (yardIds.length === 0) return Prisma.sql`FALSE`;
-  return Prisma.sql`(r.yard_id = ANY(${yardIds}::uuid[]) OR ip.yard_id = ANY(${yardIds}::uuid[]))`; // TRI:m-07
+  return Prisma.sql`(
+    r.yard_id = ANY(${yardIds}::uuid[])
+    OR ((r.yard_id IS NULL OR r.status NOT IN ('OPEN', 'RECEIVED')) AND ip.yard_id = ANY(${yardIds}::uuid[]))
+  )`; // TRI:m-07
 }
 
 // O pedido juntado de OUTRO órgão segue a mesma regra do pedido: o pátio dele, ou a empresa inteira. O que o próprio órgão do
@@ -151,7 +154,7 @@ export class PrismaAuthorityRemovalQueueRepository {
         WHERE r.tenant_id = ${actor.tenantId}::uuid AND r.id = ${callId}::uuid
       `);
       const row = rows.find((item) => {
-        const yards = [item.call_yard_id, item.process_yard_id].filter((id): id is string => id !== null);
+        const yards = authorityRemovalReachYards(item.status, item.call_yard_id, item.process_yard_id);
         return yards.length === 0 ? canAccessScopedResource(reach, {}) : yards.some((yardId) => canAccessScopedResource(reach, { yardId }));
       });
       if (!row) return undefined;

@@ -1,12 +1,13 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { BUSINESS_TIMEZONE, deriveBusinessDate } from "../../../config/business-time.js";
 import { withTenantRls } from "../../../database/rls.js";
+import type { ManualSettlementReceipt } from "../../charging/charge.types.js";
 import type { EffectiveUserAccessScope } from "../../core-saas/access-scope/user-access-scope.js";
 import { resolveLegacyWallClock } from "../../legacy-import/legacy-wall-clock.js";
 import { ReportError } from "../report.types.js";
 import { listHistoricalVehicleBilling } from "./billing-history.repository.js";
 import { buildMonthlySeries, projectMonthlyDailies } from "./billing-monthly.js";
-import { projectBillingPaymentEvents } from "./billing-payment.js";
+import { projectBillingPaymentEvents, type BillingSettlementEvent } from "./billing-payment.js";
 import { formatCents, parseCents, sumCanonicalMoney, type BillingMoneyRow } from "./billing.money.js";
 import type { BillingRow } from "./billing.types.js";
 import type { BillingReportQuery, BillingVehiclesQuery } from "./billing.validators.js";
@@ -202,7 +203,7 @@ async function listCashEvents(
       process: { select: processDetailsSelect },
       lines: {
         ...(serviceCatalogId ? { where: { charge: { service_catalog_id: serviceCatalogId } } } : {}),
-        select: { amount: true, charge: { select: chargeDetailsSelect } },
+        select: { charge_id: true, amount: true, charge: { select: chargeDetailsSelect } },
         orderBy: { id: "asc" },
       },
     },
@@ -212,14 +213,29 @@ async function listCashEvents(
     if (!receipt.lines.length && serviceCatalogId) return [];
     const currency = receiptCurrency(receipt.receipt_snapshot);
     const vehicle = processDetails(receipt.process);
-    const lines = receipt.lines.map((line) => ({
-      processId: receipt.process_id, yardId: receipt.process.yard_id, amount: line.amount.toFixed(2), currency,
-      paidAt: receipt.paid_at, reversalAt: receipt.reversal?.occurred_at ?? null,
-      details: {
-        ...vehicle, ...chargeDetails(line.charge),
-        adjusted: vehicle.adjusted,
-      },
-    }));
+    const snapshot = receipt.receipt_snapshot as unknown as Partial<ManualSettlementReceipt>;
+    const credits = new Map((snapshot.lines ?? [])
+      .filter((line) => line.kind === "ADJUSTMENT" && line.amount.startsWith("-"))
+      .map((line) => [line.chargeId, line]));
+    const lines = receipt.lines.flatMap<BillingSettlementEvent>((line) => {
+      const allocation = {
+        processId: receipt.process_id, yardId: receipt.process.yard_id, amount: line.amount.toFixed(2), currency,
+        paidAt: receipt.paid_at, reversalAt: receipt.reversal?.occurred_at ?? null,
+        details: { ...vehicle, ...chargeDetails(line.charge) },
+      };
+      const credit = credits.get(line.charge_id);
+      return credit ? [allocation, {
+        ...allocation,
+        amount: credit.amount,
+        details: {
+          ...vehicle,
+          description: credit.description ?? null,
+          chargeType: credit.kind,
+          serviceCatalogId: line.charge.service_catalog_id,
+          adjusted: true,
+        },
+      }] : [allocation];
+    });
     if (!serviceCatalogId && sumCanonicalMoney(lines).total !== receipt.amount.toFixed(2)) {
       throw new ReportError(409, "BILLING_ALLOCATION_MISMATCH", "billing_allocation_mismatch", "A alocação do recebimento diverge do valor recebido.");
     }

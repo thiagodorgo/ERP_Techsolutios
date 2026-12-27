@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { seedActiveRemovalClassification } from "./helpers/fiscal-classification-fixture.js";
 
 import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
 import { InMemoryFiscalDocumentRepository, type FiscalDocumentLedger, type ReserveFiscalDocumentInput } from "../src/modules/fiscal/fiscal-document.repository.js";
@@ -22,7 +23,7 @@ async function fixture(issuer: NfseIssuerPort, skipDispatch = false) {
     tenantId, processId: randomUUID(), chargeId: randomUUID(), actorId,
     clientActionId: randomUUID(), now: new Date(),
     recipient: { role: "OWNER", partyId: randomUUID() },
-    classification: { id: randomUUID(), serviceCode: "06.04", description: "Remoção", status: "ACTIVE", effectiveFrom: "2020-01-01" },
+    classification: await seedActiveRemovalClassification(tenantId, actorId),
     taxRule: { id: randomUUID(), status: "ACTIVE", approvedBy: actorId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
     issuerSetting: { id: originalIssuerId, issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308" },
   } as unknown as ReserveFiscalDocumentInput);

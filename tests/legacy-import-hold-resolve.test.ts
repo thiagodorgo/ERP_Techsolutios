@@ -7,12 +7,15 @@ import type { LegacyImportIssueRepository, ResolveLegacyImportIssueInput } from 
 import { assertLegacyImportIssueDecision, LegacyImportIssueRepositoryError } from "../src/modules/legacy-import/legacy-import-issues.repository.js";
 import { parseLegacyImportIssueResolution } from "../src/modules/legacy-import/legacy-import-issues.validators.js";
 
+const orgScope = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+const yardBranches = { listYardBranches: async () => [] };
+
 test("B-LEG-M14-06 C2/C5: decisão exige motivo e devolve somente projeção sem payload", async () => {
   const tenantId = randomUUID();
   const actorUserId = randomUUID();
   const issueId = randomUUID();
   const repository = new MemoryIssueRepository(issueId, tenantId);
-  const service = new LegacyImportIssuesService(repository);
+  const service = new LegacyImportIssuesService(repository, orgScope, yardBranches);
 
   await assert.rejects(
     service.resolve(actor(tenantId, actorUserId), issueId, { state: "resolved", resolutionNote: "" }),
@@ -46,7 +49,7 @@ test("B-LEG-M14-06 C4: item blocking aberto impede encerrar o lote", async () =>
   const tenantId = randomUUID();
   const repository = new MemoryIssueRepository(randomUUID(), tenantId);
   repository.openBlocking = 1;
-  const service = new LegacyImportIssuesService(repository);
+  const service = new LegacyImportIssuesService(repository, orgScope, yardBranches);
   await assert.rejects(
     service.assertBatchCanClose(tenantId, randomUUID()),
     (error: unknown) => error instanceof Error && "reason" in error && error.reason === "legacy_import_blocking_issues_open",
@@ -56,7 +59,7 @@ test("B-LEG-M14-06 C4: item blocking aberto impede encerrar o lote", async () =>
 test("B-LEG-M14-06 C4: MONEY_UNEXPLAINED não pode sair do bloqueio por aceite", async () => {
   const tenantId = randomUUID();
   const issueId = randomUUID();
-  const service = new LegacyImportIssuesService(new MemoryIssueRepository(issueId, tenantId, "MONEY_UNEXPLAINED"));
+  const service = new LegacyImportIssuesService(new MemoryIssueRepository(issueId, tenantId, "MONEY_UNEXPLAINED"), orgScope, yardBranches);
   await assert.rejects(
     service.resolve(actor(tenantId, randomUUID()), issueId, {
       state: "accepted",
@@ -71,7 +74,7 @@ test("B-LEG-M14-06 C4: MONEY_UNEXPLAINED não pode sair do bloqueio por aceite",
 test("B-LEG-M14-06 permissões: financeiro lê, mas não decide; leitura exige permissão de tela", async () => {
   const tenantId = randomUUID();
   const issueId = randomUUID();
-  const service = new LegacyImportIssuesService(new MemoryIssueRepository(issueId, tenantId));
+  const service = new LegacyImportIssuesService(new MemoryIssueRepository(issueId, tenantId), orgScope, yardBranches);
   const finance = { tenantId, userId: randomUUID(), roles: ["finance"], permissions: ["legacy_import:read", "legacy_import:read_holds"] } as never;
   await assert.doesNotReject(service.list(finance, {}));
   await assert.rejects(
@@ -90,7 +93,7 @@ test("EM-1130 T-22 (e) serviço lê a chave das claims e mapeia 403/409", async 
   const issueId = randomUUID();
 
   const repository = new MemoryIssueRepository(issueId, tenantId, "M05_E07");
-  const service = new LegacyImportIssuesService(repository);
+  const service = new LegacyImportIssuesService(repository, orgScope, yardBranches);
 
   // Ator só com as chaves genéricas → canReconcilePayouts=false.
   await service.resolve(actor(tenantId, randomUUID()), issueId, { state: "resolved", resolutionNote: "Ok." });

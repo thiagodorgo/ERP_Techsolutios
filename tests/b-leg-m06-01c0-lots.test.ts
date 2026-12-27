@@ -59,7 +59,7 @@ function yReader(branchId: string, yardId: string): UserAccessScopeReader {
   return { listByUserForTenant: async () => [{ scope_type: "BRANCH", branch_id: branchId }, { scope_type: "YARD", yard_id: yardId }] };
 }
 
-test("T-01c0-04 lote do leilão: placa, veículo, tipo, entrada e alertas só no recorte; fora dele, process nulo", async () => {
+test("T-01c0-04 lote do leilão: placa, veículo, tipo, entrada e alertas só nos lotes do recorte", async () => {
   const tenantId = randomUUID();
   const actorId = randomUUID();
   const repo = getMemoryAuctionEventRepositoryForTests();
@@ -116,16 +116,18 @@ test("T-01c0-04 lote do leilão: placa, veículo, tipo, entrada e alertas só no
   await repo.addLot(tenantId, event.event.id, inA2, actorId, "SCRAP", null);
   await repo.addLot(tenantId, event.event.id, outB, actorId, "UNRECOVERABLE", null);
 
-  const service = new AuctionEventService(repo, yReader(branchA, yardA));
+  const service = new AuctionEventService(repo, yReader(branchA, yardA), undefined, undefined, {
+    listYardBranches: async () => [{ yardId: yardA, branchId: branchA }],
+  });
   const actor = { tenantId, userId: actorId, roles: ["manager"], permissions: ["impound:read"] };
   const lots = await service.listLots(actor, event.event.id, { page: "1", limit: "50" });
-  assert.equal(lots.total, 3);
+  assert.equal(lots.total, 2);
 
   const byProcessId = new Map(lots.items.map((item) => [item.lot.processId, item]));
   const rowA1 = byProcessId.get(inA1);
   const rowA2 = byProcessId.get(inA2);
-  const rowB = byProcessId.get(outB);
-  assert.ok(rowA1 && rowA2 && rowB);
+  assert.ok(rowA1 && rowA2);
+  assert.equal(byProcessId.has(outB), false);
 
   assert.equal(rowA1.process_restricted, false);
   assert.deepEqual(rowA1.process && {
@@ -145,9 +147,6 @@ test("T-01c0-04 lote do leilão: placa, veículo, tipo, entrada e alertas só no
   assert.equal(rowA2.process_restricted, false);
   assert.deepEqual(rowA2.process && rowA2.process.restrictionAlerts, []);
   assert.equal(rowA2.process && rowA2.process.vehicleTypeName, "Motocicleta");
-
-  assert.equal(rowB.process, null);
-  assert.equal(rowB.process_restricted, true);
 
   const dtos = lots.items.map(({ lot, process, process_restricted }) => toAuctionLotWithProcessDto(lot, process, process_restricted));
   const json = JSON.stringify(dtos);

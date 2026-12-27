@@ -24,8 +24,9 @@ if (!connectionString) {
   process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
 
   // Falha forçada DENTRO da transação do produto: falha na gravação do chamado desfaz a troca inteira (T-3).
-  const falhar = { chamado: false };
+  const falhar = { chamado: false, aviso: false };
   let falhas = 0;
+  let falhasDeAviso = 0;
   let h: SessaoRealHarness;
   let admin: PrismaClient;
   let AuthorityRemovalQueueService: typeof import("../src/modules/authority/authority-removal-queue.service.js").AuthorityRemovalQueueService;
@@ -47,6 +48,16 @@ if (!connectionString) {
       embrulharCliente: (client) =>
         client.$extends({
           query: {
+            notification: {
+              createManyAndReturn({ args, query }) {
+                const rows = Array.isArray(args.data) ? args.data : [args.data];
+                if (falhar.aviso && rows.some((row) => row.type === "authority.removal_requested")) {
+                  falhasDeAviso += 1;
+                  throw new Error("falha sintética no aviso");
+                }
+                return query(args);
+              },
+            },
             authorityRemovalRequest: {
               updateMany({ args, query }) {
                 if (falhar.chamado && ((args.where as { work_order_id?: unknown } | undefined)?.work_order_id ?? undefined) !== undefined) {
@@ -71,8 +82,18 @@ if (!connectionString) {
     deFora = await patio(outraOrg, await insertFilialSql(admin, outraOrg), "De fora");
     const pessoa = (papel: string, alcance: Alcance) => novaPessoa(h, org, papel, alcance);
     empresa = await pessoa("tenant_admin", "empresa");
-    doNorte = await pessoa("operator", { patios: [norte] });
-    doSul = await pessoa("operator", { patios: [sul] });
+    doNorte = await pessoa("legacy_yard_operator", { patios: [norte] });
+    doSul = await pessoa("legacy_yard_operator", { patios: [sul] });
+    const { ensurePermission } = await import("./helpers/db-permissions.js");
+    for (const key of ["authority_removals:receive", "notifications:read", "notifications:update"]) {
+      const permission = await ensurePermission(admin, key);
+      for (const { userId } of [doNorte, doSul]) {
+        await admin.userPermissionGrant.create({
+          data: { tenant_id: org, user_id: userId, permission_id: permission.id, effect: "allow",
+            reason: "Cenário sintético", created_by: userId, updated_by: userId, starts_at: new Date(0) },
+        });
+      }
+    }
   });
 
   after(async () => {
@@ -127,9 +148,77 @@ if (!connectionString) {
   const naFila = async (quem: Pessoa, chamadoId: string, status = "OPEN") =>
     (await fila(quem, status)).items.some((item) => item.id === chamadoId);
 
+  test("T-6 aviso de abertura acompanha o chamado uma vez, inclusive no contador e no detalhe", async () => {
+    const os = await novaOs({ yard_id: norte });
+    const chamado = await novaChamado(os);
+    const { createRemovalTriageNotice, readRemovalTriageAudience } = await import("../src/modules/authority/authority-removal-triage.notice.js");
+    const { createDefaultNotificationService } = await import("../src/modules/notifications/notification.service.js");
+    const send = createRemovalTriageNotice({ readAudience: readRemovalTriageAudience(h.client), notifications: createDefaultNotificationService });
+    const { credential_id, plate } = await admin.authorityRemovalRequest.update({
+      where: { id: chamado }, data: { address: "Rua sintética da abertura" },
+    });
+    await send({ kind: "created", tenantId: org, credentialId: credential_id, callId: chamado,
+      plate: plate ?? undefined, address: "Rua sintética da abertura", yardIds: [norte], contentYardId: norte, occurredAt: new Date() });
+
+    const service = await createDefaultNotificationService();
+    const actor = ({ userId }: Pessoa) => ({ tenantId: org, userId, permissions: ["notifications:read", "notifications:update"] });
+    const recipients = [actor(doNorte), actor(doSul)];
+    const list = () => Promise.all(recipients.map((who) => service.listMyNotifications(who)));
+    const counts = () => Promise.all(recipients.map((who) => service.countUnread(who)));
+    const before = await list();
+    assert.deepEqual(before.map((items) => items.length), [1, 0]);
+    assert.deepEqual(await counts(), [1, 0]);
+
+    assert.equal((await trocar(empresa, os, sul, norte, "motivo")).status, 200);
+    const after = await list();
+    assert.deepEqual(after.map((items) => items.length), [0, 1]);
+    assert.deepEqual(await counts(), [0, 1]);
+    await assert.rejects(service.markAsRead(recipients[0]!, before[0]![0]!.id), { reason: "notification_not_found" });
+    assert.match(after[1]![0]!.message, /Órgão sintético.*Rua sintética da abertura/);
+    assert.equal(after[1]![0]!.actionUrl, "/patios/pedidos");
+    assert.equal((await trocar(empresa, os, sul, norte, "motivo")).status, 409);
+    assert.equal((await trocar(empresa, os, sul, sul)).status, 200);
+    const rows = await admin.notification.findMany({ where: { tenant_id: org, source_id: chamado, type: "authority.removal_requested" } });
+    assert.equal(rows.filter((row) => row.recipient_user_id === doSul.userId).length, 1);
+    assert.equal(rows.filter((row) => row.recipient_user_id === empresa.userId).length, 1);
+  });
+
+  test("T-7 falha na escrita do aviso desfaz a troca e os avisos da transação", async () => {
+    const os = await novaOs({ yard_id: norte });
+    const chamado = await novaChamado(os);
+    const antes = falhasDeAviso;
+    falhar.aviso = true;
+    try {
+      const { status, body } = await trocar(empresa, os, sul, norte, "motivo");
+      assert.deepEqual([status, body.error?.reason], [400, "invalid_request"]);
+      assert.equal(falhasDeAviso, antes + 1);
+    } finally {
+      falhar.aviso = false;
+    }
+    assert.equal(await patioDaOs(os), norte);
+    assert.deepEqual(await patioDoChamado(chamado), { yard_id: norte, status: "OPEN" });
+    assert.equal(await admin.notification.count({ where: { tenant_id: org, source_id: chamado } }), 0);
+    assert.equal((await eventos(os)).length, 0);
+    assert.equal((await auditorias(os)).length, 0);
+  });
+
   test("T-1 chamado aberto muda junto: na fila do pátio novo e fora da do antigo, com ids no rastro", async () => {
     const os = await novaOs({ yard_id: norte });
     const chamado = await novaChamado(os, { yardId: norte, status: "OPEN" });
+    const { plate } = await admin.authorityRemovalRequest.findUniqueOrThrow({ where: { id: chamado }, select: { plate: true } });
+    const catalog = await admin.serviceCatalog.create({ data: { tenant_id: org, name: "Diária sintética" } });
+    const profile = await admin.jurisdictionProfile.create({
+      data: { tenant_id: org, name: "Perfil sintético", scope: "PUBLIC_AGREEMENT", release_requirements: [], daily_service_catalog_id: catalog.id },
+    });
+    const process = await admin.impoundProcess.create({
+      data: {
+        tenant_id: org, profile_id: profile.id, service_order_id: os, yard_id: norte, origin_authority: "Órgão sintético",
+        vehicle_plate: plate, vehicle_model: "Modelo sintético", vehicle_color: "Azul", owner_name: "Titular sintético",
+        regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30,
+        regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H",
+        regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+      },
+    });
     assert.equal(await naFila(doNorte, chamado), true, "antes: o pátio antigo vê");
     assert.equal(await naFila(doSul, chamado), false, "antes: o pátio novo não vê");
 
@@ -140,13 +229,27 @@ if (!connectionString) {
     assert.equal(await patioDaOs(os), sul);
     assert.equal(await naFila(doNorte, chamado), false, "depois: o pátio antigo deixou de ver");
     assert.equal(await naFila(doSul, chamado), true, "depois: o pátio novo vê");
+    assert.equal((await admin.impoundProcess.findUniqueOrThrow({ where: { id: process.id } })).yard_id, norte);
+    for (const suffix of ["", "/handoff", "/options"]) {
+      const route = `/authority-removals/${chamado}${suffix}`;
+      assert.equal((await chamar(doNorte, "GET", route)).status, 404, route);
+      assert.equal((await chamar(doSul, "GET", route)).status, 200, route);
+    }
+    assert.equal((await chamar(doNorte, "POST", `/authority-removals/${chamado}/receive`)).status, 404);
 
     const [evento] = await eventos(os);
-    assert.deepEqual(evento!.metadata, { fromYardId: norte, toYardId: sul, reason: "motivo", removalCallIds: [chamado] });
+    assert.deepEqual(evento!.metadata, {
+      fromYardId: norte,
+      toYardId: sul,
+      reason: "motivo",
+      removalCallIds: [chamado],
+      removalCallYardChanges: [{ id: chamado, fromYardId: norte, toYardId: sul }],
+    });
     const [auditoria] = await auditorias(os);
     const metadata = JSON.stringify(auditoria!.metadata);
     assert.ok(metadata.includes(chamado), "a auditoria leva o id nosso do chamado");
-    assert.ok(metadata.includes(norte) && metadata.includes(sul));
+    assert.deepEqual((auditoria!.metadata as { removalCallYardChanges?: unknown }).removalCallYardChanges,
+      [{ id: chamado, fromYardId: norte, toYardId: sul }]);
     assert.ok(!metadata.includes("motivo"), "a auditoria não leva o texto do motivo");
   });
 
@@ -157,6 +260,13 @@ if (!connectionString) {
     assert.equal(r.status, 200);
     assert.deepEqual(await patioDoChamado(chamado), { yard_id: sul, status: "OPEN" });
     assert.equal(await naFila(doSul, chamado), true);
+    const [evento] = await eventos(os);
+    assert.deepEqual(evento!.metadata, {
+      fromYardId: null,
+      toYardId: sul,
+      removalCallIds: [chamado],
+      removalCallYardChanges: [{ id: chamado, fromYardId: norte, toYardId: sul }],
+    });
   });
 
   test("T-2 encerrado não muda; RECEIVED muda (está no ciclo da fila)", async () => {
@@ -165,6 +275,7 @@ if (!connectionString) {
       const chamado = await novaChamado(os, { yardId: norte, status: encerrado });
       assert.equal((await trocar(empresa, os, sul, norte, "motivo")).status, 200);
       assert.deepEqual(await patioDoChamado(chamado), { yard_id: norte, status: encerrado }, encerrado);
+      assert.equal(await admin.notification.count({ where: { tenant_id: org, source_id: chamado } }), 0, encerrado);
     }
     const os = await novaOs({ yard_id: norte });
     const recebido = await novaChamado(os, { yardId: norte, status: "RECEIVED" });
@@ -199,6 +310,14 @@ if (!connectionString) {
     assert.equal((await trocar(empresa, os, sul, norte, "motivo")).status, 200);
 
     assert.deepEqual(await patioDoChamado(chamadoOutra), { yard_id: deFora, status: "OPEN" }, "chamado de outra organização intacto");
+  });
+
+  test("T-4b OS sem chamado troca de pátio com a trilha habitual", async () => {
+    const os = await novaOs({ yard_id: norte });
+    assert.equal((await trocar(empresa, os, sul, norte, "motivo")).status, 200);
+    assert.equal(await patioDaOs(os), sul);
+    const [evento] = await eventos(os);
+    assert.deepEqual(evento!.metadata, { fromYardId: norte, toYardId: sul, reason: "motivo" });
   });
 
   test("T-5 trocar e atender o chamado ao mesmo tempo: sem impasse, estado final coerente (10 voltas com barreira)", { timeout: 180_000 }, async () => {

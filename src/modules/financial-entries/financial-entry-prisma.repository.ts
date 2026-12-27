@@ -286,7 +286,12 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
       where: { tenant_id: tenantId, entry_id: entryId },
       select: { id: true },
     });
-    return settlement !== null;
+    if (settlement !== null) return true;
+    const onlineEvent = await this.client.impoundPaymentMoneyEvent.findFirst({
+      where: { tenant_id: tenantId, entry_id: entryId },
+      select: { id: true },
+    });
+    return onlineEvent !== null;
   }
 
   // B-O6R-02 F4 — SELECT ... FOR UPDATE do lançamento (na transação corrente): o 2º estorno do mesmo

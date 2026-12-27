@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "F19-fiscal-open-occupancy",
+  "reason": "Registra o contador fiscal derivado no censo de tabelas públicas tenant-scoped com FORCE RLS.",
+  "decisionRef": "prisma/migrations/20270105140500_f19_fiscal_open_occupancy/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "fiscal_open_occupancy" }
+  ]
+}

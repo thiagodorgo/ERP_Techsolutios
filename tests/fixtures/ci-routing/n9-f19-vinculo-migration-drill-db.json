@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-f19-vinculo-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Executa a migração F19 em esquema descartável e mede rollback, legado, índices, FKs e política."
+}

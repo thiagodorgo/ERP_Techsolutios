@@ -141,15 +141,15 @@ test("T-F05b-DB: lista usa o alcance persistido e a inclusão relê a concessão
       });
       return { status: response.status, body: await response.json() };
     };
-    for (const response of [
-      await request(globalEventId, `eligible?process_id=${own.id}`),
-      await request(globalEventId, `eligible?process_id=${foreign.id}`),
-      await request(eventId, "lots", { process_id: own.id }),
-      await request(eventId, "lots", { process_ids: [own.id, foreign.id] }),
-    ]) {
-      assert.equal(response.status, 403, JSON.stringify(response.body));
-      assert.equal(response.body.error.reason, "area_needs_whole_company");
-    }
+    const ownPage = await request(globalEventId, `eligible?process_id=${own.id}`);
+    assert.equal(ownPage.status, 200, JSON.stringify(ownPage.body));
+    assert.equal(ownPage.body.total, 1);
+    const otherPage = await request(globalEventId, `eligible?process_id=${foreign.id}`);
+    assert.equal(otherPage.status, 200, JSON.stringify(otherPage.body));
+    assert.equal(otherPage.body.total, 0);
+    const mixed = await request(eventId, "lots", { process_ids: [own.id, foreign.id] });
+    assert.equal(mixed.status, 404, JSON.stringify(mixed.body));
+    assert.equal(mixed.body.error.reason, "process_not_found");
     assert.equal((await repository.listLots(tenantId, eventId, 0, 10)).total, 0);
 
     await setScope({ scope_type: "ORGANIZATION", branch_id: null, yard_id: null });

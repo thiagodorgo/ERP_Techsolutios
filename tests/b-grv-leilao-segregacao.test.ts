@@ -2,6 +2,7 @@
 // para processo em lote ativo daquele evento. Suíte em memória: serviço e rotas HTTP. A corrida, o RLS e a atomicidade
 // real estão em b-grv-leilao-segregacao-db.test.ts.
 
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -97,7 +98,7 @@ async function lotted(ctx: Ctx, who: AuctionActorContext): Promise<void> {
   await auction.lotForAuction(who, ctx.processId, { round_number: 1 });
 }
 
-const sale = (round = 1) => ({ round_number: round, sold_amount: "1.00", winner_ref: "ARREMATANTE-1", sale_note_reference: "NOTA-1" });
+const sale = (round = 1) => ({ round_number: round, auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sold_amount: "1.00", winner_ref: "ARREMATANTE-1", sale_note_reference: "NOTA-1" });
 const confirm = (round = 1) => ({ round_number: round, payment_confirmed: true });
 
 async function auctioned(who: AuctionActorContext): Promise<Ctx> {
@@ -109,7 +110,7 @@ async function auctioned(who: AuctionActorContext): Promise<Ctx> {
 
 async function newEvent(who: AuctionActorContext, name = "Certame"): Promise<string> {
   const created = await getMemoryAuctionEventRepositoryForTests().create(who.tenantId, who.userId, randomUUID(), {
-    branchId: null, name, auctionOn: new Date("2027-01-20T03:00:00.000Z"), edictOn: null, classification: "CONSERVED", legacyClassificationLabel: null,
+    branchId: null, name, auctionOn: new Date(localDateStr(new Date(), "America/Sao_Paulo")), edictOn: null, classification: "CONSERVED", legacyClassificationLabel: null,
   });
   return created.event.id;
 }

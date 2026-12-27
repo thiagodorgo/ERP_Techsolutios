@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-aviso-lote-quitado-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere destinatário, alcance de pátio, despacho entregue e isolamento por organização com os repositórios Prisma reais."
+}

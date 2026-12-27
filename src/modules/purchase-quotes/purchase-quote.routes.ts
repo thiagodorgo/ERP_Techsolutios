@@ -1,4 +1,7 @@
-import { Router, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
+
+import { purchaseQuoteShareIpHash } from "../auth/services/anonymous-login.service.js";
+import { InMemoryTokenBucketStore, TokenBucket } from "../portal-shared/token-bucket.js";
 
 import {
   createPersistentRbacContextMiddleware,
@@ -6,7 +9,7 @@ import {
 } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
-import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { PurchaseQuoteController, type PurchaseQuoteServiceResolver } from "./purchase-quote.controller.js";
 import { createDefaultPurchaseQuoteService } from "./purchase-quote.service.js";
 import { PURCHASE_QUOTE_PERMISSIONS } from "./purchase-quote.types.js";
@@ -78,6 +81,62 @@ export function createPurchaseQuoteRouter(options: PurchaseQuoteRouterOptions = 
     }),
   );
 
+  router.post(
+    "/purchase-quotes/:quoteId/share",
+    requirePermission(PURCHASE_QUOTE_PERMISSIONS.share),
+    handleAsyncRoute(async (request, response) => {
+      response.set("Cache-Control", "no-store");
+      sendResult(response, await controller.share(request));
+    }),
+  );
+
+  router.post(
+    "/purchase-quotes/:quoteId/share/revoke",
+    requirePermission(PURCHASE_QUOTE_PERMISSIONS.share),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.revokeShare(request));
+    }),
+  );
+
+  return router;
+}
+
+const SHARE_NOT_FOUND = { error: { code: "PURCHASE_QUOTE_SHARE_NOT_FOUND", reason: "not_found", message: "Link de cotação não encontrado." } };
+
+// Montado ANTES do logger, autenticadores e gate de módulos: o token no path nunca chega a eles.
+// Também captura erros locais (inclusive URI malformada), sem repassar o path ou erro ao logger global.
+export function createPublicPurchaseQuoteShareRouter(resolveService: PurchaseQuoteServiceResolver = createDefaultPurchaseQuoteService): Router {
+  const router = Router();
+  const bucket = new TokenBucket(new InMemoryTokenBucketStore(), { capacity: 30, refillTokens: 30, refillIntervalMs: 5 * 60 * 1000 });
+  router.use((request, response, next) => {
+    response.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+    const ip = request.socket.remoteAddress ?? "unknown";
+    const remoteHash = purchaseQuoteShareIpHash(ip);
+    response.locals.shareRemoteHash = remoteHash;
+    const now = Date.now();
+    if (!bucket.wouldAllow(remoteHash, now)) {
+      response.status(429).json({ error: { code: "RATE_LIMITED", message: "Muitas tentativas. Tente novamente mais tarde." } });
+      return;
+    }
+    bucket.consume(remoteHash, now);
+    // HEAD é sondagem, não deve consumir o link.
+    if (request.method === "HEAD") { response.status(404).end(); return; }
+    next();
+  });
+  router.get("/:token", async (request, response) => {
+    try {
+      const token = readRouteParam(request.params.token);
+      const snapshot = await (await resolveService()).consumeShare(token, response.locals.shareRemoteHash as string);
+      if (!snapshot) { response.status(404).json(SHARE_NOT_FOUND); return; }
+      response.status(200).json({ data: snapshot });
+    } catch {
+      response.status(500).json({ error: { code: "INTERNAL_SERVER_ERROR", reason: "unknown_error", message: "Unexpected error." } });
+    }
+  });
+  router.use((_request, response) => { response.status(404).json(SHARE_NOT_FOUND); });
+  router.use((_error: unknown, _request: Request, response: Response, _next: NextFunction) => {
+    response.status(404).json(SHARE_NOT_FOUND);
+  });
   return router;
 }
 

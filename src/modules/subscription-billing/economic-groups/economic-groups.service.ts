@@ -28,6 +28,8 @@ import {
   tenantInAnotherGroup,
   type GroupManagerSummary,
   type MembershipAuditEvent,
+  type MembershipChanges,
+  type MembershipReplacement,
   type OpenMembershipRecord,
 } from "./economic-groups.repository.js";
 import {
@@ -35,6 +37,7 @@ import {
   assertNotBeforeToday,
   isMemberOn,
   MembershipRuleError,
+  type MemberRow,
   overlaps,
   todayBusinessDate,
 } from "./membership.rules.js";
@@ -83,7 +86,11 @@ export type GroupMemberView = {
   readonly scheduled: boolean;
 };
 
-export type GroupDetail = GroupView & { readonly members: readonly GroupMemberView[]; readonly manager: GroupManagerSummary | null };
+export type GroupDetail = GroupView & {
+  readonly members: readonly GroupMemberView[];
+  readonly manager: GroupManagerSummary | null;
+  readonly managerAccessPending: boolean;
+};
 
 export type PutMembersInput = {
   readonly tenantIds: readonly string[];
@@ -118,7 +125,7 @@ export class EconomicGroupsService {
     readonly notes?: string | null;
     readonly actorId: string | null;
     readonly tenantIds?: readonly string[];
-  }): Promise<GroupView> {
+  }) {
     const tenantIds = [...new Set(input.tenantIds ?? [])];
     if (tenantIds.length === 0) {
       throw new SubscriptionBillingError(422, "SUBSCRIPTION_BILLING_INVALID", "first_organization_required", "Informe a primeira organização do grupo.");
@@ -130,12 +137,17 @@ export class EconomicGroupsService {
       const group = await this.repository.createGroupWithManager({
         name, notes: normalizeNotes(input.notes), createdBy: input.actorId, tenantIds, today,
       });
-      return { ...viewOf(group, [], today), memberCount: tenantIds.length };
+      return { ...viewOf(group, [], today), memberCount: tenantIds.length, managerId: group.managerId };
     } catch (error) {
       if (error instanceof MembershipConflictError) throw membershipConflict();
       if (error instanceof MembershipRangeError) throw rangeInvalid();
       throw translateGroupError(error);
     }
+  }
+
+  async completeInitialManagerAccess(groupId: string, managerId?: string) {
+    if (!managerId || !this.repository.completeInitialManagerAccess) return { access: [] };
+    return this.repository.completeInitialManagerAccess(groupId, managerId, todayBusinessDate(this.clock()));
   }
 
   async assertNameAvailable(name: string): Promise<void> {
@@ -144,13 +156,13 @@ export class EconomicGroupsService {
     if (groups.some((group) => groupNameKey(group.name) === key)) throw translateGroupError(new GroupNameTakenError());
   }
 
-  async nominateIfFirst(tenantId: string, userId: string, actorUserId: string): Promise<void> {
+  async nominateIfFirst(tenantId: string, userId: string, actorUserId: string) {
     const today = todayBusinessDate(this.clock());
     const memberships = await this.repository.listMembershipsOfTenants([tenantId]);
     const current = memberships.find((row) => isMemberOn(row, today));
     if (!current) return;
     try {
-      await this.repository.nominateIfFirst(current.groupId, today, { tenantId, userId }, actorUserId);
+      return this.repository.nominateIfFirst(current.groupId, today, { tenantId, userId }, actorUserId);
     } catch (error) {
       throw translateGroupError(error);
     }
@@ -168,6 +180,7 @@ export class EconomicGroupsService {
     return {
       ...viewOf(group, memberships, today),
       manager: await this.repository.getManagerSummary(groupId, today),
+      managerAccessPending: await this.repository.getManagerAccessPending?.(groupId, today) ?? false,
       members: members.map((row) => ({
         tenantId: row.tenantId,
         tenantName: names.get(row.tenantId) ?? null,
@@ -261,33 +274,12 @@ export class EconomicGroupsService {
     try {
       assertNotBeforeToday(validFrom, today);
       const memberships = await this.allMemberships();
-      const wanted = new Set(desired);
-      const inGroup = memberships.filter((row) => row.groupId === group.id && overlaps(row, validFrom));
-
-      // Quem sai: o vínculo deste grupo que ainda vale em `validFrom` ou depois fecha em `validFrom` (P9).
-      const closes: CloseMembershipRecord[] = [];
-      for (const row of inGroup.filter((r) => !wanted.has(r.tenantId))) {
-        assertCanClose(row, validFrom);
-        closes.push({ tenantId: row.tenantId, membershipId: row.id, validTo: validFrom, closedBy: input.actorId });
-      }
-
-      // Quem entra: só se NENHUM vínculo dele em outro grupo cruzar `[validFrom, ∞)`, inclusive os fechados no futuro.
-      const entering = desired.filter((tenantId) => !inGroup.some((row) => row.tenantId === tenantId && row.validTo === null));
-      const inAnotherGroup = entering.filter((tenantId) =>
-        memberships.some((row) => row.tenantId === tenantId && row.groupId !== group.id && overlaps(row, validFrom)),
-      );
-      if (inAnotherGroup.length > 0) throw tenantInAnotherGroup(inAnotherGroup);
-      const opens: OpenMembershipRecord[] = entering.map((tenantId) => ({
-        tenantId,
-        groupId: group.id,
-        // Já é membro com saída agendada: o vínculo continua a partir da saída, sem buraco e sem cruzar (leitura do dev).
-        validFrom: continuationStart(inGroup, tenantId) ?? validFrom,
-        createdBy: input.actorId,
-      }));
-
-      if (closes.length > 0 || opens.length > 0) {
-        await this.repository.applyMembershipChanges({ closes, opens, audit: this.auditOf(group.id, closes, opens, input.actorId) });
-      }
+      const replacement: MembershipReplacement = {
+        groupId: group.id, tenantIds: desired, validFrom, today, actorId: input.actorId,
+        auditFor: (closes, opens) => this.auditOf(group.id, closes, opens, input.actorId),
+      };
+      const { closes, opens } = planMembershipReplacement(memberships, replacement);
+      await this.repository.applyMembershipChanges({ closes, opens, audit: replacement.auditFor(closes, opens), replacement });
     } catch (error) {
       if (error instanceof MembershipConflictError) throw membershipConflict();
       if (error instanceof MembershipRangeError) throw rangeInvalid();
@@ -376,8 +368,39 @@ export class EconomicGroupsService {
   }
 }
 
+export function planMembershipReplacement(
+  memberships: readonly (MemberRow & { readonly id: string })[],
+  { groupId, tenantIds: desired, validFrom, actorId }: MembershipReplacement,
+): Pick<MembershipChanges, "closes" | "opens"> {
+  const wanted = new Set(desired);
+  const inGroup = memberships.filter((row) => row.groupId === groupId && overlaps(row, validFrom));
+
+  // Quem sai: o vínculo deste grupo que ainda vale em `validFrom` ou depois fecha em `validFrom` (P9).
+  const closes: CloseMembershipRecord[] = [];
+  for (const row of inGroup.filter((r) => !wanted.has(r.tenantId))) {
+    assertCanClose(row, validFrom);
+    closes.push({ tenantId: row.tenantId, membershipId: row.id, validTo: validFrom, closedBy: actorId });
+  }
+
+  // Quem entra: só se NENHUM vínculo dele em outro grupo cruzar `[validFrom, ∞)`, inclusive os fechados no futuro.
+  const entering = desired.filter((tenantId) => !inGroup.some((row) => row.tenantId === tenantId && row.validTo === null));
+  const inAnotherGroup = entering.filter((tenantId) =>
+    memberships.some((row) => row.tenantId === tenantId && row.groupId !== groupId && overlaps(row, validFrom)),
+  );
+  if (inAnotherGroup.length > 0) throw tenantInAnotherGroup(inAnotherGroup);
+  const opens: OpenMembershipRecord[] = entering.map((tenantId) => ({
+    tenantId,
+    groupId,
+    // Já é membro com saída agendada: o vínculo continua a partir da saída, sem buraco e sem cruzar (leitura do dev).
+    validFrom: continuationStart(inGroup, tenantId) ?? validFrom,
+    createdBy: actorId,
+  }));
+
+  return { closes, opens };
+}
+
 /** O vínculo deste grupo que termina no futuro (saída agendada): o novo começa no fim dele. */
-function continuationStart(inGroup: readonly EconomicGroupMembership[], tenantId: string): string | null {
+function continuationStart(inGroup: readonly MemberRow[], tenantId: string): string | null {
   const scheduledExit = inGroup.find((row) => row.tenantId === tenantId && row.validTo !== null);
   return scheduledExit?.validTo ?? null;
 }

@@ -1175,12 +1175,15 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: input.to } }, this.transfers); // renajud transition prisma
     if (locked.status === "JUDICIAL_HOLD") await this.assertNoActiveExitHold(input.tenantId, input.processId);
+    const enteredAt = input.setEnteredAt && !locked.entered_at
+      ? (locked.declared_entered_at ?? await this.arrivalEnteredAt(input.tenantId, input.processId, input.event.occurredAt))
+      : undefined;
     await this.client.impoundProcess.update({
       where: { id: input.processId },
       data: compact({
         status: input.to,
-        entered_at: input.setEnteredAt && !locked.entered_at ? (locked.declared_entered_at ?? input.event.occurredAt) : undefined,
-        frozen_at: input.setFrozenAt ? input.event.occurredAt : undefined,
+        entered_at: enteredAt,
+        frozen_at: input.setFrozenAt ? input.freezeAt ?? input.event.occurredAt : undefined,
         seal_number: input.sealNumber,
       }),
     });
@@ -1211,6 +1214,17 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       });
     }
     return current;
+  }
+
+  /** Sem data declarada, a entrada é a chegada. No retorno, nunca antes do dia seguinte à saída: aquele dia a origem já cobrou. */
+  private async arrivalEnteredAt(tenantId: string, processId: string, arrivalAt: Date): Promise<Date> {
+    const reentry = await this.client.impoundReentry.findFirst({
+      where: { tenant_id: tenantId, new_process_id: processId },
+      select: { declared_entered_at: true },
+    });
+    const entryFloor = reentry?.declared_entered_at;
+    const enteredAt = entryFloor && entryFloor > arrivalAt ? entryFloor : arrivalAt;
+    return enteredAt;
   }
 
   async linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult> {
@@ -2464,7 +2478,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       vehicleUnidentified: origin.vehicleUnidentified, unidentifiedReason: origin.unidentifiedReason,
       yardId: origin.yardId, profileId: origin.profileId, branchId: origin.branchId, uopId: origin.uopId,
       originAuthority: origin.originAuthority, identityId: origin.identityId, originProcessId: origin.id,
-      declaredEnteredAt, createdBy: input.actorId, updatedBy: input.actorId,
+      declaredEnteredAt: input.entryOnArrival ? undefined : declaredEnteredAt,
+      createdBy: input.actorId, updatedBy: input.actorId,
       openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: "reentry" }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
     await this.appendEvent({

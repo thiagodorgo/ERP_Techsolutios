@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-group-manager-grant-origin-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita os prefixos da migração de origem da concessão do gestor em PostgreSQL descartável."
+}

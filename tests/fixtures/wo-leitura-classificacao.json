@@ -305,6 +305,9 @@
   "GET /api/v1/fiscal/process-summaries": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/fiscal/yards/:yardId/charge-service-links": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fuel-logs": {
     "classe": "NAO-ALCANCADA"
   },
@@ -379,6 +382,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/eligibility": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/pdf": {
@@ -961,6 +967,9 @@
   "GET /api/v1/purchase-quotes/:quoteId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/purchase-quotes/shared/:token": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/reference-documents": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -1347,6 +1356,10 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/provider-connections · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/purchase-quotes/shared · (anônima)": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },

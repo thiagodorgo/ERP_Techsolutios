@@ -1,9 +1,12 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
-import type {
-  OpenProviderReconciliation,
-  ProviderReconciliation,
-  ProviderReconciliationRepository,
+import {
+  mergeFee,
+  type FeeBasis,
+  type FeeProjection,
+  type OpenProviderReconciliation,
+  type ProviderReconciliation,
+  type ProviderReconciliationRepository,
 } from "./provider-reconciliation.repository.js";
 
 export class PrismaProviderReconciliationRepository implements ProviderReconciliationRepository {
@@ -20,11 +23,12 @@ export class PrismaProviderReconciliationRepository implements ProviderReconcili
 
   async openOrUpdate(input: OpenProviderReconciliation, now: Date): Promise<ProviderReconciliation> {
     return retryOnSerializationFailure(() => this.prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ id: string; status: string }>>`
-        SELECT id, status FROM billing_provider_reconciliations WHERE ledger_id = ${input.ledgerId}::uuid FOR UPDATE
+      const locked = await tx.$queryRaw<Array<{ id: string; status: string; linked: boolean }>>`
+        SELECT id, status, fee_basis IS NOT NULL AS linked FROM billing_provider_reconciliations
+        WHERE ledger_id = ${input.ledgerId}::uuid AND tenant_id = ${input.tenantId}::uuid FOR UPDATE
       `;
       if (locked[0]) {
-        const row = locked[0].status === "OPEN"
+        const row = locked[0].status === "OPEN" && !locked[0].linked
           ? await tx.billingProviderReconciliation.update({
               where: { id: locked[0].id },
               data: { actual_provider_fee_cents: input.actualProviderFeeCents, difference_cents: input.differenceCents, reason: input.reason },
@@ -98,7 +102,15 @@ function isSerializationFailure(error: unknown, depth = 0): boolean {
 type Row = Prisma.BillingProviderReconciliationGetPayload<Record<string, never>>;
 
 function mapRow(row: Row): ProviderReconciliation {
+  const conflicts = row.fee_conflicts as unknown as FeeBasis["conflicts"];
+  const feeBasis = row.fee_basis ? { ...row.fee_basis as unknown as Omit<FeeBasis, "conflicts">, conflicts } : null;
+  const platformAdjustmentCents = row.actual_provider_fee_cents === null ? null :
+    row.expected_provider_fee_cents - row.actual_provider_fee_cents;
   return {
+    feeBasis,
+    ...(!feeBasis && conflicts.length ? { legacyConflicts: conflicts } : {}),
+    platformAdjustmentCents,
+    platformPositionCents: feeBasis && platformAdjustmentCents !== null ? feeBasis.platformMarginCents + platformAdjustmentCents : null,
     id: row.id,
     ledgerId: row.ledger_id,
     provider: "stripe",
@@ -116,4 +128,32 @@ function mapRow(row: Row): ProviderReconciliation {
     decisionNote: row.decision_note,
     createdAt: row.created_at,
   };
+}
+
+/** O processo e o recibo já estão travados na unidade da baixa. A decisão manual usa a mesma trava da linha. */
+export async function projectFeeInTx(tx: Prisma.TransactionClient, input: FeeProjection, now: Date) {
+  const where = { tenant_id: input.tenantId, ledger_id: input.ledgerId };
+  await tx.$queryRaw`
+    SELECT id FROM billing_provider_reconciliations
+    WHERE tenant_id = ${input.tenantId}::uuid AND ledger_id = ${input.ledgerId}::uuid FOR UPDATE
+  `;
+  const row = await tx.billingProviderReconciliation.findFirst({ where });
+  const next = mergeFee(input, row ? mapRow(row) : undefined);
+  const { conflicts, ...basis } = next.feeBasis ?? { conflicts: next.legacyConflicts ?? [] };
+  const data = {
+    reason: next.reason,
+    difference_cents: next.differenceCents,
+    actual_provider_fee_cents: next.actualProviderFeeCents,
+    ...(next.feeBasis ? { fee_basis: basis as Prisma.InputJsonValue } : {}),
+    fee_conflicts: conflicts as Prisma.InputJsonValue,
+  };
+  if (row) {
+    return mapRow(await tx.billingProviderReconciliation.update({
+      where: { id: row.id, ...where }, data,
+    }));
+  }
+  return mapRow(await tx.billingProviderReconciliation.create({ data: {
+    ...data, ...where, provider: "stripe", yard_id: input.yardId, intent_id: input.intentId,
+    expected_provider_fee_cents: input.expectedProviderFeeCents, opened_at: now,
+  } }));
 }

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-stripe-boleto-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica a definição integral do CHECK de meios, a gravação dos artefatos do boleto em uma transação Prisma e a auditoria persistida."
+}

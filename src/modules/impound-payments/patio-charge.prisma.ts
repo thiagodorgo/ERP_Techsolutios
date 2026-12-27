@@ -114,7 +114,8 @@ export class PrismaPatioChargeRepository implements PatioChargeRepository {
       const intentCount = await tx.$executeRaw`
         UPDATE impound_payment_intents i
         SET external_charge_id = ${done.providerChargeId},
-            pay_url = ${done.payUrl ?? null}, pix_copy_paste = ${done.pixCopyPaste ?? null}, updated_at = now()
+            pay_url = ${done.payUrl ?? null}, pix_copy_paste = ${done.pixCopyPaste ?? null},
+            boleto_line = ${done.boletoLine ?? null}, boleto_url = ${done.boletoUrl ?? null}, updated_at = now()
         FROM impound_payment_ledgers l
         WHERE l.tenant_id = ${row.tenantId}::uuid AND l.id = ${row.ledgerId}::uuid
           AND i.tenant_id = l.tenant_id AND i.id = l.intent_id

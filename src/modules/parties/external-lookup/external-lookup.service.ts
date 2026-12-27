@@ -1,5 +1,6 @@
 import { createLogger } from "../../../infra/logging/logger.js";
-import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../../core-saas/access-scope/user-target-reach.js";
+import { canAccessScopedResource, canManageUserTarget, canReadUserTarget, isSamePerson, resolveActorAccessScope, type UserAccessScopeReader } from "../../core-saas/access-scope/user-access-scope.js";
 import type { ExternalLookupActor, ExternalLookupOutcome, ExternalLookupRepository, VehicleRegistryLookupResult, VehicleRegistryProvider } from "./external-lookup.types.js";
 import { ExternalLookupError, ExternalLookupReservationSettledError } from "./external-lookup.types.js";
 import { normalizeExternalOwner } from "./external-lookup.normalize.js";
@@ -12,11 +13,25 @@ export class ExternalLookupService {
     private readonly provider: VehicleRegistryProvider,
     private readonly accessScopes: UserAccessScopeReader,
     private readonly now: () => Date = () => new Date(),
+    private readonly usersReach = resolveUsersReach,
   ) {}
 
   async configureDailyLimit(actor: ExternalLookupActor, userId: string, value: unknown): Promise<{ userId: string; dailyLimit: number | null }> {
     const dailyLimit = parseDailyLimit(value);
-    await this.repository.setDailyLimit(actor.tenantId, parseUuid(userId, "userId"), dailyLimit, actor.userId);
+    const targetUserId = parseUuid(userId, "userId").toLowerCase();
+    // usuario-alvo=teto-gravar
+    const { actorScope, scopeOf } = await this.usersReach({
+      tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [targetUserId],
+    });
+    const targetScope = scopeOf(targetUserId);
+    const sameUser = isSamePerson(actor.userId, targetUserId);
+    if (!canReadUserTarget(actorScope, targetScope, sameUser)) {
+      throw new ExternalLookupError(404, "USER_NOT_FOUND", "not_found", "User was not found.");
+    }
+    if (!canManageUserTarget(actorScope, targetScope, sameUser)) {
+      throw new ExternalLookupError(403, "FORBIDDEN", "target_not_manageable", "Esta pessoa está fora do seu alcance.");
+    }
+    await this.repository.setDailyLimit(actor.tenantId, targetUserId, dailyLimit, actor.userId);
     return { userId, dailyLimit };
   }
 
@@ -30,7 +45,15 @@ export class ExternalLookupService {
   /** L3 (§3.6): a rota exige `tenant_settings:update`; só quem tem teto configurado. */
   async listLimits(actor: ExternalLookupActor, limitValue: unknown, cursorValue: unknown) {
     const page = parsePage(limitValue, cursorValue, 50, 200);
-    return this.repository.listLimits(actor.tenantId, this.now(), page);
+    // usuario-alvo=teto-lista
+    const userIds = await this.repository.listLimitUserIds(actor.tenantId);
+    const { actorScope, scopeOf } = await this.usersReach({
+      tenantId: actor.tenantId, actorUserId: actor.userId, userIds,
+    });
+    const allowedUserIds = actorScope.organizationWide ? undefined : userIds.filter((id) =>
+      canReadUserTarget(actorScope, scopeOf(id), isSamePerson(actor.userId, id)),
+    );
+    return this.repository.listLimits(actor.tenantId, this.now(), { ...page, allowedUserIds });
   }
 
   /**

@@ -5,7 +5,6 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { UUID_PATTERN } from "../auth/services/session-liveness.service.js";
 import {
   canReadBranchResource,
-  canWriteBranchResource,
   resolveReadableBranchResourceScope,
   RlsYardBranchReader,
   type ReadableBranchResourceScope,
@@ -18,6 +17,10 @@ import { FiscalError, type FiscalActor, type FiscalConfiguration, type FiscalTax
 import { InMemoryFiscalRepository, type FiscalRepository } from "./fiscal.repository.js";
 import { fiscalMembershipDay, RlsPrismaFiscalRepository, systemFiscalClock, type FiscalClock } from "./fiscal-prisma.repository.js";
 import { isIsoCalendarDate, parseIssuerSetting, parseServiceClassification, parseTaxRule } from "./fiscal.validators.js";
+import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
+import { canActivateMunicipalClassification, canWriteFiscalClassification, canWriteMunicipalEvidence, FiscalChargeLinkService } from "./fiscal-charge-link.js";
+import { MemoryFiscalLinkStore } from "./fiscal-charge-link-memory.js";
+import { PrismaFiscalLinkStore } from "./fiscal-charge-link-prisma.js";
 import type { NfseIssuerContext } from "./nfse-issuer.port.js";
 
 type Raw = Record<string, unknown>;
@@ -171,6 +174,7 @@ export class FiscalService {
     private readonly orgAuthorizer: FiscalOrgAuthorizer = new AllowMemoryFiscalOrgAuthorizer(),
     accessScopes?: UserAccessScopeReader,
     private readonly yardBranches?: YardBranchReader,
+    private readonly chargeLinks?: FiscalChargeLinkService,
   ) {
     // Só o repositório em memória (sem banco nem concessões) nasce com o leitor explícito de organização inteira,
     // na convenção da F02; o Prisma de produção recebe os leitores reais em buildPrismaFiscalService.
@@ -227,15 +231,56 @@ export class FiscalService {
       scope: parsed.branchId ?? (parsed.allBranches ? "organization" : undefined), validity: parsed.effectiveFrom,
     });
     const branchId = parsed.branchId ?? null;
-    const writable = branchId === null
-      ? scope.organizationWide // segrecorte:F03:null predicate
-      : canWriteBranchResource(scope, branchId); // segrecorte:F03:create predicate
+    const writable = canWriteFiscalClassification(scope, branchId); // segrecorte:F03:create predicate // segrecorte:F03:null predicate
     if (!writable) throw branchWriteForbidden();
     return this.repository.createServiceClassification({
       tenantId: actor.tenantId,
       createdBy: actor.userId,
       ...parsed,
     });
+  }
+
+  async listChargeServiceLinks(actor: FiscalActor, yardId: string) {
+    return this.chargeLinkService().list(actor, await this.resolvePersonalScope(actor), yardId);
+  }
+
+  async saveChargeServiceLink(actor: FiscalActor, yardId: string, body: Raw) {
+    return this.chargeLinkService().save(actor, await this.resolvePersonalScope(actor), yardId, body);
+  }
+
+  async recordMunicipalEvidence(actor: FiscalActor, id: string, body: Raw) {
+    return this.chargeLinkService().evidence(actor, await this.resolvePersonalScope(actor), id, body);
+  }
+
+  async activateServiceClassification(actor: FiscalActor, id: string) {
+    return this.chargeLinkService().activate(actor, await this.resolvePersonalScope(actor), id);
+  }
+
+  async municipalConfigurationForActor(actor: FiscalActor) {
+    if (!this.chargeLinks || !actor.permissions.includes("fiscal_config:manage")) return undefined;
+    const scope = await this.resolvePersonalScope(actor);
+    const [configurableYards, configuration] = await Promise.all([this.chargeLinks.configurableYards(actor, scope), this.list(actor)]);
+    const today = todayBusinessDate(systemFiscalClock());
+    const classifications = configuration.serviceClassifications
+      .filter((item) => !item.isCte && canWriteFiscalClassification(scope, item.branchId ?? null))
+      .map((item) => ({
+        item,
+        canRecordMunicipalEvidence: canWriteMunicipalEvidence(item),
+        canActivate: canActivateMunicipalClassification(item, today) && !configuration.serviceClassifications.some(
+          (other) => other.id !== item.id && other.serviceCode === item.serviceCode && other.status !== "RETIRED",
+        ),
+      }));
+    return { configurableYards, classifications };
+  }
+
+  private chargeLinkService() {
+    if (!this.chargeLinks) throw scopeReaderUnavailable();
+    return this.chargeLinks;
+  }
+
+  private resolvePersonalScope(actor: FiscalActor) {
+    if (!this.accessScopes) throw scopeReaderUnavailable();
+    return resolveActorAccessScope(this.accessScopes, actor);
   }
 
   async createTaxRule(actor: FiscalActor, body: Raw) {
@@ -255,12 +300,7 @@ export class FiscalService {
   }
 
   async resolveIssuerSetting(actor: FiscalActor): Promise<TenantFiscalSetting> {
-    const configuration = await this.list(actor);
-    const group = configuration.issuerSettings.filter((setting) => setting.scopeType === "GROUP");
-    if (group.length > 0) return singleCurrentIssuerSetting(group);
-    const local = configuration.issuerSettings.filter((setting) => setting.scopeType === "TENANT");
-    if (local.length > 0) return singleCurrentIssuerSetting(local);
-    throw new FiscalError(422, "FISCAL_SETTING_PENDING", "issuer_setting_required", "An issuer setting is required.");
+    return selectFiscalIssuerSetting((await this.list(actor)).issuerSettings);
   }
 
   async resolveDocumentIssuer(tenantId: string, issuerSettingId: string, requireActive = false): Promise<NfseIssuerContext> {
@@ -327,6 +367,14 @@ export function calculateIssCents(
 // Só versão ACTIVE substitui outra e, entre as não substituídas, ACTIVE tem preferência: DRAFT é
 // versão futura e não derruba o emissor vigente (nenhuma versão nasce ativa — RBAC_MATRIX). DRAFT
 // única segue resolvida (resolver estrutural, A03 mergeado). ACTIVE+ACTIVE sem supersedes segue 409.
+export function selectFiscalIssuerSetting(settings: readonly TenantFiscalSetting[]): TenantFiscalSetting {
+  const group = settings.filter((setting) => setting.scopeType === "GROUP");
+  if (group.length > 0) return singleCurrentIssuerSetting(group);
+  const local = settings.filter((setting) => setting.scopeType === "TENANT");
+  if (local.length > 0) return singleCurrentIssuerSetting(local);
+  throw new FiscalError(422, "FISCAL_SETTING_PENDING", "issuer_setting_required", "An issuer setting is required.");
+}
+
 function singleCurrentIssuerSetting(settings: readonly TenantFiscalSetting[]): TenantFiscalSetting {
   const supersededIds = new Set(settings.filter((setting) => setting.status === "ACTIVE").flatMap((setting) => setting.supersedesSettingId ? [setting.supersedesSettingId] : []));
   const current = settings.filter((setting) => !supersededIds.has(setting.id));
@@ -347,15 +395,20 @@ function decimalToMillionths(value: string): bigint {
 }
 
 const memoryRepository = new InMemoryFiscalRepository();
+const memoryChargeLinks = new MemoryFiscalLinkStore(memoryRepository);
+export function getMemoryFiscalLinkStore() { return memoryChargeLinks; }
 let prismaService: Promise<FiscalService> | undefined;
 
 const memoryOrganizationScopes: UserAccessScopeReader = {
   listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
 };
 
-export function createMemoryFiscalService(): FiscalService { return new FiscalService(memoryRepository); }
+export function createMemoryFiscalService(): FiscalService {
+  return new FiscalService(memoryRepository, undefined, undefined, undefined, undefined, undefined,
+    new FiscalChargeLinkService(memoryChargeLinks, systemFiscalClock));
+}
 export function getMemoryFiscalRepositoryForTests(): InMemoryFiscalRepository { return memoryRepository; }
-export function resetFiscalRuntimeForTests(): void { memoryRepository.reset(); prismaService = undefined; }
+export function resetFiscalRuntimeForTests(): void { memoryRepository.reset(); memoryChargeLinks.reset(); prismaService = undefined; }
 
 // Fábrica de produção (R2.3): o MESMO client liga o repositório, os autorizadores e os dois leitores do recorte
 // de filial; createDefaultFiscalService chama esta builder. Serviço Prisma sem leitor responde 503 (fail-closed).
@@ -382,6 +435,7 @@ export function buildPrismaFiscalService(client: PrismaClient): FiscalService {
     new PrismaFiscalOrgAuthorizer(client),
     scopeReader,
     new RlsYardBranchReader(client),
+    new FiscalChargeLinkService(new PrismaFiscalLinkStore(client), systemFiscalClock),
   );
 }
 

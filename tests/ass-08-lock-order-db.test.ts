@@ -88,7 +88,6 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/charges/provider-customer.prisma.ts#PrismaProviderCustomerStore.get#withTenantRls": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/charges/provider-customer.prisma.ts#PrismaProviderCustomerStore.set#withTenantRls": "sem-tabela-do-mapa",
   // B-ASS-09 (Emenda 2.3 §1): troca os vínculos da organização (`economic_group_members`) e grava a trilha (`audit_logs`); nenhuma tabela do mapa.
-  "src/modules/subscription-billing/economic-groups/economic-groups.prisma.ts#PrismaEconomicGroupsRepository.applyMembershipChanges#forEachTenantRls": "sem-tabela-do-mapa",
   // B-ASS-09 (Emenda 2.3 §1): só lê os vínculos da organização (`economic_group_members`); nenhuma tabela do mapa.
   "src/modules/subscription-billing/economic-groups/economic-groups.prisma.ts#PrismaEconomicGroupsRepository.listMembershipsOfTenants#forEachTenantRls": "sem-tabela-do-mapa",
   // B-GRUPO-GESTOR-1a: marca/listagem/revogação e leitura das contas do gestor tocam apenas
@@ -97,12 +96,18 @@ const FROZEN: Readonly<Record<string, string>> = {
   // a nomeação inicial trava o grupo e grava a marca e a trilha (b-cadsem-grupo-gestor-db, T-4A/T-7B).
   // O nascimento grava grupo, vínculos, primeiro gestor e auditoria (mesmo arquivo, CA-2/3 e T-7A).
   // Nenhuma dessas operações usa demonstrativos, cobranças ou a fila de cobrança.
-  "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.list#.$transaction": "sem-tabela-do-mapa",
-  "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.nominateIfFirst#.$transaction": "sem-tabela-do-mapa",
-  "src/modules/subscription-billing/economic-groups/economic-groups.prisma.ts#PrismaEconomicGroupsRepository.createGroupWithManager#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.grant#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.revoke#.$transaction": "sem-tabela-do-mapa",
   // B-ASS-09 (Emenda 2.3 §1): a versão nova do câmbio sob `LOCK TABLE platform_fx_rates` (tabela global, sem RLS); nenhuma tabela do mapa.
+  "src/modules/subscription-billing/economic-groups/economic-group-manager-access.ts#resumeInitialManagerAccess#.$transaction": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/economic-groups/economic-group-manager-access.ts#completeInitialManagerAccess#.$transaction": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/economic-groups/economic-group-manager-access.ts#completeInitialManagerAccess#.$transaction#2": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/economic-groups/economic-group-manager-access.ts#completeInitialManagerAccess#.$transaction#3": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/economic-groups/economic-group-manager-access.ts#managerAccessPending#.$transaction": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.list#.$transaction": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.nominateIfFirst#.$transaction": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/economic-groups/economic-groups.prisma.ts#PrismaEconomicGroupsRepository.createGroupWithManager#.$transaction": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/economic-groups/economic-groups.prisma.ts#PrismaEconomicGroupsRepository.applyMembershipChanges#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/fx-rates/fx-rates.prisma.ts#PrismaFxRatesRepository.appendVersion#.$transaction": "sem-tabela-do-mapa",
   // B-LEG-M05-11 F2: a fila global de reconciliação não cita tabela do mapa de demonstrativos/outbox.
   "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.openOrUpdate#.$transaction": "sem-tabela-do-mapa",

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-f19-charge-fiscal-links",
+  "reason": "Inclui a tabela de vínculos fiscais por cobrança, com tenant_id obrigatório e FORCE RLS, no censo de medição.",
+  "decisionRef": "prisma/migrations/20270105141000_f19_charge_fiscal_links/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "fiscal_charge_service_links" }
+  ]
+}

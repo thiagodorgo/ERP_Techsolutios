@@ -1,5 +1,6 @@
 // B-LEG-M06-04 — resultado do certame e congelamento (fatia 04a)
 // T-01..T-07: memória+rota (CORE_SAAS_PERSISTENCE=memory, node --test --import tsx)
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 // Cobertura: manual SOLD por lote, dinheiro, identidade, retirada, RBAC, DTO/allowlist, sem efeito proibido.
 
 import assert from "node:assert/strict";
@@ -121,7 +122,7 @@ async function seedEvent(tenantId: string, actorId: string, processId?: string):
   const created = await getMemoryAuctionEventRepositoryForTests().create(tenantId, actorId, randomUUID(), {
     branchId: null,
     name: "Certame de teste",
-    auctionOn: new Date("2026-12-20T03:00:00.000Z"),
+    auctionOn: new Date(localDateStr(new Date(), "America/Sao_Paulo")),
     edictOn: null,
     classification: "CONSERVED",
     legacyClassificationLabel: null,
@@ -289,7 +290,7 @@ test("T-04b: withdrawLot após venda efetiva bloqueia com 409 effective_sale", a
   await makeLotted(ctx, auction, who);
 
   // Registrar venda
-  await auction.recordSale(who, ctx.processId, { round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", sale_note_reference: "NF" });
+  await auction.recordSale(who, ctx.processId, { round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NF" });
 
   // Adicionar lote para retirada (após venda efetiva)
   const lotId = randomUUID();
@@ -426,7 +427,7 @@ test("T-R1a: NO_PAYMENT sobre processo AUCTIONED NÃO exige auction:reclaim (seg
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
   // Arremate → AUCTIONED
-  await auction.recordSale(who, ctx.processId, { round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", sale_note_reference: "NF" });
+  await auction.recordSale(who, ctx.processId, { round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", auction_on: localDateStr(new Date(), "America/Sao_Paulo"), sale_note_reference: "NF" });
 
   const whoNoReclaim = actorWithoutReclaim(tenantId);
   await grantOrg(tenantId, whoNoReclaim.userId);
@@ -506,6 +507,46 @@ test("T-R1c: retirada de lote LOTTED exige auction:reclaim e NÃO escreve (403)"
   });
   const withdrawn = await auction2.withdrawLot(who2NoReclaim, eventId2, lotId2, { reason: "Retirada antes do lote" });
   assert.ok((withdrawn as { lot?: { withdrawnAt?: Date } }).lot?.withdrawnAt, "lote não-LOTTED pode ser retirado com manage (sem reclaim)");
+});
+
+test("T-N9-2: se a transição da retirada falha, mantém a suspensão de diárias e o lote", async (t) => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+  const eventId = await seedEvent(tenantId, who.userId);
+  const lotId = randomUUID();
+  const repository = getMemoryAuctionRepositoryForTests();
+  repository.addLotForTests({
+    id: lotId, tenantId, eventId, processId: ctx.processId, classification: "CONSERVED",
+    legacyClassificationLabel: null, status: "PLANNED",
+    createdBy: who.userId, updatedBy: who.userId, createdAt: new Date(), updatedAt: new Date(),
+  });
+  const impound = getMemoryImpoundRepositoryForTests();
+  await impound.openDailySuspension(tenantId, ctx.processId, new Date(Date.now() - 86_400_000), "AUCTION");
+  const before = await impound.listDailySuspensions(tenantId, ctx.processId);
+  const state = await repository.getState(tenantId, ctx.processId);
+  assert.equal(before.length, 1);
+  assert.equal(before[0]?.to, undefined);
+  assert.equal(state?.edicts[0]?.status, "LOTTED");
+
+  const failure = new Error("Falha injetada na transição de custódia");
+  const transition = t.mock.method(impound, "applyTransition", async () => { throw failure; });
+  try {
+    await assert.rejects(auction.withdrawLot(who, eventId, lotId, { reason: "Retirada" }), failure);
+    assert.equal(transition.mock.callCount(), 1);
+  } finally {
+    transition.mock.restore();
+  }
+  assert.deepEqual(await impound.listDailySuspensions(tenantId, ctx.processId), before);
+  assert.deepEqual(await repository.getState(tenantId, ctx.processId), state);
+  assert.equal((await repository.getLotById(tenantId, eventId, lotId))?.withdrawnAt, undefined);
+
+  await auction.withdrawLot(who, eventId, lotId, { reason: "Retirada" });
+  const lot = await repository.getLotById(tenantId, eventId, lotId);
+  assert.ok(lot?.withdrawnAt);
+  assert.deepEqual(await impound.listDailySuspensions(tenantId, ctx.processId), [{ from: before[0]!.from, to: lot.withdrawnAt }]);
 });
 
 // ── E-DONO-180 (b) — T-R4: saldo_devedor_residual derivado, exato, nunca float ────────────────────────────────

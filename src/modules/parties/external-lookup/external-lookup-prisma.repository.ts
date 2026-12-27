@@ -105,7 +105,17 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
     });
   }
 
-  listLimits(tenantId: string, now: Date, page: { limit: number; cursor?: string }) {
+  listLimitUserIds(tenantId: string): Promise<string[]> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.externalLookupLimit.findMany({ where: { tenant_id: tenantId }, select: { user_id: true } });
+      return rows.map((row) => row.user_id);
+    });
+  }
+
+  listLimits(tenantId: string, now: Date, page: ExternalLookupPage & { readonly allowedUserIds?: readonly string[] }) {
+    const userWhere = page.allowedUserIds === undefined ? Prisma.empty
+      : page.allowedUserIds.length === 0 ? Prisma.sql`AND FALSE`
+      : Prisma.sql`AND l.user_id IN (${Prisma.join(page.allowedUserIds.map((id) => Prisma.sql`${id}::uuid`))})`;
     const businessDate = deriveBusinessDate(now), offset = decodeOffset(page.cursor);
     return withTenantRls(this.client, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<Array<{ user_id: string; name: string; daily_limit: number; used_today: number; unsettled_today: bigint; updated_at: Date }>>`
@@ -113,7 +123,8 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
           (SELECT count(*) FROM external_lookup_reservations r WHERE r.tenant_id=${tenantId}::uuid AND r.user_id=l.user_id AND r.usage_date=${businessDate}::date AND r.status='RESERVED') AS unsettled_today,
           l.updated_at FROM external_lookup_limits l JOIN users u ON u.tenant_id=${tenantId}::uuid AND u.id=l.user_id
         LEFT JOIN external_lookup_daily_usages d ON d.tenant_id=${tenantId}::uuid AND d.user_id=l.user_id AND d.usage_date=${businessDate}::date
-        WHERE l.tenant_id=${tenantId}::uuid ORDER BY u.name, l.user_id LIMIT ${page.limit + 1} OFFSET ${offset}`;
+        WHERE l.tenant_id=${tenantId}::uuid ${userWhere}
+        ORDER BY u.name, l.user_id LIMIT ${page.limit + 1} OFFSET ${offset}`;
       const more = rows.length > page.limit; rows.splice(page.limit);
       const resetsAt = new Date(endOfBusinessDay(now).getTime() + 1);
       return { businessDate, resetsAt, items: rows.map((r) => ({ userId:r.user_id,name:r.name,dailyLimit:r.daily_limit,usedToday:r.used_today,unsettledToday:Number(r.unsettled_today),remainingToday:Math.max(0,r.daily_limit-r.used_today),businessDate,resetsAt,updatedAt:r.updated_at })), nextCursor: more ? Buffer.from(String(offset + page.limit)).toString("base64url") : null };

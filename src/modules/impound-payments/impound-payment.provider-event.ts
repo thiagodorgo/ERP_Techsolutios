@@ -1,8 +1,4 @@
-// B-LEG-M03-06a — o consumidor PADRÃO, FALHA-FECHADA, que a fatia 06a entrega plugado na fila durável. Zero efeito
-// financeiro por desenho: `apply` é a aplicação concreta (05b-1/05b-3, o ledger + aplicador do pátio), e sem ela o evento
-// fica `pending_reconciliation` (recibo `received` retomável). Só aplica valores CONFIRMADOS pela reconsulta e com tarifa do
-// provedor CONHECIDA — ausência nunca vira zero (R4/E1). Re-valida a ORGANIZAÇÃO do envelope contra o índice interno antes de
-// qualquer efeito (R4/T-R2-07, defesa em profundidade além do orquestrador).
+// O consumidor confere o vínculo no índice antes de entregar dinheiro confirmado à unidade da baixa.
 
 import type {
   ImpoundReconcileOutcome,
@@ -22,20 +18,35 @@ export type ImpoundSettlementAdapterDeps = {
   readonly resolveReference: (ref: string) => Promise<ResolvedImpoundPayment | null>;
   /** A aplicação concreta (05b). Ausente = nada a aplicar: `pending_reconciliation` retomável. */
   readonly apply?: ImpoundSettlementApply;
+  readonly applyAdjustment?: ImpoundSettlementApply;
+  readonly reproject?: (input: TrustedImpoundPayment) => Promise<void>;
 };
 
 export function createImpoundSettlementAdapter(deps: ImpoundSettlementAdapterDeps): ImpoundSettlementPort {
+  async function apply(input: TrustedImpoundPayment, consumer?: ImpoundSettlementApply): Promise<ImpoundReconcileOutcome> {
+    if (!hasPositivePayment(input)) return "pending_reconciliation";
+    // Revalida intenção e organização no índice do pátio antes de entregar o fato.
+    const resolved = await deps.resolveReference(`patio:${input.intentId}`);
+    if (resolved?.intentId !== input.intentId || resolved.tenantId !== input.tenantId) return "rejected";
+    if (!consumer) return "pending_reconciliation";
+    return consumer(input, { idempotencyKey: `${input.provider}:${input.externalEventId}` });
+  }
+
   return {
-    async reconcileTrustedImpoundPayment(input: TrustedImpoundPayment): Promise<ImpoundReconcileOutcome> {
-      // R4/E1 — sem valor pago confirmado pela reconsulta, nada a aplicar; sem tarifa do provedor, idem: nunca zero.
-      if (input.paidCents === undefined) return "pending_reconciliation";
-      if (input.providerFeeCents === undefined) return "pending_reconciliation";
-      // Re-resolve o vínculo interno pela referência canônica e re-valida a ORGANIZAÇÃO do envelope contra o índice (T-R2-07).
-      const resolved = await deps.resolveReference(`patio:${input.intentId}`);
-      if (!resolved || resolved.tenantId !== input.tenantId) return "rejected";
-      // Sem o aplicador concreto (05b ainda ausente), fica retomável em vez de descartar o evento.
-      if (!deps.apply) return "pending_reconciliation";
-      return deps.apply(input, { idempotencyKey: `${input.provider}:${input.externalEventId}` });
-    },
+    reconcileTrustedImpoundPayment: input => apply(input, deps.apply),
+    reconcileTrustedImpoundPaymentAdjustment: input => apply(input, deps.applyAdjustment),
+    ...(deps.reproject ? {
+      async reprojectTrustedImpoundPayment(input: TrustedImpoundPayment) {
+        if (!hasPositivePayment(input)) return;
+        const resolved = await deps.resolveReference(`patio:${input.intentId}`);
+        if (resolved?.intentId === input.intentId && resolved.tenantId === input.tenantId) {
+          await deps.reproject?.(input);
+        }
+      },
+    } : {}),
   };
+}
+
+function hasPositivePayment({ paidCents }: TrustedImpoundPayment): boolean {
+  return paidCents !== undefined && Number.isSafeInteger(paidCents) && paidCents > 0;
 }

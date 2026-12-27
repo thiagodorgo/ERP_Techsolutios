@@ -631,7 +631,7 @@ export class ProcessExitError extends Error {
 const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   charges_missing: "As diárias ainda não foram calculadas. Calcule o débito na ficha e tente de novo.",
   no_charges_posted: "O processo ainda não tem cobrança lançada. Calcule o débito na ficha e tente de novo.",
-  exit_blocked_by_renajud: "Veículo com Renajud ativo não pode sair do pátio. Dê baixa na restrição ou registre a saída por ordem judicial.",
+  exit_blocked_by_renajud: "Veículo com Renajud ativo não pode sair do pátio. Encerre a restrição em Restrições legais, na ficha do veículo, ou registre a saída por ordem judicial.",
   debt_not_calculated: "O débito ainda não foi calculado. A ordem judicial dispensa o pagamento, não o cálculo.",
   exit_authorization_required: "Só quem autoriza saídas pode registrar esta saída. Peça ao Supervisor ou ao Gestor de unidade.",
   repair_uses_release_flow: "Para reparo, use a saída para reparo da liberação, com autorização e data de volta.",
@@ -798,7 +798,13 @@ export function impoundActionErrorMessage(reason: string | null, status: number,
     case "void_effect_exists":
       return DUPLICATE_VOID_MESSAGES[code ?? ""] ?? "Não é possível anular: o processo já tem cobrança emitida, notificação enviada, saída registrada ou bloqueio ativo.";
     case "void_blocked_by_renajud":
-      return "Cadastro com Renajud ativo não pode ser anulado. Dê baixa na restrição antes.";
+      return "Cadastro com Renajud ativo não pode ser anulado. Antes, encerre a restrição em Restrições legais, na ficha do veículo, ou peça a quem tem essa permissão.";
+    case "restriction_closed":
+      return "Esta restrição já foi encerrada. Recarregue a ficha.";
+    case "restriction_not_found":
+      return "Restrição não encontrada. Recarregue a ficha.";
+    case "invalid_validity":
+      return "A data do encerramento não pode ser anterior ao início da restrição.";
     case "void_charge_permission_required":
       return "Este processo tem cobrança. Para anulá-lo, é preciso também a permissão de lançar ajuste de cobrança.";
     case "duplicate_not_same_fact":
@@ -853,6 +859,17 @@ export function newImpoundActionId(): string {
 
 function actPath(processId: string, suffix: string): string {
   return `/impound-processes/${encodeURIComponent(processId)}/${suffix}`;
+}
+
+/** PATCH /impound-processes/:id/legal-restrictions/:restrictionId (impound:update) — encerra com data e motivo. */
+export async function closeLegalRestriction(context: ProcessesApiContext, processId: string, restrictionId: string, input: { readonly validTo: string; readonly closureReason: string }): Promise<void> {
+  if (isMockMode()) throw new ImpoundActionError(503, "mock_mode");
+  const closureBody = { valid_to: input.validTo, closure_reason: input.closureReason.trim() };
+  try {
+    await apiRequest<unknown>(actPath(processId, `legal-restrictions/${encodeURIComponent(restrictionId)}`), { ...context, method: "PATCH", body: closureBody });
+  } catch (error) {
+    throw impoundActionError(error);
+  }
 }
 
 /** POST /impound-processes/:id/hold (impound:hold). */

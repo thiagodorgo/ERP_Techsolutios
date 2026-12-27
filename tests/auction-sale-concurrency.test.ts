@@ -1,3 +1,4 @@
+import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -134,7 +135,7 @@ async function bootstrap(connection: string) {
 // e o livro vazio está em dia (só arranjo; nenhuma asserção muda).
 function saleInstant(ctx: { enteredAt: Date }) {
   const occurredAt = new Date();
-  return { occurredAt, chargeBasis: { expectedDailyCount: 0, enteredAt: ctx.enteredAt, frozenAt: occurredAt }, debtSnapshotAmount: "0.00", debtSnapshotAt: occurredAt };
+  return { occurredAt, auctionOn: localDateStr(occurredAt, "America/Sao_Paulo"), chargeBasis: { expectedDailyCount: 0, enteredAt: ctx.enteredAt, frozenAt: occurredAt }, debtSnapshotAmount: "0.00", debtSnapshotAt: occurredAt };
 }
 
 async function seedProcess(client: BootstrapClient, suffix: string, status: string) {

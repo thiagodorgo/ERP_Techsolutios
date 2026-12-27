@@ -95,7 +95,8 @@ export interface CommissionRepository {
   // B-COMISSAO-MOTOR (F3) — o escopo da volta da varredura (políticas do motor + OS candidatas), lido no contexto
   // da organização. No Prisma, dentro de `withTenantRls` (M8); na memória, direto do dublê.
   readReconcileScope(tenantId: string): Promise<EngineReconcileScope>;
-  listCurrentPayeeRates(tenantId: string): Promise<CommissionPayeeRateRecord[]>;
+  listTenantUserIds(tenantId: string): Promise<string[]>;
+  listCurrentPayeeRates(tenantId: string, allowedPayeeIds?: readonly string[]): Promise<CommissionPayeeRateRecord[]>;
   listPayeeRateHistory(tenantId: string, payeeUserId: string): Promise<CommissionPayeeRateRecord[] | null>;
   findCurrentPayeeRate(tenantId: string, payeeUserId: string): Promise<CommissionPayeeRateRecord | null>;
   getOverview(input: CommissionOverviewInput): Promise<CommissionOverviewResult>;
@@ -265,9 +266,37 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
     return resolveBasisEventStatusForVerdict(input.status, verdict);
   }
 
+  async listTenantUserIds(tenantId: string): Promise<string[]> {
+    const userIds = new Set(this.tenantUsers.get(tenantId));
+    // As fixtures em memória podem carregar linhas antigas sem registrar de novo os respectivos usuários.
+    for (const calculation of this.calculations.values()) {
+      if (calculation.tenantId === tenantId && calculation.payeeId) userIds.add(calculation.payeeId);
+    }
+    for (const statement of this.statements.values()) {
+      if (statement.tenantId === tenantId) userIds.add(statement.payeeId);
+    }
+    for (const rate of await this.listCurrentPayeeRates(tenantId)) userIds.add(rate.payeeUserId);
+    return [...userIds];
+  }
+
+  private readableBasisEventIds(tenantId: string, allowedPayeeIds?: readonly string[]): Set<string> | undefined {
+    if (!allowedPayeeIds) return undefined;
+    const allowed = new Set(allowedPayeeIds);
+    const visible = new Set<string>();
+    const hidden = new Set<string>();
+    for (const calculation of this.calculations.values()) {
+      if (calculation.tenantId !== tenantId) continue;
+      if (calculation.payeeId && allowed.has(calculation.payeeId)) visible.add(calculation.basisEventId);
+      else hidden.add(calculation.basisEventId);
+    }
+    for (const id of hidden) visible.delete(id);
+    return visible;
+  }
+
   async listBasisEvents(input: ListCommissionBasisEventsInput): Promise<ListResult<CommissionBasisEvent>> {
+    const eventIds = this.readableBasisEventIds(input.tenantId, input.allowedPayeeIds);
     const items = this.sortedBasisEvents()
-      .filter((event) => event.tenantId === input.tenantId)
+      .filter((event) => event.tenantId === input.tenantId && (!eventIds || eventIds.has(event.id)))
       .filter((event) => !input.sourceType || event.sourceType === input.sourceType)
       .filter((event) => !input.sourceId || event.sourceId === input.sourceId)
       .filter((event) => !input.status || event.status === input.status);
@@ -276,8 +305,10 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
   }
 
   async listCalculations(input: ListCommissionCalculationsInput): Promise<ListResult<CommissionCalculation>> {
+    const allowed = input.allowedPayeeIds && new Set(input.allowedPayeeIds);
     const items = this.sortedCalculations()
       .filter((calculation) => calculation.tenantId === input.tenantId)
+      .filter((calculation) => !allowed || (calculation.payeeId && allowed.has(calculation.payeeId)))
       .filter((calculation) => isCommissionCalculationKey(calculation.idempotencyKey)) // B-COMISSAO:classe-lista
       .filter((calculation) => !input.status || calculation.status === input.status)
       .filter((calculation) => !input.payeeId || calculation.payeeId === input.payeeId)
@@ -306,11 +337,12 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
     // B-APP-ORG-2S (S2e) — o dublê em memória guarda `number`; os centavos saem do `Decimal` montado a partir dele
     // (não é o caminho de produção: o CS1, o CS2 e o CS2b rodam no Postgres).
     const totals = new Map<string, { total: number; totalDecimal: Prisma.Decimal; count: number }>();
+    const allowed = input.allowedPayeeIds && new Set(input.allowedPayeeIds);
 
     for (const calculation of this.calculations.values()) {
       if (calculation.tenantId !== input.tenantId) continue;
       if (!isCommissionCalculationKey(calculation.idempotencyKey)) continue; // B-COMISSAO:classe-resumo
-      if (!calculation.payeeId) continue;
+      if (!calculation.payeeId || (allowed && !allowed.has(calculation.payeeId))) continue;
       if (input.payeeId && calculation.payeeId !== input.payeeId) continue;
       if (!withinRange(calculation.createdAt, input.from, input.to)) continue;
       // Emenda 1.8.3.5 §1 / B-COMISSAO-MOTOR (R9, M18) — a mesma regra do Prisma: o resumo não conta recusada nem estornada.
@@ -387,9 +419,15 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
     return updated;
   }
 
+  seedStatementForTests(statement: CommissionStatement): void {
+    this.statements.set(statement.id, statement);
+  }
+
   async listStatements(input: ListCommissionStatementsInput): Promise<ListResult<CommissionStatement>> {
+    const allowed = input.allowedPayeeIds && new Set(input.allowedPayeeIds);
     const items = this.sortedStatements()
       .filter((statement) => statement.tenantId === input.tenantId)
+      .filter((statement) => !allowed || allowed.has(statement.payeeId))
       .filter((statement) => !input.status || statement.status === input.status)
       .filter((statement) => !input.payeeId || statement.payeeId === input.payeeId);
 
@@ -481,7 +519,10 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
     const currentMonth = toCommissionBusinessMonth(refDate);
     const months = buildRecentBusinessMonths(refDate, 12);
 
-    const allCalcs = this.sortedCalculations().filter((c) => c.tenantId === input.tenantId);
+    const allowed = input.allowedPayeeIds && new Set(input.allowedPayeeIds);
+    const allCalcs = this.sortedCalculations().filter(
+      (c) => c.tenantId === input.tenantId && (!allowed || (c.payeeId && allowed.has(c.payeeId))),
+    );
     const commissionCalcs = allCalcs.filter((c) => isCommissionCalculationKey(c.idempotencyKey));
     const inPeriod = commissionCalcs.filter((c) => withinRange(c.createdAt, input.from, input.to));
 
@@ -507,9 +548,11 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
 
     const validCalcs = inPeriod.filter((c) => c.status !== "rejected" && c.status !== "reversed");
     const noRuleCount = validCalcs.filter((c) => c.calculationSnapshot.outcome === "no_rule").length;
+    const eventIds = this.readableBasisEventIds(input.tenantId, input.allowedPayeeIds);
     const reviewEventCount = [...this.basisEvents.values()].filter(
       (e) =>
         e.tenantId === input.tenantId &&
+        (!eventIds || eventIds.has(e.id)) &&
         e.idempotencyKey.startsWith("engine:wo:") &&
         e.status === "pending_review" &&
         withinRange(e.occurredAt, input.from, input.to),
@@ -560,11 +603,13 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
   async listPayees(input: ListCommissionPayeesInput): Promise<ListResult<CommissionPayeeRow>> {
     const refDate = input.to ?? new Date();
     const currentMonth = toCommissionBusinessMonth(refDate);
-    const rates = await this.listCurrentPayeeRates(input.tenantId);
+    const allowed = input.allowedPayeeIds && new Set(input.allowedPayeeIds);
+    const rates = await this.listCurrentPayeeRates(input.tenantId, input.allowedPayeeIds);
     const rateByPayee = new Map(rates.map((r) => [r.payeeUserId, r]));
 
     const commissionCalcs = this.sortedCalculations()
       .filter((c) => c.tenantId === input.tenantId)
+      .filter((c) => !allowed || (c.payeeId && allowed.has(c.payeeId)))
       .filter((c) => isCommissionCalculationKey(c.idempotencyKey))
       .filter((c) => matchesServiceCatalogId(c, input.serviceCatalogId));
 
@@ -730,11 +775,13 @@ export class InMemoryCommissionRepository implements CommissionRepository, Commi
     return mapMemoryRuleToPayeeRate(newRule);
   }
 
-  async listCurrentPayeeRates(tenantId: string): Promise<CommissionPayeeRateRecord[]> {
+  async listCurrentPayeeRates(tenantId: string, allowedPayeeIds?: readonly string[]): Promise<CommissionPayeeRateRecord[]> {
     const policy = [...this.policies.values()].find((p) => p.tenantId === tenantId && p.scope === "engine");
     if (!policy) return [];
+    const allowed = allowedPayeeIds && new Set(allowedPayeeIds.map((id) => id.toLowerCase()));
     return policy.rules
-      .filter((r) => r.ruleType === "engine_payee" && r.active && typeof r.conditions.payeeUserId === "string")
+      .filter((r) => r.ruleType === "engine_payee" && r.active && typeof r.conditions.payeeUserId === "string"
+        && (!allowed || allowed.has(r.conditions.payeeUserId.toLowerCase())))
       .map(mapMemoryRuleToPayeeRate)
       .sort((a, b) => b.effectiveFrom.getTime() - a.effectiveFrom.getTime());
   }

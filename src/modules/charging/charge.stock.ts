@@ -4,7 +4,7 @@
 // às DAILY com period_seq <= capDays; os dias vêm do motor de diárias (summarizeAccrual.nDue no
 // asOf = min(now, frozen_at), RN-DIA-04). Nada aqui escreve.
 import type { DailyCap, DailyModel } from "../jurisdiction/jurisdiction.types.js";
-import { buildAccrualParams, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
+import { buildAccrualParams, effectiveAsOf, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { dailyNetCents, isRemovalExitAdjustment } from "./charge.repository.js";
 import { publicDueCents } from "./charge.service.js";
 import type { ProcessCharge } from "./charge.types.js";
@@ -44,7 +44,7 @@ export type StockDaysContext = {
 // o dia de entrada conta (CALENDAR, inclusiva), no fuso do pátio.
 export function stockDays(ctx: StockDaysContext, now: Date): number {
   if (!ctx.enteredAt) return 0;
-  const asOf = ctx.frozenAt && ctx.frozenAt.getTime() < now.getTime() ? ctx.frozenAt : now;
+  const asOf = effectiveAsOf(ctx.frozenAt, now);
   return summarizeAccrual(buildAccrualParams({
     enteredAt: ctx.enteredAt,
     timezone: ctx.timezone,

@@ -19,7 +19,7 @@ import { resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.servic
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import { getMemoryProcessPartyRoleRepositoryForTests, resetProcessPartyRuntimeForTests } from "../src/modules/parties/process-party.service.js";
 import type { PartyRoleSnapshot } from "../src/modules/parties/process-party.types.js";
-import { getMemoryFiscalRepositoryForTests, createMemoryFiscalService, resetFiscalRuntimeForTests } from "../src/modules/fiscal/fiscal.service.js";
+import { getMemoryFiscalRepositoryForTests, getMemoryFiscalLinkStore, createMemoryFiscalService, resetFiscalRuntimeForTests } from "../src/modules/fiscal/fiscal.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 // B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
 // Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).
@@ -163,7 +163,7 @@ async function makeReleasedProcess(tenantId: string, amounts: readonly string[] 
     const charge = await charges.createManualCharge({
       tenantId,
       processId: process.id,
-      kind: index === 0 ? "REMOVAL" : "ADDITIONAL",
+      kind: "ADDITIONAL",
       description: index === 0 ? "Remoção" : "Encargo adicional",
       quantity: "1.00",
       unitAmount: amount,
@@ -189,14 +189,17 @@ async function seedFiscalCatalog(tenantId: string, options: { isCte?: boolean; k
   const fiscal = getMemoryFiscalRepositoryForTests();
   const classification = await fiscal.createServiceClassification({
     tenantId, createdBy: randomUUID(), serviceCode: "06.04", description: "Estadia e remocao de veiculos",
-    isWithheld: false, isCte: options.isCte ?? false,
+    isWithheld: false, isCte: options.isCte ?? false, allBranches: true, effectiveFrom: "2020-01-01",
   });
   const issuerSetting = await fiscal.createIssuerSetting({
     tenantId, createdBy: randomUUID(), scopeType: "TENANT", issuerDocument: "12345678000190", dpsSeries: "00001",
     issuerMunicipalityCode: "3550308", credentialSecretRef: SECRET_REF,
   });
   if (options.keepDraft) return;
-  activate(classification);
+  activate(classification, {
+    serviceMunicipalityCode: "3550308", municipalServiceCode: "14.01",
+    municipalSourceRef: "https://municipio.example/diario/2026-01/lei-1#14.01",
+  });
   activate(issuerSetting);
 }
 
@@ -209,6 +212,12 @@ async function seedYardTaxRule(tenantId: string, yardId: string, options: { keep
     tenantId, createdBy: randomUUID(), scopeType: "YARD", yardId, taxLevel: "MUNICIPAL",
     taxCode: "ISS", ratePercent: "5", regime: "1",
   });
+  const classification = (await fiscal.list(tenantId)).serviceClassifications[0];
+  if (classification) {
+    await getMemoryFiscalLinkStore().run(actor(tenantId), (session) => session.saveLink(
+      yardId, { kind: "ADDITIONAL", serviceCatalogId: null }, classification.id,
+    ));
+  }
   if (options.keepDraft) return;
   activate(taxRule, { approvedBy: randomUUID(), approvedAt: new Date() });
 }
@@ -386,6 +395,7 @@ test("T-03: OWNER/ATTORNEY/DRIVER emitem; retirante não muda o tomador; CPF/CEP
 
   // CPF inválido ⇒ 422 com nome do campo e SEM eco do documento.
   const badCpfContext = await makeReleasedProcess(tenantId, ["10.00"]);
+  await seedYardTaxRule(tenantId, badCpfContext.yardId);
   await seedPartyRole(tenantId, badCpfContext.processId, "OWNER", { documentKey: "39053344706" });
   const badCpfError = await captureReasonError(service.issue(who, { processId: badCpfContext.processId, chargeId: badCpfContext.chargeIds[0]! }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` }), "recipient_fields_missing");
   assert.match(badCpfError.message, /document/);
@@ -393,6 +403,7 @@ test("T-03: OWNER/ATTORNEY/DRIVER emitem; retirante não muda o tomador; CPF/CEP
 
   // CEP com 7 dígitos e IBGE com 6 dígitos ⇒ 422 nomeando os campos.
   const badAddressContext = await makeReleasedProcess(tenantId, ["10.00"]);
+  await seedYardTaxRule(tenantId, badAddressContext.yardId);
   await seedPartyRole(tenantId, badAddressContext.processId, "OWNER", {
     contacts: [{ kind: "ADDRESS", source: "test", street: "Rua A", number: "1", neighborhood: "Centro", city: "São Paulo", state: "SP", postalCode: "0131000", ibgeCode: "355030" }],
   });
@@ -402,11 +413,13 @@ test("T-03: OWNER/ATTORNEY/DRIVER emitem; retirante não muda o tomador; CPF/CEP
 
   // Estrangeiro (P1 sem resposta) ⇒ 422 revisão fiscal, sem emitir.
   const foreignContext = await makeReleasedProcess(tenantId, ["10.00"]);
+  await seedYardTaxRule(tenantId, foreignContext.yardId);
   await seedPartyRole(tenantId, foreignContext.processId, "OWNER", { documentType: "FOREIGN", documentKey: "X12345", documentCountry: "US" });
   await expectReason(service.issue(who, { processId: foreignContext.processId, chargeId: foreignContext.chargeIds[0]! }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` }), "foreign_recipient_fiscal_review");
 
   // Papel ausente no processo ⇒ 422 recipient_missing.
   const missingContext = await makeReleasedProcess(tenantId, ["10.00"]);
+  await seedYardTaxRule(tenantId, missingContext.yardId);
   await expectReason(service.issue(who, { processId: missingContext.processId, chargeId: missingContext.chargeIds[0]! }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` }), "recipient_missing");
 });
 

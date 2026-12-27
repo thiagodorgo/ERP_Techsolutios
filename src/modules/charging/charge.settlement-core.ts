@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
 
-import { BUSINESS_TIMEZONE, parseBusinessDate } from "../../config/business-time.js";
+import { BUSINESS_TIMEZONE, deriveBusinessDate, deriveCompetencia } from "../../config/business-time.js";
 import type { FinancialAccountRef } from "../financial-entries/financial-entry.repository.js";
 import { applyTitlePaymentInUnit } from "../financial-entries/financial-entry.service.js";
-import type { FinancialTitle } from "../financial-titles/financial-title.types.js";
-import { buildAccrualParams, computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
+import { FinancialEntryError } from "../financial-entries/financial-entry.types.js";
+import { periodClosedError } from "../financial-titles/financial-title.repository.js";
+import {
+  allocateOnlineIngress, onlineDate,
+} from "../impound-payments/impound-payment.online-money.js";
+import { ChargeError } from "./charge.types.js";
+import { buildAccrualParams, effectiveAsOf, computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
 import { dailyNetCents, dailyQueue, isRemovalExitAdjustment } from "./charge.repository.js";
 import type {
   AccrualContext,
@@ -17,6 +22,7 @@ import type {
   ProcessCharge,
   ReleaseChargeState,
   SettlementProcessRef,
+  SettlementOnlineAllocation,
   SettlementReceiptSources,
   SettlementUnitContext,
 } from "./charge.types.js";
@@ -47,7 +53,6 @@ type SettlementMoneyInput = {
   readonly suspendedFrom: Date | undefined;
   readonly stoppedAt: Date | undefined;
   readonly registeredAt: Date;
-  readonly account: FinancialAccountRef;
   readonly competencia: string;
   readonly actorUserId: string;
   readonly occurredAt: Date;
@@ -59,16 +64,17 @@ type SettlementMoneyInput = {
   readonly note?: string;
   readonly titleDescription: string;
 } & (
-  | { readonly origin: "counter"; readonly entryDescription: string }
-  | (OnlineSettlementOrigin & { readonly applyRecordedPayment: (title: FinancialTitle) => Promise<string> })
+  | { readonly origin: "counter"; readonly account: FinancialAccountRef; readonly entryDescription: string }
+  | (OnlineSettlementOrigin & { readonly account: Pick<FinancialAccountRef, "id" | "currency">; readonly allocations: readonly Pick<SettlementOnlineAllocation, "moneyEventId" | "serviceCents">[] })
 );
 
 // Cada porta resolve as travas, o replay, o autor e o valor antes de chamar o miolo.
 export async function postSettlementMoneyInUnit(
   unit: SettlementUnitContext,
   input: SettlementMoneyInput,
-): Promise<ManualSettlementActResult> {
+): Promise<{ result: ManualSettlementActResult & { receipt: ManualSettlementReceiptV2 }; lotIds: readonly string[] }> {
   const { tenantId, processId, process, accrual, selection, account, competencia, actorUserId, estornos, suspendedFrom, stoppedAt } = input;
+  const online = input.origin === "online" ? await prepareOnlinePayment(unit, input) : undefined;
   // (5) UM título POR ATO de quitação (Emenda P5b) — source_id = id do ato (gerado aqui e gravado em
   // impound_manual_settlements no passo (8)); valor = o recebido NESTE ato. O título nasce e é pago na
   // MESMA transação, pelo recebimento do passo (6). O vínculo processo ↔ título continua em
@@ -89,7 +95,7 @@ export async function postSettlementMoneyInUnit(
   const payer = resolveReceiptPayer(sources, process);
   const partyName = payer.name;
   const settlementId = randomUUID();
-  const titleDate = input.origin === "online" ? parseBusinessDate(input.postingDate) : input.occurredAt;
+  const titleDate = online?.titleDate ?? input.occurredAt;
   const title = await unit.fin.titles.create({
     tenantId,
     direction: "receivable",
@@ -110,21 +116,21 @@ export async function postSettlementMoneyInUnit(
   });
   // (6) UM recebimento pelo miolo existente da unidade financeira (o MESMO do payTitle): lançamento com o
   // client_action_id do ato (reusa a guarda financial_entries_title_client_action_active_key) + CAS do título.
-  // Para a internet, a porta aplica ingressos já registrados e devolve o vínculo com o primeiro deles.
+  // Na internet, o título consome ingressos existentes sem um novo lançamento de caixa.
   const entryId = input.origin === "online"
-    ? await input.applyRecordedPayment(title)
+    ? await applyOnlineTitlePayment(unit, input, title.id, online!.firstEntryId)
     : (await applyTitlePaymentInUnit(unit.fin, {
       tenantId,
       userId: actorUserId,
       title,
-      account,
+      account: input.account,
       yardId: process.yardId ?? undefined,
       amount: input.amountCents / 100,
       direction: "in",
       paymentMethod: input.paymentMethod,
       occurredAt: input.occurredAt,
       competencia,
-      description: input.entryDescription,
+      description: input.origin === "counter" ? input.entryDescription : undefined,
       clientActionId: input.clientActionId,
     })).id;
   // (7) Carimbo SOMENTE nas linhas realmente pagas (alocação parcial explícita) + estorno das DAILYs
@@ -141,33 +147,50 @@ export async function postSettlementMoneyInUnit(
   });
   // B-LEI-RETIRADA-QUITADO — quitou tudo: o veículo sai do lote (NA MESMA transação). O recibo é a última escrita.
   // AUCTION_WITHDRAW_PAID_IN_FULL (ato de dinheiro): só a quitação TOTAL retira; a parcial não.
-  if (selection.coversAll) {
-    await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt);
-  }
+  const lotIds = selection.coversAll
+    ? await withdrawFromAuctionIfNothingDue(unit, { tenantId, processId, actorId: actorUserId }, accrual, suspendedFrom, stoppedAt, input.registeredAt)
+    : [];
   // (8) Ato append-only com o snapshot IMUTÁVEL do recibo — ÚLTIMA escrita da unidade: o P2002 de qualquer
-  // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx). Linha com líquido negativo
-  // (só por ADJUSTMENT de insider) é gravada como 0.00 — o CHECK amount >= 0 da migration não é afrouxado e o
-  // total recebido do recibo permanece o valor real do ato.
-  const receiptLines: ManualSettlementReceiptLineV2[] = selection.lines.map((line) => ({
-    chargeId: line.charge.id,
-    kind: line.charge.kind,
-    refDate: line.charge.refDate,
-    description: line.charge.description,
-    amount: toMoneyString(Math.max(0, line.amountCents) / 100),
-    // F2b — atributos congelados da própria linha quitada: nada aqui recalcula preço, total ou diária.
-    quantity: line.charge.quantity,
-    quantityCap: receiptQuantityCap(line.charge, accrual, sources),
-    unitAmount: line.charge.unitAmount,
-    billingMode: line.charge.billingMode ?? null,
-    periodSeq: line.charge.periodSeq ?? null,
-  }));
+  // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx).
+  const receiptLines: ManualSettlementReceiptLineV2[] = [];
+  const settlementLines: { chargeId: string; amount: string }[] = [];
+  for (const { charge, amountCents } of selection.lines) {
+    const amount = toMoneyString(Math.max(0, amountCents) / 100);
+    settlementLines.push({ chargeId: charge.id, amount });
+    receiptLines.push({
+      chargeId: charge.id,
+      kind: charge.kind,
+      refDate: charge.refDate,
+      description: charge.description,
+      amount,
+      quantity: charge.quantity,
+      quantityCap: receiptQuantityCap(charge, accrual, sources),
+      unitAmount: charge.unitAmount,
+      billingMode: charge.billingMode ?? null,
+      periodSeq: charge.periodSeq ?? null,
+    });
+    if (amountCents < 0) {
+      // O crédito pertence ao retrato. O vínculo relacional com a cobrança continua único e não negativo.
+      receiptLines.push({
+        chargeId: charge.id,
+        kind: "ADJUSTMENT",
+        description: "Ajuste a favor do cliente",
+        amount: toMoneyString(amountCents / 100),
+        quantity: null,
+        quantityCap: null,
+        unitAmount: null,
+        billingMode: null,
+        periodSeq: null,
+      });
+    }
+  }
   // (8a) F2b — logo congelado: a marca de retenção entra NESTA transação (rollback junto com o ato).
   const letterhead = await freezeReceiptLetterhead(unit, tenantId, sources);
   const issuedAt = new Date();
   const receipt: ManualSettlementReceiptV2 = {
     version: 2,
     dailyGroupingVersion: 1,
-    ...(input.origin === "online" ? { origin: "online" } : {}),
+    ...(input.origin === "online" && online ? { origin: "online", postingDate: input.postingDate, allocations: online.allocations } : {}),
     settlementId,
     processId,
     titleId: title.id,
@@ -217,7 +240,7 @@ export async function postSettlementMoneyInUnit(
     amount: input.amount,
     paidAt: input.occurredAt,
     receipt,
-    lines: receiptLines.map((line) => ({ chargeId: line.chargeId, amount: line.amount })),
+    lines: settlementLines,
     createdBy: actorUserId,
     createdAt: issuedAt,
     ...(input.origin === "online" ? {
@@ -226,10 +249,85 @@ export async function postSettlementMoneyInUnit(
       receiptId: input.receiptId,
       actNumber: input.actNumber,
       postingDate: input.postingDate,
+      ...(online ? { allocations: online.allocations } : {}),
     } : { origin: input.origin }),
   });
   if (stoppedAt) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: issuedAt });
-  return { kind: "settlement", replayed: false, receipt };
+  return { result: { kind: "settlement", replayed: false, receipt }, lotIds };
+}
+
+function invalidOnlineAllocation(reason = "online_ingress_mismatch"): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", reason, "The posted online ingress does not cover the requested settlement.");
+}
+
+async function prepareOnlinePayment(
+  unit: SettlementUnitContext,
+  input: Extract<SettlementMoneyInput, { origin: "online" }>,
+) {
+  const receipt = await unit.onlineMoney.lockReceipt(input);
+  if (!receipt?.accountId || receipt.accountId !== input.account.id || input.account.currency !== input.selection.currency) {
+    throw invalidOnlineAllocation();
+  }
+  if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0 ||
+    input.amount !== toMoneyString(input.amountCents / 100) ||
+    input.selection.lines.reduce((total, line) => total + line.amountCents, 0) !== input.amountCents ||
+    !Number.isSafeInteger(input.actNumber) || input.actNumber <= 0) {
+    throw invalidOnlineAllocation();
+  }
+  const sources = await unit.onlineMoney.listAvailable(input);
+  const allocations = allocateOnlineIngress(sources, input.amountCents);
+  const first = allocations[0];
+  const last = allocations.at(-1);
+  if (!first || !last || allocations.reduce((total, item) => total + item.serviceCents, 0) !== input.amountCents) {
+    throw invalidOnlineAllocation("online_ingress_pending");
+  }
+  if (allocations.length !== input.allocations.length || allocations.some((item, index) =>
+    item.moneyEventId !== input.allocations[index]?.moneyEventId || item.serviceCents !== input.allocations[index]?.serviceCents)) {
+    throw invalidOnlineAllocation();
+  }
+  if (new Date(last.occurredAt) > input.occurredAt ||
+    input.postingDate < deriveBusinessDate(input.occurredAt) || allocations.some((item) => item.postingDate > input.postingDate)) {
+    throw invalidOnlineAllocation();
+  }
+  const titleDate = onlineDate(input.postingDate);
+  if (deriveCompetencia(titleDate) !== input.competencia) throw invalidOnlineAllocation();
+  await unit.fin.assertPeriodOpenShared(input.competencia, periodClosedError);
+  const sourceIds = new Set(allocations.map((item) => item.moneyEventId));
+  for (const { event } of sources) {
+    if (!sourceIds.has(event.id)) continue;
+    const entry = await unit.fin.entries.findById(input.tenantId, event.entryId);
+    if (!entry || event.accountId !== receipt.accountId || entry.accountId !== receipt.accountId ||
+      entry.direction !== "in" || entry.titleId !== undefined || entry.reversalOf !== undefined || entry.deletedAt !== undefined ||
+      entry.currency !== input.selection.currency || Math.round(entry.amount * 100) !== event.serviceCents ||
+      entry.occurredAt.getTime() !== onlineDate(event.postingDate).getTime() || entry.competencia !== event.postingDate.slice(0, 7)) {
+      throw invalidOnlineAllocation();
+    }
+  }
+  unit.captureOnlineSettlement(input.tenantId, input.processId);
+  return { allocations, firstEntryId: first.entryId, titleDate };
+}
+
+async function applyOnlineTitlePayment(
+  unit: SettlementUnitContext, input: SettlementMoneyInput, financialTitleId: string, firstEntryId: string,
+): Promise<string> {
+  const { tenantId, actorUserId, amountCents } = input;
+  const title = await unit.fin.titles.findByIdForUpdate(tenantId, financialTitleId);
+  if (!title || title.direction !== "receivable" || title.status !== "open" || title.paidAmount !== 0 ||
+    Math.round(title.amount * 100) !== amountCents) throw invalidOnlineAllocation();
+  const pendingCheques = await unit.fin.cheques.findPendingByTitle(tenantId, financialTitleId);
+  if (pendingCheques.length > 0) {
+    throw new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "title_has_pending_cheque",
+      "The financial title has a linked cheque awaiting clearance; unlink the cheque to settle it by another payment method.", {
+        chequeIds: pendingCheques.map(({ id }) => id),
+        pendingAmount: Math.round(pendingCheques.reduce((total, { amount }) => total + amount, 0) * 100) / 100,
+        nextStep: "unlink_cheque", requiredPermission: "cheques:unlink_title",
+      });
+  }
+  const paid = await unit.fin.titles.applyPaymentGuarded({
+    tenantId, financialTitleId, amount: amountCents / 100, updatedBy: actorUserId,
+  });
+  if (!paid || paid.status !== "paid" || Math.round(paid.paidAmount * 100) !== amountCents) throw invalidOnlineAllocation();
+  return firstEntryId;
 }
 
 // ── B-LEG-M03-04b (F2b) — funções PURAS da fotografia do recibo v2 ─────────────────────────────────────────────
@@ -338,8 +436,8 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line));
   const debtsSettled = exigible.every((line) => line.settledAt !== undefined);
   const exigibleCount = exigible.length;
-  // over-accrual (reconciliação): DAILYs além do teto AT asOf=min(now, frozen_at). frozen ⇒ estável.
-  const freezeAsOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
+  // Reconcilia as diárias além do teto no instante do congelamento.
+  const freezeAsOf = effectiveAsOf(ctx.frozenAt, now);
   const dueDates = dueRefDates(ctx, freezeAsOf);
   // Diária que o sistema estornou não conta, em veículo nenhum: contada, empurraria diária boa para "a mais".
   // A fila é pelo DIA, não pela ordem de lançamento: o que passa do teto é o fim dela.
@@ -396,7 +494,7 @@ export async function withdrawFromAuctionIfNothingDue(
   suspendedFrom: Date | undefined,
   stoppedAt: Date | undefined,
   registeredAt: Date,
-): Promise<void> {
+): Promise<readonly string[]> {
   // 1 ms depois: o banco guarda microssegundos, que se perdem na leitura.
   const withdrawnAt = suspendedFrom && suspendedFrom >= registeredAt ? new Date(suspendedFrom.getTime() + 1) : registeredAt; // AUCTION_WITHDRAW_NOT_BEFORE_SUSPENSION
   const after: AccrualContext = {
@@ -407,6 +505,7 @@ export async function withdrawFromAuctionIfNothingDue(
   };
   const ledger = await unit.charges.listCharges({ tenantId: input.tenantId, processId: input.processId });
   const state = computeReleaseChargeState(after, ledger, registeredAt);
-  if (!state.debtsSettled || state.dailyShortfall > 0) return; // AUCTION_WITHDRAW_NOTHING_DUE_AFTER_ACT
-  await unit.withdrawFromAuctionAfterFullSettlement({ ...input, occurredAt: withdrawnAt });
+  if (!state.debtsSettled || state.dailyShortfall > 0) return []; // AUCTION_WITHDRAW_NOTHING_DUE_AFTER_ACT
+  const { lotIds } = await unit.withdrawFromAuctionAfterFullSettlement({ ...input, occurredAt: withdrawnAt });
+  return lotIds;
 }

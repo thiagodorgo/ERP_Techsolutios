@@ -28,6 +28,7 @@ export const NOTIFICATION_METADATA_ALLOWLIST = {
   "scheduled.reminder": ["scheduledNotificationId", "occurrence"],
   "scheduled.notification": ["scheduledNotificationId", "occurrence"],
   "auction.same_person_exception": ["processId", "act"],
+  "auction.lot_settled": [],
   "authority.removal_requested": [],
   "authority.removal_new_info": [],
   "impound_exit.same_person": ["processId", "exitId"],

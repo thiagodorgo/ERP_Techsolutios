@@ -134,7 +134,7 @@ async function catalog(db: any): Promise<Catalogo> {
 // composta. A base é descartável e exclusiva do drill: os dependentes saem nominalmente, antes do down, nunca por CASCADE.
 async function removerDependentesPosteriores(db: any): Promise<void> {
   await db.$executeRawUnsafe(
-    'DROP TABLE IF EXISTS "purchase_order_receipt_items", "purchase_order_receipts", "purchase_order_items", "purchase_orders", "purchase_quote_items", "purchase_quotes"',
+    'DROP TABLE IF EXISTS "purchase_quote_share_access", "purchase_order_receipt_items", "purchase_order_receipts", "purchase_order_items", "purchase_orders", "purchase_quote_items", "purchase_quotes"',
   );
 }
 
