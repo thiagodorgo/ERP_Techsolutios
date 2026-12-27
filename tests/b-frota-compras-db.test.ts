@@ -1,7 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
@@ -349,13 +349,183 @@ if (!connectionString) {
     await assert.rejects(() => admin.$executeRawUnsafe(`UPDATE purchase_quotes SET status = 'aberta' WHERE id = $1::uuid`, quote.id));
   });
 
+  test("T-SHARE-DB RLS, FK tenant-first, hash, validade, revogação e concorrência", async () => {
+    const [a, b] = [await quoteWorld(), await quoteWorld()];
+    const y1 = await a.yard("permitido"), y2 = await a.yard("negado");
+    const inYard = await a.quoteActor([{ type: "YARD", resourceId: y1 }]);
+    const outYard = await a.quoteActor([{ type: "YARD", resourceId: y2 }]);
+    const otherTenant = await b.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
+    const owner = await a.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
+    const quote = await a.quotes.create(owner, { supplier_id: a.supplier.id, yard_id: y1, title: "Peça", items: [{ description: "Filtro", quantity: "2", unit_value: "10.00" }] });
+    for (const actor of [outYard, otherTenant]) {
+      await assert.rejects(() => a.quotes.share(actor, quote.id), isQuoteErr(404, "not_found"));
+      await assert.rejects(() => a.quotes.revokeShare(actor, quote.id), isQuoteErr(404, "not_found"));
+    }
+    const [policy] = await admin.$queryRaw<Array<{ enabled: boolean; forced: boolean }>>`
+      SELECT relrowsecurity AS enabled, relforcerowsecurity AS forced FROM pg_class WHERE oid = 'purchase_quote_share_access'::regclass`;
+    assert.deepEqual(policy, { enabled: true, forced: true });
+    const [fk] = await admin.$queryRaw<Array<{ def: string }>>`
+      SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'purchase_quote_share_access_tenant_quote_fkey'`;
+    assert.equal(fk?.def, "FOREIGN KEY (tenant_id, purchase_quote_id) REFERENCES purchase_quotes(tenant_id, id) ON UPDATE CASCADE ON DELETE CASCADE");
+    const [idx] = await admin.$queryRaw<Array<{ indexdef: string }>>`
+      SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'purchase_quotes_share_token_hash_key'`;
+    assert.equal(idx?.indexdef.replace(/\s+/g, " ").trim(), "CREATE UNIQUE INDEX purchase_quotes_share_token_hash_key ON public.purchase_quotes USING btree (share_token_hash)");
+    const beforeRefusal = await a.snapshot();
+    await assert.rejects(() => a.quotes.share(inYard, quote.id), isQuoteErr(403, "costs_hidden"));
+    assert.equal(await a.snapshot(), beforeRefusal);
+    const issued = await a.quotes.share(owner, quote.id);
+    const [row] = await admin.$queryRaw<Array<{ share_token_hash: string; share_snapshot: unknown }>>`
+      SELECT share_token_hash, share_snapshot FROM purchase_quotes WHERE id = ${quote.id}::uuid`;
+    assert.equal(row?.share_token_hash, createHash("sha256").update(issued.token).digest("hex"));
+    assert.equal(JSON.stringify(row).includes(issued.token), false);
+    await a.quotes.update(owner, quote.id, { title: "Editada" });
+    const outcomes = await Promise.all(Array.from({ length: 8 }, () => a.quotes.consumeShare(issued.token, "remote")));
+    assert.equal(outcomes.filter(Boolean).length, 1);
+    assert.equal(outcomes.find(Boolean)?.title, "Peça");
+    const audit = await admin.$queryRaw<Array<{ consumed: boolean; remote_hash: string | null }>>`
+      SELECT consumed, remote_hash FROM purchase_quote_share_access WHERE purchase_quote_id = ${quote.id}::uuid`;
+    assert.equal(audit.filter((event) => event.consumed).length, 1);
+    assert.equal(audit.length, 8);
+    assert.equal(JSON.stringify(audit).includes(issued.token), false);
+    const second = await a.quotes.share(owner, quote.id);
+    await a.quotes.revokeShare(owner, quote.id);
+    assert.equal(await a.quotes.consumeShare(second.token, null), undefined);
+    const third = await a.quotes.share(owner, quote.id);
+    await admin.$executeRaw`UPDATE purchase_quotes SET share_token_expires_at = now() - interval '1 second' WHERE id = ${quote.id}::uuid`;
+    assert.equal(await a.quotes.consumeShare(third.token, null), undefined);
+    assert.equal(await a.quotes.consumeShare(randomUUID(), null), undefined);
+    const isolated = await role!.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${b.tenantId}, true)`;
+      return tx.purchaseQuoteShareAccess.findMany({ where: { purchase_quote_id: quote.id } });
+    });
+    assert.deepEqual(isolated, []);
+  });
+
+  test("T-SHARE-VOID-DB cotacao anulada ou excluida responde 404 sem consumir o link", async () => {
+    const w = await quoteWorld();
+    const owner = await w.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
+    const yard = await w.yard("Cotacao");
+    const createQuote = () => w.quotes.create(owner, {
+      supplier_id: w.supplier.id,
+      yard_id: yard,
+      title: "Cotacao encerrada",
+      items: [{ description: "Filtro", quantity: "1", unit_value: "10.00" }],
+    });
+    const annulled = await createQuote();
+    const deleted = await createQuote();
+    const annulledLink = await w.quotes.share(owner, annulled.id);
+    const deletedLink = await w.quotes.share(owner, deleted.id);
+    await w.quotes.update(owner, annulled.id, { status: "void" });
+    await admin.purchaseQuote.delete({ where: { id: deleted.id } });
+
+    const [{ default: express }, { createPublicPurchaseQuoteShareRouter }] = await Promise.all([
+      import("express"), import("../src/modules/purchase-quotes/purchase-quote.routes.js"),
+    ]);
+    const app = express();
+    app.use("/shared", createPublicPurchaseQuoteShareRouter(async () => w.quotes));
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/shared`;
+      const missing = await fetch(`${base}/${randomUUID()}`);
+      assert.equal(missing.status, 404);
+      const missingBody = await missing.json();
+      for (const { token } of [annulledLink, deletedLink]) {
+        const response = await fetch(`${base}/${token}`);
+        assert.equal(response.status, 404);
+        assert.deepEqual(await response.json(), missingBody);
+      }
+      const row = await admin.purchaseQuote.findUniqueOrThrow({
+        where: { id: annulled.id },
+        select: { share_token_used_at: true },
+      });
+      assert.equal(row.share_token_used_at, null);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  test("T-SHARE-HTTP-DB JWT, isolamento de pátio e consumo simultâneo pela rota", async () => {
+    const [{ default: express }, { attachAuthenticatedActor }, { signAccessToken }, { createPurchaseQuoteRouter, createPublicPurchaseQuoteShareRouter }] = await Promise.all([
+      import("express"), import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+      import("../src/modules/auth/services/jwt.service.js"), import("../src/modules/purchase-quotes/purchase-quote.routes.js"),
+    ]);
+    const w = await quoteWorld();
+    const y1 = await w.yard("acessível"), y2 = await w.yard("restrito");
+    const allowed = await w.quoteActor([{ type: "ORGANIZATION", resourceId: null }]);
+    const restricted = await w.quoteActor([{ type: "YARD", resourceId: y1 }]);
+    const outside = await w.quoteActor([{ type: "YARD", resourceId: y2 }]);
+    const noPermission = await w.quoteActor([{ type: "YARD", resourceId: y1 }]);
+    const quote = await w.quotes.create(allowed, { supplier_id: w.supplier.id, yard_id: y1, title: "Rota", items: [{ description: "Filtro", quantity: "1", unit_value: "10.00" }] });
+    const jwt = async (actor: PurchaseQuoteActorContext) => signAccessToken({ user_id: actor.userId, tenant_id: actor.tenantId, email: "sintetico@example.invalid", roles: ["manager"] });
+    const app = express();
+    app.use("/api/v1/purchase-quotes/shared", createPublicPurchaseQuoteShareRouter(async () => w.quotes));
+    app.use(attachAuthenticatedActor());
+    app.use("/api/v1", createPurchaseQuoteRouter({
+      resolveService: async () => w.quotes,
+      resolveAuthorization: async ({ userId }) => ({ source: "persistent_rbac", roles: ["manager"], permissions: userId === noPermission.userId ? [] : ["purchase_quotes:share"] }),
+    }));
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/v1/purchase-quotes`;
+    const post = async (actor: PurchaseQuoteActorContext, suffix: string) => fetch(`${base}/${suffix}`, { method: "POST", headers: { authorization: `Bearer ${await jwt(actor)}` } });
+    try {
+      assert.equal((await post(noPermission, `${quote.id}/share`)).status, 403);
+      const inaccessible = await post(outside, `${quote.id}/share`);
+      const missing = await post(allowed, `${randomUUID()}/share`);
+      assert.equal(inaccessible.status, 404); assert.equal(missing.status, 404);
+      assert.deepEqual(await inaccessible.json(), await missing.json());
+      const beforeRefusal = await w.snapshot();
+      const refused = await post(restricted, `${quote.id}/share`);
+      assert.equal(refused.status, 403);
+      assert.equal(JSON.stringify(await refused.json()).includes("token"), false);
+      assert.equal(await w.snapshot(), beforeRefusal);
+      const issue = await post(allowed, `${quote.id}/share`);
+      assert.equal(issue.status, 201);
+      const { data } = await issue.json() as { data: { token: string } };
+      const responses = await Promise.all(Array.from({ length: 6 }, () => fetch(`${base}/shared/${data.token}`)));
+      assert.equal(responses.filter((response) => response.status === 200).length, 1);
+      assert.equal(responses.filter((response) => response.status === 404).length, 5);
+      const success = await responses.find((response) => response.status === 200)!.json();
+      assert.equal(JSON.stringify(success).includes(w.tenantId), false);
+      assert.equal(JSON.stringify(success).includes(y1), false);
+      const audit = await admin.purchaseQuoteShareAccess.findMany({ where: { tenant_id: w.tenantId, purchase_quote_id: quote.id } });
+      assert.equal(audit.length, 6);
+      assert.equal(audit.filter((event) => event.consumed).length, 1);
+      assert.equal(JSON.stringify(audit).includes(data.token), false);
+
+      const reissue = await post(allowed, `${encodeURIComponent(` ${quote.id.toUpperCase()} `)}/share`);
+      assert.equal(reissue.status, 201);
+      const { data: replacement } = await reissue.json() as { data: { token: string } };
+      const replacementUrl = `${base}/shared/${replacement.token}`;
+      const pair = await Promise.all([fetch(replacementUrl), fetch(replacementUrl)]);
+      assert.deepEqual(pair.map((response) => response.status).sort(), [200, 404]);
+      assert.equal((await post(allowed, `${quote.id}/share/revoke`)).status, 200);
+      const shareEvents = await admin.auditLog.findMany({
+        where: { tenant_id: w.tenantId, entity: "purchase_quote", entity_id: quote.id },
+      });
+      assert.deepEqual(shareEvents.map((event) => event.action).sort(), [
+        "purchase_quote.share_issued", "purchase_quote.share_issued", "purchase_quote.share_revoked",
+      ]);
+      for (const event of shareEvents) {
+        assert.equal(event.actor_user_id, allowed.userId);
+        for (const token of [data.token, replacement.token]) {
+          assert.equal(JSON.stringify(event).includes(token), false);
+          assert.equal(JSON.stringify(event).includes(createHash("sha256").update(token).digest("hex")), false);
+        }
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
 }
 
 async function cleanup(admin: PrismaClient, tenantIds: readonly string[]): Promise<void> {
   await admin.$transaction(async (tx) => {
     await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
     for (const table of [
-      "audit_logs", "purchase_quote_items", "purchase_quotes", "operational_approvals", "inventory_items",
+      "audit_logs", "purchase_quote_share_access", "purchase_quote_items", "purchase_quotes", "operational_approvals", "inventory_items",
       "maintenance_orders", "vehicles", "supplier_access_scopes", "suppliers",
       "user_access_scopes", "yards", "branches", "users",
     ]) {

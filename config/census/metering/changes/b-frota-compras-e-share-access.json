@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-frota-compras-e-share-access",
+  "reason": "A fatia de compartilhamento cria tabela por organizacao com tenant_id obrigatorio e RLS forcado; integra o censo de medicao existente.",
+  "decisionRef": "B-FROTA-COMPRAS",
+  "operations": [
+    { "kind": "include", "table": "purchase_quote_share_access" }
+  ]
+}

@@ -164,6 +164,8 @@ const readMigration = (name: string) =>
   readFileSync(path.join(ROOT, "prisma", "migrations", name, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
 const quoteSql = readMigration(QUOTE_MIGRATION);
 const entitySql = readMigration(ENTITY_MIGRATION);
+const SHARE_MIGRATION = "20270106100000_add_quote_share_token";
+const shareSql = readMigration(SHARE_MIGRATION);
 
 function statementsOf(source: string): string[] {
   return source.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n")
@@ -177,7 +179,7 @@ const NEW_ENTITY_CHECK =
   "CHECK ((entity_type = ANY (ARRAY['work_order'::text, 'checklist_run'::text, 'evidence'::text, 'legacy_archive_export'::text, 'legacy_archive_promotion'::text, 'purchase_quote'::text, 'purchase_order'::text])))";
 
 test("[CA-05] T-10 G1: as migrações de compras da fatia (b) são transacionais, aditivas e nascem as chaves sem grão", () => {
-  for (const source of [quoteSql, entitySql]) {
+  for (const source of [quoteSql, entitySql, shareSql]) {
     const executable = source.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("--"));
     assert.equal(executable[0]?.trim(), "BEGIN;");
     assert.equal(executable.at(-1)?.trim(), "COMMIT;");
@@ -216,7 +218,22 @@ if (connectionString) {
     const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
     execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: drillUrl }, stdio: "pipe", timeout: 900_000 });
     const db = (quoteDb = createPrismaClient(drillUrl));
-    assert.deepEqual(await quoteState(db), QUOTE_APPLIED);
+    assert.deepEqual(await quoteState(db), QUOTE_APPLIED_WITH_SHARE);
+
+    const shareApplied = await shareState(db);
+    assert.deepEqual(shareApplied, {
+      columns: ["share_revoked_at", "share_snapshot", "share_token_expires_at", "share_token_hash", "share_token_used_at"],
+      index: "CREATE UNIQUE INDEX purchase_quotes_share_token_hash_key ON public.purchase_quotes USING btree (share_token_hash)",
+      policies: ["purchase_quote_share_access_tenant_isolation", "purchase_quotes_share_lookup_select", "purchase_quotes_share_lookup_update"],
+      accessRls: true,
+    });
+    await db.$transaction([
+      db.$executeRaw`DROP TABLE purchase_quote_share_access`,
+      db.$executeRaw`DROP POLICY purchase_quotes_share_lookup_select ON purchase_quotes`,
+      db.$executeRaw`DROP POLICY purchase_quotes_share_lookup_update ON purchase_quotes`,
+      db.$executeRaw`ALTER TABLE purchase_quotes DROP COLUMN share_revoked_at, DROP COLUMN share_snapshot,
+        DROP COLUMN share_token_expires_at, DROP COLUMN share_token_hash, DROP COLUMN share_token_used_at`,
+    ]);
 
     // Desfaz as duas migrações pelo roteiro de rollback dos cabeçalhos e semeia uma pendência LEGADA.
     for (const statement of [
@@ -253,6 +270,20 @@ if (connectionString) {
     }
     assert.deepEqual(await quoteState(db), QUOTE_APPLIED);
 
+    const shareBefore = await shareState(db);
+    assert.deepEqual(shareBefore, { columns: [], index: null, policies: [], accessRls: null });
+    const shareStatements = statementsOf(shareSql);
+    assert.equal(shareStatements.length, 9);
+    for (let prefix = 1; prefix <= shareStatements.length; prefix += 1) {
+      await assert.rejects(db.$transaction([
+        ...shareStatements.slice(0, prefix).map((statement) => db.$executeRawUnsafe(statement)),
+        db.$executeRaw`SELECT * FROM frota_share_prefix_failure`,
+      ]), /frota_share_prefix_failure/);
+      assert.deepEqual(await shareState(db), shareBefore, `${SHARE_MIGRATION} prefixo ${prefix}`);
+    }
+    await db.$transaction(shareStatements.map((statement) => db.$executeRawUnsafe(statement)));
+    assert.deepEqual(await shareState(db), shareApplied);
+
     // Aplicada: a fila aceita cotação e pedido; tipo desconhecido segue recusado; o legado ficou intacto.
     await approval("purchase_quote");
     await approval("purchase_order");
@@ -267,8 +298,30 @@ if (connectionString) {
     const insertKeys = statementsOf(quoteSql).find((statement) => statement.startsWith("INSERT INTO permissions"));
     assert.ok(insertKeys);
     await db.$executeRawUnsafe(insertKeys);
-    assert.deepEqual(await quoteState(db), QUOTE_APPLIED);
+    assert.deepEqual(await quoteState(db), QUOTE_APPLIED_WITH_SHARE);
   });
+}
+
+async function shareState(db: ReturnType<typeof createPrismaClient>) {
+  const [state] = await db.$queryRaw<Array<{
+    columns: string[];
+    index: string | null;
+    policies: string[];
+    accessRls: boolean | null;
+  }>>`
+    SELECT
+      ARRAY(SELECT column_name::text FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'purchase_quotes'
+          AND starts_with(column_name, 'share_') ORDER BY column_name) AS columns,
+      (SELECT indexdef FROM pg_indexes WHERE schemaname = 'public'
+        AND indexname = 'purchase_quotes_share_token_hash_key') AS "index",
+      ARRAY(SELECT policyname::text FROM pg_policies WHERE schemaname = 'public'
+        AND (tablename = 'purchase_quote_share_access'
+          OR (tablename = 'purchase_quotes' AND starts_with(policyname, 'purchase_quotes_share_')))
+        ORDER BY policyname) AS policies,
+      (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class
+        WHERE oid = to_regclass('public.purchase_quote_share_access')) AS "accessRls"`;
+  return state;
 }
 
 type QuoteState = {
@@ -285,6 +338,16 @@ const QUOTE_APPLIED: QuoteState = {
   policies: "purchase_quote_items_tenant_isolation,purchase_quotes_tenant_isolation",
   // 3 chaves em permissions e 0 grão em role_permissions (nascem bloqueadas).
   permissions: "3|0",
+};
+
+const QUOTE_APPLIED_WITH_SHARE: QuoteState = {
+  ...QUOTE_APPLIED,
+  policies: [
+    "purchase_quote_items_tenant_isolation",
+    "purchase_quotes_share_lookup_select",
+    "purchase_quotes_share_lookup_update",
+    "purchase_quotes_tenant_isolation",
+  ].join(","),
 };
 
 async function quoteState(db: ReturnType<typeof createPrismaClient>): Promise<QuoteState> {

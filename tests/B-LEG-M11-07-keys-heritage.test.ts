@@ -77,7 +77,9 @@ const SUPPLIERS_WORKSHOP_BORN_BLOCKED: readonly string[] = ["suppliers:workshop"
 const DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED: readonly string[] = ["damages:approve_discount"];
 // B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem BLOQUEADAS (CA-08): fora de
 // DEFAULT_ADMIN_PERMISSIONS, nenhum dos três administradores as deriva; só concessão explícita por pessoa.
-const PURCHASE_QUOTE_KEYS_BORN_BLOCKED: readonly string[] = ["purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve"];
+const PURCHASE_QUOTE_KEYS_BORN_BLOCKED: readonly string[] = [
+  "purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve", "purchase_quotes:share",
+];
 const PURCHASE_ORDER_KEYS_BORN_BLOCKED: readonly string[] = ["purchase_orders:update", "purchase_orders:receive", "purchase_orders:approve"];
 const PURCHASE_ORDER_TENANT_BLOCKED: readonly string[] = ["purchase_orders:update", "purchase_orders:receive"];
 

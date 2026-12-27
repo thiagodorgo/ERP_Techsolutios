@@ -3052,3 +3052,11 @@ uma seleção vazia ou com IDs inválidos ou indisponíveis devolve
 A conferência do leilão aceita uma vistoria de recepção completa ou a confirmação
 da vistoria antiga válida no pátio atual. Cada transferência física exige nova
 confirmação da vistoria antiga, inclusive o retorno a um pátio anterior.
+
+### Compartilhamento de cotação de compra
+
+- `POST /api/v1/purchase-quotes/:quoteId/share` exige `purchase_quotes:share` e alcance da cotação. Retorna 201 com `{data:{token,expiresAt}}`; o token é mostrado uma vez, expira em sete dias e uma nova emissão substitui a anterior. A resposta não deve ser armazenada em cache.
+- `POST /api/v1/purchase-quotes/:quoteId/share/revoke` exige a mesma permissão e alcance; retorna `{data:{revoked:true}}`.
+- `GET /api/v1/purchase-quotes/shared/:token` é público, limitado por origem e não usa organização informada pelo cliente. A primeira leitura válida consome o link e retorna `{data:{supplier,title,total,items}}`, um retrato imutável da cotação. Link inexistente, vencido, usado, revogado ou de cotação anulada ou excluída recebe o mesmo 404. O estado da cotação é verificado na mesma transação que consome o link. Valores e quantidades são textos decimais. Nenhum identificador de organização ou pátio é exposto. Configure proxies e observabilidade para não registrar a URL desse endpoint; o servidor não a passa ao logger.
+
+Emissão e reemissão registram `purchase_quote.share_issued` e revogação registra `purchase_quote.share_revoked` na auditoria da cotação, sem URL, token ou hash. A chave `purchase_quotes:share` nasce sem concessão a papéis.

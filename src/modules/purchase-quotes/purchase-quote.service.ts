@@ -1,3 +1,5 @@
+import { createHash, randomUUID } from "node:crypto";
+
 import { env } from "../../config/env.js";
 import {
   canAccessScopedResource,
@@ -122,6 +124,36 @@ export class PurchaseQuoteService {
     const id = parseRequiredUuid(quoteId, "quoteId");
     const scope = await this.scopeOf(actor);
     return this.repository.withTenant(actor.tenantId, async (store) => syncDecision(store, await findScoped(store, actor, scope, id)));
+  }
+
+  async share(actor: PurchaseQuoteActorContext, quoteId: string): Promise<{ token: string; expiresAt: string }> {
+    const id = parseRequiredUuid(quoteId, "quoteId");
+    const scope = await this.scopeOf(actor);
+    return this.repository.withTenant(actor.tenantId, async (store) => {
+      const quote = await findScoped(store, actor, scope, id);
+      if (!await (this.deps.resolveCostsVisible ?? resolveCostsVisibleForActor)(actor)) {
+        throw new PurchaseQuoteError(403, "PURCHASE_QUOTE_FORBIDDEN", "costs_hidden", "Você não pode compartilhar uma cotação cujo custo não pode visualizar.");
+      }
+      const token = randomUUID();
+      const hash = createHash("sha256").update(token).digest("hex");
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      if (!await store.createShare(actor.tenantId, id, quote.yard_id, hash, expiresAt)) throw purchaseQuoteNotFound();
+      return { token, expiresAt: expiresAt.toISOString() };
+    });
+  }
+
+  async revokeShare(actor: PurchaseQuoteActorContext, quoteId: string): Promise<void> {
+    const id = parseRequiredUuid(quoteId, "quoteId");
+    const scope = await this.scopeOf(actor);
+    await this.repository.withTenant(actor.tenantId, async (store) => {
+      const quote = await findScoped(store, actor, scope, id);
+      if (!await store.revokeShare(actor.tenantId, id, quote.yard_id, new Date())) throw purchaseQuoteNotFound();
+    });
+  }
+
+  async consumeShare(token: string, remoteHash: string | null): Promise<import("./purchase-quote.repository.js").SharedPurchaseQuote | undefined> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(token)) return undefined;
+    return this.repository.consumeShare(createHash("sha256").update(token.toLowerCase()).digest("hex"), new Date(), remoteHash);
   }
 
   /**

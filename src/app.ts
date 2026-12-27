@@ -71,7 +71,7 @@ import { createImpoundPaymentRouter } from "./modules/impound-payments/index.js"
 import { createAuctionRouter } from "./modules/auction/index.js";
 import { createPatiosDashboardRouter } from "./modules/patios-dashboard/index.js";
 import { createVehicleIdentityRouter } from "./modules/vehicle-identities/index.js";
-import { createPurchaseQuoteRouter } from "./modules/purchase-quotes/index.js";
+import { createPurchaseQuoteRouter, createPublicPurchaseQuoteShareRouter } from "./modules/purchase-quotes/index.js";
 import { createPurchaseOrderRouter } from "./modules/purchase-orders/index.js";
 import { createServiceQuoteRouter } from "./modules/service-quotes/index.js";
 import { createServiceQuoteItemRouter } from "./modules/service-quote-items/index.js";
@@ -150,8 +150,21 @@ function rejectMalformedJson(error: unknown, _request: Request, response: Respon
   next(error);
 }
 
+// Caminho de credencial nunca chega a logger/auditoria de erro, inclusive com barras/letras codificadas.
+// Preserva request.url para o roteamento; originalUrl é usado apenas como contexto de diagnóstico.
+function redactPurchaseQuoteSharePath(request: Request, _response: Response, next: NextFunction): void {
+  const original = request.originalUrl ?? request.url;
+  const path = original.split("?")[0] ?? "";
+  const decoded = path.replace(/%([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))).replace(/\/+/g, "/");
+  if (/^\/api\/v1\/purchase-quotes\/shared(?:\/|$)/i.test(decoded)) {
+    request.originalUrl = "/api/v1/purchase-quotes/shared/[redacted]";
+  }
+  next();
+}
+
 export function createApp(service: ICoreSaasService, options: CreateAppOptions = {}): Express {
   const app = express();
+  app.use(redactPurchaseQuoteSharePath);
   // B-O6R-01 (§3.8) — sonda BEST-EFFORT do login sem organização: assíncrona, não aguardada,
   // captura total; jamais no caminho do arranque (src/server.ts fica INTOCADO — main().catch
   // derruba o processo, e esta sonda nunca chega lá).
@@ -178,6 +191,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // porque a assinatura exige o corpo cru, e o pedido termina aqui (nunca chega ao log). Composição lazy em
   // webhooks/webhook-runtime.ts. git add src/app.ts, senão CI route_not_found.
   app.use(BILLING_WEBHOOK_MOUNT_PATH, createSubscriptionBillingWebhookRouterForApp());
+  // Link público contém segredo no path: termina antes de qualquer logger ou middleware de identidade.
+  app.use("/api/v1/purchase-quotes/shared", createPublicPurchaseQuoteShareRouter());
   const strictJson = express.json({ limit: "2mb" });
   const groupManagerJson = express.json({ limit: "2mb", strict: false });
   app.use((request, response, next) => {

@@ -1,9 +1,9 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { PrismaApprovalRepository } from "../work-orders/approval-prisma.repository.js";
 import type { ApprovalStatus, OperationalApproval, RequestOperationalApprovalInput } from "../work-orders/approval.types.js";
-import type { PurchaseQuoteRepository, PurchaseQuoteStore, PurchaseQuoteTransition } from "./purchase-quote.repository.js";
+import { makeShareSnapshot, type SharedPurchaseQuote, type PurchaseQuoteRepository, type PurchaseQuoteStore, type PurchaseQuoteTransition } from "./purchase-quote.repository.js";
 import type {
   CreatePurchaseQuoteInput,
   ListPurchaseQuotesInput,
@@ -32,6 +32,29 @@ export class PrismaPurchaseQuoteStore implements PurchaseQuoteStore {
   async findById(tenantId: string, id: string): Promise<PurchaseQuote | undefined> {
     const row = await this.client.purchaseQuote.findFirst({ where: { tenant_id: tenantId, id }, include: QUOTE_INCLUDE });
     return row ? toPurchaseQuote(row) : undefined;
+  }
+
+  async createShare(tenantId: string, id: string, yardId: string | null, hash: string, expiresAt: Date): Promise<boolean> {
+    // A trava precede a leitura dos itens: edições de rascunho também travam o cabeçalho primeiro.
+    const locked = await this.client.$queryRaw<{ id: string }[]>`SELECT id FROM purchase_quotes WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR UPDATE`;
+    if (!locked.length) return false;
+    const quote = await this.findById(tenantId, id);
+    if (!quote || quote.yard_id !== yardId) return false;
+    await this.client.purchaseQuote.updateMany({
+      where: { tenant_id: tenantId, id },
+      data: { share_token_hash: hash, share_token_expires_at: expiresAt, share_token_used_at: null, share_revoked_at: null, share_snapshot: makeShareSnapshot(quote) as unknown as Prisma.InputJsonValue },
+    });
+    return true;
+  }
+
+  async revokeShare(tenantId: string, id: string, yardId: string | null, at: Date): Promise<boolean> {
+    const locked = await this.client.$queryRaw<{ id: string; share_token_hash: string | null; yard_id: string | null }[]>`SELECT id, share_token_hash, yard_id FROM purchase_quotes WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR UPDATE`;
+    if (!locked.length || locked[0]!.yard_id !== yardId) return false;
+    if (locked[0]!.share_token_hash) {
+      await this.client.purchaseQuote.updateMany({ where: { tenant_id: tenantId, id }, data: { share_revoked_at: at } });
+      await this.client.purchaseQuoteShareAccess.create({ data: { tenant_id: tenantId, purchase_quote_id: id, opened_at: at, consumed: false } });
+    }
+    return true;
   }
 
   async list(input: ListPurchaseQuotesInput): Promise<ListPurchaseQuotesResult> {
@@ -155,6 +178,24 @@ export class PrismaPurchaseQuoteStore implements PurchaseQuoteStore {
 
 export class RlsPrismaPurchaseQuoteRepository implements PurchaseQuoteRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  async consumeShare(hash: string, at: Date, remoteHash: string | null): Promise<SharedPurchaseQuote | undefined> {
+    return this.prismaClient.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.purchase_quote_share_hash', ${hash}, true)`;
+      // O UPDATE é o árbitro da corrida; o predicado é reavaliado após aguardar a trava da linha.
+      const consumed = await tx.$queryRaw<{ tenant_id: string; id: string; share_snapshot: SharedPurchaseQuote }[]>`
+        UPDATE purchase_quotes SET share_token_used_at = clock_timestamp()
+        WHERE share_token_hash = ${hash} AND share_token_used_at IS NULL AND share_revoked_at IS NULL
+          AND status <> 'void' AND share_token_expires_at > clock_timestamp() AND share_snapshot IS NOT NULL
+        RETURNING tenant_id::text, id::text, share_snapshot`;
+      const row = consumed[0] ?? (await tx.$queryRaw<{ tenant_id: string; id: string }[]>`
+        SELECT tenant_id::text, id::text FROM purchase_quotes WHERE share_token_hash = ${hash} FOR KEY SHARE`)[0];
+      if (!row) return undefined;
+      await setTenantRlsContext(tx, row.tenant_id);
+      await tx.purchaseQuoteShareAccess.create({ data: { tenant_id: row.tenant_id, purchase_quote_id: row.id, opened_at: at, consumed: consumed.length === 1, remote_hash: remoteHash } });
+      return consumed[0]?.share_snapshot;
+    });
+  }
 
   withTenant<T>(tenantId: string, work: (store: PurchaseQuoteStore) => Promise<T>): Promise<T> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => work(new PrismaPurchaseQuoteStore(tx)));

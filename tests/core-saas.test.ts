@@ -118,6 +118,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "purchase_quotes:read",
   "purchase_quotes:create",
   "purchase_quotes:approve",
+  "purchase_quotes:share",
   "purchase_orders:update",
   "purchase_orders:receive",
   "purchase_orders:approve",
@@ -155,6 +156,7 @@ test("mantem catalogo de permissoes integro", () => {
     "purchase_orders:update",
     "purchase_orders:receive",
     "purchase_orders:approve",
+    "purchase_quotes:share",
     ...FLEET_SCREEN_PERMISSION_KEYS,
     "charging:reverse_settlement", // B-LEG-M03-08a
     "financial_entries:reverse",

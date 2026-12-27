@@ -55,6 +55,22 @@ export class PurchaseQuoteController {
     return { data: toPurchaseQuoteDto(quote, costsVisible) };
   }
 
+  async share(request: Request) {
+    const actor = requireTenantContext(request);
+    const quoteId = readRouteParam(request.params.quoteId);
+    const data = await (await this.resolveService()).share(actor, quoteId);
+    await auditShare(request, "purchase_quote.share_issued", quoteId);
+    return { status: 201, data };
+  }
+
+  async revokeShare(request: Request) {
+    const actor = requireTenantContext(request);
+    const quoteId = readRouteParam(request.params.quoteId);
+    await (await this.resolveService()).revokeShare(actor, quoteId);
+    await auditShare(request, "purchase_quote.share_revoked", quoteId);
+    return { data: { revoked: true } };
+  }
+
   private async resolveServiceWithActor(request: Request) {
     const actor = requireTenantContext(request);
     return [await this.resolveService(), actor, await resolveCostsVisibleForActor(actor)] as const;
@@ -70,6 +86,16 @@ async function audit(request: Request, action: string, quote: PurchaseQuote): Pr
     outcome: "success",
     severity: "info",
     metadata: { status: quote.status, approvalId: quote.approval_id },
+  });
+}
+
+async function auditShare(request: Request, action: string, quoteId: string): Promise<void> {
+  await recordRequestAuditBestEffort(request, {
+    action,
+    resourceType: "purchase_quote",
+    resourceId: quoteId.trim().toLowerCase(),
+    outcome: "success",
+    severity: "info",
   });
 }
 

@@ -45,6 +45,8 @@ export const YARD_AREAS: readonly YardArea[] = [
   // O console da plataforma é o único prefixo inteiro: a guarda dele recusa quem é de organização.
   { method: "*", pattern: "/platform/**", area: "plataforma", class: "FORA_DA_TRAVA", owner: null, reach: [], evidence: null },
 
+  { method: "GET", pattern: "/purchase-quotes/shared/:token", area: "cotacao-publica", class: "FORA_DA_TRAVA", owner: null, reach: [], evidence: null },
+
   // ---- Rotas que chegam em outro PR e já têm classe, para não nascerem trancadas ----
   // A lista mínima de veículos para alocar a OS (F3 deste bloco).
   { method: "GET", pattern: "/work-orders/vehicle-options", area: "viaturas-da-os", class: "DA_ORGANIZACAO",
@@ -698,7 +700,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     area: "compras", class: "SEPARA", owner: null,
     reach: [
       "purchase_orders:approve", "purchase_orders:create", "purchase_orders:read", "purchase_orders:update",
-      "purchase_quotes:approve", "purchase_quotes:create", "purchase_quotes:read",
+      "purchase_quotes:approve", "purchase_quotes:create", "purchase_quotes:read", "purchase_quotes:share",
       "screen:fleet.purchase-orders",
     ],
     evidence: "tests/b-frota-compras-db.test.ts",
@@ -715,6 +717,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PATCH /purchase-quotes/:quoteId",
     "POST /purchase-quotes/:quoteId/approve",
     "POST /purchase-quotes/:quoteId/reject",
+    "POST /purchase-quotes/:quoteId/share",
+    "POST /purchase-quotes/:quoteId/share/revoke",
   ]),
   ...area({
     area: "prestadores", class: "SEPARA", owner: null,

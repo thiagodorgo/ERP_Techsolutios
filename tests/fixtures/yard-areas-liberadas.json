@@ -280,6 +280,7 @@
   "GET /me/tenants",
   "GET /mobile/bootstrap",
   "GET /navigation/menu",
+  "GET /purchase-quotes/shared/:token",
   "PATCH /me/preferences",
   "POST /auth/active-tenant",
   "POST /auth/email-change/confirm",

@@ -326,6 +326,7 @@ export const PERMISSION_CATALOG = [
   "purchase_quotes:read",
   "purchase_quotes:create",
   "purchase_quotes:approve",
+  "purchase_quotes:share",
   "field_location:read",
   "field_location:send",
   "field_location:history",
@@ -576,6 +577,7 @@ export const PURCHASE_QUOTE_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Perm
   "purchase_quotes:read",
   "purchase_quotes:create",
   "purchase_quotes:approve",
+  "purchase_quotes:share",
 ]);
 
 export const PURCHASE_ORDER_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([

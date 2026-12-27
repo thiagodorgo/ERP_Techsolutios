@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-frota-m00-05e-cotacao-share-rbac",
+  "reason": "Registra a chave de compartilhamento de cotacao no catalogo RBAC sem concessao a papeis.",
+  "decisionRef": "B-FROTA-COMPRAS",
+  "operations": [
+    { "kind": "catalog-only", "key": "purchase_quotes:share", "after": "purchase_quotes:approve" }
+  ]
+}
