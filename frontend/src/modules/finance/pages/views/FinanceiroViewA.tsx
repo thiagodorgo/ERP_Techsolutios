@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, Banknote, CheckCircle2, Clock, Plus, Wallet } from "lucide-react";
+import { Search, AlertTriangle, ArrowDownRight, ArrowUpRight, Banknote, CheckCircle2, Clock, Plus, Wallet } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { TrendChart } from "../../../../components/charts";
@@ -189,7 +189,7 @@ export function FilterChips({ items }: { readonly items: readonly FilterChipItem
 
 function BlockGroup({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
-    <div className="pat-os-tabs" role="group" aria-label={label} style={{ padding: "10px 18px 0", flexWrap: "wrap" }}>
+    <div className="financeiro-bc__blocks" role="group" aria-label={label}>
       {children}
     </div>
   );
@@ -199,13 +199,13 @@ function Block({ label, count, unavailableLabel = "contagem indisponível", pres
   return (
     <button
       type="button"
-      className={pressed ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+      className="financeiro-bc__block"
       aria-pressed={pressed}
       aria-label={`${label}: ${count ?? unavailableLabel} — filtrar a lista`}
       onClick={onClick}
     >
       {label}
-      {count !== null ? <b style={{ marginLeft: 6 }}>{count}</b> : null}
+      {count !== null ? <b>{count}</b> : null}
     </button>
   );
 }
@@ -512,9 +512,10 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       const overdueCount = model.titleFilterActive ? (complete ? count("venc") : null) : model.summaryLoading ? null : receivable ? summary.receivable.overdueCount : summary.payable.overdueCount;
       intro = (
         <>
-          <div style={{ padding: "12px 18px 0" }}>
-            <label className="pat-field" style={{ maxWidth: 420 }}>
-              <span>Buscar nos títulos carregados</span>
+          <div className="pat-os-toolbar">
+            <label className="pat-os-search" style={{ width: 360, maxWidth: "100%" }}>
+              <Search size={14} aria-hidden="true" />
+              <span className="sr-only">Buscar nos títulos carregados</span>
               <input
                 type="search"
                 name="busca-titulos"

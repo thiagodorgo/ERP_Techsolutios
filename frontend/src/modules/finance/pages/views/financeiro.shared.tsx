@@ -313,9 +313,10 @@ export function TitleClassification({
   );
 
   return (
-    <div className="pat-ab-detail-content" role="group" aria-label="Classificação do título">
+    <div className="pat-ab-detail-grid pat-ab-detail-grid--2" role="group" aria-label="Classificação do título" style={{ marginTop: 12 }}>
+      <h4 style={{ gridColumn: "1 / -1", margin: 0, fontSize: 11, fontWeight: 800, color: "#64748B", letterSpacing: ".06em", textTransform: "uppercase" }}>Classificação</h4>
       {options.loading ? (
-        <span className="pat-skel" aria-busy="true" aria-label="Carregando as classificações" style={{ display: "block", height: 44 }} />
+        <span className="pat-skel" aria-busy="true" aria-label="Carregando as classificações" style={{ display: "block", height: 44, gridColumn: "1 / -1" }} />
       ) : options.forbidden ? (
         <p className="financeiro-bc__unavailable">Seu perfil não inclui as listas de centros de custo e origens.</p>
       ) : options.failed ? (
@@ -326,8 +327,8 @@ export function TitleClassification({
           </button>
         </p>
       ) : (
-        <form onSubmit={submit}>
-          <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <form onSubmit={submit} className="pat-ab-detail-content" style={{ gridColumn: "1 / -1" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
             {select("Centro de custo", "centro-de-custo", costCenter, options.costCenters, (next) => pick({ costCenter: next }))}
             {select("Origem", "origem", origin, options.origins, (next) => pick({ origin: next }))}
           </div>
@@ -337,7 +338,12 @@ export function TitleClassification({
             <p className="pat-cell-muted">Cadastre ao menos um centro de custo e uma origem ativos para classificar.</p>
           ) : null}
           <div className="pat-ab-detail-actions">
-            <button type="submit" className="pat-btn pat-btn--primary" disabled={saving || !costCenter || !origin || unchanged}>
+            <button
+              type="submit"
+              className={saving || !costCenter || !origin || unchanged ? "pat-btn" : "pat-btn pat-btn--primary"}
+              style={saving || !costCenter || !origin || unchanged ? { opacity: 0.55, cursor: "not-allowed" } : undefined}
+              disabled={saving || !costCenter || !origin || unchanged}
+            >
               {saving ? "Salvando…" : "Salvar classificação"}
             </button>
             {hasSuggestion ? (
@@ -352,7 +358,7 @@ export function TitleClassification({
             ) : null}
           </div>
           {error ? (
-            <p className="financeiro-bc__unavailable" role="alert">
+            <p className="aparos-row-error" role="alert" style={{ margin: 0 }}>
               {error}
             </p>
           ) : null}
