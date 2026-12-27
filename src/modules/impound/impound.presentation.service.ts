@@ -292,7 +292,8 @@ export class PresentationService {
   private async assertProcessAccess(actor: PresentationActorContext, processId: string): Promise<void> {
     if (!this.processReader || !this.accessScopes) throw scopeReaderUnavailable();
     const scope = await this.resolveScope(actor);
-    const process = await this.processReader.findProcessById(actor.tenantId, parseRequiredUuid(processId, "processId"));
+    const process = await this.processReader.findProcessById(actor.tenantId, parseRequiredUuid(processId, "processId"))
+      .catch(handleScopeReaderError);
     // segrecorte:f07b:processo predicate
     if (!process || !canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId })) {
       throw new PresentationError(404, "PRESENTATION_NOT_FOUND", "presentation_not_found", "Presentation obligation was not found for this process.");
@@ -301,8 +302,13 @@ export class PresentationService {
 
   private async resolveScope(actor: PresentationActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) throw scopeReaderUnavailable();
-    return resolveEffectiveActorAccessScope(this.accessScopes, actor);
+    return resolveEffectiveActorAccessScope(this.accessScopes, actor).catch(handleScopeReaderError);
   }
+}
+
+function handleScopeReaderError(error: unknown): never {
+  if (isTransientDbError(error)) throw scopeReaderUnavailable();
+  throw error;
 }
 
 function scopeReaderUnavailable(): PresentationError {
