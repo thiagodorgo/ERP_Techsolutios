@@ -167,12 +167,22 @@
       "legacy_unit_authority_manager",
       "legacy_unit_manager"
     ],
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins": [
+      "legacy_release_operator",
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
     "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs": [
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
     ],
     "POST /api/v1/yard-cash-sessions/:cashSessionId/close": [
+      "legacy_release_operator",
+      "legacy_unit_manager",
+      "legacy_yard_supervisor"
+    ],
+    "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse": [
       "legacy_release_operator",
       "legacy_unit_manager",
       "legacy_yard_supervisor"
@@ -257,8 +267,10 @@
     "POST /api/v1/tenant/checklists",
     "POST /api/v1/work-orders/:workOrderId/assign",
     "POST /api/v1/yard-areas/:areaId/spots",
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
     "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
     "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+    "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
     "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
     "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
     "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse",
@@ -467,8 +479,10 @@
     "POST /api/v1/work-orders",
     "POST /api/v1/work-orders/:workOrderId/assign",
     "POST /api/v1/yard-areas/:areaId/spots",
+    "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
     "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
     "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+    "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
     "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
     "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
     "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse",

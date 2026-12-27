@@ -260,8 +260,11 @@ const CAIXA_DO_BALCAO = [
   "GET /api/v1/yard-cash-sessions/cash-out-limit",
   "GET /api/v1/yard-cash-sessions/cash-outs/pending",
   "PATCH /api/v1/yard-cash-sessions/cash-out-limit",
+  // Entrada avulsa e estorno dela: autorizados pelo dono em D-DONO-2712-CAIXA-BOTOES.
+  "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
   "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
   "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+  "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
   "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
   "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
   "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse",
