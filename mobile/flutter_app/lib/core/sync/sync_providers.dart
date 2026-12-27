@@ -20,6 +20,7 @@ import '../location/location_consent_providers.dart';
 import '../location/location_consent_store.dart';
 import '../network/api_contracts.dart';
 import '../../features/work_orders/data/work_order_local_store.dart';
+import '../../features/work_orders/domain/tow_intake_draft.dart';
 import '../../features/work_orders/domain/work_order_models.dart';
 import '../../features/work_orders/data/work_order_conflict_resolution_service.dart';
 import '../../features/expenses/data/expense_repository.dart';
@@ -164,6 +165,10 @@ final fieldLocationStoreProvider = Provider<FieldLocationStore>((ref) {
   }
 });
 
+final towIntakeDraftStoreProvider = Provider<TowIntakeDraftStore>(
+  (_) => SecureTowIntakeDraftStore(const FlutterSecureStorage()),
+);
+
 /// O consentimento de localização da PESSOA da sessão (B-SAN3-17, P2). O dono é
 /// resolvido na hora de cada leitura e escrita; o provider não vigia nada, para
 /// não reconstruir o serviço de captura (long-lived) a cada troca de sessão.
@@ -253,6 +258,7 @@ final workOrderSyncReplayServiceProvider = Provider<WorkOrderSyncReplayService>(
   return WorkOrderSyncReplayService(
     queue: queue,
     api: ref.watch(workOrderSyncBatchApiProvider),
+    towIntakeDraftStore: ref.watch(towIntakeDraftStoreProvider),
     entityUpdater: buildWorkOrderSyncEntityUpdater(store, queue: queue),
     canRecoverCreation: (action) =>
         isOwnedBy(action, ref.read(syncQueueOwnerIdProvider)),

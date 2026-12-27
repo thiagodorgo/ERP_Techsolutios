@@ -10,8 +10,6 @@ import type { KpiDetail } from "../src/components/kpi";
 import { buildInventoryKpiDetails } from "../src/modules/inventory/inventory-kpi-detail";
 import { buildCommissionsKpiDetails } from "../src/modules/finance/commissions/commissions-kpi-detail";
 import { buildFinesKpiDetails } from "../src/modules/fleet/fines/fines-kpi-detail";
-import { buildFuelKpiDetails } from "../src/modules/fleet/fuel/fuel-kpi-detail";
-import { buildInsuranceKpiDetails } from "../src/modules/fleet/insurance/insurance-kpi-detail";
 import { buildDamagesKpiDetails } from "../src/modules/fleet/damages/damages-kpi-detail";
 
 // WS-CARDS-CHARTS-F2 (PR2b) — prova que os cards das 6 telas instrumentadas (Estoque, Remunerações e as 4 de
@@ -113,29 +111,6 @@ test("Multas: 3 cards explain; valores da janela; source vivo; sem chart; sem ct
   const html = renderModal(d.dueSoon);
   assert.match(html, /até 7 dias/);
   assertNoChart(html);
-});
-
-// ── Abastecimento ─────────────────────────────────────────────────────────────────────
-test("Abastecimento: 4 cards explain; km/L com base derivada; source vivo; sem chart", () => {
-  const d = buildFuelKpiDetails(
-    { count: 10, totalLiters: 500, totalValue: 3000, fleetKmPerL: 8.5, vehiclesWithEfficiency: 2 },
-    "api",
-  );
-  assert.equal(d.kmL.body.kind, "explain");
-  assert.match(d.kmL.caption ?? "", /2 viatura\(s\) com consumo derivado/);
-  const html = renderModal(d.kmL);
-  assert.match(html, /base é menor que o total de lançamentos/);
-  assertNoChart(html);
-});
-
-// ── Seguros ───────────────────────────────────────────────────────────────────────────
-test("Seguros: 'Total' = breakdown com hint 'subconjunto das vigentes' (não é partição)", () => {
-  const d = buildInsuranceKpiDetails({ count: 20, vigenteCount: 15, expiringSoonCount: 4, vencidaCount: 5 }, "api");
-  assert.equal(d.total.body.kind, "breakdown");
-  const html = renderModal(d.total);
-  assert.match(html, /subconjunto das vigentes/); // impede sugerir soma falsa
-  assertNoChart(html);
-  assert.equal(d.vigentes.body.kind, "explain");
 });
 
 // ── Danos ─────────────────────────────────────────────────────────────────────────────

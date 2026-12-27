@@ -12,6 +12,11 @@ export class ReportController {
     const service = await this.resolveService(); const actor = requireTenantContext(request);
     return { data: await service.listCashFlowProjection(actor, parseCashFlowProjectionFilters(request.query as Record<string, unknown>)) };
   }
+  // B-LEG-M04-06 (06a, corte dos itens) — mesmos filtros da série + limit/offset (parsePagination).
+  async cashFlowProjectionItems(request: Request) {
+    const service = await this.resolveService(); const actor = requireTenantContext(request); const query = request.query as Record<string, unknown>;
+    return { data: await service.listCashFlowProjectionItems(actor, parseCashFlowProjectionFilters(query), parsePagination(query)) };
+  }
   async listFinancialTitles(request: Request) {
     const service = await this.resolveService(); const actor = requireTenantContext(request); const query = request.query as Record<string, unknown>;
     return { data: await service.listFinancialTitles(actor, parseFinancialReportFilters(query), parsePagination(query)) };

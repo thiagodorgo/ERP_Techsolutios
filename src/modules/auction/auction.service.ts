@@ -1969,8 +1969,12 @@ export class AuctionEventService {
         balanceFields = { balance_restricted: true };
       }
 
-      // single-process mode: inclui mesmo se inelegível
-      if (reasons.length > 0 && query.process_id === undefined) continue;
+      const eligible = reasons.length === 0;
+      if (query.situation === "pending") {
+        if (eligible) continue;
+      } else if (!eligible && query.process_id === undefined) {
+        continue;
+      }
 
       allItems.push({
         process_id: c.processId,
@@ -1980,7 +1984,7 @@ export class AuctionEventService {
         entered_at: c.enteredAt?.toISOString() ?? null,
         days_in_yard: daysInYard,
         restriction_alerts: c.restrictionAlerts,
-        eligible: reasons.length === 0,
+        eligible,
         reasons,
         ...balanceFields,
       });

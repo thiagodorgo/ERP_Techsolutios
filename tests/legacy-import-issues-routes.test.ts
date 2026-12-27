@@ -9,6 +9,7 @@ import { LegacyImportIssuesService } from "../src/modules/legacy-import/legacy-i
 import type { LegacyImportIssueCode } from "../src/modules/legacy-import/legacy-import-issues.types.js";
 import type { LegacyImportIssueRepository, ResolveLegacyImportIssueInput } from "../src/modules/legacy-import/legacy-import-issues.repository.js";
 import { LegacyImportIssueRepositoryError } from "../src/modules/legacy-import/legacy-import-issues.repository.js";
+import { PrismaLegacyImportIssueRepository } from "../src/modules/legacy-import/legacy-import-issues-prisma.repository.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
@@ -102,7 +103,7 @@ test("EM-1130 T-22 (f) HTTP: M05_E07 sem payouts:reconcile dá 403 e não grava;
   }
 });
 
-async function startIssueApp(core: CoreSaasRegistry, repository: RouteIssueRepository) {
+async function startIssueApp(core: CoreSaasRegistry, repository: LegacyImportIssueRepository) {
   const { createApp } = await import("../src/app.js");
   const service = new LegacyImportIssuesService(repository, orgScope, yardBranches);
   const app = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyImportIssuesService: async () => service });
@@ -112,6 +113,69 @@ async function startIssueApp(core: CoreSaasRegistry, repository: RouteIssueRepos
     base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
+}
+
+for (const code of ["M05_E01", "M05_E02", "M05_E03", "M05_E05", "M05_E06"] as const) {
+  test(`T-REP-F3-GATE HTTP ${code}: sem conciliação não decide`, async () => {
+    await exercisePayoutDecision(code, false, 403);
+  });
+}
+
+test("T-REP-F3-GATE HTTP E01 com conciliação não consulta perfil", async () => {
+  await exercisePayoutDecision("M05_E01", true, 200);
+});
+
+test("T-REP-F3-GATE HTTP E07 com perfil inválido recusa", async () => {
+  await exercisePayoutDecision("M05_E07", true, 409);
+});
+
+test("T-REP-F3-GATE HTTP código comum usa apenas gate genérico", async () => {
+  await exercisePayoutDecision("DATE_IMPOSSIBLE", false, 200);
+});
+
+async function exercisePayoutDecision(code: LegacyImportIssueCode, reconcile: boolean, expected: number) {
+  process.env.LOG_LEVEL = "silent";
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = core.createTenant({ name: "Organização sintética", modules: [] });
+  const user = core.createUser({ tenantId: tenant.id, name: "Usuário sintético", email: "synthetic@example.invalid", roles: ["tenant_admin"] });
+  const now = new Date();
+  const issue = { id: randomUUID(), tenant_id: tenant.id, import_batch_id: randomUUID(), source_table: "patios", source_key_ref: "synthetic", issue_code: code, severity: "review", state: "open", reason: "Pendente", resolution_note: null, resolved_by: null, resolved_at: null, created_by: null, updated_by: null, created_at: now, updated_at: now };
+  const original = structuredClone(issue);
+  let audits = 0;
+  let profileQueries = 0;
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async () => { profileQueries++; return profileQueries === 1 ? [{ yard_id: randomUUID() }] : []; },
+    legacyImportIssue: {
+      findFirst: async () => issue,
+      findFirstOrThrow: async () => issue,
+      updateMany: async ({ data }: { data: object }) => { Object.assign(issue, data); return { count: 1 }; },
+    },
+    auditLog: { create: async () => { audits++; } },
+  };
+  const repository = new PrismaLegacyImportIssueRepository({ $transaction: async (fn: (value: typeof tx) => unknown) => fn(tx) } as never);
+  const server = await startIssueApp(core, repository);
+  try {
+    const response = await fetch(`${server.base}/api/v1/legacy-import/issues/${issue.id}/resolve`, {
+      method: "POST",
+      headers: { "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "tenant_admin", "x-permissions": `legacy_import:read,legacy_import:hold_resolve,legacy_import:read_holds${reconcile ? ",payouts:reconcile" : ""}`, "content-type": "application/json" },
+      body: JSON.stringify({ state: "resolved", resolution_note: "Decisão sintética." }),
+    });
+    assert.equal(response.status, expected, code);
+    if (expected !== 200) {
+      const payload = await response.json();
+      assert.equal(payload.error.reason, code === "M05_E07" ? "payout_profile_missing" : "payouts_reconcile_required");
+      assert.deepEqual(issue, original);
+      assert.equal(audits, 0);
+    } else {
+      assert.equal(issue.state, "resolved");
+      assert.equal(audits, 1);
+    }
+    assert.equal(profileQueries, code === "M05_E07" ? 2 : 0);
+  } finally {
+    await server.close();
+  }
 }
 
 class RouteIssueRepository implements LegacyImportIssueRepository {

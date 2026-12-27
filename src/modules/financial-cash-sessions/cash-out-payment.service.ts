@@ -1,4 +1,5 @@
 import { deriveBusinessDate, deriveCompetencia, parseBusinessDate } from "../../config/business-time.js";
+import type { CashInInput } from "./cash-in.js";
 import { cashOutInsufficientDrawerError, parseCashOut, type CashOutInput } from "./cash-out.js";
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import type { FinancialCashSession, FinancialCashSessionActor } from "./financial-cash-session.types.js";
@@ -10,6 +11,14 @@ export type CashOutResult = {
   readonly counterEntryId?: string;
   readonly requestedBy?: string;
   readonly cashSessionId?: string;
+};
+
+export type CashOutReplay = CashOutResult & { readonly kind: string };
+
+export type CashInRecord = CashOutResult & {
+  readonly cashSessionId: string;
+  readonly yardId: string;
+  readonly requestedBy: string;
 };
 
 export type CashOutReviewRecord = CashOutResult & {
@@ -38,7 +47,12 @@ export interface CashOutPaymentTransaction {
   receiptForReview(tenantId: string, sessionId: string, userId: string, receiptId: string, requestId: string): Promise<boolean>;
   markCashOutApproved(tenantId: string, requestId: string, entryId: string, approvedBy: string, at: Date): Promise<CashOutResult>;
   markCashOutRejected(tenantId: string, requestId: string, rejectedBy: string, reason: string, at: Date): Promise<CashOutResult>;
-  findCashOutByClientAction(tenantId: string, actionId: string): Promise<CashOutResult | undefined>;
+  findCashOutByClientAction(tenantId: string, actionId: string): Promise<CashOutReplay | undefined>;
+  findCashInById(tenantId: string, requestId: string): Promise<CashInRecord | undefined>;
+  findCashInForUpdate(tenantId: string, requestId: string): Promise<CashInRecord | undefined>;
+  createCashIn(tenantId: string, session: FinancialCashSession, userId: string, input: CashInInput, requestedAt: Date): Promise<CashOutResult>;
+  createCashInEntry(tenantId: string, session: FinancialCashSession, userId: string, input: CashInInput, requestId: string, now: Date): Promise<string>;
+  reverseCashInEntry(tenantId: string, session: FinancialCashSession, requestId: string, entryId: string, userId: string, reason: string, at: Date): Promise<string>;
   /** Trava o anexo e o verifica como não usado, da sessão, organização e autor. */
   receiptAvailable(tenantId: string, sessionId: string, userId: string, receiptId: string): Promise<boolean>;
   sumCashMovements(tenantId: string, sessionId: string): Promise<{ inflowCents: bigint; outflowCents: bigint }>;
@@ -82,6 +96,16 @@ export function assertCashOutDayUnchanged(instant: Date): void {
   if (deriveBusinessDate(new Date()) !== deriveBusinessDate(instant)) throw new CashOutClockRollover();
 }
 
+export function cashActionReused(): FinancialCashSessionError {
+  return new FinancialCashSessionError(409, "cash_action_reused", "O código já foi usado em outra operação de caixa.");
+}
+
+function replayCashOut(known: CashOutReplay): CashOutResult {
+  if (known.kind === "supply") throw cashActionReused();
+  const { kind: _kind, ...result } = known;
+  return result;
+}
+
 const fields = new Set(["kind", "amount", "destination", "description", "responsible_name", "client_action_id", "receipt"]);
 function notFound(): FinancialCashSessionError {
   return new FinancialCashSessionError(404, "cash_session_not_found", "Caixa não encontrado para este pátio.");
@@ -104,7 +128,7 @@ export class CashOutPaymentService {
         const existingSession = await ctx.findSessionWithYard(actor.tenantId, cashSessionId);
         if (!existingSession || !(await ctx.canAccessYard(actor.tenantId, actor.userId, existingSession.session.yardId))) throw notFound();
         const known = await ctx.findCashOutByClientAction(actor.tenantId, input.clientActionId);
-        if (known && known.cashSessionId === cashSessionId && known.requestedBy === actor.userId) return known;
+        if (known && known.cashSessionId === cashSessionId && known.requestedBy === actor.userId) return replayCashOut(known);
         throw new FinancialCashSessionError(409, "cash_session_closed", "O caixa está fechado.");
       }
       if (!(await ctx.canAccessYard(actor.tenantId, actor.userId, session.yardId))) throw notFound();
@@ -112,7 +136,7 @@ export class CashOutPaymentService {
       const known = await ctx.findCashOutByClientAction(actor.tenantId, input.clientActionId); // CASH_OUT_REPLAY
       if (known) {
         if (known.cashSessionId !== session.id || known.requestedBy !== actor.userId) throw notFound();
-        return known;
+        return replayCashOut(known);
       }
       if (input.receipt && !(await ctx.receiptAvailable(actor.tenantId, session.id, actor.userId, input.receipt))) {
         throw new FinancialCashSessionError(404, "cash_out_receipt_not_found", "Comprovante não encontrado.");

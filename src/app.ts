@@ -88,6 +88,7 @@ import { createFinancialTitleRouter } from "./modules/financial-titles/index.js"
 import { createFinancialEntryRouter, createFinancialSettlementBatchRouter, createFinancialSettlementRouter } from "./modules/financial-entries/index.js";
 import { createFinancialPeriodCloseRouter } from "./modules/financial-period-closes/index.js";
 import { createFinancialCashSessionRouter, createYardCashSessionRouter } from "./modules/financial-cash-sessions/index.js";
+import { createCashInRouter } from "./modules/financial-cash-sessions/cash-in.routes.js";
 import { createCashOutRouter } from "./modules/financial-cash-sessions/cash-out.routes.js";
 import { createChequeRouter } from "./modules/cheques/index.js";
 import { createFinancialYardStampRouter } from "./modules/financial-yard-stamps/index.js";
@@ -389,6 +390,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialCashSessionRouter());
   // B-FECHA-BALCAO-CAIXA C1a — caixa do balcão (/yard-cash-sessions/*): abrir/fechar delegam ao B-J4 (E4).
   app.use("/api/v1", attachAuthenticatedActor(), createCashOutRouter());
+  app.use("/api/v1", createCashInRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createYardCashSessionRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialSettlementRouter());
   // Ω4-6 — Fechamento de período (/financial-periods/*). Rotas próprias (não colidem com título/lançamento);

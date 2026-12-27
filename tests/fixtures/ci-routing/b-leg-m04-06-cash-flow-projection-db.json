@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m04-06-cash-flow-projection-db.test.ts",
+  "destination": "postgres",
+  "reason": "O detalhe paginado da projeção reconcilia com a série no banco real sob RLS: mesmos predicados de pátio e contas ativas, saldo restante de título parcialmente pago, conta desativada fora do realizado e totais preservados em página vazia, medidos com papel sem superusuário e sem bypass de RLS."
+}

@@ -4,18 +4,26 @@ import { resolveRequestActor } from "../../auth/middleware/authenticated-actor.m
 import { handleAsyncRoute, readRouteParam } from "../../core-saas/routes/http.js";
 import { requirePlatformPermission } from "../../platform/platform-permissions.js";
 import type { ProviderReconciliation } from "./provider-reconciliation.repository.js";
-import { createDefaultProviderReconciliationService } from "./provider-reconciliation.service.js";
+import { createDefaultProviderReconciliationService, ProviderReconciliationError } from "./provider-reconciliation.service.js";
 
 const actorId = (request: Request) => resolveRequestActor(request)?.userId ?? null;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function createProviderReconciliationPlatformRouter(): Router {
   const router = Router();
   router.get(
     "/reconciliations",
     requirePlatformPermission("platform:billing:read"),
-    handleAsyncRoute(async (_request, response) => {
+    handleAsyncRoute(async (request, response) => {
+      const { tenant_id: tenantId, status } = request.query;
+      if (tenantId !== undefined && (typeof tenantId !== "string" || !UUID_PATTERN.test(tenantId))) {
+        throw new ProviderReconciliationError(400, "invalid_tenant_id", "tenant_id must be a single UUID.");
+      }
+      if (status !== undefined && status !== "OPEN" && status !== "CLOSED") {
+        throw new ProviderReconciliationError(400, "invalid_status", "status must be a single OPEN or CLOSED value.");
+      }
       const service = await createDefaultProviderReconciliationService();
-      response.status(200).json({ data: (await service.list()).map(toDto) });
+      response.status(200).json({ data: (await service.list({ tenantId: tenantId?.toLowerCase(), status })).map(toDto) });
     }),
   );
   router.get(

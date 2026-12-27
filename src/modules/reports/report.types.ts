@@ -295,8 +295,8 @@ export type CashFlowProjectionQuery = CashFlowProjectionFilters & {
 };
 export type ProjectionYard = { readonly id: string; readonly branchId: string | null };
 export type ProjectionAccount = { readonly id: string; readonly currency: string; readonly openingBalance: string; readonly yardIds: readonly (string | null)[] };
-export type ProjectionEntry = { readonly id: string; readonly accountId: string; readonly yardId: string | null; readonly occurredAt: Date; readonly direction: string; readonly amount: string; readonly currency: string };
-export type ProjectionTitle = { readonly id: string; readonly yardId: string | null; readonly dueDate: string; readonly direction: string; readonly amount: string; readonly paidAmount: string; readonly currency: string; readonly status: string; readonly count?: number };
+export type ProjectionEntry = { readonly id: string; readonly accountId: string; readonly yardId: string | null; readonly occurredAt: Date; readonly direction: string; readonly amount: string; readonly currency: string; readonly description?: string | null };
+export type ProjectionTitle = { readonly id: string; readonly yardId: string | null; readonly dueDate: string; readonly direction: string; readonly amount: string; readonly paidAmount: string; readonly currency: string; readonly status: string; readonly count?: number; readonly description?: string | null; readonly partyName?: string | null };
 export type ProjectionData = { readonly yards: readonly ProjectionYard[]; readonly accounts: readonly ProjectionAccount[]; readonly entries: readonly ProjectionEntry[]; readonly titles: readonly ProjectionTitle[] };
 export type CashFlowProjectionRepositoryResult = {
   readonly consolidated: boolean; readonly openingConfirmedBalance: string | null;
@@ -308,4 +308,27 @@ export type CashFlowProjectionResult = {
   readonly totals: { readonly confirmedIn: string; readonly confirmedOut: string; readonly forecastIn: string; readonly forecastOut: string };
   readonly overdueOpen: { readonly receivable: string; readonly payable: string; readonly count: number };
   readonly days: readonly { readonly date: string; readonly confirmedIn: string; readonly confirmedOut: string; readonly forecastIn: string; readonly forecastOut: string; readonly confirmedBalance: string | null; readonly projectedBalance: string | null }[];
+};
+
+// B-LEG-M04-06 (06a, corte dos itens) — detalhe paginado que explica a série: MESMO predicado canônico,
+// MESMO recorte de organização/filial/pátio e MESMA janela; `limit`/`offset` valem só aqui (plano §3.2/§3.4).
+export type CashFlowProjectionItemsQuery = CashFlowProjectionQuery & { readonly limit: number; readonly offset: number };
+// Allowlist pública: sem conta, tenant, documento, token ou chave técnica (plano §3.4).
+export type CashFlowProjectionItem = {
+  readonly source: "entry" | "title";
+  readonly sourceId: string;
+  readonly date: string;
+  readonly direction: "in" | "out";
+  readonly kind: "confirmed" | "forecast";
+  readonly amount: string;
+  readonly currency: string;
+  readonly description: string | null;
+  readonly partyName: string | null;
+};
+export type CashFlowProjectionItemsResult = {
+  readonly items: readonly CashFlowProjectionItem[];
+  readonly total: number;
+  readonly totalAmount: string;
+  readonly limit: number;
+  readonly offset: number;
 };

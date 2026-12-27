@@ -70,6 +70,40 @@ export const LEGACY_HOLD_ISSUE_LABELS: Readonly<Record<string, string>> = {
   MEDICAO_MISTURADA: "Medição de cidade a conferir",
 };
 
+/** Motivos da carga M01 e sinais de registros excluídos no sistema antigo. */
+export const LEGACY_HOLD_REASON_LABELS: Readonly<Record<string, string>> = {
+  placa_fora_do_formato: "Placa fora do formato",
+  saida_registrada_com_situacao_aberta: "Saída registrada com situação em aberto",
+  leiloado_no_antigo_aguarda_ato_de_venda: "Leiloado no sistema antigo, aguardando ato de venda",
+  fora_da_lista_em_patio: "Fora da lista de veículos em pátio",
+  status_desconhecido: "Situação do veículo a conferir",
+  codigo_sem_ocorrencia: "Situação sem ocorrência a conferir",
+  sem_data_saida_fisica: "Sem data de saída física",
+  data_saida_invalida: "Data de saída inválida",
+  data_entrada_invalida: "Data de entrada inválida",
+  entrada_nao_confirmada: "Entrada não confirmada",
+  registro_de_teste: "Registro de teste",
+  vinculo_ambiguo: "Vínculo a conferir",
+  patio_nao_mapeado: "Pátio sem correspondência no ERP",
+  filial_nao_mapeada: "Filial sem correspondência no ERP",
+  perfil_nao_mapeado: "Perfil sem correspondência no ERP",
+  origem_nao_mapeada: "Órgão de origem sem correspondência no ERP",
+  marca_exclusao_indefinida: "Marca de exclusão a conferir",
+  duplicado_destino_existente: "Registro já carregado anteriormente",
+  excluido_no_antigo: "Excluído no sistema antigo",
+  excluido_no_antigo_depois_da_carga: "Excluído no sistema antigo após a carga",
+  dinheiro_recebido: "Dinheiro recebido",
+  cobranca_aberta: "Cobrança em aberto",
+  item_travado: "Item travado",
+  foto_ou_vistoria: "Foto ou vistoria",
+};
+
+export function legacyHoldReasonLabel(reason: string): string {
+  return reason.split(";").map((part) => {
+    const key = part.trim();
+    return Object.hasOwn(LEGACY_HOLD_REASON_LABELS, key) ? LEGACY_HOLD_REASON_LABELS[key]! : "Motivo a conferir";
+  }).join("; ");
+}
 export function legacyHoldIssueLabel(value: string): string {
   return LEGACY_HOLD_ISSUE_LABELS[value] ?? "Outra ocorrência";
 }

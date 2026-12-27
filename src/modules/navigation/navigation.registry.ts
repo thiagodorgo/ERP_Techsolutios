@@ -8,6 +8,24 @@ import type { NavigationItem } from "./navigation.types.js";
 //   - todo `relatedEndpoints` tem classe NÚCLEO no gate (route-modules.ts) ou uma classe que cruza `requiredModules` (P5).
 // Comentários "SEM requiredModules" abaixo descrevem o estado antes do bloco.
 
+// Caixa do balcão: as operações que Liberações (na quitação) e a página Caixa dividem. Basta UMA das duas telas ligada, e
+// desligar uma não fecha a outra (`SCREENS_ANSWER_ALONE`); com as duas desligadas, 403. As permissões das rotas não mudam.
+export const YARD_CASH_SHARED_OPERATIONS = [
+  "GET /api/v1/yard-cash-sessions",
+  "GET /api/v1/yard-cash-sessions/:cashSessionId",
+  "POST /api/v1/yard-cash-sessions/open",
+  "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+  "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
+  "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
+  "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
+  "GET /api/v1/yard-cash-sessions/cash-outs/pending",
+  "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
+  "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
+  "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse",
+  "GET /api/v1/yard-cash-sessions/cash-out-limit",
+  "PATCH /api/v1/yard-cash-sessions/cash-out-limit",
+] as const;
+
 export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   {
     id: "tenant.dashboard",
@@ -676,21 +694,33 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/release/for-repair/start",
       "POST /api/v1/impound-processes/:processId/release/for-repair/return",
       "POST /api/v1/impound-processes/:processId/charges/settle",
-      // B-FECHA-BALCAO-CAIXA C1a — caixa do balcão: mesmo portão da liquidação (M-23).
-      "GET /api/v1/yard-cash-sessions",
-      "GET /api/v1/yard-cash-sessions/:cashSessionId",
-      "POST /api/v1/yard-cash-sessions/open",
-      "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
-      // B-PAGINA-DO-CAIXA F1 — movimento do dia e histórico; na F2 saem daqui e entram só no patios.cash.
+      // B-FECHA-BALCAO-CAIXA C1a — caixa do balcão: mesmo portão da liquidação (M-23). Dividido com a tela Caixa.
+      ...YARD_CASH_SHARED_OPERATIONS,
+    ],
+  },
+  // B-PAGINA-DO-CAIXA F2 — Caixa: o dia do caixa do pátio. A tela depende da PRÓPRIA chave (como reports.stock), que
+  // só nasce por concessão: derivada de charging:settle, ela chegaria aos administradores de plataforma, de quem foi
+  // retirada. Movimento e histórico são só desta tela. O resto do caixa (quadro, detalhe, abrir, fechar e saídas) é
+  // dividido com Liberações: tirar uma das telas de alguém não fecha o caixa da outra (D-DONO-2612-TELA-DESLIGADA).
+  {
+    id: "patios.cash",
+    label: "Caixa",
+    description: "O dia do caixa do pátio: situação, quanto entrou por forma de pagamento e cada recebimento.",
+    path: "/patios/caixa",
+    icon: "Wallet",
+    group: "tenant",
+    order: 268,
+    status: "implemented",
+    requiredPermissions: ["charging:settle"], // CASH_PAGE_GATE
+    actionPermissions: ["screen:patios.cash"],
+    requiredScreenPermissions: ["screen:patios.cash"], // CASH_PAGE_OWN_KEY
+    requiredAllPermissions: ["screen:impound_settlement"], // a tranca dupla da quitação, como a página e as rotas
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
       "GET /api/v1/yard-cash-sessions/movements",
       "GET /api/v1/yard-cash-sessions/history",
-      "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
-      "GET /api/v1/yard-cash-sessions/cash-outs/pending",
-      "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
-      "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
-      "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse",
-      "GET /api/v1/yard-cash-sessions/cash-out-limit",
-      "PATCH /api/v1/yard-cash-sessions/cash-out-limit",
+      ...YARD_CASH_SHARED_OPERATIONS,
     ],
   },
   // B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. Implementada

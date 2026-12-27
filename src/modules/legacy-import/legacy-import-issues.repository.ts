@@ -66,13 +66,17 @@ export function assertLegacyImportIssueDecision(
 
 // B-LEG-M05-05 F2a (EM-1130): decisão financeira que depende do perfil de repasse do pátio.
 export const PAYOUT_PROFILE_GATED_ISSUE_CODES: readonly LegacyImportIssueCode[] = ["M05_E07"];
+export const PAYOUT_PERMISSION_GATED_ISSUE_CODES: readonly LegacyImportIssueCode[] = [
+  "M05_E01", "M05_E02", "M05_E03", "M05_E05", "M05_E06",
+];
 
 export async function assertLegacyImportIssuePayoutGate(
   issueCode: LegacyImportIssueCode,
   canReconcilePayouts: boolean,
   hasValidActiveProfile: () => Promise<boolean>,
 ): Promise<void> {
-  if (!PAYOUT_PROFILE_GATED_ISSUE_CODES.includes(issueCode)) return;
+  const requiresProfile = PAYOUT_PROFILE_GATED_ISSUE_CODES.includes(issueCode);
+  if (!requiresProfile && !PAYOUT_PERMISSION_GATED_ISSUE_CODES.includes(issueCode)) return;
   if (!canReconcilePayouts) throw new LegacyImportIssueRepositoryError("payouts_reconcile_required");
-  if (!(await hasValidActiveProfile())) throw new LegacyImportIssueRepositoryError("payout_profile_missing");
+  if (requiresProfile && !(await hasValidActiveProfile())) throw new LegacyImportIssueRepositoryError("payout_profile_missing");
 }

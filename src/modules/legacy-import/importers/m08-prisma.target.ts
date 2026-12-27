@@ -6,7 +6,7 @@ import type { AuthenticatedActor } from "../../auth/types/auth.types.js";
 import type { M08ProjectionTarget, M08ProjectionTargetTx } from "./m08.import.js";
 import type { PlannedParty } from "./m08.js";
 import { assertNoStaleLegacyArchiveVersion } from "../legacy-archive-version-gate.js";
-import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "../legacy-import-issues.service.js";
 import { LegacyImportError } from "../legacy-import.types.js";
 import { assertM03RecordImage, completeM03Record } from "./m03-physical-record.js";
 import { LegacyM03RowChangedError } from "./m03.js";
@@ -366,15 +366,7 @@ export async function createPrismaM08PeopleTarget(
             }
           },
           async hold(issue) {
-            await tx.legacyImportIssue.upsert({
-              where: { tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
-                tenant_id: actor.tenantId, import_batch_id: importBatchId, source_table: issue.sourceTable,
-                source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode,
-              } },
-              create: { tenant_id: actor.tenantId, import_batch_id: importBatchId, source_table: issue.sourceTable,
-                source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode, severity: issue.severity,
-                reason: issue.reason, created_by: actor.userId, updated_by: actor.userId }, update: {},
-            });
+            await upsertLegacyImportIssuePreservingReasons(tx, { tenantId: actor.tenantId, importBatchId, issue, actorUserId: actor.userId });
           },
           async recordCounterHold(issue) {
             await tx.legacyImportIssue.upsert({

@@ -29,13 +29,16 @@ if (!connectionString) {
     if (adminPromise) await (await adminPromise).$disconnect();
   });
 
-  async function ensureLedger() {
+  async function ensureLedger(tenantId?: string) {
     const db = await admin();
-    const tenant = (await db.$queryRawUnsafe<Array<{ id: string }>>(
+    const tenant = tenantId ?? (await db.$queryRawUnsafe<Array<{ id: string }>>(
       "INSERT INTO tenants (name,slug) VALUES ($1,$2) RETURNING id", "M0511 reconciliation", `m0511-rec-${randomUUID().slice(0, 8)}`,
     ))[0]!.id;
     const yard = (await db.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO yards (tenant_id,name,address) VALUES ($1::uuid,'Pátio reconciliação','Rua Sintética, 2') RETURNING id", tenant))[0]!.id;
-    const profile = (await db.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,'Perfil reconciliação','PUBLIC_AGREEMENT') RETURNING id", tenant))[0]!.id;
+    const profile = (await db.$queryRawUnsafe<Array<{ id: string }>>(
+      "INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,$2,'PUBLIC_AGREEMENT') RETURNING id",
+      tenant, `Perfil reconciliação ${randomUUID()}`,
+    ))[0]!.id;
     const process = (await db.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO impound_processes (tenant_id,profile_id,origin_authority,vehicle_unidentified,unidentified_reason,status,entered_at,frozen_at,custody_seq_head,custody_hash_head)
        VALUES ($1::uuid,$2::uuid,'Autoridade',true,'Placa ilegível','RELEASE_IN_PROGRESS',now(),now(),0,NULL) RETURNING id`, tenant, profile,
@@ -143,5 +146,33 @@ if (!connectionString) {
     assert.equal(await db.billingProviderReconciliationDecision.count({ where: { reconciliation_id: row.id } }), 1);
     await assert.rejects(service.decide(row.id, "50000000-0000-4000-8000-000000000001", "Segunda decisão proibida."), (error: unknown) => (error as { code?: string }).code === "reconciliation_already_closed");
     await assert.rejects(db.billingProviderReconciliationDecision.update({ where: { reconciliation_id: row.id }, data: { note: "mutação proibida" } }));
+  });
+
+  test("T-FILA-01-db Prisma lista somente a interseção de organização e estado", async () => {
+    const repository = new PrismaProviderReconciliationRepository((await runtimeRole()).client);
+    const service = new ProviderReconciliationService(repository);
+    async function seed(status: "OPEN" | "CLOSED", tenantId?: string) {
+      const ledger = await ensureLedger(tenantId);
+      const opened = await service.recordFeeDifference({
+        ledgerId: ledger.id, provider: "stripe", tenantId: ledger.tenantId, yardId: ledger.yardId,
+        intentId: ledger.intentId, expectedProviderFeeCents: ledger.providerFeeCents, actualProviderFeeCents: null,
+      });
+      assert.ok(opened);
+      return status === "OPEN" ? opened : service.decide(opened.id, randomUUID(), "Conferido no extrato.");
+    }
+    const openA = await seed("OPEN");
+    const closedA = await seed("CLOSED", openA.tenantId);
+    const openB = await seed("OPEN");
+    const closedB = await seed("CLOSED", openB.tenantId);
+    const ids = (rows: ReadonlyArray<{ id: string }>) => rows.map(({ id }) => id).sort();
+
+    assert.deepEqual(ids(await repository.list({ tenantId: openA.tenantId, status: "OPEN" })), [openA.id]);
+    assert.deepEqual(ids(await repository.list({ tenantId: openB.tenantId, status: "CLOSED" })), [closedB.id]);
+    assert.deepEqual(ids(await repository.list({ tenantId: openA.tenantId })), ids([openA, closedA]));
+    assert.deepEqual(await repository.list({ tenantId: randomUUID() }), []);
+    const fixtureIds = new Set(ids([openA, closedA, openB, closedB]));
+    const fromFixture = (rows: Awaited<ReturnType<typeof repository.list>>) => rows.filter(({ id }) => fixtureIds.has(id));
+    assert.deepEqual(ids(fromFixture(await repository.list({ status: "CLOSED" }))), ids([closedA, closedB]));
+    assert.deepEqual(ids(fromFixture(await repository.list())), [...fixtureIds]);
   });
 }

@@ -374,7 +374,7 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
           for (const key of party.sourceKeys) mark(ledger, key, "trabalho");
         }
       }
-      for (const hold of plan.holds) await writeRowHold(ctx, { sourceTable: hold.sourceTable, sourceKey: hold.sourceKey, issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.reason });
+      for (const hold of plan.holds) await writeRowHold(ctx, { sourceTable: hold.sourceTable, sourceKey: hold.sourceKey, issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.column ? `${hold.reason} (${hold.column})` : hold.reason });
       for (const hold of plan.bankAccountHolds) {
         await writeRowHold(ctx, { sourceTable: hold.sourceTable, sourceKey: hold.sourceKey, issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.reason });
         result.bankAccountHolds += 1;

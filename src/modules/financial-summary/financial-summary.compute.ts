@@ -20,7 +20,7 @@ export type TitleRow = {
   readonly createdAt: Date;
 };
 // B-LEG-M13-08 (08a) — `paymentMethod` é OPCIONAL: projeção antiga sem o campo cai em "Outro" (nunca quebra o resumo).
-export type EntryRow = { readonly direction: string; readonly amount: number; readonly competencia: string; readonly paymentMethod?: string };
+export type EntryRow = { readonly direction: string; readonly amount: number; readonly competencia: string; readonly paymentMethod?: string; readonly drawerSupply?: boolean };
 export type ChequeRow = {
   readonly direction: string;
   readonly status: string;
@@ -157,6 +157,7 @@ export function computeFinancialSummary(input: {
   readonly currency: string;
   readonly now: Date;
 }): FinancialSummary {
+  const entries = input.entries.filter((entry) => !entry.drawerSupply);
   const nowMs = input.now.getTime();
   const receivable = summarizeDirection(input.titles.filter((t) => t.direction === "receivable"), nowMs);
   const payable = summarizeDirection(input.titles.filter((t) => t.direction === "payable"), nowMs);
@@ -164,7 +165,7 @@ export function computeFinancialSummary(input: {
   const competencia = deriveCompetencia(input.now);
   let monthInflow = 0;
   let monthOutflow = 0;
-  for (const entry of input.entries) {
+  for (const entry of entries) {
     if (entry.competencia !== competencia) continue;
     if (entry.direction === "in") monthInflow += entry.amount;
     else if (entry.direction === "out") monthOutflow += entry.amount;
@@ -212,8 +213,8 @@ export function computeFinancialSummary(input: {
       linkedPendingCount,
       linkedPendingAmount: roundMoney(linkedPendingAmount),
     },
-    cashFlow: buildCashFlow(input.entries, cashFlowCompetencias(input.now, CASH_FLOW_MONTHS)),
+    cashFlow: buildCashFlow(entries, cashFlowCompetencias(input.now, CASH_FLOW_MONTHS)),
     recentTitles,
-    settledByPaymentMethod: summarizeByPaymentMethod(input.entries, competencia),
+    settledByPaymentMethod: summarizeByPaymentMethod(entries, competencia),
   };
 }

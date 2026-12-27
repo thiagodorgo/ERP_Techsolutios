@@ -48,6 +48,101 @@ test("CA-08: vínculo em memória valida organização e permite limpar sem alte
   assert.equal(cleared?.transporterPartyId, undefined);
 });
 
+// d1vinculoreboque-2712 (F3b, contrato de entrada): `transporterPartyId` e `transporter_party_id` são DOIS NOMES
+// da MESMA instrução. Com as duas chaves presentes, só instruções equivalentes (depois do parser habitual) são
+// aceitas; conflito é recusado com 400 ANTES de persistir, e o vínculo atual permanece no cadastro. A base
+// escolhia a chave camelCase e, com `null` nela, removia o vínculo em silêncio.
+const previousTransporterId = "44444444-4444-4444-8444-444444444444";
+const otherTransporterId = "55555555-5555-4555-8555-555555555555";
+
+function statefulRepository(initialTransporter?: string) {
+  let current: Record<string, unknown> = {
+    id: vehicleId, tenantId, plate: "ABC1234", kind: "RAMPA", isActive: true,
+    transporterPartyId: initialTransporter, createdAt: new Date(), updatedAt: new Date(),
+  };
+  const received: Array<Record<string, unknown>> = [];
+  const repository = {
+    findVisibleById: async () => current,
+    update: async (input: Record<string, unknown>) => {
+      received.push(input);
+      if (input.transporterPartyId !== undefined) current = { ...current, transporterPartyId: input.transporterPartyId };
+      return current;
+    },
+  } as unknown as ProviderVehicleRepository;
+  return { repository, received };
+}
+
+function isConflict400(error: unknown): boolean {
+  return typeof error === "object" && error !== null
+    && (error as { statusCode?: number }).statusCode === 400
+    && (error as { code?: string }).code === "PROVIDER_VEHICLE_INVALID"
+    && (error as { reason?: string }).reason === "transporter_conflicting_fields";
+}
+
+test("T-REB-VINC-01 · CA-08: PATCH com null num nome e UUID válido no outro → 400, e o vínculo anterior permanece", async () => {
+  const { repository, received } = statefulRepository(previousTransporterId);
+  const service = new ProviderVehicleService(repository, undefined, organizationReader);
+  await assert.rejects(
+    service.update(actor, vehicleId, { transporterPartyId: null, transporter_party_id: transporterId }),
+    isConflict400,
+  );
+  assert.equal(received.length, 0, "o conflito tem de ser recusado antes de persistir");
+  const after = await service.get(actor, vehicleId);
+  assert.equal(after.transporterPartyId, previousTransporterId, "o GET depois do 400 mantém o vínculo anterior");
+});
+
+test("CA-08: UUIDs diferentes nos dois nomes → 400; ordem invertida (UUID + null) também", async () => {
+  const { repository, received } = statefulRepository(previousTransporterId);
+  const service = new ProviderVehicleService(repository, undefined, organizationReader);
+  await assert.rejects(
+    service.update(actor, vehicleId, { transporterPartyId: transporterId, transporter_party_id: otherTransporterId }),
+    isConflict400,
+  );
+  await assert.rejects(
+    service.update(actor, vehicleId, { transporterPartyId: transporterId, transporter_party_id: null }),
+    isConflict400,
+  );
+  assert.equal(received.length, 0, "nenhum conflito pode chegar ao repositório");
+  assert.equal((await service.get(actor, vehicleId)).transporterPartyId, previousTransporterId);
+});
+
+test("CA-08: os dois nomes com a mesma instrução são aceitos; um alias de cada vez também", async () => {
+  const { repository, received } = statefulRepository(undefined);
+  const service = new ProviderVehicleService(repository, undefined, organizationReader);
+  // Mesmo UUID nos dois nomes: instrução equivalente, aceita.
+  await service.update(actor, vehicleId, { transporterPartyId: transporterId, transporter_party_id: transporterId });
+  // null nos dois nomes: a mesma instrução de retirada, aceita.
+  await service.update(actor, vehicleId, { transporterPartyId: null, transporter_party_id: null });
+  // Só o alias snake_case.
+  await service.update(actor, vehicleId, { transporter_party_id: transporterId });
+  // Só o nome camelCase.
+  await service.update(actor, vehicleId, { transporterPartyId: null });
+  assert.deepEqual(
+    received.map((input) => input.transporterPartyId),
+    [transporterId, null, transporterId, null],
+  );
+});
+
+test("CA-08: POST com instruções conflitantes nos dois nomes → 400 antes de criar", async () => {
+  const created: Array<Record<string, unknown>> = [];
+  const repository = {
+    create: async (input: Record<string, unknown>) => {
+      created.push(input);
+      return { ...input, id: vehicleId, isActive: true, createdAt: new Date(0), updatedAt: new Date(0) };
+    },
+  } as unknown as ProviderVehicleRepository;
+  const service = new ProviderVehicleService(repository, undefined, organizationReader);
+  const base = { plate: "ABC1234", kind: "RAMPA", supplierId: vehicleId, yardId: vehicleId, authorizedUntil: "2030-01-01" };
+  await assert.rejects(
+    service.create(actor, { ...base, transporterPartyId: null, transporter_party_id: transporterId }),
+    isConflict400,
+  );
+  assert.equal(created.length, 0, "o conflito tem de ser recusado antes de criar");
+  // Os dois nomes com a mesma instrução no POST: aceito.
+  await service.create(actor, { ...base, transporterPartyId: transporterId, transporter_party_id: transporterId });
+  assert.equal(created[0]?.transporterPartyId, transporterId);
+});
+
 test("CA-08: POST encaminha o transportador e o DTO devolve o vínculo", async () => {
   const { toProviderVehicleDto, toProviderVehicleListDto } = await import("../src/modules/provider-vehicles/provider-vehicle.dto.js");
   let captured: any;

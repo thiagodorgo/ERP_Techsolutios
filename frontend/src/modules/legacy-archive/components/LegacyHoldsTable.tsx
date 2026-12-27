@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { Badge, Button } from "../../../components/ui";
-import { formatErpInstant, LEGACY_HOLD_SEVERITY_LABELS, LEGACY_HOLD_STATE_LABELS, legacyHoldIssueLabel } from "../legacy-archive.labels";
+import { formatErpInstant, LEGACY_HOLD_SEVERITY_LABELS, LEGACY_HOLD_STATE_LABELS, legacyHoldIssueLabel, legacyHoldReasonLabel } from "../legacy-archive.labels";
 import type { LegacyImportIssue } from "../legacy-archive.types";
 
 export type LegacyHoldDecision = "resolved" | "accepted";
@@ -32,7 +32,7 @@ export function LegacyHoldDetail({
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
           <Field label="Código da pendência">{issue.id}</Field>
-          <Field label="Motivo">{issue.reason}</Field>
+          <Field label="Motivo">{(issue.sourceTable === "veiculos" ? legacyHoldReasonLabel(issue.reason) : issue.reason)}</Field>
         </div>
         <div className="pat-ab-detail-col">
           <Field label="Criada em">{formatErpInstant(issue.createdAt)}</Field>
@@ -100,7 +100,7 @@ export function LegacyHoldsTable({
       onRowClick={onToggle}
       expandedKey={expandedId}
       renderDetail={(issue) => <LegacyHoldDetail issue={issue} canResolve={canResolve} onDecide={onDecide} />}
-      cellTitle={(issue, columnKey) => (columnKey === "issueCode" ? issue.reason : undefined)}
+      cellTitle={(issue, columnKey) => (columnKey === "issueCode" ? (issue.sourceTable === "veiculos" ? legacyHoldReasonLabel(issue.reason) : issue.reason) : undefined)}
     />
   );
 }

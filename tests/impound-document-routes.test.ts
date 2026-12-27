@@ -204,12 +204,14 @@ async function withImpoundDocumentApi(callback: (context: ImpoundDocumentApiCont
     { CoreSaasRegistry },
     { MemoryCoreSaasAdapter },
     { InMemoryCoreSaasStore },
+    { getMemoryUserAccessScopeStoreForTests },
   ] = await Promise.all([
     import("../src/app.js"),
     import("../src/modules/impound/impound.document.service.js"),
     import("../src/modules/core-saas/services/core-saas.service.js"),
     import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
     import("../src/modules/core-saas/store/core-saas.store.js"),
+    import("../src/modules/core-saas/services/user-access-scope.service.js"),
   ]);
 
   resetImpoundDocumentRuntimeForTests();
@@ -217,11 +219,11 @@ async function withImpoundDocumentApi(callback: (context: ImpoundDocumentApiCont
 
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const seed = seedCoreSaas(core);
-  // O alcance em memória é o mesmo cadastro das outras rotas: sem ele, a pessoa não enxerga processo nenhum.
-  const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
-  for (const user of [seed.adminA, seed.adminB]) {
-    await getMemoryUserAccessScopeStoreForTests().replace({
-      tenantId: user.tenantId, userId: user.id, actorUserId: user.id,
+  const scopes = getMemoryUserAccessScopeStoreForTests();
+  scopes.reset();
+  for (const [tenant, user] of [[seed.tenantA, seed.adminA], [seed.tenantB, seed.adminB]] as const) {
+    await scopes.replace({
+      tenantId: tenant.id, userId: user.id, actorUserId: user.id,
       scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
     });
   }
@@ -244,6 +246,7 @@ async function withImpoundDocumentApi(callback: (context: ImpoundDocumentApiCont
   } finally {
     await closeServer(server);
     resetImpoundDocumentRuntimeForTests();
+    scopes.reset();
   }
 }
 

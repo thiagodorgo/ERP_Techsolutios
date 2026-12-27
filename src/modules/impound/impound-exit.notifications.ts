@@ -13,7 +13,7 @@ const logger = createLogger();
 
 /**
  * Audiência comum de quem autoriza saídas num pátio: ativos, com `release:approve` por perfil ou concessão vigente,
- * sem negação vigente, e alcançando o pátio do processo. A mesma consulta que a liberação já usava, só que sem
+ * sem negação vigente, e alcançando o pátio informado ou o pátio atual do processo. A consulta pode ser usada sem
  * excluir ninguém por padrão (o autor sai por `excludeUserId`, quando existe um para excluir).
  */
 export type YardApproverAudience = {
@@ -26,6 +26,7 @@ export type YardApproverAudience = {
 export type YardApproversInput = {
   readonly tenantId: string;
   readonly processId: string;
+  readonly yardId?: string;
   readonly excludeUserId?: string;
   readonly authorId?: string;
 };
@@ -39,8 +40,9 @@ export function readYardApprovers(client: PrismaClient): YardApproversReader {
         where: { tenant_id: input.tenantId, id: input.processId },
         select: { yard_id: true, vehicle_plate: true },
       });
-      const yardTimezone = process?.yard_id
-        ? (await tx.yard.findFirst({ where: { tenant_id: input.tenantId, id: process.yard_id }, select: { timezone: true } }))?.timezone ?? "America/Sao_Paulo"
+      const yardId = input.yardId ?? process?.yard_id;
+      const yardTimezone = yardId
+        ? (await tx.yard.findFirst({ where: { tenant_id: input.tenantId, id: yardId }, select: { timezone: true } }))?.timezone ?? "America/Sao_Paulo"
         : "America/Sao_Paulo";
       const [approvers, approverName] = await Promise.all([
         tx.user.findMany({
@@ -67,7 +69,7 @@ export function readYardApprovers(client: PrismaClient): YardApproversReader {
           { listByUserForTenant: (id, tenantId) => resolveCanonicalUserAccessScopes(tx, id, tenantId) },
           { tenantId: input.tenantId, userId },
         );
-        if (canAccessRequiredYard(scope, process?.yard_id)) recipientUserIds.push(userId); // NOTICE_ONLY_THIS_YARD
+        if (canAccessRequiredYard(scope, yardId)) recipientUserIds.push(userId); // NOTICE_ONLY_THIS_YARD
       }
       return { plate: process?.vehicle_plate ?? null, approverName, recipientUserIds, yardTimezone };
     });
@@ -90,13 +92,15 @@ export type ExitSamePersonNoticeInput = {
   readonly processId: string;
   readonly exitId: string;
   readonly authorId: string;
+  readonly yardId?: string;
 };
 
 export type ExitSamePersonNotice = (input: ExitSamePersonNoticeInput) => Promise<void>;
 
 /**
  * Avisa quem também autoriza naquele pátio, menos o autor, que a mesma pessoa conferiu o sistema antigo e autorizou
- * a saída POR OUTRO DESTINO (`…/exits`). Sai depois da gravação e nunca a desfaz. O motivo escrito fica só no ato.
+ * a saída por outro destino ou o início de uma troca de pátio (`…/exits`). Na troca, usa a origem gravada.
+ * Sai depois da gravação e nunca a desfaz. O motivo escrito fica só no ato.
  */
 export function createExitSamePersonNotice(deps: {
   readonly readAudience: YardApproversReader;
@@ -107,6 +111,7 @@ export function createExitSamePersonNotice(deps: {
       const { plate, approverName, recipientUserIds } = await deps.readAudience({
         tenantId: input.tenantId,
         processId: input.processId,
+        yardId: input.yardId,
         excludeUserId: input.authorId,
         authorId: input.authorId,
       });

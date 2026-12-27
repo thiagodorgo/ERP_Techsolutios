@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
+import type { LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 
 import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS, assertLegacyArchiveProjection } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { toLegacyArchiveRecordDto } from "../src/modules/legacy-archive/legacy-archive.dto.js";
@@ -16,6 +19,7 @@ import { legacyHoldIssueLabel } from "../frontend/src/modules/legacy-archive/leg
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
+import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
 
 const SOURCES = ["patios", "patio_split", "itens_planilha_setor_split", "pessoas"] as const;
 const COUNTS = { patios: 40, patio_split: 9, itens_planilha_setor_split: 9, pessoas: 40 } as const;
@@ -192,6 +196,43 @@ function m05Inventory() {
   });
 }
 
+test("T-46 E02: lote só com teste pode encerrar, preserva o original e zera os totais", async () => {
+  const records: LegacyHistoricalRecordInput[] = [];
+  const issues: LegacyImportIssueDraft[] = [];
+  const snapshot = syntheticReconciliationSnapshot();
+  const result = await archiveLegacyM05({
+    sourceSystem: "patio_legacy", importBatchId: snapshot.batchId, inventory: m05Inventory(),
+    rows: { patio_split: [m05Row("patio_split", "46", { ps_nome_pessoa: "Teste", ps_perc: "40" })] },
+  }, {
+    archive: async (record) => { records.push(record); },
+    hold: async (issue) => { issues.push(issue); },
+    hasMap: async () => true,
+    resolveYardId: async () => null,
+    findActiveYardPayoutProfile: async () => null,
+    loadFiscalProfile: async () => { throw new Error("teste não gera regra de repasse"); },
+  });
+  assert.equal(result.archived, 1);
+  assert.deepEqual(result.payoutDecisions, []);
+  assert.equal(records[0]?.sourceKey, "46");
+  assert.equal(records[0]?.recordClass, "test");
+  assert.equal(records[0]?.payload.ps_nome_pessoa, "Teste");
+  assert.equal(records[0]?.payload.ps_perc, "40");
+  assert.deepEqual(issues.map(({ issueCode }) => issueCode), ["M05_E02"]);
+  assert.equal(issues[0]!.severity, "info", "E02 isolada deve permitir o fechamento do lote");
+  assert.match(issues[0]!.reason, /fora dos totais financeiros/);
+
+  const report = reconcileLegacySnapshot({
+    ...snapshot, tables: result.tables,
+    money: [{ ...snapshot.money[0]!, recordClass: records[0]!.recordClass }],
+  });
+  assert.equal(report.status, "ready");
+  assert.equal(report.money.excludedTestRows, 1);
+  assert.deepEqual(report.money.groups, []);
+  for (const total of Object.values(report.money.totals)) {
+    assert.deepEqual(total, { sourceCents: "0", targetCents: "0", differenceCents: "0" });
+  }
+});
+
 test("B-LEG-M05-05 T-01/T-02/T-04/T-05/T-06: importa acervo e E01–E07 sem regra viva", async () => {
   const records: LegacyHistoricalRecordInput[] = [];
   const issues: LegacyImportIssueDraft[] = [];
@@ -315,4 +356,36 @@ test("B-LEG-M05-05 T-22: sem perfil, dois recebedores soltos não viram DRAFT; r
   const later = await run();
   assert.deepEqual(later.result.payoutDecisions, [{ kind: "draft", sourceKey: "1", yardId, profileId: profile.id }]);
   assert.deepEqual(later.issues, []);
+});
+
+
+test("T-REP-RESUMO-REPLAY: finalização conserva resumo e outras chaves", async () => {
+  const tenantId = randomUUID();
+  const batchId = randomUUID();
+  const summary = { version: 1, rowsRead: 1, rowsArchived: 1, draftsCreated: 0,
+    issuesByCode: { M05_E01: 0, M05_E02: 0, M05_E03: 0, M05_E04: 1, M05_E05: 0, M05_E06: 0 } };
+  let batch: { id: string; source_organization_map_version: null; checkpoint: Record<string, unknown>;
+    rows_read: bigint; rows_written: bigint; rows_held: bigint; rows_skipped_structure_only: bigint } = {
+    id: batchId, source_organization_map_version: null, checkpoint: { nextTableIndex: 27, marker: 42 },
+    rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n };
+  const repository = {
+    findBatch: async () => ({ ...batch }),
+    projectM05Archive: async () => { batch = { ...batch, checkpoint: { ...batch.checkpoint, m05PayoutSummary: summary } }; },
+    countOpenBlockingIssues: async () => 0,
+    resumeBatch: async (_tenant: string, _batch: string, input: { checkpoint: typeof batch.checkpoint }) => {
+      batch = { ...batch, checkpoint: input.checkpoint }; return batch;
+    },
+  } as unknown as LegacyImportRepository;
+  const tables = Array.from({ length: 27 }, (_, i) => ({ name: `table_${i}`, keyColumns: ["id"], rows: [] }));
+  const columns = tables.map(({ name }) => ({ itemId: `${name}.id`, description: "historico", usage: "", table: name,
+    column: "id", destination: "historical_record" as const }));
+  const input = { tenantId, existingBatchId: batchId, sourceSystem: "synthetic", sourceSnapshot: "snapshot",
+    extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: "archive" as const,
+    tables, columns, manifest: Object.fromEntries(tables.map(({ name }) => [name, 0])),
+    m05Projection: { inventory: [], rows: {} } };
+  const runner = new LegacyImportBatchRunner(repository);
+  const finished = await runner.run(input);
+  assert.deepEqual(finished.checkpoint, { nextTableIndex: 27, marker: 42, m05PayoutSummary: summary, complete: true });
+  const replay = await runner.run(input);
+  assert.deepEqual(replay.checkpoint, finished.checkpoint);
 });

@@ -9,6 +9,7 @@ import {
 } from "./financial-cash-session.service.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import type {
+  CashInDisplay,
   CashSessionFlows,
   CounterBoardRow,
   FinancialCashSession,
@@ -16,6 +17,7 @@ import type {
   YardCashMovementRow,
 } from "./financial-cash-session.types.js";
 import {
+  displayCashIn,
   mountHistory,
   mountMovements,
   parseHistoryQuery,
@@ -50,6 +52,7 @@ export type CounterReceiptDto = {
   readonly receivedBy: string | null;
   readonly origin: string;
   readonly postClosure: boolean;
+  readonly cashIn?: CashInDisplay;
   readonly cashOutRequestId?: string;
   readonly cashOutKind?: string;
   readonly destination?: string;
@@ -206,6 +209,9 @@ export class YardCashSessionService {
             cashOutRequestId: movement.cashOutRequestId, cashOutKind: movement.cashOutKind, destination: movement.destination,
             registeredBy: names.get(movement.requestedBy ?? movement.createdBy) ?? REMOVED_USER_LABEL,
             cashOutReceiptId: movement.cashOutReceiptId,
+          }),
+          ...(movement.cashIn === undefined ? {} : {
+            cashIn: displayCashIn(movement.cashIn, actor, names.get(movement.createdBy) ?? REMOVED_USER_LABEL),
           }),
           origin: movement.origin,
           postClosure:

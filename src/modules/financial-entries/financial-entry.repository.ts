@@ -309,11 +309,11 @@ export function yardSettlementEntryImmutableError(): FinancialEntryError {
 }
 
 export function cashOutEntryImmutableError(): FinancialEntryError {
-  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_out_entry_immutable", "Estorne esta saída pelo próprio caixa.");
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_out_entry_immutable", "Estorne este lançamento pelo próprio caixa.");
 }
 
 export function cashOutReverseBlockedError(): FinancialEntryError {
-  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_out_reverse_use_cashier", "Estorne esta saída pelo próprio caixa.");
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "cash_out_reverse_use_cashier", "Estorne este lançamento pelo próprio caixa.");
 }
 
 export function cashDrawerInsufficientError(): FinancialEntryError {

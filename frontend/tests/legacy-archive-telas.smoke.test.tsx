@@ -20,7 +20,7 @@ function issue(over: Partial<LegacyImportIssue> = {}): LegacyImportIssue {
     issueCode: "DATE_IMPOSSIBLE",
     severity: "blocking",
     state: "open",
-    reason: "Placa fora do formato",
+    reason: "placa_fora_do_formato",
     resolutionNote: null,
     resolvedBy: null,
     resolvedAt: null,
@@ -90,4 +90,31 @@ test("T1/T4/T8: o detalhe mostra rótulos PT-BR, nunca o código interno", () =>
   assert.doesNotMatch(html, /esquema/);
   assert.doesNotMatch(html, /rec-1/); // identificador interno fora da tela
   assert.match(html, /01\/11\/2026,? 09:00:00/);
+});
+
+test("T-15: motivos da carga conhecidos e desconhecidos aparecem em português na lista e no detalhe", () => {
+  const known = holdsHtml("iss-1", true, [issue({ reason: "marca_exclusao_indefinida" })]);
+  assert.match(known, /title="Marca de exclusão a conferir"/);
+  assert.match(known, />Marca de exclusão a conferir</);
+  assert.doesNotMatch(known, /marca_exclusao_indefinida/);
+  const unknown = holdsHtml("iss-1", true, [issue({ reason: "codigo_interno_desconhecido" })]);
+  assert.match(unknown, /title="Motivo a conferir"/);
+  assert.match(unknown, />Motivo a conferir</);
+  assert.doesNotMatch(unknown, /codigo_interno_desconhecido/);
+  const excluded = holdsHtml("iss-1", true, [issue({ reason: "excluido_no_antigo;dinheiro_recebido;cobranca_aberta" })]);
+  assert.match(excluded, /Excluído no sistema antigo/);
+  assert.match(excluded, /Dinheiro recebido/);
+  assert.match(excluded, /Cobrança em aberto/);
+  assert.doesNotMatch(excluded, /excluido_no_antigo|dinheiro_recebido|cobranca_aberta/);
+});
+
+test("continuação: motivo legível de outra origem continua disponível", () => {
+  const html = holdsHtml("iss-1", true, [issue({ sourceTable: "cidades", reason: "Confira a grafia no catálogo oficial." })]);
+  assert.match(html, /Confira a grafia no catálogo oficial\./);
+});
+
+test("continuação: registro de veículo excluído apresenta situação no arquivo", () => {
+  const record: LegacyArchiveRecord = { id: "rec-2", sourceTable: "veiculos", recordClass: "historical", periodState: "historical", businessDate: null, payloadSchemaVersion: "1", payload: { ve_apagado: "S" }, importedAt: "2026-11-01T12:00:00.000Z" };
+  const html = renderToStaticMarkup(<LegacyArchiveDetail record={record} />);
+  assert.match(html, /Excluído no sistema antigo/);
 });

@@ -41,6 +41,7 @@ const gridStyle: CSSProperties = {
   gap: "var(--space-12)",
 };
 
+const fieldsetStyle: CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0 };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 const mutedNoteStyle: CSSProperties = { display: "block", marginTop: "var(--space-4)", fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
@@ -250,6 +251,8 @@ export function FuelLogFormModal({
           </Alert>
         ) : null}
 
+        {/* Os campos travam desde o envio até a resposta. */}
+        <fieldset disabled={saving} style={fieldsetStyle}>
         <div style={gridStyle}>
           <div style={fullWidth}>
             <Select
@@ -458,6 +461,7 @@ export function FuelLogFormModal({
             <PayableToggle mode="create" checked={payableChecked} onChange={setPayableChecked} disabled={saving} />
           )}
         </div>
+        </fieldset>
 
         <footer style={footerStyle}>
           <Button type="button" variant="ghost" onClick={handleClose} disabled={saving}>

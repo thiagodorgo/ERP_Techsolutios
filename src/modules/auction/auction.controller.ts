@@ -9,7 +9,7 @@ import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictD
 import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotMassItemDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
 import { createDefaultAuctionEventService, type AuctionEventService } from "./auction.service.js";
 import type { AuctionService } from "./auction.service.js";
-import { AuctionError } from "./auction.types.js";
+import { AuctionError, type EligibleListQuery } from "./auction.types.js";
 import { RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
 
 export type AuctionServiceResolver = () => Promise<AuctionService>;
@@ -62,7 +62,8 @@ export class AuctionEventController {
     const q = request.query as Record<string, unknown>;
     const offset = typeof q.offset === "string" ? Math.max(0, parseInt(q.offset, 10) || 0) : 0;
     const limit = typeof q.limit === "string" ? Math.min(200, Math.max(1, parseInt(q.limit, 10) || 50)) : 50;
-    const query = {
+    const query: EligibleListQuery = {
+      situation: q.situation === "pending" ? q.situation : undefined,
       plate: typeof q.plate === "string" ? q.plate : undefined,
       vehicle_type_id: typeof q.vehicle_type_id === "string" ? q.vehicle_type_id : undefined,
       process_id: typeof q.process_id === "string" ? q.process_id : undefined,

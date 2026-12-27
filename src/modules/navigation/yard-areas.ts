@@ -115,11 +115,20 @@ export const YARD_AREAS: readonly YardArea[] = [
   // O movimento do dia e o histórico do caixa (B-PAGINA-DO-CAIXA F1): mesmo recorte de pátio, provado no teste novo.
   ...area({
     area: "caixa-do-patio", class: "SEPARA", owner: null,
-    reach: ["charging:settle", "screen:impound_settlement"],
+    reach: ["charging:settle", "screen:impound_settlement", "screen:patios.cash"],
     evidence: "tests/b-pagina-do-caixa-db.test.ts",
   }, [
     "GET /yard-cash-sessions/movements",
     "GET /yard-cash-sessions/history",
+  ]),
+
+  ...area({
+    area: "caixa-do-patio", class: "SEPARA", owner: null,
+    reach: ["charging:settle", "screen:impound_settlement", "charging:cash_out"],
+    evidence: "tests/b-caixa-entrada-avulsa-db.test.ts",
+  }, [
+    "POST /yard-cash-sessions/:cashSessionId/cash-ins",
+    "POST /yard-cash-sessions/cash-ins/:cashInId/reverse",
   ]),
 
   // Saídas do caixa: escopo validado pelo serviço na mesma transação. Registrar e estornar pedem uma chave; autorizar,
@@ -782,13 +791,15 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /reports/stock",
   ]),
-  // Projeção de caixa (B-LEG-M04-06): soma só os pátios e as contas que a pessoa alcança.
+  // Projeção de caixa (B-LEG-M04-06): soma só os pátios e as contas que a pessoa alcança. O detalhe
+  // (/items) tem o mesmo recorte e as mesmas duas chaves da série.
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
     reach: ["reports:money:read", "reports:read"],
     evidence: "tests/b-leg-m04-06-cash-flow-projection.test.ts",
   }, [
     "GET /reports/cash-flow-projection",
+    "GET /reports/cash-flow-projection/items",
   ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,

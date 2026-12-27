@@ -127,7 +127,8 @@ function hasPermission(
   const hasPower = item.requiredPermissions.length === 0 || item.requiredPermissions.some((permission) => permissions.has(permission));
   const hasScreen = !item.requiredScreenPermissions?.length
     || item.requiredScreenPermissions.some((permission) => permissions.has(permission));
-  return hasPower && hasScreen;
+  const hasAll = (item.requiredAllPermissions ?? []).every((permission) => permissions.has(permission));
+  return hasPower && hasScreen && hasAll;
 }
 
 // B-SAN3-18 (P3, R-A4/R-A8) — uma entrada aparece quando: é de plataforma; ou está no núcleo (`NUCLEO_MENU_PATHS`);
@@ -178,6 +179,7 @@ function sanitizeNavigationItem(item: NavigationItem): NavigationItem {
     status: item.status,
     requiredPermissions: [...item.requiredPermissions],
     ...(item.requiredScreenPermissions ? { requiredScreenPermissions: [...item.requiredScreenPermissions] } : {}),
+    ...(item.requiredAllPermissions ? { requiredAllPermissions: [...item.requiredAllPermissions] } : {}),
     ...(item.requiredModules ? { requiredModules: [...item.requiredModules] } : {}),
     ...(item.platformOnly ? { platformOnly: true } : {}),
     ...(item.tenantOnly ? { tenantOnly: true } : {}),

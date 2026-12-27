@@ -120,6 +120,36 @@ test("T-08 · CA-08: vínculo exige pessoa não mesclada e papel vigente da mesm
     assert.equal(response.body.error.reason, "transporter_not_found");
     assert.equal((await h.admin.providerVehicle.findUniqueOrThrow({ where: { id: vehicleId } })).transporter_party_id, valid);
   }
+  // d1vinculoreboque-2712 · T-REB-VINC-01 (-db): `transporterPartyId` e `transporter_party_id` são dois nomes da
+  // MESMA instrução. Conflito → 400 antes de persistir, e o vínculo existente mantém o valor (leitura no banco e GET).
+  const conflitos: Array<[string, Record<string, unknown>]> = [
+    ["null no camelCase e UUID válido no snake_case", { transporterPartyId: null, transporter_party_id: valid }],
+    ["UUID válido no camelCase e null no snake_case", { transporterPartyId: valid, transporter_party_id: null }],
+    ["UUIDs diferentes nos dois nomes", { transporterPartyId: valid, transporter_party_id: randomUUID() }],
+  ];
+  for (const [rotulo, corpo] of conflitos) {
+    const response = await request("PATCH", `/provider-vehicles/${vehicleId}`, corpo);
+    assert.equal(response.status, 400, `${rotulo}: ${JSON.stringify(response.body)}`);
+    assert.equal(response.body.error.reason, "transporter_conflicting_fields", rotulo);
+    assert.equal((await h.admin.providerVehicle.findUniqueOrThrow({ where: { id: vehicleId } })).transporter_party_id, valid, `${rotulo}: o vínculo não pode mudar`);
+    const detail = await fetch(`${h.baseUrl}/api/v1/provider-vehicles/${vehicleId}`, { headers });
+    assert.equal(detail.status, 200, rotulo);
+    assert.equal(((await detail.json()) as any).data.transporterPartyId, valid, `${rotulo}: o GET mantém o vínculo anterior`);
+  }
+  // Um alias de cada vez: o snake_case sozinho reconduz o mesmo transportador vigente.
+  const snakeOnly = await request("PATCH", `/provider-vehicles/${vehicleId}`, { transporter_party_id: valid });
+  assert.equal(snakeOnly.status, 200, JSON.stringify(snakeOnly.body));
+  assert.equal(snakeOnly.body.data.transporterPartyId, valid);
+  // Os dois nomes com a mesma instrução: equivalentes depois do parser habitual, aceitos.
+  const bothSame = await request("PATCH", `/provider-vehicles/${vehicleId}`, { transporterPartyId: valid, transporter_party_id: valid });
+  assert.equal(bothSame.status, 200, JSON.stringify(bothSame.body));
+  assert.equal(bothSame.body.data.transporterPartyId, valid);
+  // POST com conflito: 400 antes de criar; o reboque não nasce.
+  const conflictPlate = `T${randomUUID().replaceAll("-", "").slice(0, 6)}`;
+  const createConflict = await request("POST", "/provider-vehicles", { ...createBody, plate: conflictPlate, transporterPartyId: null, transporter_party_id: valid });
+  assert.equal(createConflict.status, 400, JSON.stringify(createConflict.body));
+  assert.equal(createConflict.body.error.reason, "transporter_conflicting_fields");
+  assert.equal(await h.admin.providerVehicle.count({ where: { tenant_id: tenant, plate: conflictPlate } }), 0, "o POST em conflito não pode criar o reboque");
   const cleared = await request("PATCH", `/provider-vehicles/${vehicleId}`, { transporterPartyId: null });
   assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
   assert.equal(cleared.body.data.transporterPartyId, null);

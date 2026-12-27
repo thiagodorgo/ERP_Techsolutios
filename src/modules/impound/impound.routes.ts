@@ -798,12 +798,17 @@ export function createImpoundRouter(
   router.post(
     "/impound-processes/:processId/documents/:documentType/issue-and-print",
     (request, response, next) => {
-      if (request.params.documentType !== "ENTRY_INSPECTION_TERM") {
+      const documentType = request.params.documentType;
+      if (documentType !== "ENTRY_INSPECTION_TERM" && documentType !== "EXIT_INSPECTION_TERM") {
         void requirePermission("release:process")(request, response, next);
         return;
       }
       void requirePermission("screen:patios:termos:imprimir")(request, response, () => {
-        void requirePermission("impound:inspect")(request, response, next);
+        if (documentType === "ENTRY_INSPECTION_TERM") {
+          void requirePermission("impound:inspect")(request, response, next);
+          return;
+        }
+        void requirePermission("release:process")(request, response, next);
       });
     },
     handleAsyncRoute(async (request, response) => {

@@ -316,6 +316,7 @@ export class LegacyImportBatchRunner {
       if (await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id)) {
         throw new Error("legacy_import_blocking_issues_open");
       }
+      batch = await this.requireBatch(safeInput.tenantId, batch.id);
       const nextCheckpoint: {
         nextTableIndex: number;
         complete: boolean;
@@ -326,7 +327,7 @@ export class LegacyImportBatchRunner {
         geographic?: LegacyGeographyCounters;
         departments?: LegacyDepartmentProjectionCounters;
       } = {
-        ...(m03 ? checkpointFields(batch.checkpoint) : {}),
+        ...checkpointFields(batch.checkpoint),
         nextTableIndex: safeInput.tables.length,
         complete: true,
       };

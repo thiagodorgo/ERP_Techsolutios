@@ -16,6 +16,7 @@ export const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
   DRIVER_TERM: "Termo do condutor",
   REPAIR_SHOP_TERM: "Termo da oficina",
   ENTRY_INSPECTION_TERM: "Termo de vistoria de entrada",
+  EXIT_INSPECTION_TERM: "Termo de vistoria de saída",
 };
 
 // Débito (recebido, em aberto) e dinheiro da venda têm quem os vê decidido em separado (B-OPERADOR-VE-DEBITOS-LIBERACAO).
@@ -55,7 +56,7 @@ export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | nu
 function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibility) {
   const dto = toImpoundDocumentDto(document, money);
   // Conteúdo de vistoria é restrito ao acesso individual autorizado, nunca à listagem.
-  return document.documentType === "ENTRY_INSPECTION_TERM" ? { ...dto, payload: null } : dto;
+  return (document.documentType === "ENTRY_INSPECTION_TERM" || document.documentType === "EXIT_INSPECTION_TERM") ? { ...dto, payload: null } : dto;
 }
 
 // B-LEG-M02-12 (12a) — §2.8: o registro de impressão NÃO leva dado pessoal (só ids, papel, quem/quando e o

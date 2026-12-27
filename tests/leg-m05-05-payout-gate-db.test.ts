@@ -119,6 +119,25 @@ if (!connectionString) {
     await harness?.close();
   });
 
+  for (const code of ["M05_E01", "M05_E02", "M05_E03", "M05_E05", "M05_E06"]) {
+    test(`T-REP-F3-GATE-db ${code}: sem permissão mantém pendência e auditoria`, async () => {
+      const s = await seedFull(`f3-${code}`);
+      await k.owner.$executeRawUnsafe(`UPDATE legacy_import_issues SET issue_code = $1 WHERE tenant_id = $2::uuid AND id = $3::uuid`, code, s.tenantId, s.issueId);
+      const before = await k.one(`SELECT * FROM legacy_import_issues WHERE tenant_id = $1::uuid AND id = $2::uuid`, s.tenantId, s.issueId);
+      await expectResolveRejects(k.service.resolve(plain(s), s.issueId, resolveBody()), 403, "payouts_reconcile_required");
+      assert.deepEqual(await k.one(`SELECT * FROM legacy_import_issues WHERE tenant_id = $1::uuid AND id = $2::uuid`, s.tenantId, s.issueId), before);
+      assert.equal((await k.rows(`SELECT id FROM audit_logs WHERE tenant_id = $1::uuid`, s.tenantId)).length, 0);
+    });
+  }
+
+  test("T-REP-F3-GATE-db E01 com permissão decide sem perfil ativo", async () => {
+    const s = await seedFull("f3-e01-positive");
+    await k.owner.$executeRawUnsafe(`UPDATE legacy_import_issues SET issue_code = 'M05_E01' WHERE tenant_id = $1::uuid AND id = $2::uuid`, s.tenantId, s.issueId);
+    assert.equal(s.profileId, null);
+    assert.equal((await k.service.resolve(reconciler(s), s.issueId, resolveBody())).state, "resolved");
+    assert.equal((await k.rows(`SELECT id FROM audit_logs WHERE tenant_id = $1::uuid`, s.tenantId)).length, 1);
+  });
+
   // ------------------------------------------------------------------------------------------------- T-22-db (a)
   test("T-22-db (a) sem payouts:reconcile → 403 payouts_reconcile_required e nada gravado", async () => {
     const s = await seedFull("a", { withProfile: true });

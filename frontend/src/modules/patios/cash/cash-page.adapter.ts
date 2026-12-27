@@ -1,0 +1,159 @@
+import { YardCashContractError } from "../release/cash/yard-cash-session.adapter";
+import { CASH_METHODS, type CashDayReport, type CashInDetail, type CashMethod, type CashMovement, type CashMovementKind, type CashOutAnswer, type CashOutKind, type CashOutStatus, type CashToReview, type PendingCashOuts } from "./cash-page.types";
+
+// Resposta fora do contrato nunca vira zero nem lista vazia: a tela diz que não sabe.
+
+const MONEY = /^-?\d+\.\d{2}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const KINDS: readonly CashMovementKind[] = ["settlement", "reversal", "other_in", "other_out"];
+const OUT_KINDS: readonly CashOutKind[] = ["expense", "withdrawal"];
+const OUT_STATUSES: readonly CashOutStatus[] = ["paid", "pending", "rejected", "cancelled"];
+
+function record(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new YardCashContractError();
+  return value as Record<string, unknown>;
+}
+function text(value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") throw new YardCashContractError();
+  return value;
+}
+function money(value: unknown): string {
+  if (typeof value !== "string" || !MONEY.test(value)) throw new YardCashContractError();
+  return value;
+}
+function civilDay(value: unknown): string {
+  if (typeof value !== "string" || !DAY.test(value)) throw new YardCashContractError();
+  return value;
+}
+function count(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new YardCashContractError();
+  return value;
+}
+function instant(value: unknown): string {
+  if (Number.isNaN(new Date(text(value)).getTime())) throw new YardCashContractError();
+  return value as string;
+}
+function nullable<T>(value: unknown, read: (value: unknown) => T): T | null {
+  return value === null ? null : read(value);
+}
+function oneOf<T extends string>(value: unknown, options: readonly T[]): T {
+  const found = options.find((option) => option === value);
+  if (found === undefined) throw new YardCashContractError();
+  return found;
+}
+
+/** O servidor diz quem registrou pelo nome, não pelo código da pessoa; é com ele que a tela compara. */
+export const isSamePerson = (name: string | null, userName: string | undefined): boolean => name !== null && name.trim() === userName?.trim();
+
+const businessDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
+/** O dia de agora no fuso dos pátios, no mesmo formato do servidor. */
+export const cashToday = (now: Date): string => businessDay.format(now);
+/** A data do dado em "dd/mm", ou `null` quando ele é de hoje (ou ainda não há dado). */
+export function pastCashDay(day: string | undefined, now: Date): string | null {
+  return day === undefined || day === cashToday(now) ? null : `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+}
+
+export function adaptCashDay(payload: unknown): CashDayReport {
+  const data = record(record(payload).data);
+  const totals = record(data.totals);
+  const byMethod = record(totals.byMethod);
+  if (!Array.isArray(data.items)) throw new YardCashContractError();
+  return {
+    totals: {
+      day: civilDay(data.day),
+      received: money(totals.received),
+      byMethod: Object.fromEntries(CASH_METHODS.map((method) => [method, money(byMethod[method])])) as Record<CashMethod, string>,
+    },
+    total: count(data.total),
+    items: data.items.map(adaptMovement),
+  };
+}
+
+function adaptCashIn(value: unknown): CashInDetail {
+  const item = record(value);
+  return {
+    id: text(item.id),
+    reason: text(item.reason),
+    broughtBy: text(item.broughtBy),
+    registeredBy: text(item.registeredBy),
+    reversed: item.reversed === true,
+    reversal: item.reversal === true,
+    canReverse: item.canReverse === true,
+    reverseUnavailableReason: item.reverseUnavailableReason == null ? null : text(item.reverseUnavailableReason),
+  };
+}
+
+function adaptMovement(value: unknown): CashMovement {
+  const item = record(value);
+  const kind = oneOf(item.kind, KINDS);
+  const cashOut = kind !== "other_out" || item.cashOutRequestId == null ? null : {
+    requestId: text(item.cashOutRequestId),
+    kind: oneOf(item.cashOutKind, OUT_KINDS),
+    destination: text(item.destination),
+    registeredBy: item.registeredBy == null ? null : text(item.registeredBy),
+  };
+  return {
+    id: text(item.id),
+    kind,
+    at: instant(item.at),
+    yardId: text(item.yardId),
+    method: oneOf(item.method, CASH_METHODS),
+    amount: money(item.amount),
+    // Outra saída sem descrição mostra só a hora e o valor, venha o que vier.
+    receivedBy: kind === "other_out" ? null : nullable(item.receivedBy, text),
+    inDrawer: item.inDrawer === true,
+    paidOn: nullable(item.paidOn, instant),
+    processId: nullable(item.processId, text),
+    receiptId: nullable(item.receiptId, text),
+    vehicle: nullable(item.vehicle, (raw) => {
+      const vehicle = record(raw);
+      return { plate: text(vehicle.plate), model: nullable(vehicle.model, text) };
+    }),
+    cashOut,
+    cashIn: item.cashIn == null ? null : adaptCashIn(item.cashIn),
+  };
+}
+
+export function adaptCashToReview(payload: unknown): CashToReview {
+  const review = record(record(record(payload).data).toReview);
+  return { count: count(review.count), short: money(review.short), over: money(review.over) };
+}
+
+export function adaptCashOutAnswer(payload: unknown): CashOutAnswer {
+  const data = record(record(payload).data);
+  const status = oneOf(data.status, OUT_STATUSES);
+  const entryId = data.entry == null ? null : text(record(data.entry).id);
+  // Pago sem o lançamento não prova que o dinheiro saiu.
+  if (status === "paid" && entryId === null) throw new YardCashContractError();
+  return { status, entryId };
+}
+
+export function adaptPendingCashOuts(payload: unknown): PendingCashOuts {
+  const data = record(record(payload).data);
+  if (!Array.isArray(data.items)) throw new YardCashContractError();
+  return {
+    total: count(data.total),
+    items: data.items.map((value) => {
+      const item = record(value);
+      return {
+        id: text(item.id),
+        cashSessionId: text(item.cashSessionId),
+        yardId: text(item.yardId),
+        kind: oneOf(item.kind, OUT_KINDS),
+        amount: money(item.amount),
+        destination: text(item.destination),
+        description: nullable(item.description, text),
+        responsibleName: nullable(item.responsibleName, text),
+        receiptId: nullable(item.receiptId, text),
+        requestedAt: instant(item.requestedAt),
+        requestedBy: text(item.requestedBy),
+      };
+    }),
+  };
+}
+
+/** Centavos do servidor em texto com duas casas: só troca de lugar da vírgula, sem conta. */
+export function adaptCashOutLimit(payload: unknown): string {
+  const digits = String(count(record(record(payload).data).limit_cents)).padStart(3, "0");
+  return `${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}

@@ -591,7 +591,10 @@ if (!connectionString) {
     const foreign = await other.maintenance.create(other.org, { ...body, vehicle_id: other.vehicleId, supplier_id: foreignShop.id });
 
     const workshopPermission = await admin.permission.findUniqueOrThrow({ where: { key: "maintenance_orders:workshop" } });
-    assert.equal(await admin.rolePermission.count({ where: { permission_id: workshopPermission.id } }), 0);
+    // O banco é dividido com suítes simultâneas: a prova vale para os papéis globais e os desta organização.
+    assert.equal(await admin.rolePermission.count({ where: {
+      permission_id: workshopPermission.id, role: { OR: [{ tenant_id: null }, { tenant_id: w.tenantId }] },
+    } }), 0);
     const rolePermissions = await Promise.all(["maintenance_orders:update", "screen:fleet.maintenance"].map((key) =>
       admin.permission.upsert({ where: { key }, update: {}, create: { key, description: key } }),
     ));

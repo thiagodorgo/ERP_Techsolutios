@@ -9,6 +9,9 @@ import {
   type LegacyCheckStatus,
   type LegacyEffect,
   type LegacyErpCharge,
+  type LegacyEvidence,
+  type LegacyEvidenceItem,
+  type LegacyEvidenceSignal,
   type LegacyGate,
   type LegacyOtherChargesAnswer,
   type LegacyPaidStop,
@@ -51,6 +54,8 @@ export function legacyBillingErrorMessage(reason: string | null, status: number)
   switch (reason) {
     case "legacy_billed_period_changed":
       return "Outra pessoa registrou esta conferência agora. Veja o que foi registrado antes de continuar.";
+    case "legacy_billed_period_evidence_changed":
+      return "O resumo do sistema antigo mudou. Confira os dados atuais antes de confirmar.";
     case "legacy_billed_period_not_applicable":
       return "Este veículo não veio do sistema antigo. Não há o que conferir.";
     case "legacy_billed_period_release_active":
@@ -190,13 +195,42 @@ function adaptCharge(value: unknown): LegacyErpCharge | null {
   };
 }
 
+const SIGNALS: readonly LegacyEvidenceSignal[] = ["paid_date", "title_settled", "gateway_paid", "invoice"];
+
+function adaptEvidenceItem(value: unknown): LegacyEvidenceItem {
+  if (!isRecord(value)) throw invalidContract();
+  const description = text(value.description);
+  if (!description || (value.kind !== null && value.kind !== "REMOVAL" && value.kind !== "ADDITIONAL")) throw invalidContract();
+  if (value.amount !== null && money(value.amount) === null) throw invalidContract();
+  return { kind: value.kind, description, amount: money(value.amount) };
+}
+
+/** Resumo pela metade nunca vira "nada recebido": fora do contrato é erro. */
+function adaptEvidence(value: unknown): LegacyEvidence | null {
+  if (value === null || value === undefined) return null;
+  if (!isRecord(value) || !text(value.hash) || !Array.isArray(value.signals) || !Array.isArray(value.items)) throw invalidContract();
+  if (typeof value.frozenUnpaid !== "boolean" || typeof value.openCharge !== "boolean") throw invalidContract();
+  const signals = value.signals.map((raw) => SIGNALS.find((signal) => signal === raw));
+  if (signals.includes(undefined)) throw invalidContract();
+  return {
+    hash: value.hash as string,
+    signals: signals as LegacyEvidenceSignal[],
+    frozenUnpaid: value.frozenUnpaid,
+    openCharge: value.openCharge,
+    items: value.items.map(adaptEvidenceItem),
+  };
+}
+
 export function adaptReview(response: unknown): LegacyReview {
   const data = isRecord(response) ? response.data : null;
   // `current` ausente não é "sem registro": sem ele a tela gravaria sem saber o que já existe.
   if (!isRecord(data) || !("current" in data) || !Array.isArray(data.history) || !isRecord(data.legacy)) throw invalidContract();
   const current = data.current === null ? null : adaptRecord(data.current);
   if (data.current !== null && current === null) throw invalidContract();
+  const evidence = adaptEvidence(data.evidence);
   return {
+    evidence,
+    suggestion: evidence !== null && data.suggestion === "nothing_received" ? "nothing_received" : "person",
     current,
     history: data.history.map(adaptRecord).filter((record): record is LegacyCheckRecord => record !== null),
     blockedReason: text(data.blockedReason),

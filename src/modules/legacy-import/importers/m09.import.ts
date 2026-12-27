@@ -176,6 +176,7 @@ export type ApplyLegacyM09FoundationInput = {
 export type ApplyLegacyM09FoundationResult = {
   readonly archived: number;
   readonly held: number;
+  readonly callsHeldWithoutYard: number;
   readonly units: number;
   readonly providerVehicles: number;
   readonly authorizations: number;
@@ -193,6 +194,7 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
   const result = {
     archived: 0,
     held: 0,
+    callsHeldWithoutYard: 0,
     units: 0,
     providerVehicles: 0,
     authorizations: 0,
@@ -525,6 +527,7 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     // A OS que uma carga anterior já criou segue como está; a nova só nasce com pátio.
     if (!yardId && !(await input.target.resolveMap("atendimento", call.sourceKey, "WorkOrder"))) {
       await hold("atendimento", call.sourceKey, "Chamado sem pátio resolvido.", "ORPHAN_PARENT");
+      result.callsHeldWithoutYard += 1;
       continue; // OS-PATIO-CRIA:importacao
     }
     const created = await input.target.ensureRemovalCall({ call, authorityCredentialId, authorityUnitId, yardId, driverUserId, cityName });

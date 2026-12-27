@@ -57,6 +57,7 @@ export type EligibleProcessItem = {
 };
 
 export type EligibleListQuery = {
+  readonly situation?: "pending";
   readonly plate?: string;
   readonly vehicle_type_id?: string;
   readonly process_id?: string; // single-process mode (shows eligible=false)

@@ -1579,6 +1579,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/reports/cash-flow-projection/items": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/reports/exports/:exportJobId": {
   "classe": "LEITURA",
   "n": 1
@@ -3623,11 +3627,19 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/yard-cash-sessions/:cashSessionId/close": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3753,7 +3765,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 102
+  "n": 103
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

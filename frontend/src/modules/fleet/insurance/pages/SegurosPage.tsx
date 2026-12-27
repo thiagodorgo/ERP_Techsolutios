@@ -1,23 +1,27 @@
-import { Archive, ArchiveRestore, AlarmClock, Ban, CalendarClock, CheckCircle2, Pencil, Plus, RotateCcw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Archive, ArchiveRestore, Ban, CalendarClock, CheckCircle2, Pencil, Plus, RotateCcw, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { CategoryDonut } from "../../../../components/charts/CategoryDonut";
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { ClickableKpiCard } from "../../../../components/kpi";
-import { Alert, Button, Card, Chip, EmptyState, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
-import type { VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { InsurancePolicyFormModal } from "../components/InsurancePolicyFormModal";
 import {
   computeInsuranceTotals,
   computeVigencia,
   filterInsurancePolicies,
+  formatPolicyDate,
   formatValor,
   getInsuranceToggleAction,
   getPolicyStatusLabel,
@@ -25,15 +29,13 @@ import {
   interpretInsuranceSubmitError,
   isInsuranceStatus,
   EXPIRING_SOON_DAYS,
-  INSURANCE_STATUS_OPTIONS,
 } from "../insurance.adapter";
-import { buildInsuranceKpiDetails } from "../insurance-kpi-detail";
 import { updateInsurancePolicy } from "../insurance.service";
-import type { InsurancePolicy, InsuranceFilters, InsuranceStatusFilter } from "../insurance.types";
+import type { InsurancePolicy, InsuranceFilters, InsuranceStatus, InsuranceStatusFilter } from "../insurance.types";
 import { useInsurancePolicies } from "../useInsurance";
 
-// F4 Seguros — lista densa ligada ao endpoint real /api/v1/insurance-policies.
-// Janela carregada uma vez (limit); situação/viatura/"A vencer"/busca/ordenação/paginação são client-side.
+// F4 Seguros — lista ligada ao endpoint real /api/v1/insurance-policies.
+// Janela carregada uma vez (limit); os filtros, a busca, a ordenação e a paginação recortam o que já veio.
 const STABLE_FILTERS: InsuranceFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 const STABLE_VEHICLE_FILTERS: VehiclesFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
@@ -43,15 +45,27 @@ const STATUS_TABS: readonly { value: InsuranceStatusFilter; label: string }[] = 
   { value: "inactive", label: "Inativos" },
 ];
 
-const chipRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-6)", flexWrap: "wrap" };
-const statusRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between" };
-const filterFieldStyle: CSSProperties = { minWidth: 200 };
+const STATUS_FILTER_LABEL: Record<InsuranceStatus, string> = { vigente: "Vigentes", vencida: "Vencidas", cancelada: "Canceladas" };
+const EXPIRING_LABEL = `A vencer (≤${EXPIRING_SOON_DAYS} dias)`;
+
+const STATUS_PILL: Record<InsuranceStatus, { bg: string; fg: string }> = {
+  vigente: { bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)" },
+  vencida: { bg: "var(--ps-perigo-fundo)", fg: "var(--ps-perigo)" },
+  cancelada: { bg: "var(--ps-superficie-2)", fg: "var(--ps-texto-mudo)" },
+};
+
+// O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
+
+const NO_INSURER = "sem-seguradora";
+const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
+const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
+const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginBottom: "var(--space-10)" };
+const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const tabularStyle: CSSProperties = { fontVariantNumeric: "tabular-nums" };
-const totalsGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-10)" };
-const coberturaStyle: CSSProperties = { display: "block", maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+const coverageStyle: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
 
 // Barra de vigência (progressbar acessível). Track + preenchimento tingido pela proximidade do fim.
 const vigenciaWrapStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)", minWidth: 150 };
@@ -73,11 +87,50 @@ const VIGENCIA_BAR_COLOR: Record<"default" | "warning" | "danger", string> = {
   danger: "var(--color-status-danger)",
 };
 
+// A mesma seguradora digitada com caixa ou espaço diferentes é um grupo só.
+function insurerKey(policy: InsurancePolicy): string {
+  return policy.seguradora.trim().toLocaleLowerCase("pt-BR") || NO_INSURER;
+}
+
+// O que o servidor devolveu ao gravar vale até a lista trazer uma versão igual ou mais nova: nem a recarga que falha
+// nem a que saiu antes de gravar e chegou depois desfazem na tela o que a pessoa acabou de salvar.
+function useSavedPolicies(rows: readonly InsurancePolicy[], total: number, scope: string, unavailable: boolean) {
+  const [saved, setSaved] = useState<{ readonly scope: string; readonly items: readonly InsurancePolicy[] }>({ scope, items: [] });
+
+  const merged = useMemo(() => {
+    if (unavailable || saved.scope !== scope) return rows;
+    const pending = new Map(saved.items.map((policy) => [policy.id, policy]));
+    const known = rows.map((row) => {
+      const mine = pending.get(row.id);
+      pending.delete(row.id);
+      return mine && Date.parse(mine.updatedAt) > Date.parse(row.updatedAt) ? mine : row;
+    });
+    return [...known, ...pending.values()];
+  }, [rows, saved, scope, unavailable]);
+
+  const applySaved = useCallback(
+    (policy: InsurancePolicy | null | undefined) => {
+      if (!policy) return;
+      setSaved((current) => {
+        const items = current.scope === scope ? current.items : [];
+        const previous = items.find((item) => item.id === policy.id);
+        if (previous && Date.parse(previous.updatedAt) > Date.parse(policy.updatedAt)) return current;
+        return { scope, items: [...items.filter((item) => item.id !== policy.id), policy] };
+      });
+    },
+    [scope],
+  );
+
+  const forgetSaved = useCallback(() => setSaved({ scope: "", items: [] }), []);
+
+  return { items: merged, total: Math.max(total, merged.length), applySaved, forgetSaved };
+}
+
 export function SegurosPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, source, loading, error, refresh } = useInsurancePolicies(STABLE_FILTERS);
+  const { items: fetched, pagination, source, refused, loading, error, refresh } = useInsurancePolicies(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
   const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
@@ -87,28 +140,59 @@ export function SegurosPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
+  // Se uma atualização falha, a tela mantém a última leitura boa DESTA organização (a falha devolve lista vazia).
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const { rows, total: loadedTotal, kept, unavailable } = useKeptList({ items: fetched, total: pagination.total, failed: source === "fallback", scope });
+  const { items, total, applySaved, forgetSaved } = useSavedPolicies(rows, loadedTotal, scope, unavailable);
+  // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
+  const noData = unavailable || (loading && items.length === 0);
+  const truncated = total > items.length;
+
+  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  useEffect(() => {
+    if (!refused) return;
+    setExpandedId(null);
+    setModalOpen(false);
+    setEditing(null);
+    setActionError(null);
+    forgetSaved();
+  }, [refused, forgetSaved]);
+
+  const canRead = can("insurance_policies:read") && !refused;
   const canCreate = can("insurance_policies:create");
   const canUpdate = can("insurance_policies:update");
 
   // "Agora" estável por montagem — coloração de vigência determinística durante a sessão da tela.
   const now = useMemo(() => new Date(), []);
 
-  // Filtros específicos de F4 (situação/viatura/"A vencer") persistidos na URL, preservando os params da dense-list.
-  const statusFilter = isInsuranceStatus(searchParams.get("situacao")) ? (searchParams.get("situacao") as InsurancePolicy["status"]) : undefined;
-  const vehicleFilter = searchParams.get("vehicle") ?? "";
+  // Filtros próprios da tela guardados no endereço, preservando os parâmetros da lista.
+  const statusParam = searchParams.get("situacao");
+  const statusFilter = isInsuranceStatus(statusParam) ? statusParam : undefined;
   const expiringActive = searchParams.get("vencimento") === "30d";
+  const insurerFilter = searchParams.get("seguradora") ?? "";
+  const vehicleFilter = searchParams.get("vehicle") ?? "";
 
-  const setExtraParam = useCallback(
-    (key: "situacao" | "vehicle" | "vencimento", value: string) => {
-      const next = new URLSearchParams(searchParams);
+  function setParams(values: Readonly<Record<string, string>>) {
+    const next = new URLSearchParams(searchParams);
+    for (const [key, value] of Object.entries(values)) {
       if (value) next.set(key, value);
       else next.delete(key);
-      next.delete("page"); // troca de filtro volta para a primeira página
-      setSearchParams(next, { replace: true });
-    },
-    [searchParams, setSearchParams],
-  );
+    }
+    next.delete("page"); // troca de filtro volta para a primeira página
+    setSearchParams(next, { replace: true });
+    setExpandedId(null);
+  }
+
+  // Cartão, rosca, barra e botão ligam um filtro por vez; a busca, a viatura e Ativos/Inativos continuam valendo.
+  function applyFilter(next: { readonly situacao?: InsuranceStatus; readonly vencimento?: "30d"; readonly seguradora?: string }) {
+    setParams({ situacao: next.situacao ?? "", vencimento: next.vencimento ?? "", seguradora: next.seguradora ?? "" });
+  }
+
+  function toggleStatusFilter(status: InsuranceStatus) {
+    applyFilter(statusFilter === status ? {} : { situacao: status });
+  }
 
   const context = useMemo(
     () => ({
@@ -145,17 +229,17 @@ export function SegurosPage() {
     setEditing(null);
   }
 
-  // Alternância de situação (PATCH status). Nunca envia "vencida" (derivada); 422 cannot_set_derived_status vira Alerta.
+  // Alternância de situação (PATCH status). Nunca envia "vencida" (derivada); a recusa do servidor vira aviso.
   async function toggleStatus(policy: InsurancePolicy) {
     const action = getInsuranceToggleAction(policy.status);
     setBusyId(policy.id);
     setActionError(null);
     try {
-      await updateInsurancePolicy(context, policy.id, { status: action.to });
+      applySaved(await updateInsurancePolicy(context, policy.id, { status: action.to }));
       await refresh();
     } catch (submitError) {
-      const feedback = interpretInsuranceSubmitError(submitError, "transition");
-      setActionError(feedback.message);
+      setActionError(interpretInsuranceSubmitError(submitError, "transition").message);
+      void refresh(true); // a resposta pode ter se perdido depois de gravar
     } finally {
       setBusyId(null);
     }
@@ -165,10 +249,11 @@ export function SegurosPage() {
     setBusyId(policy.id);
     setActionError(null);
     try {
-      await updateInsurancePolicy(context, policy.id, { isActive: !policy.isActive });
+      applySaved(await updateInsurancePolicy(context, policy.id, { isActive: !policy.isActive }));
       await refresh();
     } catch {
-      setActionError(`Não foi possível ${policy.isActive ? "desativar" : "reativar"} a apólice. Tente novamente.`);
+      setActionError(`Não foi possível ${policy.isActive ? "desativar" : "reativar"} o registro da apólice. Tente novamente.`);
+      void refresh(true);
     } finally {
       setBusyId(null);
     }
@@ -179,15 +264,16 @@ export function SegurosPage() {
       key: "status",
       header: "Situação",
       sortable: true,
+      width: 90,
       sortValue: (policy) => getPolicyStatusLabel(policy.status),
-      render: (policy) => <Chip tone={getPolicyStatusTone(policy.status)}>{getPolicyStatusLabel(policy.status)}</Chip>,
+      render: (policy) => <StatusPill sm label={getPolicyStatusLabel(policy.status)} {...STATUS_PILL[policy.status]} dot={STATUS_PILL[policy.status].fg} />,
     },
     {
       key: "seguradora",
       header: "Seguradora",
       sortable: true,
       sortValue: (policy) => policy.seguradora,
-      render: (policy) => (policy.seguradora ? <strong>{policy.seguradora}</strong> : <span style={mutedStyle}>—</span>),
+      render: (policy) => <strong>{policy.seguradora || "—"}</strong>,
     },
     {
       key: "numeroApolice",
@@ -200,27 +286,18 @@ export function SegurosPage() {
       key: "vehicle",
       header: "Viatura",
       sortable: true,
+      width: 84,
       sortValue: (policy) => vehicleById.get(policy.vehicleId)?.plate ?? "",
-      render: (policy) => {
-        const vehicle = vehicleById.get(policy.vehicleId);
-        if (!vehicle) return <span style={mutedStyle}>—</span>;
-        return (
-          <div>
-            <Link to="/cadastros/viaturas" aria-label={`Ver viatura ${vehicle.plate} em Cadastros`}>
-              <strong>{vehicle.plate}</strong>
-            </Link>
-            {vehicle.model ? <div style={mutedStyle}>{vehicle.model}</div> : null}
-          </div>
-        );
-      },
+      render: (policy) => vehicleById.get(policy.vehicleId)?.plate ?? "—",
     },
     {
       key: "vigencia",
       header: "Vigência",
       sortable: true,
       tabular: true,
+      width: 114,
       sortValue: (policy) => (policy.vigenciaFim ? Date.parse(policy.vigenciaFim) : null),
-      render: (policy) => <VigenciaCell policy={policy} now={now} />,
+      render: (policy) => (policy.vigenciaFim ? `até ${formatPolicyDate(policy.vigenciaFim)}` : "—"),
     },
     {
       key: "valor",
@@ -228,113 +305,151 @@ export function SegurosPage() {
       sortable: true,
       align: "right",
       tabular: true,
+      width: 104,
       sortValue: (policy) => policy.valor,
       render: (policy) => formatValor(policy.valor),
     },
-    {
-      key: "cobertura",
-      header: "Cobertura",
-      sortable: true,
-      sortValue: (policy) => policy.cobertura ?? "",
-      render: (policy) =>
-        policy.cobertura ? (
-          <span style={coberturaStyle} title={policy.cobertura}>
-            {policy.cobertura}
-          </span>
-        ) : (
-          <span style={mutedStyle}>—</span>
-        ),
-    },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (policy) => {
-        if (!canUpdate) return <span style={countStyle}>—</span>;
-        const vehicle = vehicleById.get(policy.vehicleId);
-        const ref = vehicle ? `${vehicle.plate} · ${policy.numeroApolice}` : policy.numeroApolice;
-        const toggle = getInsuranceToggleAction(policy.status);
-        return (
-          <div className="work-orders-row-actions">
-            <Button type="button" size="sm" variant="secondary" aria-label={`Editar apólice ${ref}`} onClick={() => openEdit(policy)}>
-              <Pencil size={14} aria-hidden /> Editar
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={busyId === policy.id}
-              aria-label={`${toggle.label} apólice ${ref}`}
-              onClick={() => void toggleStatus(policy)}
-            >
-              {toggle.kind === "cancel" ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
-              {toggle.label}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busyId === policy.id}
-              aria-label={`${policy.isActive ? "Desativar" : "Reativar"} o registro da apólice ${ref}`}
-              onClick={() => void toggleActive(policy)}
-            >
-              {policy.isActive ? <Archive size={14} aria-hidden /> : <ArchiveRestore size={14} aria-hidden />}
-              {policy.isActive ? "Desativar" : "Reativar"}
-            </Button>
-          </div>
-        );
-      },
-    },
   ];
 
+  // Texto inteiro ao passar o mouse na célula que corta; na vigência, o período inteiro e quanto falta.
+  function cellTitle(policy: InsurancePolicy, key: string): string | undefined {
+    if (key === "seguradora") return policy.seguradora || undefined;
+    if (key === "numeroApolice") return policy.numeroApolice;
+    if (key === "vehicle") return resolveVehicleName(policy.vehicleId);
+    if (key === "vigencia") return `${vigenciaText(policy)} · ${computeVigencia(policy.vigenciaInicio, policy.vigenciaFim, now, policy.status).label}`;
+    return undefined;
+  }
+
+  // O recorte da busca, da viatura e de Ativos/Inativos: é sobre ele que os cartões e os gráficos contam, então o
+  // número do cartão é o de linhas que aparecem ao clicar nele.
+  const scopedFilter = useCallback(
+    (list: readonly InsurancePolicy[], base: { search: string; isActive: InsuranceStatusFilter }) =>
+      filterInsurancePolicies(list, { ...base, vehicleId: vehicleFilter || undefined, now, resolveVehicleName }),
+    [vehicleFilter, now, resolveVehicleName],
+  );
+
   const denseFilter = useCallback(
-    (rows: readonly InsurancePolicy[], base: { search: string; isActive: InsuranceStatusFilter }) =>
-      filterInsurancePolicies(rows, {
-        ...base,
+    (list: readonly InsurancePolicy[], base: { search: string; isActive: InsuranceStatusFilter }) => {
+      const narrowedList = filterInsurancePolicies(scopedFilter(list, base), {
+        search: "",
+        isActive: "all",
         status: statusFilter,
-        vehicleId: vehicleFilter || undefined,
         expiringSoon: expiringActive,
         now,
-        resolveVehicleName,
-      }),
-    [statusFilter, vehicleFilter, expiringActive, now, resolveVehicleName],
+      });
+      // A barra da seguradora soma só apólices vigentes; o filtro dela mostra exatamente as que entraram na soma.
+      return insurerFilter ? narrowedList.filter((policy) => policy.status === "vigente" && insurerKey(policy) === insurerFilter) : narrowedList;
+    },
+    [scopedFilter, statusFilter, expiringActive, insurerFilter, now],
   );
 
   const dense = useDenseList<InsurancePolicy>({ items, columns, filter: denseFilter, defaultSort: { key: "vigencia", dir: "asc" } });
 
-  // Totais/agregados da janela filtrada (o mesmo conjunto que a tabela pagina) — renderiza mesmo vazio.
-  const totalsBase = useMemo(
-    () => denseFilter(items, { search: dense.search, isActive: dense.status }),
-    [denseFilter, items, dense.search, dense.status],
-  );
-  const totals = useMemo(() => computeInsuranceTotals(totalsBase, now), [totalsBase, now]);
-  // WS-CARDS-CHARTS-F2 — pop-ups dos indicadores, montados só de dado já carregado (D-007); source vem vivo do hook.
-  const kpiDetails = useMemo(() => buildInsuranceKpiDetails(totals, source), [totals, source]);
+  const scoped = useMemo(() => scopedFilter(items, { search: dense.search, isActive: dense.status }), [scopedFilter, items, dense.search, dense.status]);
+  const totals = useMemo(() => computeInsuranceTotals(scoped, now), [scoped, now]);
+  const canceledCount = scoped.filter((policy) => policy.status === "cancelada").length;
 
-  const hasExtraFilters = Boolean(statusFilter) || Boolean(vehicleFilter) || expiringActive;
+  const insurers = useMemo(() => {
+    const groups = new Map<string, { key: string; label: string; value: number }>();
+    for (const policy of scoped) {
+      if (policy.status !== "vigente") continue;
+      const key = insurerKey(policy);
+      const group = groups.get(key) ?? { key, label: policy.seguradora.trim() || "Seguradora não informada", value: 0 };
+      groups.set(key, { ...group, value: group.value + policy.valor });
+    }
+    return [...groups.values()].sort((a, b) => b.value - a.value);
+  }, [scoped]);
+
+  const anyFilter = Boolean(statusFilter) || expiringActive || Boolean(insurerFilter);
+  const narrowed = anyFilter || Boolean(vehicleFilter) || dense.hasActiveFilters;
+  const windowNote = truncated ? `nos primeiros ${items.length} de ${total}` : null;
+
+  const filterLabel =
+    [
+      statusFilter ? STATUS_FILTER_LABEL[statusFilter] : null,
+      expiringActive ? EXPIRING_LABEL : null,
+      insurerFilter ? `Vigentes de ${insurers.find((insurer) => insurer.key === insurerFilter)?.label ?? insurerFilter}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ") || null;
+
+  const kpiCards = [
+    {
+      label: "Total de apólices",
+      hint: "todas as situações",
+      value: totals.count,
+      icon: ShieldCheck,
+      iconBg: "var(--surface-panel-muted)",
+      iconColor: "var(--color-status-info)",
+      pressed: !anyFilter,
+      onClick: () => applyFilter({}),
+    },
+    {
+      label: "Vigentes",
+      hint: "vigência em curso",
+      value: totals.vigenteCount,
+      icon: CheckCircle2,
+      iconBg: "var(--ps-ok-fundo)",
+      iconColor: "var(--ps-ok)",
+      pressed: statusFilter === "vigente",
+      onClick: () => toggleStatusFilter("vigente"),
+    },
+    {
+      label: EXPIRING_LABEL,
+      hint: "vigentes perto do fim",
+      value: totals.expiringSoonCount,
+      icon: CalendarClock,
+      iconBg: "var(--ps-aviso-fundo)",
+      iconColor: "var(--ps-aviso)",
+      pressed: expiringActive,
+      onClick: () => applyFilter(expiringActive ? {} : { vencimento: "30d" }),
+    },
+    {
+      label: "Vencidas",
+      hint: "vigência encerrada",
+      value: totals.vencidaCount,
+      icon: ShieldAlert,
+      iconBg: "var(--ps-perigo-fundo)",
+      iconColor: "var(--ps-perigo)",
+      pressed: statusFilter === "vencida",
+      onClick: () => toggleStatusFilter("vencida"),
+    },
+  ] as const;
+
+  const header = (
+    <PageHeader
+      kicker="Frota"
+      title="Seguros"
+      subtitle="Apólices de seguro por viatura, com situação, vigência, valor e cobertura. A situação “vencida” é derivada das datas."
+      actions={
+        canRead ? (
+          <>
+            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por seguradora, nº da apólice, viatura ou cobertura…" />
+            {canCreate ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+                <Plus size={15} aria-hidden /> Nova apólice
+              </button>
+            ) : null}
+          </>
+        ) : undefined
+      }
+    />
+  );
+
+  if (!canRead) {
+    return (
+      <section className="page-stack work-orders-page">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso aos seguros da frota. Peça ao administrador da organização." />
+      </section>
+    );
+  }
 
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Frota</span>
-          <h1>Seguros</h1>
-          <p>Apólices de seguro por viatura, com situação, vigência, valor e cobertura. A situação “vencida” é derivada das datas.</p>
-        </div>
-        <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por seguradora, nº da apólice, viatura ou cobertura…" />
-          {canCreate ? (
-            <Button type="button" onClick={openCreate}>
-              <Plus size={16} aria-hidden /> Nova apólice
-            </Button>
-          ) : null}
-        </div>
-      </header>
+      {header}
 
-      {error ? (
-        <Alert title="Não foi possível carregar as apólices" tone="warning">
-          {error}
-        </Alert>
-      ) : null}
+      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       {actionError ? (
         <Alert title="Ação não concluída" tone="danger">
@@ -342,92 +457,104 @@ export function SegurosPage() {
         </Alert>
       ) : null}
 
-      <div style={totalsGridStyle}>
-        <ClickableKpiCard detail={kpiDetails.total}>
-          <div className="work-orders-kpi">
-            <span>
-              <ShieldCheck size={16} aria-hidden /> Total de apólices
-            </span>
-            <strong style={tabularStyle}>{totals.count.toLocaleString("pt-BR")}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.vigentes}>
-          <div className="work-orders-kpi">
-            <span>
-              <CheckCircle2 size={16} aria-hidden /> Vigentes
-            </span>
-            <strong style={tabularStyle}>{totals.vigenteCount.toLocaleString("pt-BR")}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.aVencer}>
-          <div className="work-orders-kpi">
-            <span>
-              <CalendarClock size={16} aria-hidden /> A vencer (≤{EXPIRING_SOON_DAYS} dias)
-            </span>
-            <strong style={tabularStyle}>{totals.expiringSoonCount.toLocaleString("pt-BR")}</strong>
-            <small style={mutedStyle}>Apólices vigentes perto do fim da vigência.</small>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.vencidas}>
-          <div className="work-orders-kpi">
-            <span>
-              <ShieldAlert size={16} aria-hidden /> Vencidas
-            </span>
-            <strong style={tabularStyle}>{totals.vencidaCount.toLocaleString("pt-BR")}</strong>
-          </div>
-        </ClickableKpiCard>
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
+        {kpiCards.map((card, index) => {
+          // "Total" ligado é a tela sem filtro: publica o estado, sem o selo.
+          const marked = card.pressed && index > 0;
+          return (
+            <KpiStatCard
+              key={card.label}
+              icon={card.icon}
+              iconBg={card.iconBg}
+              iconColor={card.iconColor}
+              value={noData ? "—" : card.value.toLocaleString("pt-BR")}
+              label={card.label}
+              hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
+              pressed={card.pressed}
+              border={marked ? PRESSED_BORDER : undefined}
+              tag={marked ? PRESSED_TAG : undefined}
+              onClick={card.onClick}
+            />
+          );
+        })}
       </div>
 
-      <div style={chipRowStyle} role="group" aria-label="Filtrar apólices por situação">
-        <Button
-          type="button"
-          size="sm"
-          variant={!statusFilter ? "primary" : "ghost"}
-          aria-pressed={!statusFilter}
-          onClick={() => setExtraParam("situacao", "")}
-        >
-          Todas
-        </Button>
-        {INSURANCE_STATUS_OPTIONS.map((option) => (
-          <Button
-            key={option.value}
-            type="button"
-            size="sm"
-            variant={statusFilter === option.value ? "primary" : "ghost"}
-            aria-pressed={statusFilter === option.value}
-            onClick={() => setExtraParam("situacao", option.value)}
-          >
-            {option.label}
-          </Button>
-        ))}
-        <Button
-          type="button"
-          size="sm"
-          variant={expiringActive ? "primary" : "secondary"}
-          aria-pressed={expiringActive}
-          onClick={() => setExtraParam("vencimento", expiringActive ? "" : "30d")}
-        >
-          <AlarmClock size={14} aria-hidden /> A vencer
-        </Button>
-      </div>
+      {scoped.length > 0 ? (
+        <div style={chartRowStyle}>
+          <div style={chartStyle}>
+            <Card title="Apólices por situação" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+              <CategoryDonut
+                ariaLabel="Apólices por situação"
+                centerValue={totals.count}
+                centerLabel="apólices"
+                pressedKey={statusFilter ?? null}
+                onSelect={(key) => toggleStatusFilter(key as InsuranceStatus)}
+                segments={[
+                  { key: "vigente", label: STATUS_FILTER_LABEL.vigente, count: totals.vigenteCount, color: "var(--color-status-success)" },
+                  { key: "vencida", label: STATUS_FILTER_LABEL.vencida, count: totals.vencidaCount, color: "var(--color-status-danger)" },
+                  { key: "cancelada", label: STATUS_FILTER_LABEL.cancelada, count: canceledCount, color: "var(--text-muted)" },
+                ]}
+              />
+            </Card>
+          </div>
+          <div style={chartStyle}>
+            <Card title="Valor das apólices vigentes por seguradora" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+              {insurers.length > 0 ? (
+                <ProportionBars
+                  ariaLabel="Valor das apólices vigentes por seguradora"
+                  pressedKey={insurerFilter || null}
+                  onSelect={(key) => applyFilter(insurerFilter === key ? {} : { seguradora: key })}
+                  items={insurers.map((insurer) => ({ ...insurer, displayValue: formatValor(insurer.value), color: "var(--color-status-info)" }))}
+                />
+              ) : (
+                <p style={mutedStyle}>Nenhuma apólice vigente para somar.</p>
+              )}
+            </Card>
+          </div>
+        </div>
+      ) : null}
 
-      <div style={filterRowStyle}>
-        <div style={statusRowStyle}>
-          {STATUS_TABS.map((tab) => (
+      <FilterChip label={filterLabel} onClear={() => applyFilter({})} />
+
+      <Card
+        title="Apólices de seguro"
+        action={
+          <span style={countStyle}>
+            {dense.total} registro(s)
+            {windowNote ? ` · ${windowNote}` : ""}
+          </span>
+        }
+      >
+        <div style={filterRowStyle}>
+          <div style={filterGroupStyle}>
+            <div className="pat-os-tabs" role="tablist" aria-label="Filtrar apólices por registro ativo ou inativo">
+              {STATUS_TABS.map((tab) => (
+                <button
+                  key={tab.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={dense.status === tab.value}
+                  className={dense.status === tab.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                  onClick={() => {
+                    setExpandedId(null);
+                    dense.setStatus(tab.value);
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
             <Button
-              key={tab.value}
               type="button"
               size="sm"
-              variant={dense.status === tab.value ? "primary" : "ghost"}
-              aria-pressed={dense.status === tab.value}
-              onClick={() => dense.setStatus(tab.value)}
+              variant={statusFilter === "cancelada" ? "primary" : "ghost"}
+              aria-pressed={statusFilter === "cancelada"}
+              onClick={() => toggleStatusFilter("cancelada")}
             >
-              {tab.label}
+              <Ban size={14} aria-hidden /> Canceladas
             </Button>
-          ))}
-        </div>
-        <div style={filterFieldStyle}>
-          <Select label="Viatura" value={vehicleFilter} onChange={(event) => setExtraParam("vehicle", event.target.value)}>
+          </div>
+          <Select label="Viatura" value={vehicleFilter} onChange={(event) => setParams({ vehicle: event.target.value })}>
             <option value="">Todas as viaturas</option>
             {vehicles.map((vehicle) => (
               <option key={vehicle.id} value={vehicle.id}>
@@ -437,33 +564,56 @@ export function SegurosPage() {
             ))}
           </Select>
         </div>
-      </div>
 
-      <Card
-        title="Apólices de seguro"
-        action={
-          <span style={countStyle}>
-            {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
-          </span>
-        }
-      >
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
-            title="Nenhuma apólice encontrada"
+        {!loading && unavailable ? (
+          <StatePanel
+            tone="error"
+            embedded
+            title="Não foi possível carregar as apólices"
+            detail={error ?? "Verifique a conexão e tente de novo."}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+          />
+        ) : null}
+
+        {!loading && !unavailable && dense.total === 0 ? (
+          <StatePanel
+            tone="empty"
+            embedded
+            title={narrowed ? "Nenhuma apólice neste filtro" : "Nenhuma apólice encontrada"}
             detail={
-              dense.hasActiveFilters || hasExtraFilters
+              narrowed
                 ? "Ajuste a busca, a situação, a viatura ou o vencimento para encontrar apólices."
                 : "Registre a primeira apólice para acompanhar vigências, valores e cobertura da frota."
             }
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(policy) => policy.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <DenseTable
+              rows={dense.visibleItems}
+              keyForRow={(policy) => policy.id}
+              columns={columns}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              cellTitle={cellTitle}
+              onRowClick={(policy) => setExpandedId((current) => (current === policy.id ? null : policy.id))}
+              expandedKey={expandedId}
+              renderDetail={(policy) => (
+                <PolicyDetail
+                  policy={policy}
+                  vehicle={vehicleById.get(policy.vehicleId)}
+                  now={now}
+                  canUpdate={canUpdate}
+                  busy={busyId === policy.id}
+                  onEdit={() => openEdit(policy)}
+                  onToggleStatus={() => void toggleStatus(policy)}
+                  onToggleActive={() => void toggleActive(policy)}
+                />
+              )}
+            />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}
@@ -487,14 +637,112 @@ export function SegurosPage() {
           context={context}
           canLaunchPayable={can("financial_titles:create")}
           canRemovePayable={can("financial_titles:update")}
-          onClose={closeModal}
-          onSaved={() => {
+          onClose={() => {
+            closeModal();
+            void refresh(true); // a apólice pode ter sido salva mesmo com aviso na janela
+          }}
+          onSaved={(saved) => {
+            applySaved(saved);
             closeModal();
             void refresh();
           }}
         />
       ) : null}
     </section>
+  );
+}
+
+function vigenciaText(policy: InsurancePolicy): string {
+  return `${formatPolicyDate(policy.vigenciaInicio)} – ${formatPolicyDate(policy.vigenciaFim)}`;
+}
+
+function PolicyDetail({
+  policy,
+  vehicle,
+  now,
+  canUpdate,
+  busy,
+  onEdit,
+  onToggleStatus,
+  onToggleActive,
+}: {
+  readonly policy: InsurancePolicy;
+  readonly vehicle: Vehicle | undefined;
+  readonly now: Date;
+  readonly canUpdate: boolean;
+  readonly busy: boolean;
+  readonly onEdit: () => void;
+  readonly onToggleStatus: () => void;
+  readonly onToggleActive: () => void;
+}) {
+  // Referência humana (placa · nº da apólice) para o leitor de tela.
+  const ref = vehicle ? `${vehicle.plate} · ${policy.numeroApolice}` : policy.numeroApolice;
+  const statusAction = getInsuranceToggleAction(policy.status);
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Situação">
+            <Chip tone={getPolicyStatusTone(policy.status)}>{getPolicyStatusLabel(policy.status)}</Chip>
+          </DetailProp>
+          <DetailProp label="Seguradora">{policy.seguradora || "—"}</DetailProp>
+          <DetailProp label="Nº da apólice">{policy.numeroApolice}</DetailProp>
+          <DetailProp label="Viatura">
+            {vehicle ? (
+              <Link to="/cadastros/viaturas" aria-label={`Ver viatura ${vehicle.plate} em Cadastros`}>
+                <strong>{vehicle.plate}</strong> {vehicle.model}
+              </Link>
+            ) : (
+              "—"
+            )}
+          </DetailProp>
+          <DetailProp label="Valor">{formatValor(policy.valor)}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Vigência">
+            <VigenciaCell policy={policy} now={now} />
+          </DetailProp>
+          <DetailProp label="Registro">{policy.isActive ? "Ativo" : "Inativo"}</DetailProp>
+          <DetailProp label="Cadastrada em">{formatPolicyDate(policy.createdAt)}</DetailProp>
+          <DetailProp label="Atualizada em">{formatPolicyDate(policy.updatedAt)}</DetailProp>
+        </div>
+      </div>
+      <DetailProp label="Cobertura">
+        <span style={coverageStyle}>{policy.cobertura ?? "—"}</span>
+      </DetailProp>
+      {canUpdate ? (
+        <>
+          <div className="pat-ab-detail-actions">
+            <Button type="button" size="sm" variant="secondary" aria-label={`Editar apólice ${ref}`} onClick={onEdit}>
+              <Pencil size={14} aria-hidden /> Editar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={statusAction.kind === "cancel" ? "danger" : "secondary"}
+              disabled={busy}
+              aria-label={`${statusAction.label} apólice ${ref}`}
+              onClick={onToggleStatus}
+            >
+              {statusAction.kind === "cancel" ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
+              {statusAction.label} apólice
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              aria-label={`${policy.isActive ? "Desativar" : "Reativar"} registro da apólice ${ref}`}
+              onClick={onToggleActive}
+            >
+              {policy.isActive ? <Archive size={14} aria-hidden /> : <ArchiveRestore size={14} aria-hidden />}
+              {policy.isActive ? "Desativar" : "Reativar"} registro
+            </Button>
+          </div>
+          <p style={mutedStyle}>Cancelar ou reativar a apólice muda a situação dela. Desativar o registro só o tira dos ativos; a situação não muda.</p>
+        </>
+      ) : null}
+    </div>
   );
 }
 
@@ -506,7 +754,7 @@ function VigenciaCell({ policy, now }: { readonly policy: InsurancePolicy; reado
   const barColor = VIGENCIA_BAR_COLOR[info.tone];
   return (
     <div style={vigenciaWrapStyle}>
-      <span style={tabularStyle}>
+      <span style={{ fontVariantNumeric: "tabular-nums" }}>
         {info.start} – {info.end}
       </span>
       <div

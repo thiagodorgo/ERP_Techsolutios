@@ -2570,6 +2570,22 @@
       "falta": null,
       "motivo": "movimento de dinheiro do caixa aberto, não cadastro: o servidor já recusa saída sem tipo, valor, destino, comprovante da despesa ou responsável da retirada, e as outras três rotas agem sobre a saída que já existe"
     },
+    "cashInRequest": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/financial-cash-sessions/cash-in.service.ts",
+        "funcao": "register"
+      },
+      "tela": null,
+      "teste": "tests/b-caixa-entrada-avulsa.test.ts",
+      "rotas": [
+        "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
+        "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse"
+      ],
+      "falta": null,
+      "motivo": "movimento de dinheiro do caixa aberto, não cadastro: o servidor já recusa entrada sem valor, motivo ou quem trouxe, e o estorno age sobre a entrada que já existe"
+    },
     "userEmailChange": {
       "classe": "INTERNO",
       "exige": [],

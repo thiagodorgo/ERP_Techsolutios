@@ -87,7 +87,31 @@ export type LegacyEffect = LegacyPaidStop & {
   readonly blocked: boolean;
 };
 
+/** Por onde o sistema antigo pode ter recebido. */
+export type LegacyEvidenceSignal = "paid_date" | "title_settled" | "gateway_paid" | "invoice";
+
+export type LegacyEvidenceItem = {
+  /** Nulo: o sistema antigo não diz se é reboque ou outra cobrança. */
+  readonly kind: "REMOVAL" | "ADDITIONAL" | null;
+  readonly description: string;
+  /** Nulo: sem valor comprovado. Nunca vira zero. */
+  readonly amount: string | null;
+};
+
+/** O resumo do sistema antigo. `hash` identifica exatamente o que a pessoa viu. */
+export type LegacyEvidence = {
+  readonly hash: string;
+  readonly signals: readonly LegacyEvidenceSignal[];
+  readonly frozenUnpaid: boolean;
+  readonly openCharge: boolean;
+  readonly items: readonly LegacyEvidenceItem[];
+};
+
 export type LegacyReview = {
+  /** Nulo: sem resumo carregado ou sem acesso ao financeiro antigo. */
+  readonly evidence: LegacyEvidence | null;
+  /** `person` = o servidor não sugere nada: quem decide é a pessoa. */
+  readonly suggestion: "nothing_received" | "person";
   readonly current: LegacyCheckRecord | null;
   readonly history: readonly LegacyCheckRecord[];
   /** Por que não dá para registrar agora (código do servidor); nulo quando dá. */
@@ -128,6 +152,8 @@ export type LegacyCheckBody = {
   };
   readonly note: string | null;
   readonly expected_check_id: string | null;
+  /** O resumo que a pessoa viu; ausente quando não há resumo. */
+  readonly evidence_hash?: string;
 };
 
 export type LegacyCheckResult = {

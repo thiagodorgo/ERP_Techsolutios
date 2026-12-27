@@ -4,6 +4,7 @@ import { applyM01AdminBornBlock } from "../core-saas/permissions/catalog.js";
 
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
+import { createLogger as createNoticeLogger } from "../../infra/logging/logger.js";
 import {
   deleteStoredAttachmentFile,
   resolveStoredAttachmentDownload,
@@ -41,6 +42,7 @@ import type { Tariff } from "../tariffs/tariff.types.js";
 import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
 import type { OccupancyService } from "../yard/yard.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import type { ExitSamePersonNotice, ExitSamePersonNoticeInput } from "./impound-exit.notifications.js";
 import { toYardScopeFilter, yardProcessInScope } from "./impound.checklist-link.repository.js";
 import { yardSyncClientRunKey } from "./impound.checklist-link.service.js";
 import { verifyChain, type VerifyChainResult } from "./impound.hashchain.js";
@@ -572,6 +574,7 @@ export class ImpoundService {
     // B-FECHA-RECEPCAO-TELA F0 — DI opcional (testes); o padrão segue a persistência do processo.
     private readonly entryOptionReaders?: EntryOptionReaders,
     private readonly resolveLateEntryReach: typeof resolveUsersReach = resolveUsersReach,
+    private readonly samePersonNotice?: ExitSamePersonNotice,
   ) {}
 
   // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
@@ -2003,16 +2006,24 @@ export class ImpoundService {
     const refused: RefusedExitDebtInput = { tenantId: actor.tenantId, processId: process.id, actorId: actor.userId, occurredAt: now, includeRemoval: !isYardTransfer };
     try {
       if (destination) {
-        return {
-          yardTransfer: await this.repository.startYardTransfer({
-            ...destination,
-            reason: draft.reason,
-            authorization,
-            confirmedDebtAmount: draft.confirmedDebtAmount,
-            actorId: actor.userId,
-            recordedAt: now,
-          }),
-        };
+        const yardTransfer = await this.repository.startYardTransfer({
+          ...destination,
+          reason: draft.reason,
+          authorization,
+          confirmedDebtAmount: draft.confirmedDebtAmount,
+          actorId: actor.userId,
+          recordedAt: now,
+        });
+        if (yardTransfer.authorization.samePersonReason) {
+          await this.notifySamePersonExit({
+            tenantId: yardTransfer.tenantId,
+            processId: yardTransfer.processId,
+            exitId: yardTransfer.id,
+            authorId: yardTransfer.createdBy,
+            yardId: yardTransfer.fromYardId,
+          });
+        }
+        return { yardTransfer };
       }
       const result = await this.repository.performOtherDestinationExit({
         tenantId: actor.tenantId,
@@ -2083,15 +2094,24 @@ export class ImpoundService {
     }
   }
 
-  // B-SAIDA-SEM-AUTORIZACAO (avisos) — mesma pessoa que conferiu o sistema antigo autorizou a saída `…/exits`:
-  // avisa os outros que autorizam no pátio de saída, nunca o autor. A fábrica engole a própria falha, então o aviso
-  // NUNCA desfaz a saída nem muda a resposta. Sem persistência prisma (memória), não há audiência para avisar.
-  private async notifySamePersonExit(input: { readonly tenantId: string; readonly processId: string; readonly exitId: string; readonly authorId: string }): Promise<void> {
-    if (env.CORE_SAAS_PERSISTENCE !== "prisma") return;
-    const { createExitSamePersonNotice, readYardApprovers } = await import("./impound-exit.notifications.js");
-    const { prisma } = await import("../../database/prisma.js");
-    const { createDefaultNotificationService } = await import("../notifications/notification.service.js");
-    await createExitSamePersonNotice({ readAudience: readYardApprovers(prisma), notifications: createDefaultNotificationService })(input);
+  // O ato já foi gravado. Até uma falha ao inicializar o aviso deve preservar a resposta da operação.
+  private async notifySamePersonExit(input: ExitSamePersonNoticeInput): Promise<void> {
+    try {
+      if (this.samePersonNotice) {
+        await this.samePersonNotice(input);
+        return;
+      }
+      if (env.CORE_SAAS_PERSISTENCE !== "prisma") return;
+      const { createExitSamePersonNotice, readYardApprovers } = await import("./impound-exit.notifications.js");
+      const { prisma } = await import("../../database/prisma.js");
+      const { createDefaultNotificationService } = await import("../notifications/notification.service.js");
+      await createExitSamePersonNotice({ readAudience: readYardApprovers(prisma), notifications: createDefaultNotificationService })(input);
+    } catch (error) {
+      createNoticeLogger().error(
+        { exitId: input.exitId, error: error instanceof Error ? error.name : "unknown" },
+        "O aviso de autorização pela mesma pessoa não pôde ser iniciado; a operação vale.",
+      );
+    }
   }
 
   // B-LEG-M01-01b — saída judicial dedicada (irmã de exitToOtherDestination). A permissão é conferida AQUI

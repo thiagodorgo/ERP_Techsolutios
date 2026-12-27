@@ -1,4 +1,4 @@
-import { buildSidebarNav } from "../../layouts/appSidebarNav";
+import { buildSidebarNav, YARD_CASH_PATH, YARD_CASH_PERMISSIONS } from "../../layouts/appSidebarNav";
 import { tenantNavigation } from "../../navigation/tenantNavigation";
 
 // Destino navegável da paleta (Ctrl+K): rótulo PT-BR + rota real + grupo (seção) PT-BR.
@@ -28,6 +28,8 @@ export function buildCommandDestinations(
       // Com mapa de permissão: exige ao menos uma concedida (backend é autoridade).
       // Sem mapa: já foi filtrado por papel pela sidebar, então mantém.
       if (required && required.length > 0 && !required.some((permission) => can(permission))) continue;
+      // Caixa exige todas as chaves, como o menu e a página.
+      if (item.path === YARD_CASH_PATH && !YARD_CASH_PERMISSIONS.every((permission) => can(permission))) continue;
       seen.add(item.path);
       destinations.push({ label: item.label, path: item.path, group: group.label });
     }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import type { PrismaClient } from "@prisma/client";
 import { deriveBusinessDate, parseBusinessDate } from "../src/config/business-time.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { RlsPrismaAttachmentRepository } from "../src/modules/attachments/attachment-prisma.repository.js";
@@ -47,6 +48,63 @@ after(async () => {
   }
 }, { timeout: 120_000 });
 
+test("T-CAIXA-FILA-SNAPSHOT: página e total preservam o estado da fila durante a autorização", { timeout: 120_000 }, async () => {
+  role ??= await createEphemeralRole(admin, url);
+  const slug = `cashout-snapshot-${randomUUID()}`;
+  const org = await createOrgWithUser(admin, { name: "Operador", slug, email: `${slug}@example.test`, password: "SenhaForte#123", roleKey: "legacy_release_operator" });
+  tenants.push(org.tenantId);
+  const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Patio", address: "Endereco" } });
+  const account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa" } });
+  const session = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id, opening_amount: 100, opened_by: org.userId } });
+  const manager = await admin.user.create({ data: { tenant_id: org.tenantId, name: "Gestor", email: `manager-${slug}@example.test`, status: "active" } });
+  await admin.userAccessScope.createMany({ data: [org.userId, manager.id].map((userId) => ({
+    tenant_id: org.tenantId, user_id: userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId,
+  })) });
+  const waiting = await admin.cashOutRequest.create({ data: {
+    tenant_id: org.tenantId, yard_id: yard.id, cash_session_id: session.id, requested_by: org.userId,
+    kind: "withdrawal", destination: "Banco", responsible_name: "Responsavel", amount: 10,
+    status: "pending", client_action_id: randomUUID(),
+  } });
+  const actor = { tenantId: org.tenantId, userId: org.userId, roles: [], permissions: [] } as const;
+  const managerActor = { ...actor, userId: manager.id };
+  const review = new CashOutReviewService(new PrismaCashOutPaymentUow(role.client));
+  assert.deepEqual(await review.listPending(actor, { offset: "10" }), { items: [], total: 1, limit: 50, offset: 10 });
+
+  let signalPageRead!: () => void;
+  const pageRead = new Promise<void>((resolve) => { signalPageRead = resolve; });
+  const approval = pageRead.then(() => review.approve(managerActor, waiting.id));
+  const reader = role.client.$extends({
+    query: {
+      cashOutRequest: {
+        async findMany({ args, query }) {
+          const rows = await query(args);
+          signalPageRead();
+          await approval;
+          return rows;
+        },
+        async count({ args, query }) {
+          await approval;
+          return query(args);
+        },
+      },
+      user: {
+        // A consulta SQL única já devolveu a página quando o serviço busca o nome do solicitante.
+        async findMany({ args, query }) {
+          if (args.select?.name) {
+            signalPageRead();
+            await approval;
+          }
+          return query(args);
+        },
+      },
+    },
+  });
+  const page = await new CashOutReviewService(new PrismaCashOutPaymentUow(reader as unknown as PrismaClient)).listPending(actor, {});
+  assert.equal((await approval).status, "paid");
+  assert.deepEqual({ ids: page.items.map((item) => item.id), total: page.total }, { ids: [waiting.id], total: 1 });
+  assert.deepEqual(await review.listPending(actor, {}), { items: [], total: 0, limit: 50, offset: 0 });
+});
+
 test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do comprovante", { timeout: 120_000 }, async () => {
   const grants = await admin.$queryRaw<Array<{ role_key: string; permission_key: string }>>`
     SELECT r.key AS role_key, p.key AS permission_key FROM role_permissions rp
@@ -62,7 +120,7 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   const index = await admin.$queryRaw<Array<{ indexdef: string }>>`SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'cash_out_requests_paid_day_idx'`;
   assert.equal(index.length, 1);
   assert.equal(index[0]?.indexdef.replace(/\s+/g, " ").trim(), "CREATE INDEX cash_out_requests_paid_day_idx ON public.cash_out_requests USING btree (tenant_id, yard_id, COALESCE(approved_at, requested_at)) WHERE ((status = 'paid'::text) AND (deleted_at IS NULL))");
-  role = await createEphemeralRole(admin, url);
+  role ??= await createEphemeralRole(admin, url);
   const slug = `cashout-${randomUUID()}`;
   const org = await createOrgWithUser(admin, { name: "Operador", slug, email: `${slug}@example.test`, password: "SenhaForte#123", roleKey: "legacy_release_operator" });
   tenants.push(org.tenantId);

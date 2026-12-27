@@ -6,6 +6,7 @@ import {
   InMemoryProviderReconciliationRepository,
   type OpenProviderReconciliation,
   type ProviderReconciliation,
+  type ProviderReconciliationFilters,
   type ProviderReconciliationRepository,
 } from "./provider-reconciliation.repository.js";
 
@@ -26,7 +27,9 @@ export class ProviderReconciliationError extends Error {
 export class ProviderReconciliationService {
   constructor(private readonly repository: ProviderReconciliationRepository, private readonly clock = () => new Date()) {}
 
-  list(): Promise<readonly ProviderReconciliation[]> { return this.repository.list(); }
+  list(filters?: ProviderReconciliationFilters): Promise<readonly ProviderReconciliation[]> {
+    return this.repository.list(filters);
+  }
 
   async get(id: string): Promise<ProviderReconciliation> {
     const row = await this.repository.get(id);

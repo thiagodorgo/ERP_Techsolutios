@@ -63,7 +63,7 @@ test("comprovante indisponível é recusado antes de qualquer escrita", async ()
 test("reenvio do mesmo ator continua possível depois do fechamento", async () => {
   const { service } = harness({
     findOpenForUpdate: async () => undefined,
-    findCashOutByClientAction: async () => ({ id: "request", status: "paid", entryId: "entry", requestedBy: "user", cashSessionId: "session" }),
+    findCashOutByClientAction: async () => ({ id: "request", status: "paid", kind: "withdrawal", entryId: "entry", requestedBy: "user", cashSessionId: "session" }),
   });
   assert.equal((await service.register(actor, "session", withdrawal)).entryId, "entry");
 });

@@ -11,25 +11,80 @@ import { localIsoDate } from "../../finance/pages/financeiro.state";
 import { formatMoney } from "../charges/charges.adapter";
 import { formatDateTime } from "../processes/processes.adapter";
 import { getLegacyReview, legacyBillingErrorMessage, LegacyBillingError, registerLegacyCheck } from "./legacy-billing.service";
-import type { LegacyBillingApiContext, LegacyCheckBody, LegacyCheckRecord, LegacyCheckResult, LegacyEffect, LegacyReview } from "./legacy-billing.types";
+import type { LegacyBillingApiContext, LegacyCheckBody, LegacyCheckRecord, LegacyCheckResult, LegacyEffect, LegacyEvidence, LegacyEvidenceSignal, LegacyReview } from "./legacy-billing.types";
 import { useLegacyReview } from "./useLegacyBilling";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F3) — "Registrar conferência". Pop-up em paisagem (modelo:
 // finance/entries/components/LancamentoAvulsoForm.tsx), com o botão e o que acontece com a saída do veículo sempre à
 // vista. Três perguntas, na ordem do papel: o que o recibo antigo mostra; o que ficou sem receber; o motivo, quando
-// precisa. Nada vem marcado. O valor que o ERP vai cobrar é sempre o do servidor.
+// precisa. Nada vem marcado, salvo com resumo do sistema antigo (F8): aí a janela abre com a sugestão do servidor e as
+// cobranças já escritas, e quem grava é sempre o clique da pessoa. O valor que o ERP vai cobrar é sempre o do servidor.
 // Gravação: envia o registro que a pessoa leu (duas pessoas ao mesmo tempo → aviso, sem reenvio) e, sem resposta, relê
 // antes de dizer se gravou.
 
 type Choice = "through" | "nothing" | "divergent";
 type Answer = "none" | "posted";
 type CatalogServices = readonly { readonly id: string; readonly name: string }[];
-type NewItem = { readonly key: number; readonly kind: "REMOVAL" | "ADDITIONAL"; readonly description: string; readonly amountText: string; readonly confirmed?: CatalogServices };
+type NewItem = { readonly key: number; readonly kind: "REMOVAL" | "ADDITIONAL" | null; readonly description: string; readonly amountText: string; readonly confirmed?: CatalogServices };
 type Phase = "editing" | "sending" | "checking" | "unknown" | "saved";
 type ReviewOf = { readonly processId: string; readonly review: LegacyReview };
 type Notice = { readonly tone: "info" | "warning" | "danger"; readonly title: string; readonly text: string };
 
 export const NOTE_MAX = 500;
+const DESCRIPTION_MAX = 200;
+const NO_ITEMS: readonly NewItem[] = [];
+
+/** O que o resumo põe na janela. `choice` e `answer` só vêm preenchidos quando o servidor sugere. */
+type Prefill = {
+  readonly choice: Choice | null;
+  readonly answer: Answer | null;
+  /** Cobranças em aberto no antigo que ainda não estão no ERP. */
+  readonly lines: readonly NewItem[];
+  /** As que a janela escreve: nenhuma quando o perfil não lança cobrança nova. */
+  readonly written: readonly NewItem[];
+  /** Já lançadas no ERP: a pessoa marca na lista, a janela não escreve de novo. */
+  readonly posted: readonly string[];
+  readonly free: readonly string[];
+};
+const EMPTY_PREFILL: Prefill = { choice: null, answer: null, lines: NO_ITEMS, written: NO_ITEMS, posted: [], free: [] };
+
+const SIGNAL_TEXT: Readonly<Record<LegacyEvidenceSignal, string>> = {
+  paid_date: "data de pagamento",
+  title_settled: "conta quitada",
+  gateway_paid: "cobrança autorizada",
+  invoice: "nota emitida",
+};
+const joinAnd = (parts: readonly string[]) => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} e ${parts[parts.length - 1]}`);
+
+/** O que o resumo diz, em uma linha. */
+export function describeEvidence(evidence: LegacyEvidence): string {
+  if (evidence.signals.length > 0) return `Há sinal de recebimento no sistema antigo: ${joinAnd(evidence.signals.map((signal) => SIGNAL_TEXT[signal]))}. Confira no recibo até que dia foi pago.`;
+  if (evidence.frozenUnpaid || evidence.openCharge) {
+    const found = [evidence.frozenUnpaid ? "valor travado" : null, evidence.openCharge ? "conta ou cobrança a conferir" : null].filter((part): part is string => part !== null);
+    return `O sistema antigo tem ${joinAnd(found)}. Confira no recibo antes de responder.`;
+  }
+  return "Sem data de pagamento, conta quitada, cobrança autorizada nem nota.";
+}
+
+const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Do resumo para a janela. Com sinal, valor travado, cobrança a conferir ou registro anterior, nada é escrito. */
+export function prefillFrom(review: LegacyReview, nextKey: () => number): Prefill {
+  const { evidence } = review;
+  if (!evidence || review.current !== null || evidence.signals.length > 0 || evidence.frozenUnpaid || evidence.openCharge) return EMPTY_PREFILL; // LEGACY_PREFILL_SIGNAL
+  const standing = review.charges.filter((charge) => Number(charge.netAmount) > 0);
+  const lines: NewItem[] = [];
+  const posted: string[] = [];
+  const free: string[] = [];
+  for (const item of evidence.items) {
+    if (item.amount !== null && Number(item.amount) <= 0) free.push(item.description);
+    else if (standing.some((charge) => (item.kind === "REMOVAL" && charge.kind === "REMOVAL") || sameText(charge.description, item.description))) posted.push(item.description);
+    else lines.push({ key: nextKey(), kind: item.kind, description: item.description.slice(0, DESCRIPTION_MAX), amountText: item.amount === null ? "" : formatMoneyInput(Number(item.amount)) });
+  }
+  const suggested = review.suggestion === "nothing_received";
+  // Resumo sem cobrança não prova que o reboque foi recebido: essa resposta continua com a pessoa.
+  return { choice: suggested ? "nothing" : null, answer: suggested && lines.length + posted.length > 0 ? "posted" : null, lines, written: review.canPostNewItems ? lines : NO_ITEMS, posted, free };
+}
 
 const twoColumns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))", gap: "var(--space-20)", alignItems: "start" };
 const column: CSSProperties = { display: "grid", gap: "var(--space-10)", alignContent: "start", minWidth: 0 };
@@ -273,9 +328,6 @@ function JanelaDoVeiculo({
   // O registro lido fica: atualizar o contexto da sessão no meio do preenchimento não apaga o formulário.
   const [loaded, setLoaded] = useState<ReviewOf | null>(null);
   const firstReview = first.state.status === "ready" ? first.state.review : null;
-  useEffect(() => {
-    if (firstReview) setLoaded((current) => (current?.processId === processId ? current : { processId, review: firstReview }));
-  }, [firstReview, processId]);
   // Só vale a revisão DESTE veículo: o que foi lido de outro nunca chega ao formulário nem ao envio.
   const own = [reread, loaded].find((read) => read?.processId === processId);
   const review = own?.review ?? firstReview;
@@ -293,6 +345,7 @@ function JanelaDoVeiculo({
   const [result, setResult] = useState<LegacyCheckResult | null>(null);
   const [saved, setSaved] = useState<LegacyCheckRecord | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [prefill, setPrefill] = useState<Prefill>(EMPTY_PREFILL);
   // Os serviços do catálogo sobre os quais o servidor perguntou. Vale para todas as cobranças digitadas, numa pergunta só.
   const [asked, setAsked] = useState<CatalogServices | null>(null);
   const [readVersion, setReadVersion] = useState(0);
@@ -302,6 +355,7 @@ function JanelaDoVeiculo({
   // Algum envio desta janela ficou sem resposta: um registro novo pode ser o nosso.
   const lostReply = useRef(false);
   const nextKey = useRef(1);
+  const summaryKeys = useRef<ReadonlySet<number>>(new Set());
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -309,6 +363,23 @@ function JanelaDoVeiculo({
       alive.current = false;
     };
   }, []);
+
+  /** Escreve na janela o que o resumo traz. `fresh` = primeira leitura; depois de mudança, a pessoa responde de novo. */
+  const applyEvidence = useCallback((source: LegacyReview, fresh: boolean) => {
+    const next = prefillFrom(source, () => nextKey.current++);
+    const old = summaryKeys.current;
+    summaryKeys.current = new Set(next.written.map((line) => line.key));
+    setPrefill(fresh ? next : { ...next, choice: null, answer: null });
+    // O que a pessoa digitou por conta própria fica; o que veio do resumo anterior sai.
+    setItems((current) => (fresh ? next.written : [...next.written, ...current.filter((item) => !old.has(item.key))]));
+    setChoice(fresh ? next.choice : null);
+    setAnswer(fresh ? next.answer : null);
+  }, []);
+  useEffect(() => {
+    if (!firstReview || loaded?.processId === processId) return;
+    setLoaded({ processId, review: firstReview });
+    applyEvidence(firstReview, true);
+  }, [applyEvidence, firstReview, loaded, processId]);
 
   const today = review?.today ?? localIsoDate();
   const validDay = /^\d{4}-\d{2}-\d{2}$/.test(day) && Number(day.slice(0, 4)) >= 1990;
@@ -323,8 +394,11 @@ function JanelaDoVeiculo({
   const locked = phase !== "editing";
   const charges = (review?.charges ?? []).filter((charge) => Number(charge.netAmount) > 0);
   const removalPosted = charges.some((charge) => charge.kind === "REMOVAL");
-  const noteRequired = choice === "divergent" || correcting || prepaid;
-  const dirty = choice !== null || answer !== null || note.trim() !== "" || items.length > 0;
+  // Cobrança do resumo que ficou de fora: só com motivo (é dinheiro que o antigo não recebeu).
+  const removed = answer === null || choice === "divergent" ? [] : prefill.lines.filter((line) => answer === "none" || !items.some((item) => item.key === line.key));
+  const noteRequired = choice === "divergent" || correcting || prepaid || removed.length > 0; // LEGACY_PREFILL_REMOVED
+  const dirty = choice !== prefill.choice || answer !== prefill.answer || note.trim() !== "" || (items !== prefill.written && items.length + prefill.written.length > 0);
+  const suggested = prefill.choice !== null;
 
   function missing(): string | null {
     if (!choice) return "escolher o que o recibo antigo mostra.";
@@ -337,13 +411,14 @@ function JanelaDoVeiculo({
       if (!answer) return "responder se ficou alguma cobrança sem receber.";
       if (answer === "posted") {
         if (items.length === 0 && picked.size === 0) return "lançar ou marcar ao menos uma cobrança em aberto.";
+        if (items.some((item) => item.kind === null)) return "escolher o tipo de cada cobrança: reboque ou outra.";
         if (items.some((item) => !item.description.trim() || !(parseMoneyInput(item.amountText) > 0))) return "preencher a descrição e o valor da cobrança nova.";
         if (items.filter((item) => item.kind === "REMOVAL").length > 1) return "deixar um reboque só. Para o segundo, use Outra cobrança.";
         if (asked && items.some((item) => !item.confirmed)) return "responder, para cada cobrança digitada, se é de outro serviço.";
         if (new Set(items.map((item) => item.description.trim().toLowerCase())).size !== items.length) return "descrever cada cobrança nova de um jeito diferente.";
       }
     }
-    if (noteRequired && !note.trim()) return "escrever o motivo.";
+    if (noteRequired && !note.trim()) return removed.length > 0 ? `escrever por que ${joinAnd(removed.map((line) => line.description))} não será cobrado.` : "escrever o motivo.";
     return null;
   }
   const pendingStep = missing();
@@ -374,7 +449,7 @@ function JanelaDoVeiculo({
         ? {
             other_charges: {
               answer: posted ? "posted" : "none",
-              new_items: posted ? items.map((item) => ({ kind: item.kind, description: item.description.trim(), amount: parseMoneyInput(item.amountText).toFixed(2), ...(item.confirmed ? { distinct_from_catalog: true as const, confirmed_catalog_services: item.confirmed } : {}) })) : [],
+              new_items: posted ? items.map((item) => ({ kind: item.kind as NonNullable<NewItem["kind"]>, description: item.description.trim(), amount: parseMoneyInput(item.amountText).toFixed(2), ...(item.confirmed ? { distinct_from_catalog: true as const, confirmed_catalog_services: item.confirmed } : {}) })) : [],
               existing_charge_ids: posted ? [...picked] : [],
             },
           }
@@ -382,6 +457,8 @@ function JanelaDoVeiculo({
       note: note.trim() || null,
       // O registro que a pessoa leu: se mudou no servidor, ele recusa e nada é gravado por cima.
       expected_check_id: review.current?.id ?? null, // LEGACY_CHECK_STALE
+      // O resumo que estava na tela: se a carga o trocou, o servidor recusa.
+      evidence_hash: review.evidence?.hash, // LEGACY_CHECK_EVIDENCE_SENT
     };
   }
 
@@ -406,11 +483,16 @@ function JanelaDoVeiculo({
         return;
       }
       setPhase("editing");
-      if (sent && lostReply.current && (latest.current?.id ?? null) !== sent.expected_check_id) {
+      // O que está na tela veio do resumo que a pessoa leu. Se ele mudou, nada fica respondido e nada é reenviado.
+      const evidenceChanged = (latest.evidence?.hash ?? null) !== (review?.evidence?.hash ?? null);
+      if (evidenceChanged) applyEvidence(latest, false); // LEGACY_PREFILL_CHANGED
+      if (evidenceChanged && (latest.current?.id ?? null) === (sent?.expected_check_id ?? null)) {
+        setNotice({ tone: "warning", title: "O resumo do sistema antigo mudou", text: "A conferência não consta no sistema. Confira os dados atuais, responda de novo e confirme." });
+      } else if (sent && lostReply.current && (latest.current?.id ?? null) !== sent.expected_check_id) {
         setNotice({
           tone: "warning",
           title: "Não dá para confirmar se o seu envio entrou",
-          text: "Há um registro novo neste veículo e ele pode não ser o seu. O que você preencheu continua aqui. Compare com o registro atual e com as cobranças abaixo. Se faltar algo, escreva o motivo e use Corrigir conferência.",
+          text: `Há um registro novo neste veículo e ele pode não ser o seu. ${evidenceChanged ? "O resumo do sistema antigo também mudou: responda de novo." : "O que você preencheu continua aqui."} Compare com o registro atual e com as cobranças abaixo. Se faltar algo, escreva o motivo e use Corrigir conferência.`,
         });
         onSaved();
       } else if (sent && (latest.current?.id ?? null) !== sent.expected_check_id) {
@@ -514,6 +596,8 @@ function JanelaDoVeiculo({
     setItems((current) => [...current, item]);
   }
 
+  const removeItem = (key: number) => setItems((current) => current.filter((other) => other.key !== key));
+
   function chooseAnswer(next: Answer) {
     setAnswer(next);
     if (next === "posted" && items.length === 0 && charges.length === 0 && canCreateCharge) addItem();
@@ -532,7 +616,8 @@ function JanelaDoVeiculo({
   }
 
   const title = correcting ? "Corrigir conferência" : "Registrar conferência";
-  const primaryLabel = phase === "sending" ? "Registrando…" : phase === "checking" ? "Verificando…" : title;
+  const primaryLabel = phase === "sending" ? "Registrando…" : phase === "checking" ? "Verificando…" : suggested ? "Confirmar conferência" : title;
+  const nothingTitle = suggested || prefill.lines.length > 0 ? "O antigo não recebeu nada" : "O antigo não cobrou nada";
 
   return (
     <Modal title={phase === "saved" ? "Conferência registrada" : title} open onClose={close} size="lg">
@@ -589,6 +674,13 @@ function JanelaDoVeiculo({
             </p>
           ) : null}
 
+          {review.evidence ? (
+            <p style={{ ...factBox, margin: "0 0 var(--space-12)" }} data-resumo-antigo="">
+              {suggested ? <strong>Sugestão: nada recebido no antigo. </strong> : null}
+              {describeEvidence(review.evidence)}
+            </p>
+          ) : null}
+
           <div style={twoColumns}>
             <div style={column}>
               <fieldset style={question} disabled={locked}>
@@ -616,7 +708,7 @@ function JanelaDoVeiculo({
                     </p>
                   </div>
                 ) : null}
-                <Option name="situacao" value="nothing" title="O antigo não cobrou nada" checked={choice === "nothing"} disabled={locked} onSelect={() => setChoice("nothing")}>
+                <Option name="situacao" value="nothing" title={nothingTitle} checked={choice === "nothing"} disabled={locked} onSelect={() => setChoice("nothing")}>
                   Nenhuma diária recebida. O ERP cobra desde a entrada.
                 </Option>
                 <Option name="situacao" value="divergent" title="Divergente" checked={choice === "divergent"} disabled={locked} onSelect={() => setChoice("divergent")}>
@@ -651,7 +743,15 @@ function JanelaDoVeiculo({
               ) : (
                 <fieldset style={question} disabled={locked}>
                   <legend style={questionTitle}>2. Ficou alguma cobrança do sistema antigo sem receber, como reboque ou taxa?</legend>
-                  <p style={help}>O reboque é cobrado em todo veículo. Confira o recibo.</p>
+                  <p style={help}>
+                    {prefill.lines.length > 0
+                      ? answer === "posted"
+                        ? "Cobranças trazidas do sistema antigo. Confira o tipo e o valor. Para tirar uma, escreva o motivo."
+                        : `O sistema antigo tem ${plural(prefill.lines.length, "cobrança", "cobranças")} sem receber: ${joinAnd(prefill.lines.map((line) => line.description))}.`
+                      : "O reboque é cobrado em todo veículo. Confira o recibo."}
+                    {prefill.posted.length > 0 ? ` Já no ERP, marque na lista: ${joinAnd(prefill.posted)}.` : ""}
+                    {prefill.free.length > 0 ? ` Sem valor a cobrar no antigo: ${joinAnd(prefill.free)}.` : ""}
+                  </p>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-8)" }}>
                     <Option name="outras" value="none" title="Nenhuma em aberto" checked={answer === "none"} disabled={locked} onSelect={() => chooseAnswer("none")} />
                     <Option name="outras" value="posted" title="Sim, há cobranças em aberto" checked={answer === "posted"} disabled={locked} onSelect={() => chooseAnswer("posted")} />
@@ -682,12 +782,17 @@ function JanelaDoVeiculo({
                             <span>Tipo</span>
                             <select
                               className="ui-input"
-                              value={item.kind}
+                              value={item.kind ?? ""}
                               onChange={(event) => {
                                 const kind = event.target.value === "REMOVAL" ? "REMOVAL" : "ADDITIONAL";
-                                patchItem(item.key, { kind, description: kind === "REMOVAL" ? item.description || "Reboque" : item.description === "Reboque" ? "" : item.description });
+                                patchItem(item.key, { kind, description: kind === "REMOVAL" ? item.description || "Reboque" : item.kind === "REMOVAL" && item.description === "Reboque" ? "" : item.description });
                               }}
                             >
+                              {item.kind === null ? (
+                                <option value="" disabled>
+                                  Escolha
+                                </option>
+                              ) : null}
                               <option value="REMOVAL" disabled={removalPosted}>
                                 Reboque
                               </option>
@@ -717,12 +822,22 @@ function JanelaDoVeiculo({
                             className="pat-btn"
                             style={{ minHeight: 38, justifyContent: "center" }}
                             aria-label={`Tirar a cobrança ${item.description || "nova"}`}
-                            onClick={() => setItems((current) => current.filter((other) => other.key !== item.key))}
+                            onClick={() => removeItem(item.key)}
                           >
                             <Trash2 size={15} aria-hidden="true" />
                           </button>
                         </div>
                       ))}
+                      {removed.length > 0 ? (
+                        <div style={{ ...factBox, display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-8)" }} data-cobranca-tirada="">
+                          <span style={{ flex: "1 1 200px" }}>Fora da conferência: {removed.map((line) => `${line.description}${line.amountText ? ` (R$ ${line.amountText})` : ""}`).join(", ")}. Escreva o motivo.</span>
+                          {canCreateCharge ? (
+                            <button type="button" className="pat-btn" onClick={() => setItems((current) => [...current, ...removed])}>
+                              Pôr de volta
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
                       {asked && items.length > 0 ? (
                         <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Confirmar os serviços" data-confirmar-servico="">
                           <p style={plain}>
@@ -735,7 +850,7 @@ function JanelaDoVeiculo({
                                 checked={item.confirmed !== undefined}
                                 onChange={(event) => patchItem(item.key, { confirmed: event.target.checked ? asked : undefined })}
                               />
-                              <button type="button" className="pat-btn" aria-label={`É o mesmo serviço: tirar ${item.description.trim()}`} onClick={() => setItems((current) => current.filter((other) => other.key !== item.key))}>
+                              <button type="button" className="pat-btn" aria-label={`É o mesmo serviço: tirar ${item.description.trim()}`} onClick={() => removeItem(item.key)}>
                                 É o mesmo: tirar
                               </button>
                             </div>
@@ -747,7 +862,9 @@ function JanelaDoVeiculo({
                           <button type="button" className="pat-btn" style={{ justifySelf: "start" }} onClick={addItem}>
                             <Plus size={14} aria-hidden="true" /> Lançar outra cobrança
                           </button>
-                          <p style={help}>O reboque lançado aqui fica no valor do recibo antigo. Para seguir a tarifa do catálogo, lance antes na guia de débitos e marque na lista.</p>
+                          {prefill.written.length === 0 ? (
+                            <p style={help}>O reboque lançado aqui fica no valor do recibo antigo. Para seguir a tarifa do catálogo, lance antes na guia de débitos e marque na lista.</p>
+                          ) : null}
                         </>
                       ) : (
                         <p style={help}>Seu perfil não lança cobrança nova. Marque uma já lançada ou chame o gestor.</p>

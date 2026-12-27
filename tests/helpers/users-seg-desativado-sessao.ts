@@ -39,8 +39,10 @@ export type SessaoRealHarness = {
   readonly client: PrismaClient;
   readonly tenantIds: string[];
   readonly createdGlobalRoleIds: string[];
-  readonly baseUrl: string;
-  readonly server: Server;
+  baseUrl: string;
+  server: Server;
+  // Sobe um servidor novo com o mesmo banco: o freio de entradas por endereço vive na memória do servidor.
+  readonly religarServidor: () => Promise<void>;
 };
 
 export type Sessao = {
@@ -127,7 +129,7 @@ export async function montarSessaoReal(
 
   const server = createApp(servico).listen(0);
 
-  return {
+  const harness: SessaoRealHarness = {
     admin,
     role,
     client,
@@ -135,7 +137,14 @@ export async function montarSessaoReal(
     createdGlobalRoleIds: [],
     baseUrl: await getBaseUrl(server),
     server,
+    religarServidor: async () => {
+      await closeServer(harness.server);
+      harness.server = createApp(servico).listen(0);
+      harness.baseUrl = await getBaseUrl(harness.server);
+    },
   };
+
+  return harness;
 }
 
 export async function desmontarSessaoReal(h: SessaoRealHarness): Promise<void> {

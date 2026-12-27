@@ -1,6 +1,6 @@
 import { FLEET_SCREEN_PERMISSION_KEYS } from "../core-saas/permissions/legacy-access.catalog.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
-import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
+import { NAVIGATION_REGISTRY, YARD_CASH_SHARED_OPERATIONS } from "./navigation.registry.js";
 import type { NavigationItem } from "./navigation.types.js";
 
 export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-18.m01-01";
@@ -175,6 +175,18 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   "finance.payables": ["GET /api/v1/financial-titles/next-document"],
   "inventory.items": ["GET /api/v1/inventory-items/consumption-ranking"],
 };
+
+// Operações que mais de uma tela divide e em que cada tela responde sozinha: desligar uma de alguém não fecha a operação
+// para quem segue com a outra (D-DONO-2612-TELA-DESLIGADA). Lista fechada, pelo molde da rota: operação fora dela segue a
+// regra de sempre, em que uma tela negada pode barrar as que dividem a operação com ela.
+const SCREENS_ANSWER_ALONE: ReadonlySet<string> = new Set(YARD_CASH_SHARED_OPERATIONS.map((operation) => {
+  const [method, path] = operation.split(" ") as [string, string];
+  return `${method} ${normalizePath(path)}`;
+}));
+
+export function screensAnswerAlone(method: string, routeTemplate: string): boolean {
+  return SCREENS_ANSWER_ALONE.has(`${method.trim().toUpperCase()} ${normalizePath(routeTemplate)}`);
+}
 
 // `routeTemplate: true` = o caminho é o molde da rota (`/x/:id`), como a trava recebe do Express: parâmetro do catálogo só
 // casa com parâmetro da rota, e nome literal só com nome literal. Sem a opção, o caminho é REAL (`/x/123`) e vale o

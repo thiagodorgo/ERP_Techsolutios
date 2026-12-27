@@ -20,9 +20,10 @@ function repository(options: { closed?: boolean; linked?: boolean } = {}) {
       throw new Error(`unexpected SQL: ${sql}`);
     },
     // A exclusão lógica é um UPDATE só, que reconfere na própria linha se o anexo ainda pode sair.
-    $executeRaw: async (parts: TemplateStringsArray) => {
+    $executeRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => {
       const sql = parts.join("?");
       assert.match(sql, /UPDATE attachments SET deleted_at = \?\s+WHERE tenant_id = \?::uuid AND id = \?::uuid AND deleted_at IS NULL/);
+      assert.deepEqual(values.slice(1, 3), [tenant, id]);
       calls.push("delete");
       return 1;
     },

@@ -253,6 +253,24 @@ test("T-TOP-01 todas as rotas x todos os perfis: nada abre sem permissão, nada 
   t.diagnostic(`rotas=${todas.length} com portão=${rotas.length} atores=${atores} abrem: sozinho=${Object.keys(congelado.abremPerfilSozinho).length} somados=${somadas.size} somados no contexto real=${somadasReal.size}`);
 });
 
+// Congelada aqui de propósito: operação nova nesta lista = parar e perguntar.
+const CAIXA_DO_BALCAO = [
+  "GET /api/v1/yard-cash-sessions",
+  "GET /api/v1/yard-cash-sessions/:cashSessionId",
+  "GET /api/v1/yard-cash-sessions/cash-out-limit",
+  "GET /api/v1/yard-cash-sessions/cash-outs/pending",
+  "PATCH /api/v1/yard-cash-sessions/cash-out-limit",
+  // Entrada avulsa e estorno dela: autorizados pelo dono em D-DONO-2712-CAIXA-BOTOES.
+  "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-ins",
+  "POST /api/v1/yard-cash-sessions/:cashSessionId/cash-outs",
+  "POST /api/v1/yard-cash-sessions/:cashSessionId/close",
+  "POST /api/v1/yard-cash-sessions/cash-ins/:cashInId/reverse",
+  "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/approve",
+  "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reject",
+  "POST /api/v1/yard-cash-sessions/cash-outs/:cashOutId/reverse",
+  "POST /api/v1/yard-cash-sessions/open",
+];
+
 test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil somado não perde acesso", async (t) => {
   // Cabeçalho: nenhum, falso, e o de cada tela do catálogo que mais confundia a regra antiga.
   for (const papel of ANTIGOS) {
@@ -268,6 +286,7 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
   // Desligar telas: TODA combinação de telas ligadas à operação. Com alguma desligada nominalmente, nada passa a abrir
   // que a regra antiga recusasse, e nada fecha; com todas desligadas, 403 da tela, com qualquer cabeçalho.
   const abriu: string[] = [];
+  const abriuNoCaixa = new Set<string>();
   const fechou: string[] = [];
   let combinacoes = 0;
   const seguemRecusadas = new Set<string>();
@@ -287,7 +306,13 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
           assert.equal(await respostaDaRota(rota, quem, rota.telasDepois[0]!.path), "screen_permission_required", `${rotulo}, cabeçalho forjado`);
         }
         const mudouLigacao = rota.telasAntes.map((tela) => tela.id).join() !== rota.telasDepois.map((tela) => tela.id).join();
-        if (depois === null && !passavaAntes(rota, quem) && !mudouLigacao) abriu.push(rotulo);
+        if (depois === null && !passavaAntes(rota, quem) && !mudouLigacao) {
+          // B-PAGINA-DO-CAIXA — no caixa do balcão cada tela responde sozinha; só essas operações, e só com a outra ligada.
+          if (CAIXA_DO_BALCAO.includes(rota.operacao)) {
+            assert.ok(negadas.length < chaves.length, rotulo);
+            abriuNoCaixa.add(rota.operacao);
+          } else abriu.push(rotulo);
+        }
         if (depois !== null && passavaAntes(rota, quem) && !mudouLigacao) fechou.push(rotulo);
         if (papeis.length === 1 && negadas.length === 1 && depois !== null && rota.telasDepois.some((tela) => quem.permissoes.has(tela.permission))) {
           seguemRecusadas.add(`${negadas[0]} :: ${rota.operacao}`);
@@ -296,6 +321,7 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
     }
   }
   assert.deepEqual(abriu, []);
+  assert.deepEqual([...abriuNoCaixa].sort(), [...CAIXA_DO_BALCAO].sort());
   assert.deepEqual(fechou, []);
   // Os casos em que outra tela ligada existe e, mesmo assim, desligar UMA continua recusando (o alcance é pergunta do dono).
   assert.deepEqual([...seguemRecusadas].sort(), congelado.telaDesligadaSegueRecusando);
@@ -341,6 +367,9 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/provider-vehicles": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "PATCH /api/v1/provider-vehicles/:vehicleId": "patios.processDetail,patios.yardDetail,registry.providerVehicles",
     "GET /api/v1/inventory-items/consumption-ranking": "inventory.items",
+    // B-PAGINA-DO-CAIXA F2 — movimento e histórico são só da tela Caixa.
+    "GET /api/v1/yard-cash-sessions/movements": "patios.cash",
+    "GET /api/v1/yard-cash-sessions/history": "patios.cash",
     "GET /api/v1/price-tables/yard-sheets": "patios.tariffs,patios.yardDetail,registry.priceTables",
   };
   for (const [operacao, telas] of Object.entries(esperado)) {

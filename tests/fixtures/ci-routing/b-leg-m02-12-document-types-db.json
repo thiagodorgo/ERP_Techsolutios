@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m02-12-document-types-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere pela rota a atomicidade e o vínculo persistido entre cada impressão e o retrato exato da vistoria de saída."
+}

@@ -90,6 +90,21 @@ test("lote: fotos da recepção prevalecem e documento antigo não entra no ZIP"
   ]);
 });
 
+test("lote: falha temporária ao ler foto antiga impede a conclusão do pacote", async () => {
+  const failure = new LegacyArchiveError(503, "LEGACY_ARCHIVE_UNAVAILABLE", "storage_unavailable", "Indisponível");
+  const gateway = {
+    listServableProcessPhotos: async () => [{ id: "foto", stage: "ENTRY" as const, position: "FRONT", available: true }],
+    openServableProcessPhoto: async () => { throw failure; },
+  };
+  const destination = new PassThrough();
+  destination.resume();
+  await assert.rejects(buildLotPackage({
+    eventPublicId: "evento",
+    vehicles: [{ publicId: "vehicle1", data: {}, photoRefs: [], legacyProcessId: "p1" }],
+  }, async () => Buffer.alloc(0), destination, (processId) => readLegacyLotPhotos(gateway, "tenant", processId)),
+  (error) => error === failure);
+});
+
 test("envio: migração declara o índice único parcial depois da contagem", async () => {
   const migration = await readFile(new URL("../prisma/migrations/20270102110000_lot_send_unique/migration.sql", import.meta.url), "utf8");
   const sql = migration.replace(/--[^\n]*/g, "").replace(/\s+/g, " ").trim();

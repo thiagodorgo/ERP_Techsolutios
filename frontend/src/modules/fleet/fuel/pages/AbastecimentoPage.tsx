@@ -1,18 +1,19 @@
-import { Ban, Droplets, Fuel, Gauge, Pencil, Plus, RefreshCw, Receipt, RotateCcw } from "lucide-react";
+import { Ban, Droplets, Fuel, Gauge, Pencil, Plus, Receipt, RotateCcw } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { ClickableKpiCard } from "../../../../components/kpi";
-import { Alert, Button, Card, Chip, EmptyState, Input, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, Input, SearchBar, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
-import type { VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
+import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { FuelLogFormModal } from "../components/FuelLogFormModal";
 import {
   computeFuelTotals,
@@ -26,9 +27,7 @@ import {
   getFuelStatusTone,
   getFuelTypeLabel,
   getStationTypeLabel,
-  getStationTypeTone,
 } from "../fuel-logs.adapter";
-import { buildFuelKpiDetails } from "../fuel-kpi-detail";
 import { updateFuelLog } from "../fuel-logs.service";
 import type { FuelLog, FuelLogsFilters, FuelLogsStatusFilter } from "../fuel-logs.types";
 import { useFuelLogs } from "../useFuelLogs";
@@ -44,19 +43,31 @@ const STATUS_TABS: readonly { value: FuelLogsStatusFilter; label: string }[] = [
   { value: "inactive", label: "Inativos" },
 ];
 
+// Filtro ligado por um cartão ou por uma barra de gráfico: um de cada vez, com o mesmo chip. Só filtra o que já veio.
+type ListFilter = { readonly kind: "liters" | "value" | "efficiency" } | { readonly kind: "vehicle" | "fuel"; readonly key: string };
+
+const UNKNOWN_VEHICLE = "nao-identificada";
+// O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
+const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
+const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
+
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const statusRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-// auto-fit reflui os 4 cards em uma linha no desktop e colapsa em telas estreitas (paridade com .work-orders-kpis).
-const totalsGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-10)" };
+const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 const filterFieldStyle: CSSProperties = { minWidth: 180 };
+
+// A mesma condição com que `computeFuelTotals` põe o lançamento na média de consumo.
+function hasEfficiency(log: FuelLog): boolean {
+  return log.kmPerLiter != null && log.distanceKm != null && log.distanceKm > 0 && log.liters > 0;
+}
 
 export function AbastecimentoPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, source, loading, error, refresh } = useFuelLogs(STABLE_FILTERS);
+  const { items: fetched, pagination, source, loading, error, refresh } = useFuelLogs(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
   const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
@@ -66,7 +77,47 @@ export function AbastecimentoPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [listFilter, setListFilter] = useState<ListFilter | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [, setSavedTick] = useState(0);
 
+  // Se uma atualização falha, a tela mantém a última leitura boa DESTA organização (a falha devolve lista vazia).
+  const failed = source === "fallback";
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const initial = useRef(fetched); // o vazio de antes da primeira resposta não é uma leitura
+  const seen = useRef<readonly FuelLog[]>(fetched);
+  const lastGood = useRef<{ scope: string; items: readonly FuelLog[]; total: number; at: string } | null>(null);
+  if (!failed && !loading && fetched !== initial.current && seen.current !== fetched) {
+    seen.current = fetched;
+    lastGood.current = { scope, items: fetched, total: pagination.total, at: new Date().toISOString() };
+  }
+  const good = lastGood.current?.scope === scope ? lastGood.current : null;
+  const held = failed || loading ? good : null;
+  const items = held ? held.items : fetched;
+  const total = held ? held.total : pagination.total;
+  const stale = failed && good !== null;
+  const loadError = failed && good === null;
+  // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
+  const noData = loadError || (loading && items.length === 0);
+  const truncated = total > items.length;
+
+  // O que o servidor devolveu ao gravar vale já: se a recarga falhar, a próxima edição parte deste registro.
+  const applySaved = useCallback(
+    (saved: FuelLog) => {
+      const current = lastGood.current?.scope === scope ? lastGood.current : null;
+      if (!current) return;
+      const known = current.items.some((log) => log.id === saved.id);
+      lastGood.current = {
+        ...current,
+        items: known ? current.items.map((log) => (log.id === saved.id ? saved : log)) : [saved, ...current.items],
+        total: known ? current.total : current.total + 1,
+      };
+      setSavedTick((tick) => tick + 1);
+    },
+    [scope],
+  );
+
+  const canRead = can("fuel_logs:read");
   const canCreate = can("fuel_logs:create");
   const canUpdate = can("fuel_logs:update");
 
@@ -81,6 +132,7 @@ export function AbastecimentoPage() {
       if (value) next.set(key, value);
       else next.delete(key);
       next.delete("page"); // troca de filtro volta para a primeira página
+      setExpandedId(null);
       setSearchParams(next, { replace: true });
     },
     [searchParams, setSearchParams],
@@ -125,7 +177,8 @@ export function AbastecimentoPage() {
     setBusyId(log.id);
     setActionError(null);
     try {
-      await updateFuelLog(context, log.id, { isActive: !log.isActive });
+      const saved = await updateFuelLog(context, log.id, { isActive: !log.isActive });
+      if (saved) applySaved(saved);
       await refresh();
     } catch {
       setActionError(`Não foi possível ${log.isActive ? "desativar" : "reativar"} o lançamento. Tente novamente.`);
@@ -138,32 +191,34 @@ export function AbastecimentoPage() {
     {
       key: "fueledAt",
       header: "Data",
+      width: "18%",
       sortable: true,
       tabular: true,
       sortValue: (log) => log.fueledAt,
-      render: (log) => formatFuelDate(log.fueledAt),
+      // Só a data na linha; a hora está no detalhe (e no passar do mouse).
+      render: (log) => formatFuelDate(log.fueledAt).slice(0, 10),
     },
     {
       key: "vehicle",
       header: "Viatura",
+      width: "19%",
       sortable: true,
       sortValue: (log) => vehicleById.get(log.vehicleId)?.plate ?? "",
       render: (log) => {
         const vehicle = vehicleById.get(log.vehicleId);
         if (!vehicle) return <span style={mutedStyle}>—</span>;
         return (
-          <div>
-            <Link to="/cadastros/viaturas" aria-label={`Ver viatura ${vehicle.plate} em Cadastros`}>
-              <strong>{vehicle.plate}</strong>
-            </Link>
-            {vehicle.model ? <div style={mutedStyle}>{vehicle.model}</div> : null}
-          </div>
+          <span>
+            <strong>{vehicle.plate}</strong>
+            {vehicle.model ? <span style={mutedStyle}> {vehicle.model}</span> : null}
+          </span>
         );
       },
     },
     {
       key: "fuelType",
       header: "Combustível",
+      width: "17%",
       sortable: true,
       sortValue: (log) => getFuelTypeLabel(log.fuelType),
       render: (log) => getFuelTypeLabel(log.fuelType),
@@ -171,21 +226,22 @@ export function AbastecimentoPage() {
     {
       key: "stationType",
       header: "Posto",
+      width: "17%",
       sortable: true,
       sortValue: (log) => getStationTypeLabel(log.stationType),
-      render: (log) => <Chip tone={getStationTypeTone(log.stationType)}>{getStationTypeLabel(log.stationType)}</Chip>,
-    },
-    {
-      key: "supplier",
-      header: "Fornecedor",
-      sortable: true,
-      sortValue: (log) => log.supplierName ?? "",
-      // Externo → nome do fornecedor (label §2.8); interno → "—" honesto (sem fornecedor).
-      render: (log) => (log.supplierName ? log.supplierName : <span style={mutedStyle}>—</span>),
+      render: (log) => (
+        <StatusPill
+          sm
+          label={getStationTypeLabel(log.stationType)}
+          bg={log.stationType === "internal" ? "var(--surface-panel-muted)" : "var(--ps-superficie-2)"}
+          fg={log.stationType === "internal" ? "var(--color-status-info)" : "var(--ps-texto-mudo)"}
+        />
+      ),
     },
     {
       key: "liters",
       header: "Litros",
+      width: "13%",
       sortable: true,
       align: "right",
       tabular: true,
@@ -195,64 +251,12 @@ export function AbastecimentoPage() {
     {
       key: "totalValue",
       header: "Valor",
+      width: "16%",
       sortable: true,
       align: "right",
       tabular: true,
       sortValue: (log) => log.totalValue,
       render: (log) => formatBRL(log.totalValue),
-    },
-    {
-      key: "odometer",
-      header: "Odômetro",
-      sortable: true,
-      align: "right",
-      tabular: true,
-      sortValue: (log) => log.odometer,
-      render: (log) => formatOdometer(log.odometer),
-    },
-    {
-      key: "kmPerLiter",
-      header: "km/L",
-      sortable: true,
-      align: "right",
-      tabular: true,
-      sortValue: (log) => log.kmPerLiter,
-      render: (log) => formatKmPerLiter(log.kmPerLiter),
-    },
-    {
-      key: "status",
-      header: "Situação",
-      sortable: true,
-      sortValue: (log) => getFuelStatusLabel(log.isActive),
-      render: (log) => <Chip tone={getFuelStatusTone(log.isActive)}>{getFuelStatusLabel(log.isActive)}</Chip>,
-    },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (log) => {
-        if (!canUpdate) return <span style={countStyle}>—</span>;
-        // Referência humana (placa · data) para distinguir os botões de cada linha no leitor de tela.
-        const vehicle = vehicleById.get(log.vehicleId);
-        const ref = vehicle ? `${vehicle.plate} · ${formatFuelDate(log.fueledAt)}` : formatFuelDate(log.fueledAt);
-        return (
-          <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-            <Button type="button" size="sm" variant="secondary" aria-label={`Editar lançamento ${ref}`} onClick={() => openEdit(log)}>
-              <Pencil size={14} aria-hidden /> Editar
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busyId === log.id}
-              aria-label={`${log.isActive ? "Desativar" : "Reativar"} lançamento ${ref}`}
-              onClick={() => void toggleActive(log)}
-            >
-              {log.isActive ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
-              {log.isActive ? "Desativar" : "Reativar"}
-            </Button>
-          </div>
-        );
-      },
     },
   ];
 
@@ -262,86 +266,121 @@ export function AbastecimentoPage() {
     [vehicleFilter, fromFilter, toFilter, resolveVehicleName],
   );
 
-  const dense = useDenseList<FuelLog>({ items, columns, filter: denseFilter, defaultSort: { key: "fueledAt", dir: "desc" } });
+  // O filtro de cartão ou de barra só recorta a lista carregada: não vai à consulta nem ao endereço.
+  const listItems = useMemo(
+    () =>
+      items.filter((log) => {
+        if (!listFilter) return true;
+        if (listFilter.kind === "liters") return log.liters > 0;
+        if (listFilter.kind === "value") return log.totalValue > 0;
+        if (listFilter.kind === "efficiency") return hasEfficiency(log);
+        if (listFilter.kind === "fuel") return log.fuelType === listFilter.key;
+        return listFilter.kind === "vehicle" && (vehicleById.has(log.vehicleId) ? log.vehicleId : UNKNOWN_VEHICLE) === listFilter.key;
+      }),
+    [items, listFilter, vehicleById],
+  );
 
-  // Totais/aggregado da janela filtrada (o mesmo conjunto que a tabela pagina).
+  const dense = useDenseList<FuelLog>({ items: listItems, columns, filter: denseFilter, defaultSort: { key: "fueledAt", dir: "desc" } });
+
+  // Totais da janela filtrada (viatura/período/busca/situação): os cartões e os gráficos não mudam com o filtro deles.
   const totalsBase = useMemo(
     () => denseFilter(items, { search: dense.search, isActive: dense.status }),
     [denseFilter, items, dense.search, dense.status],
   );
   const totals = useMemo(() => computeFuelTotals(totalsBase), [totalsBase]);
-  // WS-CARDS-CHARTS-F2 — pop-ups dos indicadores, montados só de dado já carregado (D-007); source vem vivo do hook.
-  const kpiDetails = useMemo(() => buildFuelKpiDetails(totals, source), [totals, source]);
+
+  // Gráficos: a mesma soma dos cartões, aplicada a cada grupo do que já está carregado.
+  function groupBy(keyOf: (log: FuelLog) => string) {
+    const groups = new Map<string, FuelLog[]>();
+    for (const log of totalsBase) {
+      const key = keyOf(log);
+      groups.set(key, [...(groups.get(key) ?? []), log]);
+    }
+    return [...groups].map(([key, logs]) => ({ key, totals: computeFuelTotals(logs) }));
+  }
+
+  const valueByVehicle = groupBy((log) => (vehicleById.has(log.vehicleId) ? log.vehicleId : UNKNOWN_VEHICLE)).sort(
+    (a, b) => b.totals.totalValue - a.totals.totalValue,
+  );
+  const litersByFuel = groupBy((log) => log.fuelType).sort((a, b) => b.totals.totalLiters - a.totals.totalLiters);
+
+  function vehicleLabel(key: string): string {
+    return vehicleById.get(key)?.plate ?? "Viatura não identificada";
+  }
+
+  function applyFilter(next: ListFilter | null) {
+    setListFilter(next);
+    setExpandedId(null);
+    dense.setPage(1);
+  }
+
+  function toggleGroup(kind: "vehicle" | "fuel", key: string) {
+    applyFilter(listFilter?.kind === kind && listFilter.key === key ? null : { kind, key });
+  }
+
+  function filterText(filter: ListFilter): string {
+    if (filter.kind === "vehicle") return vehicleLabel(filter.key);
+    if (filter.kind === "fuel") return getFuelTypeLabel(filter.key);
+    return { liters: "Com litros na soma", value: "Com valor na soma", efficiency: "Com consumo calculado" }[filter.kind];
+  }
+
+  const kpiCards = [
+    { kind: null, label: "Lançamentos na janela", hint: "após os filtros", icon: Fuel, iconBg: "var(--surface-panel-muted)", iconColor: "var(--color-status-info)", value: totals.count.toLocaleString("pt-BR") },
+    { kind: "liters", label: "Total de litros", hint: "soma da janela", icon: Droplets, iconBg: "var(--surface-panel-muted)", iconColor: "var(--color-status-info)", value: formatLiters(totals.totalLiters) },
+    { kind: "value", label: "Total em R$", hint: "gasto na janela", icon: Receipt, iconBg: "var(--ps-ok-fundo)", iconColor: "var(--ps-ok)", value: formatBRL(totals.totalValue) },
+    {
+      kind: "efficiency",
+      label: "km/L médio da frota",
+      hint: totals.vehiclesWithEfficiency > 0 ? `${totals.vehiclesWithEfficiency} viatura(s) com consumo derivado` : "Sem consumo derivado na janela",
+      icon: Gauge,
+      iconBg: "var(--ps-aviso-fundo)",
+      iconColor: "var(--ps-aviso)",
+      value: formatKmPerLiter(totals.fleetKmPerL),
+    },
+  ] as const;
+
+  const header = (
+    <PageHeader
+      kicker="Frota"
+      title="Abastecimento"
+      subtitle="Lançamentos de combustível por viatura e período, com consumo (km/L) derivado entre abastecimentos."
+      actions={
+        canRead ? (
+          <>
+            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por viatura, posto ou observação…" />
+            {canCreate ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+                <Plus size={15} aria-hidden /> Novo lançamento
+              </button>
+            ) : null}
+          </>
+        ) : undefined
+      }
+    />
+  );
+
+  if (!canRead) {
+    return (
+      <section className="page-stack work-orders-page">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso aos abastecimentos. Peça ao administrador da organização." />
+      </section>
+    );
+  }
+
+  const narrowed = Boolean(listFilter || dense.hasActiveFilters || vehicleFilter || fromFilter || toFilter);
 
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Frota</span>
-          <h1>Abastecimento</h1>
-          <p>Lançamentos de combustível por viatura e período, com consumo (km/L) derivado entre abastecimentos.</p>
-        </div>
-        <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por viatura, posto ou observação…" />
-          {canCreate ? (
-            <Button type="button" onClick={openCreate}>
-              <Plus size={16} aria-hidden /> Novo lançamento
-            </Button>
-          ) : null}
-        </div>
-      </header>
+      {header}
 
-      {error ? (
-        <Alert title="Não foi possível carregar os abastecimentos" tone="warning">
-          {error}
-        </Alert>
-      ) : null}
+      {stale && good ? <StaleDataBanner lastUpdatedAt={good.at} onRetry={() => void refresh()} /> : null}
 
       {actionError ? (
         <Alert title="Ação não concluída" tone="danger">
           {actionError}
         </Alert>
       ) : null}
-
-      <div style={totalsGridStyle}>
-        <ClickableKpiCard detail={kpiDetails.lancamentos}>
-          <div className="work-orders-kpi">
-            <span>
-              <Fuel size={16} aria-hidden /> Lançamentos na janela
-            </span>
-            <strong>{totals.count.toLocaleString("pt-BR")}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.litros}>
-          <div className="work-orders-kpi">
-            <span>
-              <Droplets size={16} aria-hidden /> Total de litros
-            </span>
-            <strong>{formatLiters(totals.totalLiters)}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.total}>
-          <div className="work-orders-kpi">
-            <span>
-              <Receipt size={16} aria-hidden /> Total em R$
-            </span>
-            <strong>{formatBRL(totals.totalValue)}</strong>
-          </div>
-        </ClickableKpiCard>
-        <ClickableKpiCard detail={kpiDetails.kmL}>
-          <div className="work-orders-kpi">
-            <span>
-              <Gauge size={16} aria-hidden /> km/L médio da frota
-            </span>
-            <strong>{formatKmPerLiter(totals.fleetKmPerL)}</strong>
-            <small style={mutedStyle}>
-              {totals.vehiclesWithEfficiency > 0
-                ? `${totals.vehiclesWithEfficiency} viatura(s) com consumo derivado`
-                : "Sem consumo derivado na janela"}
-            </small>
-          </div>
-        </ClickableKpiCard>
-      </div>
 
       <div style={filterRowStyle}>
         <div style={filterFieldStyle}>
@@ -363,51 +402,141 @@ export function AbastecimentoPage() {
         </div>
       </div>
 
-      <div style={statusRowStyle}>
-        {STATUS_TABS.map((tab) => (
-          <Button
-            key={tab.value}
-            type="button"
-            size="sm"
-            variant={dense.status === tab.value ? "primary" : "ghost"}
-            aria-pressed={dense.status === tab.value}
-            onClick={() => dense.setStatus(tab.value)}
-          >
-            {tab.label}
-          </Button>
-        ))}
-        {error ? (
-          <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        ) : null}
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
+        {kpiCards.map((card) => {
+          const pressed = card.kind === null ? listFilter === null : listFilter?.kind === card.kind;
+          const marked = pressed && card.kind !== null;
+          return (
+            <KpiStatCard
+              key={card.label}
+              icon={card.icon}
+              iconBg={card.iconBg}
+              iconColor={card.iconColor}
+              value={noData ? "—" : card.value}
+              label={card.label}
+              hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
+              pressed={pressed}
+              border={marked ? PRESSED_BORDER : undefined}
+              tag={marked ? PRESSED_TAG : undefined}
+              onClick={() => applyFilter(card.kind === null || listFilter?.kind === card.kind ? null : { kind: card.kind })}
+            />
+          );
+        })}
       </div>
+
+      {totalsBase.length > 0 ? (
+        <div style={chartRowStyle}>
+          <div style={chartStyle}>
+            <Card title="Valor por viatura">
+              <ProportionBars
+                ariaLabel="Valor por viatura"
+                pressedKey={listFilter?.kind === "vehicle" ? listFilter.key : null}
+                onSelect={(key) => toggleGroup("vehicle", key)}
+                items={valueByVehicle.map((group) => ({
+                  key: group.key,
+                  label: vehicleLabel(group.key),
+                  value: group.totals.totalValue,
+                  displayValue: formatBRL(group.totals.totalValue),
+                  color: "var(--color-status-info)",
+                }))}
+              />
+            </Card>
+          </div>
+          <div style={chartStyle}>
+            <Card title="Litros por combustível">
+              <ProportionBars
+                ariaLabel="Litros por combustível"
+                pressedKey={listFilter?.kind === "fuel" ? listFilter.key : null}
+                onSelect={(key) => toggleGroup("fuel", key)}
+                items={litersByFuel.map((group) => ({
+                  key: group.key,
+                  label: getFuelTypeLabel(group.key),
+                  value: group.totals.totalLiters,
+                  displayValue: formatLiters(group.totals.totalLiters),
+                  color: "var(--color-status-info)",
+                }))}
+              />
+            </Card>
+          </div>
+        </div>
+      ) : null}
+
+      <FilterChip label={listFilter ? filterText(listFilter) : null} onClear={() => applyFilter(null)} />
 
       <Card
         title="Abastecimentos"
         action={
           <span style={countStyle}>
             {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
+            {truncated ? ` · nos primeiros ${items.length} de ${total}` : ""}
           </span>
         }
       >
+        <div className="pat-os-tabs" role="tablist" aria-label="Filtrar abastecimentos por situação">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={dense.status === tab.value}
+              className={dense.status === tab.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+              onClick={() => {
+                setExpandedId(null);
+                dense.setStatus(tab.value);
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
-            title="Nenhum abastecimento registrado"
-            detail={
-              dense.hasActiveFilters || vehicleFilter || fromFilter || toFilter
-                ? "Ajuste a busca, a viatura ou o período para encontrar lançamentos."
-                : "Registre o primeiro abastecimento para acompanhar consumo e custos da frota."
-            }
+        {!loading && loadError ? (
+          <StatePanel
+            tone="error"
+            embedded
+            title="Não foi possível carregar os abastecimentos"
+            detail={error ?? "Verifique a conexão e tente de novo."}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {!loading && !loadError && dense.total === 0 ? (
+          <StatePanel
+            tone="empty"
+            embedded
+            title={narrowed ? "Nenhum abastecimento neste filtro" : "Nenhum abastecimento registrado"}
+            detail={narrowed ? "Ajuste a busca, a viatura ou o período para encontrar lançamentos." : "Registre o primeiro abastecimento para acompanhar consumo e custos da frota."}
+          />
+        ) : null}
+
+        {dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(log) => log.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <DenseTable
+              rows={dense.visibleItems}
+              keyForRow={(log) => log.id}
+              columns={columns}
+              cellTitle={(log, key) => {
+                if (key === "fueledAt") return formatFuelDate(log.fueledAt);
+                const vehicle = vehicleById.get(log.vehicleId);
+                return key === "vehicle" && vehicle ? `${vehicle.plate} ${vehicle.model}` : undefined;
+              }}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              onRowClick={(log) => setExpandedId((current) => (current === log.id ? null : log.id))}
+              expandedKey={expandedId}
+              renderDetail={(log) => (
+                <FuelLogDetail
+                  log={log}
+                  vehicle={vehicleById.get(log.vehicleId)}
+                  canUpdate={canUpdate}
+                  busy={busyId === log.id}
+                  onEdit={() => openEdit(log)}
+                  onToggle={() => void toggleActive(log)}
+                />
+              )}
+            />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}
@@ -432,13 +561,84 @@ export function AbastecimentoPage() {
           canLaunchPayable={can("financial_titles:create")}
           canRemovePayable={can("financial_titles:update")}
           onClose={closeModal}
-          onSaved={() => {
+          onSaved={(saved) => {
+            if (saved) applySaved(saved);
             closeModal();
             void refresh();
           }}
         />
       ) : null}
     </section>
+  );
+}
+
+function FuelLogDetail({
+  log,
+  vehicle,
+  canUpdate,
+  busy,
+  onEdit,
+  onToggle,
+}: {
+  readonly log: FuelLog;
+  readonly vehicle: Vehicle | undefined;
+  readonly canUpdate: boolean;
+  readonly busy: boolean;
+  readonly onEdit: () => void;
+  readonly onToggle: () => void;
+}) {
+  // Referência humana (placa · data) para o leitor de tela.
+  const ref = vehicle ? `${vehicle.plate} · ${formatFuelDate(log.fueledAt)}` : formatFuelDate(log.fueledAt);
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Data e hora">{formatFuelDate(log.fueledAt)}</DetailProp>
+          <DetailProp label="Viatura">
+            {vehicle ? (
+              <Link to="/cadastros/viaturas" aria-label={`Ver viatura ${vehicle.plate} em Cadastros`}>
+                <strong>{vehicle.plate}</strong> {vehicle.model}
+              </Link>
+            ) : (
+              "—"
+            )}
+          </DetailProp>
+          <DetailProp label="Combustível">{getFuelTypeLabel(log.fuelType)}</DetailProp>
+          <DetailProp label="Litros">{formatLiters(log.liters)}</DetailProp>
+          <DetailProp label="Valor total">{formatBRL(log.totalValue)}</DetailProp>
+          <DetailProp label="Posto">{getStationTypeLabel(log.stationType)}</DetailProp>
+          <DetailProp label="Identificação do posto">{log.station ?? "—"}</DetailProp>
+          <DetailProp label="Fornecedor">{log.supplierName ?? "—"}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Odômetro">{formatOdometer(log.odometer)}</DetailProp>
+          <DetailProp label="Distância percorrida">{formatOdometer(log.distanceKm)}</DetailProp>
+          <DetailProp label="Consumo (km/L)">{formatKmPerLiter(log.kmPerLiter)}</DetailProp>
+          <DetailProp label="Situação"><Chip tone={getFuelStatusTone(log.isActive)}>{getFuelStatusLabel(log.isActive)}</Chip></DetailProp>
+          <DetailProp label="Observação">{log.notes ?? "—"}</DetailProp>
+          <DetailProp label="Registrado em">{formatFuelDate(log.createdAt)}</DetailProp>
+          <DetailProp label="Atualizado em">{formatFuelDate(log.updatedAt)}</DetailProp>
+        </div>
+      </div>
+      {canUpdate ? (
+        <div className="pat-ab-detail-actions">
+          <Button type="button" size="sm" variant="secondary" aria-label={`Editar lançamento ${ref}`} onClick={onEdit}>
+            <Pencil size={14} aria-hidden /> Editar
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={log.isActive ? "danger" : "secondary"}
+            disabled={busy}
+            aria-label={`${log.isActive ? "Desativar" : "Reativar"} lançamento ${ref}`}
+            onClick={onToggle}
+          >
+            {log.isActive ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
+            {log.isActive ? "Desativar" : "Reativar"}
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-chamados-sem-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "A contagem é conferida na projeção do repositório com banco migrado."
+}

@@ -9855,3 +9855,74 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .rp-janela__rodape { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: var(--space-8); padding-top: var(--space-8); background: var(--surface-panel); }
 .rp-janela__rodape .ui-button { min-height: 44px; }
 @media (max-width: 720px) { .rp-cartoes, .rp-janela__campos { grid-template-columns: minmax(0, 1fr); } }
+
+/* B-PAGINA-DO-CAIXA F2 — Caixa (menu Pátios): blocos, faixa por forma e movimento do dia */
+.cx-blocos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-12); }
+.cx-blocos .pat-kpi { display: flex; flex-direction: column; }
+.cx-patio { display: inline-flex; align-items: center; gap: var(--space-6); font-size: 13px; font-weight: 700; color: var(--text-primary); }
+.cx-patio__escolha { max-width: 220px; }
+.cx-pagina .pat-btn:disabled, .cx-pagina .pat-link:disabled { opacity: .55; cursor: not-allowed; }
+.cx-avisos { display: grid; gap: var(--space-8); }
+.cx-avisos:empty { display: none; }
+.cx-falha { margin: 0; font-size: 12px; color: var(--text-secondary); }
+.cx-formas { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 13px; background: var(--surface-panel); }
+.cx-forma { display: grid; align-content: start; gap: var(--space-4); min-width: 0; padding: var(--space-10) var(--space-12); border: 0; border-right: 1px solid var(--border-subtle); background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
+.cx-forma:last-child { border-right: 0; }
+.cx-forma:hover { background: var(--surface-panel-muted); }
+.cx-forma:focus-visible { outline: 2px solid var(--color-status-info); outline-offset: -2px; }
+.cx-forma[aria-pressed="true"] { background: color-mix(in srgb, var(--color-status-info) 9%, var(--surface-panel)); box-shadow: inset 0 0 0 2px var(--color-status-info); }
+.cx-forma__nome, .cx-icone-texto { display: inline-flex; align-items: center; gap: var(--space-6); font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+.cx-forma__valor { overflow: hidden; font-size: 14px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.cx-forma__barra { display: block; height: 5px; overflow: hidden; border-radius: 99px; background: var(--color-neutral-50); }
+.cx-forma__barra i { display: block; width: var(--cx-parte, 0); height: 100%; border-radius: inherit; background: var(--cx-tom); }
+.cx-forma__gaveta { overflow: hidden; font-size: 11px; color: var(--text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+.cx-forma[data-forma="cash"] { --cx-tom: var(--color-status-success); }
+.cx-forma[data-forma="pix"] { --cx-tom: var(--color-status-info); }
+.cx-forma[data-forma="card"] { --cx-tom: var(--color-status-pending); }
+.cx-forma[data-forma="transfer"] { --cx-tom: var(--color-status-service); }
+.cx-forma[data-forma="boleto"] { --cx-tom: var(--color-status-draft); }
+.cx-movimento__titulo { margin: 0 0 var(--space-10); font-size: 14px; font-weight: 800; color: var(--text-strong); }
+.cx-movimento__barra, .cx-movimento__filtros { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-10); margin-bottom: var(--space-10); }
+.cx-movimento__filtros { justify-content: flex-start; }
+.cx-movimento__filtros .pat-filtro-chip-bar { margin: 0; padding: 0; }
+.cx-movimento__conta { font-size: 12px; color: var(--text-secondary); }
+.cx-veiculo { display: flex; align-items: center; gap: var(--space-6); min-width: 0; }
+.cx-veiculo__nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-veiculo .pat-pill { flex-shrink: 0; }
+.cx-negativo { color: var(--color-status-danger); }
+.cx-pagina .pat-page-header__actions { max-width: 100%; }
+@media (max-width: 1000px) { .cx-pagina .pat-page-header__actions { gap: var(--space-6); } }
+/* Linha propria, sem alargar a fileira de botoes. */
+.cx-acoes__porque { flex: none; width: 0; min-width: 100%; font-size: 12px; text-align: right; color: var(--text-secondary); }
+.cx-espera__titulo { margin: 0; }
+.cx-limite { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-10); font-size: 12px; color: var(--text-secondary); }
+.cx-limite b { color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.cx-janela .quitacao { gap: var(--space-12); }
+.cx-janela textarea.ui-input { min-height: 88px; padding-top: var(--space-10); resize: vertical; }
+.cx-janela__duas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cx-janela__saida { grid-template-columns: minmax(0, 6fr) minmax(0, 4fr) minmax(0, 3fr); }
+.cx-janela__campo { display: grid; gap: var(--space-4); }
+.quitacao.cx-janela .quitacao__fatos { grid-template-columns: minmax(0, 1fr); }
+.quitacao.cx-janela .cx-janela__linha { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+.cx-janela__espera { color: var(--color-status-info); }
+.cx-foto { width: 100%; min-height: 44px; cursor: pointer; }
+.cx-foto:has(input:focus-visible) { outline: 2px solid var(--color-core-accent); outline-offset: 2px; }
+.cx-foto[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.cx-foto svg { flex: none; }
+.cx-foto__nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-placa { font-weight: 700; text-transform: uppercase; }
+.cx-achados { display: grid; gap: var(--space-8); max-height: 240px; overflow-y: auto; padding: 2px; }
+.cx-achados .caixa-patio__cartao { width: 100%; font: inherit; text-align: left; }
+.cx-comprovante { display: block; max-width: 100%; max-height: 62vh; margin: 0 auto; object-fit: contain; }
+@media (max-width: 720px) { .cx-janela__duas, .cx-janela__saida { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1180px) {
+  .cx-blocos .pat-kpi { padding: var(--space-10) var(--space-12); }
+  .cx-blocos .pat-kpi__value { font-size: 17px; }
+  .cx-forma__gaveta { white-space: normal; }
+  .cx-movimento .pat-ab-detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .cx-blocos, .cx-formas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cx-forma { border-bottom: 1px solid var(--border-subtle); }
+  .cx-movimento { overflow-x: auto; }
+}

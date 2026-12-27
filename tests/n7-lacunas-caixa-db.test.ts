@@ -16,7 +16,7 @@ test("histórico de pátio fora do alcance responde 404 sem revelar sessão", { 
   try {
     const org = await novaOrganizacao(h, "n7-caixa", { roleKey: "legacy_release_operator" });
     await h.admin.tenant.update({ where: { id: org.tenantId }, data: { modules: ["patios"] } });
-    for (const key of ["charging:settle", "screen:impound_settlement", "screen:patios.releases"]) {
+    for (const key of ["charging:settle", "screen:impound_settlement", "screen:patios.cash", "screen:patios.releases"]) {
       const permission = await ensurePermission(h.admin, key);
       await h.admin.rolePermission.upsert({ where: { role_id_permission_id: { role_id: org.roleId, permission_id: permission.id } }, update: {}, create: { role_id: org.roleId, permission_id: permission.id } });
     }

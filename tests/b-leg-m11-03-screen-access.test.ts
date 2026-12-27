@@ -45,7 +45,8 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.ok(TENANT_SCREEN_PERMISSION_KEYS.every((permission) => PERMISSION_CATALOG.includes(permission)));
   assert.ok(
     TENANT_SCREEN_PERMISSION_KEYS.filter(
-      (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission) && permission !== "screen:reports.stock",
+      (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission) && permission !== "screen:reports.stock"
+        && permission !== "screen:patios.cash",
     ).every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)),
   );
   // B-LEG-M13-03 F2 (decisoes-dono.md:2631) — Estoque em custódia mostra saldo: só quatro perfis, e a Consulta não é um deles.
@@ -56,6 +57,13 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
     Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) => (permissions as readonly string[]).includes("screen:reports.stock")).map(([role]) => role).sort(),
     ["auditor", "finance", "manager", "tenant_admin"],
   );
+  // B-PAGINA-DO-CAIXA F2 — a tela Caixa vai só a quem já quita: os mesmos cinco perfis de charging:settle, e a Consulta não.
+  const rolesWith = (key: string) =>
+    Object.entries(ROLE_PERMISSIONS).filter(([, permissions]) => (permissions as readonly string[]).includes(key)).map(([role]) => role).sort();
+  assert.equal(SCREEN_ACCESS_CATALOG.find((screen) => screen.id === "patios.cash")?.path, "/patios/caixa");
+  assert.deepEqual(rolesWith("screen:patios.cash"), [
+    "legacy_release_operator", "legacy_unit_manager", "legacy_yard_supervisor", "manager", "tenant_admin",
+  ]);
   assert.ok(ROLE_PERMISSIONS.legacy_complement_void_impound.every((permission) => !permission.startsWith("screen:")));
 
   const migrationsDir = new URL("../prisma/migrations/", import.meta.url);

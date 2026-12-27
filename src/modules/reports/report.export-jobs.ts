@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import type { BillingReportQuery } from "./billing/billing.validators.js";
 import { JOB_TTL_MS } from "./report.service.js";
 import type { ReportExportFile } from "./report.types.js";
 import type { ProcessExportKind } from "./report.process.types.js";
@@ -8,6 +9,10 @@ import type { ProcessExportKind } from "./report.process.types.js";
 // do job e a tripla tenant+usuario+tipo (kind). Um id de job do relatorio financeiro NAO baixa por
 // aqui (T-14), e um job de outro tenant/usuario retorna null antes de expor qualquer arquivo (M13).
 export type ExportJobKind = ProcessExportKind | "financial_titles" | "billing";
+// B-LEG-M13-04 (D-DONO-2712-FATURAMENTO-QUEM-VE) — visão do relatório de faturamento gravada com o job no
+// enfileiramento: o download aplica a elegibilidade de papéis da visão por esta cópia PERSISTIDA, jamais por
+// parâmetro do pedido de download.
+export type ExportJobView = BillingReportQuery["view"];
 export type ExportJob = {
   readonly tenantId: string;
   readonly userId: string;
@@ -16,6 +21,7 @@ export type ExportJob = {
   readonly expiresAt: number;
   readonly file?: ReportExportFile;
   readonly scopeKey?: string;
+  readonly view?: ExportJobView;
 };
 
 export class ExportJobStore {
@@ -23,9 +29,9 @@ export class ExportJobStore {
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
-  enqueue(tenantId: string, userId: string, kind: ExportJobKind, scopeKey?: string): string {
+  enqueue(tenantId: string, userId: string, kind: ExportJobKind, scopeKey?: string, view?: ExportJobView): string {
     const jobId = randomUUID();
-    this.jobs.set(jobId, { tenantId, userId, kind, ...(scopeKey === undefined ? {} : { scopeKey }), status: "queued", expiresAt: this.now() + JOB_TTL_MS });
+    this.jobs.set(jobId, { tenantId, userId, kind, ...(scopeKey === undefined ? {} : { scopeKey }), ...(view === undefined ? {} : { view }), status: "queued", expiresAt: this.now() + JOB_TTL_MS });
     return jobId;
   }
 

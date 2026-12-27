@@ -7,7 +7,8 @@ export const ACCOUNT_COLOR_SCHEMES = ["grafite", "branca", "preta", "azul"] as c
 export const ACCOUNT_SIDEBAR_STARTS = ["open", "collapsed"] as const;
 export const ACCOUNT_PAGE_SIZES = [20, 50, 100] as const;
 export const ACCOUNT_LANGUAGES = ["pt-BR", "es", "en"] as const;
-export const ACCOUNT_PREFERENCE_KEYS = ["nickname", "colorScheme", "sidebarStart", "startPage", "pageSize", "language"] as const;
+export const ACCOUNT_LIST_DENSITIES = ["compact", "comfortable"] as const;
+export const ACCOUNT_PREFERENCE_KEYS = ["nickname", "colorScheme", "sidebarStart", "startPage", "pageSize", "language", "listDensity"] as const;
 
 export type AccountPreferenceKey = (typeof ACCOUNT_PREFERENCE_KEYS)[number];
 
@@ -18,6 +19,7 @@ export type AccountPreferences = {
   readonly startPage?: string;
   readonly pageSize?: (typeof ACCOUNT_PAGE_SIZES)[number];
   readonly language?: (typeof ACCOUNT_LANGUAGES)[number];
+  readonly listDensity?: (typeof ACCOUNT_LIST_DENSITIES)[number];
 };
 
 export type AccountPreferencesPatch = {
@@ -104,6 +106,9 @@ export function parseAccountPreferencesPatch(body: unknown): AccountPreferencesP
       case "language":
         set[key] = oneOf(key, raw, ACCOUNT_LANGUAGES);
         break;
+      case "listDensity":
+        set[key] = oneOf(key, raw, ACCOUNT_LIST_DENSITIES);
+        break;
       case "pageSize":
         set[key] = oneOf(key, raw, ACCOUNT_PAGE_SIZES);
         break;
@@ -126,6 +131,7 @@ export function accountPreferencesFrom(stored: unknown): AccountPreferences {
   if (typeof stored.colorScheme === "string" && (ACCOUNT_COLOR_SCHEMES as readonly string[]).includes(stored.colorScheme)) result.colorScheme = stored.colorScheme;
   if (typeof stored.sidebarStart === "string" && (ACCOUNT_SIDEBAR_STARTS as readonly string[]).includes(stored.sidebarStart)) result.sidebarStart = stored.sidebarStart;
   if (typeof stored.language === "string" && (ACCOUNT_LANGUAGES as readonly string[]).includes(stored.language)) result.language = stored.language;
+  if (typeof stored.listDensity === "string" && (ACCOUNT_LIST_DENSITIES as readonly string[]).includes(stored.listDensity)) result.listDensity = stored.listDensity;
   if (typeof stored.pageSize === "number" && (ACCOUNT_PAGE_SIZES as readonly number[]).includes(stored.pageSize)) result.pageSize = stored.pageSize;
   if (typeof stored.startPage === "string" && START_PAGE_SHAPE.test(stored.startPage)) result.startPage = stored.startPage;
   return result as AccountPreferences;

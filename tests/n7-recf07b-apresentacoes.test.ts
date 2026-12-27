@@ -89,3 +89,33 @@ test("falha de uma vencida não impede marcação das demais", async () => {
   } } as unknown as NotificationService;
   assert.equal(await new PresentationService(repo, notification).markOverdueTenant(actor.tenantId), 1);
 });
+
+for (const reader of ["escopo", "processo"] as const) {
+  test(`P2028 no leitor de ${reader} retorna 503 antes de delegar`, async () => {
+    const timeout = Object.assign(new Error("timeout"), { code: "P2028" });
+    let calls = 0;
+    const repo = new Proxy({}, { get: () => () => { calls++; throw new Error("repository called"); } }) as PresentationRepository;
+    const scopes = { listByUserForTenant: async () => {
+      if (reader === "escopo") throw timeout;
+      return [{ scope_type: "ORGANIZATION" }];
+    } };
+    const process = { findProcessById: async () => { throw timeout; } };
+    const service = new PresentationService(repo, undefined, process, scopes);
+    const unavailable = { statusCode: 503, code: "SCOPE_READER_UNAVAILABLE", reason: "scope_reader_unavailable" };
+    if (reader === "escopo") await assert.rejects(() => service.list(actor, {}), unavailable);
+    await assert.rejects(() => service.create(actor, processId), unavailable);
+    await assert.rejects(() => service.void(actor, processId, actor.userId, {}), unavailable);
+    assert.equal(calls, 0);
+  });
+}
+
+test("falha inesperada de cada leitor propaga o próprio erro", async () => {
+  const failure = new Error("unexpected");
+  const fail = async () => { throw failure; };
+  const process = { findProcessById: fail };
+  const repo = {} as PresentationRepository;
+  const scopes = new PresentationService(repo, undefined, process, { listByUserForTenant: fail });
+  const processes = new PresentationService(repo, undefined, process, { listByUserForTenant: async () => [] });
+  await assert.rejects(() => scopes.list(actor, {}), (error) => error === failure);
+  await assert.rejects(() => processes.create(actor, processId), (error) => error === failure);
+});

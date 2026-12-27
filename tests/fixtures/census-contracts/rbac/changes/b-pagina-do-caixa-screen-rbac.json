@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "b-pagina-do-caixa-screen",
+  "reason": "Tela Caixa do patio (B-PAGINA-DO-CAIXA, F2): a chave de tela entra apos charging:settle, so para quem ja quita no balcao, por resposta do dono.",
+  "decisionRef": "B-PAGINA-DO-CAIXA / D-DONO-2312-QUATRO-AUTORIZACOES",
+  "operations": [
+    { "kind": "catalog-only", "key": "screen:patios.cash", "after": "charging:settle" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:patios.cash", "after": "charging:settle" },
+    { "kind": "grant", "role": "manager", "permission": "screen:patios.cash", "after": "charging:settle" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:patios.cash", "after": "charging:settle" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:patios.cash", "after": "charging:settle" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:patios.cash", "after": "charging:settle" }
+  ]
+}

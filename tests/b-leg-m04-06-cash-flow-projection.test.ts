@@ -204,3 +204,68 @@ test("nova rota pertence ao módulo financeiro", async () => {
   const { classifyApiRoute, formatRouteModuleClass } = await import("../src/modules/navigation/route-modules.js");
   assert.equal(formatRouteModuleClass(classifyApiRoute("GET", "/api/v1/reports/cash-flow-projection")), "{finance}");
 });
+
+test("T-PROJ-ITENS-01 reconcilia o detalhe HTTP com a série em páginas curtas e vazias", async (t) => {
+  const { createApp } = await import("../src/app.js");
+  const { CoreSaasRegistry } = await import("../src/modules/core-saas/services/core-saas.service.js");
+  const { MemoryCoreSaasAdapter } = await import("../src/modules/core-saas/services/memory-core-saas.adapter.js");
+  const { InMemoryCoreSaasStore } = await import("../src/modules/core-saas/store/core-saas.store.js");
+  const { getMemoryReportRepositoryForTests, resetReportRuntimeForTests } = await import("../src/modules/reports/report.service.js");
+  const { deriveBusinessDate } = await import("../src/config/business-time.js");
+  const instant = new Date();
+  const today = deriveBusinessDate(instant);
+  resetReportRuntimeForTests();
+  getMemoryReportRepositoryForTests().setProjectionData(tenant, {
+    yards: [{ id: yardA, branchId: branch }],
+    accounts: [{ id: "active", currency: "BRL", openingBalance: "100.00", yardIds: [yardA] }],
+    entries: [
+      { id: "z", accountId: "active", yardId: yardA, occurredAt: instant, direction: "in", amount: "5.00", currency: "BRL" },
+      { id: "off", accountId: "inactive", yardId: yardA, occurredAt: instant, direction: "in", amount: "50.00", currency: "BRL" },
+    ],
+    titles: [
+      { id: "b", yardId: yardA, dueDate: today, direction: "payable", amount: "0.10", paidAmount: "0.00", currency: "BRL", status: "open" },
+      { id: "a", yardId: yardA, dueDate: today, direction: "receivable", amount: "9.00", paidAmount: "2.00", currency: "BRL", status: "partially_paid", description: "Parcela", partyName: "Parte" },
+    ],
+  });
+  const server = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()))).listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  t.after(() => {
+    resetReportRuntimeForTests();
+    return new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const baseUrl = `http://127.0.0.1:${address.port}/api/v1/reports/cash-flow-projection`;
+  const query = `from=${today}&to=${today}&yard_id=${yardA}&tenant_id=22222222-2222-4222-8222-222222222222`;
+  const get = (path: string, pagination = "", permissions = "reports:read,reports:money:read") =>
+    fetch(`${baseUrl}${path}?${query}${pagination}`, {
+      headers: { "x-tenant-id": tenant, "x-user-id": actor.userId, "x-role": "manager", "x-permissions": permissions },
+    });
+  const request = async (path: string, pagination = "") => {
+    const response = await get(path, pagination);
+    assert.equal(response.status, 200, path);
+    return (await response.json()).data;
+  };
+  const first = await request("/items", "&limit=2");
+  assert.deepEqual(first, {
+    items: [
+      { source: "entry", sourceId: "z", date: today, direction: "in", kind: "confirmed", amount: "5.00", currency: "BRL", description: null, partyName: null },
+      { source: "title", sourceId: "a", date: today, direction: "in", kind: "forecast", amount: "7.00", currency: "BRL", description: "Parcela", partyName: "Parte" },
+    ],
+    total: 3, totalAmount: "12.10", limit: 2, offset: 0,
+  });
+  const short = await request("/items", "&limit=2&offset=2");
+  assert.deepEqual(short, {
+    items: [{ source: "title", sourceId: "b", date: today, direction: "out", kind: "forecast", amount: "0.10", currency: "BRL", description: null, partyName: null }],
+    total: 3, totalAmount: "12.10", limit: 2, offset: 2,
+  });
+  assert.deepEqual(await request("/items", "&limit=2&offset=3"), { items: [], total: 3, totalAmount: "12.10", limit: 2, offset: 3 });
+  const series = await request("");
+  assert.deepEqual(series.totals, { confirmedIn: first.items[0].amount, confirmedOut: "0.00", forecastIn: first.items[1].amount, forecastOut: short.items[0].amount });
+  for (const permission of ["reports:read", "reports:money:read"]) {
+    assert.equal((await get("/items", "", permission)).status, 403);
+  }
+  for (const invalid of ["&limit=0", "&limit=201", "&offset=-1", "&offset=1000001"]) {
+    assert.equal((await get("/items", invalid)).status, 400);
+  }
+});

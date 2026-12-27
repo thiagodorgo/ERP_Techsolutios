@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m05-11-provider-reconciliation-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere no PostgreSQL a interseção dos filtros da fila de conciliação e a persistência da decisão sem alteração monetária."
+}

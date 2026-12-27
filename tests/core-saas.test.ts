@@ -128,6 +128,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "users:grant_organization_view",
   // B-LEG-M13-03 F2 (decisoes-dono.md:2631) — a mesma regra na tela Estoque em custódia.
   "screen:reports.stock",
+  "screen:patios.cash", // B-PAGINA-DO-CAIXA F2 (decisoes-dono.md:2834): a tela Caixa é da organização
   "authority_removals:read", // triagem: só o administrador da organização
   "authority_removals:receive",
   "payouts:read", // B-LEG-M05-01: repasse do pátio é da organização; a plataforma não recebe
@@ -174,6 +175,7 @@ test("mantem catalogo de permissoes integro", () => {
     "legacy_import:media_upload",
     "screen:patios:termos:imprimir",
     "legacy_import:run",
+    "screen:patios.cash", // B-PAGINA-DO-CAIXA F2
     "fiscal_documents:cancel",
     "fiscal_documents:refresh",
     "fiscal_documents:archive_rejected",

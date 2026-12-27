@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m08-08-reconciliation-db.test.ts",
+  "destination": "postgres",
+  "reason": "A reconciliação e a preservação das pendências são verificadas no alvo Prisma e no banco."
+}

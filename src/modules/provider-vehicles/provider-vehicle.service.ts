@@ -276,10 +276,28 @@ function isCleared(body: RawRecord, snake: string, camel: string): boolean {
 }
 
 function parseTransporterChange(body: RawRecord): string | null | undefined {
-  const value = body.transporterPartyId !== undefined ? body.transporterPartyId : body.transporter_party_id;
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  return parseRequiredUuid(value, "transporterPartyId");
+  const hasCamel = body.transporterPartyId !== undefined;
+  const hasSnake = body.transporter_party_id !== undefined;
+  if (!hasCamel && !hasSnake) return undefined;
+  const parseOne = (value: unknown): string | null => (value === null ? null : parseRequiredUuid(value, "transporterPartyId"));
+  // d1vinculoreboque-2712 (F3b, contrato de entrada): transporterPartyId e transporter_party_id são DOIS NOMES da
+  // MESMA instrução. Com as duas chaves presentes, só instruções equivalentes depois do parser habitual são aceitas;
+  // a divergente é recusada com 400 ANTES de persistir, e o vínculo atual permanece no cadastro. Campo ausente
+  // preserva o vínculo e null explícito continua removendo.
+  if (hasCamel && hasSnake) {
+    const camel = parseOne(body.transporterPartyId);
+    const snake = parseOne(body.transporter_party_id);
+    if (camel !== snake) {
+      throw new ProviderVehicleError(
+        400,
+        "PROVIDER_VEHICLE_INVALID",
+        "transporter_conflicting_fields",
+        "transporterPartyId e transporter_party_id são a mesma instrução e precisam trazer valores equivalentes.",
+      );
+    }
+    return camel;
+  }
+  return parseOne(hasCamel ? body.transporterPartyId : body.transporter_party_id);
 }
 
 function scopeReaderUnavailable(): ProviderVehicleError {
