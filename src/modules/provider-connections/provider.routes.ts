@@ -38,5 +38,14 @@ export function createProviderRouter() {
     res.set("Cache-Control", "no-store");
     await execute(req, res, 200, store => store.rotate(readRouteParam(req.params.connectionId), req.body ?? {}));
   }));
+  router.post("/provider-connections/:connectionId/activate", handleAsyncRoute(async (req, res) => {
+    await execute(req, res, 200, store => store.activate(readRouteParam(req.params.connectionId)));
+  }));
+  router.post("/provider-connections/:connectionId/default", handleAsyncRoute(async (req, res) => {
+    await execute(req, res, 200, store => store.setDefault(readRouteParam(req.params.connectionId)));
+  }));
+  router.post("/provider-connections/:connectionId/retire", handleAsyncRoute(async (req, res) => {
+    await execute(req, res, 200, store => store.retire(readRouteParam(req.params.connectionId), req.body?.reason));
+  }));
   return router;
 }

@@ -2932,6 +2932,10 @@ A organização vem da sessão autenticada. O cadastro é da organização. As a
 - GET `/api/v1/provider-connections` exige `provider_connections:read` e retorna a lista com estado, ambiente e indicadores mascarados por tipo de credencial.
 - POST `/api/v1/provider-connections` exige `provider_connections:manage` e recebe `kind`, `provider`, `environment` e `label`. Retorna 201 com o rascunho.
 - PUT `/api/v1/provider-connections/:connectionId/credentials` exige `provider_connections:manage` e recebe `kind` e `value`. Retorna 200 com configuração, sufixo e data. Erros incluem 403 por autoridade insuficiente, 404 por conexão ausente, 422 por confirmação pendente ou entrada inválida e 503 por cofre indisponível.
+- POST `/api/v1/provider-connections/:connectionId/activate` ativa um rascunho com `api_token` vigente e legível. Responde 422 `credential_missing` sem token vigente, 422 `invalid_transition` fora de rascunho ou 503 `vault_unavailable` se o token não puder ser aberto.
+- POST `/api/v1/provider-connections/:connectionId/default` exige conexão ativa e troca o padrão do mesmo tipo e ambiente em uma transação. Responde 422 `connection_not_active` ou 409 `default_conflict` se outra operação ocupar o padrão ao mesmo tempo.
+- POST `/api/v1/provider-connections/:connectionId/retire` recebe `{ reason }`, registra o motivo na trilha, mantém as credenciais e retira o padrão sem promover outra conexão. Responde 422 `invalid_reason` se faltar um motivo em texto ou 422 `invalid_transition` para uma conexão já aposentada.
+- As três rotas POST de ciclo de vida exigem autoridade de gestão (`provider_connections:manage` ou gestor do grupo reconhecido), retornam 200 com `{ id, status, isDefault }` e usam 404 `connection_not_found` para identificador inválido, inexistente ou de outra organização. Ativação e padrão de pagamento em produção pela rota direta respondem 422 `second_confirmation_required`, inclusive para o gestor do grupo.
 
 ### Credenciais de consulta externa
 

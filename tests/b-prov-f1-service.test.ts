@@ -33,3 +33,15 @@ test("F1 recusa o cadastro sem cada campo exigido e não grava nada", async () =
     assert.equal((await repo.list("tenant-a")).length, 0, campo);
   }
 });
+
+test("G1 cadastro recusa chaves no rotulo sem criar a conexao", async () => {
+  const repo = new MemoryProviderConnectionRepository();
+  const service = new ProviderConnectionService(repo);
+  for (const secret of ["aB01_.-+/=$cdEF23456", "sk_", "rk_x", "pk_x", "whsec_x", "$aact_x", "APP_USR-x"]) {
+    await assert.rejects(
+      () => service.create("tenant-a", { kind: "payment", provider: "stripe", environment: "sandbox", label: "Conta (" + secret + ")" }),
+      { code: "invalid_label", message: "invalid_label", status: 422 },
+    );
+    assert.deepEqual(await repo.list("tenant-a"), []);
+  }
+});

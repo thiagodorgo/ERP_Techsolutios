@@ -2,16 +2,28 @@ import { isTenantAssignableRole } from "../core-saas/permissions/catalog.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls, setIdentityRlsContext } from "../../database/rls.js";
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
-import { EnvVaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
+import { databaseErrorCodes } from "../../database/transient-db-error.js";
+import { EnvVaultKeyProvider, keyForVersion } from "../subscription-billing/vault/vault-keys.js";
 import { env } from "../../config/env.js";
+import { isProtectedLifecycleChange } from "./provider-change-policy.js";
 import { credentialView } from "./provider-connections.dto.js";
+import { openProviderCredential } from "./provider-connections.vault.js";
 import { prepareCredential, rejectWrite } from "./credential-write.js";
 import type { ProviderConnection } from "./provider-connections.repository.js";
 import { ProviderConnectionService } from "./provider-connections.service.js";
+import { containsLikelyProviderKey } from "./provider-key-text.js";
 
 type Actor = { tenantId: string; userId: string; roles: readonly string[]; permissions: readonly string[] };
 type Tx = Prisma.TransactionClient;
 type Live = { id: string; kind: string; last4: string | null; createdAt: Date };
+type LockedConnection = ProviderConnection & { isDefault: boolean };
+type SealedApiToken = {
+  id: string;
+  ciphertext: Uint8Array;
+  iv: Uint8Array;
+  authTag: Uint8Array;
+  keyVersion: number;
+};
 
 async function manager(tx: Tx, actor: Actor) {
   const day = new Date(todayBusinessDate(new Date()));
@@ -67,11 +79,11 @@ export class ProviderStore {
     });
   }
 
-  private async audit(tx: Tx, id: string, action: string) {
+  private async audit(tx: Tx, id: string, action: string, reason?: string) {
     await tx.auditLog.create({ data: {
       tenant_id: this.actor.tenantId, actor_user_id: this.actor.userId,
       entity: "provider_connection", entity_id: id, action,
-      metadata: { action, connectionId: id, actorRoles: [...this.actor.roles] },
+      metadata: { action, connectionId: id, actorRoles: [...this.actor.roles], ...(reason === undefined ? {} : { reason }) },
     } });
   }
 
@@ -106,14 +118,106 @@ export class ProviderStore {
     });
   }
 
+  private async lockConnection(tx: Tx, id: string): Promise<LockedConnection> {
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) rejectWrite("connection_not_found", 404);
+    const [row] = await tx.$queryRaw<LockedConnection[]>`
+      SELECT id,tenant_id AS "tenantId",kind,provider,environment,label,status,is_default AS "isDefault"
+      FROM provider_connections WHERE tenant_id = ${this.actor.tenantId}::uuid AND id = ${id}::uuid FOR UPDATE`;
+    if (!row) rejectWrite("connection_not_found", 404);
+    return row;
+  }
+
+  activate(id: string) {
+    const { tenantId, userId } = this.actor;
+    return this.run("provider_connections:manage", async tx => {
+      const row = await this.lockConnection(tx, id);
+      if (row.status === "retired") rejectWrite("invalid_transition");
+      if (row.status === "active") rejectWrite("invalid_transition");
+      if (isProtectedLifecycleChange({ ...row, operation: "activate" })) rejectWrite("second_confirmation_required");
+
+      const kind = "api_token";
+      const [credential] = await tx.$queryRaw<SealedApiToken[]>`
+        SELECT id,ciphertext,iv,auth_tag AS "authTag",key_version AS "keyVersion"
+        FROM provider_connection_credentials WHERE tenant_id = ${tenantId}::uuid
+        AND connection_id = ${row.id}::uuid AND kind = ${kind} AND revoked_at IS NULL`;
+      if (!credential) rejectWrite("credential_missing");
+      const key = keyForVersion(this.keys, credential.keyVersion);
+      if (!key) rejectWrite("vault_unavailable", 503);
+      try {
+        openProviderCredential({
+          ciphertext: Buffer.from(credential.ciphertext), iv: Buffer.from(credential.iv),
+          authTag: Buffer.from(credential.authTag), keyVersion: credential.keyVersion,
+        }, key, { tenantId, connectionId: row.id, kind, rowId: credential.id });
+      } catch {
+        rejectWrite("vault_unavailable", 503);
+      }
+
+      await tx.$executeRaw`UPDATE provider_connections SET status = 'active',
+        activated_by = ${userId}::uuid, activated_at = now(), updated_at = now()
+        WHERE tenant_id = ${tenantId}::uuid AND id = ${row.id}::uuid`;
+      await this.audit(tx, row.id, "provider_connection.activated");
+      return { id: row.id, status: "active", isDefault: false };
+    });
+  }
+
+  async setDefault(id: string) {
+    const { tenantId } = this.actor;
+    try {
+      return await this.run("provider_connections:manage", async tx => {
+        const row = await this.lockConnection(tx, id);
+        if (row.status !== "active") rejectWrite("connection_not_active");
+        if (isProtectedLifecycleChange({ ...row, operation: "default" })) rejectWrite("second_confirmation_required");
+        if (row.isDefault) return { id: row.id, status: row.status, isDefault: true };
+
+        await tx.$executeRaw`UPDATE provider_connections SET is_default = false, updated_at = now()
+          WHERE tenant_id = ${tenantId}::uuid AND kind = ${row.kind} AND environment = ${row.environment} AND is_default`;
+
+        // O adaptador Prisma retém os campos da violação 23505, mas não o nome do índice.
+        // O PostgreSQL distingue o índice pelo diagnóstico estruturado antes de devolver o SQLSTATE.
+        await tx.$executeRaw`SELECT set_config('app.provider_default_target', ${row.id}, true)`;
+        await tx.$executeRaw`DO $provider_default$
+          DECLARE conflict_index text;
+          BEGIN
+            UPDATE provider_connections SET is_default = true, updated_at = now()
+            WHERE tenant_id = current_setting('app.current_tenant_id')::uuid
+              AND id = current_setting('app.provider_default_target')::uuid;
+          EXCEPTION WHEN unique_violation THEN
+            GET STACKED DIAGNOSTICS conflict_index = CONSTRAINT_NAME;
+            IF conflict_index = 'provider_connections_default_key' THEN
+              RAISE EXCEPTION USING ERRCODE = 'PPC01', MESSAGE = 'default_conflict';
+            END IF;
+            RAISE;
+          END;
+        $provider_default$`;
+        await this.audit(tx, row.id, "provider_connection.default_changed");
+        return { id: row.id, status: row.status, isDefault: true };
+      });
+    } catch (error) {
+      if (databaseErrorCodes(error).includes("PPC01")) rejectWrite("default_conflict", 409);
+      throw error;
+    }
+  }
+
+  retire(id: string, inputReason: unknown) {
+    const { tenantId, userId } = this.actor;
+    return this.run("provider_connections:manage", async tx => {
+      const row = await this.lockConnection(tx, id);
+      if (row.status === "retired") rejectWrite("invalid_transition");
+      const reason = typeof inputReason === "string" ? inputReason.trim() : "";
+      if (!reason || containsLikelyProviderKey(reason)) rejectWrite("invalid_reason");
+
+      await tx.$executeRaw`UPDATE provider_connections SET status = 'retired', is_default = false,
+        retired_by = ${userId}::uuid, retired_at = now(), updated_at = now()
+        WHERE tenant_id = ${tenantId}::uuid AND id = ${row.id}::uuid`;
+      await this.audit(tx, row.id, "provider_connection.retired", reason);
+      return { id: row.id, status: "retired", isDefault: false };
+    });
+  }
+
   rotate(id: string, input: { kind: unknown; value: unknown }) {
     const { tenantId, userId } = this.actor;
     return this.run("provider_connections:manage", async tx => {
-      if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) rejectWrite("connection_not_found", 404);
-      const [row] = await tx.$queryRaw<ProviderConnection[]>`
-        SELECT id,tenant_id AS "tenantId",kind,provider,environment,label,status FROM provider_connections
-        WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR UPDATE`;
-      if (!row) rejectWrite("connection_not_found", 404);
+      const row = await this.lockConnection(tx, id);
       if (input.kind !== "api_token" && input.kind !== "webhook_secret") rejectWrite("invalid_credential");
       const [old] = await tx.$queryRaw<Live[]>`
         SELECT id FROM provider_connection_credentials WHERE tenant_id = ${tenantId}::uuid

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-prov-f2-lifecycle-db.test.ts",
+  "destination": "postgres",
+  "reason": "O ciclo de vida depende de RLS e permissões persistidas, de transações de troca do padrão e de restrições do PostgreSQL."
+}
