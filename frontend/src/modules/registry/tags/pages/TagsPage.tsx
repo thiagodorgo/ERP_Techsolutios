@@ -1,12 +1,13 @@
 import { CheckCircle2, CircleOff, FileText, Palette, Pencil, Plus } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -74,20 +75,14 @@ export function TagsPage() {
     [activeContext, session?.accessToken],
   );
 
-  // O hook troca a lista por vazia quando a consulta falha: a tela guarda a última resposta boa, presa à
-  // organização e filial ativas, para mostrar "dados desatualizados" em vez de apagar o que o operador via.
   const scope = `${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`;
-  const failed = source === "fallback";
-  const lastGood = useRef<{ scope: string; items: readonly TagItem[]; total: number; at: string } | null>(null);
-  const seen = useRef<readonly TagItem[]>(items);
-  if (seen.current !== items) {
-    seen.current = items;
-    if (!failed) lastGood.current = { scope, items, total: pagination.total, at: new Date().toISOString() };
-  }
-  const kept = failed && lastGood.current?.scope === scope && lastGood.current.items.length > 0 ? lastGood.current : null;
-  const rows = kept ? kept.items : items;
-  const total = kept ? kept.total : pagination.total;
-  const unavailable = failed && !kept;
+  // Última resposta boa + registro recém-salvo, para mostrar "dados desatualizados" sem voltar ao valor velho.
+  const { rows, total, kept, unavailable, applySaved } = useKeptList<TagItem>({
+    items,
+    total: pagination.total,
+    failed: source === "fallback",
+    scope,
+  });
   const windowNote = total > rows.length ? `nos primeiros ${rows.length}` : undefined;
 
   const baseItems = useMemo(() => (filter ? rows.filter(CARD_FILTERS[filter].test) : rows), [filter, rows]);
@@ -264,7 +259,8 @@ export function TagsPage() {
           tag={editing}
           context={context}
           onClose={closeModal}
-          onSaved={() => {
+          onSaved={(saved) => {
+            applySaved(saved);
             closeModal();
             void refresh();
           }}

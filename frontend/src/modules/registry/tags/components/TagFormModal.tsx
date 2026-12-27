@@ -2,6 +2,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
+import { changedFields } from "../../../../services/api/changedFields";
 import { ApiError } from "../../../../services/api/client";
 import { normalizeHexColor, validateTag } from "../tags.adapter";
 import { createTag, updateTag } from "../tags.service";
@@ -81,7 +82,13 @@ export function TagFormModal({
     setSaving(true);
     try {
       if (isEdit && tag) {
-        const updated = await updateTag(context, tag.id, { ...payload, isActive });
+        const before = {
+          name: tag.name,
+          color: normalizeHexColor(tag.color ?? "") ?? undefined,
+          description: tag.description ?? undefined,
+          isActive: tag.isActive,
+        };
+        const updated = await updateTag(context, tag.id, changedFields(before, { ...payload, isActive }));
         onSaved(updated ?? undefined);
       } else {
         const created = await createTag(context, payload);

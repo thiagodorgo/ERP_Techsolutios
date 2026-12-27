@@ -349,3 +349,65 @@ test("pontos de interesse: o gráfico por categoria filtra a lista", async () =>
     await view.unmount();
   }
 });
+
+// G1 — gravação confirmada + falha ao recarregar a lista: a edição seguinte parte do registro devolvido ao salvar.
+const EDITS = [
+  { screen: SCREENS[0], prefix: "tag", other: "description", value: "Segunda edição" },
+  { screen: SCREENS[1], prefix: "city", other: "uf", value: "MG" },
+  { screen: SCREENS[2], prefix: "poi", other: "category", value: "Pátio" },
+] as const;
+
+for (const { screen, prefix, other, value } of EDITS) {
+  test(`${screen.label}: a segunda edição preserva a primeira depois da falha de listagem`, async () => {
+    const view = await mount(screen);
+    const listFetch = globalThis.fetch;
+    const persisted: Record<string, unknown> = { ...screen.data[0] };
+    const patches: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== "PATCH") return listFetch(input, init);
+      const patch = JSON.parse(String(init.body)) as Record<string, unknown>;
+      patches.push(patch);
+      Object.assign(persisted, patch);
+      view.server.mode = "fail";
+      return json(200, { data: persisted });
+    }) as typeof fetch;
+
+    const form = () => elements(view.container, (el) => el.localName === "form" && typeof propsOf(el).onSubmit === "function")[0];
+    async function edit(change: () => void) {
+      await press(buttons(details(view.container)[0], "Editar")[0]);
+      await act(async () => change());
+      await act(async () => (propsOf(form()).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+      await settle();
+    }
+    const type = (field: string, next: string) => () => {
+      const input = elements(view.container, (el) => el.getAttribute("id") === `${prefix}-field-${field}`)[0];
+      (propsOf(input).onChange as (event: unknown) => void)({ target: { value: next } });
+    };
+
+    try {
+      const row = () => rows(view.container).find((el) => text(el).includes("Revisada"));
+      await press(rows(view.container).find((el) => text(el).includes(screen.data[0].name)));
+      await edit(type("name", "Revisada"));
+      assert.equal(state(view.container, "stale").length, 1);
+      assert.ok(row(), "a lista passa a mostrar o registro devolvido ao salvar");
+      await edit(type(other, value));
+      assert.equal(patches.length, 2);
+      assert.equal(persisted.name, "Revisada", "a segunda edição só alterou outro campo");
+      assert.deepEqual(patches, [{ name: "Revisada" }, { [other]: value }], "o PATCH leva só o que mudou");
+      assert.match(text(row()!) + text(details(view.container)[0]), new RegExp(value));
+
+      // Ligar/desligar a situação segue a mesma regra (cidade deixa de ser atendida e sai da lista).
+      await edit(() => {
+        const box = elements(form(), (el) => el.localName === "input" && (propsOf(el).type as string) === "checkbox")[0];
+        (propsOf(box).onChange as (event: unknown) => void)({ target: { checked: false } });
+      });
+      assert.equal(Object.keys(patches[2]).join(), "isActive" in persisted && prefix !== "city" ? "isActive" : "isAttended");
+      assert.equal(persisted.name, "Revisada");
+      if (prefix === "city") assert.equal(row(), undefined);
+      else assert.match(text(row()!), /Inativ/);
+    } finally {
+      globalThis.fetch = listFetch;
+      await view.unmount();
+    }
+  });
+}

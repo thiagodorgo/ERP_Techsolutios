@@ -2,6 +2,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { changedFields } from "../../../../services/api/changedFields";
 import { ApiError } from "../../../../services/api/client";
 import { validateCity } from "../cities.adapter";
 import { createCity, updateCity } from "../cities.service";
@@ -74,7 +75,8 @@ export function CityFormModal({
     setSaving(true);
     try {
       if (isEdit && city) {
-        const updated = await updateCity(context, city.id, { name: payload.name, uf: payload.uf, isAttended });
+        const before = { name: city.name, uf: city.uf || undefined, isAttended: city.isAttended };
+        const updated = await updateCity(context, city.id, changedFields(before, { name: payload.name, uf: payload.uf, isAttended }));
         onSaved(updated ?? undefined);
       } else {
         const created = await createCity(context, payload);
