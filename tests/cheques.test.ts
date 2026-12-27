@@ -25,6 +25,7 @@ import {
   type ChequeActorContext,
 } from "../src/modules/cheques/index.js";
 import { expectChequeLedgerCoherent } from "./helpers/financial-ledger.js";
+import { getMemoryChequeRepositoryForTests } from "../src/modules/cheques/cheque.service.js";
 
 // B-O6R-02 ciclo 3 · C1 (P6) — CAPTURA LIQUIDADA: a tentativa de ataque NUNCA rejeita a promessa do
 // teste. `assert.rejects` aborta o caso no instante da recusa, e foi assim que o ciclo 2 se enganou:
@@ -93,6 +94,28 @@ function setup() {
     entries: createMemoryFinancialEntryService(),
   };
 }
+
+test("cheque histórico sem liquidação explícita aceita edição, compensação e devolução", async () => {
+  const { cheques, accounts, entries } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const legacy = await getMemoryChequeRepositoryForTests().create({
+    tenantId: ctx.tenantId, accountId: account.id, chequeNumber: "500",
+    direction: "received", bank: "001", amount: 100, currency: "BRL",
+  });
+
+  const edited = await cheques.update(ctx, legacy.id, { notes: "Registro histórico" });
+  assert.equal(edited.notes, "Registro histórico");
+  assert.equal(toChequeDto(edited).isSight, null);
+  assert.equal(toChequeDto(edited).dueDate, null);
+  await cheques.deposit(ctx, legacy.id);
+  const cleared = await cheques.clear(ctx, legacy.id);
+  assert.equal(cleared.status, "cleared");
+  assert.equal((await entries.balance(ctx, account.id)).balance, 100);
+  const bounced = await cheques.bounce(ctx, legacy.id, { reason: "Sem fundos" });
+  assert.equal(bounced.status, "bounced");
+  assert.equal((await entries.balance(ctx, account.id)).balance, 0);
+});
 
 async function activeAccount(
   accounts: ReturnType<typeof createMemoryFinancialAccountService>,
