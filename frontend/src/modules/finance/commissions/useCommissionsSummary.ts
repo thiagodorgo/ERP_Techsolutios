@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { createLatestRequestGate } from "../../../hooks/latestRequestGate";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { fetchCommissionSummary } from "./commissions.service";
@@ -22,6 +23,7 @@ export function useCommissionsSummary(
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const gate = useRef(createLatestRequestGate()).current;
 
   const context = useMemo(
     () => ({
@@ -39,6 +41,7 @@ export function useCommissionsSummary(
   const refresh = useCallback(async (background = false) => {
     if (!activeContext || !scope) return;
 
+    const ticket = gate.begin();
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
@@ -47,11 +50,13 @@ export function useCommissionsSummary(
       to: to || undefined,
       payeeId: payeeId || undefined,
     });
+    // Resposta de um filtro anterior: descartada. O "carregando" só termina com a leitura atual.
+    if (!gate.isLatest(ticket)) return;
     setData(next);
     if (next.source === "fallback") setError(next.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
-  }, [activeContext, context, scope, from, to, payeeId]);
+  }, [activeContext, context, gate, scope, from, to, payeeId]);
 
   useEffect(() => {
     void refresh();

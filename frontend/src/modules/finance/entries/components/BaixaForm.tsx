@@ -284,7 +284,7 @@ export function BaixaForm({
           </button>
         </div>
         {unlinking ? (
-          <DesvincularChequeModal cheque={unlinking} onClose={() => setUnlinking(null)} onConfirm={(justification) => confirmUnlink(unlinking, justification)} />
+          <DesvincularChequeModal key={unlinking.id} cheque={unlinking} onClose={() => setUnlinking(null)} onConfirm={(justification) => confirmUnlink(unlinking, justification)} />
         ) : null}
       </div>
     );

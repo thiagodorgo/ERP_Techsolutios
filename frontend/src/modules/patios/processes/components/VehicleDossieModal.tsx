@@ -815,7 +815,7 @@ export function VehicleDossieModal({
       />
 
       {dialog?.kind === "reopen" && canReopenChecklist ? (
-        <ChecklistReopenDialog runs={checklistRuns} initialRunId={dialog.runId} onClose={() => setDialog(null)} onSubmit={submitReopen} />
+        <ChecklistReopenDialog key={[processId, dialog.runId ?? ""].join(":")} runs={checklistRuns} initialRunId={dialog.runId} onClose={() => setDialog(null)} onSubmit={submitReopen} />
       ) : null}
 
       {dialog?.kind === "correct" && canCorrectInspection && currentInspectionVersion ? (
@@ -833,6 +833,7 @@ export function VehicleDossieModal({
       {/* Irmã da vista e presa ao veículo para o qual foi aberta: a vista troca tudo por um aviso quando a releitura falha, e a janela com o texto fica. */}
       {reception ? (
         <RecepcaoDialog
+          key={reception.processId}
           processId={reception.processId}
           vehicleLabel={reception.label}
           vehicleDetail={reception.detail}

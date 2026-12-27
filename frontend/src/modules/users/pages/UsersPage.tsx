@@ -1,5 +1,5 @@
 import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
@@ -260,14 +260,16 @@ export function UsersPage() {
   const [pendingToggle, setPendingToggle] = useState<User | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Cada abertura da senha provisória e do acesso a outro login ganha um número: é a chave da janela (nunca o e-mail nem a senha).
+  const windowOpenings = useRef(0);
   // B-APP-ORG-2S (S3) — a provisória da criação vive SÓ aqui, até o diálogo fechar (plano 1.8.3 §2.3).
-  const [revealed, setRevealed] = useState<{ readonly userName: string; readonly temporaryPassword: string } | null>(null);
+  const [revealed, setRevealed] = useState<{ readonly opening: number; readonly userName: string; readonly temporaryPassword: string } | null>(null);
   // B-SENHA-CONVITE (F4) — o resultado do convite da criação e, se a pessoa pedir, o reenvio. Vale só na organização
   // em que o usuário foi criado.
   const [invited, setInvited] = useState<{ readonly tenantId?: string; readonly user: User; readonly status: Exclude<InvitationStatus, "disabled">; readonly resending: boolean } | null>(null);
   const invitation = invited && invited.tenantId === activeContext?.tenantId ? invited : null;
   // B-APP-ORG-2S (S3) — "Dar acesso a este login neste pátio", aberto pela recusa `email_in_group` da criação.
-  const [grantDraft, setGrantDraft] = useState<{ readonly email: string; readonly name: string } | null>(null);
+  const [grantDraft, setGrantDraft] = useState<{ readonly opening: number; readonly email: string; readonly name: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [viewTargetId, setViewTargetId] = useState<string | null>(null);
   const [workOrderTargetId, setWorkOrderTargetId] = useState<{ id: string; tenantId: string } | null>(null);
@@ -810,18 +812,19 @@ export function UsersPage() {
             closeModal();
             // B-SENHA-CONVITE (F4): a provisória só aparece com o envio desligado; nos demais resultados, o do convite.
             if (saved && invitationStatus && invitationStatus !== "disabled") setInvited({ tenantId: activeContext?.tenantId, user: saved, status: invitationStatus, resending: false });
-            else if (saved && temporaryPassword) setRevealed({ userName: saved.name, temporaryPassword });
+            else if (saved && temporaryPassword) setRevealed({ opening: ++windowOpenings.current, userName: saved.name, temporaryPassword });
             void refresh();
           }}
           onRequestAccessGrant={(draft) => {
             closeModal();
-            setGrantDraft(draft);
+            setGrantDraft({ ...draft, opening: ++windowOpenings.current });
           }}
         />
       ) : null}
 
       {grantDraft ? (
         <AccessGrantDialog
+          key={grantDraft.opening}
           email={grantDraft.email}
           initialName={grantDraft.name}
           context={context}
@@ -844,7 +847,7 @@ export function UsersPage() {
       ) : null}
       {invitation?.resending ? <ResendInvitationFlow user={invitation.user} context={context} onClose={() => setInvited(null)} /> : null}
 
-      {revealed ? <TemporaryPasswordDialog userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
+      {revealed ? <TemporaryPasswordDialog key={revealed.opening} userName={revealed.userName} temporaryPassword={revealed.temporaryPassword} onClose={() => setRevealed(null)} /> : null}
 
       {workOrderTarget && activeContext && canManageWorkOrderGrant && rolesData.source === "api" ? (
         <WorkOrderCreateGrantDialog key={`${activeContext.tenantId}:${workOrderTarget.id}`} user={workOrderTarget} context={context}
