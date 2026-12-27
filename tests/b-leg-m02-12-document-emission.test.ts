@@ -419,7 +419,9 @@ async function withEmissionController(callback: (context: EmissionControllerCont
           body,
           // O ator é a Liberação com a tela de impressão concedida à pessoa: libera, vê o débito e quita. O valor do arremate
           // pede as duas últimas (canReadNonDebtMoney); quem só vê débito recebe vazio: tests/b-operador-ve-debitos.test.ts.
-          tenantContext: { tenantId, userId, roles: [], permissions: ["screen:patios:termos:imprimir", "release:process", "charging:read", "charging:settle"] },
+          // AJUSTE-PEQUENO B-LEG-M06-06: a emissão do compromisso agora exige parties:read_personal + reports:money:read
+          // (D-DONO-2712-TERMOS-LEILAO/E-03); a fixture do ator inclui as duas chaves para conservar os casos dos demais tipos.
+          tenantContext: { tenantId, userId, roles: [], permissions: ["screen:patios:termos:imprimir", "release:process", "charging:read", "charging:settle", "parties:read_personal", "reports:money:read"] },
         } as unknown as import("express").Request;
         const result = await controller.issueAndPrintDocument(request);
         return result as { status: number; data: { document: Record<string, any>; print: Record<string, any> } };

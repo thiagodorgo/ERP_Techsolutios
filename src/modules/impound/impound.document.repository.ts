@@ -12,6 +12,7 @@ import {
 
 import type {
   AuctionDocumentSubject,
+  CreateDocumentActAuditInput,
   CreateDocumentPrintInput,
   CreateImpoundDocumentInput,
   CreateImpoundDocumentVersionInput,
@@ -124,6 +125,10 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   private readonly judicialSubjects = new Map<string, JudicialReleaseDocumentSubject>();
   private readonly prints: ProcessDocumentPrintRecord[] = [];
   private readonly dataAccessLogs: CreatePersonalDataAccessLogInput[] = [];
+  // B-LEG-M06-06 — trilha do compromisso: autorizações de retirada por rodada (fonte (a)) e trilhas de ato
+  // sem vínculo a pessoa (fonte (b), audit_logs no Prisma).
+  private readonly pickupWinnerAuthorizations: { tenantId: string; processId: string; soldRound: number; winnerPartyId: string; authorizedAt: Date }[] = [];
+  private readonly actAuditLogs: CreateDocumentActAuditInput[] = [];
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     return this.processes.has(`${tenantId}:${processId}`);
@@ -200,12 +205,25 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.dataAccessLogs.push(input);
   }
 
+  // B-LEG-M06-06 — arrematante da autorização de retirada da MESMA rodada (a mais recente da cadeia).
+  async findCommitmentWinnerParty(tenantId: string, processId: string, soldRound: number): Promise<string | undefined> {
+    const match = this.pickupWinnerAuthorizations
+      .filter((row) => row.tenantId === tenantId && row.processId === processId && row.soldRound === soldRound)
+      .sort((left, right) => right.authorizedAt.getTime() - left.authorizedAt.getTime())[0];
+    return match?.winnerPartyId;
+  }
+
+  async createActAuditLog(input: CreateDocumentActAuditInput): Promise<void> {
+    this.actAuditLogs.push(input);
+  }
+
   async runInTransaction<T>(_tenantId: string, work: (tx: ImpoundDocumentTransaction) => Promise<T>): Promise<T> {
     // Escritas ficam privadas até o callback completar. Uma falha não deixa documento órfão,
     // e o descarte de uma transação não remove os dados de outra chamada concorrente.
     const documents: ImpoundProcessDocument[] = [];
     const prints: ProcessDocumentPrintRecord[] = [];
     const logs: CreatePersonalDataAccessLogInput[] = [];
+    const actLogs: CreateDocumentActAuditInput[] = [];
     let commitInspection: (() => void) | undefined;
     let commitLogo: (() => boolean) | undefined;
     const stageLogo = async (tenantId: string, branchId: string, attachmentId: string, key: BranchDocumentLogoRetention) => {
@@ -297,8 +315,19 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
         return { fields, sourceVersion: process.custodySeqHead };
       },
       createVersionedDocument: async (input) => { const row = createDocumentRecord(input); documents.push(row); return row; },
+      createDocumentVersion: async (input, nextVersion) => {
+        const row: ImpoundProcessDocument = {
+          id: randomUUID(), tenantId: input.tenantId, documentId: input.documentId, processId: input.processId,
+          documentType: input.documentType, title: input.title, version: nextVersion, reason: input.reason,
+          payload: input.payload, issuedBy: input.issuedBy, issuedAt: new Date(),
+        };
+        documents.push(row);
+        return row;
+      },
       createPrint: async (input) => { const row = createPrintRecord(input); prints.push(row); return row; },
       createPersonalDataAccessLog: async (input) => { logs.push(input); },
+      findCommitmentWinnerParty: (tenantId, processId, soldRound) => this.findCommitmentWinnerParty(tenantId, processId, soldRound),
+      createActAuditLog: async (input) => { actLogs.push(input); },
     });
     if (commitLogo && !commitLogo()) {
       const { ImpoundDocumentError } = await import("./impound.document.types.js");
@@ -309,6 +338,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.rows.push(...documents);
     this.prints.push(...prints);
     this.dataAccessLogs.push(...logs);
+    this.actAuditLogs.push(...actLogs);
     return result;
   }
 
@@ -322,6 +352,22 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
 
   countDataAccessLogsForTests(): number {
     return this.dataAccessLogs.length;
+  }
+
+  dataAccessLogEntriesForTests(): readonly CreatePersonalDataAccessLogInput[] {
+    return this.dataAccessLogs;
+  }
+
+  countActAuditLogsForTests(): number {
+    return this.actAuditLogs.length;
+  }
+
+  actAuditLogEntriesForTests(): readonly CreateDocumentActAuditInput[] {
+    return this.actAuditLogs;
+  }
+
+  registerPickupAuthorizationForTests(tenantId: string, processId: string, soldRound: number, winnerPartyId: string, authorizedAt: Date = new Date()): void {
+    this.pickupWinnerAuthorizations.push({ tenantId, processId, soldRound, winnerPartyId, authorizedAt });
   }
 
   registerProcessForTests(
@@ -364,6 +410,8 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.judicialSubjects.clear();
     this.prints.length = 0;
     this.dataAccessLogs.length = 0;
+    this.pickupWinnerAuthorizations.length = 0;
+    this.actAuditLogs.length = 0;
   }
 }
 

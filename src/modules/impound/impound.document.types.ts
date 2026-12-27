@@ -147,6 +147,18 @@ export type CreatePersonalDataAccessLogInput = {
   readonly purpose: string;
 };
 
+// B-LEG-M06-06 (06b) — trilha de ato do termo de compromisso SEM vínculo a pessoa (fonte (b) da decisão de
+// 27/12): linha em audit_logs com autor, processo, documento e motivo. §2.8: metadata só com ids opacos e o
+// motivo — nunca nome, documento pessoal ou valor.
+export type CreateDocumentActAuditInput = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly action: string;
+  readonly entity: string;
+  readonly entityId: string | null;
+  readonly metadata: Record<string, unknown>;
+};
+
 export type IssuedDocumentPrint = {
   readonly document: ImpoundProcessDocument;
   readonly print: ProcessDocumentPrintRecord;
@@ -172,8 +184,14 @@ export interface ImpoundDocumentTransaction {
     sourceVersion: number;
   }>;
   createVersionedDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument>;
+  createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument>;
   createPrint(input: CreateDocumentPrintInput): Promise<ProcessDocumentPrintRecord>;
   createPersonalDataAccessLog(input: CreatePersonalDataAccessLogInput): Promise<void>;
+  // B-LEG-M06-06 — leitura auditada do termo de compromisso na mesma transação da entrega: o arrematante
+  // vinculado por autorização de retirada da MESMA rodada do retrato (fonte (a)) e a trilha de ato sem
+  // vínculo a pessoa (fonte (b)). Falha de qualquer gravação aborta a transação: o conteúdo não sai.
+  findCommitmentWinnerParty(tenantId: string, processId: string, soldRound: number): Promise<string | undefined>;
+  createActAuditLog(input: CreateDocumentActAuditInput): Promise<void>;
 }
 
 export class ImpoundDocumentError extends Error {
