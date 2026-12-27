@@ -1989,12 +1989,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .map((suspension) => ({ from: suspension.startedAt, to: suspension.endedAt }));
   }
 
-  async clearLegacyFreeze(tenantId: string, processId: string): Promise<boolean> {
+  async clearLegacyFreeze(tenantId: string, processId: string, statusBeforeTransition?: ImpoundStatus): Promise<boolean> {
     const process = await this.findProcessById(tenantId, processId);
     if (!process) return false;
     if (!process.frozenAt) return false;
     if (!["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED"].includes(process.status)) return false;
-    const memoryLegacySuspensionOpened = this.openLegacySuspension(process);
+    const memoryLegacySuspensionOpened = this.openLegacySuspension({ ...process, status: statusBeforeTransition ?? process.status });
     void memoryLegacySuspensionOpened;
     this.processes.set(process.id, { ...process, frozenAt: undefined });
     return true;

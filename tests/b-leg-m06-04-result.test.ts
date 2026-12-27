@@ -524,6 +524,7 @@ test("T-N9-2: se a transição da retirada falha, mantém a suspensão de diári
     createdBy: who.userId, updatedBy: who.userId, createdAt: new Date(), updatedAt: new Date(),
   });
   const impound = getMemoryImpoundRepositoryForTests();
+  await impound.openDailySuspension(tenantId, ctx.processId, new Date(Date.now() - 86_400_000), "AUCTION");
   const before = await impound.listDailySuspensions(tenantId, ctx.processId);
   const state = await repository.getState(tenantId, ctx.processId);
   assert.equal(before.length, 1);
