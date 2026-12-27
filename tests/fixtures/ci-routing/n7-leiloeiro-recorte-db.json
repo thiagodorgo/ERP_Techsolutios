@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-leiloeiro-recorte-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere filial do pátio e filtro dos leiloeiros no PostgreSQL sob RLS."
+}

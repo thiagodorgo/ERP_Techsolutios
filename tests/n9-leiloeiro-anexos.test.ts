@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import type { AddressInfo } from "node:net";
+process.env.CORE_SAAS_PERSISTENCE = "memory";
+process.env.LOG_LEVEL = "silent";
+import { app } from "../src/app.js";
+import { getMemoryLetterCadastrosRepositoryForTests, resetLetterCadastrosRuntimeForTests } from "../src/modules/letter-cadastros/letter-cadastros.service.js";
+import { resetAttachmentRuntimeForTests } from "../src/modules/attachments/attachment.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
+import { PNG_BYTES } from "./helpers/upload-fixtures.js";
+
+for (const kind of ["official_authority_seal", "official_signatory_signature"] as const) {
+  test(`anexo ${kind}: leitura não autoriza escrita`, async () => {
+    resetLetterCadastrosRuntimeForTests(); resetAttachmentRuntimeForTests();
+    const tenantId = randomUUID(), org = randomUUID(), yardUser = randomUUID(), branchUser = randomUUID(), branchId = randomUUID();
+    const yard = await getMemoryYardRepositoryForTests().createYard({ tenantId, branchId, yardGroupId: randomUUID(), name: "Pátio", address: "Rua", timezone: "America/Sao_Paulo" });
+    const scopes = getMemoryUserAccessScopeStoreForTests();
+    for (const [userId, scopeType, resourceId] of [[org,"ORGANIZATION",null],[yardUser,"YARD",yard.id],[branchUser,"BRANCH",branchId]] as const)
+      await scopes.replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType, resourceId }] });
+    const repo = getMemoryLetterCadastrosRepositoryForTests();
+    const make = async (branch: string) => kind === "official_authority_seal"
+      ? repo.createSeal({ tenantId, branchId: branch, authorityUnitId: randomUUID(), roleTitle: "Autoridade", attachmentId: null, status: "ACTIVE", authorizedFrom: new Date(), authorizedUntil: null, actorUserId: org })
+      : repo.createSignatory({ tenantId, branchId: branch, authorityUnitId: null, signatoryRole: "AUTHORITY", documentType: "NOTIFICATION_LETTER", fullName: "Nome", position: "Cargo", registrationNumber: null, functionalCard: null, attachmentId: null, status: "ACTIVE", validFrom: new Date(), validUntil: new Date("2028-01-01"), actorUserId: org });
+    const global = await make(branchId), local = global;
+    const server = app.listen(0); await new Promise<void>(resolve => server.once("listening", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
+    const role = kind === "official_authority_seal" ? "manager" : "tenant_admin";
+    const headers = (userId: string) => ({ "x-tenant-id": tenantId, "x-user-id": userId, "x-roles": role });
+    const upload = (userId: string, entityId: string) => { const form = new FormData(); form.set("entity_type",kind); form.set("entity_id",entityId); form.set("file",new Blob([new Uint8Array(PNG_BYTES)],{type:"image/png"}),"imagem.png"); return fetch(`${base}/attachments`,{ method:"POST", headers:headers(userId), body:form }); };
+    try {
+      const initial = await upload(org, global.id); assert.equal(initial.status,201);
+      const id = (await initial.json() as {data:{id:string}}).data.id;
+      assert.equal((await upload(yardUser,global.id)).status,404);
+      assert.equal((await fetch(`${base}/attachments/${id}`,{method:"DELETE",headers:headers(yardUser)})).status,404);
+      assert.equal((await fetch(`${base}/attachments/${id}/download`,{headers:headers(yardUser)})).status,200);
+      assert.equal((await fetch(`${base}/attachments/${id}/download`,{headers:headers(org)})).status,200);
+      const own = await upload(branchUser,local.id); assert.equal(own.status,201);
+      const ownId = (await own.json() as {data:{id:string}}).data.id;
+      assert.equal((await fetch(`${base}/attachments/${ownId}`,{method:"DELETE",headers:headers(branchUser)})).status,204);
+      assert.equal((await fetch(`${base}/attachments/${id}`,{method:"DELETE",headers:headers(org)})).status,204);
+    } finally { await new Promise<void>((resolve,reject) => server.close(e => e ? reject(e) : resolve())); }
+  });
+}

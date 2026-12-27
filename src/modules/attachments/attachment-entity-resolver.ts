@@ -328,6 +328,10 @@ function buildDefaultResolver(userReach?: AttachmentUserReachReader): Attachment
       const service = await (await import("../letter-cadastros/letter-cadastros.service.js")).createDefaultLetterCadastrosService();
       return service.getSignatory(actor, entityId);
     }),
+    assertWritable: async (actor, entityId) => {
+      const service = await (await import("../letter-cadastros/letter-cadastros.service.js")).createDefaultLetterCadastrosService();
+      await service.assertSignatoryWritable(actor, entityId);
+    },
   });
   registry.set(OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE, {
     permRead: "impound:notify",
@@ -337,6 +341,10 @@ function buildDefaultResolver(userReach?: AttachmentUserReachReader): Attachment
       const service = await (await import("../letter-cadastros/letter-cadastros.service.js")).createDefaultLetterCadastrosService();
       return service.getSeal(actor, entityId);
     }),
+    assertWritable: async (actor, entityId) => {
+      const service = await (await import("../letter-cadastros/letter-cadastros.service.js")).createDefaultLetterCadastrosService();
+      await service.assertSealWritable(actor, entityId);
+    },
   });
 
   const presentationProof = (entityType: "impound_presentation" | "process_notification"): AttachmentEntityDescriptor => {

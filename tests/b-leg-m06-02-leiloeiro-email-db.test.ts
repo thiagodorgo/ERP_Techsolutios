@@ -1,3 +1,4 @@
+import { resolveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 // B-LEG-M06-02 · fatia L7 · T-P09 — CA-P09: e-mail do leiloeiro gravado pela ROTA e restrito.
 // Prova: grava com a trava da rota (impound:update), valida e normaliza o endereço,
 // o DTO devolve o e-mail SÓ para quem edita, quem só lê não vê o campo, outra organização
@@ -198,7 +199,7 @@ if (!connectionString) {
 
       // ---- App mínimo: sessão real (JWT) + rota de produção --------------------------
       const service = new LetterCadastrosService(
-        new PrismaLetterCadastrosRepository(role.client),
+        new PrismaLetterCadastrosRepository(role.client), undefined, async () => resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]),
       );
       const app = express();
       app.use(express.json());
