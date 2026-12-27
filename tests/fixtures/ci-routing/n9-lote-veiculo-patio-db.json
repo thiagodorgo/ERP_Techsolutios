@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-lote-veiculo-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "A propriedade depende da leitura atual do pátio e da transação de preparo no PostgreSQL."
+}

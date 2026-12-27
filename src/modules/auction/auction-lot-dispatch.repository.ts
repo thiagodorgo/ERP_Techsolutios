@@ -1,3 +1,4 @@
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { randomUUID } from "node:crypto";
 
 import type {
@@ -16,7 +17,7 @@ export interface AuctionLotDispatchRepository {
   findEvent(tenantId: string, eventId: string): Promise<{ readonly id: string; readonly branchId: string | null } | undefined>;
   findAuctioneer(tenantId: string, auctioneerId: string): Promise<DispatchAuctioneer | undefined>;
   createDispatch(input: AuctionLotDispatchCreateInput): Promise<AuctionLotDispatchCreateResult>;
-  listDispatches(tenantId: string, eventId: string): Promise<readonly AuctionLotDispatchListItem[]>;
+  listDispatches(tenantId: string, eventId: string, scope: EffectiveUserAccessScope): Promise<readonly AuctionLotDispatchListItem[]>;
   findDispatch(tenantId: string, eventId: string, dispatchId: string): Promise<AuctionLotDispatchRecord | undefined>;
   listAuthorizedCopyEmails(tenantId: string, branchId: string | null): Promise<readonly string[]>;
   createSendAttempt(input: AuctionLotSendAttemptInput): Promise<AuctionLotSendAttemptResult>;
@@ -53,7 +54,7 @@ export class InMemoryAuctionLotDispatchRepository implements AuctionLotDispatchR
     return { id };
   }
 
-  async listDispatches(tenantId: string, eventId: string): Promise<readonly AuctionLotDispatchListItem[]> {
+  async listDispatches(tenantId: string, eventId: string, _scope: EffectiveUserAccessScope): Promise<readonly AuctionLotDispatchListItem[]> {
     return [...this.dispatches.values()]
       .filter((dispatch) => dispatch.tenantId === tenantId && dispatch.eventId === eventId)
       .map(({ id, eventId: ev, auctioneerId, recipientEmail, status, itemCount, createdAt, updatedAt }) => ({
@@ -71,7 +72,7 @@ export class InMemoryAuctionLotDispatchRepository implements AuctionLotDispatchR
   async findDispatch(tenantId: string, eventId: string, dispatchId: string): Promise<AuctionLotDispatchRecord | undefined> {
     const row = this.dispatches.get(`${tenantId}:${dispatchId}`);
     if (!row || row.eventId !== eventId) return undefined;
-    return { ...row, tenantId, branchId: null, artifactRef: "memory-artifact", version: 1 };
+    return { ...row, tenantId, eventBranchId: null, vehicleYardIds: [], branchId: null, artifactRef: "memory-artifact", version: 1 };
   }
 
   async listAuthorizedCopyEmails(): Promise<readonly string[]> { return []; }

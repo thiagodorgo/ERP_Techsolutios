@@ -1,3 +1,5 @@
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+
 // B-LEG-M06-09 (F1) — contratos do envio de lote ao leiloeiro.
 // O ATOR mínimo é { tenantId, userId } (o resolveScope só precisa desses dois campos). A rota
 // injeta o ator canônico (AuctionActorContext, que é superset) e os testes DB injetam o par nu.
@@ -17,11 +19,12 @@ export function auctioneerNotFound(): AuctionError {
 
 export type AuctionLotDispatchCreateInput = {
   readonly tenantId: string;
-  readonly branchId: string | null; // snapshot congelado do pátio do evento (pode ser null)
+  readonly branchId: string | null; // snapshot da filial do evento
+  readonly scope: EffectiveUserAccessScope;
   readonly eventId: string;
   readonly auctioneerId: string;
   readonly auctioneerSnapshot: Pick<DispatchAuctioneer, "branchId" | "status">;
-  readonly recipientEmail: string; // email congelado do leiloeiro no momento da criação
+  readonly recipientEmail: string;
   readonly actorId: string; // userId que preparou/envia o dispatch (created_by/updated_by)
 };
 
@@ -38,11 +41,17 @@ export type AuctionLotDispatchListItem = {
   readonly itemCount: number;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+  readonly prepareError?: string;
 };
 
-export type AuctionLotDispatchRecord = AuctionLotDispatchListItem & {
-  readonly tenantId: string;
+export type ScopedAuctionLotDispatchListItem = AuctionLotDispatchListItem & {
   readonly branchId: string | null;
+  readonly vehicleYardIds: readonly (string | null)[];
+};
+
+export type AuctionLotDispatchRecord = ScopedAuctionLotDispatchListItem & {
+  readonly tenantId: string;
+  readonly eventBranchId: string | null;
   readonly branchName?: string | null;
   readonly eventName?: string;
   readonly recipientEmail: string;

@@ -612,12 +612,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-leg-m06-01c-p-auction-scope-db.test.ts",
   }, [
     "GET /impound-processes/auction-funnel",
-    "GET /auction-events/summary",
-    "GET /auction-events/:eventId/lots",
     "POST /auction-events/:eventId/publish",
     "POST /auction-events/:eventId/results",
     "POST /auction-events/:eventId/result-import",
-    "POST /auction-events/:eventId/lots/:lotId/withdraw",
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
@@ -868,13 +865,28 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["auction:manage", "impound:read"],
     evidence: null,
   }, [
-    "GET /auction-events",
     "POST /auction-events",
-    "GET /auction-events/:eventId",
     "PATCH /auction-events/:eventId",
     "POST /auction-events/:eventId/cancel",
+  ]),
+  ...area({
+    area: "eventos-de-leilao-por-alcance", class: "SEPARA", owner: null,
+    reach: ["auction:manage", "impound:read"],
+    evidence: "tests/n9-leilao-um-patio-db.test.ts",
+  }, [
+    "GET /auction-events",
+    "GET /auction-events/summary",
+    "GET /auction-events/:eventId",
+    "GET /auction-events/:eventId/lots",
     "GET /auction-events/:eventId/eligible",
     "POST /auction-events/:eventId/lots",
+  ]),
+  ...area({
+    area: "retirada-de-lote-por-alcance", class: "SEPARA", owner: null,
+    reach: ["auction:manage", "impound:transition"],
+    evidence: "tests/n9-leilao-um-patio-db.test.ts",
+  }, [
+    "POST /auction-events/:eventId/lots/:lotId/withdraw",
   ]),
   ...area({
     area: "financeiro", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",

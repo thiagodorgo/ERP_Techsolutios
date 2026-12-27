@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-leilao-um-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "Valida o alcance persistido do leilao e a releitura do patio sob a trava de inclusao em lote."
+}

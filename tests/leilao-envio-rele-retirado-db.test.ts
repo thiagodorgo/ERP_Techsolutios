@@ -36,6 +36,7 @@ const DOMAIN_TABLES = [
   "official_auctioneers",
   "auction_events",
   "impound_processes",
+  "yards",
   "jurisdiction_profiles",
   "branches",
 ] as const;
@@ -97,11 +98,12 @@ async function seedProfile(admin: PrismaClient, tenantId: string): Promise<strin
 }
 
 async function seedProcess(admin: PrismaClient, tenantId: string, profileId: string): Promise<string> {
+  const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua A" } });
   const rows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
-    `INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified,
+    `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified,
       unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
-     VALUES ($1::uuid, $2::uuid, 'Autoridade', true, 'Sem id', 'ACTIVE_CUSTODY', now(), 0, NULL) RETURNING id`,
-    tenantId, profileId,
+     VALUES ($1::uuid, $2::uuid, $3::uuid, 'Autoridade', true, 'Sem id', 'ACTIVE_CUSTODY', now(), 0, NULL) RETURNING id`,
+    tenantId, profileId, yard.id,
   );
   return rows[0].id;
 }

@@ -12,7 +12,8 @@ import {
 import { AuctionError } from "./auction.types.js";
 import { parseRequiredUuid } from "./auction.validators.js";
 import type { AuctionLotDispatchRepository } from "./auction-lot-dispatch.repository.js";
-import { auctioneerNotFound, type AuctionLotDispatchRecord } from "./auction-lot-dispatch.types.js";
+import { canAccessLotVehicles, lotDispatchNotFound } from "./auction-lot-dispatch.scope.js";
+import { auctioneerNotFound, type ScopedAuctionLotDispatchListItem } from "./auction-lot-dispatch.types.js";
 import { issueLotLink } from "./auction-lot-link.js";
 import { buildLotMail, type LotMail } from "./auction-lot-mailer.js";
 import { randomUUID } from "node:crypto";
@@ -26,8 +27,8 @@ type DispatchActor = {
 
 export const LOT_DISPATCH_AUDIT_KEYS = ["dispatchId", "eventId", "version", "status", "attemptNo"] as const;
 
-function assertDispatchInScope(scope: EffectiveUserAccessScope, dispatch: AuctionLotDispatchRecord): void {
-  if (!canAccessScopedResource(scope, { branchId: dispatch.branchId })) {
+function assertDispatchInScope(scope: EffectiveUserAccessScope, dispatch: ScopedAuctionLotDispatchListItem): void {
+  if (!canAccessScopedResource(scope, { branchId: dispatch.branchId }) || !canAccessLotVehicles(scope, dispatch.vehicleYardIds)) {
     throw new AuctionError(404, "AUCTION_LOT_DISPATCH_NOT_FOUND", "lot_dispatch_not_found", "Lot dispatch was not found.");
   }
 }
@@ -83,6 +84,7 @@ export class AuctionLotDispatchService {
       return await this.repository.createDispatch({
         tenantId: actor.tenantId,
         branchId: event.branchId,
+        scope,
         eventId: id,
         auctioneerId,
         auctioneerSnapshot: { branchId: auctioneer.branchId, status: auctioneer.status },
@@ -111,7 +113,7 @@ export class AuctionLotDispatchService {
       throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     }
 
-    return this.repository.listDispatches(actor.tenantId, id);
+    return this.repository.listDispatches(actor.tenantId, id, scope);
   }
 
   async send(actor: DispatchActor, eventId: string, dispatchId: string, body: Record<string, unknown> = {}, resend = false): Promise<{
@@ -126,7 +128,7 @@ export class AuctionLotDispatchService {
     const parsedDispatchId = parseRequiredUuid(dispatchId, "dispatchId");
     const scope = await this.resolveScope(actor);
     const dispatch = await this.repository.findDispatch(actor.tenantId, parsedEventId, parsedDispatchId);
-    if (!dispatch) throw new AuctionError(404, "AUCTION_LOT_DISPATCH_NOT_FOUND", "lot_dispatch_not_found", "Lot dispatch was not found.");
+    if (!dispatch || !canAccessScopedResource(scope, { branchId: dispatch.eventBranchId })) throw lotDispatchNotFound();
     assertDispatchInScope(scope, dispatch);
     if (!dispatch.artifactRef) throw new AuctionError(409, "LOT_DISPATCH_NOT_READY", "lot_dispatch_not_ready", "Lot package is not ready.");
 

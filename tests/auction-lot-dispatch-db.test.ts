@@ -36,6 +36,7 @@ const DOMAIN_TABLES = [
   "official_auctioneers",
   "auction_events",
   "impound_processes",
+  "yards",
   "jurisdiction_profiles",
   "branches",
 ] as const;
@@ -97,11 +98,12 @@ async function seedProfile(admin: PrismaClient, tenantId: string): Promise<strin
 }
 
 async function seedProcess(admin: PrismaClient, tenantId: string, profileId: string): Promise<string> {
+  const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua A" } });
   const rows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
-    `INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified,
+    `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified,
       unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
-     VALUES ($1::uuid, $2::uuid, 'Autoridade', true, 'Sem id', 'ACTIVE_CUSTODY', now(), 0, NULL) RETURNING id`,
-    tenantId, profileId,
+     VALUES ($1::uuid, $2::uuid, $3::uuid, 'Autoridade', true, 'Sem id', 'ACTIVE_CUSTODY', now(), 0, NULL) RETURNING id`,
+    tenantId, profileId, yard.id,
   );
   return rows[0].id;
 }
@@ -425,11 +427,13 @@ test("dispatch só fica READY com artefato verificado", async () => {
     await seedLot(admin, org.tenantId, eventId, processId, org.userId, "0001");
     const auctioneerId = await seedAuctioneer(admin, org.tenantId, org.userId, "Leiloeiro preparo", "prepare@test.invalid");
     const repository = new PrismaAuctionLotDispatchRepository(role.client);
-    const created = await repository.createDispatch({
-      tenantId: org.tenantId, branchId: null, eventId, auctioneerId,
-      auctioneerSnapshot: { branchId: null, status: "ACTIVE" },
-      recipientEmail: "prepare@test.invalid", actorId: org.userId,
+    await admin.userAccessScope.create({
+      data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "ORGANIZATION", created_by: org.userId, updated_by: org.userId },
     });
+    const service = new AuctionLotDispatchService(repository, {
+      listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+    });
+    const created = await service.create({ tenantId: org.tenantId, userId: org.userId }, eventId, { auctioneer_id: auctioneerId });
     let storedBytes = 0;
     const failingStore = {
       retention: "permanent" as const,

@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { RoleRepository } from "../core-saas/repositories/role.repository.js";
@@ -37,6 +37,16 @@ function rethrowActiveDispatchConflict(error: unknown): never {
   }
   throw error;
 }
+
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessLotVehicles, lotDispatchNotFound } from "./auction-lot-dispatch.scope.js";
+
+const dispatchVehicleRows = Prisma.sql`
+  FROM auction_lot_dispatch_items i
+  LEFT JOIN auction_lots l ON l.tenant_id=i.tenant_id AND l.id=i.lot_id AND l.event_id=d.event_id
+  LEFT JOIN impound_processes p ON p.tenant_id=l.tenant_id AND p.id=l.process_id
+  WHERE i.tenant_id=d.tenant_id AND i.dispatch_id=d.id
+`;
 
 // B-LEG-M06-09 (F1) — implementação Prisma do repositório de dispatch.
 // Todos os acessos rodam dentro de `withTenantRls` (GUC `app.current_tenant_id` setado ANTES de
@@ -105,6 +115,17 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
         throw new AuctionError(409, "AUCTION_CONFLICT", "lot_without_vehicles", "The event has no active lots.");
       }
 
+      const vehicles = await tx.$queryRaw<Array<{ yard_id: string | null }>>`
+        SELECT p.yard_id::text FROM auction_lot_dispatch_items i
+        JOIN auction_lots l ON l.tenant_id=i.tenant_id AND l.id=i.lot_id
+        JOIN impound_processes p ON p.tenant_id=l.tenant_id AND p.id=l.process_id
+        WHERE i.tenant_id=${input.tenantId}::uuid AND i.dispatch_id=${dispatchId}::uuid
+        ORDER BY p.id FOR SHARE OF p, l
+      `;
+      if (vehicles.length !== itemCount || !canAccessLotVehicles(input.scope, vehicles.map(row => row.yard_id))) {
+        throw lotDispatchNotFound();
+      }
+
       await tx.$executeRaw`
         INSERT INTO auction_lot_dispatch_outboxes (tenant_id, dispatch_id, idempotency_key, event_type)
         VALUES (${input.tenantId}::uuid, ${dispatchId}::uuid, ${`${dispatchId}:created`}, 'auction.lot_dispatch.created')
@@ -114,21 +135,33 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
     }).catch(rethrowActiveDispatchConflict);
   }
 
-  async listDispatches(tenantId: string, eventId: string): Promise<readonly AuctionLotDispatchListItem[]> {
+  async listDispatches(tenantId: string, eventId: string, scope: EffectiveUserAccessScope): Promise<readonly AuctionLotDispatchListItem[]> {
+    const scopeFilter = scope.organizationWide ? Prisma.empty : Prisma.sql`
+      AND d.branch_id = ANY(${[...scope.branchIds]}::uuid[])
+      AND NOT EXISTS (
+        SELECT 1 ${dispatchVehicleRows}
+          AND (p.yard_id IS NULL OR NOT (p.yard_id = ANY(${[...scope.yardIds]}::uuid[])))
+      )
+    `;
     return withTenantRls(this.client, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<
-        Array<{ id: string; event_id: string; auctioneer_id: string; recipient_email: string; status: string; item_count: number; created_at: Date; updated_at: Date }>
+        Array<{ id: string; event_id: string; auctioneer_id: string; recipient_email: string; status: string; item_count: number; prepare_error: string | null; created_at: Date; updated_at: Date }>
       >`
         SELECT d.id::text AS id,
                d.event_id::text AS event_id,
                d.auctioneer_id::text AS auctioneer_id,
                d.recipient_email AS recipient_email,
                d.status AS status,
-               (SELECT count(*)::int FROM auction_lot_dispatch_items i WHERE i.dispatch_id = d.id) AS item_count,
+               (SELECT count(*)::int FROM auction_lot_dispatch_items i WHERE i.tenant_id=d.tenant_id AND i.dispatch_id=d.id) AS item_count,
+               (SELECT o.payload->>'prepare_error' FROM auction_lot_dispatch_outboxes o
+                 WHERE o.tenant_id=d.tenant_id AND o.dispatch_id=d.id
+                   AND o.event_type='auction.lot_dispatch.created' AND o.status='FAILED'
+                 LIMIT 1) AS prepare_error,
                d.created_at AS created_at,
                d.updated_at AS updated_at
         FROM auction_lot_dispatches d
         WHERE d.tenant_id = ${tenantId}::uuid AND d.event_id = ${eventId}::uuid
+          ${scopeFilter}
         ORDER BY d.created_at DESC
       `;
       return rows.map((row) => ({
@@ -138,6 +171,7 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
         recipientEmail: row.recipient_email,
         status: row.status,
         itemCount: row.item_count,
+        ...(row.prepare_error ? { prepareError: row.prepare_error } : {}),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       }));
@@ -148,13 +182,15 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
     return withTenantRls(this.client, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<Array<{
         id: string; tenant_id: string; branch_id: string | null; branch_name: string | null;
-        event_id: string; event_name: string; auctioneer_id: string;
+        event_id: string; event_name: string; event_branch_id: string | null; auctioneer_id: string;
+        vehicle_yard_ids: (string | null)[];
         recipient_email: string; status: string; artifact_ref: string | null; version: number;
         item_count: number; created_at: Date; updated_at: Date;
       }>>`
         SELECT d.id::text, d.tenant_id::text, d.branch_id::text, b.name AS branch_name,
-               d.event_id::text, e.name AS event_name, d.auctioneer_id::text,
+               d.event_id::text, e.name AS event_name, e.branch_id::text AS event_branch_id, d.auctioneer_id::text,
                d.recipient_email, d.status, d.artifact_ref, d.version,
+               ARRAY(SELECT p.yard_id::text ${dispatchVehicleRows}) AS vehicle_yard_ids,
                (SELECT count(*)::int FROM auction_lot_dispatch_items i WHERE i.tenant_id=d.tenant_id AND i.dispatch_id=d.id) AS item_count,
                d.created_at, d.updated_at
           FROM auction_lot_dispatches d
@@ -165,7 +201,8 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
       const row = rows[0];
       return row ? {
         id: row.id, tenantId: row.tenant_id, branchId: row.branch_id, branchName: row.branch_name,
-        eventId: row.event_id, eventName: row.event_name,
+        eventId: row.event_id, eventName: row.event_name, eventBranchId: row.event_branch_id,
+        vehicleYardIds: row.vehicle_yard_ids,
         auctioneerId: row.auctioneer_id, recipientEmail: row.recipient_email, status: row.status,
         artifactRef: row.artifact_ref, version: row.version, itemCount: row.item_count,
         createdAt: row.created_at, updatedAt: row.updated_at,

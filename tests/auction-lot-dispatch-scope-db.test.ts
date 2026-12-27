@@ -1,3 +1,4 @@
+import { scopeFromPersistedRows } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -136,6 +137,7 @@ test("sessão com pátio prepara lote para leiloeiro visível e mantém o histó
       assert.ok(snapshot?.email);
       await db.officialAuctioneer.update({ where: { id: candidate.id }, data: change });
       await assert.rejects(repository.createDispatch({
+        scope: scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]),
         tenantId, branchId: branchA.id, eventId: event.id, auctioneerId: candidate.id,
         auctioneerSnapshot: snapshot, recipientEmail: snapshot.email, actorId: org.userId,
       }), { statusCode: 404, reason: "auctioneer_not_found" });

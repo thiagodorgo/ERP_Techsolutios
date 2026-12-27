@@ -1,3 +1,4 @@
+import { scopeFromPersistedRows } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 // B-LEG-M06-09 (F1) — T-09: sem `auction:send_lot`, POST lot-dispatches responde 403;
 // GET com (tela + impound:read) alcança o SERVIÇO e devolve 404 event_not_found (memória).
 import assert from "node:assert/strict";
@@ -48,7 +49,7 @@ test("remetente assunto e cópia vêm do servidor", async () => {
   const dispatchId = randomUUID();
   const eventId = randomUUID();
   const repository = completeRepository({
-    findDispatch: async () => ({ id: dispatchId, tenantId: ACTOR.tenantId, branchId: BRANCH_ID, branchName: "Pátio Central", eventId, eventName: "Leilão 42", auctioneerId: randomUUID(), recipientEmail: "auctioneer@test.invalid", status: "READY", artifactRef: "artifact", version: 1, itemCount: 1, createdAt: new Date(), updatedAt: new Date() }),
+    findDispatch: async () => ({ id: dispatchId, tenantId: ACTOR.tenantId, branchId: BRANCH_ID, eventBranchId: BRANCH_ID, branchName: "Pátio Central", eventId, eventName: "Leilão 42", auctioneerId: randomUUID(), recipientEmail: "auctioneer@test.invalid", status: "READY", artifactRef: "artifact", version: 1, itemCount: 1, vehicleYardIds: [randomUUID()], createdAt: new Date(), updatedAt: new Date() }),
     findAuctioneer: async () => undefined,
     listAuthorizedCopyEmails: async () => ["Manager@Test.Invalid", "group@test.invalid", "manager@test.invalid"],
     createSendAttempt: async (input) => { captured = input; return { attemptId: randomUUID(), attemptNo: 1 }; },
@@ -89,6 +90,7 @@ test("violação do índice de envio ativo vira 409 e outro erro de escrita é p
     }),
   } as never);
   const create = () => repository.createDispatch({
+    scope: scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]),
     tenantId: ACTOR.tenantId, eventId: randomUUID(), auctioneerId: randomUUID(), branchId: BRANCH_ID,
     auctioneerSnapshot: { branchId: BRANCH_ID, status: "ACTIVE" },
     actorId: ACTOR.userId, recipientEmail: "leilao@test.invalid",
@@ -108,6 +110,7 @@ test("criação sem lotes ativos devolve 409 sem enfileirar preparo", async () =
     }),
   } as never);
   await assert.rejects(() => repository.createDispatch({
+    scope: scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]),
     tenantId: ACTOR.tenantId, eventId: randomUUID(), auctioneerId: randomUUID(), branchId: BRANCH_ID,
     auctioneerSnapshot: { branchId: BRANCH_ID, status: "ACTIVE" },
     actorId: ACTOR.userId, recipientEmail: "leilao@test.invalid",
@@ -192,6 +195,7 @@ test("gravação recusa o leiloeiro que deixou de corresponder ao cadastro confe
   const repository = new PrismaAuctionLotDispatchRepository(client);
 
   await assert.rejects(repository.createDispatch({
+    scope: scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]),
     tenantId: ACTOR.tenantId, branchId: BRANCH_ID, eventId: randomUUID(), auctioneerId: randomUUID(),
     auctioneerSnapshot: { branchId: BRANCH_ID, status: "ACTIVE" },
     recipientEmail: "auctioneer@test.invalid", actorId: ACTOR.userId,
@@ -283,6 +287,7 @@ test("envio: sem a chave efetiva dá 403; com a chave os cinco papéis por papel
           role,
         );
         assert.notEqual(allowed.status, 403, `${role}/${action} foi bloqueado apesar da chave efetiva`);
+        assert.deepEqual({ status: allowed.status, reason: allowed.reason }, { status: 503, reason: "lot_mail_provider_unavailable" }, `${role}/${action} foi bloqueado apesar da chave efetiva`);
       }
     }
   });

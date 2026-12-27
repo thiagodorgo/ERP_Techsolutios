@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-lote-veiculo-patio.test.ts",
+  "destination": "backend",
+  "reason": "Guarda de alcance do pacote e tratamento de falha de preparo com dublês de escopo e armazenamento."
+}
