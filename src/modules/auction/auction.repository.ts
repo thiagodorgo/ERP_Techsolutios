@@ -5,6 +5,8 @@ import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventField
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 
 import { isActiveRenajud, physicalExitBlockedError } from "../impound/impound-renajud.js";
+import { isIntakeComplete } from "../impound/impound.intake.js";
+import type { LegacyInspectionRepository } from "../impound/impound.legacy-inspection.service.js";
 import type { ImpoundRepository, InMemoryImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import type { ImpoundProcess, ImpoundStatus } from "../impound/impound.types.js";
@@ -2134,4 +2136,15 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     this.samePersonExceptions.length = 0;
     this.samePersonAuditEvents.length = 0;
   }
+}
+
+export function createAuctionInspectionComplete(
+  impound: Pick<ImpoundRepository, "getIntakeState">,
+  legacy: Pick<LegacyInspectionRepository, "findCurrent">,
+): (tenantId: string, processId: string) => Promise<boolean> {
+  return async (tenantId, processId) => {
+    const state = await impound.getIntakeState(tenantId, processId);
+    if (state && isIntakeComplete(state.inspection, state.storedSets, state.profileRequiredSets ?? [])) return true;
+    return Boolean((await legacy.findCurrent(tenantId, processId))?.confirmation);
+  };
 }

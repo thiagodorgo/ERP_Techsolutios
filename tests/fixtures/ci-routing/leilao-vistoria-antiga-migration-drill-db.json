@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-vistoria-antiga-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Drill por prefixo da criação transacional de legacy_inspection_confirmations em banco próprio."
+}

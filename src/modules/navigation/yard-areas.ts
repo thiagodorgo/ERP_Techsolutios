@@ -490,6 +490,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "PUT /users/:userId/organization-view",
     "DELETE /users/:userId/organization-view",
   ]),
+  ...area({
+    area: "vistoria-do-processo", class: "SEPARA", owner: null,
+    reach: ["impound:record_entry_inspection"],
+    evidence: "tests/leilao-vistoria-antiga-db.test.ts",
+  }, [
+    "POST /impound-processes/:processId/legacy-inspection-confirmation",
+  ]),
   // As fotos do sistema antigo no processo (B-LEILAO-ENVIO-E-RETORNO FA1): o recorte é o do processo.
   ...area({
     area: "fotos-antigas-do-processo", class: "SEPARA", owner: null,

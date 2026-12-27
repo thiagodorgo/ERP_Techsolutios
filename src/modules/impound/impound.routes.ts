@@ -492,6 +492,13 @@ export function createImpoundRouter(
       sendResult(response, await controller.saveInspection(request));
     }),
   );
+  router.post(
+    "/impound-processes/:processId/legacy-inspection-confirmation",
+    requirePermission(IMPOUND_PERMISSIONS.recordEntryInspection),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.confirmLegacyInspection(request));
+    }),
+  );
   // B-LEG-M02-10b — histórico (leitura) e correção por versão nova da vistoria CONCLUÍDA (gestão: impound:inspect).
   router.get(
     "/impound-processes/:processId/inspection/versions",

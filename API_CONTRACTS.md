@@ -3025,3 +3025,24 @@ No portal público, `POST /portal/v1/external/vehicle-status`. Um cabeçalho x-c
 - Para as duas operações, sem leitor de alcance o servidor retorna `503 AUCTION_SCOPE_UNAVAILABLE` com `reason: scope_reader_unavailable` antes de consultar os recursos.
 
 As rotas e chaves RBAC existentes são as mesmas. Sem alteração de instantâneo de rotas nesta fatia.
+
+### Confirmação da vistoria do sistema antigo (LV)
+
+`POST /api/v1/impound-processes/:processId/legacy-inspection-confirmation` exige
+`impound:record_entry_inspection` e alcance sobre o pátio atual do processo.
+Envie `{ "opened_photo_ids": ["<id da foto>"] }` com os IDs das fotos de entrada
+que o operador abriu. O servidor confere a disponibilidade das fotos pela FA1 e
+conta IDs distintos. Uma repetição na mesma passagem pelo pátio devolve a confirmação
+existente com `200`.
+
+A resposta `200` contém `data` com `id`, `yard_id`, `confirmed_by`,
+`confirmed_by_name` (nome ou `null`), `confirmed_at` em ISO 8601,
+`available_photo_count` e `opened_photo_count`. Outro pátio, outra organização
+e processo inexistente devolvem o mesmo `404 not_found`. Sem foto de entrada
+disponível, a resposta é `409 legacy_inspection_missing`. Com fotos disponíveis,
+uma seleção vazia ou com IDs inválidos ou indisponíveis devolve
+`422 legacy_inspection_opened_photos_invalid`.
+
+A conferência do leilão aceita uma vistoria de recepção completa ou a confirmação
+da vistoria antiga válida no pátio atual. Cada transferência física exige nova
+confirmação da vistoria antiga, inclusive o retorno a um pátio anterior.

@@ -38,6 +38,7 @@ import type { IntakeInspectionVersion } from "./impound.intake.types.js";
 import { toInspectionReviewDto } from "./impound.inspection-review.dto.js";
 import type { YardTransfer } from "./impound-yard-transfer.js";
 import type { ImpoundService } from "./impound.service.js";
+import { createDefaultLegacyInspectionService } from "./impound.legacy-inspection.service.js";
 import { ImpoundError } from "./impound.types.js";
 
 export type ImpoundServiceResolver = () => Promise<ImpoundService>;
@@ -47,6 +48,22 @@ export class ImpoundController {
     private readonly resolveService: ImpoundServiceResolver,
     private readonly resolveUserName?: UserNameResolver,
   ) {}
+
+  async confirmLegacyInspection(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await createDefaultLegacyInspectionService();
+    const confirmation = await service.confirm(actor, readRouteParam(request.params.processId), request.body?.opened_photo_ids);
+    const names = await resolveUserNames(this.resolveUserName, actor.tenantId, [confirmation.userId]);
+    return { data: {
+      id: confirmation.id,
+      yard_id: confirmation.yardId,
+      confirmed_by: confirmation.userId,
+      confirmed_by_name: names.get(confirmation.userId) ?? null,
+      confirmed_at: confirmation.confirmedAt.toISOString(),
+      available_photo_count: confirmation.availablePhotoCount,
+      opened_photo_count: confirmation.openedPhotoCount,
+    } };
+  }
 
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);

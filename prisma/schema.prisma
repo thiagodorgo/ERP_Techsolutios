@@ -7,6 +7,7 @@ datasource db {
 }
 
 model Tenant {
+  legacy_inspection_confirmations LegacyInspectionConfirmation[]
   provider_connections ProviderConnection[]
   auction_same_person_exceptions AuctionSamePersonException[]
   id                                        String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -491,6 +492,7 @@ model GeographicCode {
 }
 
 model User {
+  legacy_inspection_confirmations LegacyInspectionConfirmation[]
   auction_same_person_exceptions AuctionSamePersonException[]
   id                               String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                        String                     @db.Uuid
@@ -4829,6 +4831,7 @@ model MobileEvidence {
 // `capacity_hint` é advisory — a capacidade REAL é COUNT(spots). Enums validados na APP (sem CHECK de enum
 // no banco). tenant_id 1º em todo índice; RLS ENABLE+FORCE+policy na migração.
 model Yard {
+  legacy_inspection_confirmations LegacyInspectionConfirmation[]
   id                   String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id            String            @db.Uuid
   branch_id            String?           @db.Uuid
@@ -5668,6 +5671,7 @@ model ExternalLookupCall {
 }
 
 model ImpoundProcess {
+  legacy_inspection_confirmation LegacyInspectionConfirmation?
   auction_same_person_exceptions AuctionSamePersonException[]
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id              String    @db.Uuid
@@ -6092,6 +6096,26 @@ model AuctionPickupAuthorizationRevocation {
   @@unique([tenant_id, replacement_authorization_id], map: "auction_pickup_authorization_revocations_replacement_key")
   @@index([tenant_id, process_id], map: "auction_pickup_authorization_revocations_tenant_process_idx")
   @@map("auction_pickup_authorization_revocations")
+}
+
+model LegacyInspectionConfirmation {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id             String   @db.Uuid
+  process_id            String   @db.Uuid
+  yard_id               String   @db.Uuid
+  transfer_seq          Int
+  confirmed_by          String   @db.Uuid
+  confirmed_at          DateTime @db.Timestamptz(6)
+  available_photo_count Int
+  opened_photo_count    Int
+
+  tenant  Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "legacy_inspection_confirmations_tenant_fkey")
+  process ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "legacy_inspection_confirmations_process_fkey")
+  yard    Yard           @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "legacy_inspection_confirmations_yard_fkey")
+  author  User           @relation(fields: [tenant_id, confirmed_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "legacy_inspection_confirmations_actor_fkey")
+
+  @@unique([tenant_id, process_id], map: "legacy_inspection_confirmations_tenant_process_key")
+  @@map("legacy_inspection_confirmations")
 }
 
 model AuctionPickup {

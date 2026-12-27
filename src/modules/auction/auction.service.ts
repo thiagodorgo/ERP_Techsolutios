@@ -15,7 +15,7 @@ import { createDefaultNotificationService, createMemoryNotificationService, getM
 import type { OwnerArSummary } from "../impound/impound.notification-dispatch.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
-import { isIntakeComplete } from "../impound/impound.intake.js";
+import { getMemoryLegacyInspectionRepository, resetMemoryLegacyInspectionRepositoryForTests } from "../impound/impound.legacy-inspection.service.js";
 import { resolveTransition } from "../impound/impound.transitions.js";
 import { AUCTION_MAX_ATTEMPTS } from "../jurisdiction/jurisdiction.defaults.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
@@ -24,7 +24,7 @@ import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/use
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
 import { AUCTION_ELIGIBILITY_REASONS, activeLotEligibilityReason, auctionDateIsPast, auctionNoticeTermReason, auctionReferenceInstant, auctionRestrictionReasons, hasRegisteredOwnerNotice, isOwnerInitialSatisfied, matchesEventBranch, type AuctionNoticeTermCandidate } from "./auction.eligibility.js";
-import { assertAuctionPickupScope, auctionLotNotFound, pickupError, pickupReplacementError } from "./auction.repository.js";
+import { assertAuctionPickupScope, auctionLotNotFound, createAuctionInspectionComplete, pickupError, pickupReplacementError } from "./auction.repository.js";
 import { buildPartySnapshot, getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
 import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
 import { ImpoundError } from "../impound/impound.types.js";
@@ -1356,11 +1356,7 @@ export function createMemoryAuctionService(): AuctionService {
     (tenantId, processId) => getMemoryReleaseRepositoryForTests().hasActiveRelease(tenantId, processId),
     (tenantId, processId, now, actorId) => memoryChargeService.accrueProcess(tenantId, processId, now, actorId),
     (tenantId, processId, now) => memoryChargeService.getReleaseChargeState(tenantId, processId, now),
-    async (tenantId, processId) => {
-      const state = await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, processId);
-      if (!state) return false;
-      return isIntakeComplete(state.inspection, state.storedSets, state.profileRequiredSets ?? []);
-    },
+    createAuctionInspectionComplete(getMemoryImpoundRepositoryForTests(), getMemoryLegacyInspectionRepository()),
     async (tenantId, processId) => {
       const statement = await memoryChargeService.getStatement({ tenantId, userId: "system", roles: [], permissions: [] }, processId);
       return statement.lines.some((line) => line.kind === "REMOVAL");
@@ -1421,6 +1417,7 @@ export async function createDefaultAuctionService(): Promise<AuctionService> {
 
 export function resetAuctionRuntimeForTests(): void {
   memoryAuctionRepository.reset();
+  resetMemoryLegacyInspectionRepositoryForTests();
   defaultAuctionServicePromise = undefined;
 }
 

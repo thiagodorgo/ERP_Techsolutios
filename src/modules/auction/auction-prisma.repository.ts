@@ -3,7 +3,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { canWriteBranchResource } from "../core-saas/access-scope/branch-resource-scope.js";
 import type { EffectiveUserAccessScope, UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuctionEventRepository } from "./auction.repository.js";
-import { auctionLotProcessNotFound, AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, publicEventFields } from "./auction.repository.js";
+import { auctionLotProcessNotFound, AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, createAuctionInspectionComplete, publicEventFields } from "./auction.repository.js";
 import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
 
 import { setIdentityRlsContext, withTenantRls } from "../../database/rls.js";
@@ -11,7 +11,7 @@ import { deriveBusinessDate } from "../../config/business-time.js";
 import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
 import { verifyChain, type VerifyChainResult } from "../impound/impound.hashchain.js";
 import { YardTransferReader } from "../impound/impound-yard-transfer.js";
-import { isIntakeComplete } from "../impound/impound.intake.js";
+import { PrismaLegacyInspectionRepository } from "../impound/impound.legacy-inspection-prisma.repository.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { ImpoundStatus, LegalRestrictionType } from "../impound/impound.types.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -2313,11 +2313,7 @@ export async function createPrismaAuctionPorts(): Promise<{
       return verifyChain({ tenantId, processId, events: snapshot.events, head: snapshot.head, crossAnchors: snapshot.crossAnchors });
     },
     hasActiveRelease: (tenantId, processId) => releaseRepo.hasActiveRelease(tenantId, processId),
-    inspectionComplete: async (tenantId, processId) => {
-      const state = await impoundRepo.getIntakeState(tenantId, processId);
-      if (!state) return false;
-      return isIntakeComplete(state.inspection, state.storedSets, state.profileRequiredSets ?? []);
-    },
+    inspectionComplete: createAuctionInspectionComplete(impoundRepo, new PrismaLegacyInspectionRepository(prisma)),
     removalPosted: async (tenantId, processId) => {
       const rows = await withTenantRls(prisma, tenantId, (tx) => tx.$queryRaw<Array<{ one: number }>>`
         SELECT 1 AS one
