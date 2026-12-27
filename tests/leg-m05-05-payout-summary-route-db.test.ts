@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
+import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
+import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
+import { PrismaLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
+import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
+import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
+
+test("M05 relatório: checkpoint é lido do lote da organização e projetado", async () => {
+  assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório");
+  const client = createPrismaClient(process.env.DATABASE_URL);
+  const tenantIds: string[] = [];
+  try {
+    process.env.LOG_LEVEL = "silent";
+    process.env.CORE_SAAS_PERSISTENCE = "memory";
+    const { createApp } = await import("../src/app.js");
+    const store = new InMemoryCoreSaasStore();
+    const core = new CoreSaasRegistry(store);
+    const memoryTenant = core.createTenant({ name: "Organização sintética", modules: [] });
+    const user = core.createUser({ tenantId: memoryTenant.id, name: "Usuário sintético", email: "synthetic@example.invalid", roles: ["finance"] });
+    const suffix = randomUUID();
+    const tenant = await client.tenant.create({ data: { name: `m05-${suffix}`, slug: `m05-${suffix}` } });
+    tenantIds.push(tenant.id);
+    store.saveTenant({ ...memoryTenant, id: tenant.id });
+    store.saveUser({ ...user, tenantId: tenant.id });
+    const other = await client.tenant.create({ data: { name: `m05-other-${suffix}`, slug: `m05-other-${suffix}` } });
+    tenantIds.push(other.id);
+    const summary = { version: 1, rowsRead: 8, rowsArchived: 7, draftsCreated: 3, issuesByCode: { M05_E01: 1, M05_E02: 2, M05_E03: 3, M05_E04: 4, M05_E05: 5, M05_E06: 6 } };
+    const batch = await client.legacyImportBatch.create({ data: {
+      tenant_id: tenant.id, source_snapshot: "synthetic", extractor_version: "v1", transformer_version: "v1", dictionary_version: "v1", scope: "archive",
+      checkpoint: { m05PayoutSummary: { ...summary, privateField: "private-marker" } },
+    } });
+    const repository = new PrismaLegacyReconciliationRepository(client);
+    assert.equal(await repository.payoutSummary(other.id, batch.id), undefined);
+    assert.equal(await repository.payoutSummary(tenant.id, randomUUID()), undefined);
+    await repository.save(tenant.id, null, reconcileLegacySnapshot({ ...syntheticReconciliationSnapshot(), batchId: batch.id }));
+    const service = new LegacyReconciliationService(repository, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
+    const app = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyReconciliationService: async () => service });
+    const server = app.listen(0);
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/legacy-import/batches/${batch.id}/reconciliation`, { headers: {
+        "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "finance", "x-permissions": "legacy_import:read,legacy_import:read_reconciliation",
+      } });
+      assert.equal(response.status, 200);
+      const body = await response.json() as { data: { m05PayoutSummary: unknown } };
+      assert.deepEqual(body.data.m05PayoutSummary, summary);
+      assert.equal(JSON.stringify(body).includes("private-marker"), false);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  } finally {
+    await client.legacyReconciliationResult.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+    await client.legacyImportBatch.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+    await client.tenant.deleteMany({ where: { id: { in: tenantIds } } });
+    await client.$disconnect();
+  }
+});

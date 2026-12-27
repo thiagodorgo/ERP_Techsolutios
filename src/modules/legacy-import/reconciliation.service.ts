@@ -50,14 +50,34 @@ export class LegacyReconciliationService {
     const reports = [...groups.keys()].sort().map((version) => readReport(groups.get(version)!));
     const primary = reports[0];
     if (!primary) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
+    const m05PayoutSummary = projectPayoutSummary(await this.repository.payoutSummary?.(actor.tenantId, batchId));
     // O formato de um relatório segue disponível para a consulta por versão e para lotes com uma só versão.
     return {
       batchId,
       ...primary,
       status: reports.length === 1 ? primary.status : reports.every(({ status }) => status === "ready" || status === "ok") ? "ready" : "blocked",
       ...(reports.length > 1 ? { reports } : {}),
+      ...(m05PayoutSummary ? { m05PayoutSummary } : {}),
     };
   }
+}
+
+function projectPayoutSummary(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const source = value as Record<string, unknown>;
+  const issues = source.issuesByCode;
+  if (source.version !== 1 || !issues || typeof issues !== "object" || Array.isArray(issues)) return undefined;
+  const counts = issues as Record<string, unknown>;
+  const keys = ["M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06"] as const;
+  const valid = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  if (!valid(source.rowsRead) || !valid(source.rowsArchived) || !valid(source.draftsCreated) || !keys.every((key) => valid(counts[key]))) return undefined;
+  return {
+    version: 1 as const,
+    rowsRead: source.rowsRead,
+    rowsArchived: source.rowsArchived,
+    draftsCreated: source.draftsCreated,
+    issuesByCode: Object.fromEntries(keys.map((key) => [key, counts[key] as number])),
+  };
 }
 
 function readReport(group: readonly LegacyReconciliationResult[]) {

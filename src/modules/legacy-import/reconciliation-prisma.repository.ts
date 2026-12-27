@@ -68,6 +68,18 @@ export async function saveLegacyReconciliationTx(
 export class PrismaLegacyReconciliationRepository implements LegacyReconciliationRepository {
   constructor(private readonly client: PrismaClient) {}
 
+  payoutSummary(tenantId: string, batchId: string): Promise<unknown> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const batch = await tx.legacyImportBatch.findFirst({
+        where: { tenant_id: tenantId, id: batchId },
+        select: { checkpoint: true },
+      });
+      const checkpoint = batch?.checkpoint;
+      return checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint)
+        ? checkpoint.m05PayoutSummary : undefined;
+    });
+  }
+
   geographicComparisons(tenantId: string, batchId: string, projection?: LegacyGeographyProjection) {
     if (!projection) throw new Error("geographic_projection_required");
     return withTenantRls(this.client, tenantId, async (tx) => {
