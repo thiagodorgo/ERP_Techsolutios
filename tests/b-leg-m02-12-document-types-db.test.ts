@@ -74,6 +74,14 @@ async function cleanup(tenantId: string) {
     await tx.rolePermission.deleteMany({ where: { role: { tenant_id: tenantId } } });
     await tx.role.deleteMany({ where: { tenant_id: tenantId } });
     await tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.impoundProcessChecklistLink.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.checklistAcknowledgement.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.checklistRunAnswer.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.checklistRun.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.checklistTemplateComponent.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.checklistTemplate.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.impoundRelease.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.party.deleteMany({ where: { tenant_id: tenantId } });
     await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
     await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
     await tx.attachment.deleteMany({ where: { tenant_id: tenantId } });
@@ -419,4 +427,109 @@ test("T-12B-07: HTTP JWT exige tela e domínio de vistoria, não liberação", a
       assert.equal(await prisma.processDocumentPrint.count({ where: { tenant_id: f.tenantId, process_id: f.processId } }), 1);
     } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
   } finally { await cleanup(f.tenantId); }
+});
+
+test("T-12B-02/09: HTTP recusa saída em andamento e reimprime a versão original da saída", async () => {
+  const f = await fixture();
+  const { tenantId, processId } = f;
+  const userId = f.actor.userId;
+  try {
+    for (const key of ["impound:read", "release:process"]) {
+      const permission = await ensurePermission(prisma, key);
+      await prisma.rolePermission.create({ data: { role_id: f.roleId, permission_id: permission.id } });
+    }
+    const party = await prisma.party.create({ data: {
+      tenant_id: tenantId, kind: "PERSON", display_name: "Retirante sintético", document_type: "CPF",
+      document_key: "52998224725",
+    } });
+    const releaseStartedAt = new Date("2026-12-15T12:00:00Z");
+    await prisma.impoundRelease.create({ data: {
+      tenant_id: tenantId, process_id: processId, recipient_party_id: party.id, created_at: releaseStartedAt,
+    } });
+    const template = await prisma.checklistTemplate.create({ data: {
+      tenant_id: tenantId, name: "Saída sintética", type: "custom", schema: {}, status: "published",
+    } });
+    const signature = await prisma.checklistTemplateComponent.create({ data: {
+      tenant_id: tenantId, template_id: template.id, component_key: "assinatura",
+      label: "Assinatura", type: "signature", order_index: 0, config: { signatureRole: "responsible" },
+      validation_rules: {}, visibility_rules: {},
+    } });
+    async function newRun(observation: string, previousId?: string) {
+      const startedAt = new Date("2026-12-15T12:10:00Z");
+      const run = await prisma.checklistRun.create({ data: {
+        tenant_id: tenantId, template_id: template.id, template_version: template.version,
+        related_entity_type: "impound_process", related_entity_id: processId, role: "custody_exit", started_at: startedAt,
+        ...(previousId ? { reopened_from_run_id: previousId, reopen_reason: "Segunda conferência" } : {}),
+      } });
+      if (!previousId) {
+        await prisma.impoundProcessChecklistLink.create({ data: {
+          tenant_id: tenantId, process_id: processId, checklist_run_id: run.id,
+        } });
+      }
+      const stamp = { recipientPartyId: party.id, recipientVersion: 0 };
+      await prisma.checklistRunAnswer.create({ data: {
+        tenant_id: tenantId, run_id: run.id, component_id: signature.id,
+        value: { status: "refused", role: "responsible", name: party.display_name }, metadata: stamp,
+      } });
+      await prisma.checklistAcknowledgement.create({ data: {
+        tenant_id: tenantId, run_id: run.id, acknowledged_by: userId, message: "Ciência",
+        observation, metadata: { ...stamp, refused: true, refusalReason: "Recusa registrada", witnesses: ["Pessoa Um", "Pessoa Dois"] },
+      } });
+      return run.id;
+    }
+    const complete = (id: string) => prisma.checklistRun.update({ where: { id }, data: {
+      status: "completed", completed_at: new Date("2026-12-15T12:15:00Z"), completed_by: userId,
+    } });
+    const firstId = await newRun("Primeira conferência");
+    const service = await buildPrismaImpoundDocumentService(runtime.client);
+    const app = express();
+    app.use(express.json());
+    app.use(attachAuthenticatedActor());
+    app.use("/api/v1", createImpoundRouter(undefined, undefined, undefined, undefined, async () => service));
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const token = await tokenFor(f);
+      const port = (server.address() as import("node:net").AddressInfo).port;
+      const url = `http://127.0.0.1:${port}/api/v1/impound-processes/${processId}/documents/EXIT_INSPECTION_TERM/issue-and-print`;
+      const print = (body: Record<string, unknown> = {}) => fetch(url, {
+        method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      const where = { tenant_id: tenantId, process_id: processId };
+      assert.equal((await print()).status, 403);
+      const screen = await ensurePermission(prisma, "screen:patios:termos:imprimir");
+      await prisma.userPermissionGrant.create({ data: {
+        tenant_id: tenantId, user_id: userId, permission_id: screen.id, effect: "allow",
+        reason: "Concessão sintética", created_by: userId, updated_by: userId,
+      } });
+      assert.equal((await print()).status, 409);
+      assert.equal(await prisma.impoundProcessDocument.count({ where }), 0);
+      assert.equal(await prisma.processDocumentPrint.count({ where }), 0);
+      await complete(firstId);
+      const issued = await print({ payload: { sourceAct: { id: randomUUID(), version: 99 } } });
+      const issuedBody = await issued.json();
+      assert.equal(issued.status, 201, JSON.stringify(issuedBody));
+      const original = issuedBody.data.document;
+      assert.deepEqual(original.payload.sourceAct, { kind: "EXIT_CHECKLIST_RUN", id: firstId, version: 1 });
+      const secondId = await newRun("Segunda conferência", firstId);
+      await complete(secondId);
+      const later = await print();
+      const laterBody = await later.json();
+      assert.equal(later.status, 201, JSON.stringify(laterBody));
+      assert.deepEqual(laterBody.data.document.payload.sourceAct, { kind: "EXIT_CHECKLIST_RUN", id: secondId, version: 2 });
+      const reprint = await print({ documentId: original.documentId });
+      const reprintBody = await reprint.json();
+      assert.equal(reprint.status, 201, JSON.stringify(reprintBody));
+      assert.deepEqual(reprintBody.data.document, original);
+      assert.equal(await prisma.impoundProcessDocument.count({ where }), 2);
+      assert.deepEqual(await prisma.processDocumentPrint.findMany({
+        where: { ...where, versioned_document_id: original.id }, select: { document_type: true },
+      }), [{ document_type: "EXIT_INSPECTION_TERM" }, { document_type: "EXIT_INSPECTION_TERM" }]);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  } finally {
+    await cleanup(tenantId);
+  }
 });

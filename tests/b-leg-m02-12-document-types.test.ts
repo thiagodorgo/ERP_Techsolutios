@@ -314,3 +314,106 @@ test("T-12B-08: falha na impressão também desfaz a materialização da versão
     assert.equal(f.repo.countPrintsForTests(), 0);
   } finally { (f.repo as any).runInTransaction = original; }
 });
+
+async function seedExitInspection(f: Awaited<ReturnType<typeof fixture>>) {
+  const [{ getMemoryChecklistRepositoryForTests }, { getMemoryImpoundChecklistLinkRepositoryForTests }] = await Promise.all([
+    import("../src/modules/checklists/checklist.service.js"),
+    import("../src/modules/impound/impound.checklist-link.service.js"),
+  ]);
+  const checklists = getMemoryChecklistRepositoryForTests();
+  const links = getMemoryImpoundChecklistLinkRepositoryForTests();
+  const actorUserId = f.actor.userId;
+  const { tenantId } = f;
+  const recipientPartyId = randomUUID();
+  links.registerYardExitRecipientForTests(tenantId, f.id, recipientPartyId, {
+    releaseId: randomUUID(), releaseCreatedAt: f.source.createdAt,
+  });
+  const template = await checklists.createTemplate({
+    tenantId, actorUserId, name: "Vistoria de saída de teste", type: "custom", schema: {},
+    components: [{ componentKey: "signature", type: "signature", label: "Assinatura",
+      required: false, config: { signatureRole: "responsible" }, validationRules: {}, visibilityRules: {} }],
+  });
+  await checklists.publishTemplate(tenantId, template.id, actorUserId, undefined, [{ role: "custody_exit", vehicleInspectionType: "CAR" }]);
+  const componentId = template.components[0]!.id;
+  const { run } = await checklists.createRun({
+    tenantId, actorUserId, checklistId: template.id, relatedEntityType: "impound_process",
+    relatedEntityId: f.id, role: "custody_exit", answers: [],
+  }, template);
+  links.rememberChecklistRun(run);
+  await links.createLink({ tenantId, processId: f.id, checklistRunId: run.id, linkSource: "AUTO", createdBy: actorUserId });
+  const stamp = { recipientPartyId, recipientVersion: 0 };
+  async function recordEvidence(runId: string, observation: string) {
+    await checklists.updateRun({ tenantId, runId, answers: [{
+      componentId, value: { status: "refused", role: "responsible", name: "Retirante sintético" }, metadata: stamp,
+    }] });
+    await checklists.createAcknowledgement(tenantId, runId, actorUserId, {
+      message: "Ciência registrada", observation,
+      metadata: { ...stamp, refused: true, refusalReason: "Recusa registrada", witnesses: ["Pessoa Um", "Pessoa Dois"] },
+    });
+  }
+  return {
+    run, recordEvidence,
+    complete: (runId: string) => checklists.completeRun(tenantId, runId, actorUserId, "completed", { meterCompletion: false }),
+    reopen: (runId: string) => checklists.reopenRun({ tenantId, actorUserId, runId, reason: "Nova conferência de saída" }),
+  };
+}
+
+const exitInspectionType = "EXIT_INSPECTION_TERM" as const;
+
+test("T-12B-02: vistoria de saída em andamento recusa o termo e preserva o histórico", async () => {
+  const f = await fixture();
+  const source = await seedExitInspection(f);
+  await source.recordEvidence(source.run.id, "Conferência pendente");
+  const previous = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, "DRIVER_TERM", {});
+  await assert.rejects(
+    f.service.issueAndRegisterDocumentPrint(f.actor, f.id, exitInspectionType, {}),
+    { statusCode: 409, reason: "exit_inspection_not_completed" },
+  );
+  assert.deepEqual(await f.service.listDocuments(f.actor, f.id), [previous.document]);
+  assert.equal(f.repo.countPrintsForTests(), 1);
+});
+
+test("T-12B-09: nova vistoria de saída não muda o retrato da primeira emissão", async () => {
+  const f = await fixture();
+  assert.equal(isImpoundDocumentType(exitInspectionType), true);
+  const source = await seedExitInspection(f);
+  await source.recordEvidence(source.run.id, "Primeira conferência");
+  await source.complete(source.run.id);
+  const issued = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, exitInspectionType, {});
+  assert.deepEqual(issued.document.payload.sourceAct, { kind: "EXIT_CHECKLIST_RUN", id: source.run.id, version: 1 });
+  assert.equal(issued.document.payload.issuerDisplayLabel, "Operador sintético");
+  assert.equal(issued.document.payload.schemaVersion, 1);
+  assert.equal(issued.document.payload.legacyTemplateId, exitInspectionType);
+  const fields = issued.document.payload.documentFields as {
+    status: string; acknowledgement: { observation: string };
+    signatures: readonly { role: string; status: string; name: string }[];
+  };
+  assert.equal(fields.status, "completed");
+  assert.equal(fields.acknowledgement.observation, "Primeira conferência");
+  assert.deepEqual(fields.signatures.map(({ role, status, name }) => ({ role, status, name })),
+    [{ role: "responsible", status: "refused", name: "Retirante sintético" }]);
+  assert.equal(JSON.stringify(issued.document.payload).includes("recipientPartyId"), false);
+  const successor = await source.reopen(source.run.id);
+  assert.ok(successor);
+  await source.recordEvidence(successor.run.id, "Segunda conferência");
+  await source.complete(successor.run.id);
+  const second = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, exitInspectionType, {});
+  assert.deepEqual(second.document.payload.sourceAct, { kind: "EXIT_CHECKLIST_RUN", id: successor.run.id, version: 2 });
+  const reprint = await f.service.issueAndRegisterDocumentPrint(f.actor, f.id, exitInspectionType, { documentId: issued.document.documentId });
+  assert.deepEqual(reprint.document, issued.document);
+  assert.equal(reprint.print.versionedDocumentId, issued.document.id);
+  const { toImpoundDocumentListDto, toImpoundDocumentVersionsDto } = await import("../src/modules/impound/impound.document.dto.js");
+  const versions = await f.service.listDocumentVersions(f.actor, f.id, issued.document.documentId);
+  assert.equal(toImpoundDocumentVersionsDto(versions[0] ?? null, versions).versions[0]?.payload, null);
+  assert.ok(toImpoundDocumentListDto(await f.service.listDocuments(f.actor, f.id)).items.every(({ payload }) => payload === null));
+  for (const permissions of [["release:process"], ["screen:patios:termos:imprimir"]]) {
+    const denied = { ...f.actor, permissions };
+    await assert.rejects(f.service.getDocument(denied, f.id, issued.document.documentId), { statusCode: 403 });
+    await assert.rejects(f.service.issueAndRegisterDocumentPrint(denied, f.id, exitInspectionType, {}), { statusCode: 403 });
+    await assert.rejects(f.service.issueAndRegisterDocumentPrint(denied, f.id, exitInspectionType, {
+      documentId: issued.document.documentId,
+    }), { statusCode: 403 });
+  }
+  assert.equal(f.repo.countDocumentVersionsForTests(), 2);
+  assert.equal(f.repo.countPrintsForTests(), 3);
+});

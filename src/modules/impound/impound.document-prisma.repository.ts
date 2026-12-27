@@ -8,7 +8,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
 import { ENTRY_INSPECTION_LOGO_RETENTION, EXIT_DOCUMENT_LOGO_RETENTION } from "../attachments/attachment.repository.js";
 import { entryCorrectedNotice } from "./impound-billing-entry.js";
-import type { ImpoundDocumentRepository } from "./impound.document.repository.js";
+import { snapshotExitInspection, type ImpoundDocumentRepository } from "./impound.document.repository.js";
 import type {
   AuctionDocumentSubject,
   CreateDocumentPrintInput,
@@ -355,6 +355,27 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
   };
   return {
     assertEntryScope,
+    findLatestByDocumentId: (tenantId, processId, documentId) => repo.findLatestByDocumentId(tenantId, processId, documentId),
+    resolveExitInspection: async (actor, processId) => {
+      await assertEntryScope(actor, processId);
+      const [{ PrismaChecklistRepository }, { PrismaReleaseRepository }] = await Promise.all([
+        import("../checklists/checklist-prisma.repository.js"), import("../release/release-prisma.repository.js"),
+      ]);
+      const { tenantId, userId } = actor;
+      const checklists = new PrismaChecklistRepository(executor);
+      const releases = new PrismaReleaseRepository(executor);
+      const release = await releases.findLatestReleaseByProcess(tenantId, processId);
+      const releaseProof = release?.kind === "STANDARD" && ["IN_PROGRESS", "AUTHORIZED", "COMPLETED"].includes(release.status)
+        ? { id: release.id, createdAt: release.createdAt, recipientPartyId: release.recipientPartyId ?? null,
+            recipientVersion: await releases.readRecipientVersion(tenantId, processId, release.id) }
+        : undefined;
+      const source = await checklists.getCurrentYardExitRun({ tenantId, processId });
+      const snapshot = await snapshotExitInspection(processId, source, releaseProof, checklists);
+      const issuer = await executor.user.findFirstOrThrow({
+        where: { tenant_id: tenantId, id: userId }, select: { name: true },
+      });
+      return { ...snapshot, issuerDisplayLabel: issuer.name };
+    },
     resolveEntryInspection: async (actor, processId) => {
       await assertEntryScope(actor, processId);
       const [

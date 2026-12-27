@@ -99,7 +99,7 @@ export class ImpoundDocumentService {
     if (!document) {
       throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
     }
-    this.assertEntryDocumentAccess(actor, document.documentType);
+    this.assertInspectionDocumentAccess(actor, document.documentType);
     return document;
   }
 
@@ -167,10 +167,20 @@ export class ImpoundDocumentService {
     selectors: DocumentSourceSelectors,
   ): Promise<IssuedDocumentPrint> {
     const validProcessId = await this.requireProcess(actor, processId);
-    this.assertEntryDocumentAccess(actor, documentType);
+    this.assertInspectionDocumentAccess(actor, documentType);
 
     if (selectors.documentId !== undefined) {
       const validDocumentId = parseRequiredUuid(selectors.documentId, "documentId");
+      if (documentType === "EXIT_INSPECTION_TERM") {
+        return this.repository.runInTransaction(actor.tenantId, async (tx) => {
+          await tx.assertEntryScope(actor, validProcessId);
+          const frozen = await tx.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
+          if (!frozen || frozen.documentType !== documentType) {
+            throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
+          }
+          return this.registerPrint(tx, actor, validProcessId, documentType, frozen, null, false);
+        });
+      }
       const frozen = await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
       if (!frozen || frozen.documentType !== documentType) {
         throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
@@ -182,9 +192,9 @@ export class ImpoundDocumentService {
       });
     }
 
-    const exitType = documentType === "DRIVER_TERM" || documentType === "REPAIR_SHOP_TERM" || documentType === "ENTRY_INSPECTION_TERM";
-    // Os dois termos M08 são resolvidos sob o MESMO executor que grava o snapshot e a impressão.
-    const legacyPayload = exitType ? undefined : await this.resolveDocumentPayload(actor, validProcessId, documentType);
+    const resolvesInTransaction = documentType === "DRIVER_TERM" || documentType === "REPAIR_SHOP_TERM" ||
+      documentType === "ENTRY_INSPECTION_TERM" || documentType === "EXIT_INSPECTION_TERM";
+    const legacyPayload = resolvesInTransaction ? undefined : await this.resolveDocumentPayload(actor, validProcessId, documentType);
     const people = await this.resolvePrintPersonalData(actor, validProcessId, documentType);
     const title = DOCUMENT_TYPE_LABELS[documentType];
     return this.repository.runInTransaction(actor.tenantId, async (tx) => {
@@ -196,6 +206,14 @@ export class ImpoundDocumentService {
           issuerDisplayLabel: source.issuerDisplayLabel,
           sourceAct: { kind: "INTAKE_INSPECTION_VERSION", id: source.version.id, version: source.version.version },
           documentFields: { ...source.version.snapshot, print: source.print },
+        });
+      } else if (documentType === "EXIT_INSPECTION_TERM") {
+        const source = await tx.resolveExitInspection(actor, validProcessId);
+        payload = assertSafeDocumentPayload({
+          schemaVersion: 1, legacyTemplateId: documentType, issuedAt: new Date().toISOString(),
+          issuerDisplayLabel: source.issuerDisplayLabel,
+          sourceAct: source.sourceAct,
+          documentFields: source.documentFields,
         });
       } else if (documentType === "DRIVER_TERM" || documentType === "REPAIR_SHOP_TERM") {
         const source = await tx.resolveExitDocument(actor, validProcessId, documentType);
@@ -284,6 +302,7 @@ export class ImpoundDocumentService {
       case "DRIVER_TERM":
       case "REPAIR_SHOP_TERM":
       case "ENTRY_INSPECTION_TERM":
+      case "EXIT_INSPECTION_TERM":
         throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_INVALID", "issue_and_print_required", "Use issue-and-print for this document type.");
       case "JUDICIAL_RELEASE_TERM": {
         const judicial = await this.repository.findJudicialReleaseSubject(tenantId, processId);
@@ -347,9 +366,10 @@ export class ImpoundDocumentService {
     return { document, print };
   }
 
-  private assertEntryDocumentAccess(actor: ImpoundActorContext, documentType: ImpoundDocumentType): void {
-    if (documentType === "ENTRY_INSPECTION_TERM" &&
-        (!actor.permissions.includes("impound:inspect") || !actor.permissions.includes("screen:patios:termos:imprimir"))) {
+  private assertInspectionDocumentAccess(actor: ImpoundActorContext, documentType: ImpoundDocumentType): void {
+    if (documentType !== "ENTRY_INSPECTION_TERM" && documentType !== "EXIT_INSPECTION_TERM") return;
+    const permission = documentType === "ENTRY_INSPECTION_TERM" ? "impound:inspect" : "release:process";
+    if (!actor.permissions.includes(permission) || !actor.permissions.includes("screen:patios:termos:imprimir")) {
       throw new ImpoundDocumentError(403, "FORBIDDEN", "permission_required", "Permissão para o termo de vistoria é obrigatória.");
     }
   }

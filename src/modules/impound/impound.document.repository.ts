@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import type { ChecklistRepository, RepositoryRunDetails } from "../checklists/checklist.repository.js";
+import { parseChecklistSignatureAnswer } from "../checklists/checklist.signature.js";
+import { evaluateYardExitProof, latestAcknowledgementOf, proofInputFromRunDetails, type YardExitProofRelease } from "../checklists/yard-exit-proof.js";
+import { ImpoundDocumentError, type ExitInspectionSnapshot } from "./impound.document.types.js";
 
 import {
   ENTRY_INSPECTION_LOGO_RETENTION,
@@ -38,6 +42,76 @@ export interface ImpoundDocumentRepository {
   runInTransaction<T>(tenantId: string, work: (tx: ImpoundDocumentTransaction) => Promise<T>): Promise<T>;
 
   reset?(): void;
+}
+
+export async function snapshotExitInspection(
+  processId: string,
+  source: RepositoryRunDetails | null,
+  release: YardExitProofRelease | undefined,
+  checklists: Pick<ChecklistRepository, "getRun">,
+  isLinked?: (rootId: string) => boolean,
+): Promise<ExitInspectionSnapshot> {
+  const incomplete = () => new ImpoundDocumentError(
+    409, "IMPOUND_DOCUMENT_PRECONDITION", "exit_inspection_not_completed",
+    "A vistoria de saída ainda não foi concluída.",
+  );
+  if (!source || !release || source.run.role !== "custody_exit" ||
+      source.run.relatedEntityType !== "impound_process" || source.run.relatedEntityId !== processId) throw incomplete();
+  const proof = proofInputFromRunDetails(source, release);
+  if (!evaluateYardExitProof(proof).satisfied) throw incomplete();
+
+  const visited = new Set([source.run.id]);
+  let root = source.run;
+  while (root.reopenedFromRunId) {
+    if (visited.has(root.reopenedFromRunId)) throw incomplete();
+    const previous = await checklists.getRun(source.run.tenantId, root.reopenedFromRunId);
+    if (!previous || previous.run.role !== "custody_exit") throw incomplete();
+    root = previous.run;
+    visited.add(root.id);
+  }
+  if (isLinked && !isLinked(root.id)) throw incomplete();
+
+  const items = [];
+  const signatures = [];
+  const signatureAttachments = new Set<string>();
+  for (const { componentId, value } of source.answers) {
+    const signature = parseChecklistSignatureAnswer(value);
+    if (signature) {
+      const attachmentId = signature.attachmentId;
+      if (attachmentId && !source.attachments.some((item) => item.id === attachmentId && item.componentId === componentId)) continue;
+      if (attachmentId) signatureAttachments.add(attachmentId);
+      signatures.push({ componentId, ...signature });
+    } else if (isInspectionChoice(value) || (Array.isArray(value) && value.every(isInspectionChoice))) {
+      items.push({ componentId, value });
+    }
+  }
+
+  const acknowledgement = latestAcknowledgementOf(source);
+  return {
+    sourceAct: { kind: "EXIT_CHECKLIST_RUN", id: source.run.id, version: visited.size },
+    documentFields: {
+      status: source.run.status,
+      startedAt: source.run.startedAt.toISOString(),
+      completedAt: source.run.completedAt?.toISOString() ?? null,
+      items,
+      photos: source.attachments
+        .filter(({ id, mimeType }) => !signatureAttachments.has(id) && mimeType?.startsWith("image/"))
+        .map(({ id, componentId }) => ({ attachmentId: id, componentId })),
+      signatures,
+      acknowledgement: acknowledgement ? {
+        acknowledgedAt: acknowledgement.acknowledgedAt.toISOString(),
+        observation: proof.latestAcknowledgement?.observation ?? null,
+        refused: proof.latestAcknowledgement?.refused ?? false,
+        refusalReason: proof.latestAcknowledgement?.refusalReason ?? null,
+        witnesses: proof.latestAcknowledgement?.witnesses ?? [],
+      } : null,
+    },
+  };
+}
+
+function isInspectionChoice(value: unknown): value is string | number | boolean | null {
+  return value === null || typeof value === "string" || typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value));
 }
 
 export class InMemoryImpoundDocumentRepository implements ImpoundDocumentRepository {
@@ -156,6 +230,32 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     };
     const result = await work({
       assertEntryScope,
+      findLatestByDocumentId: (tenantId, processId, documentId) => this.findLatestByDocumentId(tenantId, processId, documentId),
+      resolveExitInspection: async (actor, processId) => {
+        await assertEntryScope(actor, processId);
+        const [{ getMemoryChecklistRepositoryForTests }, { getMemoryImpoundChecklistLinkRepositoryForTests },
+          { getMemoryReleaseRepositoryForTests }, { coreSaasService }] = await Promise.all([
+          import("../checklists/checklist.service.js"), import("./impound.checklist-link.service.js"),
+          import("../release/release.service.js"), import("../core-saas/core-saas-singleton.js"),
+        ]);
+        const { tenantId, userId } = actor;
+        const checklists = getMemoryChecklistRepositoryForTests();
+        const links = getMemoryImpoundChecklistLinkRepositoryForTests();
+        const [source, linked, release, context] = await Promise.all([
+          checklists.getCurrentYardExitRun({ tenantId, processId }),
+          links.listChecklistRunsForProcess(tenantId, processId),
+          getMemoryReleaseRepositoryForTests().findLatestReleaseByProcess(tenantId, processId),
+          links.getYardExitRecipientContext(tenantId, processId),
+        ]);
+        const releaseProof = release?.kind === "STANDARD" && ["IN_PROGRESS", "AUTHORIZED", "COMPLETED"].includes(release.status)
+          ? { id: release.id, createdAt: release.createdAt, recipientPartyId: release.recipientPartyId ?? null, recipientVersion: release.recipientVersion ?? 0 }
+          : !release && context?.releaseId && context.releaseCreatedAt
+            ? { id: context.releaseId, createdAt: context.releaseCreatedAt, recipientPartyId: context.recipientPartyId ?? null, recipientVersion: context.recipientVersion ?? 0 }
+            : undefined;
+        const snapshot = await snapshotExitInspection(processId, source, releaseProof, checklists,
+          (rootId) => linked.some(({ id, role }) => id === rootId && role === "custody_exit"));
+        return { ...snapshot, issuerDisplayLabel: coreSaasService.getUserForTenant(userId, tenantId).name };
+      },
       resolveEntryInspection: async (actor, processId) => {
         await assertEntryScope(actor, processId);
         const [
