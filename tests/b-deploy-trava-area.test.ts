@@ -141,7 +141,7 @@ test("T-24 toda rota tem uma classe e a desconhecida fica trancada", async (t) =
       "GET /financial-summary": "FECHADA",
       "POST /auction-events/x/cancel": "FECHADA",
       "GET /auction-events/summary": "SEPARA",
-      "GET /auction-events/x": "FECHADA",
+      "GET /auction-events/x": "SEPARA", // LEILPATIOUNIAO: o detalhe confere o alcance da filial (n9-leilao-um-patio-db).
       "GET /users": "SEPARA",
       "GET /users/x": "SEPARA",
       "PATCH /users/x": "SEPARA",
