@@ -90,7 +90,8 @@ export type CutoverOrigins = {
   readonly m10Parity?: BoundCutoverOrigin<Readonly<Record<M10ParityDimension, M10ParityStatus>>> & {
     readonly counts?: Readonly<Record<M10ParityDimension, M10Counts>>;
   };
-  readonly reconciliation?: LegacyReconciliationSnapshot;
+  /** A primeira origem fornece os totais públicos; as demais versões também condicionam a virada. */
+  readonly reconciliation?: LegacyReconciliationSnapshot | readonly LegacyReconciliationSnapshot[];
   readonly snapshotFiles?: BoundCutoverOrigin<{
     readonly snapshot: Uint8Array;
     readonly manifest: Uint8Array;

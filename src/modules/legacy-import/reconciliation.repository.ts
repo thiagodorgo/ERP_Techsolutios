@@ -1,4 +1,5 @@
-import type { LegacyReconciliationResult } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+import type { LegacyReconciliationResult, Prisma } from "@prisma/client";
 
 import type { LegacyReconciliationReport } from "./reconciliation.types.js";
 
@@ -6,4 +7,68 @@ export interface LegacyReconciliationRepository {
   geographicComparisons?(tenantId: string, batchId: string, projection?: import("./importers/geographic.js").LegacyGeographyProjection): Promise<NonNullable<import("./reconciliation.types.js").LegacyReconciliationSnapshot["geography"]>>;
   save(tenantId: string, actorUserId: string | null, report: LegacyReconciliationReport): Promise<void>;
   list(tenantId: string, batchId: string): Promise<readonly LegacyReconciliationResult[]>;
+}
+
+const LEGACY_DIMENSIONS = ["counts", "money", "fiscal", "media", "parity"] as const;
+const LEGACY_DIMENSIONS_BY_VERSION = {
+  "legacy_reconciliation@1": LEGACY_DIMENSIONS,
+  "legacy_reconciliation@2": [...LEGACY_DIMENSIONS, "geography"],
+} as const;
+
+type LegacyDimension = (typeof LEGACY_DIMENSIONS_BY_VERSION)["legacy_reconciliation@2"][number];
+
+export function getLegacyReconciliationDimensions(version: string) {
+  return Object.hasOwn(LEGACY_DIMENSIONS_BY_VERSION, version)
+    ? LEGACY_DIMENSIONS_BY_VERSION[version as keyof typeof LEGACY_DIMENSIONS_BY_VERSION]
+    : undefined;
+}
+
+export function requireLegacyReconciliationDimensions(version: string) {
+  const dimensions = getLegacyReconciliationDimensions(version);
+  if (!dimensions) throw new Error("reconciliation_version_mismatch");
+  return dimensions;
+}
+
+export function reconciliationDimensionResult(report: LegacyReconciliationReport, dimension: LegacyDimension) {
+  return {
+    data: report[dimension],
+    blockers: report.blockers.filter(({ dimension: blocked }) => blocked === dimension || blocked.startsWith(`${dimension}.`)),
+  } as unknown as Prisma.JsonObject;
+}
+
+export class InMemoryLegacyReconciliationRepository implements LegacyReconciliationRepository {
+  private readonly batches = new Map<string, LegacyReconciliationResult[]>();
+
+  async save(tenantId: string, actorUserId: string | null, report: LegacyReconciliationReport): Promise<void> {
+    const dimensions = requireLegacyReconciliationDimensions(report.version);
+    const key = JSON.stringify([tenantId, report.batchId]);
+    const rows = this.batches.get(key) ?? [];
+    const sameVersion = rows.filter((row) => row.report_version === report.version);
+    if (sameVersion.some((row) => row.integrity_sha256 !== report.integritySha256)) {
+      throw new Error("reconciliation_integrity_mismatch");
+    }
+
+    const now = new Date();
+    const additions = dimensions
+      .filter((dimension) => !sameVersion.some((row) => row.dimension === dimension))
+      .map((dimension) => ({
+        id: randomUUID(),
+        tenant_id: tenantId,
+        import_batch_id: report.batchId,
+        report_version: report.version,
+        dimension,
+        status: report.status,
+        result: structuredClone(reconciliationDimensionResult(report, dimension)),
+        integrity_sha256: report.integritySha256,
+        generated_by: actorUserId,
+        created_at: now,
+        updated_at: now,
+      }));
+    this.batches.set(key, [...rows, ...additions]);
+  }
+
+  async list(tenantId: string, batchId: string): Promise<readonly LegacyReconciliationResult[]> {
+    const rows = this.batches.get(JSON.stringify([tenantId, batchId])) ?? [];
+    return structuredClone(rows).sort((left, right) => left.dimension.localeCompare(right.dimension));
+  }
 }

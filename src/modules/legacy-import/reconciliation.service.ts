@@ -1,14 +1,16 @@
+import type { LegacyReconciliationResult } from "@prisma/client";
+
 import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
-import type { LegacyReconciliationRepository } from "./reconciliation.repository.js";
+import { getLegacyReconciliationDimensions, type LegacyReconciliationRepository } from "./reconciliation.repository.js";
 import { provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 
-const DIMENSIONS_BY_VERSION: Readonly<Record<string, readonly string[]>> = {
-  "legacy_reconciliation@1": ["counts", "money", "fiscal", "media", "parity"],
-  "legacy_reconciliation@2": ["counts", "money", "fiscal", "media", "parity", "geography"],
-  [M10_PARITY_REPORT_VERSION]: ["map_integrity", "field_parity"],
-};
+function dimensionsForVersion(version: string): readonly string[] | undefined {
+  return version === M10_PARITY_REPORT_VERSION
+    ? ["map_integrity", "field_parity"]
+    : getLegacyReconciliationDimensions(version);
+}
 
 export class LegacyReconciliationService {
   constructor(
@@ -32,40 +34,47 @@ export class LegacyReconciliationService {
     if (!this.accessScopes) throw new LegacyReconciliationHttpError(503, "scope_reader_unavailable");
     const scope = await resolveActorAccessScope(this.accessScopes, actor);
     if (!canAccessScopedResource(scope, {})) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
-    if (requestedVersion !== undefined && !Object.hasOwn(DIMENSIONS_BY_VERSION, String(requestedVersion))) {
+    if (requestedVersion !== undefined &&
+        (typeof requestedVersion !== "string" || !dimensionsForVersion(requestedVersion))) {
       throw new LegacyReconciliationHttpError(400, "invalid_report_version");
     }
-    const rows = await this.repository.list(actor.tenantId, batchId);
-    // A paridade M10 convive no mesmo lote; as versões da conciliação antiga continuam sem se misturar entre si.
-    const legacy = rows.filter((row) => row.report_version !== M10_PARITY_REPORT_VERSION);
-    const useM10 = requestedVersion === M10_PARITY_REPORT_VERSION || (requestedVersion === undefined && legacy.length === 0);
-    const group = useM10 ? rows.filter((row) => row.report_version === M10_PARITY_REPORT_VERSION) : legacy;
-    const first = group.find((row) => requestedVersion === undefined || row.report_version === requestedVersion);
-    if (!first) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
-    const dimensions = DIMENSIONS_BY_VERSION[first.report_version] ?? [];
-    if (group.length !== dimensions.length || new Set(group.map((row) => row.dimension)).size !== dimensions.length ||
-        group.some((row) => !dimensions.includes(row.dimension) || row.report_version !== first.report_version || row.integrity_sha256 !== first.integrity_sha256)) {
-      throw new LegacyReconciliationHttpError(409, "reconciliation_integrity_mismatch");
+
+    const groups = new Map<string, LegacyReconciliationResult[]>();
+    for (const row of await this.repository.list(actor.tenantId, batchId)) {
+      if (requestedVersion !== undefined && row.report_version !== requestedVersion) continue;
+      const group = groups.get(row.report_version);
+      if (group) group.push(row);
+      else groups.set(row.report_version, [row]);
     }
-    const m10Statuses = useM10 ? Object.fromEntries(group.map((row) => {
-      const content = row.result;
-      const savedStatus = content && typeof content === "object" && !Array.isArray(content) ? content.status : undefined;
-      if (row.status === "blocked") return [row.dimension, savedStatus === "nothing_compared" ? savedStatus : "blocked"];
-      if (savedStatus === "blocked") return [row.dimension, "blocked"];
-      return [row.dimension, savedStatus === "ok" && provesM10Comparison(content) ? "ok" : "nothing_compared"];
-    })) : undefined;
-    const m10Values = m10Statuses ? Object.values(m10Statuses) : [];
-    const m10Status = m10Values.includes("blocked") ? "blocked" : m10Values.includes("nothing_compared") ? "nothing_compared" : "ok";
+
+    const reports = [...groups.keys()].sort().map((version) => readReport(groups.get(version)!));
+    const primary = reports[0];
+    if (!primary) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
+    // O formato de um relatório segue disponível para a consulta por versão e para lotes com uma só versão.
     return {
       batchId,
-      version: first.report_version,
-      status: useM10 ? m10Status : group.some((row) => row.status === "blocked") ? "blocked" : "ready",
-      ...(m10Statuses ? { dimensionStatuses: m10Statuses } : {}),
-      integritySha256: first.integrity_sha256,
-      generatedAt: group.reduce((latest, row) => row.updated_at > latest ? row.updated_at : latest, first.updated_at).toISOString(),
-      dimensions: Object.fromEntries(group.map((row) => [row.dimension, row.result])),
+      ...primary,
+      status: reports.length === 1 ? primary.status : reports.every(({ status }) => status === "ready" || status === "ok") ? "ready" : "blocked",
+      ...(reports.length > 1 ? { reports } : {}),
     };
   }
+}
+
+function readReport(group: readonly LegacyReconciliationResult[]) {
+  const first = group[0]!;
+  const dimensions = dimensionsForVersion(first.report_version);
+  if (!dimensions || group.length !== dimensions.length || new Set(group.map((row) => row.dimension)).size !== dimensions.length ||
+      group.some((row) => !dimensions.includes(row.dimension) || row.integrity_sha256 !== first.integrity_sha256)) {
+    throw new LegacyReconciliationHttpError(409, "reconciliation_integrity_mismatch");
+  }
+  return {
+    version: first.report_version,
+    status: m10Statuses ? m10Status : group.every((row) => row.status === "ready" || row.status === "ok") ? "ready" : "blocked",
+    ...(m10Statuses ? { dimensionStatuses: m10Statuses } : {}),
+    integritySha256: first.integrity_sha256,
+    generatedAt: group.reduce((latest, row) => row.updated_at > latest ? row.updated_at : latest, first.updated_at).toISOString(),
+    dimensions: Object.fromEntries(group.map((row) => [row.dimension, row.result])),
+  };
 }
 
 export class LegacyReconciliationHttpError extends Error {

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-reconciliacao-duas-versoes-db.test.ts",
+  "destination": "postgres",
+  "reason": "Verifica a coexistência das dimensões por versão na chave composta real e o replay no mesmo lote."
+}
