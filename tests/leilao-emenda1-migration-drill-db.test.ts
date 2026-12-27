@@ -7,7 +7,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 test("arrematante: migracao sobe, desce e sobe", async () => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL obrigatória");
   const db = createPrismaClient(process.env.DATABASE_URL);
-  const sql = readFileSync("prisma/migrations/20270102111000_auction_sale_winners/migration.sql", "utf8");
+  const sql = readFileSync("prisma/migrations/20270105140020_auction_sale_winners/migration.sql", "utf8");
   const rollback = sql.match(/^--   (DROP TABLE "auction_sale_winners";)$/m)?.[1];
   assert.ok(rollback, "rollback documentado na migração");
   const statements = sql.split("\n").filter((line) => !line.startsWith("--")).join("\n")
