@@ -41,11 +41,14 @@ const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end"
 
 export function ServiceFormModal({
   service,
+  reactivating = false,
   context,
   onClose,
   onSaved,
 }: {
   readonly service: ServiceItem | null;
+  /** Veio do "Reativar" recusado: a edição já abre marcada como ativa e diz o que completar. */
+  readonly reactivating?: boolean;
   readonly context: ServiceCatalogApiContext;
   readonly onClose: () => void;
   // B2: devolve o cadastro salvo para quem abriu o modal (ex.: seleção rápida na OS).
@@ -75,7 +78,7 @@ export function ServiceFormModal({
   const [profiles, setProfiles] = useState<readonly { id: string; name: string }[]>([]);
   const [profileLoad, setProfileLoad] = useState<"loading" | "success" | "error">("loading");
   const [profileAttempt, setProfileAttempt] = useState(0);
-  const [isActive, setIsActive] = useState(service?.isActive ?? true);
+  const [isActive, setIsActive] = useState(reactivating || (service?.isActive ?? true));
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ServiceItemField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -109,6 +112,7 @@ export function ServiceFormModal({
         service.category ? null : "categoria",
         service.serviceType ? null : "tipo de serviço",
         service.pricingMode ? null : "forma de preço",
+        service.pricingMode === "fixed" && !(service.basePrice != null && service.basePrice > 0) ? "preço base" : null,
         service.isVehicleService == null ? "se é de veículo" : null,
       ].filter(Boolean)
     : [];
@@ -181,7 +185,13 @@ export function ServiceFormModal({
           </Alert>
         ) : null}
 
-        {missing.length ? (
+        {reactivating ? (
+          <div role="alert">
+            <Alert title="Cadastro antigo incompleto" tone="warning">
+              Para reativar, complete: {missing.length ? missing.join(", ") : "forma de preço e preço base"}. Depois salve.
+            </Alert>
+          </div>
+        ) : missing.length ? (
           <Alert title="Cadastro antigo incompleto" tone="warning">
             Falta completar: {missing.join(", ")}.
           </Alert>
