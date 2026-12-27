@@ -28,9 +28,9 @@ const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage"
 const { mockSession } = await import("../src/mocks/auth/context");
 const { buildCommandDestinations } = await import("../src/components/command-palette/logic");
 const { MVP_NAV_PATHS, buildSidebarNav, canAccessBillingReport, computeHiddenNavPaths } = await import("../src/layouts/appSidebarNav");
-const { BillingReportPage } = await import("../src/modules/reports/billing/BillingReportPage");
-const { adaptBillingReport, adaptBillingScopes } = await import("../src/modules/reports/billing/billing-report.adapter");
-const { buildBillingExportPath, buildBillingPath, businessToday, chartFilters, defaultPeriod, downloadBilling, filtersFromSearch, monthPeriod, searchFromFilters } = await import("../src/modules/reports/billing/billing-report.service");
+const { BillingReportPage } = await import("../src/modules/billing-report/BillingReportPage");
+const { adaptBillingReport, adaptBillingScopes } = await import("../src/modules/billing-report/billing-report.adapter");
+const { buildBillingExportPath, buildBillingPath, businessToday, chartFilters, defaultPeriod, downloadBilling, filtersFromSearch, monthPeriod, searchFromFilters } = await import("../src/modules/billing-report/billing-report.service");
 
 const h = React.createElement;
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
@@ -94,12 +94,13 @@ const plain = (el: MiniDomNode) => text(el).replace(/\u00a0/g, " ");
 const all = (root: MiniDomNode, tag: string, match: (el: MiniDomElement) => boolean = () => true) => elements(root, (el) => el.localName === tag && match(el));
 const button = (root: MiniDomNode, label: RegExp) => all(root, "button", (el) => label.test((el.getAttribute("aria-label") ?? plain(el)).trim()))[0];
 const state = (root: MiniDomNode, name: string) => elements(root, (el) => el.getAttribute("data-state") === name)[0];
+const stateText = (root: MiniDomNode, name: string) => { const found = state(root, name); return found ? plain(found) : `(sem o estado ${name})`; };
 const lines = (root: MiniDomNode) => all(root, "tr", (el) => propsOf(el).onKeyDown !== undefined);
 const details = (root: MiniDomNode) => elements(root, (el) => el.getAttribute("data-billing-detail-expanded") !== null);
 const cards = (root: MiniDomNode) => all(root, "button", (el) => /\bpat-kpi\b/.test(el.getAttribute("class") ?? ""));
 const pressed = (root: MiniDomNode) => cards(root).filter((el) => el.getAttribute("aria-pressed") === "true").map((el) => (el.getAttribute("aria-label") ?? "").split(":")[0]);
 async function press(el: MiniDomElement | undefined, what: string) { assert.ok(el, `não achei: ${what}`); await act(async () => (propsOf(el).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} })); await idle(); }
-async function key(el: MiniDomElement | undefined, name: string) { assert.ok(el); await act(async () => (propsOf(el).onKeyDown as (event: unknown) => void)({ key: name, preventDefault() {} })); await idle(); }
+async function key(el: MiniDomElement | undefined, name: string) { assert.ok(el, "linha"); await act(async () => (propsOf(el).onKeyDown as (event: unknown) => void)({ key: name, preventDefault() {} })); await idle(); }
 const queryOf = (call: string) => Object.fromEntries(new URL(call, "http://x").searchParams);
 const billingCalls = () => calls.filter((call) => call.startsWith("/reports/billing?"));
 
@@ -120,20 +121,20 @@ test("T-04c-07 menu, rota e busca de telas exigem as três chaves", async () => 
 test("T-04c-01 estados obrigatórios: carregando, vazio e erro", async () => {
   billing = () => new Promise(() => undefined);
   let page = await mount();
-  assert.ok(state(page.root, "loading"));
+  assert.ok(state(page.root, "loading"), "estado loading");
   assert.equal(/R\$/.test(plain(page.root)), false, "número antes da resposta");
   await page.close();
 
   billing = () => json(payload({ rows: [] }));
   page = await mount();
-  assert.match(plain(state(page.root, "empty")!), /Nenhum valor faturado com estes filtros/);
+  assert.match(stateText(page.root, "empty"), /Nenhum valor faturado com estes filtros/);
   assert.equal(propsOf(button(page.root, /^Exportar/)!).disabled, true, "não exporta conjunto vazio");
   await page.close();
 
   for (const [answer, copy] of [["offline", /Tente novamente para consultar/], [refusal(409, "mixed_currency"), /mais de uma moeda/], [refusal(409, "billing_allocation_mismatch"), /não bate com os itens/], [json({ items: [] }), /Tente novamente/]] as const) {
     billing = () => (answer === "offline" ? answer : answer.clone());
     page = await mount();
-    assert.match(plain(state(page.root, "error")!), copy);
+    assert.match(stateText(page.root, "error"), copy);
     assert.equal(/R\$|technical/.test(plain(page.root)), false, "valor ou texto técnico no erro");
     billing = byGroup;
     await press(button(page.root, /Tentar novamente/), "tentar de novo");
@@ -149,7 +150,7 @@ test("T-04c-01b na recarga: 401 e 403 apagam tudo; queda mantém o que estava, c
     assert.match(plain(page.root), /R\$ 987\.654,32/);
     billing = () => refusal(status, "role_required");
     await press(button(page.root, /Atualizar/), "atualizar");
-    assert.match(plain(state(page.root, "forbidden")!), /Acesso não permitido/, String(status));
+    assert.match(stateText(page.root, "forbidden"), /Acesso não permitido/, String(status));
     assert.equal(/R\$|TST7B81|Pátio Norte|987/.test(plain(page.root)), false, `sobrou dado depois do ${status}`);
     assert.equal(cards(page.root).length + lines(page.root).length, 0);
     assert.equal(button(page.root, /^Exportar/), undefined);
@@ -160,12 +161,12 @@ test("T-04c-01b na recarga: 401 e 403 apagam tudo; queda mantém o que estava, c
     const page = await mount();
     billing = () => (drop === "offline" ? drop : drop.clone());
     await press(button(page.root, /Atualizar/), "atualizar");
-    assert.match(plain(state(page.root, "stale")!), /Dados desatualizados/);
+    assert.match(stateText(page.root, "stale"), /Dados desatualizados/);
     assert.match(plain(page.root), /R\$ 987\.654,32/);
     assert.equal(lines(page.root).length, 3);
     // Filtro novo que cai não fica com os números do filtro anterior.
     await press(button(page.root, /^Com ajuste ou estorno/), "ajuste");
-    assert.ok(state(page.root, "error"));
+    assert.ok(state(page.root, "error"), "estado error");
     assert.equal(lines(page.root).length, 0);
     await page.close();
   }

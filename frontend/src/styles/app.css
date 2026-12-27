@@ -8421,7 +8421,7 @@ a.pat-mini--ocupada:focus-visible { outline: 2px solid #2563eb; outline-offset: 
 .ui-column-bars__bar--age-week { background: #60a5fa; }
 .ui-column-bars__bar--age-old { background: #f59e0b; }
 .ui-column-bars__bar--age-critical { background: #dc2626; }
-.ui-column-bars__label { font-size: 9.5px; font-weight: 700; color: #64748b; text-align: center; line-height: 1.15; }
+.ui-column-bars__label { white-space: pre-line; font-size: 9.5px; font-weight: 700; color: #64748b; text-align: center; line-height: 1.15; }
 
 /* ═══ Financeiro B e C — composição da referência aprovada; nada fora destes prefixos muda ═══ */
 :is(.financeiro-b, .financeiro-c) { color: #0f172a; }

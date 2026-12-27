@@ -1,5 +1,5 @@
-import { apiRequest } from "../../../services/api/client";
-import { downloadReportFile, fetchScopes, periodRange, type ReportFile } from "../../process-reports/process-reports.service";
+import { apiRequest } from "../../services/api/client";
+import { downloadReportFile, fetchScopes, periodRange, type ReportFile } from "../process-reports/process-reports.service";
 import { adaptBillingReport, adaptBillingScopes } from "./billing-report.adapter";
 import type { BillingDateBasis, BillingFilters, BillingGroup, BillingReport, BillingScopes, BillingSituation } from "./billing-report.types";
 

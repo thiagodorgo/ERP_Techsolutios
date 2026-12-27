@@ -2,17 +2,17 @@ import { CarFront, FilePenLine, HandCoins, RefreshCw, Scale } from "lucide-react
 import React, { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import { ColumnBars } from "../../../components/charts/DayBars";
-import { DenseTable, type DenseColumn } from "../../../components/dense-list";
-import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../components/patterns";
-import { Skeleton } from "../../../components/ui";
-import { usePermissions } from "../../../providers/PermissionProvider";
-import { formatMoney } from "../../patios/charges/charges.adapter";
-import { formatDay } from "../../process-reports/components/ProcessReportPrint";
-import { ActionAlerts, ActiveFilterChips, DATE_TYPE_LABELS, ExportButton, FiltersButton, PERIOD_PRESETS, PeriodSelect, ProcessReportStyles } from "../../process-reports/pages/ProcessMovementsPage";
-import { canExportProcessReport, periodRange } from "../../process-reports/process-reports.service";
-import type { ReportActionState, ReportPeriod } from "../../process-reports/process-reports.types";
-import { FilterSelect, shortMoney, useNarrowScreen } from "../../stock-custody/pages/StockCustodyPage";
+import { ColumnBars } from "../../components/charts/DayBars";
+import { DenseTable, type DenseColumn } from "../../components/dense-list";
+import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
+import { Skeleton } from "../../components/ui";
+import { usePermissions } from "../../providers/PermissionProvider";
+import { formatMoney } from "../patios/charges/charges.adapter";
+import { formatDay } from "../process-reports/components/ProcessReportPrint";
+import { ActionAlerts, ActiveFilterChips, DATE_TYPE_LABELS, ExportButton, FiltersButton, PERIOD_PRESETS, PeriodSelect, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
+import { canExportProcessReport, periodRange } from "../process-reports/process-reports.service";
+import type { ReportActionState, ReportPeriod } from "../process-reports/process-reports.types";
+import { FilterSelect, shortMoney, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
 import { businessToday, defaultPeriod, filtersFromSearch, monthPeriod, searchFromFilters } from "./billing-report.service";
 import type { BillingDateBasis, BillingFilters, BillingGroup, BillingItem, BillingLine, BillingReport, BillingScopes, BillingSituation, BillingStatus } from "./billing-report.types";
 import { useBillingReport } from "./useBillingReport";
@@ -151,7 +151,7 @@ function BillingMonths({ filters, chart, today, onFilters }: BillingReportConten
           const height = Number(total);
           return {
             key: competence,
-            label: `${monthName(competence, "short")} ${shortMoney(total, chart.currency)}`,
+            label: `${monthName(competence, "short")}\n${shortMoney(total, chart.currency)}`,
             ariaLabel: `${monthName(competence, "long")}: ${formatMoney(total, chart.currency)} faturados. Filtrar por este mês`,
             bars: [{ tone: height < 0 ? "age-critical" as const : "age-week" as const, value: height === 0 ? null : height }],
           };
@@ -225,7 +225,7 @@ function BillingList(props: BillingReportContentProps) {
           <div className={props.compact || filters.groupBy !== "vehicle" ? undefined : "process-report-table"}>
             <DenseTable
               rows={list.items} keyForRow={(row) => row.key} sort={null} onSort={() => undefined} expandedKey={props.expandedKey} onRowClick={(row) => props.onExpand(row.key)}
-              columns={billingColumns(filters, list).filter((column) => !props.compact || filters.groupBy !== "vehicle" || COMPACT_KEYS.has(column.key))}
+              columns={billingColumns(filters, list).filter((column) => !props.compact || filters.groupBy !== "vehicle" || COMPACT_KEYS.has(column.key)).map((column) => (props.compact && column.key === "vehicle" ? { ...column, header: "Veículo" } : column))}
               cellTitle={(row, key) => (key === "date" && dates(row).length > 1 ? dates(row).map(formatDay).join(", ") : cellText(row, key, list))}
               renderDetail={(row) => <BillingDetail {...props} row={row} list={list} />}
             />
@@ -280,7 +280,7 @@ function dates(row: BillingItem): readonly string[] { return [...new Set(row.lin
 
 const DETAIL_LINES = 50;
 
-function BillingDetail({ row, list, filters, permissions, onFilters }: BillingReportContentProps & { readonly row: BillingItem; readonly list: BillingReport }) {
+function BillingDetail({ row, list, filters, permissions, compact, onFilters }: BillingReportContentProps & { readonly row: BillingItem; readonly list: BillingReport }) {
   const byVehicle = filters.groupBy === "vehicle";
   const shown = row.lines.slice(0, DETAIL_LINES);
   const canOpenProcess = byVehicle && !row.historical && row.processId !== "" && permissions.includes("impound:read");
@@ -317,16 +317,15 @@ function BillingDetail({ row, list, filters, permissions, onFilters }: BillingRe
       </div>
       <div style={{ overflowX: "auto", marginTop: 12 }}>
         <table className="ui-table" aria-label="Itens que formam o valor">
-          <thead><tr><th scope="col">Data</th>{byVehicle ? null : <th scope="col">Placa</th>}<th scope="col">Movimento</th><th scope="col">Item</th><th scope="col" style={{ textAlign: "right" }}>Quantidade</th><th scope="col" style={{ textAlign: "right" }}>Unitário</th><th scope="col" style={{ textAlign: "right" }}>Valor</th></tr></thead>
+          <thead><tr><th scope="col">Data</th>{byVehicle ? null : <th scope="col">Placa</th>}<th scope="col">Movimento</th><th scope="col">Item</th>{compact ? null : <><th scope="col" style={{ textAlign: "right" }}>Quantidade</th><th scope="col" style={{ textAlign: "right" }}>Unitário</th></>}<th scope="col" style={{ textAlign: "right" }}>Valor</th></tr></thead>
           <tbody>
             {shown.map((line, index) => (
               <tr key={index}>
                 <td>{line.date ? formatDay(line.date) : "—"}</td>
                 {byVehicle ? null : <td className="pat-mono">{line.plate ?? "—"}</td>}
                 <td>{movementLabel(line)}</td>
-                <td>{line.description ?? "Sem descrição"}</td>
-                <td style={{ textAlign: "right" }}>{line.quantity === null ? "—" : decimal(line.quantity)}</td>
-                <td style={{ textAlign: "right" }}>{formatMoney(line.unitAmount, list.currency)}</td>
+                <td>{line.description ?? "Sem descrição"}{compact && line.quantity !== null ? ` · ${decimal(line.quantity)} × ${formatMoney(line.unitAmount, list.currency)}` : ""}</td>
+                {compact ? null : <><td style={{ textAlign: "right" }}>{line.quantity === null ? "—" : decimal(line.quantity)}</td><td style={{ textAlign: "right" }}>{formatMoney(line.unitAmount, list.currency)}</td></>}
                 <td style={{ textAlign: "right" }}><b>{formatMoney(line.amount, list.currency)}</b></td>
               </tr>
             ))}
