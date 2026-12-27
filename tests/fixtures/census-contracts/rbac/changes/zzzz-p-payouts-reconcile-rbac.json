@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "zzzz-p-payouts-reconcile-rbac",
+  "reason": "Registra no contrato RBAC a permissão de decidir pendências de perfil de repasse só para o administrador da organização e o financeiro, na mesma lista da migração 20270106132000; super_admin, platform_admin, gestor e auditor ficam sem a chave.",
+  "decisionRef": "decisoes-dono.md:1217",
+  "operations": [
+    { "kind": "catalog-only", "key": "payouts:reconcile", "after": "screen:patios.yardPayoutRules" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "payouts:reconcile", "after": "screen:patios.yardPayoutRules" },
+    { "kind": "grant", "role": "finance", "permission": "payouts:reconcile", "after": "screen:patios.yardPayoutRules" }
+  ]
+}
