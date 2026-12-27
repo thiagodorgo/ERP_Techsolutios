@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-nfse-nacional-dps-xml-db.test.ts",
+  "destination": "postgres",
+  "reason": "A declaração DPS v1.02 tem de nascer da identificação e do total persistidos pela reserva no PostgreSQL: mesma linha gravada gera os mesmos bytes, replay conserva a declaração e identificação divergente do gravado é recusada."
+}
