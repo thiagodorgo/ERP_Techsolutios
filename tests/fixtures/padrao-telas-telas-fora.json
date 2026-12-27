@@ -353,24 +353,6 @@
       "erro",
       "lista-sem-detalhe"
     ],
-    "/telemetria/acessos": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/telemetria/recusas": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/telemetria/dispositivos": [
       "header-ausente",
       "header-proprio",
