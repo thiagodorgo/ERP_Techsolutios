@@ -25,6 +25,7 @@ import type {
 } from "./damage.types.js";
 import { DamageError } from "./damage.types.js";
 import type { DamageRepository } from "./damage.repository.js";
+import { assertDamageChargeable, damageStatementLocked } from "./damage.validators.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -234,7 +235,20 @@ export class RlsPrismaDamageRepository implements DamageRepository {
   }
 
   update(input: UpdateDamageInput): Promise<Damage | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaDamageRepository(tx).update(input));
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      if (input.custoReal !== undefined) {
+        const locked = await lockDamageCost(tx, input.tenantId, input.damageId);
+        if (!locked) return undefined;
+
+        if (!locked.custo_real?.equals(input.custoReal)) {
+          const entries = await new PrismaProfessionalStatementRepository(tx)
+            .findActiveBySource(input.tenantId, "damage", input.damageId);
+          if (entries.length > 0) throw damageStatementLocked();
+        }
+      }
+
+      return new PrismaDamageRepository(tx).update(input);
+    });
   }
 
   /**
@@ -247,6 +261,9 @@ export class RlsPrismaDamageRepository implements DamageRepository {
   async decideDiscount(input: DecideDamageDiscountInput): Promise<DecideDamageDiscountResult | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
       const decidedStatus = input.decision === "charge" ? "approved" : "rejected";
+      const locked = await lockDamageCost(tx, input.tenantId, input.damageId);
+      if (!locked) return undefined;
+
       const damage = await new PrismaDamageRepository(tx).findById(input.tenantId, input.damageId);
       if (!damage) return undefined;
       const profiles = new PrismaOperatorProfileRepository(tx);
@@ -259,6 +276,10 @@ export class RlsPrismaDamageRepository implements DamageRepository {
         damage.responsibleOperatorProfileId,
       );
       if (damage.responsibleOperatorProfileId !== input.operatorProfileId) return undefined;
+
+      if (damage.isActive && damage.discountStatus === "pending" && input.decision === "charge") {
+        assertDamageChargeable(locked.custo_real, input.amount as number);
+      }
 
       const updated = await tx.damage.updateManyAndReturn({
         where: {
@@ -348,6 +369,22 @@ export async function createPrismaDamageRepository(): Promise<RlsPrismaDamageRep
   const { prisma } = await import("../../database/prisma.js");
 
   return new RlsPrismaDamageRepository(prisma);
+}
+
+// A decisão e a edição de custo travam primeiro a linha do dano e só então
+// consultam ou gravam o extrato na mesma transação.
+async function lockDamageCost(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  damageId: string,
+): Promise<{ custo_real: Prisma.Decimal | null } | undefined> {
+  const [locked] = await tx.$queryRaw<{ custo_real: Prisma.Decimal | null }[]>`
+    SELECT custo_real
+    FROM damages
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${damageId}::uuid
+    FOR UPDATE
+  `;
+  return locked;
 }
 
 function buildWhere(input: ListDamagesInput): Prisma.DamageWhereInput {

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { DamageError } from "../src/modules/damages/damage.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import {
   buildApplicationName,
@@ -153,6 +154,101 @@ if (!connection) {
     }
   });
 
+  test("teto do desconto: redução de um centavo vence a decisão e deixa o dano pendente", async (t) => {
+    const c = await montarCenario(connection);
+    const orgs: string[] = [];
+    const applicationName = buildApplicationName("dano-teto-custo");
+    const cliente = c.clienteIdentificado(applicationName);
+    try {
+      const org = await c.criarOrganizacao("teto-custo");
+      orgs.push(org.tenantId);
+      const danoId = await c.criarDanoPendente(org);
+      const servico = c.servicoSobre(cliente, org);
+      const segurador = await c.segurarDano(org, danoId, 249.99);
+      const decisao = captureSettled(servico.decideDiscount(c.ator(org, org.aprovadorId), danoId, c.cobrar()));
+      let barreira: string;
+      try {
+        barreira = await waitForOwnBlockedOrSettled(c.admin, {
+          applicationName,
+          minBlocked: 1,
+          loser: decisao,
+          queryFragment: "damages",
+          label: "a decisão espera a gravação do custo",
+        });
+      } finally {
+        segurador.release();
+        assert.equal((await segurador.done).status, "fulfilled");
+        await decisao;
+      }
+      assert.match(barreira, /^bloqueado: /);
+      const resultado = await decisao;
+      const gravado = await c.dano(org, danoId);
+      const parcelas = await c.entradasDoExtrato(org, danoId);
+      t.diagnostic(`custo=${gravado.custoReal}, status=${gravado.discountStatus}, parcelas=${parcelas.length}`);
+      const erro = expectRejected(resultado, "desconto de 250,00 após redução para 249,99");
+      assert.ok(erro instanceof DamageError);
+      assert.match(String(erro), /não pode exceder/);
+      assert.deepEqual(
+        [erro.statusCode, erro.code, erro.reason],
+        [422, "DAMAGE_UNPROCESSABLE", "responsible_amount_exceeds_total"],
+      );
+      assert.deepEqual(
+        [gravado.custoReal, gravado.discountStatus, gravado.discountDecisionActionId, parcelas.length],
+        [249.99, "pending", null, 0],
+      );
+    } finally {
+      await cliente.$disconnect();
+      await c.limpar(orgs);
+      await c.admin.$disconnect();
+    }
+  });
+
+  test("teto do desconto: decisão no custo exato vence e a edição recebe a trava do extrato", async (t) => {
+    const c = await montarCenario(connection);
+    const orgs: string[] = [];
+    const cliente = c.clienteIdentificado(buildApplicationName("dano-teto-decisao"));
+    try {
+      const org = await c.criarOrganizacao("teto-decisao");
+      orgs.push(org.tenantId);
+      const danoId = await c.criarDanoPendente(org, 250);
+      const leuExtrato = criarPortao();
+      const podeGravar = criarPortao();
+      const editor = c.servicoSobre(cliente, org, async () => {
+        leuExtrato.abrir();
+        await podeGravar.aberto;
+      });
+      const edicao = captureSettled(editor.update(c.ator(org, org.aprovadorId), danoId, { custoReal: 249.99 }));
+      try {
+        await Promise.race([
+          leuExtrato.aberto,
+          edicao.then((resultado) => assert.fail(`a edição terminou antes da barreira: ${JSON.stringify(resultado)}`)),
+        ]);
+        const aprovador = c.servicoSobre(c.admin, org);
+        const decisao = await aprovador.decideDiscount(c.ator(org, org.aprovadorId), danoId, c.cobrar());
+        assert.equal(decisao.damage.discountStatus, "approved");
+        assert.equal(decisao.statementDebit?.totalAmount, 250);
+      } finally {
+        podeGravar.abrir();
+        await edicao;
+      }
+      const resultado = await edicao;
+      const gravado = await c.dano(org, danoId);
+      const parcelas = await c.entradasDoExtrato(org, danoId);
+      t.diagnostic(`custo=${gravado.custoReal}, status=${gravado.discountStatus}, parcelas=${parcelas.length}`);
+      const erro = expectRejected(resultado, "redução para 249,99 depois de aprovar 250,00");
+      assert.ok(erro instanceof DamageError);
+      assert.deepEqual(
+        [erro.statusCode, erro.code, erro.reason],
+        [409, "DAMAGE_CONFLICT", "damage_statement_locked"],
+      );
+      assert.deepEqual([gravado.custoReal, gravado.discountStatus, parcelas.length], [250, "approved", 3]);
+    } finally {
+      await cliente.$disconnect();
+      await c.limpar(orgs);
+      await c.admin.$disconnect();
+    }
+  });
+
   test("[CA-11] decisão de outra organização é 404 sem escrita sob papel sem bypass", async () => {
     const c = await montarCenario(connection);
     const orgs: string[] = [];
@@ -211,6 +307,14 @@ type Organizacao = {
   readonly perfilId: string;
 };
 
+function criarPortao() {
+  let abrir!: () => void;
+  const aberto = new Promise<void>((resolve) => {
+    abrir = resolve;
+  });
+  return { aberto, abrir };
+}
+
 async function montarCenario(conexao: string) {
   const [{ createPrismaClient }, { DamageService, deriveStatementDebit }, { RlsPrismaDamageRepository }] = await Promise.all([
     import("../src/database/pg-connection.js"),
@@ -253,7 +357,11 @@ async function montarCenario(conexao: string) {
     return { client_action_id: actionId, decision: "charge", amount: 250, installment_total: 3, first_due_date: "2027-01-10" } as never;
   }
 
-  function servicoSobre(cliente: any, org: Organizacao) {
+  function clienteIdentificado(applicationName: string) {
+    return createPrismaClient(withApplicationName(conexao, applicationName));
+  }
+
+  function servicoSobre(cliente: any, org: Organizacao, aposLerExtrato?: () => Promise<void>) {
     return new DamageService(new RlsPrismaDamageRepository(cliente as never), {
       resolveResponsibleUser: async (_actor: never, operatorProfileId: string) => {
         const rows = await sql("SELECT user_id::text AS user_id FROM operator_profiles WHERE tenant_id = $1::uuid AND id = $2::uuid", [org.tenantId, operatorProfileId]);
@@ -264,6 +372,7 @@ async function montarCenario(conexao: string) {
           'SELECT amount::float8 AS amount, installment_total::int AS "installmentTotal", due_date AS "dueDate", status FROM professional_statement_entries WHERE tenant_id = $1::uuid AND source_type = $2 AND source_id = $3::uuid AND deleted_at IS NULL',
           [org.tenantId, "damage", damageId],
         );
+        await aposLerExtrato?.();
         return deriveStatementDebit(entries as never);
       },
     } as never);
@@ -275,7 +384,7 @@ async function montarCenario(conexao: string) {
     return { role, applicationName, servico: servicoSobre(role.client, org) };
   }
 
-  async function criarDanoPendente(org: Organizacao): Promise<string> {
+  async function criarDanoPendente(org: Organizacao, custoReal = 300): Promise<string> {
     const dano = await admin.damage.create({
       data: {
         tenant_id: org.tenantId,
@@ -286,7 +395,7 @@ async function montarCenario(conexao: string) {
         descricao: "Amassado na porta traseira",
         status: "registrado",
         discount_status: "pending",
-        custo_real: 300,
+        custo_real: custoReal,
         discount_proposed_amount: 250,
         discount_proposed_installments: 3,
         discount_proposed_first_due_date: new Date("2027-01-10T00:00:00.000Z"),
@@ -298,7 +407,7 @@ async function montarCenario(conexao: string) {
 
   async function dano(org: Organizacao, damageId: string): Promise<Record<string, any>> {
     const [linha] = await sql(
-      'SELECT discount_status AS "discountStatus", discount_decided_by::text AS "discountDecidedBy", discount_decision_action_id::text AS "discountDecisionActionId", is_active AS "isActive" FROM damages WHERE tenant_id = $1::uuid AND id = $2::uuid',
+      'SELECT discount_status AS "discountStatus", discount_decided_by::text AS "discountDecidedBy", discount_decision_action_id::text AS "discountDecisionActionId", is_active AS "isActive", custo_real::float8 AS "custoReal" FROM damages WHERE tenant_id = $1::uuid AND id = $2::uuid',
       [org.tenantId, damageId],
     );
     return linha as Record<string, any>;
@@ -339,7 +448,7 @@ async function montarCenario(conexao: string) {
   }
 
   // T-05 — o segurador da linha do dano: SQL próprio do admin numa transação aberta toma a trava e espera um portão.
-  async function segurarDano(org: Organizacao, damageId: string): Promise<{ release: () => void; done: Promise<SettledOutcome<unknown>> }> {
+  async function segurarDano(org: Organizacao, damageId: string, custoReal?: number): Promise<{ release: () => void; done: Promise<SettledOutcome<unknown>> }> {
     let release!: () => void;
     const mayGo = new Promise<void>((resolve) => {
       release = resolve;
@@ -352,6 +461,9 @@ async function montarCenario(conexao: string) {
       admin.$transaction(
         async (tx: any) => {
           await tx.$queryRawUnsafe("SELECT id FROM damages WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE", org.tenantId, damageId);
+          if (custoReal !== undefined) {
+            await tx.damage.update({ where: { tenant_id: org.tenantId, id: damageId }, data: { custo_real: custoReal } });
+          }
           ready();
           await mayGo;
         },
@@ -402,6 +514,7 @@ async function montarCenario(conexao: string) {
     criarOrganizacao,
     ator,
     cobrar,
+    clienteIdentificado,
     servicoSobre,
     papelDaRajada,
     criarDanoPendente,
