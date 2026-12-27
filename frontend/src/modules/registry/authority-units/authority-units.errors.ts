@@ -29,6 +29,18 @@ const MESSAGES: Readonly<Record<string, string>> = {
 /** Recusa da própria tela, já no texto que a pessoa lê. */
 export class RegistryNotice extends Error {}
 
+/** O reenvio encontrou um cadastro que pode ser de outra pessoa. Nada foi gravado: quem decide é a pessoa. */
+export class RegistryConflict extends RegistryNotice {
+  constructor(
+    message: string,
+    readonly existingId: string,
+    /** Falso quando o nome é único: insistir só traria a recusa do servidor. */
+    readonly canProceed: boolean,
+  ) {
+    super(message);
+  }
+}
+
 /** A resposta diz que a pessoa não tem (mais) acesso à leitura. */
 export function isAccessDenied(cause: unknown): boolean {
   return cause instanceof ApiError && (cause.status === 401 || cause.status === 403);

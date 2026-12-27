@@ -4,8 +4,8 @@ import { adaptProfilesResponse } from "../../patios/profiles/profiles.adapter";
 import { createProfile, getProfile, updateProfile } from "../../patios/profiles/profiles.service";
 import type { ProfileDetail, ProfileItem } from "../../patios/profiles/profiles.types";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
-import { sameUnit, toAuthorityUnit, toAuthorityUnits, toUnitBody, toUnitChanges } from "./authority-units.adapter";
-import { RegistryNotice } from "./authority-units.errors";
+import { sameName, sameUnit, toAuthorityUnit, toAuthorityUnits, toUnitBody, toUnitChanges } from "./authority-units.adapter";
+import { RegistryConflict } from "./authority-units.errors";
 import type { AuthorityUnitDraft, AuthorityUnitItem, RegistryApiContext } from "./authority-units.types";
 import { toJurisdictionChanges, toJurisdictionPayload, type JurisdictionDraft } from "./jurisdiction-form";
 
@@ -57,17 +57,22 @@ export async function updateAuthorityUnit(context: RegistryApiContext, current: 
 export const setAuthorityUnitActive = (context: RegistryApiContext, id: string, isActive: boolean) => patchUnit(context, id, { is_active: isActive });
 
 /**
- * O servidor não reconhece um cadastro repetido. Depois de uma tentativa sem resposta, o novo envio relê a lista antes
- * de criar: a unidade da tentativa anterior, se foi gravada, é aproveitada em vez de nascer outra igual.
+ * O servidor não reconhece um cadastro repetido e não diz de qual envio ele nasceu. Depois de uma tentativa sem
+ * resposta, o novo envio só LÊ: o registro igual, campo a campo, ao que está digitado encerra como gravado; um com o
+ * mesmo nome, ou com o de uma tentativa anterior, para e avisa. Nunca altera o que achou.
  */
 export async function recoverAuthorityUnit(
   context: RegistryApiContext,
-  attempt: AuthorityUnitDraft,
-  knownIds: ReadonlySet<string>,
+  attempts: readonly AuthorityUnitDraft[],
+  ignoredIds: ReadonlySet<string>,
   draft: AuthorityUnitDraft,
 ): Promise<AuthorityUnitItem | null> {
-  const saved = (await listAuthorityUnits(context)).find((item) => !knownIds.has(item.id) && sameUnit(item, attempt));
-  return saved ? updateAuthorityUnit(context, saved, draft) : null;
+  const appeared = (await listAuthorityUnits(context)).filter((item) => !ignoredIds.has(item.id));
+  const saved = appeared.find((item) => item.isActive && sameUnit(item, draft));
+  if (saved) return saved;
+  const other = appeared.find((item) => [draft, ...attempts].some(({ name }) => sameName(item.name, name)));
+  if (!other) return null;
+  throw new RegistryConflict(`Já existe a unidade “${other.name}”, cadastrada enquanto você preenchia. Nada foi gravado agora. Confira na lista ou, se for mesmo outra unidade, use “Cadastrar assim mesmo”.`, other.id, true);
 }
 
 const savedProfile = (profile: ProfileDetail | null): ProfileDetail => {
@@ -85,11 +90,16 @@ export async function updateJurisdiction(context: RegistryApiContext, current: P
 
 export const createJurisdiction = async (context: RegistryApiContext, draft: JurisdictionDraft) => savedProfile(await createProfile(context, toJurisdictionPayload(draft)));
 
-/** Mesmo cuidado das unidades: o nome é único, então a tentativa que ficou sem resposta se acha por ele. */
-export async function recoverJurisdiction(context: RegistryApiContext, attemptName: string, knownIds: ReadonlySet<string>, draft: JurisdictionDraft): Promise<ProfileDetail | null> {
-  const saved = (await listJurisdictions(context)).find((item) => !knownIds.has(item.id) && item.name === attemptName.trim());
-  if (!saved) return null;
-  // O nome gravado não muda: com outro nome, seguir em frente deixaria duas jurisdições no lugar de uma.
-  if (saved.name !== draft.name.trim()) throw new RegistryNotice(`A jurisdição “${saved.name}” já foi gravada na tentativa anterior. Volte a este nome ou feche a janela e confira a lista.`);
-  return updateJurisdiction(context, await readJurisdiction(context, saved.id), draft);
+/** Mesmo cuidado das unidades: só lê e nunca altera a jurisdição que achou. */
+export async function recoverJurisdiction(context: RegistryApiContext, attempts: readonly JurisdictionDraft[], ignoredIds: ReadonlySet<string>, draft: JurisdictionDraft): Promise<ProfileDetail | null> {
+  const appeared = (await listJurisdictions(context)).filter((item) => !ignoredIds.has(item.id));
+  const twin = appeared.find((item) => item.name === draft.name.trim());
+  if (twin) {
+    const saved = await readJurisdiction(context, twin.id);
+    if (saved.active && saved.name === draft.name.trim() && Object.keys(toJurisdictionChanges(saved, draft)).length === 0) return saved;
+    throw new RegistryConflict(`Já existe a jurisdição “${twin.name}”, com dados diferentes dos digitados. Nada foi gravado agora. Confira na lista ou informe outro nome.`, twin.id, false);
+  }
+  const other = appeared.find((item) => [draft, ...attempts].some(({ name }) => sameName(item.name, name)));
+  if (!other) return null;
+  throw new RegistryConflict(`Já existe a jurisdição “${other.name}”, cadastrada enquanto você preenchia. Nada foi gravado agora. Confira na lista ou, se for mesmo outra jurisdição, use “Cadastrar assim mesmo”.`, other.id, true);
 }

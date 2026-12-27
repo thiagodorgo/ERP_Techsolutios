@@ -131,7 +131,7 @@ export function AuthorityUnitsView({ context, yardNames, canReadYards, canCreate
           </div>
         )}
       />
-      {editing && !source.denied ? <AuthorityUnitFormModal key={editing.unit?.id ?? "new"} context={context} unit={editing.unit} parentUnitId={editing.parentUnitId} units={units} canReadYards={canReadYards} currentYardName={editing.unit ? yardNames.get(editing.unit.defaultYardId ?? "") : undefined} onClose={() => setEditing(null)} onSaved={saved} /> : null}
+      {editing && !source.denied ? <AuthorityUnitFormModal key={editing.unit?.id ?? "new"} context={context} unit={editing.unit} parentUnitId={editing.parentUnitId} units={units} canReadYards={canReadYards} currentYardName={editing.unit ? yardNames.get(editing.unit.defaultYardId ?? "") : undefined} onClose={() => setEditing(null)} onConflict={() => void source.refresh()} onSaved={saved} /> : null}
       {changing && !source.denied ? (
         <ConfirmStatusModal
           title={`${changing.isActive ? "Desativar" : "Reativar"} ${changing.name}?`}

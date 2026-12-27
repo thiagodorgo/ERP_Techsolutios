@@ -78,6 +78,8 @@ export function normalizeText(value: string): string {
   return value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase("pt-BR").trim();
 }
 
+export const sameName = (left: string, right: string): boolean => normalizeText(left) === normalizeText(right);
+
 export function validateUnitDraft(draft: AuthorityUnitDraft): Partial<Record<"name" | "yard", string>> {
   const errors: Partial<Record<"name" | "yard", string>> = {};
   const name = draft.name.trim();

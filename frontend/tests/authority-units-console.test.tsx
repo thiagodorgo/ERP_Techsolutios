@@ -215,6 +215,83 @@ test("T-02B-03 — queda depois de gravar: o novo envio aproveita a unidade grav
   await unmountAgain();
 });
 
+test("T-02B-03 — reenvio de unidade nunca edita o cadastro de outra pessoa: para, avisa e deixa decidir", async () => {
+  // A outra pessoa gravou no intervalo: mesmo nome com outro pátio, ou o cadastro igual ao da tentativa que a pessoa já mudou.
+  for (const scene of [{ otherYard: NORTH, change: null }, { otherYard: SOUTH, change: NORTH }]) {
+    const unmount = await mount();
+    await click("Nova unidade");
+    await fillUnit();
+    onWrite = () => "offline";
+    await submit();
+    units = [...units, unit("u-outra", "Delegacia Nova", "ORGAO", "u-a", { defaultYardId: scene.otherYard })];
+    if (scene.change) await type("unit-yard", scene.change);
+    onWrite = (_method, _path, sent) => reply(201, { data: unit("u-new", String(sent.name), String(sent.kind), "u-a", { defaultYardId: sent.default_yard_id }) });
+    await submit();
+    assert.deepEqual(writes.map((write) => write.method), ["POST"], "o reenvio não gravou nada");
+    says("Já existe a unidade “Delegacia Nova”"); says("Nada foi gravado agora");
+    assert.equal(propsOf(byId("unit-name")).value, "Delegacia Nova", "o formulário continua preenchido");
+    assert.equal(names().filter((name) => name === "Delegacia Nova").length, 1, "a lista já mostra o cadastro da outra pessoa");
+    // Mudar o formulário desfaz a confirmação; só o botão que diz o que vai fazer cadastra outra.
+    await type("unit-kind", "SETOR");
+    assert.equal(all(named("Cadastrar assim mesmo")).length, 0);
+    await submit();
+    assert.equal(writes.length, 1);
+    one(named("Cadastrar assim mesmo"), "botão de confirmar");
+    await submit();
+    assert.deepEqual(writes.map((write) => write.method), ["POST", "POST"]);
+    await unmount();
+  }
+});
+
+test("T-02B-03 — reenvio de jurisdição nunca edita a de outra pessoa; a igual à digitada encerra sem gravar de novo", async () => {
+  const start = async () => {
+    const unmount = await mount({ url: "/cadastros/orgaos-unidades?visao=jurisdicoes" });
+    await click("Nova jurisdição");
+    await type("jur-name", "Contrato Dois");
+    const every = elements(one((el) => el.localName === "label" && text(el) === "Vale para todos os pátios", "todos os pátios"), (el) => el.localName === "input")[0]!;
+    await act(async () => (propsOf(every).onChange as (event: unknown) => void)({ target: { checked: true } }));
+    onWrite = () => "offline";
+    await submit();
+    return unmount;
+  };
+  const asTyped = () => ({ ...writes[0]!.body, id: "p-2", active: true });
+
+  // Mesmo nome com outro prazo; igual à tentativa, mas a pessoa já mudou o prazo; igual, mas desativada.
+  for (const [other, change] of [[{ noticeEdictDay: 44 }, null], [{}, "45"], [{ active: false }, null]] as const) {
+    const unmount = await start();
+    profiles = [profile("p-2", "Contrato Dois", { ...asTyped(), ...other })];
+    if (change) await type("jur-noticeEdictDay", change);
+    await submit();
+    await submit();
+    assert.deepEqual(writes.map((write) => write.method), ["POST"], "nada foi gravado no cadastro da outra pessoa");
+    says("Já existe a jurisdição “Contrato Dois”"); says("Nada foi gravado agora");
+    assert.equal(propsOf(byId("jur-name")).value, "Contrato Dois");
+    assert.deepEqual(names(), ["Contrato Dois"]);
+    await unmount();
+  }
+
+  const unmount = await start();
+  profiles = [profile("p-2", "Contrato Dois", asTyped())];
+  await submit();
+  assert.equal(writes.length, 1);
+  assert.equal(all((el) => el.localName === "form").length, 0, "a janela fechou");
+  assert.deepEqual(names(), ["Contrato Dois"]);
+  await unmount();
+
+  // Trocou o nome depois da queda: a da tentativa é avisada antes, e só a confirmação cadastra a outra.
+  const unmountLast = await start();
+  profiles = [profile("p-2", "Contrato Dois", asTyped())];
+  await type("jur-name", "Contrato Três");
+  await submit();
+  assert.equal(writes.length, 1);
+  says("Já existe a jurisdição “Contrato Dois”");
+  onWrite = (_method, _path, sent) => reply(201, { data: profile("p-3", String(sent.name), sent) });
+  one(named("Cadastrar assim mesmo"), "botão de confirmar");
+  await submit();
+  assert.deepEqual(writes.map((write) => [write.method, write.body.name]), [["POST", "Contrato Dois"], ["POST", "Contrato Três"]]);
+  await unmountLast();
+});
+
 test("T-02B-03 — editar manda só o que mudou e não oferece como superior a própria unidade nem as de baixo", async () => {
   const unmount = await mount();
   await openRow("Órgão A");

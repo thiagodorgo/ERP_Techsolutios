@@ -5,7 +5,7 @@ import { ApiError } from "../../../../services/api/client";
 import { ActiveYardsNotice } from "../../authority-credentials/components/ActiveYardsNotice";
 import { useActiveYards } from "../../authority-credentials/useActiveYards";
 import { UNIT_KIND_LABEL, UNIT_KINDS, unitAndDescendants, validateUnitDraft } from "../authority-units.adapter";
-import { describeRegistryError, isAmbiguousFailure } from "../authority-units.errors";
+import { describeRegistryError, isAmbiguousFailure, RegistryConflict } from "../authority-units.errors";
 import { createAuthorityUnit, recoverAuthorityUnit, updateAuthorityUnit } from "../authority-units.service";
 import type { AuthorityUnitDraft, AuthorityUnitItem, AuthorityUnitKind, AuthorityUnitNode, RegistryApiContext } from "../authority-units.types";
 
@@ -20,10 +20,12 @@ type Props = {
   readonly canReadYards: boolean;
   readonly currentYardName?: string;
   readonly onClose: () => void;
+  /** O reenvio achou um cadastro que a lista aberta ainda não mostra. */
+  readonly onConflict: () => void;
   readonly onSaved: (saved: AuthorityUnitItem) => void;
 };
 
-export function AuthorityUnitFormModal({ context, unit, parentUnitId = null, units, canReadYards, currentYardName, onClose, onSaved }: Props) {
+export function AuthorityUnitFormModal({ context, unit, parentUnitId = null, units, canReadYards, currentYardName, onClose, onConflict, onSaved }: Props) {
   const source = useActiveYards(context, canReadYards);
   const [draft, setDraft] = useState<AuthorityUnitDraft>({
     kind: unit?.kind ?? (parentUnitId ? "DELEGACIA" : "ORGAO"),
@@ -37,7 +39,10 @@ export function AuthorityUnitFormModal({ context, unit, parentUnitId = null, uni
   // A trava vale já no clique: dois cliques seguidos não esperam a tela redesenhar.
   const sending = useRef(false);
   const knownIds = useRef<ReadonlySet<string>>(new Set(units.map((item) => item.id)));
-  const unanswered = useRef<AuthorityUnitDraft | null>(null);
+  /** Tentativas que ficaram sem resposta: qualquer uma pode ter sido gravada. */
+  const unanswered = useRef<AuthorityUnitDraft[]>([]);
+  // Cadastro que a pessoa já viu no aviso. Mudar o formulário desfaz a decisão.
+  const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
 
   const parents = useMemo(() => {
     const blocked = unit ? unitAndDescendants(units, unit.id) : new Set<string>();
@@ -54,19 +59,20 @@ export function AuthorityUnitFormModal({ context, unit, parentUnitId = null, uni
 
   function change(patch: Partial<AuthorityUnitDraft>) {
     setDraft((current) => ({ ...current, ...patch }));
+    setAccepted(new Set());
     setErrors({});
   }
 
   async function save(): Promise<AuthorityUnitItem> {
     if (unit) return updateAuthorityUnit(context, unit, draft);
-    if (unanswered.current) {
-      const recovered = await recoverAuthorityUnit(context, unanswered.current, knownIds.current, draft);
+    if (unanswered.current.length) {
+      const recovered = await recoverAuthorityUnit(context, unanswered.current, new Set([...knownIds.current, ...accepted]), draft);
       if (recovered) return recovered;
     }
     try {
       return await createAuthorityUnit(context, draft);
     } catch (cause) {
-      unanswered.current = isAmbiguousFailure(cause) ? draft : null;
+      if (isAmbiguousFailure(cause)) unanswered.current.push(draft);
       throw cause;
     }
   }
@@ -84,6 +90,10 @@ export function AuthorityUnitFormModal({ context, unit, parentUnitId = null, uni
       onSaved(await save());
     } catch (cause) {
       sending.current = false;
+      if (cause instanceof RegistryConflict) {
+        if (cause.canProceed) setAccepted((current) => new Set([...current, cause.existingId]));
+        onConflict();
+      }
       setSaving(false);
       setServerError(describeRegistryError(cause, "Não tivemos resposta do servidor. O que você preencheu continua aqui: tente de novo."));
       if (cause instanceof ApiError && cause.reason === "yard_not_available") source.reload();
@@ -139,7 +149,7 @@ export function AuthorityUnitFormModal({ context, unit, parentUnitId = null, uni
             Cancelar
           </Button>
           <Button type="submit" disabled={saving || !ready}>
-            {saving ? "Salvando…" : unit ? "Salvar alterações" : "Cadastrar unidade"}
+            {saving ? "Salvando…" : unit ? "Salvar alterações" : accepted.size ? "Cadastrar assim mesmo" : "Cadastrar unidade"}
           </Button>
         </footer>
       </form>

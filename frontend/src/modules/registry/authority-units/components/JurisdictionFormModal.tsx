@@ -7,7 +7,7 @@ import { FEDERAL_RELEASE_REQUIREMENTS, fetchJurisdictionDefaults } from "../../.
 import type { DailyCap, DailyModel, ProfileDetail, ProfileScope } from "../../../patios/profiles/profiles.types";
 import { ActiveYardsNotice } from "../../authority-credentials/components/ActiveYardsNotice";
 import { useActiveYards } from "../../authority-credentials/useActiveYards";
-import { describeRegistryError, isAmbiguousFailure } from "../authority-units.errors";
+import { describeRegistryError, isAmbiguousFailure, RegistryConflict } from "../authority-units.errors";
 import { createJurisdiction, recoverJurisdiction, updateJurisdiction } from "../authority-units.service";
 import type { RegistryApiContext } from "../authority-units.types";
 import { DEADLINES, defaultsToDraft, newRequirement, toJurisdictionDraft, validateJurisdiction, type DateRule, type JurisdictionDraft, type JurisdictionErrors } from "../jurisdiction-form";
@@ -31,10 +31,12 @@ type Props = {
   readonly canReadYards: boolean;
   readonly yardNames: ReadonlyMap<string, string>;
   readonly onClose: () => void;
+  /** O reenvio achou um cadastro que a lista aberta ainda não mostra. */
+  readonly onConflict: () => void;
   readonly onSaved: (saved: ProfileDetail) => void;
 };
 
-export function JurisdictionFormModal({ context, profile, knownIds, canReadYards, yardNames, onClose, onSaved }: Props) {
+export function JurisdictionFormModal({ context, profile, knownIds, canReadYards, yardNames, onClose, onConflict, onSaved }: Props) {
   const source = useActiveYards(context, canReadYards);
   const [draft, setDraft] = useState<JurisdictionDraft>(() => toJurisdictionDraft(profile));
   const [requirement, setRequirement] = useState("");
@@ -43,7 +45,10 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
   const [saving, setSaving] = useState(false);
   const sending = useRef(false);
   const known = useRef<ReadonlySet<string>>(new Set(knownIds));
-  const unanswered = useRef<string | null>(null);
+  /** Tentativas que ficaram sem resposta: qualquer uma pode ter sido gravada. */
+  const unanswered = useRef<JurisdictionDraft[]>([]);
+  // Cadastro que a pessoa já viu no aviso. Mudar o formulário desfaz a decisão.
+  const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
   const scopeAsked = useRef(0);
 
   // Pátio já marcado que foi desativado segue na lista: a pessoa vê o que está gravado.
@@ -52,6 +57,7 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
 
   function change(patch: Partial<JurisdictionDraft>) {
     setDraft((current) => ({ ...current, ...patch }));
+    setAccepted(new Set());
     setErrors({});
   }
 
@@ -72,14 +78,14 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
 
   async function save(): Promise<ProfileDetail> {
     if (profile) return updateJurisdiction(context, profile, draft);
-    if (unanswered.current) {
-      const recovered = await recoverJurisdiction(context, unanswered.current, known.current, draft);
+    if (unanswered.current.length) {
+      const recovered = await recoverJurisdiction(context, unanswered.current, new Set([...known.current, ...accepted]), draft);
       if (recovered) return recovered;
     }
     try {
       return await createJurisdiction(context, draft);
     } catch (cause) {
-      unanswered.current = isAmbiguousFailure(cause) ? draft.name : null;
+      if (isAmbiguousFailure(cause)) unanswered.current.push(draft);
       throw cause;
     }
   }
@@ -97,6 +103,10 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
       onSaved(await save());
     } catch (cause) {
       sending.current = false;
+      if (cause instanceof RegistryConflict) {
+        if (cause.canProceed) setAccepted((current) => new Set([...current, cause.existingId]));
+        onConflict();
+      }
       setSaving(false);
       setServerError(describeRegistryError(cause, "Não tivemos resposta do servidor. O que você preencheu continua aqui: tente de novo."));
     }
@@ -209,7 +219,7 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
             Cancelar
           </Button>
           <Button type="submit" disabled={saving}>
-            {saving ? "Salvando…" : profile ? "Salvar alterações" : "Cadastrar jurisdição"}
+            {saving ? "Salvando…" : profile ? "Salvar alterações" : accepted.size ? "Cadastrar assim mesmo" : "Cadastrar jurisdição"}
           </Button>
         </footer>
       </form>
