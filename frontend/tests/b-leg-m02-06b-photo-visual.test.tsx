@@ -225,3 +225,10 @@ test("Fotos do veículo: o título fica só no cartão; o painel traz o subtítu
     assert.match(source, /<Card title="Fotos do veículo">\s*<InspectionPhotosPanel/, `${file}: o cartão dá o título`);
   }
 });
+
+test("visualizador: a foto deixa lugar para a fila de miniaturas dentro da janela", () => {
+  const css = readFileSync(fileURLToPath(new URL("../src/styles/app.css", import.meta.url)), "utf8");
+  const reserve = /\.inspection-photos__gallery > img \{[^}]*max-height: max\(160px, min\(65vh, calc\(92vh - (\d+)px\)\)\)/.exec(css)?.[1];
+  // Medido no navegador: cabeçalho, ações, miniaturas e respiros somam 280px; a barra de rolagem da fila, mais 16px.
+  assert.ok(Number(reserve) >= 296, `reserva: ${reserve}`);
+});
