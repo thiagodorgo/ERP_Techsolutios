@@ -271,17 +271,6 @@
       "erro",
       "lista-sem-detalhe"
     ],
-    "/fleet/insurance": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "kpi-popup",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/fleet/statement": [
       "header-ausente",
       "header-proprio",
