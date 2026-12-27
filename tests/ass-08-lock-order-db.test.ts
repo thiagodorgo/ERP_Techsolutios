@@ -102,7 +102,6 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/economic-groups/economic-groups.prisma.ts#PrismaEconomicGroupsRepository.createGroupWithManager#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.grant#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.revoke#.$transaction": "sem-tabela-do-mapa",
-  "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.accountsForIdentity#forEachTenantRls": "sem-tabela-do-mapa",
   // B-ASS-09 (Emenda 2.3 §1): a versão nova do câmbio sob `LOCK TABLE platform_fx_rates` (tabela global, sem RLS); nenhuma tabela do mapa.
   "src/modules/subscription-billing/fx-rates/fx-rates.prisma.ts#PrismaFxRatesRepository.appendVersion#.$transaction": "sem-tabela-do-mapa",
   // B-LEG-M05-11 F2: a fila global de reconciliação não cita tabela do mapa de demonstrativos/outbox.
