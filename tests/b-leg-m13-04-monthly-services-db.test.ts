@@ -147,6 +147,8 @@ test("T-04b-07-db: o alcance efetivo do administrador antigo chega à lista e à
   } finally {
     try {
       await withTenantRls(db, tenantId, async (tx) => {
+        // A exportação grava audit_logs (FK Restrict no tenant): apagar no contexto da organização, antes do tenant.
+        await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
         await tx.processCharge.deleteMany({ where: { tenant_id: tenantId } });
         await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
         await tx.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
