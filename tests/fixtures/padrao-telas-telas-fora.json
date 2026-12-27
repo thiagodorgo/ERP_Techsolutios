@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 108,
+  "rotasTotal": 109,
   "telas": {
     "/login": [
       "header-ausente",
