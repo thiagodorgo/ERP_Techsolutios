@@ -13,19 +13,26 @@ import { TowDriverError } from "./tow-driver.types.js";
 import type { ChildActor, TowDriverRepository, TowDriverWriteCheck } from "./tow-driver.repository.js";
 import { resolveSupplierActorAccessInTx } from "../suppliers/supplier-access-scope.repository.js";
 import { buildSupplierChildParentWhere, type SupplierActorAccess } from "../suppliers/supplier-access-scope.js";
-import { canReadBranchResource, canWriteBranchResource, type ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
+import { canReadBranchResource, canWriteBranchResourcesInTx, type ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 
-type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
-
+// O wrapper RLS abre a transação para o cliente raiz e fornece o executor das escritas.
 export class PrismaTowDriverRepository implements TowDriverRepository {
-  constructor(private readonly client: PrismaExecutor) {}
+  constructor(private readonly client: Prisma.TransactionClient) {}
 
   async create(input: CreateTowDriverInput): Promise<TowDriver> {
     try {
-      // Recorte de filial (B-SEG-RECORTE-PATIO F10b): gravar em X exige a filial X (ou a organização); a geral, só a
-      // organização. Quem só tem um pátio não grava guincheiro (vê, mas não edita). O alcance chega resolvido do serviço.
-      if (!canWriteBranchResource(input.actorReach, input.branchId ?? null)) throw branchWriteForbidden(); // segrecorte:F10b:create predicate
+      const actor = { tenantId: input.tenantId, userId: input.createdBy ?? "" };
+      const allowed = await canWriteBranchResourcesInTx(this.client, actor, async () => {
+        if (input.yardId) await this.lockActiveYards(input.tenantId, [input.yardId]);
+        return {
+          branchIds: [input.branchId ?? null],
+          assertYardReach: (scope) => {
+            if (input.yardId && !canAccessRequiredYard(scope, input.yardId)) throw yardNotFoundError();
+          },
+        };
+      });
+      if (!allowed) throw branchWriteForbidden(); // segrecorte:F10b:create predicate
       const driver = await this.client.towDriver.create({
         data: {
           tenant_id: input.tenantId,
@@ -130,9 +137,13 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
 
   async linkUserToDriver(input: LinkUserToTowDriverInput): Promise<TowDriver> {
     try {
-      // from-user nasce SEM filial (branch_id null): pela regra "a geral exige a organização", só ORGANIZATION cria por
-      // esta rota (B-SEG-RECORTE-PATIO F10b; plano :1045). Confere antes do reuso/precedência.
-      if (!canWriteBranchResource(input.actorReach, null)) throw branchWriteForbidden(); // segrecorte:F10b:from-user predicate
+      const actor = { tenantId: input.tenantId, userId: input.createdBy };
+      const allowed = await canWriteBranchResourcesInTx(this.client, actor, async () => {
+        await this.lockActiveYards(input.tenantId, [input.yardId]);
+        // from-user nasce sem filial, com escrita reservada à organização inteira.
+        return { branchIds: [null] };
+      });
+      if (!allowed) throw branchWriteForbidden(); // segrecorte:F10b:from-user predicate
       // Check for existing active driver with same user (unique partial)
       const existing = await this.findByUserId(input.tenantId, input.userId);
       if (existing) {
@@ -172,27 +183,45 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
     }
   }
 
+  private async lockActiveYards(tenantId: string, yardIds: readonly string[]): Promise<void> {
+    const ids = [...new Set(yardIds)];
+    if (ids.length === 0) return;
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM yards
+      WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${ids}::uuid[]) AND active
+      ORDER BY id FOR SHARE`;
+    if (rows.length !== ids.length) {
+      throw yardNotFoundError();
+    }
+  }
+
   async update(input: UpdateTowDriverInput, check?: TowDriverWriteCheck): Promise<TowDriver | undefined> {
-    let current: TowDriver | undefined;
-    if (check) {
-      // A linha fica travada até o fim da transação: o pátio conferido é o mesmo que a gravação altera.
+    // A leitura inicial só identifica o pátio a travar antes do registro.
+    const initial = await this.findById(input.tenantId, input.driverId);
+    if (!initial) return undefined;
+    let current: TowDriver | undefined = initial;
+    const actor = { tenantId: input.tenantId, userId: input.updatedBy ?? "" };
+    const allowed = await canWriteBranchResourcesInTx(this.client, actor, async () => {
+      const yardIds = [initial.yardId, input.yardId].filter((id): id is string => id !== undefined);
+      await this.lockActiveYards(input.tenantId, yardIds);
       const locked = await this.client.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM tow_drivers
         WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.driverId}::uuid
+          AND yard_id IS NOT DISTINCT FROM ${initial.yardId ?? null}::uuid
         FOR UPDATE`;
-      if (locked.length !== 1) return undefined;
-      current = await this.findById(input.tenantId, input.driverId);
-      if (!current) return undefined;
-      await check(current, this.client as Prisma.TransactionClient);
-    } else {
-      current = await this.findById(input.tenantId, input.driverId);
-      if (!current) return undefined;
-    }
-    // Garantia de recorte de filial (B-SEG-RECORTE-PATIO F10b): a filial ATUAL e a de DESTINO têm de caber em quem grava;
-    // a geral (branch null), só a organização. Confere na mesma transação da gravação, antes de qualquer escrita.
-    const reach = input.actorReach;
-    const branchTargets: ReadonlyArray<string | null> = [current.branchId ?? null, (input.branchId ?? current.branchId) ?? null];
-    if (!branchTargets.every((branchId) => canWriteBranchResource(reach, branchId))) throw branchWriteForbidden(); // segrecorte:F10b:update predicate
+      current = locked.length ? await this.findById(input.tenantId, input.driverId) : undefined;
+      if (!current) return { branchIds: [] };
+      return {
+        branchIds: [current.branchId ?? null, input.branchId ?? current.branchId ?? null],
+        assertYardReach: (scope) => {
+          if (yardIds.some((yardId) => !canAccessRequiredYard(scope, yardId))) throw yardNotFoundError();
+        },
+      };
+    });
+    if (!allowed) throw branchWriteForbidden(); // segrecorte:F10b:update predicate
+    if (!current) return undefined;
+    await check?.(current, this.client);
+
     try {
       const updated = await this.client.towDriver.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.driverId },
@@ -325,6 +354,10 @@ function nullable<T>(value: T | undefined): T | null | undefined {
 
 function compactRecord<T extends Record<string, unknown>>(input: T): Partial<T> {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as Partial<T>;
+}
+
+function yardNotFoundError(): TowDriverError {
+  return new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
 }
 
 function branchWriteForbidden(): TowDriverError {

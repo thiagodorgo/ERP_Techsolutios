@@ -1,6 +1,7 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
+import { readEffectiveReachInTx } from "./effective-reach.js";
 import type { EffectiveUserAccessScope } from "./user-access-scope.js";
 
 // B-SEG-RECORTE-PATIO (F02) — lar único da regra "recurso só de filial" (tabela de preço e, nas próximas fatias,
@@ -45,6 +46,32 @@ export function canWriteBranchResource(scope: EffectiveUserAccessScope, branchId
   if (scope.organizationWide) return true;
   if (branchId === null) return false; // segrecorte:F02:null predicate
   return scope.branchIds.has(branchId);
+}
+
+// As concessões são substituídas sob trava conflitante na mesma linha do usuário.
+const userUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function canWriteBranchResourcesInTx(
+  tx: Prisma.TransactionClient,
+  actor: { readonly tenantId: string; readonly userId: string },
+  branchIds: readonly (string | null)[] | (() => Promise<{
+    readonly branchIds: readonly (string | null)[];
+    readonly assertYardReach?: (scope: EffectiveUserAccessScope) => void;
+  }>),
+): Promise<boolean> {
+  if (!userUuid.test(actor.userId)) return false;
+  const users = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM users
+    WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${actor.userId}::uuid
+    FOR SHARE`;
+  if (users.length === 0) return false;
+
+  // Quando a filial depende de outras linhas, adquira suas travas depois da do usuário.
+  const targets = typeof branchIds === "function" ? await branchIds() : { branchIds };
+  const scope = await readEffectiveReachInTx(tx, actor);
+  if (!targets.branchIds.every((branchId) => canWriteBranchResource(scope, branchId))) return false;
+  targets.assertYardReach?.(scope);
+  return true;
 }
 
 export class RlsYardBranchReader implements YardBranchReader {

@@ -22,33 +22,36 @@ import {
 import type { ChildActor, ProviderVehicleRepository } from "./provider-vehicle.repository.js";
 import { resolveSupplierActorAccessInTx, resolveSupplierChildParentWhereInTx } from "../suppliers/supplier-access-scope.repository.js";
 import { buildSupplierChildParentWhere, type SupplierActorAccess } from "../suppliers/supplier-access-scope.js";
-import { canReadBranchResource, canWriteBranchResource, type ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
+import { canReadBranchResource, canWriteBranchResourcesInTx, type ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 
-type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
-
+// O wrapper RLS abre a transação para o cliente raiz e fornece o executor das escritas.
 export class PrismaProviderVehicleRepository implements ProviderVehicleRepository {
-  constructor(private readonly client: PrismaExecutor) {}
+  constructor(private readonly client: Prisma.TransactionClient) {}
 
   async create(input: CreateProviderVehicleInput): Promise<ProviderVehicle> {
     try {
       // Prestador e pátio obrigatórios: o pátio precisa existir na MESMA organização; a filial vem do pátio.
-      const yard = await this.client.yard.findFirst({
-        where: { tenant_id: input.tenantId, id: input.yardId },
-        select: { id: true, branch_id: true },
-      });
       const actor = { tenantId: input.tenantId, userId: input.actorUserId };
-      const reach = input.actorReach;
-      // Pátio de outra organização ou fora do alcance de quem cria: o mesmo "não encontrado".
-      if (!yard || !canAccessRequiredYard(reach, yard.id)) throw yardNotFoundError();
-      // Recorte de filial (B-SEG-RECORTE-PATIO F10a): gravar em X exige a filial X (ou a organização); a geral (pátio sem
-      // filial), só a organização. Quem só tem um pátio não grava viatura nenhuma (vê, mas não edita).
-      if (!canWriteBranchResource(reach, yard.branch_id ?? null)) throw branchWriteForbidden(); // segrecorte:F10a:create predicate
+      let branchId: string | null = null;
+      const allowed = await canWriteBranchResourcesInTx(this.client, actor, async () => {
+        const yards = await this.lockActiveYards(input.tenantId, [input.yardId]);
+        const yard = yards.get(input.yardId);
+        if (!yard || !canAccessRequiredYard(input.actorReach, input.yardId)) throw yardNotFoundError();
+        branchId = yard.branch_id;
+        return {
+          branchIds: [branchId],
+          assertYardReach: (scope) => {
+            if (!canAccessRequiredYard(scope, input.yardId)) throw yardNotFoundError();
+          },
+        };
+      });
+      if (!allowed) throw branchWriteForbidden(); // segrecorte:F10a:create predicate
       await this.assertSupplierVisible(actor, input.supplierId);
       await this.assertTransporter(input.tenantId, input.transporterPartyId);
 
       // #1182: a filial vem do pátio, SEMPRE — filial enviada diferente é recusada (não é gravada).
-      if (input.branchId !== undefined && input.branchId !== yard.branch_id) throw branchYardMismatchError();
+      if (input.branchId !== undefined && input.branchId !== branchId) throw branchYardMismatchError();
 
       // Placa única por organização. O índice único parcial garante a CORRIDA no banco; a pré-checagem dá o erro amigável.
       // #1182: duplicata INATIVA também recusa, com mensagem de reativar (memória e banco fazem igual).
@@ -59,7 +62,7 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       const vehicle = await this.client.providerVehicle.create({
         data: {
           tenant_id: input.tenantId,
-          branch_id: yard.branch_id ?? null,
+          branch_id: branchId,
           supplier_id: input.supplierId,
           transporter_party_id: input.transporterPartyId ?? null,
           yard_id: input.yardId,
@@ -119,50 +122,51 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
 
   async update(input: UpdateProviderVehicleInput): Promise<ProviderVehicle | undefined> {
     try {
-      // A linha fica travada até o fim da transação: o pátio conferido é o pátio que se grava.
-      await this.client.$queryRaw`
-        SELECT id FROM provider_vehicles
-        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.vehicleId}::uuid
-        FOR UPDATE`;
-      const current = await this.findById(input.tenantId, input.vehicleId);
+      // A leitura inicial só identifica o pátio a travar antes do registro.
+      const initial = await this.findById(input.tenantId, input.vehicleId);
+      if (!initial) return undefined;
+
+      const actor = { tenantId: input.tenantId, userId: input.actorUserId };
+      const prepared = { current: initial as ProviderVehicle | undefined, derivedBranch: undefined as string | null | undefined };
+      const allowed = await canWriteBranchResourcesInTx(this.client, actor, async () => {
+        const currentYardId = initial.yardId;
+        const yardIds = [currentYardId, input.yardId].filter((id): id is string => id !== undefined);
+        const yards = await this.lockActiveYards(input.tenantId, yardIds);
+        if (currentYardId && !canAccessRequiredYard(input.actorReach, currentYardId)) throw providerVehicleNotFoundError();
+        if (currentYardId && !yards.has(currentYardId)) throw yardNotFoundError();
+        if (input.yardId !== undefined) {
+          const target = yards.get(input.yardId);
+          if (!target || !canAccessRequiredYard(input.actorReach, input.yardId)) throw yardNotFoundError();
+          if (input.branchId !== undefined && input.branchId !== target.branch_id) throw branchYardMismatchError();
+          prepared.derivedBranch = target.branch_id;
+        } else if (input.branchId !== undefined && currentYardId && input.branchId !== yards.get(currentYardId)?.branch_id) {
+          throw branchYardMismatchError();
+        }
+
+        const locked = await this.client.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM provider_vehicles
+          WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.vehicleId}::uuid
+            AND yard_id IS NOT DISTINCT FROM ${currentYardId ?? null}::uuid
+          FOR UPDATE`;
+        prepared.current = locked.length ? await this.findById(input.tenantId, input.vehicleId) : undefined;
+        if (!prepared.current) return { branchIds: [] };
+
+        const currentBranchId = prepared.current.branchId ?? null;
+        const targetBranchId = input.yardId !== undefined ? prepared.derivedBranch : input.branchId;
+        return {
+          branchIds: [currentBranchId, targetBranchId === undefined ? currentBranchId : targetBranchId],
+          assertYardReach: (scope) => {
+            if (currentYardId && !canAccessRequiredYard(scope, currentYardId)) throw providerVehicleNotFoundError();
+            if (input.yardId && !canAccessRequiredYard(scope, input.yardId)) throw yardNotFoundError();
+          },
+        };
+      });
+      if (!allowed) throw branchWriteForbidden(); // segrecorte:F10a:update predicate
+      const { current, derivedBranch } = prepared;
       if (!current) return undefined;
 
-      // Alcance por pátio: o atual e o de destino (fora dele, como inexistente), para qualquer campo. O reboque antigo
-      // sem pátio não é de pátio nenhum: segue só a visibilidade do prestador, como antes.
-      const actor = { tenantId: input.tenantId, userId: input.actorUserId };
-      const reach = input.actorReach;
-      if (current.yardId && !canAccessRequiredYard(reach, current.yardId)) throw providerVehicleNotFoundError();
       if (input.supplierId !== undefined && input.supplierId !== current.supplierId) await this.assertSupplierVisible(actor, input.supplierId);
-
-      // Pátio informado: precisa existir e a filial vem SEMPRE dele (diferente é recusada).
-      let derivedBranch: string | null | undefined;
-      if (input.yardId !== undefined) {
-        const yard = await this.client.yard.findFirst({
-          where: { tenant_id: input.tenantId, id: input.yardId },
-          select: { id: true, branch_id: true },
-        });
-        if (!yard || !canAccessRequiredYard(reach, yard.id)) throw yardNotFoundError();
-        if (input.branchId !== undefined && input.branchId !== yard.branch_id) throw branchYardMismatchError();
-        derivedBranch = yard.branch_id;
-      } else if (input.branchId !== undefined && current.yardId) {
-        // Filial enviada sem pátio: precisa bater com a filial do pátio atual (o legado sem pátio pode completar).
-        const yard = await this.client.yard.findFirst({
-          where: { tenant_id: input.tenantId, id: current.yardId },
-          select: { id: true, branch_id: true },
-        });
-        if (yard && input.branchId !== yard.branch_id) throw branchYardMismatchError();
-      }
-
       await this.assertTransporter(input.tenantId, input.transporterPartyId);
-
-      // Recorte de filial (B-SEG-RECORTE-PATIO F10a): editar exige poder gravar na filial ATUAL e na de DESTINO; a geral
-      // (pátio sem filial), só a organização. Confere antes de qualquer escrita, na mesma transação da gravação.
-      const targetBranchId = input.yardId !== undefined ? derivedBranch : input.branchId;
-      const branchTargets: ReadonlyArray<string | null> = [
-        current.branchId ?? null,
-        targetBranchId === undefined ? current.branchId ?? null : targetBranchId,
-      ];
-      if (!branchTargets.every((branchId) => canWriteBranchResource(reach, branchId))) throw branchWriteForbidden(); // segrecorte:F10a:update predicate
 
       // Placa única por organização: pré-checagem (o índice único parcial garante a corrida). Só conta o que mudou:
       // reenviar a mesma placa não trava o antigo repetido.
@@ -207,6 +211,15 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
     } catch (error) {
       throw translateVehicleWriteError(error);
     }
+  }
+
+  private async lockActiveYards(tenantId: string, yardIds: readonly string[]) {
+    if (yardIds.length === 0) return new Map<string, { branch_id: string | null }>();
+    const rows = await this.client.$queryRaw<Array<{ id: string; branch_id: string | null }>>`
+      SELECT id, branch_id FROM yards
+      WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${yardIds}::uuid[]) AND active
+      ORDER BY id FOR SHARE`;
+    return new Map(rows.map((row) => [row.id, row]));
   }
 
   private async assertSupplierVisible(actor: ChildActor, supplierId: string): Promise<void> {

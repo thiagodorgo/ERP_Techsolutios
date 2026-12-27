@@ -10,7 +10,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { RlsYardBranchReader } from "../src/modules/core-saas/access-scope/branch-resource-scope.js";
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { ProviderVehicleService } from "../src/modules/provider-vehicles/provider-vehicle.service.js";
-import { PrismaProviderVehicleRepository } from "../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js";
+import { RlsPrismaProviderVehicleRepository } from "../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js";
 import { ProviderVehicleError, type ProviderVehicleActorContext } from "../src/modules/provider-vehicles/provider-vehicle.types.js";
 
 // Cadastros 2412 — reboque na rota e no banco (linha 14 da tabela do dono):
@@ -72,7 +72,7 @@ if (!connectionString) {
     const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "Gestor", email: `g-${suffix}@example.invalid`, status: "active" } });
     await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, created_by: user.id, updated_by: user.id, scope_type: "ORGANIZATION" } });
     const actor: ProviderVehicleActorContext = { tenantId: tenant.id, userId: user.id, roles: ["manager"], permissions: ["provider_vehicles:create"] };
-    const service = new ProviderVehicleService(new PrismaProviderVehicleRepository(admin), undefined, new RlsUserAccessScopeRepository(admin), new RlsYardBranchReader(admin));
+    const service = new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(admin), undefined, new RlsUserAccessScopeRepository(admin), new RlsYardBranchReader(admin));
     return { tenantId: tenant.id, branch, yard, supplier, actor, service, suffix };
   }
 
@@ -198,7 +198,7 @@ if (!connectionString) {
 
   test("T-06 filial-diferente-do-patio (-db): criação e edição recusam branch_id inconsistente", async () => {
     const w = await world();
-    const repo = new PrismaProviderVehicleRepository(admin);
+    const repo = new RlsPrismaProviderVehicleRepository(admin);
     const otherBranch = await admin.branch.create({ data: { tenant_id: w.tenantId, name: "Outra filial", code: `OF-${w.suffix.slice(0, 6)}` } });
     const plateJ = await uniquePlate("J");
     const plateK = await uniquePlate("K");
@@ -220,7 +220,7 @@ if (!connectionString) {
 
   test("T-07 placa-inativa (-db): criar com placa de reboque INATIVO → 409 inactive_plate_duplicate; reativar segue permitido", async () => {
     const w = await world();
-    const repo = new PrismaProviderVehicleRepository(admin);
+    const repo = new RlsPrismaProviderVehicleRepository(admin);
     const plateL = await uniquePlate("L");
     const v1 = await w.service.create(w.actor, { plate: plateL, kind: "RAMPA", supplier_id: w.supplier.id, yard_id: w.yard.id, authorized_until: "2030-01-15" });
     await repo.update({ tenantId: w.tenantId, actorUserId: w.actor.userId, actorReach: orgReach, readable: orgReadable, vehicleId: v1.id, isActive: false });
