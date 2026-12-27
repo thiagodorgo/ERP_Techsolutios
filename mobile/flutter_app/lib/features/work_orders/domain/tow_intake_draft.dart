@@ -7,6 +7,10 @@
 /// replay compatível).
 library;
 
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
 /// Escopo de particionamento do rascunho.
 ///
 /// Espelha o padrão usado por `ServiceNotesScope`.
@@ -208,12 +212,60 @@ class TowIntakeDraft {
 
   bool get isValid => missingFields.isEmpty;
 
+  /// Reconstrói os campos do armazenamento local ou da ação da fila.
+  static TowIntakeDraft? fromPayload(Map<String, Object?> payload) {
+    final vehicle = payload['vehicle'];
+    final driver = payload['driver'];
+    final owner = payload['owner'];
+    if (vehicle is! Map || driver is! Map || owner is! Map) return null;
+    String text(Object? value) => value is String ? value : '';
+    String? optional(Object? value) => value is String ? value : null;
+    double? number(Object? value) => value is num ? value.toDouble() : null;
+    final call = payload['call'];
+    return TowIntakeDraft(
+      drvNumber: text(payload['drv_number']),
+      vehicle: TowIntakeVehicle(
+        plate: text(vehicle['plate']),
+        brand: text(vehicle['brand']),
+        model: text(vehicle['model']),
+        color: text(vehicle['color']),
+        chassis: optional(vehicle['chassis']),
+        renavam: optional(vehicle['renavam']),
+      ),
+      driver: TowIntakePerson(
+        name: text(driver['name']),
+        document: optional(driver['document']),
+        phone: optional(driver['phone']),
+      ),
+      owner: TowIntakePerson(
+        name: text(owner['name']),
+        document: optional(owner['document']),
+        phone: optional(owner['phone']),
+      ),
+      call: call is Map
+          ? TowIntakeCall(
+              calledAt: optional(call['called_at']),
+              arrivalAt: optional(call['arrival_at']),
+              origin: optional(call['origin']),
+              destination: optional(call['destination']),
+              notes: optional(call['notes']),
+              latitude: number(call['latitude']),
+              longitude: number(call['longitude']),
+            )
+          : null,
+    );
+  }
+
   /// Converte para o payload enfileirado (APENAS chaves permitidas).
   ///
   /// O `local_id` e o `version` são adicionados pelo repositório de forma
   /// explícita (fora deste mapa), para que nenhuma chave extra vaze.
   Map<String, Object?> toEnqueuePayload(String workOrderId) => {
     'work_order_id': workOrderId,
+    ..._toFields(),
+  };
+
+  Map<String, Object?> _toFields() => {
     'drv_number': drvNumber,
     'vehicle': vehicle.toPayload(),
     'driver': driver.toPayload(),
@@ -254,10 +306,40 @@ class InMemoryTowIntakeDraftStore implements TowIntakeDraftStore {
   }
 }
 
-/// Instância padrão do app: compartilhada entre o repositório (que GRAVA o
-/// rascunho antes de enfileirar) e o replay de OS (que LIMPA quando a ação
-/// `work_order.tow_complete_with_intake` é aceita/repetida com sucesso).
-///
-/// Fica em memória de propósito: a pré-entrada é um fluxo efêmero; os testes
-/// injetam a própria instância via `InMemoryTowIntakeDraftStore(seed: …)`.
+/// Persiste os campos, inclusive incompletos, no armazenamento seguro do app.
+class SecureTowIntakeDraftStore implements TowIntakeDraftStore {
+  const SecureTowIntakeDraftStore(this._storage);
+
+  final FlutterSecureStorage _storage;
+
+  static String _key(TowIntakeScope scope) {
+    final identity = jsonEncode([
+      scope.tenantId,
+      scope.userId,
+      scope.workOrderLocalId,
+    ]);
+    return 'tow_intake_draft.v1.${base64Url.encode(utf8.encode(identity))}';
+  }
+
+  @override
+  Future<TowIntakeDraft?> load(TowIntakeScope scope) async {
+    final raw = await _storage.read(key: _key(scope));
+    if (raw == null) return null;
+    final decoded = jsonDecode(raw);
+    final draft = decoded is Map<String, Object?>
+        ? TowIntakeDraft.fromPayload(decoded)
+        : null;
+    if (draft == null) throw const FormatException('Rascunho inválido.');
+    return draft;
+  }
+
+  @override
+  Future<void> save(TowIntakeScope scope, TowIntakeDraft draft) =>
+      _storage.write(key: _key(scope), value: jsonEncode(draft._toFields()));
+
+  @override
+  Future<void> clear(TowIntakeScope scope) => _storage.delete(key: _key(scope));
+}
+
+/// Fallback para instâncias construídas diretamente, fora dos providers.
 final sharedTowIntakeDraftStore = InMemoryTowIntakeDraftStore();

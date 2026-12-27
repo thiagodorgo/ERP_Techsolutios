@@ -8,11 +8,14 @@
 // replay e o layout único sem `AppAppearance`.
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/database_provider.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/mobile_gates.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_local_store.dart';
@@ -26,6 +29,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_conc
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
@@ -126,7 +130,11 @@ WorkOrderRepository _repo({
   towIntakeDraftStore: draftStore,
 );
 
-Widget _wrap(WorkOrderRepository repo, BootstrapSession session) {
+Widget _wrap(
+  WorkOrderRepository repo,
+  BootstrapSession session, {
+  SyncQueueRepository? queue,
+}) {
   final prestRepo = PrestadorRepository(
     session: session,
     syncQueue: InMemorySyncQueueRepository(),
@@ -147,6 +155,7 @@ Widget _wrap(WorkOrderRepository repo, BootstrapSession session) {
     overrides: [
       bootstrapSessionProvider.overrideWith((_) async => session),
       workOrderRepositoryProvider.overrideWithValue(repo),
+      if (queue != null) syncQueueRepositoryProvider.overrideWithValue(queue),
       prestadorRepositoryProvider.overrideWithValue(prestRepo),
     ],
     child: MaterialApp.router(routerConfig: router),
@@ -171,7 +180,206 @@ Widget _wrapForm({
   ),
 );
 
+class _FailingDraftStore extends InMemoryTowIntakeDraftStore {
+  @override
+  Future<void> save(TowIntakeScope scope, TowIntakeDraft draft) async {
+    throw StateError('falha interna da plataforma');
+  }
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'reabertura recupera rascunho parcial e só o aceite limpa seu escopo',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      const storage = FlutterSecureStorage();
+      final db = AppDatabase.openInMemory();
+      addTearDown(db.close);
+      final queue = InMemorySyncQueueRepository();
+      final results = <SyncActionResult>[];
+      final api = MockWorkOrderSyncBatchApi(results: results);
+
+      ProviderContainer open({
+        String tenantId = _tenant,
+        String userId = 'employee-1',
+      }) {
+        final container = ProviderContainer(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            bootstrapSessionProvider.overrideWith(
+              (_) async => _session(
+                tenantId: tenantId,
+                userId: userId,
+                permissions: _fullPerms(),
+              ),
+            ),
+            syncQueueRepositoryProvider.overrideWithValue(queue),
+            replaySyncQueueRepositoryProvider.overrideWithValue(queue),
+            workOrderSyncBatchApiProvider.overrideWithValue(api),
+            workOrderLocalStoreProvider.overrideWithValue(
+              InMemoryWorkOrderLocalStore([_wo(tenantId: tenantId)]),
+            ),
+          ],
+        );
+        return container;
+      }
+
+      final partial = const TowIntakeDraft.empty().copyWith(
+        vehicle: const TowIntakeVehicle(
+          plate: 'ABC1',
+          brand: '',
+          model: '',
+          color: '',
+          chassis: 'CHASSI',
+        ),
+        driver: const TowIntakePerson(name: '', document: '123', phone: '555'),
+        owner: const TowIntakePerson(name: '', phone: '777'),
+        call: const TowIntakeCall(
+          notes: 'Em andamento',
+          latitude: -23,
+          longitude: -46.5,
+        ),
+      );
+      final expected = partial.toEnqueuePayload(_serverId);
+      final first = open();
+      try {
+        await first.read(bootstrapSessionProvider.future);
+        final repository = first.read(workOrderRepositoryProvider);
+        await repository.saveTowIntakeDraft(_localId, partial);
+        await repository.saveTowIntakeDraft('outra-os', partial);
+        expect(await queue.actionsForTenant(_tenant), isEmpty);
+      } finally {
+        first.dispose();
+      }
+
+      final reopened = open();
+      addTearDown(reopened.dispose);
+      await reopened.read(bootstrapSessionProvider.future);
+      final repository = reopened.read(workOrderRepositoryProvider);
+      final recovered = await repository.loadTowIntakeDraft(_localId);
+      expect(recovered?.toEnqueuePayload(_serverId), expected);
+      expect(recovered!.isValid, isFalse);
+      expect(
+        await storage.readAll(),
+        hasLength(2),
+        reason: 'o rascunho deve sobreviver ao processo',
+      );
+
+      final otherScopes = [
+        open(userId: 'employee-2'),
+        open(tenantId: 'outra-organizacao'),
+      ];
+      for (final scope in otherScopes) {
+        addTearDown(scope.dispose);
+        await scope.read(bootstrapSessionProvider.future);
+        final other = scope.read(workOrderRepositoryProvider);
+        expect(await other.loadTowIntakeDraft(_localId), isNull);
+        await other.saveTowIntakeDraft(_localId, partial);
+      }
+
+      await repository.load();
+      final pending = await repository.completeTowWorkOrderWithIntake(
+        _localId,
+        _validDraft(),
+      );
+      final actionId = pending.action.clientActionId;
+      final replay = reopened.read(workOrderSyncReplayServiceProvider);
+
+      results.add(
+        SyncActionResult(
+          clientActionId: actionId,
+          status: 'failed',
+          errorCode: '403',
+        ),
+      );
+      expect(
+        (await replay.replayTenant(_tenant)).failed.single.lastErrorCode,
+        '403',
+      );
+      expect(
+        (await repository.loadTowIntakeDraft(
+          _localId,
+        ))?.toEnqueuePayload(_serverId),
+        _validDraft().toEnqueuePayload(_serverId),
+      );
+
+      results
+        ..clear()
+        ..add(
+          const SyncActionResult(
+            clientActionId: 'outra-acao',
+            status: 'processed',
+          ),
+        );
+      expect(
+        (await replay.replayTenant(_tenant)).failed.single.lastErrorCode,
+        'MISSING_RESULT',
+      );
+      expect(await repository.loadTowIntakeDraft(_localId), isNotNull);
+
+      results
+        ..clear()
+        ..add(
+          SyncActionResult(
+            clientActionId: actionId,
+            status: 'processed',
+            resultRef: 'server-ref-1',
+          ),
+        );
+      expect(
+        (await replay.replayTenant(_tenant)).synced.single.clientActionId,
+        actionId,
+      );
+      expect(await repository.loadTowIntakeDraft(_localId), isNull);
+      expect(
+        (await repository.loadTowIntakeDraft(
+          'outra-os',
+        ))?.toEnqueuePayload(_serverId),
+        expected,
+      );
+      for (final scope in otherScopes) {
+        final other = scope.read(workOrderRepositoryProvider);
+        expect(
+          (await other.loadTowIntakeDraft(
+            _localId,
+          ))?.toEnqueuePayload(_serverId),
+          expected,
+        );
+      }
+    },
+  );
+
+  testWidgets('falha no autosave aparece sem apagar o campo editado', (
+    t,
+  ) async {
+    final session = _session(permissions: _fullPerms());
+    final queue = InMemorySyncQueueRepository();
+    final repo = WorkOrderRepository(
+      session: session,
+      syncQueue: queue,
+      actionFactory: SyncActionFactory(),
+      localStore: InMemoryWorkOrderLocalStore([_wo()]),
+      towIntakeDraftStore: _FailingDraftStore(),
+    );
+    await t.pumpWidget(_wrap(repo, session, queue: queue));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('tow-intake-single-layout')), findsOneWidget);
+    final plate = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.labelText == 'Placa *',
+    );
+    expect(plate, findsOneWidget);
+    await t.enterText(plate, 'ABC1');
+    await t.pumpAndSettle();
+
+    expect(find.byKey(const Key('tow-intake-error')), findsOneWidget);
+    expect(find.text('ABC1'), findsOneWidget);
+    expect(find.textContaining('falha interna'), findsNothing);
+    expect(await queue.actionsForTenant(_tenant), isEmpty);
+  });
+
   testWidgets('gesto de preentrada fica oculto sem as duas permissoes', (
     t,
   ) async {

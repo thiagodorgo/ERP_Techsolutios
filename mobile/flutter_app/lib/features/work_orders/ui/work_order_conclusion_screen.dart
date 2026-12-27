@@ -39,6 +39,10 @@ const _kChecklistTexto =
     'Conclua o checklist obrigatório antes de finalizar a OS.';
 const _kFalha = 'Não foi possível concluir. Tente novamente.';
 const _kTowFalha = 'Não foi possível enviar a pré-entrada. Tente novamente.';
+const _kTowFalhaSalvar =
+    'Não foi possível salvar o rascunho no aparelho. Edite um campo para tentar novamente.';
+const _kTowFalhaLer =
+    'Não foi possível recuperar o rascunho salvo no aparelho.';
 const _kRetome = 'Retome o atendimento para concluir.';
 const _kSemConexao =
     'Sem conexão. O que você fizer fica salvo no aparelho e é enviado quando '
@@ -121,50 +125,6 @@ Future<TowSend?> readTowSend(
   String? userId,
 ) async => (await _readTowSend(queue, wo, userId)).status;
 
-/// Reconstrói apenas dados do próprio envio, que sobrevive ao reinício.
-TowIntakeDraft? _draftFromPayload(Map<String, Object?> payload) {
-  final vehicle = payload['vehicle'];
-  final driver = payload['driver'];
-  final owner = payload['owner'];
-  if (vehicle is! Map || driver is! Map || owner is! Map) return null;
-  String text(Object? value) => value is String ? value : '';
-  String? optional(Object? value) => value is String ? value : null;
-  double? number(Object? value) => value is num ? value.toDouble() : null;
-  final call = payload['call'];
-  return TowIntakeDraft(
-    drvNumber: text(payload['drv_number']),
-    vehicle: TowIntakeVehicle(
-      plate: text(vehicle['plate']),
-      brand: text(vehicle['brand']),
-      model: text(vehicle['model']),
-      color: text(vehicle['color']),
-      chassis: optional(vehicle['chassis']),
-      renavam: optional(vehicle['renavam']),
-    ),
-    driver: TowIntakePerson(
-      name: text(driver['name']),
-      document: optional(driver['document']),
-      phone: optional(driver['phone']),
-    ),
-    owner: TowIntakePerson(
-      name: text(owner['name']),
-      document: optional(owner['document']),
-      phone: optional(owner['phone']),
-    ),
-    call: call is Map
-        ? TowIntakeCall(
-            calledAt: optional(call['called_at']),
-            arrivalAt: optional(call['arrival_at']),
-            origin: optional(call['origin']),
-            destination: optional(call['destination']),
-            notes: optional(call['notes']),
-            latitude: number(call['latitude']),
-            longitude: number(call['longitude']),
-          )
-        : null,
-  );
-}
-
 String? _towSendMessage(TowSend? status) => switch (status) {
   TowSend.descartada =>
     'A pré-entrada não foi enviada porque foi descartada. Confira os dados e envie novamente.',
@@ -210,6 +170,7 @@ class _WorkOrderConclusionScreenState
     extends ConsumerState<WorkOrderConclusionScreen> {
   Future<_ConclusionData>? _future;
   WorkOrderRepository? _repo;
+  String? _loadedWorkOrderId;
   PrestadorRepository? _prestRepo;
   bool _completing = false;
   bool _done = false;
@@ -250,23 +211,36 @@ class _WorkOrderConclusionScreenState
     PrestadorRepository prestRepo,
   ) {
     _prestRepo = prestRepo;
-    if (_repo != woRepo) {
+    if (_repo != woRepo || _loadedWorkOrderId != widget.workOrderId) {
       _repo = woRepo;
+      _loadedWorkOrderId = widget.workOrderId;
+      _towDraft = null;
+      _towCompleting = false;
+      _towSend = null;
+      _towError = null;
+      _towReadGeneration++;
+      unawaited(_towQueueSubscription?.cancel());
+      _towQueueSubscription = null;
       _future = _load(woRepo, prestRepo);
     }
     return _future!;
   }
 
+  bool _isCurrentOrder(WorkOrderRepository repo, String workOrderId) =>
+      mounted && identical(_repo, repo) && widget.workOrderId == workOrderId;
+
   Future<_ConclusionData> _load(
     WorkOrderRepository woRepo,
     PrestadorRepository prestRepo,
   ) async {
+    final workOrderId = widget.workOrderId;
     await woRepo.load();
-    final wo = woRepo.findById(widget.workOrderId);
+    final wo = woRepo.findById(workOrderId);
     if (wo == null) throw StateError('Ordem de serviço não encontrada.');
     // B-LEG-M10-03b (R5) — só guincho com o gate liberado abre a pré-entrada;
     // o rascunho salvo vira o ponto de partida do formulário único.
     final tow =
+        _isCurrentOrder(woRepo, workOrderId) &&
         wo.serviceType == WorkOrderServiceType.tow &&
         MobileGates.towIntake.permite(
           ref
@@ -275,24 +249,31 @@ class _WorkOrderConclusionScreenState
         );
     if (tow) {
       final queue = ref.read(syncQueueRepositoryProvider);
-      final reading = await _readTowSend(queue, wo, _towUserId);
-      _towSend = reading.status;
-      _towDraft =
-          await woRepo.loadTowIntakeDraft(widget.workOrderId) ??
-          (reading.action == null
-              ? null
-              : _draftFromPayload(reading.action!.payload)) ??
-          const TowIntakeDraft.empty();
-      await _towQueueSubscription?.cancel();
-      if (queue is ObservableSyncQueue) {
-        _towQueueSubscription = (queue as ObservableSyncQueue).changes.listen(
-          (_) => unawaited(_refreshTowSend(wo)),
-        );
+      final userId = _towUserId;
+      TowIntakeDraft? savedDraft;
+      String? readError;
+      try {
+        savedDraft = await woRepo.loadTowIntakeDraft(workOrderId);
+      } catch (_) {
+        readError = _kTowFalhaLer;
       }
-    } else {
-      _towDraft = null;
+      final reading = await _readTowSend(queue, wo, userId);
+      if (_isCurrentOrder(woRepo, workOrderId)) {
+        final payload = reading.action?.payload;
+        _towSend = reading.status;
+        _towError = readError;
+        _towDraft =
+            savedDraft ??
+            (payload == null ? null : TowIntakeDraft.fromPayload(payload)) ??
+            const TowIntakeDraft.empty();
+        if (queue is ObservableSyncQueue) {
+          _towQueueSubscription = (queue as ObservableSyncQueue).changes.listen(
+            (_) => unawaited(_refreshTowSend(wo)),
+          );
+        }
+      }
     }
-    final materials = await prestRepo.loadMaterials(widget.workOrderId);
+    final materials = await prestRepo.loadMaterials(workOrderId);
     final runs = await _checklistRuns(wo);
     // Decisão 1.C — a vistoria medida pelas execuções do aparelho, pela regra da tela Atendimento.
     final checklistDone = isCollectionChecklistComplete(runs);
@@ -371,12 +352,33 @@ class _WorkOrderConclusionScreenState
     }
   }
 
+  Future<void> _saveTowDraft(TowIntakeDraft draft) async {
+    final repo = _repo;
+    if (repo == null) return;
+    final workOrderId = widget.workOrderId;
+    setState(() => _towDraft = draft);
+    try {
+      await repo.saveTowIntakeDraft(workOrderId, draft);
+      if (_isCurrentOrder(repo, workOrderId) &&
+          identical(_towDraft, draft) &&
+          (_towError == _kTowFalhaSalvar || _towError == _kTowFalhaLer)) {
+        setState(() => _towError = null);
+      }
+    } catch (_) {
+      if (_isCurrentOrder(repo, workOrderId) && identical(_towDraft, draft)) {
+        setState(() => _towError = _kTowFalhaSalvar);
+      }
+    }
+  }
+
   /// B-LEG-M10-03b (R4) — concluir a pré-entrada: enfileira
   /// `work_order.tow_complete_with_intake` e fica "na fila". O rascunho é
   /// preservado (o replay só limpa quando o servidor aceita).
   Future<void> _concludeTow(_ConclusionData data) async {
+    final repo = _repo;
     final draft = _towDraft;
-    if (draft == null || _towCompleting) return;
+    if (repo == null || draft == null || _towCompleting) return;
+    final workOrderId = widget.workOrderId;
     setState(() {
       _towCompleting = true;
       _towError = null;
@@ -387,20 +389,27 @@ class _WorkOrderConclusionScreenState
         data.wo,
         _towUserId,
       );
+      if (!_isCurrentOrder(repo, workOrderId)) return;
       if (current == TowSend.naFila ||
           current == TowSend.enviada ||
           current == TowSend.indisponivel) {
-        if (mounted) setState(() => _towSend = current);
+        setState(() => _towSend = current);
         return;
       }
-      await _repo!.completeTowWorkOrderWithIntake(widget.workOrderId, draft);
-      await _refreshTowSend(data.wo);
+      await repo.completeTowWorkOrderWithIntake(workOrderId, draft);
+      if (_isCurrentOrder(repo, workOrderId)) await _refreshTowSend(data.wo);
     } on StateError catch (e) {
-      if (mounted) setState(() => _towError = e.message);
+      if (_isCurrentOrder(repo, workOrderId)) {
+        setState(() => _towError = e.message);
+      }
     } catch (_) {
-      if (mounted) setState(() => _towError = _kTowFalha);
+      if (_isCurrentOrder(repo, workOrderId)) {
+        setState(() => _towError = _kTowFalha);
+      }
     } finally {
-      if (mounted) setState(() => _towCompleting = false);
+      if (_isCurrentOrder(repo, workOrderId)) {
+        setState(() => _towCompleting = false);
+      }
     }
   }
 
@@ -413,6 +422,7 @@ class _WorkOrderConclusionScreenState
         .watch(bootstrapSessionProvider)
         .maybeWhen(data: (v) => v, orElse: () => null);
     return FutureBuilder<_ConclusionData>(
+      key: ValueKey((woRepo, widget.workOrderId)),
       future: _ensure(woRepo, prestRepo),
       builder: (context, snapshot) {
         if (snapshot.hasError && !snapshot.hasData) {
@@ -488,10 +498,7 @@ class _WorkOrderConclusionScreenState
       body: TowIntakeForm(
         workOrderCode: data.wo.code,
         draft: draft,
-        onChanged: (d) {
-          setState(() => _towDraft = d);
-          _repo?.saveTowIntakeDraft(widget.workOrderId, d);
-        },
+        onChanged: _saveTowDraft,
         onSubmit: () => _concludeTow(data),
         offline: offline,
         pendingSync: _towSend == TowSend.naFila,

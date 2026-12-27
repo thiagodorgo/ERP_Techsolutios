@@ -639,7 +639,9 @@ class WorkOrderRepository extends ChangeNotifier {
   Future<void> saveTowIntakeDraft(
     String workOrderLocalId,
     TowIntakeDraft draft,
-  ) => _intakeDraftStore.save(_intakeScope(workOrderLocalId), draft);
+  ) => _serial(
+    () => _intakeDraftStore.save(_intakeScope(workOrderLocalId), draft),
+  );
 
   /// Enfileira `work_order.tow_complete_with_intake v1` COM o rascunho retido.
   ///
@@ -1313,6 +1315,7 @@ final workOrderRepositoryProvider = Provider<WorkOrderRepository>((ref) {
     session: session,
     syncQueue: ref.watch(syncQueueRepositoryProvider),
     actionFactory: ref.watch(syncActionFactoryProvider),
+    towIntakeDraftStore: ref.watch(towIntakeDraftStoreProvider),
     localStore: localStore,
     creationDatabase: localStore is DriftWorkOrderLocalStore
         ? ref.watch(appDatabaseProvider)
