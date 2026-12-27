@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/portal-log-external-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Rollback transacional dos dois CHECKs da trilha do portal após falha da migração."
+}

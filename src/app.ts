@@ -25,6 +25,7 @@ import { createUserNameResolver } from "./modules/core-saas/users/user-name-reso
 import { createChecklistRouter } from "./modules/checklists/index.js";
 import { createSubscriptionBillingTenantRouter } from "./modules/subscription-billing/subscription-billing.tenant.routes.js";
 import { createSubscriptionBillingWebhookRouterForApp } from "./modules/subscription-billing/webhooks/webhook-runtime.js";
+import { EXTERNAL_CREDENTIAL_HEADER } from "./modules/external-vehicle-status/external-status.auth.js";
 import { BILLING_WEBHOOK_MOUNT_PATH, WEBHOOK_SECRET_HEADERS } from "./modules/subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 import { createCommissionRouter } from "./modules/commissions/index.js";
 import { createCustomerRouter } from "./modules/customers/index.js";
@@ -186,7 +187,11 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   const logger = createHttpLogger({
     // B-ASS-08b — o router do webhook tira os cabeçalhos de segredo antes de passar o pedido adiante (R-WH-7); a redação
     // aqui é a segunda linha de defesa, para qualquer caminho que chegue ao log com esses nomes.
-    redact: ["req.headers.authorization", ...WEBHOOK_SECRET_HEADERS.map((name) => `req.headers["${name}"]`)],
+    redact: [
+      "req.headers.authorization",
+      `req.headers["${EXTERNAL_CREDENTIAL_HEADER}"]`,
+      ...WEBHOOK_SECRET_HEADERS.map((name) => `req.headers["${name}"]`),
+    ],
   });
 
   app.use(logger);

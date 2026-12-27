@@ -15,6 +15,8 @@ export interface ExternalCredentialRepository {
   revoke(input: ExternalCredentialRevocation): Promise<RevokeExternalCredentialResult>;
 }
 
+import type { ExternalCredentialProof } from "./external-status.auth.js";
+
 const credentialSelect = {
   id: true,
   partner_name: true,
@@ -89,6 +91,16 @@ export class InMemoryExternalCredentialRepository implements ExternalCredentialR
 export class PrismaExternalCredentialRepository implements ExternalCredentialRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
+  async findForAuthentication(tenantId: string, id: string): Promise<ExternalCredentialProof | null> {
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const row = await tx.externalConsultationCredential.findUnique({
+        where: { tenant_id_id: { tenant_id: tenantId, id } },
+        select: { id: true, tenant_id: true, secret_hash: true, revoked_at: true },
+      });
+      return row && { id: row.id, tenantId: row.tenant_id, secretHash: row.secret_hash, revokedAt: row.revoked_at };
+    });
+  }
+
   async list(tenantId: string): Promise<readonly ExternalCredential[]> {
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const rows = await tx.externalConsultationCredential.findMany({
@@ -115,7 +127,8 @@ export class PrismaExternalCredentialRepository implements ExternalCredentialRep
       return toCredential(row);
     } catch (error) {
       if (isActivePartnerConflict(error)) return null;
-      throw error;
+      // O erro do driver pode incluir os argumentos da escrita, inclusive o hash.
+      throw new Error("Falha ao gravar a credencial de consulta externa.");
     }
   }
 

@@ -1,0 +1,43 @@
+{
+  "method": "POST",
+  "path": "/portal/v1/external/vehicle-status",
+  "credentialHeader": "x-consulta-externa-chave",
+  "request": {
+    "workOrderCode": "OS-000123",
+    "plate": "ABC1D23"
+  },
+  "responses": {
+    "200": {
+      "found": {
+        "found": true,
+        "situation": "Sob custódia no pátio",
+        "yardName": "Pátio público",
+        "enteredAt": "2026-12-26"
+      },
+      "notFound": {
+        "found": false
+      }
+    },
+    "400": {
+      "error": {
+        "code": "invalid_request"
+      }
+    },
+    "401": {
+      "error": {
+        "code": "unauthorized"
+      }
+    },
+    "429": {
+      "error": {
+        "code": "rate_limited"
+      }
+    },
+    "500": {
+      "error": {
+        "code": "internal_error"
+      }
+    }
+  },
+  "cacheControl": "no-store"
+}
