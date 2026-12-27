@@ -338,6 +338,12 @@ function fakeTx(options: { mapped?: boolean; promoted?: boolean; enteredAt?: Dat
       if (sql.includes("FROM impound_processes")) return [{ status: options.status ?? "ACTIVE_CUSTODY", entered_at: enteredAt, yard_id: YARD, profile_id: randomUUID() }];
       throw new Error(`consulta não prevista: ${sql}`);
     },
+    $executeRaw: async (strings: TemplateStringsArray, tenantId: string, ids: string[]) => {
+      assert.match(strings.join("?"), /SELECT id FROM service_catalog[\s\S]+ORDER BY id FOR SHARE/);
+      assert.equal(tenantId, TENANT);
+      assert.deepEqual(ids, [CATALOG]);
+      return 0;
+    },
     userAccessScope: { findMany: async () => [{ scope_type: "ORGANIZATION" }] },
     legacyRecordMap: { count: async () => (options.mapped === false ? 0 : 1) },
     historicalLink: { count: async () => (options.promoted ? 1 : 0) },

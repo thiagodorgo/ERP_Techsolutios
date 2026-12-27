@@ -228,7 +228,7 @@ if (!connectionString) {
     ({
       tenantId: ctx.tenantId, actorId: ctx.userId, clientActionId: `ca-${randomUUID()}`, processId: ctx.processId, chargeId, now: new Date(),
       recipient: recipient(),
-      classification: { id: ctx.classificationId, serviceCode: "06.04", description: "Remocao" },
+      classification: { id: ctx.classificationId, serviceCode: "06.04", description: "Remocao", status: "ACTIVE", effectiveFrom: "2020-01-01" },
       taxRule: { id: ctx.taxRuleId, status: "ACTIVE", approvedBy: ctx.userId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
       issuerSetting: { id: ctx.issuerSettingId, issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308" },
       ...extra,

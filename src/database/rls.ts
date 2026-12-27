@@ -232,13 +232,13 @@ async function restoreIdentityRlsContext(tx: Prisma.TransactionClient, previousI
 // B-SEG-RESET-GESTOR-GRUPO (§3.1 do plano) — contexto TEMPORÁRIO da identidade do ALVO de um reset por administrador,
 // para ler a marca de gestor do grupo pelo braço de identidade da política. Contrato:
 //   - guarda os dois GUCs (organização e identidade) que encontrou, inclusive vazios;
-//   - seta a organização SÓ a partir de `actor.tenantId` (o ator canônico do JWT; nunca a plataforma);
+//   - seta a organização a partir do contexto validado pelo chamador, antes de resolver o alvo;
 //   - resolve a identidade do par (organização do ator, `targetUserId`) e põe no GUC SÓ a que acabou de ler — nunca
 //     aceita identidade pronta do chamador e nunca fabrica outro ator;
 //   - em `finally`, devolve os dois GUCs exatamente como estavam. Erro de consulta ou de restauração sobe ao chamador.
 export async function withTargetIdentityRlsContext<T>(
   tx: Prisma.TransactionClient,
-  actor: AuthenticatedActor,
+  actor: Pick<AuthenticatedActor, "tenantId">,
   targetUserId: string,
   work: (identityId: string | null) => Promise<T>,
 ): Promise<T> {

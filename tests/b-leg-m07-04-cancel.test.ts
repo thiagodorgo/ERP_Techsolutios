@@ -22,7 +22,7 @@ async function fixture(issuer: NfseIssuerPort, skipDispatch = false) {
     tenantId, processId: randomUUID(), chargeId: randomUUID(), actorId,
     clientActionId: randomUUID(), now: new Date(),
     recipient: { role: "OWNER", partyId: randomUUID() },
-    classification: { id: randomUUID(), serviceCode: "06.04", description: "Remoção" },
+    classification: { id: randomUUID(), serviceCode: "06.04", description: "Remoção", status: "ACTIVE", effectiveFrom: "2020-01-01" },
     taxRule: { id: randomUUID(), status: "ACTIVE", approvedBy: actorId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
     issuerSetting: { id: originalIssuerId, issuerDocument: "12345678000190", dpsSeries: "00001", issuerMunicipalityCode: "3550308" },
   } as unknown as ReserveFiscalDocumentInput);
