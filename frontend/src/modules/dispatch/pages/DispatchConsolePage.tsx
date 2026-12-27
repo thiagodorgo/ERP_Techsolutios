@@ -1,10 +1,12 @@
 import { AlertTriangle, ClipboardList, MapPin, Send, UserRound } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { CH } from "../../../components/TablePage";
 import { InitialsAvatar, KpiStatCard, PageHeader, StatusPill, type KpiStatTag } from "../../../components/patterns";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { useTenantContext } from "../../../providers/TenantProvider";
+import { IncomingRemovals } from "../components/IncomingRemovals";
 import type { DashboardSummaryModel } from "../../dashboard/dashboard.adapter";
 import type { IncomingCallSlaTone } from "../../operations/map/operations-map.adapter";
 import type { FieldLocationItem } from "../../operations/map/operations-map.types";
@@ -118,11 +120,14 @@ export type DispatchConsoleViewProps = {
   readonly can: (permission: string) => boolean;
   readonly onRetry: () => void;
   readonly onNavigate: (to: string) => void;
+  /** Bloco dos chamados das autoridades; ausente para quem não tem a chave de leitura. */
+  readonly incoming?: ReactNode;
 };
 
 export function DispatchConsolePage() {
   const navigate = useNavigate();
   const { can } = usePermissions();
+  const { activeContext } = useTenantContext();
   const { summary, workOrders, locations, tenantName, refresh } = useDispatchConsole();
   return (
     <DispatchConsoleView
@@ -134,11 +139,13 @@ export function DispatchConsolePage() {
       can={can}
       onRetry={() => void refresh()}
       onNavigate={(to) => navigate(to)}
+      // key por organização: trocar de organização recomeça o bloco e cancela a leitura em voo.
+      incoming={can("authority_removals:read") ? <IncomingRemovals key={activeContext?.tenantId ?? ""} /> : undefined}
     />
   );
 }
 
-export function DispatchConsoleView({ tenantName, summary, workOrders, locations, now, can, onRetry, onNavigate }: DispatchConsoleViewProps) {
+export function DispatchConsoleView({ tenantName, summary, workOrders, locations, now, can, onRetry, onNavigate, incoming }: DispatchConsoleViewProps) {
   // Backend continua a autoridade (RBAC_MATRIX field_dispatch:*); aqui só se molda a UX: o que o papel não pode, some.
   const canDispatch = can("field_dispatch:create");
   const canMap = can(DISPATCH_CONSOLE_SOURCE_PERMISSION.locations);
@@ -202,6 +209,8 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
           ) : null}
         </section>
       ) : null}
+
+      {incoming}
 
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 340px", gap: 14, alignItems: "start" }}>
         <section aria-label="Fila de despacho" data-block="queue" data-state={blockState(workOrders)} style={card}>
