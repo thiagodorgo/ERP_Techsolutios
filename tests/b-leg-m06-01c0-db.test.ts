@@ -41,7 +41,9 @@ async function fixture() {
 
   const scopedReader = new RlsUserAccessScopeRepository(role.client);
   const eligibilityPorts = await createPrismaAuctionEligibilityPorts();
-  const auctionService = new AuctionEventService(new RlsPrismaAuctionEventRepository(role.client), scopedReader, eligibilityPorts.candidates, eligibilityPorts.balance);
+  const { RlsYardBranchReader } = await import("../src/modules/core-saas/access-scope/branch-resource-scope.js");
+  const auctionService = new AuctionEventService(new RlsPrismaAuctionEventRepository(role.client), scopedReader,
+    eligibilityPorts.candidates, eligibilityPorts.balance, new RlsYardBranchReader(role.client));
   const impoundService = new ImpoundService(new RlsPrismaImpoundRepository(role.client));
   const scopedImpoundService = new ImpoundService(new RlsPrismaImpoundRepository(role.client), undefined, scopedReader);
 

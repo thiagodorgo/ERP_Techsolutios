@@ -24,7 +24,7 @@ const WITHOUT_PROJECT = { ...WITH_PROJECT, userId: "actor-b", permissions: ["auc
 function candidate(processId: string, branchId: string | null = null): AuctionEligibilityCandidateData {
   const enteredAt = new Date(Date.now() - 61 * MS_PER_DAY);
   return {
-    processId, enteredAt, ownerArAt: enteredAt, branchId, auctionEligibleDay: 60, plate: "ABC-1234",
+    processId, yardId: null, authorityId: randomUUID(), enteredAt, ownerArAt: enteredAt, branchId, auctionEligibleDay: 60, plate: "ABC-1234",
     vehicleLabel: "Fiat Uno", timezone: "America/Sao_Paulo", restrictionAlerts: [], notificationTrailComplete: true,
     chainOk: true, hasActiveRelease: false,
   };

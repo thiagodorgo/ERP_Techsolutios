@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-recf05b-elegiveis-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita o filtro Prisma de pátio e a releitura da concessão gravada na transação de inclusão de lotes."
+}

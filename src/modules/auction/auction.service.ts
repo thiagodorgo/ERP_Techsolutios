@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { canReadBranchResource, canWriteBranchResource, resolveReadableBranchResourceScope, RlsYardBranchReader, type ReadableBranchResourceScope, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 import { getMemoryVehicleTypeRepositoryForTests } from "../vehicle-types/vehicle-types.service.js";
-import type { AccrueProcessResult, ChargeStatement, ReleaseChargeState } from "../charging/charge.types.js";
+import { ChargeError, type AccrueProcessResult, type ChargeStatement, type ReleaseChargeState } from "../charging/charge.types.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
 import { verifyChain, type VerifyChainResult } from "../impound/impound.hashchain.js";
 import { isNotificationTrailComplete } from "../impound/impound.notifications.js";
@@ -28,7 +29,7 @@ import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
 import { ImpoundError } from "../impound/impound.types.js";
 import { AUCTION_PICKUP_TRANSPORT_MODALITIES, type AuctionPickupAuthorizationFields, type AuctionPickupTransportModality, type AuthorizeAuctionPickupResult, type PickupReplacementResult, type RecordAuctionPickupResult } from "./auction.types.js";
 import { auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
-import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./auction.repository.js";
+import { InMemoryAuctionEventRepository, auctionLotProcessNotFound, type AuctionEventRepository } from "./auction.repository.js";
 import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem } from "./auction.types.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import { assertNoAuctionDate, assertSameSale, resultDiffersError, resultLineCode, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
@@ -1572,6 +1573,8 @@ function listQuery(query: RawRecord): AuctionEventListQuery {
 // B-LEG-M06-02 — Dados de um processo candidato à elegibilidade (pré-computados pelo port para evitar N+1 no service).
 export type AuctionEligibilityCandidateData = AuctionNoticeTermCandidate & {
   readonly processId: string;
+  readonly yardId: string | null;
+  readonly authorityId: string;
   readonly enteredAt: Date | null;
   readonly branchId: string | null;
   readonly plate: string | null;
@@ -1582,8 +1585,11 @@ export type AuctionEligibilityCandidateData = AuctionNoticeTermCandidate & {
   readonly chainOk: boolean;
   readonly hasActiveRelease: boolean;
 };
-// Port que retorna TODOS os ACTIVE_CUSTODY do tenant com todos os dados de elegibilidade já resolvidos.
-export type AuctionEligibilityCandidatesPort = (tenantId: string) => Promise<readonly AuctionEligibilityCandidateData[]>;
+// O recorte é aplicado à consulta de custódia antes do limite de candidatos.
+export type AuctionEligibilityCandidatesPort = (
+  tenantId: string,
+  scope?: EffectiveUserAccessScope,
+) => Promise<readonly AuctionEligibilityCandidateData[]>;
 // Port de fotografia do saldo na data do leilão (projection.balance do M03 getStatement com asOfDate=auctionOn).
 // O ator é a requisição REAL: a cobrança exige usuário real (anyUuid em charge.process-access.ts); sem ele,
 // a leitura falha e a massa recusaria tudo (ou gravaria 0,00 em silêncio).
@@ -1601,7 +1607,12 @@ async function snapshotBalanceForLot(
   auctionOn: string,
   actor: AuctionActorContext,
 ): Promise<{ balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }> {
-  const projection = await port(tenantId, processId, auctionOn, actor);
+  const projection = await port(tenantId, processId, auctionOn, actor).catch((error: unknown) => {
+    if (error instanceof ChargeError && error.statusCode === 404 && error.reason === "process_not_found") {
+      throw auctionLotProcessNotFound();
+    }
+    throw error;
+  });
   if (projection?.blocked === "no_current_tariff") {
     throw new AuctionError(422, "AUCTION_INVALID", AUCTION_ELIGIBILITY_REASONS.noCurrentTariff,
       `Process ${processId} has no current tariff; balance cannot be photographed.`);
@@ -1695,22 +1706,40 @@ export class AuctionEventService {
     private readonly accessScopes?: UserAccessScopeReader,
     private readonly eligibilityCandidates?: AuctionEligibilityCandidatesPort,
     private readonly balanceSnapshot?: AuctionEventBalanceSnapshotPort,
+    private readonly yardBranches?: YardBranchReader,
   ) {}
 
   private resolveScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
     return resolveScope(this.accessScopes, actor);
   }
 
-  // As portas de elegibilidade leem a custódia da organização inteira, sem recorte de pátio. Até o recorte existir,
-  // listar aptos e incluir lote é só de quem alcança a organização inteira: sem leitor de alcance é 503 e alcance
-  // restrito é o mesmo 404 do evento fora do alcance, ANTES de qualquer consulta ou escrita.
-  private async assertWholeOrganization(actor: AuctionActorContext): Promise<void> {
-    if (!this.accessScopes) {
-      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+  private scopeReaderUnavailable(): AuctionError {
+    return new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+  }
+
+  private requireScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) throw this.scopeReaderUnavailable();
+    return this.resolveScope(actor);
+  }
+
+  private async readableBranches(actor: AuctionActorContext, scope: EffectiveUserAccessScope) {
+    if (scope.organizationWide || scope.yardIds.size === 0) {
+      return { organizationWide: scope.organizationWide, branchIds: scope.branchIds, includesGlobal: scope.organizationWide };
     }
-    const scope = await this.resolveScope(actor);
-    if (!scope.organizationWide) {
+    if (!this.yardBranches) throw this.scopeReaderUnavailable();
+    return resolveReadableBranchResourceScope(scope, this.yardBranches, actor.tenantId);
+  }
+
+  private requireReadableEvent(event: AuctionEventRecord | undefined, readable: ReadableBranchResourceScope): AuctionEventRecord {
+    if (!event || !canReadBranchResource(readable, event.branchId)) {
       throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    }
+    return event;
+  }
+
+  private requireWritableBranch(scope: EffectiveUserAccessScope, branchId: string | null) {
+    if (!canWriteBranchResource(scope, branchId?.toLowerCase() ?? null)) {
+      throw new AuctionError(403, "FORBIDDEN", "branch_scope_forbidden", "The actor cannot change auction events of this branch.");
     }
   }
 
@@ -1782,13 +1811,13 @@ export class AuctionEventService {
     eventId: string,
     query: EligibleListQuery,
   ): Promise<{ items: readonly EligibleProcessItem[]; total: number; offset: number; limit: number }> {
-    await this.assertWholeOrganization(actor);
+    const scope = await this.requireScope(actor);
+    const readable = await this.readableBranches(actor, scope);
     if (!this.eligibilityCandidates || !this.balanceSnapshot) {
       throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Eligibility ports not configured.");
     }
     const id = parseRequiredUuid(eventId, "eventId");
-    const event = await this.repository.getEventForEligible(actor.tenantId, id);
-    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const event = this.requireReadableEvent(await this.repository.getEventForEligible(actor.tenantId, id), readable);
     if (event.status === "CANCELLED") {
       throw new AuctionError(422, "AUCTION_EVENT_CANCELLED", "event_cancelled", "Cannot list eligible processes for a cancelled event.");
     }
@@ -1799,7 +1828,8 @@ export class AuctionEventService {
       throw new AuctionError(409, "AUCTION_CONFLICT", AUCTION_ELIGIBILITY_REASONS.eventDateInPast, "Auction event date is in the past.");
     }
     const hasCharging = actor.permissions.includes("charging:project");
-    const candidates = await this.eligibilityCandidates(actor.tenantId);
+    const candidates = (await this.eligibilityCandidates(actor.tenantId, scope))
+      .filter((candidate) => canAccessScopedResource(scope, { yardId: candidate.yardId, authorityId: candidate.authorityId })); // segrecorte:F05b:listEligible predicate
     const allItems: EligibleProcessItem[] = [];
 
     for (const c of candidates) {
@@ -1876,13 +1906,14 @@ export class AuctionEventService {
 
   private async includeLots(actor: AuctionActorContext, eventId: string, body: AddLotsBody,
     single?: { classification: ReturnType<typeof mapLegacyAuctionClassification>; legacyLabel: string | null }): Promise<AddLotsResult> {
-    await this.assertWholeOrganization(actor);
+    const scope = await this.requireScope(actor);
+    const readable = await this.readableBranches(actor, scope);
     if (!this.balanceSnapshot) {
       throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Balance snapshot port not configured.");
     }
     const id = parseRequiredUuid(eventId, "eventId");
-    const event = await this.repository.getEventForEligible(actor.tenantId, id);
-    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const event = this.requireReadableEvent(await this.repository.getEventForEligible(actor.tenantId, id), readable);
+    this.requireWritableBranch(scope, event.branchId);
     if (event.status === "CANCELLED") {
       throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
     }
@@ -1915,8 +1946,18 @@ export class AuctionEventService {
     if (!this.eligibilityCandidates) {
       throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Eligibility candidates port not configured.");
     }
-    const candidates = await this.eligibilityCandidates(actor.tenantId);
+    const candidates = await this.eligibilityCandidates(actor.tenantId, scope);
     const candidatesById = new Map(candidates.map((candidate) => [candidate.processId, candidate]));
+    for (const pid of processIds) {
+      const candidate = candidatesById.get(pid);
+      if (scope.organizationWide) {
+        if (!candidate && !await this.repository.processExists(actor.tenantId, pid)) throw auctionLotProcessNotFound();
+      } else {
+        const process = candidate ?? await this.repository.findProcessScope(actor.tenantId, pid);
+        if (!process || !canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.authorityId })) throw auctionLotProcessNotFound(); // segrecorte:F05b:includeLots predicate
+      }
+    }
+
     const newProcessIds: string[] = [];
     for (const pid of processIds) {
       const activeLot = await this.repository.findActiveLotForProcess(actor.tenantId, pid);
@@ -1932,11 +1973,6 @@ export class AuctionEventService {
       const candidate = candidatesById.get(pid);
       const reasons: string[] = [];
       if (!candidate) {
-        // Isolamento entre organizações: processo que não pertence ao tenant do ator é 404 process_not_found
-        // (não "não elegível"), preservando o contrato legado do addLot (repo fazia SELECT do processo sob RLS).
-        if (!(await this.repository.processExists(actor.tenantId, pid))) {
-          throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", `Custody process ${pid} was not found.`);
-        }
         reasons.push("active_custody_required");
       } else {
         const referenceInstant = auctionReferenceInstant(auctionOnStr, now, candidate.timezone);
@@ -1961,7 +1997,7 @@ export class AuctionEventService {
       snapMap.set(pid, await snapshotBalanceForLot(this.balanceSnapshot!, actor.tenantId, pid, auctionOnStr, actor));
     }
 
-    return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap, single);
+    return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap, single, this.accessScopes);
   }
 
   async publish(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<AuctionEventRecord> {
@@ -2010,6 +2046,11 @@ const memoryEventRepository = new InMemoryAuctionEventRepository(
     }
     return map;
   },
+  undefined,
+  async (tenantId, processId) => {
+    const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
+    return process && { yardId: process.yardId, authorityId: process.profileId };
+  },
 );
 memoryAuctionRepository.setEventRepository(memoryEventRepository);
 getMemoryImpoundRepositoryForTests().setAuctionEventLookup((tenantId, processId) => memoryEventRepository.activeAuctionEventFor(tenantId, processId));
@@ -2020,9 +2061,13 @@ export function getMemoryAuctionEventRepositoryForTests(): InMemoryAuctionEventR
 export function resetAuctionEventRuntimeForTests(): void { memoryEventRepository.reset(); prismaEventService = undefined; }
 
 // B-LEG-M06-02 — Memory ports para elegibilidade e snapshot de saldo (usados no service de testes)
-const memoryEligibilityCandidatesPort: AuctionEligibilityCandidatesPort = async (tenantId) => {
+const memoryEligibilityCandidatesPort: AuctionEligibilityCandidatesPort = async (tenantId, scope) => {
   const impound = getMemoryImpoundRepositoryForTests();
-  const result = await impound.listProcesses({ tenantId, statuses: ["ACTIVE_CUSTODY"], limit: 10000, offset: 0 });
+  const result = await impound.listProcesses({
+    tenantId, statuses: ["ACTIVE_CUSTODY"], limit: 10000, offset: 0,
+    allowedYardIds: scope && !scope.organizationWide ? [...scope.yardIds] : undefined,
+    allowedProfileIds: scope && !scope.organizationWide ? [...scope.authorityIds] : undefined,
+  });
   const processIds = result.items.map((item) => item.id);
   const restrictions = await impound.listActiveLegalRestrictions(tenantId, processIds);
   const restrictionMap = new Map<string, Array<{ type: string; label: string }>>();
@@ -2049,6 +2094,8 @@ const memoryEligibilityCandidatesPort: AuctionEligibilityCandidatesPort = async 
     );
     candidates.push({
       processId: item.id,
+      yardId: item.yardId ?? null,
+      authorityId: item.profileId,
       enteredAt: item.enteredAt ?? null,
       ownerArAt: ownerAr.deliveryOrAttemptAt,
       registeredNotice: hasRegisteredOwnerNotice(notifications),
@@ -2077,14 +2124,30 @@ const memoryBalanceSnapshotPort: AuctionEventBalanceSnapshotPort = async (tenant
   }
 };
 
-// Só na memória (desenvolvimento e teste): sem banco não há alcance gravado, e a pessoa vê a organização inteira.
-const memoryWholeOrganizationReader: UserAccessScopeReader = {
-  listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+const memoryEventScopes: UserAccessScopeReader = {
+  async listByUserForTenant(userId, tenantId) {
+    const grants = await getMemoryUserAccessScopeStoreForTests().listByUserForTenant(userId, tenantId);
+    const branchIds = grants.flatMap((grant) => grant.scope_type === "BRANCH" && grant.branch_id ? [grant.branch_id] : []);
+    if (!branchIds.length || grants.some((grant) => grant.scope_type === "ORGANIZATION")) return grants;
+    const { items } = await getMemoryYardRepositoryForTests().listYards({
+      tenantId, allowedBranchIds: branchIds, allowedYardIds: [], offset: 0, limit: Number.MAX_SAFE_INTEGER,
+    });
+    return [...grants, ...items.map((yard) => ({ scope_type: "YARD", yard_id: yard.id }))];
+  },
+};
+
+const memoryEventYardBranches: YardBranchReader = {
+  async listYardBranches(yardIds, tenantId) {
+    const repository = getMemoryYardRepositoryForTests();
+    const yards = await Promise.all(yardIds.map((id) => repository.findYardById(tenantId, id)));
+    return yards.flatMap((yard) => yard ? [{ yardId: yard.id, branchId: yard.branchId ?? null }] : []);
+  },
 };
 
 export async function createDefaultAuctionEventService(): Promise<AuctionEventService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    return new AuctionEventService(memoryEventRepository, memoryWholeOrganizationReader, memoryEligibilityCandidatesPort, memoryBalanceSnapshotPort);
+    return new AuctionEventService(memoryEventRepository, memoryEventScopes,
+      memoryEligibilityCandidatesPort, memoryBalanceSnapshotPort, memoryEventYardBranches);
   }
   prismaEventService ??= (async () => {
     const [{ createPrismaAuctionEventRepository }, { prisma }, { RlsUserAccessScopeRepository }, { createPrismaAuctionEligibilityPorts }] = await Promise.all([
@@ -2099,6 +2162,7 @@ export async function createDefaultAuctionEventService(): Promise<AuctionEventSe
       new RlsUserAccessScopeRepository(prisma),
       eligibilityPorts.candidates,
       eligibilityPorts.balance,
+      new RlsYardBranchReader(prisma),
     );
   })();
   return prismaEventService;

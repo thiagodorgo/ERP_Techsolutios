@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canWriteBranchResource } from "../core-saas/access-scope/branch-resource-scope.js";
+import type { EffectiveUserAccessScope, UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuctionEventRepository } from "./auction.repository.js";
-import { AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, publicEventFields } from "./auction.repository.js";
+import { auctionLotProcessNotFound, AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, publicEventFields } from "./auction.repository.js";
 import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
 
 import { setIdentityRlsContext, withTenantRls } from "../../database/rls.js";
@@ -88,7 +89,7 @@ import {
   samePickupAuthorizationFields,
   type WithdrawAuctionLotInput,
 } from "./auction.repository.js";
-import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveTransition } from "../impound/impound.transitions.js";
 import { AUCTION_PICKUP_EXIT_DESTINATION_LABEL, AUCTION_PICKUP_EXIT_DESTINATION_TYPE, type ImpoundProcess } from "../impound/impound.types.js";
 
@@ -116,11 +117,12 @@ async function lockProcessesForMassInclusion(
   tx: Prisma.TransactionClient,
   tenantId: string,
   processIds: readonly string[],
-): Promise<Array<{ id: string; status: string }>> {
-  const sortedIds = [...processIds].sort();
-  const rows = await tx.$queryRaw<Array<{ id: string; status: string }>>`
-    SELECT id, status FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${sortedIds}::uuid[]) FOR UPDATE`;
-  return rows.map((row) => ({ id: row.id, status: row.status }));
+): Promise<Array<{ id: string; status: string; yard_id: string | null; profile_id: string }>> {
+  return tx.$queryRaw<Array<{ id: string; status: string; yard_id: string | null; profile_id: string }>>`
+    SELECT id, status, yard_id, profile_id
+    FROM impound_processes
+    WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${processIds}::uuid[])
+    ORDER BY id FOR UPDATE`;
 }
 
 // Repositório de baixo nível sobre um executor de tx. markEligibleAtomic/recordAttemptAtomic rodam FOR UPDATE do
@@ -2068,19 +2070,42 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
     });
   }
 
+  findProcessScope(tenantId: string, processId: string) {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const process = await new PrismaImpoundRepository(tx).findProcessById(tenantId, processId);
+      return process && { yardId: process.yardId, authorityId: process.profileId };
+    });
+  }
+
   // B-LEG-M06-02: inclusão em massa — tudo-ou-nada, FOR UPDATE em ordem de uuid (evita deadlock)
   addLots(tenantId: string, eventId: string, processIds: string[], actorId: string,
     snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>,
-    single?: { classification: AuctionLotRecord["classification"]; legacyLabel: string | null }) {
+    single?: { classification: AuctionLotRecord["classification"]; legacyLabel: string | null },
+    accessScopes?: UserAccessScopeReader) {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       // 1. Lock do evento
-      const lockedEvent = await tx.$queryRaw<Array<{ status: string; auction_on: Date }>>`
-        SELECT status, auction_on FROM auction_events WHERE tenant_id = ${tenantId}::uuid AND id = ${eventId}::uuid FOR UPDATE`;
+      const lockedEvent = await tx.$queryRaw<Array<{ status: string; branch_id: string | null }>>`
+        SELECT status, branch_id FROM auction_events WHERE tenant_id = ${tenantId}::uuid AND id = ${eventId}::uuid FOR UPDATE`;
       if (!lockedEvent.length) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
       if (lockedEvent[0].status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
       // 2. Lock dos processos em ordem crescente de uuid (evita deadlock).
       const lockedProcesses = await lockProcessesForMassInclusion(tx, tenantId, processIds);
-      if (lockedProcesses.length !== processIds.length) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "One or more custody processes were not found.");
+      if (lockedProcesses.length !== processIds.length) throw auctionLotProcessNotFound();
+      // O leitor de fora da transação só sinaliza a chamada do serviço. Aqui a concessão é relida no mesmo executor.
+      if (accessScopes) {
+        const { resolveCanonicalUserAccessScopes } = await import("../core-saas/repositories/user-access-scope.repository.js");
+        const scope = await resolveActorAccessScope(
+          { listByUserForTenant: (userId, tenant) => resolveCanonicalUserAccessScopes(tx, userId, tenant) },
+          { tenantId, userId: actorId },
+        );
+        if (lockedProcesses.some((process) => !canAccessScopedResource(scope, {
+          yardId: process.yard_id,
+          authorityId: process.profile_id,
+        }))) throw auctionLotProcessNotFound();
+        if (!canWriteBranchResource(scope, lockedEvent[0].branch_id)) {
+          throw new AuctionError(403, "FORBIDDEN", "branch_scope_forbidden", "The actor cannot change auction events of this branch.");
+        }
+      }
       for (const processId of processIds) await new YardTransferReader(tx).assertNoOpen(tenantId, processId);
       // 3. Determine created vs skipped (situação e dívida relidas sob a trava, na MESMA tx).
       const items: Array<{ lot: AuctionLotRecord; created: boolean }> = [];

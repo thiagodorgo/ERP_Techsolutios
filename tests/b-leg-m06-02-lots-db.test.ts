@@ -3,7 +3,6 @@
 // T-13: semeia 120 aptos e verifica paginação total=120, ordem entered_at ASC, id ASC
 import "dotenv/config";
 
-import { LEITOR_DA_EMPRESA_INTEIRA } from "./helpers/whole-company-access.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -21,6 +20,7 @@ const taggedConnectionString = withApplicationName(connectionString, application
 
 const { createPrismaClient } = await import("../src/database/pg-connection.js");
 const admin = createPrismaClient(taggedConnectionString);
+const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
 let role: EphemeralRole | undefined;
 const tenants: string[] = [];
 
@@ -62,7 +62,11 @@ async function fixture() {
       "INSERT INTO users (tenant_id, name, email) VALUES ($1::uuid, 'Op', $2) RETURNING id",
       tenantId, `m0602-db-${randomUUID().slice(0, 8)}@test.invalid`,
     );
-    return rows[0].id;
+    const userId = rows[0].id;
+    await admin.userAccessScope.create({ data: {
+      tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId,
+    } });
+    return userId;
   };
 
   const createEvent = async (tenantId: string, userId: string): Promise<{ id: string; version: number }> => {
@@ -89,6 +93,7 @@ after(async () => {
       await tx.$executeRawUnsafe("DELETE FROM auction_events WHERE tenant_id = ANY($1::uuid[])", tenants);
       await tx.$executeRawUnsafe("DELETE FROM impound_processes WHERE tenant_id = ANY($1::uuid[])", tenants);
       await tx.$executeRawUnsafe("DELETE FROM jurisdiction_profiles WHERE tenant_id = ANY($1::uuid[])", tenants);
+      await tx.userAccessScope.deleteMany({ where: { tenant_id: { in: tenants } } });
       await tx.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = ANY($1::uuid[])", tenants);
       await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
     });
@@ -126,7 +131,7 @@ test("B-LEG-M06-02 T-12: isolamento por organização — evento da org A não v
   // 3. At service level: addLots for org B on org A's event → throws 404
   // balanceSnapshot port is required by addLots even before event lookup; use a stub so we reach the repo call
   const stubBalancePort = async () => null as null;
-  const serviceB = new AuctionEventService(repoB, LEITOR_DA_EMPRESA_INTEIRA, undefined, stubBalancePort);
+  const serviceB = new AuctionEventService(repoB, new RlsUserAccessScopeRepository(role!.client), undefined, stubBalancePort);
   const actorB = {
     tenantId: tenantB,
     userId: userB,
@@ -188,6 +193,8 @@ test("B-LEG-M06-02 T-13: paginação de listEligible com 120 candidatos — tota
     );
     return rows.map((r) => ({
       processId: r.id,
+      yardId: null,
+      authorityId: profileId,
       enteredAt: r.entered_at,
       ownerArAt: r.entered_at ?? undefined,
       branchId: null as string | null,
@@ -206,7 +213,7 @@ test("B-LEG-M06-02 T-13: paginação de listEligible com 120 candidatos — tota
   const balanceSnapshotPort = async () => null as null;
 
   const repo = new RlsPrismaAuctionEventRepository(role!.client);
-  const svc = new AuctionEventService(repo, LEITOR_DA_EMPRESA_INTEIRA, prismaEligibilityCandidatesPort, balanceSnapshotPort);
+  const svc = new AuctionEventService(repo, new RlsUserAccessScopeRepository(role!.client), prismaEligibilityCandidatesPort, balanceSnapshotPort);
 
   const actor = {
     tenantId,
@@ -262,6 +269,8 @@ test("B-LEG-M06-02 T-16: massas concorrentes com interseção criam um lote ativ
   const repo = new RlsPrismaAuctionEventRepository(role!.client);
   const candidates = async () => processIds.map((processId) => ({
     processId,
+    yardId: null,
+    authorityId: profileId,
     enteredAt: new Date(Date.now() - 90 * 86_400_000),
     ownerArAt: new Date(Date.now() - 89 * 86_400_000),
     branchId: null,
@@ -275,7 +284,7 @@ test("B-LEG-M06-02 T-16: massas concorrentes com interseção criam um lote ativ
     hasActiveRelease: false,
   }));
   const balance = async () => ({ projectionBalance: "10.00", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" });
-  const svc = new AuctionEventService(repo, LEITOR_DA_EMPRESA_INTEIRA, candidates, balance);
+  const svc = new AuctionEventService(repo, new RlsUserAccessScopeRepository(role!.client), candidates, balance);
   const actor = { tenantId, userId, roles: [] as never[], permissions: ["auction:manage", "impound:read", "charging:project"] as never[] };
 
   const before = await admin.$queryRawUnsafe<Array<{ status: string; custody_count: bigint }>>(
@@ -320,12 +329,12 @@ test("B-LEG-M06-02 T-16b: eventos distintos serializam no lock do processo e o p
   const { AuctionEventService } = await import("../src/modules/auction/auction.service.js");
   const repo = new RlsPrismaAuctionEventRepository(role!.client);
   const candidates = async () => [{
-    processId, enteredAt: new Date(Date.now() - 90 * 86_400_000), ownerArAt: new Date(Date.now() - 89 * 86_400_000), branchId: null, auctionEligibleDay: 60,
+    processId, yardId: null, authorityId: profileId, enteredAt: new Date(Date.now() - 90 * 86_400_000), ownerArAt: new Date(Date.now() - 89 * 86_400_000), branchId: null, auctionEligibleDay: 60,
     plate: null, vehicleLabel: null, timezone: "America/Sao_Paulo", restrictionAlerts: [] as readonly { type: string; label: string }[],
     notificationTrailComplete: true, chainOk: true, hasActiveRelease: false,
   }];
   const balance = async () => ({ projectionBalance: "10.00", asOf: "2026-12-20", asOfSource: "requested" });
-  const svc = new AuctionEventService(repo, LEITOR_DA_EMPRESA_INTEIRA, candidates, balance);
+  const svc = new AuctionEventService(repo, new RlsUserAccessScopeRepository(role!.client), candidates, balance);
   const actor = { tenantId, userId, roles: [] as never[], permissions: ["auction:manage", "impound:read", "charging:project"] as never[] };
 
   let releaseHolder!: () => void;

@@ -1,6 +1,7 @@
 import { seedEligibleProcess as openProcess } from "./helpers/auction-eligible-memory.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -27,6 +28,9 @@ async function withApp(run: (base: string) => Promise<void>): Promise<void> {
 // `permissionList = null` omite x-permissions: o papel decide pelo catálogo real (T-10).
 async function request(base: string, method: string, path: string, tenantId: string, actorId: string, body?: unknown,
   permissionList: string | null = permissions, role = "tenant_admin"): Promise<Reply> {
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId, userId: actorId, actorUserId: actorId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
   const response = await fetch(`${base}/api/v1/auction-events${path}`, {
     method,
     headers: {
@@ -306,6 +310,9 @@ test("T-10 evento (JWT real): gate de módulo classifica as rotas; 403 por permi
     const semPatios = gate.criarOrganizacao(["work_orders"]);
     const ator = async (tenantId: string, roles: string[]) => {
       const user = gate.criarUsuario(tenantId, roles);
+      await getMemoryUserAccessScopeStoreForTests().replace({
+        tenantId, userId: user.id, actorUserId: user.id, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+      });
       const token = await gate.token({ tenantId, userId: user.id, email: user.email, roles });
       return (method: string, path: string, body?: unknown) => gate.chamar(method, `/api/v1/auction-events${path}`,
         { token, headers: { "x-screen-path": "/patios/leiloes" }, ...(body === undefined ? {} : { body }) });

@@ -164,11 +164,13 @@ async function fixture() {
     });
   };
 
+  const { RlsYardBranchReader } = await import("../src/modules/core-saas/access-scope/branch-resource-scope.js");
   const scopedService = () => new AuctionEventService(
     new RlsPrismaAuctionEventRepository(role!.client),
     new RlsUserAccessScopeRepository(role!.client),
     eligibilityPorts.candidates,
     eligibilityPorts.balance,
+    new RlsYardBranchReader(role!.client),
   );
 
   return {

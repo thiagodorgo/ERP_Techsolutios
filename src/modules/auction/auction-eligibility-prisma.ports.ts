@@ -36,7 +36,7 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
   ]);
 
   const dispatch = notificationService.dispatchService!;
-  const candidates: AuctionEligibilityCandidatesPort = async (tenantId) => {
+  const candidates: AuctionEligibilityCandidatesPort = async (tenantId, scope) => {
     // Entram ACTIVE_CUSTODY, AUCTION_ELIGIBLE e AUCTION_PREP (regra 2 do plano): a situação já marcada
     // apto não sai do leilão só por ter avançado da custódia.
     const result = await impound.listProcesses({
@@ -44,6 +44,8 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
       statuses: ["ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", "AUCTION_PREP"],
       limit: 100_000,
       offset: 0,
+      allowedYardIds: scope && !scope.organizationWide ? [...scope.yardIds] : undefined,
+      allowedProfileIds: scope && !scope.organizationWide ? [...scope.authorityIds] : undefined,
     });
     const processIds = result.items.map((item) => item.id);
     const restrictions = await impound.listActiveLegalRestrictions(tenantId, processIds);
@@ -68,6 +70,8 @@ export async function createPrismaAuctionEligibilityPorts(): Promise<{
       );
       candidatesData.push({
         processId: item.id,
+        yardId: item.yardId ?? null,
+        authorityId: item.profileId,
         enteredAt: item.enteredAt ?? null,
         ownerArAt: ownerAr.deliveryOrAttemptAt,
         registeredNotice: hasRegisteredOwnerNotice(notifications),

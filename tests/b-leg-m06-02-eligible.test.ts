@@ -43,6 +43,8 @@ function makeCandidate(overrides: Partial<AuctionEligibilityCandidateData> = {})
   const enteredAt = overrides.enteredAt === undefined ? new Date(Date.now() - 61 * MS_PER_DAY) : overrides.enteredAt;
   return {
     processId: randomUUID(),
+    yardId: null,
+    authorityId: randomUUID(),
     enteredAt,
     ownerArAt: enteredAt ?? undefined,
     registeredNotice: true,
@@ -485,8 +487,7 @@ test("B-LEG-M06-02 T-18: no_current_tariff aparece como reason no eligible", asy
   assert.equal(single.items[0].balance, undefined);
 });
 
-// As portas de elegibilidade não têm recorte de pátio: sem alcance da organização inteira, nada é lido nem gravado.
-test("alcance: só quem vê a organização inteira lista aptos e inclui lote; o resto é recusado sem consulta nem escrita", async () => {
+test("alcance: sem leitor ou sem acesso ao evento, os candidatos e o saldo ficam indisponíveis", async () => {
   resetAll();
   const repo = makeLocalEventRepo();
   const event = await createEvent(repo, todayPlusDays(1));
@@ -494,10 +495,13 @@ test("alcance: só quem vê a organização inteira lista aptos e inclui lote; o
   let consultas = 0;
   const candidatos: AuctionEligibilityCandidatesPort = async () => { consultas += 1; return [alvo]; };
   const saldo: AuctionEventBalanceSnapshotPort = async () => { consultas += 1; return { projectionBalance: "180.00", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" }; };
+  let consultasEvento = 0;
   const lerEvento = repo.getEventForEligible.bind(repo);
-  repo.getEventForEligible = async (...args) => { consultas += 1; return lerEvento(...args); };
+  repo.getEventForEligible = async (...args) => { consultasEvento += 1; return lerEvento(...args); };
   const leitor = (linhas: readonly PersistedUserAccessScope[]) => ({ listByUserForTenant: async () => linhas });
-  const servico = (reader?: UserAccessScopeReader) => new AuctionEventService(repo, reader, candidatos, saldo);
+  const servico = (reader?: UserAccessScopeReader) => new AuctionEventService(
+    repo, reader, candidatos, saldo, { listYardBranches: async () => [] },
+  );
   const portas = (svc: AuctionEventService) => [
     () => svc.listEligible(ACTOR, event.id, { offset: 0, limit: 50 }),
     () => svc.addLots(ACTOR, event.id, { process_ids: [alvo.processId] }),
@@ -506,8 +510,8 @@ test("alcance: só quem vê a organização inteira lista aptos e inclui lote; o
   const recusas: ReadonlyArray<readonly [string, UserAccessScopeReader | undefined, number, string]> = [
     ["sem leitor", undefined, 503, "scope_reader_unavailable"],
     ["sem alcance gravado", leitor([]), 404, "event_not_found"],
-    ["só um pátio", leitor([{ scope_type: "YARD", yard_id: randomUUID() }]), 404, "event_not_found"],
-    ["só uma filial", leitor([{ scope_type: "BRANCH", branch_id: randomUUID() }]), 404, "event_not_found"],
+    ["pátio não confirmado na organização", leitor([{ scope_type: "YARD", yard_id: randomUUID() }]), 404, "event_not_found"],
+    ["filial sem acesso ao evento geral", leitor([{ scope_type: "BRANCH", branch_id: randomUUID() }]), 404, "event_not_found"],
   ];
   for (const [nome, reader, status, reason] of recusas) {
     for (const [indice, porta] of portas(servico(reader)).entries()) {
@@ -517,8 +521,9 @@ test("alcance: só quem vê a organização inteira lista aptos e inclui lote; o
         return true;
       }, `${nome}, porta ${indice}`);
     }
+    if (reader === undefined) assert.equal(consultasEvento, 0, "sem leitor, nem o evento é consultado");
   }
-  assert.equal(consultas, 0, "nenhuma consulta antes da recusa");
+  assert.equal(consultas, 0, "nenhum candidato nem saldo consultado nas recusas");
   assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0, "nenhum lote gravado");
 
   const inteira = servico(LEITOR_DA_EMPRESA_INTEIRA);
