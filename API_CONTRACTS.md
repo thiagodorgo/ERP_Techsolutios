@@ -824,8 +824,9 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
   - `PATCH /authority-removals/:callId/triage` (`receive`) com `expectedUpdatedAt` (obrigatório) e `ownerName`, `plate`,
     `vehicleModel`, `vehicleColor`, `address`, `city`, `state`, `latitude` + `longitude`, `yardId`, `serviceCatalogId`: ausente
     não mexe, `null` esvazia → `{ data: Detalhe }`.
-  - `POST /authority-removals/:callId/receive` (`receive`) aceita e cria a OS na mesma transação → `{ data: Detalhe }`.
-  - `POST /authority-removals/:callId/merge` (`receive`) `{ targetCallId }` → `{ data: Detalhe }` do destino.
+  - `POST /authority-removals/:callId/receive` (`receive`) aceita `{ expectedUpdatedAt? }` e responde `{ data: Detalhe }`. O aceite cria a OS na mesma transação quando aplicável.
+  - `POST /authority-removals/:callId/merge` (`receive`) aceita `{ targetCallId, expectedUpdatedAt?, targetExpectedUpdatedAt? }` e responde `{ data: Detalhe }` do destino.
+    - Envie em cada campo de versão opcional o `updatedAt` do detalhe correspondente, em ISO 8601. A comparação ocorre em milissegundos sob a trava. Valor inválido retorna 400. Versão divergente retorna 409 `request_changed` sem escrita nem criação de OS. O alcance continua retornando 404 antes da comparação. No aceite, pedido já recebido retorna 409 `call_already_received` antes da comparação.
   - `GET` e `PUT /authority-removals/preferences` (`read`) `{ alarmSound }`.
   - **Item:** `id`, `plate`, `ownerName` (mascarado para quem não aceita nem tem `parties:read_personal`), `vehicleModel`,
     `vehicleColor`, `status`, `pendingFields` (`owner_name`, `plate`, `vehicle_model`, `vehicle_color`, `yard`, `service`, e
@@ -2527,6 +2528,7 @@ A fonte financeira `conferencia_evidencia@1`, na tela `yard`, entrega `signals`,
   (lista separada por vírgula desses valores; 400 `destination_invalid`) só para quem tem `legacy_archive:read` +
   `legacy_archive:read_people` + `users.read` no conjunto efetivo (papel ou concessão individual). Sem isso, as
   chaves não aparecem e o filtro responde 403 `destination_permission_required`.
+  Após aprovar o vínculo de organização, a reconciliação classifica a conta de autoridade ativa e sem comprovação recente como `authority_review` / `authority_without_recent_proof` / `review_authority_individually`, antes de avaliar o mapa de permissões. O ID vem de `us_autoridade`. Nulo, vazio, espaços e zero numérico ou textual seguem o fluxo de empresa, inclusive com `us_id_s2p` preenchido. Conta de autoridade apagada ou inativa fica em `blocked_historical`. A exibição segue as permissões existentes do acervo e reflete a decisão persistida.
 - Acesso ao sistema velho (Q-08B-2 = A): só as linhas de entrada no sistema; o usuário é o registro cujo (empresa,
   código, nome normalizado) é igual ao da linha e é único na organização; acesso sem par único conta à parte.
   `people.accessByMonth` = 12 meses até o último mês com entrada registrada, `[{ month, users, unidentifiedAccesses }]`;
