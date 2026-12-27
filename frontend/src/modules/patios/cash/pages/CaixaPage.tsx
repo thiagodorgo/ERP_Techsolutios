@@ -131,7 +131,7 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
         />
       ) : null}
       {reversing ? <EstornoSaidaModal key={reversing.id} row={reversing} context={context} onChanged={() => void refresh()} onClose={() => setReversing(null)} /> : null}
-      {receipt ? <ReciboQuitacao processId={receipt.processId} receiptId={receipt.receiptId} context={context} onClose={() => setReceipt(null)} /> : null}
+      {receipt ? <ReciboQuitacao key={receipt.receiptId} processId={receipt.processId} receiptId={receipt.receiptId} context={context} onClose={() => setReceipt(null)} /> : null}
     </>
   );
 }

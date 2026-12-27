@@ -101,7 +101,7 @@ export function PendenciasAutorizacao({ source, lines, yardNames, showYard, cont
           }}
         />
       )}
-      {janela?.name === "foto" ? <Comprovante context={context} receiptId={janela.item.receiptId!} onClose={() => setJanela(null)} /> : null}
+      {janela?.name === "foto" ? <Comprovante key={janela.item.receiptId!} context={context} receiptId={janela.item.receiptId!} onClose={() => setJanela(null)} /> : null}
       {janela && janela.name !== "foto" ? (
         <Decisao key={`${janela.name}:${janela.item.id}`} name={janela.name} item={janela.item} drawer={drawerOf(janela.item)?.expected ?? null} context={context} onDecided={onDecided} onRetry={onRetry} onClose={() => setJanela(null)} />
       ) : null}
