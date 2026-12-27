@@ -69,8 +69,8 @@ test("EM-1130 T-22 (f) HTTP: M05_E07 sem payouts:reconcile dá 403 e não grava;
     "x-tenant-id": tenant.id,
     "x-user-id": user.id,
     "x-role": "tenant_admin",
-    // "payouts:reconcile" pedida no cabeçalho é descartada pela interseção catálogo × cabeçalho (a chave ainda não nasceu).
-    "x-permissions": "legacy_import:read,legacy_import:hold_resolve,legacy_import:read_holds,payouts:reconcile",
+    // Ator com autorização M14 e sem a permissão de conciliação de repasse.
+    "x-permissions": "legacy_import:read,legacy_import:hold_resolve,legacy_import:read_holds",
     "content-type": "application/json",
   };
   const body = JSON.stringify({ state: "resolved", resolution_note: "Perfil de repasse conferido." });

@@ -58,8 +58,11 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 | Cross-tenant support operations | full | none | none | none | none | none | none | read | scoped-support-only |
 | Commissions engine (rates, reconcile, settlement, overviews) | full | full | manage/read | read-own | full | none | read-own | audit-read | support-view |
 | Payout rules (yard) | none | full | read | none | full | none | none | read | none |
+| Payout issue decision (M05_E07) | none | with M14 authorization | none | none | with M14 authorization | none | none | none | none |
 
 Para regras de repasse, `super_admin` e `platform_admin` não recebem `payouts:read` nem `payouts:manage_rules`. A seção "Repasse do pátio" da ficha do pátio usa a chave própria `screen:patios.yardPayoutRules`, só de `tenant_admin` e `finance`: `manager` e `auditor` consultam o repasse sem ver a seção.
+
+Apenas `tenant_admin` e `finance` recebem `payouts:reconcile`, conforme `PP-R3-M0510-RECONCILE-ADMIN`. `super_admin` e `platform_admin` ficam sem a chave. Decidir M05_E07 também exige as permissões do M14, incluindo `legacy_import:hold_resolve`, e um perfil de repasse válido no pátio.
 
 Pedido de compra (B-FROTA-COMPRAS c1): `purchase_orders:update` → `operator`, `manager`; `purchase_orders:receive` → `inventory`, `manager`; `purchase_orders:approve` → `finance`, `tenant_admin`. `super_admin` e `platform_admin` não recebem essas três chaves. Fonte: `D-DONO-2012-FROTA-COMPRAS-PERMISSOES`.
 
@@ -90,7 +93,7 @@ Pedido de compra (B-FROTA-COMPRAS c1): `purchase_orders:update` → `operator`, 
 Área de espera da migração legada:
 
 - `legacy_import:read` e `legacy_import:read_holds`: tenant_admin e finance.
-- `legacy_import:hold_resolve`: somente tenant_admin; toda decisão exige motivo e auditoria.
+- `legacy_import:hold_resolve`: concessão padrão somente a `tenant_admin`. Toda decisão exige motivo e auditoria.
 - `legacy_import:read_reconciliation`: tenant_admin e finance; o backend exige também `legacy_import:read` e escopo de organização para devolver os agregados do lote.
 - `legacy_import:write`: somente `tenant_admin` e `platform_admin`; `super_admin` e todos os demais papéis ficam excluídos da chave. O `platform_admin` grava somente depois de selecionar a organização ativa e dentro do `actor.tenantId` dela — exceção única à regra de que `platform_admin` não usa rotas da organização. Não cria acesso cross-tenant e não libera as chaves de leitura (`legacy_import:read`, `legacy_import:read_holds`, `legacy_import:read_reconciliation`) automaticamente.
 - `legacy_import:media_upload` (B-GRV-MIGRACAO-MIDIA): somente `tenant_admin`, na própria organização. Nasce bloqueada para `super_admin` e `platform_admin` no efetivo final (papel, papel misto e concessão individual `allow` não a devolvem); a rota exige também o papel `tenant_admin`, então concessão individual a outro papel não abre o envio. Dá acesso às 5 rotas de envio da virada por link temporário (`/legacy-import/media-uploads`).
