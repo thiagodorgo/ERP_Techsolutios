@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
+import { grantRuntimeSequenceAccess, withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { buildApplicationName, runHarnessDdlTx, waitForOwnBlockedOrSettled, withApplicationName } from "./helpers/pg-barrier.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
@@ -250,9 +251,9 @@ if (databaseUrl) {
     const saved = await snapshot(quote.id);
     const count = await h.admin.workOrder.count({ where: { tenant_id: organization } });
     // A sequência registra a passagem pelo gatilho mesmo depois do rollback.
-    await runHarnessDdlTx(h.admin, async (tx) => {
+    await withRoleCatalogLock(h.admin, async (tx) => {
       await tx.$executeRawUnsafe(`CREATE SEQUENCE ${marker}`);
-      await tx.$executeRawUnsafe(`GRANT USAGE ON SEQUENCE ${marker} TO "${h.role.roleName}"`);
+      await grantRuntimeSequenceAccess(tx, h.role.roleName, marker);
       await tx.$executeRawUnsafe(`
         CREATE FUNCTION ${marker}() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN

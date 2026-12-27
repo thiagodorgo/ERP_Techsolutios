@@ -8,6 +8,9 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { Client } from "pg";
 
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+
 import { CENSORED_TENANT_TABLES } from "../src/modules/subscription-billing/metering/censored-tables.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -222,7 +225,19 @@ test("T-1 · catálogo, fatos efetivos, dois re_, ida e volta e vermelhos BO34a/
     await t.test("CA-1 saída não usa outra conta da mesma organização", () => isolated(() => wrongAccount(client)));
     await t.test("CA-1 movimento exige posting_date", () => isolated(() => missingPostingDate(client)));
     await t.test("CA-1 dois re_ com datas e vínculos, observação separada", () => isolated(() => refundHistory(client)));
-    await t.test("CA-1 papel de aplicação lê pelo contexto corrente sob RLS", () => isolated(() => checkRls(client)));
+    await t.test("CA-1 papel de aplicação lê pelo contexto corrente sob RLS", async () => {
+      const prisma = createPrismaClient(target.toString());
+      try {
+        const runtime = await createEphemeralRole(prisma, target.toString());
+        try {
+          await isolated(() => checkRls(client, runtime.roleName));
+        } finally {
+          await runtime.drop();
+        }
+      } finally {
+        await prisma.$disconnect();
+      }
+    });
     await t.test("CA-1 volta restaura o balcão, reentrada restaura o contrato", () => isolated(() => drill(client)));
     const mutations = [
       ["BO34a", `DROP INDEX impound_manual_settlements_entry_key;
@@ -378,11 +393,9 @@ async function refundHistory(db: Client) {
   assert.deepEqual(recorded.rows, [{ provider_payment_intent_id: "pi_confirmado", refunded_observed_cents: 250, refunded_cents: 250, linked: 250 }]);
 }
 
-async function checkRls(db: Client) {
+async function checkRls(db: Client, roleName: string) {
   const f = await fixtures(db);
-  const role = "role_" + randomUUID().replaceAll("-", "");
-  await db.query(`CREATE ROLE "${role}" NOSUPERUSER NOBYPASSRLS; GRANT USAGE ON SCHEMA public TO "${role}"`);
-  await db.query(`GRANT SELECT ON impound_payment_receipts TO "${role}"; SET LOCAL ROLE "${role}"`);
+  await db.query(`SET LOCAL ROLE "${roleName}"`);
   const roleResult = await db.query("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user");
   assert.deepEqual(roleResult.rows, [{ rolsuper: false, rolbypassrls: false }]);
   const own = await db.query("SELECT id FROM impound_payment_receipts");
