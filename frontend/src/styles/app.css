@@ -8117,8 +8117,9 @@ button.opmap-os--atd {
 .pat-ab-table th.dense-col-right, .pat-ab-row td.dense-col-right { text-align: right; }
 .pat-ab-table th.dense-col-tabular, .pat-ab-row td.dense-col-tabular { font-variant-numeric: tabular-nums; }
 .pat-ab-table th.dense-col-right .dense-sort-btn { justify-content: flex-end; }
-/* A pílula de situação e a barra de ocupação não herdam a altura de linha de 40px da célula (a linha fica em 40px). */
+/* A pílula de situação, o selo e a barra de ocupação não herdam a altura de linha de 40px da célula (a linha fica em 40px). */
 .pat-ab-row td .pat-pill,
+.pat-ab-row td .ui-chip,
 .pat-ab-row td .pat-occ-inline { line-height: 1.2; vertical-align: middle; }
 .pat-chevron-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; color: #94a3b8; transition: transform .2s ease; vertical-align: middle; }
 .pat-ab-row[aria-expanded="true"] .pat-chevron-icon { transform: rotate(180deg); color: #2563eb; }

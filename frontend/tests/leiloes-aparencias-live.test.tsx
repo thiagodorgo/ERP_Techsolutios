@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
 
 import { elements, hasClass, installMiniDom, MiniDomElement, propsOf, serialize, text, type MiniDomNode } from "./helpers/mini-dom";
@@ -386,4 +387,10 @@ test("[LL7] 403 no resumo vira 'acesso não permitido' (sem derrubar a tela)", a
   } finally {
     await unmount();
   }
+});
+
+test("selos de Classificação e Situação não herdam a altura de linha da célula", () => {
+  const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
+  const rule = /([^{}]*)\{ line-height: 1\.2; vertical-align: middle; \}/.exec(css)?.[1] ?? "";
+  assert.match(rule, /\.pat-ab-row td \.ui-chip,/, "o selo usado na lista segue a mesma regra da pílula");
 });
