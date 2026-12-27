@@ -148,6 +148,9 @@ export function createUsersRouter(service: ICoreSaasService, resolveEmailChangeS
         .map((user) => ({ ...user, manageable: canManageUserTarget(reach.actorScope, reach.scopeOf(user.id), isSamePerson(user.id, actor.userId)) }));
       const visibleIds = new Set(users.map((user) => user.id));
       const pendingInvitationIds = new Set(await service.listPendingInvitationUserIds(actor.tenantId));
+      // B-USUARIO-CONVITE-EMAIL F5/Q6 (D-DONO-2712-CONVITE-VENCIDO-NA-LISTA) — vencido sem senha própria, em lote
+      // só com os ids já visíveis depois do recorte de leitura; o reenvio segue com a sua autorização vigente.
+      const expiredInvitationIds = new Set(await service.listExpiredInvitationUserIds(actor.tenantId, [...visibleIds]));
       const canReadLegacyArchive = actor.permissions.includes("legacy_archive:read_people");
       const legacyAccounts = canReadLegacyArchive
         ? await service.listLegacyUserSummariesForTenant(actor.tenantId)
@@ -169,6 +172,7 @@ export function createUsersRouter(service: ICoreSaasService, resolveEmailChangeS
         data: users.map((user) => ({
           ...user,
           invitationPending: user.status === "active" && pendingInvitationIds.has(user.id),
+          invitationExpired: user.status === "active" && expiredInvitationIds.has(user.id),
         })),
         viewer: { wholeCompany, assignableRoles: assignableRolesFor(actor.roles) },
         ...(publicLegacyAccounts ? { legacyAccounts: publicLegacyAccounts } : {}),

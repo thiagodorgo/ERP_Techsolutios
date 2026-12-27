@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-usuario-convite-vencido-db.test.ts",
+  "destination": "postgres",
+  "reason": "O indicador de convite vencido depende de convite e credencial gravados na fronteira da expiração e do recorte por organização e pátio, exercitado com o aplicativo e PostgreSQL sob papel sem bypass de RLS."
+}

@@ -40,6 +40,10 @@ export type ICoreSaasService = {
   setOrganizationView(input: SetOrganizationViewInput, actor?: AuthenticatedActor): Promise<User>;
   listUsersForTenant(tenantId: string): Promise<User[]>;
   listPendingInvitationUserIds(tenantId: string): Promise<readonly string[]>;
+  // B-USUARIO-CONVITE-EMAIL F5/Q6 (D-DONO-2712-CONVITE-VENCIDO-NA-LISTA) — usuários ATIVOS com convite vencido
+  // (sem uso, sem revogação, `expires_at <= agora`) sem outro convite utilizável e sem senha própria, restritos ao
+  // conjunto de ids já visíveis na lista. Devolve só os ids; o status gravado não muda.
+  listExpiredInvitationUserIds(tenantId: string, userIds: readonly string[]): Promise<readonly string[]>;
   listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]>;
   // B-GRAVE-M02-404-ENTRE-ORGS — contrato de resolução do usuário-alvo: 404 UNIFORME. Um id sem
   // cadastro e um usuário de OUTRA organização produzem o MESMO erro (404 NOT_FOUND `user_not_found`,

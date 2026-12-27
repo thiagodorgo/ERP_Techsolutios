@@ -108,6 +108,10 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
     return [];
   }
 
+  async listExpiredInvitationUserIds(_tenantId: string, _userIds: readonly string[]): Promise<readonly string[]> {
+    return [];
+  }
+
   async listLegacyUserSummariesForTenant(_tenantId: string): Promise<LegacyUserSummary[]> {
     return [];
   }
