@@ -145,8 +145,6 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/legacy-import/legacy-import-issues-prisma.repository.ts", "-.summarize", "tx.legacyImportIssue", "legacyImportIssue.groupBy", "legacy_import_issues", "PARAMETRO(tx)", "×1"), "D-T13-2612-1259-RESUMO: summarize recebe a transação com a organização definida; conta as pendências por tipo, com tenant_id no filtro."],
   [k("L1", "src/modules/legacy-import/legacy-import-issues-prisma.repository.ts", "-.summarize", "tx.legacyRecordMap", "legacyRecordMap.groupBy", "legacy_record_maps", "PARAMETRO(tx)", "×1"), "D-T13-2612-1259-RESUMO: summarize recebe a transação com a organização definida; lista em páginas os processos importados, com tenant_id no filtro."],
   [k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.assertNoMixedChargeDuplicates", "tx.serviceCatalog", "serviceCatalog.findMany", "service_catalog", "PARAMETRO(tx)", "×1"), "D-T13-2612-CONFPLIB-7: lê o catálogo da própria organização na transação da conferência, para recusar o mesmo serviço cobrado duas vezes."],
-  [k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.settleOtherCharges", "tx", "RAW-SQL($executeRaw)", "price_tables", "PARAMETRO(tx)", "×1"), "D-T13-2612-CONFPLIB-7: trava a tabela de preços durante o lançamento da cobrança; não lê nem devolve dado."],
-  [k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.settleOtherCharges", "tx", "RAW-SQL($executeRaw)", "tariffs", "PARAMETRO(tx)", "×1"), "D-T13-2612-CONFPLIB-7: trava a tabela de tarifas durante o lançamento da cobrança; não lê nem devolve dado."],
   [k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyChargeBasisTx", "tx.historicalLink", "historicalLink.count", "historical_links", "PARAMETRO(tx)", "×1"), "D-T13-2612-CONFPLIB-7: conta os vínculos históricos do processo na própria organização."],
   [k("L2", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "new PrismaPriceTableRepository(tx)", "PARAMETRO(tx)", "×1"), "D-T13-2612-CONFPLIB-7: repositório da tabela de preços sobre a transação já com a organização definida."],
   [k("L2", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "new PrismaServiceCatalogRepository(tx)", "PARAMETRO(tx)", "×1"), "D-T13-2612-CONFPLIB-7: repositório do catálogo de serviços sobre a transação já com a organização definida."],
@@ -1405,8 +1403,8 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     "B-LEG-M01-05a: createVoidAction grava o ato append-only no executor cuja primeira instrução é setTenantRlsContext; quando recebe o client raiz, withTenantRls abre a transação antes do helper.",
   ],
   [
-    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundChecklistLinkRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×1"),
-    "B-LEG-M01-05a: mesma instância já inventariada, agora alcançada pelo PrismaImpoundRepository(executor) criado depois de setTenantRlsContext dentro da unidade atômica de void.",
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundChecklistLinkRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))", "×1"),
+    "Trem D: o inventário cita a origem de leilão para a instância já registrada do repositório de vínculos de checklist. A leitura de checklist e a gravação do vínculo usam tenant_id.",
   ],
   [
     k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(executor)", "PARAMETRO(executor)", "×1"),
@@ -1421,12 +1419,12 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     "B-LEG-M01-05a/05b: void e reentrada concluem status, processo e eventos no mesmo tx; cada fluxo define o GUC da organização antes da primeira consulta.",
   ],
   [
-    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaVehicleIdentityRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×2"),
-    "B-LEG-M01-05a: mesmas duas instâncias já inventariadas, com origem transitiva atualizada para o executor sob GUC do helper atômico.",
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaVehicleIdentityRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))", "×2"),
+    "Trem D: o inventário cita a origem de leilão para as duas instâncias já registradas do repositório de identidades. A resolução por placa e a criação usam tenant_id.",
   ],
   [
-    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×1"),
-    "B-LEG-M01-05a: mesma instância já inventariada, com origem transitiva atualizada para o executor sob GUC do helper atômico.",
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))", "×1"),
+    "Trem D: o inventário cita a origem de leilão para a instância já registrada do repositório de pátios. As operações de ocupação usam tenant_id.",
   ],
   // B-GRV-VEICULO-CUSTODIA-VIRADA: as 4 chaves novas, da saída do guarda no head do bloco; o mesmo conjunto do
   // change-file b-grv-custodia-virada-t13.json.
@@ -1653,6 +1651,19 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [k("L2", "src/modules/auth/repositories/email-change.repository.ts", "new RoleRepository(tx)", "PARAMETRO(tx)", "×1"), "B-USUARIO-TROCA-EMAIL: RoleRepository usa o próprio tx de authorizeTarget para resolver os papéis no predicado canônico da organização."],
   [k("L2", "src/modules/auth/repositories/email-change.repository.ts", "new UserPermissionGrantRepository(tx)", "PARAMETRO(tx)", "×1"), "B-USUARIO-TROCA-EMAIL: UserPermissionGrantRepository usa o próprio tx de authorizeTarget e lê concessões por tenant_id e user_id no predicado canônico."],
   [k("L2", "src/modules/auth/repositories/email-change.repository.ts", "new UserRoleRepository(tx)", "PARAMETRO(tx)", "×1"), "B-USUARIO-TROCA-EMAIL: UserRoleRepository usa o próprio tx de authorizeTarget e lê atribuições pelo tenantId no predicado canônico."],
+  // Trem D de 27/12: chaves autorizadas no evento trem-d-2712-t13.json.
+  [k("L1", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "RlsUserAccessScopeRepository.read", "tx.userAccessScope", "userAccessScope.findMany", "user_access_scopes", "PARAMETRO(tx)", "×1"), "B3b: read resolve o alcance das pessoas em user_access_scopes com tenant_id na consulta ou no vínculo do papel, no executor do contexto da organização."],
+  [k("L1", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "RlsUserAccessScopeRepository.read", "tx.user", "user.findMany", "users", "PARAMETRO(tx)", "×1"), "B3b: read resolve o alcance das pessoas em users com tenant_id na consulta ou no vínculo do papel, no executor do contexto da organização."],
+  [k("L1", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "RlsUserAccessScopeRepository.read", "tx.yard", "yard.findMany", "yards", "PARAMETRO(tx)", "×1"), "B3b: read resolve o alcance das pessoas em yards com tenant_id na consulta ou no vínculo do papel, no executor do contexto da organização."],
+  [k("L1", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "RlsUserAccessScopeRepository.read", "tx.userRoleAssignment", "userRoleAssignment.findMany", "user_role_assignments", "PARAMETRO(tx)", "×1"), "B3b: read resolve o alcance das pessoas em user_role_assignments com tenant_id na consulta ou no vínculo do papel, no executor do contexto da organização."],
+  [k("L1", "src/modules/core-saas/repositories/user-access-scope.repository.ts", "RlsUserAccessScopeRepository.read", "tx.userRoleAssignment", "userRoleAssignment.findMany.where.role", "roles", "PARAMETRO(tx)", "×1"), "B3b: read resolve o alcance das pessoas em roles com tenant_id na consulta ou no vínculo do papel, no executor do contexto da organização."],
+  [k("L1", "src/database/financial-period-lock.ts", "-.acquireScopedTransactionLock", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×2"), "N8-LOCKPRECO: adquire trava consultiva compartilhada ou exclusiva. A chave de preços inclui a organização."],
+  [k("L1", "src/database/financial-period-lock.ts", "-.tryAcquireNamedLockExclusive", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"), "N9-FECHAMED: tenta adquirir a trava transacional mensal da organização."],
+  [k("L1", "src/modules/subscription-billing/statements/statement.prisma-runtime.ts", "-.listUsageDaysInTx", "tx.tenantUsageDaily", "tenantUsageDaily.findMany", "tenant_usage_daily", "PARAMETRO(tx)", "×1"), "N9-FECHAMED: relê a medição diária por tenant_id e período no executor do fechamento."],
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.checkAccountLink", "tx.impoundPaymentIntent", "impoundPaymentIntent.findFirst", "impound_payment_intents", "PARAMETRO(tx)", "×1"), "N9-ONLCONTA: consulta impound_payment_intents com tenant_id na consulta ou na relação composta, no executor da organização."],
+  [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.checkAccountLink", "tx.impoundPaymentIntent", "impoundPaymentIntent.findFirst.where.process", "impound_processes", "PARAMETRO(tx)", "×1"), "N9-ONLCONTA: consulta impound_processes com tenant_id na consulta ou na relação composta, no executor da organização."],
+  [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.findYardAccount", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "N9-ONLCONTA: consulta yards com tenant_id na consulta ou na relação composta, no executor da organização."],
+  [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.findYardAccount", "tx", "RAW-SQL($queryRaw)", "financial_accounts", "PARAMETRO(tx)", "×1"), "N9-ONLCONTA: consulta financial_accounts com tenant_id na consulta ou na relação composta, no executor da organização."],
 ]);
 
 const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([

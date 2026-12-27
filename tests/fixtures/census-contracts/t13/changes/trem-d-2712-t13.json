@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-d-2712-t13",
+  "reason": "Acessos autorizados para os vagões do trem D de 27/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/repositories/user-access-scope.repository.ts\tRlsUserAccessScopeRepository.read\ttx.userAccessScope\tuserAccessScope.findMany\tuser_access_scopes\tPARAMETRO(tx)\t×1",
+      "reason": "B3b: read resolve o alcance das pessoas em user_access_scopes com tenant_id na consulta ou no vínculo do papel, no executor do contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/repositories/user-access-scope.repository.ts\tRlsUserAccessScopeRepository.read\ttx.user\tuser.findMany\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "B3b: read resolve o alcance das pessoas em users com tenant_id na consulta ou no vínculo do papel, no executor do contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/repositories/user-access-scope.repository.ts\tRlsUserAccessScopeRepository.read\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "B3b: read resolve o alcance das pessoas em yards com tenant_id na consulta ou no vínculo do papel, no executor do contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/repositories/user-access-scope.repository.ts\tRlsUserAccessScopeRepository.read\ttx.userRoleAssignment\tuserRoleAssignment.findMany\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "B3b: read resolve o alcance das pessoas em user_role_assignments com tenant_id na consulta ou no vínculo do papel, no executor do contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/repositories/user-access-scope.repository.ts\tRlsUserAccessScopeRepository.read\ttx.userRoleAssignment\tuserRoleAssignment.findMany.where.role\troles\tPARAMETRO(tx)\t×1",
+      "reason": "B3b: read resolve o alcance das pessoas em roles com tenant_id na consulta ou no vínculo do papel, no executor do contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/database/financial-period-lock.ts\t-.acquireScopedTransactionLock\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×2",
+      "reason": "N8-LOCKPRECO: adquire trava consultiva compartilhada ou exclusiva. A chave de preços inclui a organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/database/financial-period-lock.ts\t-.tryAcquireNamedLockExclusive\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "N9-FECHAMED: tenta adquirir a trava transacional mensal da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/statements/statement.prisma-runtime.ts\t-.listUsageDaysInTx\ttx.tenantUsageDaily\ttenantUsageDaily.findMany\ttenant_usage_daily\tPARAMETRO(tx)\t×1",
+      "reason": "N9-FECHAMED: relê a medição diária por tenant_id e período no executor do fechamento."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx.impoundPaymentIntent\timpoundPaymentIntent.findFirst\timpound_payment_intents\tPARAMETRO(tx)\t×1",
+      "reason": "N9-ONLCONTA: consulta impound_payment_intents com tenant_id na consulta ou na relação composta, no executor da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkAccountLink\ttx.impoundPaymentIntent\timpoundPaymentIntent.findFirst.where.process\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "N9-ONLCONTA: consulta impound_processes com tenant_id na consulta ou na relação composta, no executor da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-prisma.repository.ts\t-.findYardAccount\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "N9-ONLCONTA: consulta yards com tenant_id na consulta ou na relação composta, no executor da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-prisma.repository.ts\t-.findYardAccount\ttx\tRAW-SQL($queryRaw)\tfinancial_accounts\tPARAMETRO(tx)\t×1",
+      "reason": "N9-ONLCONTA: consulta financial_accounts com tenant_id na consulta ou na relação composta, no executor da organização."
+    }
+  ]
+}
