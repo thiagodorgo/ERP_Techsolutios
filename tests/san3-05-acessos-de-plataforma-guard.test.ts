@@ -2064,7 +2064,24 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     ].filter((key) => !REMOVIDAS_POSTERIORES.has(key));
     congelado.push(...NOVAS_R2.keys());
     congelado.sort();
-    assert.deepEqual(T13_APROVADO, congelado, "a conversão inicial preserva integralmente o ratchet legado");
+    for (const file of ["trem-h-2712-t13.json", "trem-j-2712-t13.json"]) {
+      const { operations } = readJson(path.join(contractPaths.t13Changes, file)) as {
+        operations: Array<{ kind: "add" | "remove"; key: string; reason: string }>;
+      };
+      for (const { kind, key, reason } of operations) {
+        assert.ok(reason.trim(), `chave sem motivo em ${file}: ${key}`);
+        const index = congelado.indexOf(key);
+        if (kind === "add") {
+          assert.equal(index, -1, `chave já registrada em ${file}: ${key}`);
+          congelado.push(key);
+        } else {
+          assert.notEqual(index, -1, `baixa sem chave anterior em ${file}: ${key}`);
+          congelado.splice(index, 1);
+        }
+      }
+    }
+    congelado.sort();
+    assert.deepEqual(T13_APROVADO, congelado, "a conversão e os eventos preservam integralmente o ratchet legado");
     congelado.push(...NOVAS_B_FROTA_TRACCAR_KM.keys());
     // A marca vigente passou para o helper readMarks no vagão fiscal.
     const leituraAnterior = k("L1", "src/modules/group-panel/group-panel.prisma.ts", "PrismaGroupManagerMarksReader.listMarksForActor", "tx.economicGroupManager", "economicGroupManager.findMany", "economic_group_managers", "$TRANSACTION-SEM-SETTER-PROVADO", "×1");
@@ -2084,20 +2101,6 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     assert.notEqual(indiceConexaoAnterior, -1);
     congelado.splice(indiceConexaoAnterior, 1);
     congelado.push(...NOVAS_APOS_CONVERSAO.keys());
-    const tremH = readJson(path.join(contractPaths.t13Changes, "trem-h-2712-t13.json")) as {
-      operations: Array<{ kind: "add" | "remove"; key: string; reason: string }>;
-    };
-    for (const { kind, key, reason } of tremH.operations) {
-      assert.ok(reason.trim(), `chave do trem H sem motivo: ${key}`);
-      const index = congelado.indexOf(key);
-      if (kind === "add") {
-        assert.equal(index, -1, `chave do trem H já registrada: ${key}`);
-        congelado.push(key);
-      } else {
-        assert.notEqual(index, -1, `baixa do trem H sem chave anterior: ${key}`);
-        congelado.splice(index, 1);
-      }
-    }
     congelado.sort();
     const semMotivoNovas = setDiff(headKeys, congelado);
     const semMotivoSumidas = setDiff(congelado, headKeys);
