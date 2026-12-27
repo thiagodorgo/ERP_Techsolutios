@@ -242,18 +242,22 @@ export class BranchService {
     return { branch: updated, attachment };
   }
 
-  /** Binário do logo para a prévia (UI): stream autenticado, sem URL assinada nem storage key no payload. */
-  async getLogoDownload(actor: BranchActorContext, branchId: string): Promise<AttachmentDownload> {
+  /** Binário autenticado do logo atual ou do logo guardado em um documento da filial. */
+  async getLogoDownload(actor: BranchActorContext, branchId: string, rawAttachmentId?: unknown): Promise<AttachmentDownload> {
     if (actor.roles.length === 0) {
       throw new BranchError(403, "FORBIDDEN", "role_required", "Role is required.");
     }
+    const requestedId = rawAttachmentId === undefined ? undefined : parseRequiredUuid(rawAttachmentId, "attachmentId").toLowerCase();
     const branch = await this.findBranchOrThrow(actor, branchId);
     if (!(await this.isReachedByRead(actor, branch))) throw branchNotFound(); // FILIAL:leitura-logo
-    if (!branch.logoAttachmentId) {
+    const attachmentId = requestedId ?? branch.logoAttachmentId;
+    if (!attachmentId) {
       throw new BranchError(404, "BRANCH_LOGO_NOT_FOUND", "logo_not_found", "Branch has no logo.");
     }
     const attachments = await this.resolveAttachments();
-    return attachments.getBranchLogoDownload(actor.tenantId, branch.id, branch.logoAttachmentId);
+    return attachments.getBranchLogoDownload(actor.tenantId, branch.id, attachmentId, {
+      requirePrintedRetention: attachmentId !== branch.logoAttachmentId,
+    });
   }
 
   async getLogoDownloadByYard(actor: BranchActorContext, rawYardId: string): Promise<AttachmentDownload> {

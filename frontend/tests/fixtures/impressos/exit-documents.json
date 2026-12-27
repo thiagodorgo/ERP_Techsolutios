@@ -7,7 +7,7 @@
     "heightPt": 841.89
   },
   "textFillGray": 40,
-  "decisao": "sem pessoa (decisões do dono de 12/12): as linhas de pessoa e da oficina ficam em branco, como no velho; a Ouvidoria sai vazia até o B-EMPRESA-OUVIDORIA",
+  "decisao": "sem pessoa (decisões do dono de 12/12): as linhas de pessoa e da oficina ficam em branco, como no velho; a Ouvidoria sai vazia até o B-EMPRESA-OUVIDORIA; português corrigido e texto corrido justificado nos dois termos (decisão do dono de 16/12): em `elementos` e `paragrafos`, `text`/`esperado` é o corrigido e `legadoTexto` é a transcrição do velho",
   "documentos": {
     "autorizacao-transporte": {
       "linhas": "12508-12597",
@@ -408,19 +408,14 @@
         "campo:eu_condutor",
         "campo:residente",
         "campo:municipio",
-        "campo:veiculo",
-        "campo:compromisso",
-        "campo:patio",
-        "campo:patio_cidade",
-        "campo:outrossim",
-        "campo:administrativas",
+        "paragrafo:compromisso",
+        "paragrafo:ciencia",
         "campo:local_data",
         "campo:nome_pessoa_branco",
         "campo:nome_proprietario",
         "campo:rg",
         "campo:observacao",
-        "campo:observacao_1",
-        "campo:observacao_1b",
+        "paragrafo:observacao_1",
         "campo:observacao_2"
       ],
       "logo": {
@@ -484,7 +479,8 @@
           "y": 150,
           "size": 10,
           "bold": false,
-          "text": "Eu, _______________________________________________, portador do CPF nº_____________________________"
+          "text": "Eu, ______________________________________________, portador do CPF nº _____________________________,",
+          "legadoTexto": "Eu, _______________________________________________, portador do CPF nº_____________________________"
         },
         {
           "campo": "residente",
@@ -492,7 +488,8 @@
           "y": 170,
           "size": 10,
           "bold": false,
-          "text": "residente na rua ______________________________________, nº _______, Bairro ____________________________"
+          "text": "residente na rua ______________________________________, nº _______, bairro ____________________________,",
+          "legadoTexto": "residente na rua ______________________________________, nº _______, Bairro ____________________________"
         },
         {
           "campo": "municipio",
@@ -500,55 +497,8 @@
           "y": 190,
           "size": 10,
           "bold": false,
-          "text": "município de ___________________________/_____, fone nº ( _____ )__________________________, proprietário do "
-        },
-        {
-          "campo": "veiculo",
-          "x": 30,
-          "y": 210,
-          "size": 10,
-          "bold": false,
-          "legado": "\"veículo (marca/modelo) \"+veicMarca+\" \"+veicModelo+\" de cor \"+veicCor+\", placa \"+veicPlaca+\".\""
-        },
-        {
-          "campo": "compromisso",
-          "x": 30,
-          "y": 230,
-          "size": 10,
-          "bold": false,
-          "text": "Comprometo-me a apresentar o veículo regularizado PARA FINS ________________, retornando ao depósito da empresa"
-        },
-        {
-          "campo": "patio",
-          "x": 30,
-          "y": 250,
-          "size": 10,
-          "bold": false,
-          "legado": "\"\"+nomeEmp+\", \"+patioNome+\", \"+patioEnd+\", \"+patioEndNum+\", \"+patioBairro+\", \""
-        },
-        {
-          "campo": "patio_cidade",
-          "x": 30,
-          "y": 270,
-          "size": 10,
-          "bold": false,
-          "legado": "\"\"+patioCid+\", \"+patioUF+\" ___________________________.\""
-        },
-        {
-          "campo": "outrossim",
-          "x": 30,
-          "y": 310,
-          "size": 10,
-          "bold": false,
-          "text": "Outrossim, fico ciente de que o não cumprimento do estabelecido acima, sujeita-me a aplicação das medidas"
-        },
-        {
-          "campo": "administrativas",
-          "x": 30,
-          "y": 330,
-          "size": 10,
-          "bold": false,
-          "text": "administrativas, civis e penais previstas na legislação em vigor."
+          "text": "município de __________________________/_____, fone nº ( _____ ) __________________________, proprietário do",
+          "legadoTexto": "município de ___________________________/_____, fone nº ( _____ )__________________________, proprietário do "
         },
         {
           "campo": "local_data",
@@ -591,22 +541,6 @@
           "text": "Observação:"
         },
         {
-          "campo": "observacao_1",
-          "x": 30,
-          "y": 720,
-          "size": 10,
-          "bold": false,
-          "text": "1) Fica o condutor/proprietário ciente que o referido veículo está sendo liberado para o fim específico de regularização"
-        },
-        {
-          "campo": "observacao_1b",
-          "x": 30,
-          "y": 740,
-          "size": 10,
-          "bold": false,
-          "text": "das irregularidades, que deverão ser sanadas dentro do prazo determinado;"
-        },
-        {
           "campo": "observacao_2",
           "x": 30,
           "y": 760,
@@ -615,7 +549,46 @@
           "text": "2) Fica proibida a livre circulação do veículo."
         }
       ],
-      "formas": []
+      "formas": [],
+      "paragrafos": [
+        {
+          "campo": "compromisso",
+          "x": 30,
+          "y": 210,
+          "size": 10,
+          "largura": 535.28,
+          "legadoTexto": [
+            "\"veículo (marca/modelo) \"+veicMarca+\" \"+veicModelo+\" de cor \"+veicCor+\", placa \"+veicPlaca+\".\"",
+            "Comprometo-me a apresentar o veículo regularizado PARA FINS ________________, retornando ao depósito da empresa",
+            "\"\"+nomeEmp+\", \"+patioNome+\", \"+patioEnd+\", \"+patioEndNum+\", \"+patioBairro+\", \"",
+            "\"\"+patioCid+\", \"+patioUF+\" ___________________________.\""
+          ]
+        },
+        {
+          "campo": "ciencia",
+          "x": 30,
+          "y": 310,
+          "size": 10,
+          "largura": 535.28,
+          "legadoTexto": [
+            "Outrossim, fico ciente de que o não cumprimento do estabelecido acima, sujeita-me a aplicação das medidas",
+            "administrativas, civis e penais previstas na legislação em vigor."
+          ],
+          "text": "Outrossim, fico ciente de que, em caso de não cumprimento do estabelecido acima, sujeito-me à aplicação das medidas administrativas, civis e penais previstas na legislação em vigor."
+        },
+        {
+          "campo": "observacao_1",
+          "x": 30,
+          "y": 720,
+          "size": 10,
+          "largura": 535.28,
+          "legadoTexto": [
+            "1) Fica o condutor/proprietário ciente que o referido veículo está sendo liberado para o fim específico de regularização",
+            "das irregularidades, que deverão ser sanadas dentro do prazo determinado;"
+          ],
+          "text": "1) Fica o condutor/proprietário ciente de que o referido veículo está sendo liberado para o fim específico de regularização das irregularidades, que deverão ser sanadas dentro do prazo determinado;"
+        }
+      ]
     },
     "termo-oficina": {
       "linhas": "17879-17944",
@@ -634,19 +607,13 @@
         "campo:numero_cargo",
         "campo:empresa_oficina",
         "campo:sede_oficina",
-        "campo:declaracao_1",
-        "campo:declaracao_2",
-        "campo:declaracao_3",
-        "campo:veiculo",
+        "paragrafo:declaracao",
+        "paragrafo:veiculo",
         "campo:municipio_proprietario",
         "campo:servico",
         "campo:servico_linha",
-        "campo:responsabilidade_1",
-        "campo:responsabilidade_2",
-        "campo:responsabilidade_empresa",
-        "campo:responsabilidade_3",
-        "campo:ciencia_1",
-        "campo:ciencia_2",
+        "paragrafo:responsabilidade",
+        "paragrafo:ciencia",
         "campo:local_data",
         "campo:assinatura",
         "campo:nome",
@@ -724,7 +691,8 @@
           "y": 170,
           "size": 10,
           "bold": false,
-          "text": "Eu, _________________________________________________, nacionalidade______________________________,"
+          "text": "Eu, _________________________________________________, nacionalidade ______________________________,",
+          "legadoTexto": "Eu, _________________________________________________, nacionalidade______________________________,"
         },
         {
           "campo": "profissao",
@@ -732,7 +700,8 @@
           "y": 190,
           "size": 10,
           "bold": false,
-          "text": "profissão ______________________________________, portador do CPF __________________________________"
+          "text": "profissão _______________________________________, portador do CPF __________________________________",
+          "legadoTexto": "profissão ______________________________________, portador do CPF __________________________________"
         },
         {
           "campo": "rg_residencia",
@@ -740,7 +709,8 @@
           "y": 210,
           "size": 10,
           "bold": false,
-          "text": "e do RG ______________________, residente e domiciliado na ___________________________________________"
+          "text": "e do RG _______________________, residente e domiciliado na ___________________________________________,",
+          "legadoTexto": "e do RG ______________________, residente e domiciliado na ___________________________________________"
         },
         {
           "campo": "numero_cargo",
@@ -748,7 +718,8 @@
           "y": 230,
           "size": 10,
           "bold": false,
-          "text": "nº _________, em ______________________________/_____, cargo ______________________________________"
+          "text": "nº _________, em _______________________________/_____, cargo ______________________________________",
+          "legadoTexto": "nº _________, em ______________________________/_____, cargo ______________________________________"
         },
         {
           "campo": "empresa_oficina",
@@ -756,7 +727,8 @@
           "y": 250,
           "size": 10,
           "bold": false,
-          "text": "da empresa ____________________________________________, inscrita no CNPJ _________________________,"
+          "text": "da empresa _____________________________________________, inscrita no CNPJ _________________________,",
+          "legadoTexto": "da empresa ____________________________________________, inscrita no CNPJ _________________________,"
         },
         {
           "campo": "sede_oficina",
@@ -764,39 +736,8 @@
           "y": 270,
           "size": 10,
           "bold": false,
-          "text": "com sede na _____________________________________________, na cidade de _____________________/_____,"
-        },
-        {
-          "campo": "declaracao_1",
-          "x": 30,
-          "y": 290,
-          "size": 10,
-          "bold": false,
-          "text": "vem por meio do presente termo, declarar que o veículo abaixo especificado, será conduzido à nossa empresa para"
-        },
-        {
-          "campo": "declaracao_2",
-          "x": 30,
-          "y": 310,
-          "size": 10,
-          "bold": false,
-          "text": "realização de serviços necessários para sua regularização junto aos órgão de trânsito, de acordo com as normas do"
-        },
-        {
-          "campo": "declaracao_3",
-          "x": 30,
-          "y": 330,
-          "size": 10,
-          "bold": false,
-          "text": "Código Brasileiro de Transito e conforme as exigências constantes na GRV nº _____________________."
-        },
-        {
-          "campo": "veiculo",
-          "x": 30,
-          "y": 370,
-          "size": 10,
-          "bold": false,
-          "legado": "\"Veículo/Marca/Modelo: \"+veicMarca+\", \"+veicModelo+\", placa \"+veicPlaca+\", renavam \"+veicRenavam+\",\""
+          "text": "com sede na ______________________________________________, na cidade de _____________________/_____,",
+          "legadoTexto": "com sede na _____________________________________________, na cidade de _____________________/_____,"
         },
         {
           "campo": "municipio_proprietario",
@@ -804,7 +745,8 @@
           "y": 390,
           "size": 10,
           "bold": false,
-          "text": "Município _______________________, proprietário ___________________________ CPF nº ___________________"
+          "text": "município _______________________, proprietário ___________________________, CPF nº ___________________.",
+          "legadoTexto": "Município _______________________, proprietário ___________________________ CPF nº ___________________"
         },
         {
           "campo": "servico",
@@ -812,7 +754,8 @@
           "y": 410,
           "size": 10,
           "bold": false,
-          "text": "Serviço a ser realizado: ___________________________________________________________________________"
+          "text": "Serviço a ser realizado: ____________________________________________________________________________",
+          "legadoTexto": "Serviço a ser realizado: ___________________________________________________________________________"
         },
         {
           "campo": "servico_linha",
@@ -820,55 +763,8 @@
           "y": 430,
           "size": 10,
           "bold": false,
-          "text": "_______________________________________________________________________________________________"
-        },
-        {
-          "campo": "responsabilidade_1",
-          "x": 30,
-          "y": 470,
-          "size": 10,
-          "bold": false,
-          "text": "Declaramos expressamente que nos responsabilizaremos pelo veículo apreendido, enquanto estiver sob nossa posse,"
-        },
-        {
-          "campo": "responsabilidade_2",
-          "x": 30,
-          "y": 490,
-          "size": 10,
-          "bold": false,
-          "text": "e que após os devidos reparos, realizaremos a devolução única e exclusivamente para o guincho designado pela"
-        },
-        {
-          "campo": "responsabilidade_empresa",
-          "x": 30,
-          "y": 510,
-          "size": 10,
-          "bold": false,
-          "legado": "\"empresa \"+nomeEmp+\" \"+cnpjEmp+\", para que retorne ao pátio de sua\""
-        },
-        {
-          "campo": "responsabilidade_3",
-          "x": 30,
-          "y": 530,
-          "size": 10,
-          "bold": false,
-          "text": "responsabilidade e de lá seja liberado a quem de direito."
-        },
-        {
-          "campo": "ciencia_1",
-          "x": 30,
-          "y": 570,
-          "size": 10,
-          "bold": false,
-          "text": "Declaramos expressamente estarmos cientes de que a entrega do veículo apreendido para terceiro ou diretamente"
-        },
-        {
-          "campo": "ciencia_2",
-          "x": 30,
-          "y": 590,
-          "size": 10,
-          "bold": false,
-          "text": "para o proprietário, caracterizará ato ilícito, passível das sanções criminais previstas no código penal brasileiro"
+          "text": "_______________________________________________________________________________________________.",
+          "legadoTexto": "_______________________________________________________________________________________________"
         },
         {
           "campo": "local_data",
@@ -916,7 +812,8 @@
           "y": 705,
           "size": 8,
           "bold": false,
-          "text": "Carimbo CNPJ:"
+          "text": "Carimbo do CNPJ:",
+          "legadoTexto": "Carimbo CNPJ:"
         }
       ],
       "formas": [
@@ -928,6 +825,56 @@
           "width": 200,
           "height": 120,
           "radius": 7
+        }
+      ],
+      "paragrafos": [
+        {
+          "campo": "declaracao",
+          "x": 30,
+          "y": 290,
+          "size": 10,
+          "largura": 535.28,
+          "legadoTexto": [
+            "vem por meio do presente termo, declarar que o veículo abaixo especificado, será conduzido à nossa empresa para",
+            "realização de serviços necessários para sua regularização junto aos órgão de trânsito, de acordo com as normas do",
+            "Código Brasileiro de Transito e conforme as exigências constantes na GRV nº _____________________."
+          ],
+          "text": "venho, por meio do presente termo, declarar que o veículo abaixo especificado será conduzido à nossa empresa para a realização dos serviços necessários à sua regularização junto aos órgãos de trânsito, de acordo com as normas do Código de Trânsito Brasileiro e conforme as exigências constantes na GRV nº _____________________."
+        },
+        {
+          "campo": "veiculo",
+          "x": 30,
+          "y": 370,
+          "size": 10,
+          "largura": 535.28,
+          "legadoTexto": [
+            "\"Veículo/Marca/Modelo: \"+veicMarca+\", \"+veicModelo+\", placa \"+veicPlaca+\", renavam \"+veicRenavam+\",\""
+          ]
+        },
+        {
+          "campo": "responsabilidade",
+          "x": 30,
+          "y": 470,
+          "size": 10,
+          "largura": 535.28,
+          "legadoTexto": [
+            "Declaramos expressamente que nos responsabilizaremos pelo veículo apreendido, enquanto estiver sob nossa posse,",
+            "e que após os devidos reparos, realizaremos a devolução única e exclusivamente para o guincho designado pela",
+            "\"empresa \"+nomeEmp+\" \"+cnpjEmp+\", para que retorne ao pátio de sua\"",
+            "responsabilidade e de lá seja liberado a quem de direito."
+          ]
+        },
+        {
+          "campo": "ciencia",
+          "x": 30,
+          "y": 570,
+          "size": 10,
+          "largura": 535.28,
+          "legadoTexto": [
+            "Declaramos expressamente estarmos cientes de que a entrega do veículo apreendido para terceiro ou diretamente",
+            "para o proprietário, caracterizará ato ilícito, passível das sanções criminais previstas no código penal brasileiro"
+          ],
+          "text": "Declaramos expressamente estar cientes de que a entrega do veículo apreendido a terceiro ou diretamente ao proprietário caracterizará ato ilícito, passível das sanções criminais previstas no Código Penal brasileiro."
         }
       ]
     }
@@ -1008,10 +955,8 @@
           "endereco": "Rua da Matriz Exemplo, 10 - Centro Exemplo - Cidade Exemplo",
           "telefone": "(11) 3000-0000",
           "email": "contato@example.invalid",
-          "veiculo": "veículo (marca/modelo) Marca X Modelo Y de cor Prata, placa ABC1D23.",
-          "patio": "Empresa Exemplo Ltda, Pátio Exemplo, Rua do Pátio Exemplo, 100, Bairro Exemplo, ",
-          "patio_cidade": "Cidade Exemplo, SP ___________________________.",
-          "local_data": "Cidade Exemplo, em 12 de Dezembro de 2026."
+          "local_data": "Cidade Exemplo, em 12 de dezembro de 2026.",
+          "compromisso": "veículo (marca/modelo) Marca X Modelo Y, de cor Prata, placa ABC1D23, comprometo-me a apresentar o veículo regularizado PARA FINS ________________, retornando ao depósito da empresa Empresa Exemplo Ltda, Pátio Exemplo, Rua do Pátio Exemplo, 100, Bairro Exemplo, Cidade Exemplo, SP ___________________________."
         },
         "termo-oficina": {
           "razao_social": "Empresa Exemplo Ltda",
@@ -1019,9 +964,9 @@
           "endereco": "Rua da Matriz Exemplo, 10 - Centro Exemplo - Cidade Exemplo",
           "telefone": "(11) 3000-0000",
           "email": "contato@example.invalid",
-          "veiculo": "Veículo/Marca/Modelo: Marca X, Modelo Y, placa ABC1D23, renavam 12345678900,",
-          "responsabilidade_empresa": "empresa Empresa Exemplo Ltda CNPJ: 11.222.333/0001-81, para que retorne ao pátio de sua",
-          "local_data": "Cidade Exemplo, em 12 de Dezembro de 2026."
+          "local_data": "Cidade Exemplo, em 12 de dezembro de 2026.",
+          "veiculo": "Veículo/Marca/Modelo: Marca X, Modelo Y, placa ABC1D23, Renavam 12345678900,",
+          "responsabilidade": "Declaramos expressamente que nos responsabilizaremos pelo veículo apreendido enquanto estiver sob nossa posse e que, após os devidos reparos, realizaremos a devolução única e exclusivamente ao guincho designado pela empresa Empresa Exemplo Ltda, CNPJ 11.222.333/0001-81, para que retorne ao pátio de sua responsabilidade e de lá seja liberado a quem de direito."
         }
       }
     }

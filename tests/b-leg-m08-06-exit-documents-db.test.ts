@@ -28,7 +28,7 @@ const TABLE = "process_document_prints";
 // `some(regex)` — regra do dono.
 const EXPECTED_CONSTRAINTS: Record<string, string> = {
   process_document_prints_type_chk:
-    "CHECK ((document_type = ANY (ARRAY['TRANSPORT_AUTHORIZATION'::text, 'DRIVER_TERM'::text, 'REPAIR_SHOP_TERM'::text, 'RELEASE_RECEIPT'::text, 'AUCTION_COMMITMENT_TERM'::text, 'REPAIR_PRESENTATION_TERM'::text, 'JUDICIAL_RELEASE_TERM'::text])))",
+    "CHECK ((document_type = ANY (ARRAY['TRANSPORT_AUTHORIZATION'::text, 'DRIVER_TERM'::text, 'REPAIR_SHOP_TERM'::text, 'RELEASE_RECEIPT'::text, 'AUCTION_COMMITMENT_TERM'::text, 'REPAIR_PRESENTATION_TERM'::text, 'JUDICIAL_RELEASE_TERM'::text, 'ENTRY_INSPECTION_TERM'::text])))",
   process_document_prints_role_chk:
     "CHECK (((party_role IS NULL) OR (party_role = ANY (ARRAY['DRIVER'::text, 'REPAIR_SHOP_CONTACT'::text, 'TRANSPORTER'::text]))))",
   process_document_prints_role_pair_chk: "CHECK (((party_role IS NULL) = (party_role_id IS NULL)))",
@@ -656,7 +656,7 @@ if (!connectionString) {
       const logsBefore = await countAccessLogs(fx.tenantA);
 
       // (a) estado recusado (CLOSED) → 409 e nada gravado.
-      const denied = await call(baseUrl, `/api/v1/impound-processes/${fx.processClosed}/exit-documents/driver-term/prints`, authHeaders, { method: "POST", body: {} });
+      const denied = await call(baseUrl, `/api/v1/impound-processes/${fx.processClosed}/exit-documents/transport-authorization/prints`, authHeaders, { method: "POST", body: {} });
       assert.equal(denied.status, 409, JSON.stringify(denied.body));
       assert.equal(denied.body.error.code, "DOCUMENT_STATUS_NOT_ALLOWED");
 
@@ -676,31 +676,20 @@ if (!connectionString) {
       assert.equal(transport.body.data.withPersonalData, false);
       assert.equal(await countPrints(fx.tenantA, fx.processActive), printsActiveBefore + 1, "o 201 sem pessoa gravou uma linha");
 
-      // (c) sem papel de oficina: o termo sai sem pessoa, 201 (era 422 PROCESS_PARTY_ROLE_MISSING).
-      const repair = await call(
-        baseUrl,
-        `/api/v1/impound-processes/${fx.processActive}/exit-documents/repair-shop-term/prints`,
-        authHeaders,
-        { method: "POST", body: {} },
-      );
-      assert.equal(repair.status, 201, JSON.stringify(repair.body));
-      assert.equal(repair.body.data.partyId, null);
-      assert.equal(repair.body.data.partyRole, null);
-      assert.equal(await countPrints(fx.tenantA, fx.processActive), printsActiveBefore + 2);
-      assert.equal(await countAccessLogs(fx.tenantA), logsBefore, "sem pessoa não há trilha de acesso");
-
-      // A MESMA rota do termo do condutor grava uma linha SEM pessoa e sem trilha.
-      const issued = await call(baseUrl, `/api/v1/impound-processes/${fx.processActive}/exit-documents/driver-term/prints`, authHeaders, { method: "POST", body: {} });
-      assert.equal(issued.status, 201, JSON.stringify(issued.body));
-      assert.equal(issued.body.data.tenantId, undefined, "a resposta não expõe tenantId (§4.1 / A10)");
-      assert.equal(issued.body.data.partyRole, null);
-      assert.equal(issued.body.data.partyId, null);
-      assert.equal(issued.body.data.withPersonalData, false);
-      assert.equal(await countPrints(fx.tenantA, fx.processActive), printsActiveBefore + 3);
-      assert.equal(await countAccessLogs(fx.tenantA), logsBefore);
+      // (c) Ambos os termos recusam o registro antigo e não gravam impressão nem acesso.
+      for (const type of ["driver-term", "repair-shop-term"]) {
+        const term = await call(baseUrl, `/api/v1/impound-processes/${fx.processActive}/exit-documents/${type}/prints`,
+          authHeaders, { method: "POST", body: {} });
+        assert.equal(term.status, 409, JSON.stringify(term.body));
+        assert.equal(term.body.error.reason, "versioned_document_required");
+        assert.equal(await countPrints(fx.tenantA, fx.processActive), printsActiveBefore + 1);
+        assert.equal(await countAccessLogs(fx.tenantA), logsBefore);
+      }
+      assert.equal(transport.body.data.tenantId, undefined, "a resposta não expõe tenantId (§4.1 / A10)");
+      assert.equal(transport.body.data.partyRole, null);
       const stored = await one<{ party_id: string | null; party_role: string | null; party_role_id: string | null; with_personal_data: boolean }>(
         `SELECT party_id, party_role, party_role_id, with_personal_data FROM process_document_prints WHERE tenant_id = $1::uuid AND id = $2::uuid`,
-        [fx.tenantA, issued.body.data.id],
+        [fx.tenantA, transport.body.data.id],
       );
       assert.deepEqual(stored, { party_id: null, party_role: null, party_role_id: null, with_personal_data: false }, "a linha no banco não guarda pessoa");
 
@@ -708,7 +697,7 @@ if (!connectionString) {
       // (a mais recente primeiro: `printed_at desc, id desc`), sem nada da outra organização.
       const list = await call(baseUrl, `/api/v1/impound-processes/${fx.processActive}/exit-documents/prints`, authHeaders);
       assert.equal(list.status, 200, JSON.stringify(list.body));
-      assert.deepEqual(list.body.data.map((row: any) => row.id), [issued.body.data.id, repair.body.data.id, transport.body.data.id, fx.printA]);
+      assert.deepEqual(list.body.data.map((row: any) => row.id), [transport.body.data.id, fx.printA]);
       // O documento emitido pela rota real não lê nem devolve pessoa (o papel do condutor existe no banco).
       const document = await call(baseUrl, `/api/v1/impound-processes/${fx.processActive}/exit-documents/driver-term`, authHeaders);
       assert.equal(document.status, 200, JSON.stringify(document.body));

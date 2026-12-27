@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m02-12-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Aplica cada prefixo da migração do termo de vistoria em transação descartável e verifica a recuperação do CHECK e do dado anterior."
+}

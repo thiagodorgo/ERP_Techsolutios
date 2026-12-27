@@ -98,6 +98,7 @@ export type ExitDocumentPrintEnvelope = {
   readonly letterhead: {
     readonly branchId: string | null;
     readonly hasLogo: boolean;
+    readonly logoAttachmentId?: string | null;
     readonly address: string;
     readonly phone: string;
     readonly email: string;

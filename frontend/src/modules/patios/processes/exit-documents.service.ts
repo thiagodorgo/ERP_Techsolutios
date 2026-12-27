@@ -2,17 +2,22 @@ import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import {
   adaptExitDocument,
+  adaptIssuedDocuments,
+  adaptIssuedPrint,
   adaptPrintList,
   adaptPrintRecord,
   exitDocumentErrorMessage,
   exitDocumentSlug,
 } from "./exit-documents.adapter";
 import type {
+  ExitDocumentIssue,
+  IssuedExitDocument,
   ExitDocumentPayload,
   ExitDocumentPrintList,
   ExitDocumentPrintRecord,
   ExitDocumentType,
   ExitDocumentsApiContext,
+  VersionedExitDocumentType,
 } from "./exit-documents.types";
 
 // B-LEG-M08-06b — cliente dos documentos de saída. Todas as chamadas passam pelo cliente HTTP compartilhado
@@ -57,11 +62,11 @@ export async function getExitDocument(
   }
 }
 
-// POST …/exit-documents/:documentType/prints (release:process). Só depois do 201 a folha vai para a impressora.
+// POST …/exit-documents/transport-authorization/prints (release:process). Só depois do 201 a folha vai para a impressora.
 export async function registerPrint(
   context: ExitDocumentsApiContext,
   processId: string,
-  documentType: ExitDocumentType,
+  documentType: "TRANSPORT_AUTHORIZATION",
 ): Promise<ExitDocumentPrintRecord> {
   if (isMockMode()) throw new ExitDocumentError(503, "mock_mode");
   try {
@@ -73,6 +78,50 @@ export async function registerPrint(
     const record = adaptPrintRecord(response);
     if (!record) throw new ExitDocumentError(502, "print_contract_invalid");
     return record;
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+function documentsPath(processId: string): string {
+  return `/impound-processes/${encodeURIComponent(processId)}/documents`;
+}
+
+// B-LEG-M02-12 — GET …/documents (impound:read): os termos já emitidos deste tipo, com o retrato guardado.
+export async function listIssuedExitDocuments(
+  context: ExitDocumentsApiContext,
+  processId: string,
+  documentType: VersionedExitDocumentType,
+): Promise<readonly ExitDocumentIssue[]> {
+  if (isMockMode()) return [];
+  try {
+    const issues = adaptIssuedDocuments(await apiRequest<unknown>(documentsPath(processId), context), documentType);
+    if (!issues) throw new ExitDocumentError(502, "issued_contract_invalid");
+    return issues;
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// B-LEG-M02-12 — POST …/documents/:documentType/issue-and-print (screen:patios:termos:imprimir e release:process). Sem
+// `documentId`, o servidor guarda um retrato novo e registra a impressão na mesma transação; com ele, registra a
+// reimpressão do retrato que já existe. A folha imprime o que voltou daqui.
+export async function issueAndPrintExitDocument(
+  context: ExitDocumentsApiContext,
+  processId: string,
+  documentType: VersionedExitDocumentType,
+  documentId?: string,
+): Promise<IssuedExitDocument> {
+  if (isMockMode()) throw new ExitDocumentError(503, "mock_mode");
+  try {
+    const response = await apiRequest<unknown>(`${documentsPath(processId)}/${documentType}/issue-and-print`, {
+      ...context,
+      method: "POST",
+      body: documentId ? { documentId } : {},
+    });
+    const issued = adaptIssuedPrint(response, documentType);
+    if (!issued || (documentId && issued.issue.documentId !== documentId)) throw new ExitDocumentError(502, "issue_contract_invalid");
+    return issued;
   } catch (error) {
     rethrow(error);
   }
