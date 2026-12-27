@@ -331,9 +331,10 @@ if (!databaseUrl) {
     const antes = (await ler()).body.data.find((item: any) => item.id === aviso.id);
     assert.ok(antes.message.includes(plate));
     await gravarAlcance(m.h.admin, m.org, operador.userId, { patios: [m.p2] });
-    const depois = (await ler()).body.data.find((item: any) => item.id === aviso.id);
-    assert.doesNotMatch(JSON.stringify(depois), new RegExp(`${plate}|${pedido.id}`));
-    assert.equal(depois.actionUrl, null);
+    const depois = await ler();
+    assert.equal(depois.status, 200);
+    assert.equal(depois.body.data.find((item: any) => item.id === aviso.id), undefined);
+    assert.doesNotMatch(JSON.stringify(depois.body.data), new RegExp(`${plate}|${pedido.id}`));
   });
   test("TRI aviso de conteúdo alcançável não referencia principal de outro pátio", async () => {
     const m = await mundo();

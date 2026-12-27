@@ -48,11 +48,16 @@ export function removalNoticeResolver(client: PrismaClient): ReadableRemovalNoti
       .map((row) => [row.id, row.plate]));
     const principal = new Map(items.flatMap((item) => item.sourceId && visible.has(item.sourceId) ? [[item.id, visible.get(item.sourceId) ?? null] as const] : []));
     const content = new Set(items.filter((item) => {
-      if (!principal.has(item.id)) return false;
-      if (item.type === REMOVAL_OPENING_NOTICE) return true;
-      // Informação juntada continua sujeita também ao alcance do conteúdo que chegou.
+      const canReadPrincipal = principal.has(item.id);
+      if (item.type === REMOVAL_OPENING_NOTICE) return canReadPrincipal;
+
       const contentYard = item.metadata.removalContentYardId;
-      return reach.organizationWide || contentYard === undefined || (typeof contentYard === "string" && reach.yardIds.has(contentYard));
+      // O emissor pode entregar só o conteúdo juntado, sem vincular o pedido principal.
+      if (item.type === "authority.removal_new_info" && !item.sourceId && typeof contentYard === "string") {
+        return reach.organizationWide || reach.yardIds.has(contentYard);
+      }
+      return canReadPrincipal && (reach.organizationWide || contentYard === undefined ||
+        (typeof contentYard === "string" && reach.yardIds.has(contentYard)));
     }).map((item) => item.id));
     return { content, principal };
   });
