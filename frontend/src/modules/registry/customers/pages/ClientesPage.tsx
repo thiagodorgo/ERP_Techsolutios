@@ -1,22 +1,24 @@
-import { Ban, Pencil, RefreshCw, RotateCcw, UserPlus } from "lucide-react";
-import type { CSSProperties } from "react";
-import { useMemo, useState } from "react";
+import { Ban, CheckCircle2, FileText, Pencil, Phone, RotateCcw, UserPlus, UserX } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { CustomerFormModal } from "../components/CustomerFormModal";
-import { filterCustomers, formatCustomerDate, formatCustomerLocation, getCustomerStatusLabel, getCustomerStatusTone } from "../customers.adapter";
-import { updateCustomer } from "../customers.service";
-import type { Customer, CustomersFilters, CustomersStatusFilter } from "../customers.types";
+import { filterCustomers, formatCustomerDate, formatCustomerLocation, getCustomerStatusLabel } from "../customers.adapter";
+import { getCustomer, updateCustomer } from "../customers.service";
+import type { Customer, CustomersApiContext, CustomersFilters, CustomersStatusFilter } from "../customers.types";
 import { useCustomers } from "../useCustomers";
 
 // Lista de "Clientes" (cadastro) — ligada ao endpoint real /api/v1/customers.
 // Carrega a janela de trabalho (limit) uma vez; busca/ordenação/paginação são client-side.
+// Tela-modelo: FinancialInstitutionsPage (cartões que filtram, gráfico que filtra, linha que abre o detalhe).
 const STABLE_FILTERS: CustomersFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
 const STATUS_TABS: readonly { value: CustomersStatusFilter; label: string }[] = [
@@ -25,24 +27,49 @@ const STATUS_TABS: readonly { value: CustomersStatusFilter; label: string }[] = 
   { value: "inactive", label: "Inativos" },
 ];
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
+type CardFilter = "active" | "inactive" | "no-document" | "no-phone";
+type ListFilter = { readonly kind: "card"; readonly value: CardFilter } | { readonly kind: "city"; readonly value: string };
 
+const CARD_LABELS: Record<CardFilter, string> = { active: "Ativos", inactive: "Inativos", "no-document": "Sem documento", "no-phone": "Sem telefone" };
+const CARD_MATCHES: Record<CardFilter, (customer: Customer) => boolean> = {
+  active: (customer) => customer.isActive,
+  inactive: (customer) => !customer.isActive,
+  "no-document": (customer) => !customer.document,
+  "no-phone": (customer) => !customer.phone,
+};
+const TOP_CITIES = 8;
+
+/** Trocar de organização recomeça a tela: nada da anterior fica na lista, no filtro ou na janela aberta. */
 export function ClientesPage() {
+  const { activeContext } = useTenantContext();
+  return <ClientesScreen key={activeContext?.tenantId ?? ""} />;
+}
+
+function ClientesScreen() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useCustomers(STABLE_FILTERS);
+  const { permissions } = usePermissions();
+  const { items: fetched, pagination, loading, error, source, refresh } = useCustomers(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
+  const [filter, setFilter] = useState<ListFilter | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Última leitura boa: se a atualização falhar, a lista continua na tela com a faixa de dados desatualizados.
+  const [lastGood, setLastGood] = useState<{ readonly items: Customer[]; readonly total: number; readonly at: string } | null>(null);
+  const failed = source === "fallback";
+  useEffect(() => {
+    if (!failed) setLastGood({ items: fetched, total: pagination.total, at: new Date().toISOString() });
+  }, [failed, fetched, pagination.total]);
 
-  const canCreate = can("customers:create");
-  const canUpdate = can("customers:update");
+  // O servidor confere a chave literal; a tela usa a mesma lista da sessão.
+  const canRead = permissions.includes("customers:read");
+  const canCreate = permissions.includes("customers:create");
+  const canUpdate = permissions.includes("customers:update");
 
   const context = useMemo(
     () => ({
@@ -54,6 +81,28 @@ export function ClientesPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  const items = failed ? (lastGood?.items ?? []) : fetched;
+  const total = failed ? (lastGood?.total ?? 0) : pagination.total;
+  const noData = failed && items.length === 0;
+  const truncatedHint = total > items.length ? `nos primeiros ${items.length}` : undefined;
+  // Sem dado (erro na leitura) o bloco mostra "—", nunca um zero fingido.
+  const shown = (card: CardFilter) => (noData ? "—" : items.filter(CARD_MATCHES[card]).length);
+
+  const cities = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const customer of items) {
+      const city = formatCustomerLocation(customer);
+      if (city !== "—") counts.set(city, (counts.get(city) ?? 0) + 1);
+    }
+    return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "pt-BR")).slice(0, TOP_CITIES);
+  }, [items]);
+
+  const baseItems = useMemo(() => {
+    if (!filter) return items;
+    if (filter.kind === "card") return items.filter(CARD_MATCHES[filter.value]);
+    return items.filter((customer) => formatCustomerLocation(customer) === filter.value);
+  }, [filter, items]);
 
   function openCreate() {
     setEditing(null);
@@ -84,125 +133,149 @@ export function ClientesPage() {
   }
 
   const columns: DenseColumn<Customer>[] = [
-    { key: "name", header: "Nome", sortable: true, sortValue: (customer) => customer.name, render: (customer) => <strong>{customer.name}</strong> },
-    { key: "document", header: "Documento", render: (customer) => customer.document ?? "—" },
-    { key: "phone", header: "Telefone", render: (customer) => customer.phone ?? "—" },
-    { key: "location", header: "Cidade/UF", sortable: true, sortValue: (customer) => customer.city, render: (customer) => formatCustomerLocation(customer) },
+    { key: "name", header: "Nome", width: "30%", sortable: true, sortValue: (customer) => customer.name, render: (customer) => <strong>{customer.name}</strong> },
+    { key: "document", header: "Documento", width: "24%", render: (customer) => customer.document ?? "—" },
+    { key: "phone", header: "Telefone", width: "20%", render: (customer) => customer.phone ?? "—" },
+    { key: "location", header: "Cidade/UF", width: "20%", sortable: true, sortValue: (customer) => customer.city, render: (customer) => formatCustomerLocation(customer) },
     {
       key: "status",
       header: "Situação",
+      width: "104px",
       sortable: true,
       sortValue: (customer) => getCustomerStatusLabel(customer.isActive),
-      render: (customer) => <Chip tone={getCustomerStatusTone(customer.isActive)}>{getCustomerStatusLabel(customer.isActive)}</Chip>,
-    },
-    {
-      key: "createdAt",
-      header: "Cadastrado em",
-      sortable: true,
-      tabular: true,
-      sortValue: (customer) => customer.createdAt,
-      render: (customer) => formatCustomerDate(customer.createdAt),
-    },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (customer) =>
-        canUpdate ? (
-          <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-            <Button type="button" size="sm" variant="secondary" aria-label={`Editar ${customer.name}`} onClick={() => openEdit(customer)}>
-              <Pencil size={14} aria-hidden /> Editar
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busyId === customer.id}
-              aria-label={customer.isActive ? `Desativar ${customer.name}` : `Reativar ${customer.name}`}
-              onClick={() => void toggleActive(customer)}
-            >
-              {customer.isActive ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
-              {customer.isActive ? "Desativar" : "Reativar"}
-            </Button>
-          </div>
-        ) : (
-          <span style={countStyle}>—</span>
-        ),
+      render: (customer) => <StatusChip active={customer.isActive} />,
     },
   ];
 
-  const dense = useDenseList<Customer>({ items, columns, filter: filterCustomers, defaultSort: { key: "name", dir: "asc" } });
+  const dense = useDenseList<Customer>({ items: baseItems, columns, filter: filterCustomers, defaultSort: { key: "name", dir: "asc" } });
+
+  function applyFilter(next: ListFilter | null) {
+    setFilter((current) => (current && next && current.kind === next.kind && current.value === next.value ? null : next));
+    setExpandedId(null);
+    dense.setPage(1);
+  }
+  const pressed = (card: CardFilter) => filter?.kind === "card" && filter.value === card;
+
+  const header = (
+    <PageHeader
+      kicker="Cadastros"
+      title="Clientes"
+      subtitle="Cadastro central de clientes da organização — contato, endereço e situação de atendimento."
+      actions={
+        canRead ? (
+          <>
+            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, documento ou cidade…" />
+            {canCreate ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+                <UserPlus size={15} aria-hidden /> Novo cliente
+              </button>
+            ) : null}
+          </>
+        ) : null
+      }
+    />
+  );
+
+  if (!canRead) {
+    return (
+      <section className="page-stack work-orders-page">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso ao cadastro de clientes. Peça ao administrador da organização." />
+      </section>
+    );
+  }
 
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Cadastros</span>
-          <h1>Clientes</h1>
-          <p>Cadastro central de clientes da organização — contato, endereço e situação de atendimento.</p>
-        </div>
-        <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, documento ou cidade…" />
-          {canCreate ? (
-            <Button type="button" onClick={openCreate}>
-              <UserPlus size={16} aria-hidden /> Novo cliente
-            </Button>
-          ) : null}
-        </div>
-      </header>
+      {header}
 
-      {error ? (
-        <Alert title="Não foi possível carregar os clientes" tone="warning">
-          {error}
-        </Alert>
-      ) : null}
-
+      {failed && !noData ? <StaleDataBanner lastUpdatedAt={lastGood?.at ?? null} onRetry={() => void refresh()} /> : null}
       {actionError ? (
         <Alert title="Ação não concluída" tone="danger">
           {actionError}
         </Alert>
       ) : null}
 
-      <div style={filterRowStyle}>
-        {STATUS_TABS.map((tab) => (
-          <Button
-            key={tab.value}
-            type="button"
-            size="sm"
-            variant={dense.status === tab.value ? "primary" : "ghost"}
-            aria-pressed={dense.status === tab.value}
-            onClick={() => dense.setStatus(tab.value)}
-          >
-            {tab.label}
-          </Button>
-        ))}
-        {error ? (
-          <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        ) : null}
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
+        <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={shown("active")} label="Ativos" hint={truncatedHint} pressed={pressed("active")} onClick={() => applyFilter({ kind: "card", value: "active" })} />
+        <KpiStatCard icon={UserX} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={shown("inactive")} label="Inativos" hint={truncatedHint} pressed={pressed("inactive")} onClick={() => applyFilter({ kind: "card", value: "inactive" })} />
+        <KpiStatCard icon={FileText} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown("no-document")} label="Sem documento" hint={truncatedHint} pressed={pressed("no-document")} onClick={() => applyFilter({ kind: "card", value: "no-document" })} />
+        <KpiStatCard icon={Phone} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown("no-phone")} label="Sem telefone" hint={truncatedHint} pressed={pressed("no-phone")} onClick={() => applyFilter({ kind: "card", value: "no-phone" })} />
       </div>
 
-      <Card
-        title="Clientes cadastrados"
-        action={
-          <span style={countStyle}>
-            {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
-          </span>
-        }
-      >
-        {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
+      {cities.length > 0 ? (
+        <Card title="Clientes por cidade" action={truncatedHint ? <span>{truncatedHint}</span> : undefined}>
+          <ProportionBars
+            ariaLabel="Clientes por cidade"
+            pressedKey={filter?.kind === "city" ? filter.value : null}
+            onSelect={(city) => applyFilter({ kind: "city", value: city })}
+            items={cities.map(([city, count]) => ({ key: city, label: city, value: count, displayValue: String(count), color: "var(--color-status-info)" }))}
+          />
+        </Card>
+      ) : null}
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
-            title="Nenhum cliente cadastrado"
-            detail={dense.hasActiveFilters ? "Ajuste a busca ou o filtro de situação para encontrar clientes." : "Cadastre o primeiro cliente para começar a atender."}
+      <FilterChip label={filter ? (filter.kind === "card" ? CARD_LABELS[filter.value] : `Cidade: ${filter.value}`) : null} onClear={() => applyFilter(null)} />
+
+      <Card title="Clientes cadastrados" action={<span>{noData ? "—" : `${dense.total} registro(s)${truncatedHint ? ` · ${truncatedHint} de ${total}` : ""}`}</span>}>
+        <div className="pat-os-tabs" role="tablist" aria-label="Filtrar clientes por situação">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={dense.status === tab.value}
+              className={dense.status === tab.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+              onClick={() => {
+                setExpandedId(null);
+                dense.setStatus(tab.value);
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
+        {!loading && noData ? (
+          <StatePanel
+            embedded
+            tone="error"
+            title="Não foi possível carregar os clientes"
+            detail={error ?? "Tente novamente em instantes."}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+          />
+        ) : null}
+        {!loading && !failed && dense.total === 0 ? (
+          <StatePanel
+            embedded
+            tone="empty"
+            title={filter || dense.hasActiveFilters ? "Nenhum cliente neste filtro" : "Nenhum cliente cadastrado"}
+            detail={filter || dense.hasActiveFilters ? "Tire o filtro ou ajuste a busca para encontrar clientes." : "Cadastre o primeiro cliente para começar a atender."}
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(customer) => customer.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <DenseTable
+              rows={dense.visibleItems}
+              keyForRow={(customer) => customer.id}
+              columns={columns}
+              sort={dense.sort}
+              onSort={dense.toggleSort}
+              cellTitle={(customer, key) => ({ name: customer.name, document: customer.document ?? undefined, phone: customer.phone ?? undefined, location: formatCustomerLocation(customer) })[key]}
+              onRowClick={(customer) => setExpandedId((current) => (current === customer.id ? null : customer.id))}
+              expandedKey={expandedId}
+              renderDetail={(customer) => (
+                <CustomerDetail
+                  customer={customer}
+                  context={context}
+                  canUpdate={canUpdate}
+                  busy={busyId === customer.id}
+                  onEdit={openEdit}
+                  onToggle={() => void toggleActive(customer)}
+                />
+              )}
+            />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}
@@ -231,6 +304,84 @@ export function ClientesPage() {
         />
       ) : null}
     </section>
+  );
+}
+
+function StatusChip({ active }: { readonly active: boolean }) {
+  return active ? (
+    <StatusPill sm label={getCustomerStatusLabel(true)} bg="var(--ps-ok-fundo)" fg="var(--ps-ok)" dot="var(--ps-ok)" />
+  ) : (
+    <StatusPill sm label={getCustomerStatusLabel(false)} bg="var(--ps-superficie-2)" fg="var(--ps-texto-mudo)" dot="var(--ps-texto-mudo)" />
+  );
+}
+
+// Endereço, CEP e observações não vêm na lista: o detalhe aberto lê o cadastro completo.
+function CustomerDetail({
+  customer,
+  context,
+  canUpdate,
+  busy,
+  onEdit,
+  onToggle,
+}: {
+  readonly customer: Customer;
+  readonly context: CustomersApiContext;
+  readonly canUpdate: boolean;
+  readonly busy: boolean;
+  readonly onEdit: (customer: Customer) => void;
+  readonly onToggle: () => void;
+}) {
+  const [full, setFull] = useState<Customer | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setFailed(false);
+    getCustomer(context, customer.id).then(
+      (next) => {
+        if (!live) return;
+        setFull(next);
+        setFailed(!next);
+      },
+      () => live && setFailed(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, [context, customer]);
+
+  const shown = full ?? customer;
+  const complete = (value: string | null | undefined) => (full ? value || "—" : failed ? "não foi possível carregar" : "carregando…");
+
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Nome"><strong>{customer.name}</strong></DetailProp>
+          <DetailProp label="Documento">{customer.document ?? "—"}</DetailProp>
+          <DetailProp label="Telefone">{customer.phone ?? "—"}</DetailProp>
+          <DetailProp label="E-mail">{customer.email ?? "—"}</DetailProp>
+          <DetailProp label="Situação">{getCustomerStatusLabel(customer.isActive)}</DetailProp>
+          <DetailProp label="Cadastrado em">{formatCustomerDate(customer.createdAt)}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Endereço">{complete(full?.address)}</DetailProp>
+          <DetailProp label="Cidade/UF">{formatCustomerLocation(shown)}</DetailProp>
+          <DetailProp label="CEP">{complete(full?.zipCode)}</DetailProp>
+          <DetailProp label="Observações">{complete(full?.notes)}</DetailProp>
+        </div>
+      </div>
+      {canUpdate ? (
+        <div className="pat-ab-detail-actions">
+          <Button type="button" size="sm" variant="secondary" aria-label={`Editar ${customer.name}`} onClick={() => onEdit(shown)}>
+            <Pencil size={14} aria-hidden /> Editar
+          </Button>
+          <Button type="button" size="sm" variant={customer.isActive ? "danger" : "secondary"} disabled={busy} aria-label={`${customer.isActive ? "Desativar" : "Reativar"} ${customer.name}`} onClick={onToggle}>
+            {customer.isActive ? <Ban size={14} aria-hidden /> : <RotateCcw size={14} aria-hidden />}
+            {customer.isActive ? "Desativar" : "Reativar"}
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
