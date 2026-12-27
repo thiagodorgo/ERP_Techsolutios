@@ -21,10 +21,9 @@ import { TariffError } from "./tariff.types.js";
 import type { TariffRepository } from "./tariff.repository.js";
 import { invalidPriceTableReference, pickApplicableTariff, tariffOverlap } from "./tariff.repository.js";
 
-type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
-
+// Escritas usam a transação fornecida pelo chamador. O wrapper RLS abre a transação para o cliente raiz.
 export class PrismaTariffRepository implements TariffRepository {
-  constructor(private readonly client: PrismaExecutor) {}
+  constructor(private readonly client: Prisma.TransactionClient) {}
 
   async create(input: CreateTariffInput): Promise<Tariff> {
     try {
@@ -159,8 +158,9 @@ export class RlsPrismaTariffRepository implements TariffRepository {
   ): Promise<Tariff | undefined | typeof OUT_OF_BRANCH_SCOPE> {
     if (tenantId !== actor.tenantId) return Promise.resolve(OUT_OF_BRANCH_SCOPE);
     return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
-      await acquirePricingLock(tx, actor.tenantId, "exclusive");
       await beforeBranchResourceLockForTests(actor);
+      // A trava de preços precede a trava de linha e a leitura da filial.
+      await acquirePricingLock(tx, actor.tenantId, "exclusive");
       const repository = new PrismaTariffRepository(tx);
       const priceTableId = await resolveTableId(repository);
       if (!priceTableId) return undefined;
