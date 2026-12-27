@@ -31,6 +31,10 @@ export async function setProviderDefaultTarget(tx: Prisma.TransactionClient, con
   await tx.$executeRaw`SELECT set_config('app.provider_default_target', ${connectionId}, true)`;
 }
 
+export async function setPurchaseQuoteShareHash(tx: Prisma.TransactionClient, hash: string): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('app.purchase_quote_share_hash', ${hash}, true)`;
+}
+
 export async function withTenantRls<T>(
   client: PrismaClient,
   tenantId: string,
