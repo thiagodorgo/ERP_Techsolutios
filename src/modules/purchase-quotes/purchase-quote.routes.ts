@@ -1,8 +1,6 @@
-import { createHmac } from "node:crypto";
-
 import { Router, type NextFunction, type Request, type Response } from "express";
 
-import { env } from "../../config/env.js";
+import { purchaseQuoteShareIpHash } from "../auth/services/anonymous-login.service.js";
 import { InMemoryTokenBucketStore, TokenBucket } from "../portal-shared/token-bucket.js";
 
 import {
@@ -113,7 +111,7 @@ export function createPublicPurchaseQuoteShareRouter(resolveService: PurchaseQuo
   router.use((request, response, next) => {
     response.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
     const ip = request.socket.remoteAddress ?? "unknown";
-    const remoteHash = createHmac("sha256", env.JWT_SECRET).update("purchase-quote-share-ip\0").update(ip).digest("hex");
+    const remoteHash = purchaseQuoteShareIpHash(ip);
     response.locals.shareRemoteHash = remoteHash;
     const now = Date.now();
     if (!bucket.wouldAllow(remoteHash, now)) {

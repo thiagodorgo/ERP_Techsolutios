@@ -184,6 +184,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     motivo: "B-SERVICO-ABRE-CUSTODIA: leitura em memória (lista e detalhe) só hidrata custodyProfileName com o nome do perfil vivo, na organização do próprio serviço; não decide regra",
     pendencia: null,
   },
+  {
+    arquivo: "src/modules/fiscal/fiscal-charge-link-prisma.ts",
+    regra: "R2",
+    texto: "this.tx.jurisdictionProfile.findMany({",
+    motivo: "perfis ativos da organização fornecem escopo e ponteiro da diária para listar e validar vínculos fiscais do pátio; cobranças liquidadas entram com serviço, tarifa e modo já gravados",
+    pendencia: null,
+  },
 ];
 
 // O fuso e a filial do pátio de ENTRADA (a troca de pátio não muda a tarifa) são insumos vivos DECLARADOS; o ponteiro é a exceção do A1.
