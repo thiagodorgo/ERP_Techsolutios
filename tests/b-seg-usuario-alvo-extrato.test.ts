@@ -132,6 +132,8 @@ test("T-USR-61 · extrato e grupo de B equivalem ao UUID aleatório, AB é legí
   const visible = await read(profiles.AB);
   assert.equal(visible.status, 200);
   assert.equal(visible.body.pagination.total, 2);
+  assert.equal(visible.body.manageable, false, "lê AB, mas não gerencia: a tela avisa");
+  assert.equal((await read(profiles.A)).body.manageable, true);
   assert.equal((await group(ab!.groupId)).status, 200);
   assert.equal((await read(profiles.self)).status, 200);
 });

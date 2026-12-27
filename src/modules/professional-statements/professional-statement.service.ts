@@ -175,6 +175,8 @@ export type ProfessionalStatementAdjustmentResult = {
 export type ProfessionalStatementLedgerResult = {
   readonly operatorProfileId: string;
   readonly professionalName: string | undefined;
+  /** Se quem pede também pode lançar e retirar (ver o extrato não basta). */
+  readonly manageable: boolean;
   readonly summary: ProfessionalStatementSummary;
   readonly items: readonly { readonly entry: ProfessionalStatementEntry; readonly runningBalance: number }[];
   readonly limit: number;
@@ -234,6 +236,7 @@ export class ProfessionalStatementService {
     return {
       operatorProfileId,
       professionalName: professional.fullName,
+      manageable: canManageUserTarget(actorScope, targetScope, sameUser),
       summary,
       items: itemsWithBalance.slice(offset, offset + limit),
       limit,

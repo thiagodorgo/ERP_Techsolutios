@@ -134,6 +134,7 @@ export function emptyLedger(
   return {
     operatorProfileId,
     professionalName: null,
+    manageable: true,
     summary: { ...EMPTY_SUMMARY },
     items: [],
     pagination: { ...EMPTY_PAGINATION },
@@ -161,6 +162,7 @@ export function adaptStatementLedger(
   return {
     operatorProfileId: readString(ledger, ["operatorProfileId", "operator_profile_id"]) ?? operatorProfileId,
     professionalName: readString(ledger, ["professionalName", "professional_name"]) ?? null,
+    manageable: ledger?.manageable !== false,
     summary: {
       currentBalance: readNumber(summaryRecord, ["currentBalance", "current_balance"]) ?? 0,
       totalDebits: readNumber(summaryRecord, ["totalDebits", "total_debits"]) ?? 0,

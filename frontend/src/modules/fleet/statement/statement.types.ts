@@ -51,6 +51,8 @@ export type StatementSource = "api" | "mock" | "fallback" | "forbidden";
 export type ProfessionalStatementLedger = {
   readonly operatorProfileId: string | null;
   readonly professionalName: string | null;
+  /** `false` só quando o servidor avisa que a pessoa está fora do alcance de quem consulta. */
+  readonly manageable: boolean;
   readonly summary: ProfessionalStatementSummary;
   readonly items: ProfessionalStatementEntry[];
   readonly pagination: StatementPagination;
