@@ -919,9 +919,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "DELETE /insurance-policies/:id/payable",
   ]),
   ...area({
-    area: "tarifas", class: "FECHADA", owner: "B-SEG-RECORTE-PATIO F02b",
+    area: "tarifas", class: "SEPARA", owner: null,
     reach: ["screen:billing_catalog", "tariffs:create", "tariffs:read", "tariffs:update"],
-    evidence: null,
+    evidence: "tests/b-seg-recorte-f02b-tariffs-db.test.ts",
   }, [
     "GET /tariffs",
     "POST /tariffs",

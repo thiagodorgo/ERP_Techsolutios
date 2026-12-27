@@ -1,7 +1,15 @@
+import { acquirePricingLock } from "../price-tables/pricing-lock.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { acquirePricingLock } from "../price-tables/pricing-lock.js";
+import {
+  beforeBranchResourceLockForTests,
+  canWriteBranchResourcesInTx,
+  OUT_OF_BRANCH_SCOPE,
+  type BranchResourceActor,
+} from "../core-saas/access-scope/branch-resource-scope.js";
+import { PrismaPriceTableRepository, readableBranchWhere } from "../price-tables/price-table-prisma.repository.js";
+import { buildTariffMutationOverlapChecker, type TariffMutationOverlapChecker } from "../price-tables/price-table-resolution.js";
 import type {
   Tariff,
   CreateTariffInput,
@@ -11,15 +19,15 @@ import type {
 } from "./tariff.types.js";
 import { TariffError } from "./tariff.types.js";
 import type { TariffRepository } from "./tariff.repository.js";
-import { pickApplicableTariff } from "./tariff.repository.js";
+import { invalidPriceTableReference, pickApplicableTariff, tariffOverlap } from "./tariff.repository.js";
 
-// Escritas usam a transação fornecida pelo chamador. O wrapper RLS abre a transação para o cliente raiz.
+type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
 export class PrismaTariffRepository implements TariffRepository {
-  constructor(private readonly client: Prisma.TransactionClient) {}
+  constructor(private readonly client: PrismaExecutor) {}
 
   async create(input: CreateTariffInput): Promise<Tariff> {
     try {
-      await acquirePricingLock(this.client, input.tenantId, "exclusive");
       const tariff = await this.client.tariff.create({
         data: {
           tenant_id: input.tenantId,
@@ -90,7 +98,6 @@ export class PrismaTariffRepository implements TariffRepository {
 
   async update(input: UpdateTariffInput): Promise<Tariff | undefined> {
     try {
-      await acquirePricingLock(this.client, input.tenantId, "exclusive");
       const updated = await this.client.tariff.updateManyAndReturn({
         where: { tenant_id: input.tenantId, id: input.tariffId },
         data: compactRecord({
@@ -119,6 +126,64 @@ export class PrismaTariffRepository implements TariffRepository {
 
 export class RlsPrismaTariffRepository implements TariffRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  createInBranchScope(actor: BranchResourceActor, input: CreateTariffInput): Promise<Tariff | undefined | typeof OUT_OF_BRANCH_SCOPE> {
+    return this.writeInBranchScope(actor, input.tenantId, async () => input.priceTableId, async (repository, priceTableId, check) => {
+      await this.assertNoOverlap(check, actor.tenantId, priceTableId, input.serviceCatalogId, input.customerId);
+      return repository.create(input);
+    });
+  }
+
+  updateInBranchScope(actor: BranchResourceActor, input: UpdateTariffInput): Promise<Tariff | undefined | typeof OUT_OF_BRANCH_SCOPE> {
+    return this.writeInBranchScope(
+      actor,
+      input.tenantId,
+      async (repository) => (await repository.findById(actor.tenantId, input.tariffId))?.priceTableId,
+      async (repository, priceTableId, check) => {
+        const current = await repository.findById(actor.tenantId, input.tariffId);
+        if (!current) return undefined;
+        const serviceId = input.serviceCatalogId === null ? undefined : input.serviceCatalogId ?? current.serviceCatalogId;
+        await this.assertNoOverlap(check, actor.tenantId, priceTableId, serviceId, current.customerId);
+        return repository.update(input);
+      },
+    );
+  }
+
+  private writeInBranchScope(
+    actor: BranchResourceActor,
+    tenantId: string,
+    resolveTableId: (repository: PrismaTariffRepository) => Promise<string | undefined>,
+    write: (repository: PrismaTariffRepository, priceTableId: string, check: TariffMutationOverlapChecker) => Promise<Tariff | undefined>,
+  ): Promise<Tariff | undefined | typeof OUT_OF_BRANCH_SCOPE> {
+    if (tenantId !== actor.tenantId) return Promise.resolve(OUT_OF_BRANCH_SCOPE);
+    return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
+      await acquirePricingLock(tx, actor.tenantId, "exclusive");
+      await beforeBranchResourceLockForTests(actor);
+      const repository = new PrismaTariffRepository(tx);
+      const priceTableId = await resolveTableId(repository);
+      if (!priceTableId) return undefined;
+      const [table] = await tx.$queryRaw<Array<{ branch_id: string | null }>>`
+        SELECT branch_id FROM price_tables
+        WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${priceTableId}::uuid
+        FOR SHARE /* segrecorte:F02b tariff-table-lock */
+      `;
+      if (!table) return undefined;
+      const allowed = await canWriteBranchResourcesInTx(tx, actor, [table.branch_id]);
+      if (!allowed) return OUT_OF_BRANCH_SCOPE;
+      const check = buildTariffMutationOverlapChecker(new PrismaPriceTableRepository(tx), repository);
+      return write(repository, priceTableId, check);
+    }, { isolationLevel: "ReadCommitted" });
+  }
+
+  private async assertNoOverlap(
+    check: TariffMutationOverlapChecker,
+    tenantId: string,
+    priceTableId: string,
+    incomingServiceCatalogId?: string,
+    incomingCustomerId?: string,
+  ): Promise<void> {
+    if (await check({ tenantId, priceTableId, incomingServiceCatalogId, incomingCustomerId })) throw tariffOverlap();
+  }
 
   create(input: CreateTariffInput): Promise<Tariff> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaTariffRepository(tx).create(input));
@@ -159,11 +224,14 @@ function buildWhere(input: ListTariffInput): Prisma.TariffWhereInput {
     tenant_id: input.tenantId,
     ...(input.priceTableId !== undefined ? { price_table_id: input.priceTableId } : {}),
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
-    ...(input.incomplete ? { AND: [{ OR: [
-      { billing_mode: null }, { valid_from: null },
-      { service_catalog_id: null, applies_to_all_services: false },
-      { service_catalog_id: { not: null }, applies_to_all_services: true },
-    ] }] } : {}),
+    AND: [
+      ...(input.readable ? [{ price_table: readableBranchWhere(input.readable) }] : []),
+      ...(input.incomplete ? [{ OR: [
+        { billing_mode: null }, { valid_from: null },
+        { service_catalog_id: null, applies_to_all_services: false },
+        { service_catalog_id: { not: null }, applies_to_all_services: true },
+      ] }] : []),
+    ],
     ...(input.search
       ? {
           OR: [
@@ -232,7 +300,7 @@ function translatePersistenceError(error: unknown): unknown {
   if (isPrismaError(error, "P2003")) {
     const target = foreignKeyTarget(error);
     if (target.includes("price_table")) {
-      return new TariffError(400, "TARIFF_INVALID", "invalid_price_table_reference", "The referenced price table does not exist for this tenant.");
+      return invalidPriceTableReference();
     }
     if (target.includes("service_catalog")) {
       return new TariffError(400, "TARIFF_INVALID", "invalid_service_catalog_reference", "The referenced service does not exist for this tenant.");

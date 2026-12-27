@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-recorte-f02b-tariffs-db.test.ts",
+  "destination": "postgres",
+  "reason": "O recorte e a releitura das concessões nas gravações usam sessões persistidas, RLS e travas de linha entre transações reais."
+}

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { canReadBranchResource, type BranchResourceActor, type OUT_OF_BRANCH_SCOPE } from "../core-saas/access-scope/branch-resource-scope.js";
 import type {
   Tariff,
   CreateTariffInput,
@@ -10,6 +11,14 @@ import type {
 import { TariffError } from "./tariff.types.js";
 
 export interface TariffRepository {
+  createInBranchScope?(
+    actor: BranchResourceActor,
+    input: CreateTariffInput,
+  ): Promise<Tariff | undefined | typeof OUT_OF_BRANCH_SCOPE>;
+  updateInBranchScope?(
+    actor: BranchResourceActor,
+    input: UpdateTariffInput,
+  ): Promise<Tariff | undefined | typeof OUT_OF_BRANCH_SCOPE>;
   create(input: CreateTariffInput): Promise<Tariff>;
   list(input: ListTariffInput): Promise<ListTariffResult>;
   findById(tenantId: string, tariffId: string): Promise<Tariff | undefined>;
@@ -32,6 +41,8 @@ export interface TariffRepository {
 export class InMemoryTariffRepository implements TariffRepository {
   private readonly tariffs = new Map<string, Tariff>();
 
+  constructor(private readonly findTableBranch?: (tenantId: string, priceTableId: string) => Promise<string | null | undefined>) {}
+
   async create(input: CreateTariffInput): Promise<Tariff> {
     if (this.hasNaturalKey(input)) {
       throw new TariffError(409, "TARIFF_CONFLICT", "duplicate_tariff", "A tariff with this natural key already exists.");
@@ -51,12 +62,13 @@ export class InMemoryTariffRepository implements TariffRepository {
   }
 
   async list(input: ListTariffInput): Promise<ListTariffResult> {
-    const filtered = this.sorted()
+    const matching = this.sorted()
       .filter((tariff) => tariff.tenantId === input.tenantId)
       .filter((tariff) => input.priceTableId === undefined || tariff.priceTableId === input.priceTableId)
       .filter((tariff) => input.isActive === undefined || tariff.isActive === input.isActive)
       .filter((tariff) => !input.incomplete || !tariff.billingMode || !tariff.validFrom || (!tariff.serviceCatalogId && !tariff.appliesToAllServices) || Boolean(tariff.serviceCatalogId && tariff.appliesToAllServices))
       .filter((tariff) => matchesSearch(tariff, input.search));
+    const filtered = await this.filterReadableTables(matching, input); // segrecorte:F02b:list predicate
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
@@ -64,6 +76,19 @@ export class InMemoryTariffRepository implements TariffRepository {
       limit: input.limit,
       offset: input.offset,
     };
+  }
+
+  private async filterReadableTables(tariffs: Tariff[], input: ListTariffInput): Promise<Tariff[]> {
+    const { readable } = input;
+    if (!readable) return tariffs;
+
+    const tableIds = new Set(tariffs.map((tariff) => tariff.priceTableId));
+    const visible = new Set<string>();
+    await Promise.all([...tableIds].map(async (id) => {
+      const branchId = await this.findTableBranch?.(input.tenantId, id);
+      if (branchId !== undefined && canReadBranchResource(readable, branchId)) visible.add(id);
+    }));
+    return tariffs.filter((tariff) => visible.has(tariff.priceTableId));
   }
 
   async findById(tenantId: string, tariffId: string): Promise<Tariff | undefined> {
@@ -122,6 +147,19 @@ export class InMemoryTariffRepository implements TariffRepository {
   private sorted(): Tariff[] {
     return [...this.tariffs.values()].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
   }
+}
+
+export function invalidPriceTableReference(): TariffError {
+  return new TariffError(400, "TARIFF_INVALID", "invalid_price_table_reference", "The referenced price table does not exist for this tenant.");
+}
+
+export function tariffOverlap(): TariffError {
+  return new TariffError(
+    409,
+    "TARIFF_OVERLAP",
+    "tariff_overlap",
+    "Another published price table with the same scope and vehicle category has an overlapping validity window and shares this service.",
+  );
 }
 
 function matchesSearch(tariff: Tariff, search: string | undefined): boolean {

@@ -27,6 +27,7 @@ test("service and tariff HTTP routes validate before writing to Postgres", { tim
       await db.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
     }
     await db.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: role.id } });
+    await db.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
     const session = await db.authSession.create({ data: { tenant_id: tenant.id, user_id: user.id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000) } });
     const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: ["tenant_admin"], session_id: session.id });
     const table = await db.priceTable.create({ data: { tenant_id: tenant.id, name: "F15" } });

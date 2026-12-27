@@ -4,6 +4,7 @@ import { env } from "../../config/env.js";
 import {
   canReadBranchResource,
   canWriteBranchResource,
+  OUT_OF_BRANCH_SCOPE,
   resolveReadableBranchResourceScope,
   RlsYardBranchReader,
   type ReadableBranchResourceScope,
@@ -22,6 +23,7 @@ import {
   type PriceTableRepository,
 } from "./price-table.repository.js";
 import type {
+  CreatePriceTableInput,
   PriceTable,
   PriceTableActorContext,
   ListPriceTableInput,
@@ -87,11 +89,14 @@ export class PriceTableService {
   }
 
   async create(actor: PriceTableActorContext, body: RawRecord): Promise<PriceTable> {
+    if (!(this.repository instanceof InMemoryPriceTableRepository) && !this.repository.createInBranchScope) {
+      throw scopeReaderUnavailable();
+    }
     const { scope } = await this.resolveReach(actor);
     const branchId = parseOptionalBranchId(body);
     const writable = canWriteBranchResource(scope, branchId ?? null); // segrecorte:F02:create predicate
     if (!writable) throw branchWriteForbidden();
-    return this.repository.create({
+    const input: CreatePriceTableInput = {
       tenantId: actor.tenantId,
       name: parseName(body.name),
       description: parseOptionalDescription(body.description),
@@ -108,7 +113,12 @@ export class PriceTableService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+    };
+    if (this.repository instanceof InMemoryPriceTableRepository) return this.repository.create(input);
+    const created = await this.repository.createInBranchScope?.(actor, input);
+    if (!created) throw scopeReaderUnavailable();
+    if (created === OUT_OF_BRANCH_SCOPE) throw branchWriteForbidden();
+    return created;
   }
 
   async get(actor: PriceTableActorContext, priceTableId: string): Promise<PriceTable> {
@@ -116,6 +126,9 @@ export class PriceTableService {
   }
 
   async update(actor: PriceTableActorContext, priceTableId: string, body: RawRecord): Promise<PriceTable> {
+    if (!(this.repository instanceof InMemoryPriceTableRepository) && !this.repository.updateInBranchScope) {
+      throw scopeReaderUnavailable();
+    }
     const { table: current, scope } = await this.findReadable(actor, priceTableId);
     const nextBranchId = parseOptionalBranchId(body);
     // Mudar de filial exige poder editar a filial atual E a nova.
@@ -213,7 +226,14 @@ export class PriceTableService {
       branchId: nextBranchId,
       updatedBy: actor.userId,
     };
-    const updated = await this.repository.update(input, current.branchId ?? null);
+    const expectedBranchId = current.branchId ?? null;
+    const updated = this.repository instanceof InMemoryPriceTableRepository
+      ? await this.repository.update(input, expectedBranchId)
+      : await this.repository.updateInBranchScope?.(actor, input, expectedBranchId);
+    if (updated === OUT_OF_BRANCH_SCOPE) {
+      await this.findReadable(actor, priceTableId);
+      throw branchWriteForbidden();
+    }
     if (!updated) throw priceTableNotFound();
     return updated;
   }

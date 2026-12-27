@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { canReadBranchResource } from "../core-saas/access-scope/branch-resource-scope.js";
+import { canReadBranchResource, type BranchResourceActor, type OUT_OF_BRANCH_SCOPE } from "../core-saas/access-scope/branch-resource-scope.js";
 import type {
   PriceTable,
   CreatePriceTableInput,
@@ -11,6 +11,15 @@ import type {
 import { PriceTableError } from "./price-table.types.js";
 
 export interface PriceTableRepository {
+  createInBranchScope?(
+    actor: BranchResourceActor,
+    input: CreatePriceTableInput,
+  ): Promise<PriceTable | typeof OUT_OF_BRANCH_SCOPE>;
+  updateInBranchScope?(
+    actor: BranchResourceActor,
+    input: UpdatePriceTableInput,
+    expectedBranchId: string | null,
+  ): Promise<PriceTable | undefined | typeof OUT_OF_BRANCH_SCOPE>;
   create(input: CreatePriceTableInput): Promise<PriceTable>;
   list(input: ListPriceTableInput): Promise<ListPriceTableResult>;
   findById(tenantId: string, priceTableId: string): Promise<PriceTable | undefined>;
