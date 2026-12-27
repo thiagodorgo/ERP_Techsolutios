@@ -84,6 +84,14 @@ export interface AuthorityPortalQueueRepository {
   findPresentation(input: PortalPresentationSubject, includeHistory: boolean): Promise<PresentationRead | undefined>;
 }
 
+function publicPresentationState(
+  row: { dueAt: Date; presentedAt?: Date | null; voidedAt?: Date | null }, now: Date, issued: boolean,
+): { state: PresentationState; overdue: boolean } {
+  const overdue = !row.presentedAt && !row.voidedAt && row.dueAt < now;
+  const state = row.voidedAt ? "VOIDED" : row.presentedAt ? "PRESENTED" : issued ? "NOTIFIED" : overdue ? "OVERDUE" : "OPEN";
+  return { state, overdue };
+}
+
 function emptyPortalPresentationPage(): PortalQueuePage<PortalQueuePresentationRow> {
   return { items: [], total: 0 };
 }
@@ -188,8 +196,9 @@ export class InMemoryAuthorityPortalQueueRepository implements AuthorityPortalQu
     });
     const rows: PortalQueuePresentationRow[] = [];
     for (const item of listed.items) {
-      if (input.state === "OVERDUE" ? !item.overdue
-        : input.state ? item.state !== input.state : item.presentation.presentedAt || item.presentation.voidedAt) continue;
+      const { state, overdue } = publicPresentationState(item.presentation, input.now, item.notification?.status === "ISSUED");
+      if (input.state === "OVERDUE" ? !overdue
+        : input.state ? state !== input.state : item.presentation.presentedAt || item.presentation.voidedAt) continue;
       const process = await impound.findProcessById(input.tenantId, item.presentation.processId);
       if (!process) continue;
       const unitId = process.serviceOrderId ? this.serviceOrderUnits.get(process.serviceOrderId) : undefined;
@@ -199,8 +208,8 @@ export class InMemoryAuthorityPortalQueueRepository implements AuthorityPortalQu
         processId: process.id,
         vehiclePlate: process.vehiclePlate ?? null,
         dueAt: item.presentation.dueAt,
-        state: item.state,
-        overdue: item.overdue,
+        state,
+        overdue,
       });
     }
     return { items: rows.slice(input.offset, input.offset + input.limit), total: rows.length };
@@ -214,12 +223,12 @@ export class InMemoryAuthorityPortalQueueRepository implements AuthorityPortalQu
     const evidence = await getMemoryPresentationRepositoryForTests().history(input.tenantId, input.processId, input.presentationId);
     if (!evidence || !process) return undefined;
     const row = evidence.presentation;
-    const overdue = !row.presentedAt && !row.voidedAt && row.dueAt < input.now;
     const issued = evidence.notification?.status === "ISSUED";
+    const { state, overdue } = publicPresentationState(row, input.now, issued);
     return {
       row: {
         presentationId: row.id, processId: row.processId, vehiclePlate: process.vehiclePlate ?? null, dueAt: row.dueAt,
-        state: row.voidedAt ? "VOIDED" : row.presentedAt ? "PRESENTED" : issued ? "NOTIFIED" : overdue ? "OVERDUE" : "OPEN",
+        state,
         overdue,
       },
       history: includeHistory ? buildPresentationHistory({

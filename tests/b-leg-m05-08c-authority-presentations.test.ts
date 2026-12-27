@@ -24,6 +24,7 @@ const historyKeys = ["occurredAt", "state", "type"];
 const base = "/portal/v1/authority/presentations";
 
 async function setup(t: TestContext, noUnit = false) {
+  let clock = now.getTime();
   const tenantId = randomUUID();
   const rootId = randomUUID();
   const childId = randomUUID();
@@ -42,7 +43,7 @@ async function setup(t: TestContext, noUnit = false) {
     logSecret: "test-presentations-log-secret",
     sessionSecret,
     minLatencyMs: 0,
-    now: () => now.getTime(),
+    now: () => clock,
   });
   const router = createAuthorityPortalRouter(undefined, undefined, undefined, undefined, undefined, async () => service);
   const server = createPortalApp({ authorityRouter: router }).listen(0, "127.0.0.1");
@@ -88,7 +89,7 @@ async function setup(t: TestContext, noUnit = false) {
     const body = await response.text();
     return { status: response.status, body, json: () => JSON.parse(body) };
   }
-  return { tenantId, credential, rootId, childId, sisterId, memory, repository, seed, get };
+  return { tenantId, credential, rootId, childId, sisterId, memory, repository, seed, get, setNow: (value: Date) => { clock = value.getTime(); } };
 }
 
 test("M05-08c T-C01: portal filtra situação e pagina só apresentações da jurisdição", async t => {
@@ -115,6 +116,26 @@ test("M05-08c T-C01: portal filtra situação e pagina só apresentações da ju
   assert.equal((await ctx.get("?state=INVALID")).status, 400);
   ctx.memory.linkServiceOrderToUnit(notified.serviceOrderId, ctx.sisterId);
   assert.equal((await ctx.get("?state=NOTIFIED")).json().data.total, 0);
+});
+
+test("T-08C-LIMITE: lista e detalhe respeitam o instante exato do prazo", async t => {
+  const ctx = await setup(t);
+  const dueAt = new Date("2026-12-26T12:00:00Z");
+  const row = await ctx.seed(ctx.rootId, dueAt);
+  const path = `/${row.processId}/${row.id}`;
+  for (const [instant, state, overdue] of [
+    [dueAt, "OPEN", false],
+    [new Date(dueAt.getTime() + 1), "OVERDUE", true],
+  ] as const) {
+    ctx.setNow(instant);
+    const list = (await ctx.get()).json().data;
+    const filtered = (await ctx.get("?state=OVERDUE")).json().data;
+    const detail = (await ctx.get(path)).json().data;
+    assert.deepEqual([list.total, list.items[0]?.presentationId, list.items[0]?.state, list.items[0]?.overdue], [1, row.id, state, overdue]);
+    assert.deepEqual([filtered.total, filtered.items.map((item: { presentationId: string }) => item.presentationId)],
+      [overdue ? 1 : 0, overdue ? [row.id] : []]);
+    assert.deepEqual([detail.presentationId, detail.state, detail.overdue], [row.id, state, overdue]);
+  }
 });
 
 test("M05-08c T-C02: detalhe e histórico do portal usam allowlist sem PII", async t => {
