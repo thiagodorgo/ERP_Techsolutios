@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 91,
+  "rotasTotal": 108,
   "telas": {
     "/login": [
       "header-ausente",
@@ -151,20 +151,9 @@
       "erro",
       "lista-sem-detalhe"
     ],
-    "/cadastros/viaturas": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/cadastros/equipes": [
       "header-ausente",
       "header-proprio",
-      "acoes-na-linha",
       "sem-acesso",
       "desatualizado",
       "vazio",
@@ -260,16 +249,6 @@
       "erro",
       "lista-sem-detalhe"
     ],
-    "/cadastros/profissionais": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/patios/patios": [
       "sem-acesso",
       "desatualizado",
@@ -285,12 +264,7 @@
     "/patios/liberacoes": [
       "header-ausente",
       "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
+      "acoes-na-linha"
     ],
     "/patios/notificacoes": [
       "sem-acesso",
@@ -369,17 +343,6 @@
       "erro",
       "lista-sem-detalhe"
     ],
-    "/fleet/damages": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "kpi-popup",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/fleet/statement": [
       "header-ausente",
       "header-proprio",
@@ -405,7 +368,6 @@
       "acoes-na-linha",
       "kpi-popup",
       "sem-acesso",
-      "desatualizado",
       "vazio",
       "erro",
       "lista-sem-detalhe"
@@ -561,12 +523,10 @@
     "/operations/quotes": [
       "header-ausente",
       "header-proprio",
-      "acoes-na-linha",
       "sem-acesso",
       "desatualizado",
       "vazio",
-      "erro",
-      "lista-sem-detalhe"
+      "erro"
     ],
     "/administrator/checklists": [
       "header-ausente",
@@ -597,30 +557,6 @@
       "erro"
     ],
     "/administrator/subscription": [
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/legacy-archive": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/legacy-archive/access-log": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/legacy-archive/media": [
-      "header-ausente",
       "header-proprio",
       "sem-acesso",
       "desatualizado",

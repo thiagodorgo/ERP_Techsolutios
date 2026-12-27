@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 2,
-  "arquivosTotal": 911,
+  "arquivosTotal": 1140,
   "cores": {
     "frontend/src/components/TablePage.tsx": {
       "#ecfdf5": 1,
@@ -487,6 +487,20 @@
     "frontend/src/modules/finance/entries/financial-entries.service.ts": {
       "#445566": 1
     },
+    "frontend/src/modules/finance/fiscal-configuration/pages/FiscalConfigurationPage.tsx": {
+      "#15803d": 1,
+      "#f0fdf4": 1,
+      "#b45309": 1,
+      "#fffbeb": 1,
+      "#b91c1c": 1,
+      "#fef2f2": 1,
+      "#1d4ed8": 1,
+      "#eff6ff": 1
+    },
+    "frontend/src/modules/finance/fiscal-documents/components/NfseProcessPanel.tsx": {
+      "#fef3c7": 1,
+      "#92400e": 1
+    },
     "frontend/src/modules/finance/pages/views/FinanceiroViewA.tsx": {
       "#ffffff": 1,
       "#e2e8f0": 1,
@@ -715,25 +729,6 @@
       "#475569": 1
     },
     "frontend/src/modules/inventory/pages/EstoquePage.tsx": {
-      "#059669": 3,
-      "#dc2626": 3,
-      "#f1f5f9": 2,
-      "#64748b": 2,
-      "#ffffff": 2,
-      "#e2e8f0": 1,
-      "#0f172a": 2,
-      "#475569": 1,
-      "#f0fdf4": 1,
-      "#bbf7d0": 1,
-      "#166534": 2,
-      "#2563eb": 3,
-      "#eff6ff": 2,
-      "#fffbeb": 2,
-      "#d97706": 2,
-      "#ecfdf5": 2,
-      "#fef2f2": 2,
-      "#f5f3ff": 2,
-      "#7c3aed": 2,
       "#334155": 1
     },
     "frontend/src/modules/operations/map/components/OperationsAllocationToast.tsx": {
@@ -980,8 +975,7 @@
       "#bbf7d0": 1,
       "#16a34a": 1,
       "#166534": 1,
-      "#475569": 2,
-      "#64748b": 1
+      "#475569": 1
     },
     "frontend/src/modules/patios/release/components/ComprovanteLiberacao.tsx": {
       "#ffffff": 2,
@@ -1001,12 +995,8 @@
       "#b45309": 1
     },
     "frontend/src/modules/patios/release/components/GateLiberacaoChecklist.tsx": {
-      "#f1f5f9": 1,
-      "#0f172a": 1,
-      "#64748b": 1,
-      "#475569": 1,
-      "#16a34a": 2,
-      "#b45309": 2
+      "#16a34a": 1,
+      "#b45309": 1
     },
     "frontend/src/modules/patios/release/components/LiberacaoPanel.tsx": {
       "#475569": 1,
@@ -1475,9 +1465,6 @@
       "#b45309": 2,
       "#fffbeb": 2,
       "#2563eb": 1
-    },
-    "frontend/src/modules/registry/operator-profiles/pages/ProfissionaisPage.tsx": {
-      "#e2e8f0": 1
     },
     "frontend/src/modules/registry/price-tables/pages/TabelasValoresPage.tsx": {
       "#e2e8f0": 1
@@ -2047,9 +2034,6 @@
     },
     "frontend/src/styles/app.css": {
       "#dce8f4": 1,
-      "#b7c6d4": 2,
-      "#8ea0b1": 2,
-      "#d7e2ec": 1,
       "#e8f7ef": 2,
       "#b7e2ca": 2,
       "#fff3d8": 1,
@@ -2066,16 +2050,15 @@
       "#7cc4e6": 5,
       "#f6fbfd": 1,
       "#f1f5f9": 54,
-      "#e2e8f0": 142,
-      "#f8fafc": 53,
-      "#cbd5e1": 35,
+      "#e2e8f0": 140,
+      "#f8fafc": 52,
+      "#cbd5e1": 33,
       "#dde7ee": 4,
       "#38bdf8": 3,
-      "#94a3b8": 99,
-      "#ffffff": 134,
+      "#94a3b8": 98,
+      "#ffffff": 132,
       "#1f2937": 1,
       "#dc2626": 23,
-      "#5b7a96": 1,
       "#0f8fbf": 1,
       "#0f172a": 92,
       "#334155": 52,
@@ -2094,8 +2077,8 @@
       "#fef3c7": 8,
       "#b45309": 20,
       "#fbfcfe": 2,
-      "#7e22ce": 3,
-      "#f3e8ff": 3,
+      "#7e22ce": 2,
+      "#f3e8ff": 2,
       "#bfdbfe": 18,
       "#eff6ff": 50,
       "#eef2ff": 1,
@@ -2105,10 +2088,10 @@
       "#dbeafe": 24,
       "#1e3a8a": 2,
       "#3b5a8f": 1,
-      "#f0fdf4": 7,
-      "#bbf7d0": 5,
+      "#f0fdf4": 8,
+      "#bbf7d0": 6,
       "#15803d": 15,
-      "#166534": 1,
+      "#166534": 2,
       "#ef4444": 5,
       "#3b82f6": 8,
       "#4ade80": 3,
