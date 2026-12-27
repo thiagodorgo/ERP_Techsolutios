@@ -15,7 +15,7 @@ import { isPlatformAdmin } from "../../../navigation/types";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatMoney } from "../charges/charges.adapter";
 import { useDebouncedValue } from "../notifications/useDebouncedValue";
-import { ConferenciaPeriodoModal, describeOther, describePaidOn, describeRecord, EffectSummary, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
+import { ConferenciaPeriodoModal, describeEvidence, describeOther, describePaidOn, describeRecord, EffectSummary, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
 import { legacyBillingErrorMessage } from "./legacy-billing.service";
 import type { LegacyBillingApiContext, LegacyCheckStatus, LegacyQueueQuery, LegacyQueueRow, LegacyQueueYard } from "./legacy-billing.types";
 import { useLegacyBillingContext, useLegacyGate, useLegacyQueue, useLegacyReview } from "./useLegacyBilling";
@@ -362,7 +362,18 @@ function ConferenciaDetalhe({
             <div className="pat-ab-detail-col">
               <h3 style={detailTitle}>O que o sistema antigo cobrou</h3>
               <DetailProp label="Data do pagamento">{describePaidOn(review, "Não consta")}</DetailProp>
-              <p style={muted}>Os itens do sistema antigo ainda não foram carregados. Confira no recibo antigo.</p>
+              {review.evidence ? (
+                <>
+                  <p style={muted}>{describeEvidence(review.evidence)}</p>
+                  {review.evidence.items.map((item, index) => (
+                    <DetailProp key={index} label={item.description}>
+                      {item.amount === null ? "sem valor comprovado" : formatMoney(item.amount)}
+                    </DetailProp>
+                  ))}
+                </>
+              ) : (
+                <p style={muted}>Os itens do sistema antigo ainda não foram carregados. Confira no recibo antigo.</p>
+              )}
             </div>
             <div className="pat-ab-detail-col">
               <h3 style={detailTitle}>O que o ERP vai cobrar</h3>
