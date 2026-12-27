@@ -195,8 +195,14 @@ function ProcessReleasePanel({
     : legacyBilledUnavailable
       ? "Não foi possível confirmar a conferência do período já cobrado no sistema antigo. Tente de novo."
       : "A liberação deste veículo aguarda a conferência do período já cobrado no sistema antigo.";
+  // Com Renajud ativo o servidor recusa (409): a pré-condição aparece pendente e o ato fica apagado.
+  const repairBlockedReason = renajudActive ? "Há Renajud ativo neste veículo: a saída para reparo fica bloqueada até a restrição ser encerrada." : null;
+  const howToClose = can("impound:update") ? 'Encerre a restrição em "Restrições legais", nesta ficha' : 'Peça o encerramento a quem pode alterar as restrições, em "Restrições legais", nesta ficha';
   const preconditions = release
     ? [
+        ...(stage === "standard" && renajudActive
+          ? [{ key: "renajud_active", section: "restricoes", label: "Sem Renajud ativo", detail: "Há Renajud ativo neste veículo. Encerre a restrição em Restrições legais, na ficha, para liberar.", satisfied: false } as const]
+          : []),
         ...deriveReleaseGate(release, checks, statement, savedCarrier.state),
         ...(stage === "standard" && !legacyBilledOpen
           ? [{ key: "legacy_billed_period", section: "conferencia", label: "Conferência do sistema antigo", detail: legacyCheckText, satisfied: false } as const]
@@ -445,7 +451,9 @@ function ProcessReleasePanel({
       <Card title="Liberação">
         {showRenajudWarning ? (
           <Alert title="Liberação bloqueada: Renajud ativo" tone="danger">
-            O veículo não pode ser liberado nem sair para reparo enquanto a restrição estiver ativa. Dê baixa na restrição, siga pela entrega do leilão ou registre a saída por ordem judicial.
+            {stage === "standard"
+              ? `A liberação já aberta não pode ser concluída enquanto a restrição estiver ativa. ${howToClose}.`
+              : `O veículo não pode ser liberado nem sair para reparo enquanto a restrição estiver ativa. ${howToClose}, siga pela entrega do leilão ou registre a saída por ordem judicial.`}
           </Alert>
         ) : null}
         {lostAnswerAt ? (
@@ -631,18 +639,18 @@ function ProcessReleasePanel({
           <div data-liberacao-secao="autoridade">
             <AprovacaoAutoridade key={release.id} {...approvalCard} release={release} error={errorIn("autoridade")} carrierWarning={carrierWarning} />
           </div>
-          <ReparoPanel mode="effect" release={release} canTransition={canTransition} busy={busy || checksSaving || outcomeUnknown} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
+          <ReparoPanel mode="effect" release={release} canTransition={canTransition} busy={busy || checksSaving || outcomeUnknown} error={errorIn("reparo")} blockedReason={repairBlockedReason} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
         </div>
       ) : null}
 
       {stage === "start" ? (
-        <ReparoPanel mode="prepare" release={null} canTransition={canTransition} busy={busy || outcomeUnknown} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
+        <ReparoPanel mode="prepare" release={null} canTransition={canTransition} busy={busy || outcomeUnknown} error={errorIn("reparo")} blockedReason={repairBlockedReason} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
       ) : null}
 
       {stage === "for_repair_out" && release ? (
         <div style={twoColumns}>
           <TransporteLiberacao processId={process.id} context={context} release={release} savedCheck={savedCarrier} canProcess={canProcess} readOnly busy={busy} error={null} onSave={handleTransport} />
-          <ReparoPanel mode="return" release={release} canTransition={canTransition} busy={busy || outcomeUnknown} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
+          <ReparoPanel mode="return" release={release} canTransition={canTransition} busy={busy || outcomeUnknown} error={errorIn("reparo")} blockedReason={repairBlockedReason} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
         </div>
       ) : null}
 

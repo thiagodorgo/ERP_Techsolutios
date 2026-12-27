@@ -23,6 +23,7 @@ import { NotificationsDossierSection } from "../../notifications/components/Noti
 import { ReceivedDocumentsSection } from "../../notifications/components/ReceivedDocumentsSection";
 import { ChecklistRunsPanel } from "../components/ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
+import { EncerrarRestricao } from "../components/EncerrarRestricao";
 import { IntegritySeal } from "../components/IntegritySeal";
 import { InspectionSection } from "../components/InspectionSection";
 import { EditarProcessoModal } from "../components/EditarProcessoModal";
@@ -439,6 +440,7 @@ export function ProcessoDossiePage() {
       documentsCount,
       initialSection: location.hash === "#vistoria-fotos" ? "vistoria" : null,
       now,
+      restrictionsAction: <EncerrarRestricao key={process.id} process={process} context={context} onClosed={() => void reload()} />,
     };
     // A aparência é escolha PESSOAL do usuário; as três mostram os mesmos dados e as mesmas ações.
     view = (

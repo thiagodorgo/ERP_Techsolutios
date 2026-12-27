@@ -28,6 +28,8 @@ const { adaptAuctionLotRow, auctionActionErrorMessage } = await import("../src/m
 const { messageFor } = await import("../src/modules/patios/processes/components/SpotPickerModal");
 const { impoundActionErrorMessage, processExitErrorMessage } = await import("../src/modules/patios/processes/processes.service");
 
+const { EncerrarRestricao } = await import("../src/modules/patios/processes/components/EncerrarRestricao");
+
 const h = React.createElement;
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,14 +62,23 @@ const release = (kind: string) => ({
 });
 const auction = (status: string) => ({ data: { attempts: [], edicts: [], strike_count: 0, max_attempts: 2, status, resale_pending: false, custody_seq: 1 } });
 
-async function render(node: React.ReactElement, respond: (path: string) => Response): Promise<{ container: MiniDomNode; unmount: () => Promise<void> }> {
+async function render(
+  node: React.ReactElement,
+  respond: (path: string) => Response,
+  permissions: readonly string[] = PERMISSIONS,
+  write?: (method: string, path: string, body: unknown) => Response,
+): Promise<{ container: MiniDomNode; unmount: () => Promise<void> }> {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["operator" as never], permissions: [...PERMISSIONS] as never } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["operator" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-1", tenantName: "Organização", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "operator",
-    permissions: PERMISSIONS, enabledModules: ["dashboard", "patios"], scope: "tenant",
+    permissions, enabledModules: ["dashboard", "patios"], scope: "tenant",
   }));
-  globalThis.fetch = (async (input: RequestInfo | URL) => respond(new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname)) as typeof fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
+    const method = init?.method ?? "GET";
+    return write && method !== "GET" ? write(method, path, JSON.parse(String(init?.body))) : respond(path);
+  }) as typeof fetch;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node))))));
@@ -149,15 +160,90 @@ test("RENAJUD-08: as listas mostram o Renajud, com o nome de negócio na linha d
 test("RENAJUD-08: cada recusa do servidor tem frase própria, em português de negócio", () => {
   const conflict = (reason?: string) => messageFor(new ApiError(409, "Conflito de dados.", "ERR", reason));
   const messages: Array<[string, string, string]> = [
-    [releaseActionErrorMessage("release_renajud_active"), "Veículo com Renajud ativo não pode ser liberado. Dê baixa na restrição, siga pela entrega do leilão ou registre a saída por ordem judicial.", releaseActionErrorMessage("desconhecido")],
-    [auctionActionErrorMessage("recycling_blocked_by_renajud"), "Veículo com Renajud ativo não pode ir para reciclagem. Dê baixa na restrição antes.", auctionActionErrorMessage("desconhecido")],
+    [releaseActionErrorMessage("release_renajud_active"), "Veículo com Renajud ativo não pode ser liberado. Encerre a restrição em Restrições legais, na ficha do veículo, ou peça a quem tem essa permissão.", releaseActionErrorMessage("desconhecido")],
+    [auctionActionErrorMessage("recycling_blocked_by_renajud"), "Veículo com Renajud ativo não pode ir para reciclagem. Antes, encerre a restrição em Restrições legais, na ficha do veículo, ou peça a quem tem essa permissão.", auctionActionErrorMessage("desconhecido")],
     [conflict("exit_blocked_by_renajud"), "Veículo com Renajud ativo não pode mudar de pátio. Escolha uma vaga neste mesmo pátio.", conflict()],
     [conflict("spot_process_mismatch"), "Esta vaga está ocupada por outro veículo. Atualize a tela e tente de novo.", conflict()],
-    [impoundActionErrorMessage("void_blocked_by_renajud", 409), "Cadastro com Renajud ativo não pode ser anulado. Dê baixa na restrição antes.", impoundActionErrorMessage(null, 409)],
-    [processExitErrorMessage("exit_blocked_by_renajud", 409), "Veículo com Renajud ativo não pode sair do pátio. Dê baixa na restrição ou registre a saída por ordem judicial.", processExitErrorMessage(null, 409)],
+    [impoundActionErrorMessage("void_blocked_by_renajud", 409), "Cadastro com Renajud ativo não pode ser anulado. Antes, encerre a restrição em Restrições legais, na ficha do veículo, ou peça a quem tem essa permissão.", impoundActionErrorMessage(null, 409)],
+    [processExitErrorMessage("exit_blocked_by_renajud", 409), "Veículo com Renajud ativo não pode sair do pátio. Encerre a restrição em Restrições legais, na ficha do veículo, ou registre a saída por ordem judicial.", processExitErrorMessage(null, 409)],
   ];
   for (const [actual, expected, generic] of messages) {
     assert.equal(actual, expected);
     assert.notEqual(actual, generic, "não cai na frase genérica");
   }
+});
+
+// P-RENAJUD-AVISO-SAIDA-FORA-DO-ALCANCE — com a liberação em andamento, o servidor recusa a saída judicial e o leilão
+// não está disponível: o aviso não pode mandar para lá.
+test("com a liberação em andamento o aviso não oferece leilão nem saída judicial", async () => {
+  const view = await releasePanel("RELEASE_IN_PROGRESS", ACTIVE, "STANDARD");
+  assert.match(text(view.container), /A liberação já aberta não pode ser concluída enquanto a restrição estiver ativa/);
+  assert.doesNotMatch(text(view.container), /leilão|ordem judicial/);
+  await view.unmount();
+});
+
+// P-RENAJUD-PRECONDICAO-VERDE — todo o resto atendido: só o Renajud segura o botão, e a lista diz por quê.
+const readyRelease = {
+  ...release("STANDARD"), authorityApprovedAt: at(-1), recipientName: "Pessoa Exemplo", recipientPhone: "11900000000", recipientStreet: "Rua Um",
+  recipientNumber: "1", recipientCity: "Cidade", recipientState: "SP",
+};
+const readyStatement = { reconciliationPending: false, overAccruedDailies: 0, lines: [], currency: "BRL" } as never;
+const readyPanel = (restrictions: readonly unknown[]) =>
+  render(h(LiberacaoPanel, { process: processWith("RELEASE_IN_PROGRESS", restrictions), statement: readyStatement, context: {}, onDone: () => undefined }), (path) =>
+    path.endsWith("/legacy-billed-period") ? json(200, { data: { applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null } }) : path.endsWith("/release") ? json(200, { data: readyRelease, checks: [] }) : json(404, {}));
+const byLabel = (container: MiniDomNode, label: string) => elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === label)[0]!;
+
+test("com Renajud ativo a pré-condição fica pendente e a conclusão apagada", async () => {
+  const free = await readyPanel([]);
+  assert.equal(propsOf(byLabel(free.container, "Consumar liberação")).disabled, false, "controle: sem Renajud o botão acende");
+  assert.doesNotMatch(text(free.container), /Sem Renajud ativo/);
+  await free.unmount();
+
+  const blocked = await readyPanel(ACTIVE);
+  assert.equal(propsOf(byLabel(blocked.container, "Consumar liberação")).disabled, true);
+  assert.match(text(blocked.container), /Sem Renajud ativo/);
+  assert.match(text(blocked.container), /1 pré-condição pendente/);
+  assert.doesNotMatch(text(blocked.container), /Todas as pré-condições estão satisfeitas/);
+  await blocked.unmount();
+});
+
+test("com Renajud ativo a saída para reparo fica apagada e diz por quê", async () => {
+  const view = await releasePanel("ACTIVE_CUSTODY", ACTIVE, "FOR_REPAIR");
+  assert.equal(propsOf(byLabel(view.container, "Efetivar saída para reparo")).disabled, true);
+  assert.match(text(view.container), /a saída para reparo fica bloqueada até a restrição ser encerrada/);
+  await view.unmount();
+});
+
+// P-RENAJUD-BAIXA-SEM-TELA — a ficha passa a oferecer o que as frases mandam fazer.
+test("Encerrar restrição: só com impound:update, com motivo, e manda data e motivo ao servidor", async () => {
+  const sent: Array<{ method: string; path: string; body: unknown }> = [];
+  let closed = 0;
+  const mount = (restrictions: readonly unknown[], permissions: readonly string[]) =>
+    render(h(EncerrarRestricao, { process: processWith("ACTIVE_CUSTODY", restrictions), context: { tenantId: "org-1" } as never, onClosed: () => { closed += 1; } }), () => json(404, {}), permissions, (method, path, body) => {
+      sent.push({ method, path, body });
+      return json(200, { data: {} });
+    });
+
+  const readOnly = await mount(ACTIVE, PERMISSIONS);
+  assert.equal(byLabel(readOnly.container, "Encerrar restrição"), undefined, "sem a permissão não há botão");
+  await readOnly.unmount();
+  const none = await mount([restriction("RENAJUD", at(-3), at(-1))], [...PERMISSIONS, "impound:update"]);
+  assert.equal(byLabel(none.container, "Encerrar restrição"), undefined, "sem restrição ativa não há botão");
+  await none.unmount();
+
+  const view = await mount(ACTIVE, [...PERMISSIONS, "impound:update"]);
+  await act(async () => propsOf(byLabel(view.container, "Encerrar restrição")).onClick?.());
+  const confirm = () => byLabel(view.container, "Confirmar encerramento");
+  assert.equal(propsOf(confirm()).disabled, true, "sem motivo não envia");
+  const reason = elements(view.container, (el) => el.localName === "textarea")[0]!;
+  await act(async () => propsOf(reason).onChange?.({ target: { value: "  Baixa comunicada pelo órgão  " } } as never));
+  await act(async () => propsOf(confirm()).onClick?.());
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.method, "PATCH");
+  assert.equal(sent[0]!.path, "/impound-processes/proc-1/legal-restrictions/r-RENAJUD");
+  const body = sent[0]!.body as { valid_to: string; closure_reason: string };
+  assert.equal(body.closure_reason, "Baixa comunicada pelo órgão");
+  assert.ok(Math.abs(Date.parse(body.valid_to) - Date.now()) < 60_000, "hoje vale como agora");
+  assert.equal(closed, 1, "a ficha é relida");
+  await view.unmount();
 });

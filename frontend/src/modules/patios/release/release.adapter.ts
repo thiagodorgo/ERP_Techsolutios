@@ -182,7 +182,7 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
     case "release_freeze_retroactive":
       return "Não é possível congelar o total antes do fim do último período de diária já acumulado.";
     case "release_renajud_active":
-      return "Veículo com Renajud ativo não pode ser liberado. Dê baixa na restrição, siga pela entrega do leilão ou registre a saída por ordem judicial.";
+      return "Veículo com Renajud ativo não pode ser liberado. Encerre a restrição em Restrições legais, na ficha do veículo, ou peça a quem tem essa permissão.";
     // Gate de consumação (salto B) — 5 reasons DISTINTOS (ordem de guardReleaseGate)
     case "release_reconciliation_pending":
       return "Reconcilie as diárias acumuladas além do congelamento antes de consumar a liberação.";

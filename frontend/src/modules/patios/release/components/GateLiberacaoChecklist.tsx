@@ -116,7 +116,8 @@ export function GateLiberacaoChecklist({
                 detail={
                   <div className="pat-ab-detail-content">
                     <p style={{ margin: 0, fontSize: "var(--text-sm)" }}>{compact ? `${item.label}: ${item.detail}` : item.detail}</p>
-                    {onGoTo ? (
+                    {/* As restrições ficam na ficha, fora deste painel (e, na B e na C, em outra aba): o texto diz onde. */}
+                    {onGoTo && item.section !== "restricoes" ? (
                       <div className="pat-ab-detail-actions">
                         <Button type="button" size="sm" variant="secondary" onClick={() => onGoTo(item.section)} aria-label={`Ir para a seção: ${item.label}`}>
                           Ir para a seção <ArrowRight size={14} aria-hidden />

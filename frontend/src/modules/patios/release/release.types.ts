@@ -230,6 +230,7 @@ export type ForRepairInput = RecipientInput & {
 
 // As pré-condições do gate I5 (ESPELHO client-side de guardReleaseGate — a UI é hint, o backend enforça).
 export type ReleaseGateKey =
+  | "renajud_active"
   | "reconciliation_pending"
   | "debts_unsettled"
   | "requirement_unmet"
@@ -240,7 +241,7 @@ export type ReleaseGateKey =
   | "legacy_billed_period";
 
 // Seções do painel para onde os cartões e as linhas levam.
-export type ReleaseSection = "pre-condicoes" | "quem-retira" | "requisitos" | "transporte" | "quitacao" | "autoridade" | "conferencia";
+export type ReleaseSection = "pre-condicoes" | "quem-retira" | "requisitos" | "transporte" | "quitacao" | "autoridade" | "conferencia" | "restricoes";
 
 export type ReleaseGatePrecondition = {
   readonly key: ReleaseGateKey;
