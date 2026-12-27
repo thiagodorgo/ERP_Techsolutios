@@ -8,6 +8,11 @@
       "kind": "add",
       "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.ts\tFinancialYardStampPrismaRepository.readApplyTime\ttx\tRAW-SQL($queryRaw)\tfinancial_yard_stamp_batches\tPARAMETRO(tx)\t×1",
       "reason": "CARIMBORELOGIO: lê só a hora do banco (clock_timestamp) do lote da própria organização, dentro da transação já travada. Autorização de 12:36."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/release-legacy-billed-period.ts\t-.readLegacyRemovalStateTx\ttx.processCharge\tprocessCharge.count\tprocess_charges\tPARAMETRO(tx)\t×1",
+      "reason": "REBOQUEANTIGO: conta a cobrança de remoção do próprio processo e da própria organização, dentro da transação de quem lança. Autorização de 12:58."
     }
   ]
 }
