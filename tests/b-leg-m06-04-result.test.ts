@@ -508,6 +508,45 @@ test("T-R1c: retirada de lote LOTTED exige auction:reclaim e NÃO escreve (403)"
   assert.ok((withdrawn as { lot?: { withdrawnAt?: Date } }).lot?.withdrawnAt, "lote não-LOTTED pode ser retirado com manage (sem reclaim)");
 });
 
+test("T-N9-2: se a transição da retirada falha, mantém a suspensão de diárias e o lote", async (t) => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+  const eventId = await seedEvent(tenantId, who.userId);
+  const lotId = randomUUID();
+  const repository = getMemoryAuctionRepositoryForTests();
+  repository.addLotForTests({
+    id: lotId, tenantId, eventId, processId: ctx.processId, classification: "CONSERVED",
+    legacyClassificationLabel: null, status: "PLANNED",
+    createdBy: who.userId, updatedBy: who.userId, createdAt: new Date(), updatedAt: new Date(),
+  });
+  const impound = getMemoryImpoundRepositoryForTests();
+  const before = await impound.listDailySuspensions(tenantId, ctx.processId);
+  const state = await repository.getState(tenantId, ctx.processId);
+  assert.equal(before.length, 1);
+  assert.equal(before[0]?.to, undefined);
+  assert.equal(state?.edicts[0]?.status, "LOTTED");
+
+  const failure = new Error("Falha injetada na transição de custódia");
+  const transition = t.mock.method(impound, "applyTransition", async () => { throw failure; });
+  try {
+    await assert.rejects(auction.withdrawLot(who, eventId, lotId, { reason: "Retirada" }), failure);
+    assert.equal(transition.mock.callCount(), 1);
+  } finally {
+    transition.mock.restore();
+  }
+  assert.deepEqual(await impound.listDailySuspensions(tenantId, ctx.processId), before);
+  assert.deepEqual(await repository.getState(tenantId, ctx.processId), state);
+  assert.equal((await repository.getLotById(tenantId, eventId, lotId))?.withdrawnAt, undefined);
+
+  await auction.withdrawLot(who, eventId, lotId, { reason: "Retirada" });
+  const lot = await repository.getLotById(tenantId, eventId, lotId);
+  assert.ok(lot?.withdrawnAt);
+  assert.deepEqual(await impound.listDailySuspensions(tenantId, ctx.processId), [{ from: before[0]!.from, to: lot.withdrawnAt }]);
+});
+
 // ── E-DONO-180 (b) — T-R4: saldo_devedor_residual derivado, exato, nunca float ────────────────────────────────
 test("T-R4: saldo_devedor_residual = max(0, debt_snapshot - sold) derivado no DTO (nunca float)", async () => {
   const { toRecordSaleDto, toAuctionAttemptDto } = await import("../src/modules/auction/auction.dto.js");

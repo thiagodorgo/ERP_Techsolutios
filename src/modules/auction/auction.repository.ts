@@ -1624,10 +1624,6 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (!memoryReclaimSeqMatches) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_reading_stale", "The auction reading is stale; reload and retry.");
     }
-    // O certame é cancelado (reclamado): a rodada LOTADA passa a CLOSED (mantém no máx. 1 LOTTED/processo).
-    this.closeLottedEdicts(input.tenantId, input.processId);
-    await this.impound.clearLegacyFreeze(input.tenantId, input.processId);
-    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -1637,6 +1633,10 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       setFrozenAt: false,
       event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "reclaimed_before_sale" }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
+    // A transição pode falhar. Só depois dela encerre o edital lotado e a suspensão de diárias.
+    this.closeLottedEdicts(input.tenantId, input.processId);
+    await this.impound.clearLegacyFreeze(input.tenantId, input.processId);
+    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
     return { status: "ACTIVE_CUSTODY", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
   }
 

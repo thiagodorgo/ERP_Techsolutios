@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
-import test, { after, before } from "node:test";
+import test, { after, before, mock } from "node:test";
+
+import type { PrismaClient } from "@prisma/client";
 
 import { abrirArnesDoGate, type ArnesDoGate } from "./helpers/san3-18-gate.js";
 
@@ -10,8 +12,18 @@ const partner = { partnerName: "Parceiro sintético", partnerCnpj: "01.020.304/0
 let app: ArnesDoGate;
 let tenantId: string;
 let admin: string;
+let routeLogs: string[] | undefined;
 
 before(async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  process.env.LOG_LEVEL = "warn";
+  await import("../src/config/env.js");
+  const write = process.stdout.write.bind(process.stdout);
+  mock.method(process.stdout, "write", (...args: Parameters<typeof write>) => {
+    if (!routeLogs) return write(...args);
+    routeLogs.push(String(args[0]));
+    return true;
+  });
   app = await abrirArnesDoGate();
   ({ id: tenantId } = app.criarOrganizacao(["patios"]));
   const { id: userId, email } = app.criarUsuario(tenantId, ["tenant_admin"]);
@@ -21,7 +33,10 @@ before(async () => {
   });
   admin = await app.token({ tenantId, userId, email, roles: ["tenant_admin"] });
 });
-after(async () => { await app?.fechar(); });
+after(async () => {
+  mock.restoreAll();
+  await app?.fechar();
+});
 
 async function issue(body: unknown) {
   const response = await fetch(app.baseUrl + path, {
@@ -174,6 +189,55 @@ test("T-1c o serializador HTTP registra o pedido sem o segredo, o hash ou a resp
       assert.equal(recorded.includes(sensitive), false);
     }
   } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("T-1d erro ao gravar credencial não expõe o hash no log nem na resposta", async () => {
+  const { default: express } = await import("express");
+  const { createHttpLogger } = await import("../src/infra/logging/logger.js");
+  const { attachAuthenticatedActor } = await import("../src/modules/auth/middleware/authenticated-actor.middleware.js");
+  const { PrismaExternalCredentialRepository } = await import("../src/modules/external-vehicle-status/external-credential.repository.js");
+  const { ExternalCredentialService } = await import("../src/modules/external-vehicle-status/external-credential.service.js");
+  const { createExternalCredentialRouter } = await import("../src/modules/external-vehicle-status/index.js");
+  const lines: string[] = [];
+  let digest: string | undefined;
+  const tx = {
+    $executeRaw: async () => 1,
+    externalConsultationCredential: {
+      async create({ data }: { data: { secret_hash: string } }) {
+        digest = data.secret_hash;
+        throw Object.assign(new Error(`Falha sintética de escrita, valor: ${digest}`), { code: "P2000" });
+      },
+    },
+  };
+  const db = { $transaction: async (run: (transaction: typeof tx) => Promise<unknown>) => run(tx) } as unknown as PrismaClient;
+  const service = new ExternalCredentialService(new PrismaExternalCredentialRepository(db));
+  const destination = new Writable({
+    write(chunk, _encoding, done) { lines.push(String(chunk)); done(); },
+  });
+  const logged = express();
+  logged.use(express.json(), createHttpLogger({}, { destination, level: "info" }));
+  logged.use("/api/v1", attachAuthenticatedActor(), createExternalCredentialRouter(async () => service));
+  const server = logged.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    routeLogs = lines;
+    const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
+      body: JSON.stringify(partner),
+    });
+    const body = await response.text();
+    assert.ok(digest, "a escrita do Prisma recebeu o hash");
+    assert.ok(lines.some((line) => JSON.parse(line).res?.statusCode === 400), "o logger registrou o pedido");
+    assert.equal(lines.join("").includes(digest), false, "hash da credencial no log");
+    assert.equal(body.includes(digest), false, "hash da credencial na resposta");
+    assert.deepEqual([response.status, JSON.parse(body).error.reason], [400, "invalid_request"]);
+  } finally {
+    routeLogs = undefined;
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
