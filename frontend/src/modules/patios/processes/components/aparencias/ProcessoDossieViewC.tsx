@@ -12,6 +12,7 @@ import {
   daysInYard,
   LegalRestrictionsCard,
   OperationalProfileCard,
+  noReleaseText,
   ReleaseChecksCard,
   type ProcessoDossieViewProps,
 } from "./ProcessoDossieViewA";
@@ -89,11 +90,11 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     release === null && !releaseFailed ? (
       <div data-secao="falta-liberar">
         <Card title="O que falta para liberar">
-          <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>A liberação ainda não foi aberta. A lista do que falta aparece quando ela começa.</p>
+          <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{noReleaseText(process.status)}</p>
         </Card>
       </div>
     ) : (
-      <ReleaseChecksCard release={release} failed={releaseFailed} />
+      <ReleaseChecksCard release={release} failed={releaseFailed} status={process.status} />
     );
 
   return (

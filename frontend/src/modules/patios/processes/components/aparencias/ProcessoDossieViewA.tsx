@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { Card } from "../../../../../components/ui";
 import type { ReleaseView } from "../../../release/release.types";
 import { formatDate } from "../../processes.adapter";
-import type { InspectionView, LegalRestriction, OperationalProfile, ProcessDetail, VerifyResult } from "../../processes.types";
+import type { ImpoundStatus, InspectionView, LegalRestriction, OperationalProfile, ProcessDetail, VerifyResult } from "../../processes.types";
 
 // B-LEG-M01-04 (fatia 04b) — Ficha do processo, aparência A · "Página padrão, seções empilhadas" (referência aprovada
 // `screen-refs/processo-dossie-3opcoes.reference.html`, opção A). É a página de hoje com as seções novas da 04a:
@@ -170,12 +170,21 @@ export function OperationalProfileCard({ profile }: { readonly profile: Operatio
   );
 }
 
-/** Requisitos da liberação: os checks da liberação, como o servidor devolve. Sem liberação aberta, diz isso. */
-export function ReleaseChecksCard({ release, failed }: { readonly release: ReleaseView | null | undefined; readonly failed: boolean }) {
+const CUSTODY_ENDED: readonly ImpoundStatus[] = ["AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"];
+
+/** Sem liberação em curso: o servidor responde igual antes de abrir e depois de concluir; quem separa é a etapa do processo. */
+export function noReleaseText(status: ImpoundStatus): string {
+  if (status === "RELEASED") return "A liberação foi concluída. Não há requisito pendente.";
+  if (CUSTODY_ENDED.includes(status)) return "Não há liberação em andamento: a custódia deste processo já terminou.";
+  return "A liberação ainda não foi aberta. A lista do que falta aparece quando ela começa.";
+}
+
+/** Requisitos da liberação: os checks da liberação, como o servidor devolve. Sem liberação em curso, diz por quê. */
+export function ReleaseChecksCard({ release, failed, status }: { readonly release: ReleaseView | null | undefined; readonly failed: boolean; readonly status: ImpoundStatus }) {
   let body: ReactNode;
   if (failed) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Não foi possível consultar a liberação agora.</p>;
   else if (release === undefined) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Carregando…</p>;
-  else if (release === null) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>A liberação ainda não foi aberta. A lista do que falta aparece quando ela começa.</p>;
+  else if (release === null) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>{noReleaseText(status)}</p>;
   else if (release.checks.length === 0) body = <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>A liberação está aberta e o servidor não devolveu nenhuma conferência.</p>;
   else {
     body = (
@@ -212,7 +221,7 @@ export function ProcessoDossieViewA({ process, header, banners, sections, releas
       {sections.checklist}
       {sections.fsm}
       {sections.debts}
-      <ReleaseChecksCard release={release} failed={releaseFailed} />
+      <ReleaseChecksCard release={release} failed={releaseFailed} status={process.status} />
       {sections.release}
       {sections.auction}
     </div>

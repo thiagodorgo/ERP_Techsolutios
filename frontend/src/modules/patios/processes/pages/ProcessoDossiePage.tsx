@@ -365,6 +365,7 @@ export function ProcessoDossiePage() {
             process={process}
             activeHold={activeHold}
             hasCharge={(statement?.lines.length ?? 0) > 0}
+            returnProcessId={deriveReturnProcess(events, process.id)}
             context={context}
             onDone={() => {
               void reload();

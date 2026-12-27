@@ -318,3 +318,47 @@ test("B-LEG-M01-05c: anulação e reentrada mandam client_action_id UUID estáve
     }
   });
 });
+
+const LINKED = event(5, { newProcessId: NEW_PROCESS_ID, reason: "NEW_REMOVAL" });
+
+test("P-FICHA-REENTRAR-COM-RETORNO: com retorno aberto, a ficha leva ao retorno em vez de oferecer outra reentrada", async (t) => {
+  for (const appearance of ["A", "B", "C"] as const) {
+    await t.test(`aparência ${appearance}`, async () => {
+      seed(REENTER);
+      resetNet({ status: "TRANSFERRED_OUT", statusLabel: "Transferido", events: [LINKED] });
+      const view = await mount({ appearance });
+      try {
+        const panel = atosPanel(view.container)!;
+        assert.equal(byAria(view.container, "Reentrar no pátio"), undefined, "o servidor recusaria: o botão não aparece");
+        const link = elements(panel, (el) => el.getAttribute("data-acao") === "abrir-processo-de-retorno")[0];
+        assert.equal(link?.getAttribute("href"), `/patios/processos/${NEW_PROCESS_ID}`);
+        assert.match(text(panel), /Este veículo já voltou depois desta saída\. Abrir o processo de retorno/);
+      } finally {
+        await view.unmount();
+      }
+    });
+  }
+});
+
+test("P-FICHA-REENTRAR-COM-RETORNO: sem liberação em curso, o quadro diz se ela não começou ou já terminou", async () => {
+  const cases = [
+    ["ACTIVE_CUSTODY", /A liberação ainda não foi aberta\./, /concluída|terminou/],
+    ["RELEASED", /A liberação foi concluída\. Não há requisito pendente\./, /ainda não foi aberta/],
+    ["RELEASED_BY_COURT", /Não há liberação em andamento: a custódia deste processo já terminou\./, /ainda não foi aberta/],
+  ] as const;
+  for (const appearance of ["A", "C"] as const) {
+    for (const [status, wanted, refused] of cases) {
+      seed(["impound:read"]);
+      resetNet({ status, statusLabel: null });
+      const view = await mount({ appearance });
+      try {
+        const box = elements(view.container, (el) => el.getAttribute("data-secao") === "falta-liberar")[0];
+        assert.ok(box, `${appearance}/${status}: quadro da liberação`);
+        assert.match(text(box), wanted, `${appearance}/${status}`);
+        assert.doesNotMatch(text(box), refused, `${appearance}/${status}`);
+      } finally {
+        await view.unmount();
+      }
+    }
+  }
+});

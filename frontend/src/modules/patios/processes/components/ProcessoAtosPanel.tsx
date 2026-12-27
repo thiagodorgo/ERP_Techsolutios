@@ -1,7 +1,7 @@
 import { Ban, Lock, LogIn, Unlock, type LucideIcon } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { Alert, Button, Card } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -250,6 +250,7 @@ export function ProcessoAtosPanel({
   process,
   activeHold,
   hasCharge = false,
+  returnProcessId = null,
   context,
   onDone,
 }: {
@@ -257,6 +258,8 @@ export function ProcessoAtosPanel({
   readonly activeHold: ActiveHold | null;
   /** Há cobrança lançada, pela conta que a ficha já lê. Zerá-la exige também a permissão de lançar ajuste. */
   readonly hasCharge?: boolean;
+  /** O processo em que este veículo voltou. Com ele, o servidor recusa outra reentrada: o cartão leva ao retorno. */
+  readonly returnProcessId?: string | null;
   readonly context: ProcessesApiContext;
   readonly onDone: () => void;
 }) {
@@ -323,7 +326,17 @@ export function ProcessoAtosPanel({
               />
             </>
           ) : null}
-          {showReentry ? (
+          {showReentry && returnProcessId ? (
+            <ActBox kind="reentry" icon={LogIn} title="Veículo de volta ao pátio" tone="primary">
+              <p style={descStyle}>
+                Este veículo já voltou depois desta saída.{" "}
+                <Link to={`/patios/processos/${encodeURIComponent(returnProcessId)}`} style={{ color: "var(--color-status-info)", textDecoration: "underline" }} data-acao="abrir-processo-de-retorno">
+                  Abrir o processo de retorno
+                </Link>
+              </p>
+            </ActBox>
+          ) : null}
+          {showReentry && !returnProcessId ? (
             <>
               <ActError message={errors.reentry ?? null} />
               <ReentryCard
