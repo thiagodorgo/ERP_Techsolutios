@@ -9045,7 +9045,7 @@ model CashOutRequest {
 model ProviderConnection {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id String @db.Uuid
-  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   kind String
   provider String
   environment String
@@ -9071,7 +9071,7 @@ model ProviderConnectionCredential {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id String @db.Uuid
   connection_id String @db.Uuid
-  connection ProviderConnection @relation(fields: [tenant_id, connection_id], references: [tenant_id, id], onDelete: Restrict)
+  connection ProviderConnection @relation(fields: [tenant_id, connection_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction)
   kind String
   ciphertext Bytes
   iv Bytes

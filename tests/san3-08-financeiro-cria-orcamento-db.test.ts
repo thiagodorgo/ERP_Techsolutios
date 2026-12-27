@@ -246,7 +246,7 @@ if (!connectionString) {
       // ---- (iv) finance-B aprova com o corpo da web e destino; a OS nasce com o destino ----
       await t.test(`${tag} (iv) finance-B aprova com o corpo da web e destino (200) e a OS nasce com o destino`, async () => {
         assert.ok(criados.tarifa, `${tag} sem o orçamento por tarifa do passo (iii)`);
-        const body = buildServiceQuoteApproveBody({ serviceAddress: ORIGEM, destinationAddress: DESTINO, activationMode: "guincho" });
+        const body = buildServiceQuoteApproveBody({ serviceAddress: ORIGEM, destinationAddress: DESTINO, activationMode: "guincho", customerName: "Proprietário de teste", vehiclePlate: "ABC1D23", vehicleModel: "Uno", vehicleColor: "Prata" });
         const r = await post("B", `/api/v1/service-quotes/${criados.tarifa}/approve`, body);
         assert.equal(r.status, 200, `${tag} POST /approve → ${resumo(r)} · corpo=${JSON.stringify(body)}`);
         const workOrderId = r.body.data.workOrderId as string;

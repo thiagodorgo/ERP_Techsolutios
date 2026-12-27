@@ -638,6 +638,8 @@ if (!connectionString) {
     const tenantId = await newTenant(h, tag);
     const userId = await newUser(h, tenantId, `${tag}-titular-gestor`);
     await grantRole(h, tenantId, userId, "manager", ["field_location:send", "field_location:read", "operator_profiles:read", "operator_profiles:update"]);
+    // O cadastro só escreve em quem cabe no alcance gravado de quem age; esta pessoa edita a si mesma e vê a empresa inteira.
+    await h.admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId } });
     const profileId = await newProfile(h, tenantId, userId, true);
     const actor = await actorOf(h, tenantId, userId, "manager");
     return { tenantId, tech: actor, manager: actor, profileId };

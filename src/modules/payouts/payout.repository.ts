@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { carryProfileEntries } from "./payout.service.js";
+import { carryProfileEntries } from "./payout-shares.js";
 import { PayoutError } from "./payout.types.js";
 import type {
   PayoutRecipient,

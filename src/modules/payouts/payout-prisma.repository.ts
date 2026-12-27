@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
-import { carryProfileEntries } from "./payout.service.js";
+import { carryProfileEntries } from "./payout-shares.js";
 import type {
   ActivatePayoutDraftRecord,
   CreateDraftRuleFromProfileRecord,

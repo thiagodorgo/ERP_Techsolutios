@@ -386,7 +386,7 @@ if (!connectionString) {
     assert.equal((await open(manager, keyed(orgA, { vehicle_plate }))).status, 201, "sem pedir o aviso: como hoje");
     for (let n = 0; n < 2; n += 1) {
       const nameless = await open(manager, keyed(orgA, { vehicle_plate: undefined, vehicle_unidentified: true, unidentified_reason: "Placa ilegível", warn_open_process: true }));
-      assert.equal(nameless.status, 201, `sem placa: ${nameless.text}`);
+      assert.deepEqual(reason(nameless), [422, "creation_requirement_missing"], `sem placa não nasce, e o aviso não muda isso: ${nameless.text}`);
     }
 
     const { IMPOUND_STATUSES } = await import("../src/modules/impound/impound.types.js");

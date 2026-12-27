@@ -99,7 +99,7 @@ test("legacy-m01-load-db: M14 materializa a carga M01 no PostgreSQL", async (t) 
     const extra = saved.records.find((row) => row.source_table === "veiculos_adicional" && row.source_key === "81");
     assert.equal((sale?.payload as { ve_status: string }).ve_status, "8");
     assert.deepEqual(extra?.payload, additional[0]);
-    assert.ok(issues("8").some((issue) => issue.reason === "venda_importada_conferir" && issue.state === "open"));
+    assert.ok(issues("8").some((issue) => issue.reason.split(";").includes("venda_importada_conferir") && issue.state === "open"));
   });
 
   await t.test("M01-12b: pátio de outra organização vai à espera", async () => {

@@ -19,6 +19,7 @@ const complete = {
   profileId: "11111111-1111-4111-8111-111111111111",
   originAuthority: "Autoridade Municipal",
   yardId: "22222222-2222-4222-8222-222222222222",
+  ownerName: "Proprietário Sintético",
   vehiclePlate: "ABC1D23",
   vehicleTypeId: "55555555-5555-4555-8555-555555555555",
   vehicleBrand: "Fabricante",

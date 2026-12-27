@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
+
 import {
   assertYardExitAcknowledgement,
   ChecklistService,
@@ -19,7 +23,7 @@ import {
   resetChargeRuntimeForTests,
 } from "../src/modules/charging/charge.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
-import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { createMemoryImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
@@ -123,9 +127,17 @@ async function createExitHarness(options?: {
   resetChecklistRuntimeForTests();
   resetImpoundChecklistLinkRuntimeForTests();
   const actor = checklistActor(options?.tenantId);
+  const processId = options?.processId ?? randomUUID();
   const links = getMemoryImpoundChecklistLinkRepositoryForTests();
   const yard = createMemoryImpoundChecklistLinkService();
-  const checklists = new ChecklistService(getMemoryChecklistRepositoryForTests(), undefined, async () => yard);
+  const checklists = new ChecklistService(
+    getMemoryChecklistRepositoryForTests(),
+    undefined,
+    async () => yard,
+    undefined,
+    getMemoryUserAccessScopeStoreForTests(),
+    createMemoryImpoundService(),
+  );
 
   const draft = await checklists.createTemplate(actor, {
     name: `Vistoria CAR ${randomUUID()}`,
@@ -136,13 +148,17 @@ async function createExitHarness(options?: {
       { componentKey: "vi_assinatura_responsavel", type: "signature", label: "Assinatura de quem retira", required: false, config: { signatureRole: "responsible" }, validationRules: {}, visibilityRules: {} },
     ],
   });
-  const template = await checklists.publishTemplate(actor, draft.id);
+  const template = await checklists.publishTemplate(actor, draft.id, undefined, regraSemEfeito());
   const estado = template.components.find((component) => component.componentKey === "estado");
   const signatureComponent = template.components.find((component) => component.componentKey === "vi_assinatura_responsavel");
   assert.ok(estado && signatureComponent, "modelo com estado e assinatura responsible");
 
-  const processId = options?.processId ?? randomUUID();
+  // O registro do vínculo semeia o processo do zero, em custódia ativa; quando o cenário já tem o processo real
+  // (liberação aberta), ele volta como estava.
+  const impound = getMemoryImpoundRepositoryForTests();
+  const existing = await impound.findProcessById(actor.tenantId, processId);
   links.registerYardProcessForTests(actor.tenantId, processId, "CAR", { hasServiceOrder: false });
+  if (existing) impound.seedProcessForTests(existing);
   links.registerYardTemplateForTests(actor.tenantId, "CAR", "custody_yard", template.id);
   links.registerYardTemplateForTests(actor.tenantId, "CAR", "custody_exit", template.id);
 
@@ -691,7 +707,7 @@ async function createReleaseScenario(): Promise<ReleaseScenario> {
 
   const release = createMemoryReleaseService();
   const charge = createMemoryChargeService();
-  const started = await release.start(who, process.id, { recipient_name: "Quem Retira" });
+  const started = await release.start(who, process.id, recipientForStart);
   await release.setRecipient(who, process.id, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   return { tenantId, who, processId: process.id, profileId, release, charge, releaseId: started.release.id, releaseCreatedAt: started.release.createdAt };
 }

@@ -11,6 +11,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { compileM01StatusMap, M01_STATUS_CSV_HEADER, parseM01Delimited } from "../src/modules/legacy-import/contracts/m01-load-contract.js";
 import { applyLegacyM01Projection } from "../src/modules/legacy-import/importers/m01-projection.import.js";
+import { applyLegacySaleTx } from "../src/modules/legacy-import/importers/m06-legacy-sale.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
@@ -103,7 +104,7 @@ async function fixture(t: TestContext, rows: Record<string, unknown>[] = [{}]) {
     yardMap: new Map([["P1", yard.id]]), branchMap: new Map([["E1", branch.id]]),
     originAuthorityMap: new Map([["O1", "Órgão de teste"]]), profileByYardMap: new Map([["P1", profile.id]]),
     excludedSignals: new Map([["3", []]]), testYardKeys: new Set(),
-  }, lease);
+  }, lease, applyLegacySaleTx);
   const process = () => db.impoundProcess.findFirstOrThrow({ where });
   const token = async () => {
     const { signAccessToken } = await import("../src/modules/auth/index.js");

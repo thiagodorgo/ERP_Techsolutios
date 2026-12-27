@@ -166,6 +166,8 @@ export interface AuctionEventRepository {
   hasActiveLot(tenantId: string, processId: string): Promise<boolean>;
   // P-ISOLAMENTO-LOTE: o processo pertence ao tenant do ator? (addLot avulso: cross-tenant responde 404, não 422)
   processExists(tenantId: string, processId: string): Promise<boolean>;
+  // Veículo em remoção entre pátios: 409 yard_transfer_in_transit. A inclusão avulsa confere antes da elegibilidade.
+  assertNoOpenYardTransfer(tenantId: string, processId: string): Promise<void>;
   summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean, scope: EffectiveUserAccessScope): Promise<AuctionEventSummary>;
   publishByEvent(tenantId: string, eventId: string, actorId: string, expectedVersion: number, edictOn: Date): Promise<AuctionEventRecord>;
   publish(tenantId: string, eventId: string, actorId: string, publishedAt: Date): Promise<void>;
@@ -284,6 +286,10 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
 
   async hasActiveLot(tenantId: string, processId: string): Promise<boolean> {
     return this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED" && !row.withdrawnAt);
+  }
+
+  assertNoOpenYardTransfer(tenantId: string, processId: string): Promise<void> {
+    return this.assertTransferClear(tenantId, processId);
   }
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {

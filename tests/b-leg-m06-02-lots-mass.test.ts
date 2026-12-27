@@ -1,4 +1,5 @@
 // B-LEG-M06-02 (fatia 02a, VOLTA do PR #876) — G-01 (tarifa ausente) e G-02 (alçada de projeção no lote)
+import { LEITOR_DA_EMPRESA_INTEIRA } from "./helpers/whole-company-access.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -40,7 +41,7 @@ async function eventOf(repo: InMemoryAuctionEventRepository, branchId: string | 
 }
 
 function serviceOf(repo: InMemoryAuctionEventRepository, candidates: AuctionEligibilityCandidateData[], port: AuctionEventBalanceSnapshotPort) {
-  return new AuctionEventService(repo, undefined, async () => candidates, port);
+  return new AuctionEventService(repo, LEITOR_DA_EMPRESA_INTEIRA, async () => candidates, port);
 }
 
 const okPort: AuctionEventBalanceSnapshotPort = async () => ({ projectionBalance: "987.65", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" });

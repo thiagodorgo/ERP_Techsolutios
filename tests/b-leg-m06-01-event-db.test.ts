@@ -391,8 +391,8 @@ test("T-03 -db: linked published edict publishes event in the same transaction",
 test("T-05 -db: RLS and tenant predicate hide two foreign tenants", async () => {
   const { service, createTenant, seedProcess, seedUser } = await fixture();
   const ids = await Promise.all([createTenant(), createTenant(), createTenant()]);
-  const actorId = await seedUser(ids[0]);
-  const actors = ids.map((tenantId, index) => ({ tenantId, userId: index === 0 ? actorId : randomUUID(), roles: ["tenant_admin"], permissions: [] } as const));
+  const userIds = await Promise.all(ids.map((tenantId) => seedUser(tenantId)));
+  const actors = ids.map((tenantId, index) => ({ tenantId, userId: userIds[index], roles: ["tenant_admin"], permissions: [] } as const));
   const created = await service.create(actors[0], { name: "Privado", auction_on: "2099-12-20", client_action_id: randomUUID(), tenant_id: ids[1] });
   const processA = await seedProcess(ids[0]);
   await service.addLot(actors[0], created.event.id, { process_id: processA });

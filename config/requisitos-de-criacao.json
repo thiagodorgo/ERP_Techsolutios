@@ -44,12 +44,14 @@
     "email": "E-mail",
     "effective_from": "Início da vigência",
     "event_id": "Evento",
+    "environment": "Ambiente",
     "external_device_key": "Identificador do rastreador",
     "financial_account_id": "Conta financeira",
     "full_name": "Nome completo",
     "good_for_date": "Bom para",
     "instance_key": "Instância do rastreador",
     "kind": "Tipo",
+    "label": "Nome da conexão",
     "leader_user_id": "Líder",
     "model": "Modelo",
     "month": "Mês",
@@ -64,6 +66,7 @@
     "valid_from": "Início da vigência",
     "service_scope": "Escopo de serviços",
     "price": "Preço",
+    "provider": "Provedor",
     "published_at": "Data de publicação",
     "pricing_mode": "Modalidade de preço",
     "is_vehicle_service": "É serviço de veículo?",
@@ -110,6 +113,18 @@
     "timezone": "Fuso horário"
   },
   "cadastros": {
+    "providerConnection": {
+      "classe": "CADASTRO",
+      "exige": ["kind", "provider", "environment", "label"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-connections.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f1-service.test.ts",
+      "rotas": ["POST /api/v1/provider-connections"],
+      "falta": null
+    },
     "commissionPolicy": {
       "classe": "CADASTRO",
       "exige": ["name", "scope", "vertical", "effective_from"],
@@ -1415,6 +1430,58 @@
     }
   },
   "internos": {
+    "impoundPresentationCorrection": {
+      "classe": "INTERNO",
+      "exige": ["reason", "expectedVersion"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.presentation.service.ts",
+        "funcao": "correct"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m05-08a-permissions.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/presentations/:presentationId/corrections"],
+      "falta": null,
+      "motivo": "Corrige uma apresentação existente, com motivo e versão esperada, sem abrir outro cadastro de apresentação."
+    },
+    "impoundPresentationNotification": {
+      "classe": "INTERNO",
+      "exige": ["notificationId", "occurredAt"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound/impound.presentation.service.ts",
+        "funcao": "notify"
+      },
+      "tela": null,
+      "teste": "tests/b-rap-reparo-reapresentacao-db.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/presentations/:presentationId/notify"],
+      "falta": null,
+      "motivo": "Emite o aviso vinculado a uma apresentação existente e registra a data do ato."
+    },
+    "legacyM10ParityReport": {
+      "classe": "INTERNO",
+      "exige": ["batchId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/reconciliation-m10-parity.service.ts",
+        "funcao": "generate"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m10-05a-reconciliation-db.test.ts",
+      "rotas": ["POST /api/v1/legacy-import/batches/:batchId/reconciliation/m10"],
+      "falta": null,
+      "motivo": "Gera um relatório de conferência de um lote de importação já existente, a partir dos dados desse lote."
+    },
+    "providerConnectionCredential": {
+      "classe": "INTERNO",
+      "exige": ["connectionId", "kind", "value"],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-store.ts",
+        "funcao": "rotate"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f1-connections-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "A configuração da credencial grava uma versão cifrada vinculada à conexão existente, sem criar outro cadastro de conexão."
+    },
     "role": {
       "classe": "INTERNO", "door": "internal", "exige": ["key", "name", "scope"],
       "conferidoEm": null, "tela": null, "teste": "tests/registros-internos-guard.test.ts", "rotas": [], "falta": null,

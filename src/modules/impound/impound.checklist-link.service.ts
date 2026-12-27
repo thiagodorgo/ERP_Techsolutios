@@ -699,15 +699,19 @@ export class ImpoundChecklistLinkService {
   }
 }
 
-const memoryRepository = new InMemoryImpoundChecklistLinkRepository();
+// Criado no primeiro uso: o repositório e este serviço se importam em ciclo, e a classe pode ainda não existir na carga.
+let memoryRepositoryInstance: InMemoryImpoundChecklistLinkRepository | undefined;
+function memoryRepository(): InMemoryImpoundChecklistLinkRepository {
+  return (memoryRepositoryInstance ??= new InMemoryImpoundChecklistLinkRepository());
+}
 let defaultServicePromise: Promise<ImpoundChecklistLinkService> | undefined;
 
 export function createMemoryImpoundChecklistLinkService(): ImpoundChecklistLinkService {
-  return new ImpoundChecklistLinkService(memoryRepository);
+  return new ImpoundChecklistLinkService(memoryRepository());
 }
 
 export function getMemoryImpoundChecklistLinkRepositoryForTests(): InMemoryImpoundChecklistLinkRepository {
-  return memoryRepository;
+  return memoryRepository();
 }
 
 export async function createDefaultImpoundChecklistLinkService(): Promise<ImpoundChecklistLinkService> {
@@ -719,7 +723,7 @@ export async function createDefaultImpoundChecklistLinkService(): Promise<Impoun
 }
 
 export function resetImpoundChecklistLinkRuntimeForTests(): void {
-  memoryRepository.reset();
+  memoryRepository().reset();
   defaultServicePromise = undefined;
 }
 

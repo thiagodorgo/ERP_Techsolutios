@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { createPrismaClient } from "../src/database/pg-connection.js";
+
 const sql = readFileSync(new URL("../prisma/migrations/20261215220000_add_work_order_request_contact/migration.sql", import.meta.url), "utf8");
 
 test("[CA-12] migração preserva chamado antigo e grava os novos campos", async () => {
   assert.match(sql, /^BEGIN;[\s\S]*COMMIT;\s*$/);
   assert.doesNotMatch(sql, /\b(?:DROP|UPDATE|DELETE|TRUNCATE)\b/i);
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório");
-  const { PrismaPg } = await import("@prisma/adapter-pg");
-  const { PrismaClient } = await import("@prisma/client");
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
+  const db = createPrismaClient(process.env.DATABASE_URL);
   try {
     await db.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('CREATE TEMP TABLE work_orders (id integer PRIMARY KEY) ON COMMIT DROP');

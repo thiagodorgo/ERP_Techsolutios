@@ -112,6 +112,12 @@ if (!connectionString) {
       `Usuário ${tag}`,
       `b-grave-loc-${tag}-${randomUUID().slice(0, 8)}@example.com`,
     );
+    // O cadastro do operador só atende quem alcança o alvo: aqui, a organização inteira.
+    await h.admin.$executeRawUnsafe(
+      `INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'ORGANIZATION', $2::uuid, $2::uuid)`,
+      tenantId,
+      rows[0]!.id,
+    );
     return rows[0]!.id;
   }
 
@@ -215,6 +221,7 @@ if (!connectionString) {
         "DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)",
         "DELETE FROM user_role_assignments WHERE tenant_id = $1::uuid",
         "DELETE FROM roles WHERE tenant_id = $1::uuid",
+        "DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid",
         "DELETE FROM users WHERE tenant_id = $1::uuid",
         "DELETE FROM tenants WHERE id = $1::uuid",
       ]) {

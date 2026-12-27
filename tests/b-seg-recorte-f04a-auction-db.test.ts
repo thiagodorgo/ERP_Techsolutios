@@ -1,3 +1,4 @@
+import "./fixtures/legacy-m01/prisma-mode.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo, Server } from "node:net";

@@ -1342,7 +1342,7 @@ test("smoke renderiza /login, W02A, W03, runtime e Platform Console", async () =
   assert.match(loginHtml, /Acesse sua organização/);
   assert.match(protectedHtml, /Checklists Operacionais/);
   assert.match(protectedHtml, /Ordens de Serviço/);
-  assert.match(protectedHtml, /Nova OS/);
+  assert.match(protectedHtml, /Inserir chamado/);
   assert.match(protectedHtml, /Mapa Operacional/);
   // Diretiva do dono (2026-08-06): os chips passivos do topo-esquerdo SAÍRAM ("é para sair/excluir").
   // O rótulo de tempo real vivia neles; a tela agora só mostra aviso quando há estado REAL (erro

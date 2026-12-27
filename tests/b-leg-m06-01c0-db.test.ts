@@ -1,5 +1,6 @@
 import "dotenv/config";
 
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -214,6 +215,9 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
   const yardB = await createYard(tenantA, branchB);
   await createBranch(tenantB, "Filial B");
   await restrictToBranch(tenantA, actorUserId, branchA);
+  // Incluir lote é de quem vê a organização inteira; o ator medido segue restrito à filial A.
+  const quemInclui = { ...actorA, userId: await createActorUser(tenantA) };
+  await concederEmpresaInteira(admin, tenantA, quemInclui.userId);
 
   const eventPlans: Array<{ name: string; auctionOn: string; classification: string | null; branchId: string | null; status: string }> = [
     { name: "Rascunho futuro A", auctionOn: addDays(today, 5), classification: "CONSERVED", branchId: branchA, status: "DRAFT" },
@@ -244,7 +248,7 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
     const host = seeded.get(hostName)!;
     for (let i = 0; i < lotCount; i += 1) {
       const processId = await seedAptProcess(tenantA, "ACTIVE_CUSTODY", yardA, branchA);
-      await auctionService.addLot(actorA, host.id, { process_id: processId });
+      await auctionService.addLot(quemInclui, host.id, { process_id: processId });
     }
     host.lots = lotCount;
   }
@@ -254,7 +258,7 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
   for (const status of ["AUCTION_ELIGIBLE", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED"]) await seedProcess(tenantA, status, yardB);
 
   const eligibleWithLotA = await seedAptProcess(tenantA, "AUCTION_ELIGIBLE", yardA, branchA);
-  await auctionService.addLot(actorA, seeded.get("Rascunho futuro A")!.id, { process_id: eligibleWithLotA });
+  await auctionService.addLot(quemInclui, seeded.get("Rascunho futuro A")!.id, { process_id: eligibleWithLotA });
 
   const summary = await auctionService.summary(actorA, { month: today.slice(0, 7) });
   assert.equal(summary.active, 5);
@@ -315,7 +319,7 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
     branch_id: branchA,
     client_action_id: randomUUID(),
   });
-  await auctionService.addLot(actorA, raceHost.event.id, { process_id: await seedAptProcess(tenantA, "ACTIVE_CUSTODY", yardA, branchA) });
+  await auctionService.addLot(quemInclui, raceHost.event.id, { process_id: await seedAptProcess(tenantA, "ACTIVE_CUSTODY", yardA, branchA) });
   const race = await Promise.allSettled([
     auctionService.publish(actorA, raceHost.event.id, { expectedVersion: 1, edict_on: addDays(today, 20) }),
     auctionService.publish(actorA, raceHost.event.id, { expectedVersion: 1, edict_on: addDays(today, 20) }),

@@ -20,7 +20,8 @@ test("legacy-m01-reconciliation-db: T-07 dupla execução e divergência de orig
   const first = await input.run();
   const saved = await readLoad(h, a);
   const { report } = reconcile(a, input, saved);
-  assert.deepEqual([saved.custody, saved.charges, saved.outbox], [0, 0, 0]);
+  // B-LEG-M06-08: a venda importada do veículo 8 grava um evento de custódia (SALE); cobrança e saída externa seguem em zero.
+  assert.deepEqual([saved.custody, saved.charges, saved.outbox], [1, 0, 0]);
   const repeated = await input.run();
   const after = await readLoad(h, a);
   assert.equal(repeated.id, first.id);

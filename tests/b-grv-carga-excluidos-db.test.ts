@@ -17,6 +17,7 @@ import { compileM01StatusMap, M01_STATUS_CSV_HEADER, parseM01Delimited } from ".
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import * as projection from "../src/modules/legacy-import/importers/m01-projection.js";
 import { applyLegacyM01Projection, setLegacyM01ProjectionFailpointForTests } from "../src/modules/legacy-import/importers/m01-projection.import.js";
+import { applyLegacySaleTx } from "../src/modules/legacy-import/importers/m06-legacy-sale.js";
 import { LEGACY_M02_TABLE_SPECS } from "../src/modules/legacy-import/importers/m02.js";
 import { applyLegacyM02Inspections } from "../src/modules/legacy-import/importers/m02.import.js";
 import { createPrismaM08PeopleTarget } from "../src/modules/legacy-import/importers/m08-prisma.target.js";
@@ -614,7 +615,7 @@ async function createWorld(label: string) {
   const [yard1, yard2] = [await yard("Pátio 1"), await yard("Pátio 2")];
   const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: `Perfil ${suffix}`, scope: "PUBLIC_AGREEMENT" } });
   const role = await createEphemeralRole(db, connectionString!);
-  const repository = new PrismaLegacyImportRepository(role.client as PrismaClient);
+  const repository = new PrismaLegacyImportRepository(role.client as PrismaClient, undefined, undefined, undefined, applyLegacySaleTx);
   const newBatch = async () => {
     const created = await db.legacyImportBatch.create({ data: {
       tenant_id: tenantId, source_snapshot: suffix, extractor_version: "v1", transformer_version: "v1", dictionary_version: "v1", scope: "archive",
@@ -649,7 +650,7 @@ async function createWorld(label: string) {
     async project(signals: Signals, target: { readonly id: string } = batch, client = role.client as PrismaClient) {
       const lease = await repository.acquireLeaseForBatch(tenantId, target.id);
       try {
-        return await applyLegacyM01Projection(client, tenantId, { ...source, ...signals, sourceSystem: SOURCE_SYSTEM, importBatchId: target.id, cutoverDate: CUTOVER }, lease);
+        return await applyLegacyM01Projection(client, tenantId, { ...source, ...signals, sourceSystem: SOURCE_SYSTEM, importBatchId: target.id, cutoverDate: CUTOVER }, lease, applyLegacySaleTx);
       } finally {
         await db.legacyImportTenantLease.deleteMany({ where });
       }
@@ -714,6 +715,7 @@ async function createWorld(label: string) {
       await db.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.custodyEvent.deleteMany({ where });
+        await tx.auctionAttempt.deleteMany({ where });
       });
       await db.impoundProcess.deleteMany({ where });
       await db.legacyImportBatch.deleteMany({ where });

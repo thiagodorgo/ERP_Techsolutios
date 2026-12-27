@@ -20,7 +20,9 @@ import { resetImpoundRuntimeForTests } from "../src/modules/impound/impound.serv
 import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import { resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { LEITOR_DA_EMPRESA_INTEIRA } from "./helpers/whole-company-access.js";
 import { auctionReferenceInstant, isAuctionDeadlineReached } from "../src/modules/auction/auction.eligibility.js";
+import type { PersistedUserAccessScope, UserAccessScopeReader } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { AuctionError, type AuctionActorContext, type AuctionEventFields } from "../src/modules/auction/auction.types.js";
 
 const MS_PER_DAY = 86_400_000;
@@ -92,7 +94,7 @@ async function makeEventService(
   const r = repo ?? makeLocalEventRepo();
   return { svc: new AuctionEventService(
     r,
-    undefined,
+    LEITOR_DA_EMPRESA_INTEIRA,
     makeEligibilityCandidatesPort(candidates),
     balancePort ?? makeBalanceSnapshotPort(),
   ), repo: r };
@@ -478,4 +480,46 @@ test("B-LEG-M06-02 T-18: no_current_tariff aparece como reason no eligible", asy
   assert.equal(single.items[0].eligible, false);
   assert.deepEqual(single.items[0].reasons, ["no_current_tariff"]);
   assert.equal(single.items[0].balance, undefined);
+});
+
+// As portas de elegibilidade não têm recorte de pátio: sem alcance da organização inteira, nada é lido nem gravado.
+test("alcance: só quem vê a organização inteira lista aptos e inclui lote; o resto é recusado sem consulta nem escrita", async () => {
+  resetAll();
+  const repo = makeLocalEventRepo();
+  const event = await createEvent(repo, todayPlusDays(1));
+  const alvo = makeCandidate();
+  let consultas = 0;
+  const candidatos: AuctionEligibilityCandidatesPort = async () => { consultas += 1; return [alvo]; };
+  const saldo: AuctionEventBalanceSnapshotPort = async () => { consultas += 1; return { projectionBalance: "180.00", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" }; };
+  const lerEvento = repo.getEventForEligible.bind(repo);
+  repo.getEventForEligible = async (...args) => { consultas += 1; return lerEvento(...args); };
+  const leitor = (linhas: readonly PersistedUserAccessScope[]) => ({ listByUserForTenant: async () => linhas });
+  const servico = (reader?: UserAccessScopeReader) => new AuctionEventService(repo, reader, candidatos, saldo);
+  const portas = (svc: AuctionEventService) => [
+    () => svc.listEligible(ACTOR, event.id, { offset: 0, limit: 50 }),
+    () => svc.addLots(ACTOR, event.id, { process_ids: [alvo.processId] }),
+    () => svc.addLot(ACTOR, event.id, { process_id: alvo.processId }),
+  ];
+  const recusas: ReadonlyArray<readonly [string, UserAccessScopeReader | undefined, number, string]> = [
+    ["sem leitor", undefined, 503, "scope_reader_unavailable"],
+    ["sem alcance gravado", leitor([]), 404, "event_not_found"],
+    ["só um pátio", leitor([{ scope_type: "YARD", yard_id: randomUUID() }]), 404, "event_not_found"],
+    ["só uma filial", leitor([{ scope_type: "BRANCH", branch_id: randomUUID() }]), 404, "event_not_found"],
+  ];
+  for (const [nome, reader, status, reason] of recusas) {
+    for (const [indice, porta] of portas(servico(reader)).entries()) {
+      await assert.rejects(porta, (error: unknown) => {
+        assert.ok(error instanceof AuctionError, `${nome}, porta ${indice}`);
+        assert.deepEqual([error.statusCode, error.reason], [status, reason], `${nome}, porta ${indice}`);
+        return true;
+      }, `${nome}, porta ${indice}`);
+    }
+  }
+  assert.equal(consultas, 0, "nenhuma consulta antes da recusa");
+  assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0, "nenhum lote gravado");
+
+  const inteira = servico(LEITOR_DA_EMPRESA_INTEIRA);
+  assert.equal((await inteira.listEligible(ACTOR, event.id, { offset: 0, limit: 50 })).total, 1);
+  assert.equal((await inteira.addLots(ACTOR, event.id, { process_ids: [alvo.processId] })).created_count, 1);
+  assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 1);
 });

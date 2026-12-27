@@ -1,7 +1,4 @@
 {
-  "GET /api/v1/provider-connections": {
-    "classe": "SEM-DADO-DE-OS"
-  },
   "GET /api/v1/approvals/:approvalId": {
     "classe": "OS·LEITURA-ESCOPO",
     "marcador": "canario:MOTCANX"
@@ -931,6 +928,9 @@
   "GET /api/v1/professional-statements/:groupId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/provider-connections": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/provider-vehicles": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1316,6 +1316,14 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/platform · (anônima)": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/provider-connections · (anônima)": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/provider-connections · tenantContextMiddleware": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },

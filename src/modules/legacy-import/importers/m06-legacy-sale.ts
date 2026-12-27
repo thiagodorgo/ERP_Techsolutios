@@ -1,8 +1,11 @@
 import type { Prisma } from "@prisma/client";
 
+// B-LEG-M06-08 — gravação da venda que já existia no sistema antigo. Fica FORA do grafo do importador: a carga só conhece a
+// porta `LegacySaleWriter` (B-LEG-M14-05 C2/C4) e quem compõe passa `applyLegacySaleTx`.
 import { PrismaImpoundRepository } from "../../impound/impound-prisma.repository.js";
 import { composeM01SourceInstant, parseM01LegacyDate } from "../contracts/m01-load-contract.js";
 import { decimalToCents } from "../legacy-row.transformer.js";
+import type { LegacySaleWriter } from "./m01-projection.import.js";
 import type { LegacyM01ProjectionRecord } from "./m01-projection.js";
 
 function parseLegacySaleAmount(value: unknown): string | null {
@@ -29,13 +32,6 @@ export function buildLegacySaleDraft(record: LegacyM01ProjectionRecord, cutoverD
 }
 
 type SaleDraft = ReturnType<typeof buildLegacySaleDraft>;
-type SaleContext = {
-  tenantId: string;
-  actorUserId: string;
-  sourceSystem: string;
-  cutoverDate: string;
-  draft: SaleDraft;
-};
 
 function buildLegacySaleData(draft: SaleDraft, tenantId: string, processId: string, actorUserId: string) {
   return {
@@ -52,11 +48,12 @@ function buildLegacySaleData(draft: SaleDraft, tenantId: string, processId: stri
 
 export async function applyLegacySaleTx(
   tx: Prisma.TransactionClient,
-  context: SaleContext,
-  createProcess: (frozenAt: Date, recordSale: (processId: string) => Promise<void>) => Promise<string>,
-  review: (reason: string) => Promise<void>,
+  context: Parameters<LegacySaleWriter>[1],
+  createProcess: Parameters<LegacySaleWriter>[2],
+  review: Parameters<LegacySaleWriter>[3],
 ): Promise<string> {
-  const { tenantId, actorUserId, sourceSystem, cutoverDate, draft } = context;
+  const { tenantId, actorUserId, sourceSystem, cutoverDate } = context;
+  const draft = buildLegacySaleDraft(context.record, cutoverDate);
   const cutoverAt = new Date(composeM01SourceInstant(cutoverDate, null).instantUtc);
   const frozenAt = draft.soldAt ?? cutoverAt;
   const processId = await createProcess(frozenAt, async (id) => {

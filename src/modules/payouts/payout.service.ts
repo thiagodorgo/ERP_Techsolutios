@@ -14,6 +14,9 @@ import {
   type YardPayoutProfileShare,
   type YardPayoutReceiptMode,
 } from "./payout.types.js";
+import { HUNDRED_PERCENT_SCALED, assertPayoutProfileShares, carryProfileEntries, normalizePercentage, percentageToScaled } from "./payout-shares.js";
+
+export { assertPayoutProfileShares, carryProfileEntries, normalizePercentage, percentageToScaled };
 
 type RecipientInput = {
   readonly yardId: string;
@@ -376,38 +379,6 @@ function requireRuleVigency(value: string | Date | undefined): Date {
   return date;
 }
 
-export function normalizePercentage(value: string): string {
-  if (typeof value !== "string" || !/^(?:0|[1-9]\d{0,2})(?:\.\d{1,6})?$/.test(value)) {
-    throw new PayoutError(422, "invalid_percentage", "Percentage must be an exact decimal from 0 to 100.");
-  }
-  const [whole, fraction = ""] = value.split(".");
-  if (BigInt(whole) > 100n || (whole === "100" && /[1-9]/.test(fraction))) {
-    throw new PayoutError(422, "invalid_percentage", "Percentage must be an exact decimal from 0 to 100.");
-  }
-  return `${whole}.${fraction.padEnd(6, "0")}`;
-}
-
-const HUNDRED_PERCENT_SCALED = 100_000_000n;
-
-export function percentageToScaled(value: string): bigint {
-  const [whole, fraction] = normalizePercentage(value).split(".");
-  return BigInt(whole) * 1_000_000n + BigInt(fraction);
-}
-
-export function assertPayoutProfileShares(shares: readonly Pick<YardPayoutProfileShare, "recipientId" | "percentage">[]): void {
-  if (shares.length === 0) throw new PayoutError(422, "payout_profile_shares_empty", "Perfil de plataforma sem recebedor.");
-  if (new Set(shares.map((share) => share.recipientId)).size !== shares.length) {
-    throw new PayoutError(422, "payout_profile_recipient_repeated", "Recebedor repetido no perfil.");
-  }
-  let sum = 0n;
-  for (const share of shares) {
-    const scaled = percentageToScaled(share.percentage);
-    if (scaled <= 0n) throw new PayoutError(422, "payout_profile_share_not_positive", "Parte do perfil deve ser maior que zero.");
-    sum += scaled;
-  }
-  if (sum !== HUNDRED_PERCENT_SCALED) throw new PayoutError(422, "payout_profile_shares_not_100", "Partes do perfil não somam 100%.");
-}
-
 type ResidualCandidate = { readonly share: YardPayoutProfileShare; readonly scaled: bigint; cents: bigint };
 
 // D-DONO-1812-RESPOSTAS-MANHA, itens 1 e 2: maior parte primeiro; empate pela data de entrada no perfil; depois pela ordem do registro.
@@ -434,29 +405,6 @@ export function allocatePayoutCents(totalCents: bigint, shares: readonly YardPay
   }
   if (remainingCents !== 0n) throw new PayoutError(500, "payout_allocation_residual_left", "Sobra de centavos não distribuída.");
   return candidates.map((candidate) => ({ recipientId: candidate.share.recipientId, cents: candidate.cents }));
-}
-
-export function carryProfileEntries(
-  previousShares: readonly YardPayoutProfileShare[],
-  input: readonly { readonly recipientId: string; readonly percentage: string }[],
-  occurredAt: Date,
-  lastEntrySeq: bigint,
-): YardPayoutProfileShare[] {
-  let nextEntrySeq = lastEntrySeq;
-  return input.map((share) => {
-    const percentage = normalizePercentage(share.percentage);
-    const previous = previousShares.find((candidate) => candidate.recipientId === share.recipientId);
-    if (previous) {
-      return {
-        recipientId: share.recipientId,
-        percentage,
-        enteredProfileAt: previous.enteredProfileAt,
-        entrySeq: previous.entrySeq,
-      };
-    }
-    nextEntrySeq += 1n;
-    return { recipientId: share.recipientId, percentage, enteredProfileAt: occurredAt, entrySeq: nextEntrySeq };
-  });
 }
 
 function parseScope(value: string): PayoutRuleScope {

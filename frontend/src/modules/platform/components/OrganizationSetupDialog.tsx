@@ -26,6 +26,9 @@ function editableProfile(value: PlatformBillingProfileInput): PlatformBillingPro
   };
 }
 
+/** O perfil em edição sabe de qual organização é: a chave do campo de CEP sai dele. Não vai ao servidor. */
+type OwnedProfile = PlatformBillingProfileInput & { readonly ownerId: string };
+
 type Props = {
   readonly organization: PlatformOrganization;
   readonly item: "plan" | "profile";
@@ -39,7 +42,7 @@ export function OrganizationSetupDialog({ organization, item, onClose, onChanged
   const [planCode, setPlanCode] = useState("");
   const [planRead, setPlanRead] = useState<PlanRead>("loading");
   const cepFill = useCepFill();
-  const [profile, setProfile] = useState<PlatformBillingProfileInput | null>(null);
+  const [profile, setProfile] = useState<OwnedProfile | null>(null);
   const [profileRead, setProfileRead] = useState<ProfileRead>("loading");
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -65,7 +68,7 @@ export function OrganizationSetupDialog({ organization, item, onClose, onChanged
     try {
       const value = await getPlatformBillingProfile(organization.id);
       if (cycle !== profileGeneration.current) return;
-      setProfile(editableProfile(value));
+      setProfile({ ...editableProfile(value), ownerId: organization.id });
       setProfileRead("ready");
     } catch (error) {
       if (cycle !== profileGeneration.current) return;
@@ -116,8 +119,9 @@ export function OrganizationSetupDialog({ organization, item, onClose, onChanged
     setSending(true);
     setNotice(null);
     try {
-      const saved = await putPlatformBillingProfile(organization.id, profile);
-      setProfile(editableProfile(saved));
+      const { ownerId: _ownerId, ...input } = profile;
+      const saved = await putPlatformBillingProfile(organization.id, input);
+      setProfile({ ...editableProfile(saved), ownerId: organization.id });
       setProfileRead("ready");
       setNotice(saved.complete ? "Dados da empresa salvos." : "Dados da empresa salvos. Ainda faltam campos para concluir o cadastro.");
       await onChangedRef.current();
@@ -195,7 +199,7 @@ export function OrganizationSetupDialog({ organization, item, onClose, onChanged
           <label className="ui-field"><span>Razão social</span><input className="ui-input" value={profile.legalName ?? ""} onChange={(event) => updateProfile({ legalName: event.currentTarget.value || null })} /></label>
           <label className="ui-field"><span>Documento</span><input className="ui-input" value={profile.document ?? ""} onChange={(event) => updateProfile({ document: event.currentTarget.value || null })} /></label>
           <label className="ui-field"><span>E-mail de cobrança</span><input className="ui-input" value={profile.email ?? ""} onChange={(event) => updateProfile({ email: event.currentTarget.value || null })} /></label>
-          <CepField label="CEP" context={{}} value={profile.address.postalCode ?? ""} onValueChange={(next) => updateAddress("postalCode", next)} focusId="organization-address-number" onFound={(found) => {
+          <CepField key={profile.ownerId} label="CEP" context={{}} value={profile.address.postalCode ?? ""} onValueChange={(next) => updateAddress("postalCode", next)} focusId="organization-address-number" onFound={(found) => {
             updateAddress("street", cepFill("street", profile.address.street ?? "", found.logradouro));
             updateAddress("district", cepFill("district", profile.address.district ?? "", found.bairro));
             updateAddress("city", cepFill("city", profile.address.city ?? "", found.cidade));

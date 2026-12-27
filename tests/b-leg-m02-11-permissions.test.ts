@@ -25,6 +25,7 @@ import { createImpoundRouter } from "../src/modules/impound/impound.routes.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { getMemoryPresentationRepositoryForTests, resetPresentationRuntimeForTests } from "../src/modules/impound/impound.presentation.service.js";
 import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
+import { presentationAct } from "./helpers/presentation-proof.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
 const KEYS = ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"] as const satisfies readonly Permission[];
@@ -107,7 +108,7 @@ test("B-LEG-M02-11 T-11A-15: complemento baixa pela chave canônica e operadores
   const made = await call("POST", base(s.processId), headersFor(s.tenantId, "manager"), {});
   assert.equal(made.status, 201, "preparo da apresentação");
   const id = made.json.data?.id ?? made.json.id;
-  const ok = await call("POST", `${base(s.processId)}/${id}/complete`, headersFor(s.tenantId, "legacy_complement_notify_presentations"), {});
+  const ok = await call("POST", `${base(s.processId)}/${id}/complete`, headersFor(s.tenantId, "legacy_complement_notify_presentations"), await presentationAct(s.tenantId, id));
   assert.equal(ok.status, 200, `complemento completa via presentation:manage -> ${JSON.stringify(ok.json)}`);
 
   for (const role of ["legacy_yard_operator", "legacy_release_operator"] as const) {
@@ -164,11 +165,11 @@ test("B-LEG-M02-11 T-11A-20: tenant_admin recebe as quatro por lista explícita;
   const created = await call("POST", base(ta.processId), headersFor(ta.tenantId, "tenant_admin"), {});
   assert.equal(created.status, 201, `tenant_admin criação -> ${JSON.stringify(created.json)}`);
   const pid = created.json.data?.id ?? created.json.id;
-  assert.equal((await call("POST", `${base(ta.processId)}/${pid}/complete`, headersFor(ta.tenantId, "tenant_admin"), {})).status, 200, "tenant_admin completa (presentation:manage)");
+  assert.equal((await call("POST", `${base(ta.processId)}/${pid}/complete`, headersFor(ta.tenantId, "tenant_admin"), await presentationAct(ta.tenantId, pid))).status, 200, "tenant_admin completa (presentation:manage)");
   const ve = scene();
   const made2 = await call("POST", base(ve.processId), headersFor(ve.tenantId, "tenant_admin"), {});
   const pid2 = made2.json.data?.id ?? made2.json.id;
-  assert.equal((await call("POST", `${base(ve.processId)}/${pid2}/void`, headersFor(ve.tenantId, "tenant_admin"), { reason: "Motivo válido de anulação" })).status, 200, "tenant_admin anula (presentation:void)");
+  assert.equal((await call("POST", `${base(ve.processId)}/${pid2}/void`, headersFor(ve.tenantId, "tenant_admin"), await presentationAct(ve.tenantId, pid2))).status, 200, "tenant_admin anula (presentation:void)");
 
   // (e) deny individual continua prevalecendo sobre a lista explícita.
   const denied = await resolve(persistent(["tenant_admin"], [{ effect: "deny", key: "presentation:manage" }]));

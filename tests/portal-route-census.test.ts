@@ -7,7 +7,6 @@ instalarRegistroDeCaminhos();
 
 const CLOSED_PORTAL_ROTAS = [
   "GET /portal/v1/authority/approvals",
-  "GET /portal/v1/authority/cep/:cep",
   "GET /portal/v1/authority/custodies/:processId/documents",
   "GET /portal/v1/authority/custodies/:processId/documents/:attachmentId/download",
   "GET /portal/v1/authority/dashboard",
@@ -43,6 +42,8 @@ const CLOSED_PORTAL_ROTAS = [
   "POST /portal/v1/owner/challenge",
   "POST /portal/v1/owner/lookup",
   "POST /portal/v1/owner/release-request",
+  // B-CEP-EM-TODO-ENDERECO: busca de CEP da tela "Solicitar remoção"; exige a sessão do portal e não lê a organização.
+  "GET /portal/v1/authority/cep/:cep",
 ].sort();
 
 const CLOSED_SET = new Set(CLOSED_PORTAL_ROTAS);
@@ -58,8 +59,8 @@ before(async () => {
   rotas = [...new Set(percurso.rotas.map((route) => `${route.method} ${route.path}`))].sort();
 });
 
-test("B-M2: o portal monta exatamente as 36 rotas fechadas", () => {
-  assert.equal(rotas.length, 36, `rotas enumeradas: ${rotas.length}`);
+test("B-M2: o portal monta exatamente as 37 rotas fechadas", () => {
+  assert.equal(rotas.length, 37, `rotas enumeradas: ${rotas.length}`);
   assert.deepEqual(rotas, CLOSED_PORTAL_ROTAS);
 });
 

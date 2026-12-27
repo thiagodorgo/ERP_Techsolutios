@@ -11,6 +11,7 @@ import { createPrismaM08PeopleTarget } from "../../../src/modules/legacy-import/
 import { applyLegacyM08People } from "../../../src/modules/legacy-import/importers/m08.import.js";
 import { planLegacyYardBranchLinks } from "../../../src/modules/legacy-import/importers/yard-branch-links.js";
 import { compileLegacyColumnPlan } from "../../../src/modules/legacy-import/legacy-column-plan.js";
+import { applyLegacySaleTx } from "../../../src/modules/legacy-import/importers/m06-legacy-sale.js";
 import { PrismaLegacyImportRepository } from "../../../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { desmontarSessaoReal, montarSessaoReal, novaOrganizacao, type SessaoRealHarness } from "../../helpers/users-seg-desativado-sessao.js";
 import { additional, inspections, patios, vehicles } from "./rows.js";
@@ -100,7 +101,7 @@ export async function createWorld(t: TestContext) {
 
 export async function prepareLoad(h: SessaoRealHarness, org: Organization, foreign: Organization) {
   const { tenantId, userId, batchId, branchId } = org;
-  const repository = new PrismaLegacyImportRepository(h.client);
+  const repository = new PrismaLegacyImportRepository(h.client, undefined, undefined, undefined, applyLegacySaleTx);
   const sourceOrganizationMap = { E1: branchId };
   const mappedYards = await repository.readLegacyYardBranchLinks(tenantId, sourceSystem);
   const foreignKey = [...foreign.yards.keys()][0]!;

@@ -2010,6 +2010,10 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
     });
   }
 
+  assertNoOpenYardTransfer(tenantId: string, processId: string): Promise<void> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new YardTransferReader(tx).assertNoOpen(tenantId, processId));
+  }
+
   processExists(tenantId: string, processId: string): Promise<boolean> {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`

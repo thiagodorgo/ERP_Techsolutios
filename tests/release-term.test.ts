@@ -94,10 +94,10 @@ before(async () => {
   const empty = await makeRow(ORG_C, "C", false, false);
   const recipient = await partyRepo.create({ tenantId: ORG_A, kind: "PERSON", displayName: "RECIPIENT_A_ONLY", documentType: "CPF", documentKey: "98765432100", identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [{ kind: "PHONE", source: "test", phone: "11999990011" }], kinds: ["PERSON"] });
   const viewA = await releaseRepo.getActiveReleaseView(ORG_A, x1.processId);
-  await releaseRepo.setRecipient({ tenantId: ORG_A, releaseId: viewA!.release.id, recipientPartyId: recipient.id });
+  await releaseRepo.setRecipient({ tenantId: ORG_A, processId: x1.processId, releaseId: viewA!.release.id, recipientPartyId: recipient.id });
   const foreign = await partyRepo.create({ tenantId: ORG_A, kind: "PERSON", displayName: "RECIPIENT_P2_ONLY", documentType: "FOREIGN", documentKey: "PASS-123", identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: ["PERSON"] });
   const viewP2 = await releaseRepo.getActiveReleaseView(ORG_A, x2.processId);
-  await releaseRepo.setRecipient({ tenantId: ORG_A, releaseId: viewP2!.release.id, recipientPartyId: foreign.id, recipientDocument: "PASS-123" });
+  await releaseRepo.setRecipient({ tenantId: ORG_A, processId: x2.processId, releaseId: viewP2!.release.id, recipientPartyId: foreign.id, recipientDocument: "PASS-123" });
   for (const [tenantId, name, document] of [[ORG_A, "LEGAL_A_ONLY", "11222333000181"], [ORG_B, "LEGAL_B_ONLY", "12345678000200"]]) {
     const party = await partyRepo.create({ tenantId: tenantId!, kind: "COMPANY", displayName: name!, documentType: "CNPJ", documentKey: document!, identityConfidence: "CONFIRMED", isActive: true, documents: [], contacts: [], kinds: ["ORGANIZATION"] });
     await partyRepo.linkLegalParty(tenantId!, party.id, { type: "ORGANIZATION" });

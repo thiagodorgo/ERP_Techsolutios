@@ -119,7 +119,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
       const criada = await req("/api/v1/work-orders", {
         method: "POST",
         headers: hGestor,
-        body: { title: `OS BSAN315 ${randomUUID().slice(0, 6)}`, ...corpo },
+        body: { title: `OS BSAN315 ${randomUUID().slice(0, 6)}`, customerName: "Proprietário de teste", serviceDetails: { plate: "ABC1D23", vehicle: "Gol", color: "Prata" }, ...corpo },
       });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       return criada.body.data.id as string;

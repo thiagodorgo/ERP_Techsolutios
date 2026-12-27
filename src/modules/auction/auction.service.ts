@@ -1685,6 +1685,19 @@ export class AuctionEventService {
     return resolveScope(this.accessScopes, actor);
   }
 
+  // As portas de elegibilidade leem a custódia da organização inteira, sem recorte de pátio. Até o recorte existir,
+  // listar aptos e incluir lote é só de quem alcança a organização inteira: sem leitor de alcance é 503 e alcance
+  // restrito é o mesmo 404 do evento fora do alcance, ANTES de qualquer consulta ou escrita.
+  private async assertWholeOrganization(actor: AuctionActorContext): Promise<void> {
+    if (!this.accessScopes) {
+      throw new AuctionError(503, "AUCTION_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
+    const scope = await this.resolveScope(actor);
+    if (!scope.organizationWide) {
+      throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    }
+  }
+
   create(actor: AuctionActorContext, body: RawRecord) {
     return this.repository.create(actor.tenantId, actor.userId, parseRequiredUuid(body.client_action_id, "client_action_id"), readEventFields(body));
   }
@@ -1753,6 +1766,7 @@ export class AuctionEventService {
     eventId: string,
     query: EligibleListQuery,
   ): Promise<{ items: readonly EligibleProcessItem[]; total: number; offset: number; limit: number }> {
+    await this.assertWholeOrganization(actor);
     if (!this.eligibilityCandidates || !this.balanceSnapshot) {
       throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Eligibility ports not configured.");
     }
@@ -1845,6 +1859,7 @@ export class AuctionEventService {
 
   private async includeLots(actor: AuctionActorContext, eventId: string, body: AddLotsBody,
     single?: { classification: ReturnType<typeof mapLegacyAuctionClassification>; legacyLabel: string | null }): Promise<AddLotsResult> {
+    await this.assertWholeOrganization(actor);
     if (!this.balanceSnapshot) {
       throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Balance snapshot port not configured.");
     }
@@ -1895,6 +1910,8 @@ export class AuctionEventService {
         // ANTES de qualquer elegibilidade (T-08-db).
         throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", `Process ${pid} already has an active lot.`);
       }
+      // Contrato do lote avulso: em remoção entre pátios a recusa é a mesma das outras portas, não "não elegível".
+      if (single) await this.repository.assertNoOpenYardTransfer(actor.tenantId, pid);
       const candidate = candidatesById.get(pid);
       const reasons: string[] = [];
       if (!candidate) {
@@ -2038,9 +2055,14 @@ const memoryBalanceSnapshotPort: AuctionEventBalanceSnapshotPort = async (tenant
   }
 };
 
+// Só na memória (desenvolvimento e teste): sem banco não há alcance gravado, e a pessoa vê a organização inteira.
+const memoryWholeOrganizationReader: UserAccessScopeReader = {
+  listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+};
+
 export async function createDefaultAuctionEventService(): Promise<AuctionEventService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    return new AuctionEventService(memoryEventRepository, undefined, memoryEligibilityCandidatesPort, memoryBalanceSnapshotPort);
+    return new AuctionEventService(memoryEventRepository, memoryWholeOrganizationReader, memoryEligibilityCandidatesPort, memoryBalanceSnapshotPort);
   }
   prismaEventService ??= (async () => {
     const [{ createPrismaAuctionEventRepository }, { prisma }, { RlsUserAccessScopeRepository }, { createPrismaAuctionEligibilityPorts }] = await Promise.all([

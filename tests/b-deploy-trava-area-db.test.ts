@@ -379,8 +379,13 @@ if (!connectionString) {
     await t.test("criar e anular reapresentação respeita o pátio da sessão", async () => {
       const quem = restritos["só do pátio A"]!;
       await admin.impoundRelease.updateMany({ where: { tenant_id: org, process_id: a.processo }, data: { kind: "FOR_REPAIR", status: "AUTHORIZED", repair_deadline: new Date("2027-01-10T12:00:00Z") } });
+      const provas = new Map<string, string>();
+      for (const local of [a, b]) {
+        const prova = await admin.attachment.create({ data: { tenant_id: org, entity_type: "impound_presentation", entity_id: local.apresentacao, file_url: "https://example.invalid/comprovante", metadata: {} } });
+        provas.set(local.processo, prova.id);
+      }
       const criar = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations`);
-      const anular = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations/${local.apresentacao}/void`, { reason: "Correção de registro" });
+      const anular = (local: Local) => chamar(quem, "POST", `/impound-processes/${local.processo}/presentations/${local.apresentacao}/void`, { reason: "Correção de registro", proofId: provas.get(local.processo), occurredAt: new Date().toISOString() });
       assert.equal((await criar(b)).status, 404);
       assert.equal((await anular(b)).status, 404);
       const criada = await criar(a);
@@ -393,7 +398,7 @@ if (!connectionString) {
       const erros: string[] = [];
       let comparadas = 0;
       for (const linha of outras.filter((item) => item.evidence === ESTE_ARQUIVO)) {
-        const corpo = linha.method === "GET" ? undefined : linha.pattern.endsWith("/presentations/:presentationId/void") ? { reason: "Correção de registro" } : {};
+        const corpo = linha.method === "GET" ? undefined : linha.pattern.endsWith("/presentations/:presentationId/void") ? { reason: "Correção de registro", proofId: randomUUID(), occurredAt: new Date().toISOString() } : {};
         const deB = await chamar(quem, linha.method, preencher(linha, b), corpo);
         if (linha.method === "GET" && [b.sinal, b.processo, b.patio].some((marca) => deB.texto.includes(marca))) {
           erros.push(`mostra o pátio B · ${linha.pattern}: ${deB.texto.slice(0, 200)}`);

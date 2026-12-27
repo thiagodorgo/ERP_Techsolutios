@@ -31,6 +31,7 @@
     "GET /api/v1/dashboard/summary",
     "GET /api/v1/faq",
     "GET /api/v1/faq/:faqId",
+    "GET /api/v1/geo/cep/:cep",
     "GET /api/v1/group-panel",
     "GET /api/v1/group-panel/scope",
     "GET /api/v1/group-panel/summary",
@@ -72,6 +73,8 @@
     "GET /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches",
     "GET /api/v1/impound-processes/:processId/parties",
     "GET /api/v1/impound-processes/:processId/parties/insights",
+    "GET /api/v1/impound-processes/:processId/presentations/:presentationId",
+    "GET /api/v1/impound-processes/:processId/presentations/:presentationId/history",
     "GET /api/v1/impound-processes/:processId/qr-label",
     "GET /api/v1/impound-processes/:processId/received-documents",
     "GET /api/v1/impound-processes/:processId/release",
@@ -132,6 +135,7 @@
     "GET /api/v1/price-tables/yard-sheets",
     "GET /api/v1/price-tables/yard-sheets/:sheetId",
     "GET /api/v1/price-tables/yard-sheets/:sheetId/items",
+    "GET /api/v1/provider-connections",
     "GET /api/v1/provider-vehicles",
     "GET /api/v1/provider-vehicles/:vehicleId",
     "GET /api/v1/reference-documents",
@@ -225,7 +229,6 @@
     "POST /api/v1/impound-processes/:processId/link-checklist-run",
     "POST /api/v1/impound-processes/:processId/parties",
     "POST /api/v1/impound-processes/:processId/parties/:roleId/end",
-    "POST /api/v1/impound-processes/:processId/presentations",
     "POST /api/v1/impound-processes/:processId/reentry",
     "POST /api/v1/impound-processes/:processId/release/checks",
     "POST /api/v1/impound-processes/:processId/release/consume",
@@ -257,6 +260,7 @@
     "POST /api/v1/parties",
     "POST /api/v1/parties/registry/search",
     "POST /api/v1/parties/similar",
+    "POST /api/v1/provider-connections",
     "POST /api/v1/vehicle-identities",
     "POST /api/v1/webhooks/billing/:provider",
     "PUT /api/v1/authority-removals/preferences",
@@ -264,7 +268,8 @@
     "PUT /api/v1/impound-processes/:processId/service-order-link",
     "PUT /api/v1/letter-cadastros/auctioneers/assignments/by-edict",
     "PUT /api/v1/parties/process-filters/preferences",
-    "PUT /api/v1/parties/registry/preferences"
+    "PUT /api/v1/parties/registry/preferences",
+    "PUT /api/v1/provider-connections/:connectionId/credentials"
   ],
   "quarentena": [
     {

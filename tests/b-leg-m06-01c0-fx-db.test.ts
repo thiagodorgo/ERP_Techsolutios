@@ -1,5 +1,6 @@
 import "dotenv/config";
 
+import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -255,7 +256,10 @@ test("T-01c0-FX-3 -db: publicar evento da filial B por ator da filial A devolve 
     classification: "CONSERVED",
     client_action_id: randomUUID(),
   });
-  await service.addLot(actorB, eventB.event.id, { process_id: await seedAptProcess(tenantId, yardB, branchB) });
+  // Incluir lote é de quem vê a organização inteira; os dois atores do caso seguem restritos à filial.
+  const quemInclui = { ...actorB, userId: await createActorUser(tenantId) };
+  await concederEmpresaInteira(admin, tenantId, quemInclui.userId);
+  await service.addLot(quemInclui, eventB.event.id, { process_id: await seedAptProcess(tenantId, yardB, branchB) });
   const changesBefore = await changeCount(tenantId, eventB.event.id);
 
   // A trava: o ator da filial A NÃO publica evento da filial B (404, sem escrever).

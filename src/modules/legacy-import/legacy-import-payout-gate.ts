@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
-import { assertPayoutProfileShares } from "../payouts/payout.service.js";
+import { assertPayoutProfileShares } from "../payouts/payout-shares.js";
 import { PayoutError } from "../payouts/payout.types.js";
 import { LegacyImportIssueRepositoryError } from "./legacy-import-issues.repository.js";
 

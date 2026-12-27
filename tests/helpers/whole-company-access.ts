@@ -6,6 +6,9 @@ export const ALCANCE_DA_EMPRESA_INTEIRA = async () => ({
   recorded: true,
 });
 
+/** Para o serviço montado à mão com leitor de alcance: a pessoa vê a empresa inteira. */
+export const LEITOR_DA_EMPRESA_INTEIRA = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+
 /**
  * B-SEG-OS-PATIO — a pessoa passa a ver a empresa inteira, se ainda não tiver acesso gravado. Para as suítes que mexem em OS
  * sem pátio: só quem vê a empresa inteira a lê e a altera.

@@ -141,11 +141,17 @@ if (!connectionString) {
     return reply.body.data.id as string;
   }
   /** Duas aberturas do mesmo veículo, com um minuto entre elas; as duas em recepção. */
+  const routeBody = ({ nameless: _nameless, ...body }: Json = {}): Json => body;
+  const withoutPlate = async (id: string, extra: Json = {}): Promise<void> => {
+    if (extra.nameless) await setProcess(id, { vehicle_plate: null, vehicle_unidentified: true, unidentified_reason: "Placa ilegível" });
+  };
   async function pair(options: { readonly charge?: boolean; readonly gapMs?: number; readonly first?: Json; readonly second?: Json } = {}): Promise<Pair> {
     const vehicle_plate = plate();
     const charge = options.charge ?? true;
-    const original = await open(orgA, { vehicle_plate, ...options.first }, charge);
-    const repeated = await open(orgA, { vehicle_plate, ...options.second }, charge);
+    const original = await open(orgA, { vehicle_plate, ...routeBody(options.first) }, charge);
+    const repeated = await open(orgA, { vehicle_plate, ...routeBody(options.second) }, charge);
+    await withoutPlate(original, options.first);
+    await withoutPlate(repeated, options.second);
     const now = Date.now();
     await setProcess(original, { status: "RECEPTION", entered_at: new Date(now - 60_000), created_at: new Date(now - (options.gapMs ?? 60_000)) });
     await setProcess(repeated, { status: "RECEPTION", entered_at: new Date(now - 60_000), created_at: new Date(now) });
@@ -481,7 +487,8 @@ if (!connectionString) {
     await refused("chassi diferente", await pair({ first: { vehicle_chassis: chassis("1") }, second: { vehicle_chassis: chassis("2") } }));
     await refused("RENAVAM diferente", await pair({ first: { vehicle_renavam: "00123456780" }, second: { vehicle_renavam: "00123456799" } }));
     await accepted("chassi só num dos dois", await pair({ first: { vehicle_chassis: chassis("3") } }));
-    const nameless = { vehicle_plate: undefined, vehicle_unidentified: true, unidentified_reason: "Placa ilegível" };
+    // A porta não abre processo sem placa; o que existe sem placa veio de carga antiga e nasce aqui direto no banco.
+    const nameless = { nameless: true };
     await accepted("sem placa e sem chassi, mesmo documento", await pair({ first: { ...nameless, removal_document_number: "REM-1" }, second: { ...nameless, removal_document_number: "REM-1" } }));
     await refused("sem placa e sem chassi, documentos diferentes", await pair({ first: { ...nameless, removal_document_number: "REM-1" }, second: { ...nameless, removal_document_number: "REM-2" } }));
 

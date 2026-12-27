@@ -3,6 +3,7 @@
 // T-13: semeia 120 aptos e verifica paginação total=120, ordem entered_at ASC, id ASC
 import "dotenv/config";
 
+import { LEITOR_DA_EMPRESA_INTEIRA } from "./helpers/whole-company-access.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
@@ -125,7 +126,7 @@ test("B-LEG-M06-02 T-12: isolamento por organização — evento da org A não v
   // 3. At service level: addLots for org B on org A's event → throws 404
   // balanceSnapshot port is required by addLots even before event lookup; use a stub so we reach the repo call
   const stubBalancePort = async () => null as null;
-  const serviceB = new AuctionEventService(repoB, undefined, undefined, stubBalancePort);
+  const serviceB = new AuctionEventService(repoB, LEITOR_DA_EMPRESA_INTEIRA, undefined, stubBalancePort);
   const actorB = {
     tenantId: tenantB,
     userId: userB,
@@ -204,7 +205,7 @@ test("B-LEG-M06-02 T-13: paginação de listEligible com 120 candidatos — tota
   const balanceSnapshotPort = async () => null as null;
 
   const repo = new RlsPrismaAuctionEventRepository(role!.client);
-  const svc = new AuctionEventService(repo, undefined, prismaEligibilityCandidatesPort, balanceSnapshotPort);
+  const svc = new AuctionEventService(repo, LEITOR_DA_EMPRESA_INTEIRA, prismaEligibilityCandidatesPort, balanceSnapshotPort);
 
   const actor = {
     tenantId,
@@ -272,7 +273,7 @@ test("B-LEG-M06-02 T-16: massas concorrentes com interseção criam um lote ativ
     hasActiveRelease: false,
   }));
   const balance = async () => ({ projectionBalance: "10.00", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" });
-  const svc = new AuctionEventService(repo, undefined, candidates, balance);
+  const svc = new AuctionEventService(repo, LEITOR_DA_EMPRESA_INTEIRA, candidates, balance);
   const actor = { tenantId, userId, roles: [] as never[], permissions: ["auction:manage", "impound:read", "charging:project"] as never[] };
 
   const before = await admin.$queryRawUnsafe<Array<{ status: string; custody_count: bigint }>>(
@@ -322,7 +323,7 @@ test("B-LEG-M06-02 T-16b: eventos distintos serializam no lock do processo e o p
     notificationTrailComplete: true, chainOk: true, hasActiveRelease: false,
   }];
   const balance = async () => ({ projectionBalance: "10.00", asOf: "2026-12-20", asOfSource: "requested" });
-  const svc = new AuctionEventService(repo, undefined, candidates, balance);
+  const svc = new AuctionEventService(repo, LEITOR_DA_EMPRESA_INTEIRA, candidates, balance);
   const actor = { tenantId, userId, roles: [] as never[], permissions: ["auction:manage", "impound:read", "charging:project"] as never[] };
 
   let releaseHolder!: () => void;
@@ -352,8 +353,8 @@ test("B-LEG-M06-02 T-16b: eventos distintos serializam no lock do processo e o p
   assert.equal(outcomes.filter((outcome) => outcome.status === "fulfilled").length, 1);
   const rejected = outcomes.find((outcome) => outcome.status === "rejected");
   assert.ok(rejected?.status === "rejected");
-  assert.equal((rejected.reason as { statusCode?: number }).statusCode, 422);
-  assert.equal((rejected.reason as { reason?: string }).reason, "process_not_eligible");
+  assert.equal((rejected.reason as { statusCode?: number }).statusCode, 409);
+  assert.equal((rejected.reason as { reason?: string }).reason, "process_already_lotted");
   const rows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
     "SELECT id FROM auction_lots WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND status = 'PLANNED'",
     tenantId, processId,
@@ -406,8 +407,8 @@ test("B-LEG-M06-02 T-06-db: item inválido reverte toda a massa e preserva cust�
   );
   await assert.rejects(
     () => repo.addLots(tenantId, targetEvent.id, [valid, invalid], userId, snapshots),
-    (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 422
-      && (error as { reason?: string }).reason === "process_not_eligible",
+    (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409
+      && (error as { reason?: string }).reason === "process_already_lotted",
   );
   const targetLots = await admin.$queryRawUnsafe<Array<{ id: string }>>(
     "SELECT id FROM auction_lots WHERE tenant_id=$1::uuid AND event_id=$2::uuid",

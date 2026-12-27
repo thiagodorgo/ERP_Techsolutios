@@ -324,7 +324,7 @@ test("approve de reboque: sem placa, modelo e cor recusa e o orçamento segue em
   const svc = setup();
   const ctx = actor();
   const customerId = await seedCustomer(ctx);
-  const reboque = await createMemoryServiceCatalogService().create(ctx, { name: `Reboque ${randomUUID()}`, service_type: "reboque" });
+  const reboque = await createMemoryServiceCatalogService().create(ctx, exigenciasDoServico({ name: `Reboque ${randomUUID()}`, service_type: "reboque" }));
   const quote = await svc.create(ctx, { service_catalog_id: reboque.id, customer_id: customerId, price_source: "manual", unit_price: 99 });
   const destino = { destinationAddress: "Oficina Central, 200" };
   await assert.rejects(() => svc.approve(ctx, quote.id, destino), (e: unknown) => (e as { reason?: string }).reason === "incomplete_request");
@@ -337,7 +337,7 @@ test("approve de reboque: sem placa, modelo e cor recusa e o orçamento segue em
 test("approve de reboque sem cliente: o proprietário informado na aprovação completa o chamado", async () => {
   const svc = setup();
   const ctx = actor();
-  const reboque = await createMemoryServiceCatalogService().create(ctx, { name: `Reboque ${randomUUID()}`, service_type: "reboque" });
+  const reboque = await createMemoryServiceCatalogService().create(ctx, exigenciasDoServico({ name: `Reboque ${randomUUID()}`, service_type: "reboque" }));
   const quote = await svc.create(ctx, { service_catalog_id: reboque.id, price_source: "manual", unit_price: 99 });
   const corpo = { destinationAddress: "Oficina Central, 200", vehiclePlate: "ABC1D23", vehicleModel: "Uno", vehicleColor: "Prata" };
   await assert.rejects(() => svc.approve(ctx, quote.id, corpo), (e: unknown) => (e as { reason?: string }).reason === "incomplete_request");

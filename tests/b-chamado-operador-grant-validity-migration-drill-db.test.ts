@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { createPrismaClient } from "../src/database/pg-connection.js";
+
 const sql = readFileSync(new URL("../prisma/migrations/20261231100000_allow_permanent_user_permission_grants/migration.sql", import.meta.url), "utf8");
 const old = `CHECK (("effect" = 'deny' OR "expires_at" IS NOT NULL) AND ("expires_at" IS NULL OR "expires_at" > "starts_at"))`;
 
@@ -12,9 +14,7 @@ test("[CA-07] liberação sem prazo passa a valer no banco, sem mexer nas existe
   const body = statements.slice(1, -1);
   assert.equal(body.length, 2);
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é obrigatório");
-  const { PrismaPg } = await import("@prisma/adapter-pg");
-  const { PrismaClient } = await import("@prisma/client");
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+  const db = createPrismaClient(process.env.DATABASE_URL);
   try {
     const [real] = await db.$queryRawUnsafe<Array<{ def: string }>>(
       "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'user_permission_grants_validity_check' AND conrelid = 'public.user_permission_grants'::regclass",

@@ -1,12 +1,12 @@
 import "dotenv/config";
+import "./fixtures/legacy-m01/prisma-mode.js";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
-import { ChecklistService } from "../src/modules/checklists/checklist.service.js";
-import { ImpoundChecklistLinkService } from "../src/modules/impound/impound.checklist-link.service.js";
+import { buildPrismaChecklistService, type ChecklistService } from "../src/modules/checklists/checklist.service.js";
 
 // B-LEG-M02-04b-serv (EM-M0204-04B-SERV-2125) — T-17, T-18, T-19, T-21, T-22 no banco: o portão do consume,
 // a ciência após o consumo e a troca do retirante medidos sob RLS FORCE com papel NOSUPERUSER NOBYPASSRLS.
@@ -37,10 +37,8 @@ if (!connectionString) {
     repo = new RlsPrismaReleaseRepository(runtime);
     checklistRepo = new RlsPrismaChecklistRepository(runtime);
     linkRepo = new RlsPrismaImpoundChecklistLinkRepository(runtime);
-    // Os dois serviços se enxergam por closures preguiçosas (o vínculo resolve o checklist; o checklist resolve
-    // o vínculo para o contexto de escrita da saída) — o mesmo desenho da composição raiz.
-    const linkService = new ImpoundChecklistLinkService(linkRepo, async () => checklistService);
-    checklistService = new ChecklistService(checklistRepo, undefined, async () => linkService);
+    // A composição de produção: a vistoria de custódia só responde a quem alcança o processo.
+    checklistService = await buildPrismaChecklistService(runtime);
   });
 
   after(async () => {
@@ -53,7 +51,6 @@ if (!connectionString) {
     const [posture] = await runtime.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`;
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
     const c = await seedScenario(admin, { exitStatus: "completed" });
-    await admin.userAccessScope.create({ data: { tenant_id: c.tenantId, user_id: c.userId, scope_type: "ORGANIZATION", created_by: c.userId, updated_by: c.userId } });
     await repo.setRecipient({ tenantId: c.tenantId, processId: c.processId, releaseId: c.releaseId, recipientPartyId: c.partyB, recipientName: "Retirante B", actorId: c.userId });
     const version = await repo.readRecipientVersion(c.tenantId, c.processId, c.releaseId);
     assert.ok(version > 0);
@@ -350,6 +347,7 @@ if (!connectionString) {
     const suffix = randomUUID().slice(0, 8);
     const tenant = await admin.tenant.create({ data: { name: `M04b ${suffix}`, slug: `m04b-${suffix}`, modules: ["impound", "tenant_checklist"] } });
     const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "Gestor", email: `gestor-${suffix}@example.test`, status: "active" } });
+    await admin.userAccessScope.create({ data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
     const enteredAt = new Date();
     const frozenAt = new Date();
     const [profile] = await admin.$queryRaw`

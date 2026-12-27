@@ -23,6 +23,7 @@ const ORG = "org-sintetica";
 const USER = "88888888-8888-4888-8888-888888888881";
 const YARD = "22222222-2222-4222-8222-222222222222";
 const PROFILE = "11111111-1111-4111-8111-111111111111";
+const VEHICLE_TYPE = "55555555-5555-4555-8555-555555555555";
 
 let sent: Record<string, unknown>[] = [];
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -32,14 +33,14 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     sent.push(JSON.parse(String(init.body)));
     return reply(201, { data: { id: "77777777-7777-4777-8777-777777777777", status: "IN_REMOVAL", warnings: [] } });
   }
-  if (url.includes("/entry-options")) return reply(200, { data: { yards: [{ id: YARD, name: "Pátio Sintético" }], profiles: [{ id: PROFILE, name: "Convênio Sintético" }], vehicleTypes: [] } });
+  if (url.includes("/entry-options")) return reply(200, { data: { yards: [{ id: YARD, name: "Pátio Sintético" }], profiles: [{ id: PROFILE, name: "Convênio Sintético" }], vehicleTypes: [{ id: VEHICLE_TYPE, name: "Tipo Sintético" }] } });
   if (url.includes("/branch-options")) return reply(200, { data: { sectors: [], uops: [], defaultBranchId: null, defaultUopId: null } });
   return reply(200, { data: { items: [] } });
 }) as typeof fetch;
 
 const complete = {
   ...EMPTY_PROCESS_DRAFT, plate: "ABC1D23", ownerName: "Proprietário Sintético", brand: "Fabricante", model: "Modelo", color: "Cor",
-  profileId: PROFILE, yardId: YARD, originAuthority: "Autoridade Municipal", removalDocumentNumber: "REM-0001",
+  vehicleTypeId: VEHICLE_TYPE, profileId: PROFILE, yardId: YARD, originAuthority: "Autoridade Municipal", removalDocumentNumber: "REM-0001",
   unidentified: true, unidentifiedReason: "Sem placa no veículo",
 };
 

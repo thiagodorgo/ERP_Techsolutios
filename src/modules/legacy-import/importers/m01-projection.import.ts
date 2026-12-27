@@ -22,10 +22,26 @@ import {
   type M01ProjectionStep,
 } from "./m01-projection.js";
 
-import { applyLegacySaleTx, buildLegacySaleDraft } from "./m06-legacy-sale.js";
 import { planM01Restrictions } from "./m01-restrictions.js";
 
 export const LEGACY_M01_SLICE_SIZE = 50;
+
+/**
+ * B-LEG-M06-08 — porta da gravação da venda importada, injetada: ela escreve na cadeia da custódia, e o caminho de carga não
+ * importa aquele módulo (B-LEG-M14-05 C2/C4). Quem compõe passa `applyLegacySaleTx` (`m06-legacy-sale.ts`).
+ */
+export type LegacySaleWriter = (
+  tx: Prisma.TransactionClient,
+  context: {
+    readonly tenantId: string;
+    readonly actorUserId: string;
+    readonly sourceSystem: string;
+    readonly cutoverDate: string;
+    readonly record: LegacyM01ProjectionRecord;
+  },
+  createProcess: (frozenAt: Date, recordSale: (processId: string) => Promise<void>) => Promise<string>,
+  review: (reason: string) => Promise<void>,
+) => Promise<string>;
 
 type ArchivedM01Vehicle = LegacyM01ProjectionRecord & { readonly recordId: string };
 
@@ -65,6 +81,7 @@ export async function applyLegacyM01Projection(
   tenantId: string,
   input: ProjectLegacyM01ProcessesInput,
   lease: LegacyImportLeaseIdentity,
+  saleWriter?: LegacySaleWriter,
 ): Promise<LegacyM01ProjectionCounters> {
   assertM01ExcludedSignals(input.excludedSignals);
   const archived = await withTenantRls(client, tenantId, (tx) =>
@@ -127,7 +144,7 @@ export async function applyLegacyM01Projection(
       });
       const yardBranchById = new Map(yards.map((yard) => [yard.id.toLowerCase(), yard.branch_id?.toLowerCase() ?? null]));
       return applySlice(
-        tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)), yardBranchById, restrictionsByVehicle);
+        tx, tenantId, input, lease, slice, new Set(promoted.map((link) => link.historical_record_id)), yardBranchById, restrictionsByVehicle, saleWriter);
     });
     for (const field of ["total", "projected", "held", "alreadyLoaded", "excluded"] as const) totals[field] += current[field];
     for (const field of ["pendingByReason", "excludedByReason", "noticesByReason"] as const) {
@@ -167,6 +184,7 @@ async function applySlice(
   promotedRecordIds: ReadonlySet<string>,
   yardBranchById: ReadonlyMap<string, string | null>,
   restrictionsByVehicle: ReturnType<typeof planM01Restrictions>,
+  saleWriter: LegacySaleWriter | undefined,
 ): Promise<LegacyM01ProjectionCounters> {
   await lockAndAssertLegacyImportLease(tx, tenantId, lease);
   const sliceKeys = slice.map(({ record }) => record.sourceKey);
@@ -291,12 +309,14 @@ async function applySlice(
     let processId: string;
     if (step.status === "AUCTION_CLOSED") {
       if (!input.actorUserId) throw new Error("legacy_sale_actor_required");
-      processId = await applyLegacySaleTx(tx, {
+      // Sem quem grave a venda, a carga para: processo leiloado sem a venda pareceria veículo a repartir.
+      if (!saleWriter) throw new Error("legacy_sale_writer_required");
+      processId = await saleWriter(tx, {
         tenantId,
         actorUserId: input.actorUserId,
         sourceSystem: input.sourceSystem,
         cutoverDate: input.cutoverDate,
-        draft: buildLegacySaleDraft(record, input.cutoverDate),
+        record,
       }, (frozenAt, recordSale) => createM01ProcessTx(tx, tenantId, input, step, checkedProfile, { frozenAt, recordSale }),
       (reason) => notice(record.sourceKey, reason));
     } else {
