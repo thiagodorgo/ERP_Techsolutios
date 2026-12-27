@@ -40,5 +40,3 @@ test("desempate por criação e ID, e cancelamento de emitida", () => {
   assert.equal(result.column.count, 2);
   assert.deepEqual(issued.map(d => d.id), ["a", "b", "cancelled"]);
 });
-
-

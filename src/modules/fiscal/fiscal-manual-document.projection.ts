@@ -40,4 +40,3 @@ export function projectFiscalDocuments(input: {
   const active = detail.filter(row => row.status !== "VOIDED" && row.status !== "CANCELLED");
   return { detail, column: { documents: active.slice(0, 4), count: active.length } };
 }
-

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m07-05-dfe-projection-db.test.ts",
+  "destination": "postgres",
+  "reason": "Mede a projeção com datas retornadas pelo PostgreSQL; a integração com leituras autorizadas pertence à fatia seguinte."
+}
