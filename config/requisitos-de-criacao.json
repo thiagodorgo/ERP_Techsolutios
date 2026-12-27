@@ -1499,6 +1499,62 @@
       "falta": null,
       "motivo": "Gera um relatório de conferência de um lote de importação já existente, a partir dos dados desse lote."
     },
+    "providerConnectionActivation": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [
+        "connectionId",
+        "api_token"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-store.ts",
+        "funcao": "activate"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f2-lifecycle.test.ts",
+      "rotas": [
+        "POST /api/v1/provider-connections/:connectionId/activate"
+      ],
+      "falta": null,
+      "motivo": "Ativa uma conexão existente em rascunho com credencial vigente e legível pela organização."
+    },
+    "providerConnectionDefault": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [
+        "connectionId"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-store.ts",
+        "funcao": "setDefault"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f2-lifecycle.test.ts",
+      "rotas": [
+        "POST /api/v1/provider-connections/:connectionId/default"
+      ],
+      "falta": null,
+      "motivo": "Define a conexão ativa existente como padrão da organização por tipo e ambiente."
+    },
+    "providerConnectionRetirement": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": [
+        "connectionId",
+        "reason"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-store.ts",
+        "funcao": "retire"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f2-lifecycle.test.ts",
+      "rotas": [
+        "POST /api/v1/provider-connections/:connectionId/retire"
+      ],
+      "falta": null,
+      "motivo": "Aposenta uma conexão existente com justificativa registrada na auditoria."
+    },
     "providerConnectionCredential": {
       "classe": "INTERNO",
       "exige": ["connectionId", "kind", "value"],

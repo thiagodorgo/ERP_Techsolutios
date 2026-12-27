@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/database/pg-connection.js";
 
 import { CloudCostAllocationService } from "../src/modules/cloud-cost-allocation/index.js";
 import { PrismaCloudCostAllocationRepository } from "../src/modules/cloud-cost-allocation/cloud-cost-allocation-prisma.repository.js";
@@ -96,7 +96,7 @@ for (const [model, prepareFiles] of Object.entries(storageModels)) {
     skip: !connectionString && "PostgreSQL descartável obrigatório.",
   }, async () => {
     assert.ok(connectionString);
-    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+    const client = createPrismaClient(connectionString);
     const importId = randomUUID();
     const tenantIds = [randomUUID(), randomUUID()];
     const [tenantA, tenantB] = tenantIds as [string, string];
