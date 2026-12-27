@@ -274,6 +274,7 @@ model Tenant {
   // B-LEG-M08-06 — relacao reversa do registro de impressao dos documentos de saida (sem coluna em tenants).
   document_prints                 ProcessDocumentPrint[]
     fiscal_documents              FiscalDocument[]
+    fiscal_manual_documents FiscalManualDocument[]
   fiscal_document_actions        FiscalDocumentAction[]
   fiscal_document_events         FiscalDocumentEvent[]
 @@map("tenants")
@@ -3816,6 +3817,43 @@ model FiscalDocument {
   @@map("fiscal_documents")
 }
 
+model FiscalManualDocument {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id             String    @db.Uuid
+  process_id            String    @db.Uuid
+  yard_id               String    @db.Uuid
+  document_type         String
+  document_number       String
+  issue_date            DateTime  @db.Date
+  access_key            String?
+  document_url          String?
+  notes                 String?
+  justification         String
+  origin                String    @default("MANUAL")
+  status                String    @default("REGISTERED")
+  void_reason           String?
+  voided_at             DateTime? @db.Timestamptz(6)
+  voided_by             String?   @db.Uuid
+  void_client_action_id String?
+  actor_id              String    @db.Uuid
+  client_action_id      String
+  payload_digest        String
+  created_by            String    @db.Uuid
+  updated_by            String    @db.Uuid
+  created_at            DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime  @default(now()) @db.Timestamptz(6)
+
+  tenant  Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "fiscal_manual_documents_tenant_fkey")
+  process ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_manual_documents_process_fkey")
+  yard    Yard           @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_manual_documents_yard_fkey")
+
+  @@unique([tenant_id, id], map: "fiscal_manual_documents_tenant_id_id_key")
+  @@unique([tenant_id, actor_id, client_action_id], map: "fiscal_manual_documents_tenant_actor_action_key")
+  @@index([tenant_id, process_id, created_at], map: "fiscal_manual_documents_tenant_process_created_idx")
+  // Os índices únicos parciais e os CHECKs estão na migração SQL.
+  @@map("fiscal_manual_documents")
+}
+
 model FiscalDocumentAction {
   id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id         String    @db.Uuid
@@ -4832,6 +4870,7 @@ model Yard {
   @@index([tenant_id, party_id])
   @@index([tenant_id, yard_group_id])
     fiscal_documents     FiscalDocument[]
+    fiscal_manual_documents FiscalManualDocument[]
 @@map("yards")
 }
 
@@ -5726,6 +5765,7 @@ model ImpoundProcess {
   @@index([tenant_id, uop_id])
   @@index([tenant_id, origin_process_id])
     fiscal_documents       FiscalDocument[]
+    fiscal_manual_documents FiscalManualDocument[]
 @@map("impound_processes")
 }
 
