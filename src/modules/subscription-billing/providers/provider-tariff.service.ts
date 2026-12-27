@@ -103,8 +103,13 @@ function date(value: unknown, field: string): Date {
   const hour = Number(groups.hour);
   const minute = Number(groups.minute);
   const second = Number(groups.second);
-  const offsetMinutes = groups.zone === "Z" ? 0 : (groups.sign === "-" ? -1 : 1) * (Number(groups.offsetHour) * 60 + Number(groups.offsetMinute));
-  if (hour > 23 || minute > 59 || second > 59 || Math.abs(offsetMinutes) > 23 * 60 + 59) {
+  // Fuso civil real (G1): minuto de fuso acima de 59 não existe ("+00:60" não é 1 h de deslocamento,
+  // é fuso fabricado) e o deslocamento total fica na faixa ISO 8601/UTC -12:00..+14:00. Dinheiro: um
+  // fuso inválido desloca a vigência gravada (o voto mediu +00:60 → 23:00Z do dia anterior) e troca
+  // a tarifa selecionada no corte.
+  const offsetMinute = groups.zone === "Z" ? 0 : Number(groups.offsetMinute);
+  const offsetMinutes = groups.zone === "Z" ? 0 : (groups.sign === "-" ? -1 : 1) * (Number(groups.offsetHour) * 60 + offsetMinute);
+  if (hour > 23 || minute > 59 || second > 59 || offsetMinute > 59 || offsetMinutes < -12 * 60 || offsetMinutes > 14 * 60) {
     throw new ProviderTariffError("provider_tariff_invalid", `${field} has an out-of-range time or timezone offset.`);
   }
   // Data civil real: Date.UTC normaliza excedentes (30/02 vira 02/03); o round-trip dos componentes recusa.

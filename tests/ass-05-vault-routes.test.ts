@@ -239,8 +239,11 @@ test("T-VIG-01 · vigência ambígua ou dia inexistente na tarifa do Stripe → 
   const server = await startServer({ BILLING_VAULT_KEY: K1 });
   try {
     // Ambígua (DD/MM vs MM/DD, sem fuso), dia inexistente (rola para 02/03 no parser frouxo),
-    // data civil sem hora (instante ambíguo) e timestamp sem fuso explícito (interpretação local).
-    for (const effectiveFrom of ["12/01/2026", "2026-02-30T00:00:00Z", "2026-12-01", "2026-12-01T00:00:00"]) {
+    // data civil sem hora (instante ambíguo), timestamp sem fuso explícito (interpretação local)
+    // e fuso inválido: minuto de fuso > 59 (+00:60) ou deslocamento total fora de -12:00..+14:00
+    // (+14:01, -12:01). Fuso fabricado desloca a vigência e troca a tarifa cobrada no corte (G1).
+    for (const effectiveFrom of ["12/01/2026", "2026-02-30T00:00:00Z", "2026-12-01", "2026-12-01T00:00:00",
+      "2026-12-01T00:00:00+00:60", "2026-12-01T00:00:00+14:01", "2026-12-01T00:00:00-12:01"]) {
       const rejected = await call(server, "POST", "/api/v1/platform/billing/providers/stripe/tariffs", { body: { ...TARIFF_BASE, effectiveFrom } });
       assert.deepEqual([rejected.status, rejected.body.error?.reason], [422, "provider_tariff_invalid"], `${effectiveFrom}: ${rejected.text}`);
     }
@@ -264,6 +267,9 @@ test("T-VIG-02 · timestamp ISO com offset preserva o instante: POST -03:00 e GE
     const withZulu = await call(server, "POST", "/api/v1/platform/billing/providers/stripe/tariffs", { body: { ...TARIFF_BASE, effectiveFrom: "2026-12-02T00:00:00.123456Z" } });
     assert.equal(withZulu.status, 201, withZulu.text);
     assert.equal(withZulu.body.data.effectiveFrom, "2026-12-02T00:00:00.123Z", "precisão representável (ms) preservada com Z");
+    const fusoValido = await call(server, "POST", "/api/v1/platform/billing/providers/stripe/tariffs", { body: { ...TARIFF_BASE, effectiveFrom: "2026-12-01T00:00:00+05:45" } });
+    assert.equal(fusoValido.status, 201, fusoValido.text);
+    assert.equal(fusoValido.body.data.effectiveFrom, "2026-11-30T18:15:00.000Z", "fuso civil válido +05:45 preserva o instante equivalente em UTC");
   } finally {
     await server.stop();
   }

@@ -45,19 +45,31 @@ if (!connectionString) {
 
   test("T-VIG-01-db · vigência ambígua ou dia inexistente é recusada antes da escrita e não cria versão (nem rola)", async () => {
     const svc = await service();
-    for (const effectiveFrom of ["01/12/2031", "2031-02-30T00:00:00Z", "2031-12-01", "2031-12-01T00:00:00"]) {
-      const error = await svc.create("stripe", payload(effectiveFrom), null).then(() => null, (thrown: unknown) => thrown);
-      assert.ok(error instanceof ProviderTariffError, `${effectiveFrom}: esperado ProviderTariffError, veio ${String(error)}`);
-      assert.equal(error.code, "provider_tariff_invalid", `${effectiveFrom}: ${error.message}`);
-      assert.equal(error.statusCode, 422);
+    // service.create() NÃO é async: parseTariff lança ProviderTariffError SÍNCRONO antes de existir
+    // Promise, e o tratador .then anterior nunca chegava a ser anexado (G2). assert.rejects com
+    // função async captura o throw síncrono (vira rejeição) e a rejeição de Promise, os dois.
+    // Fusos inválidos de G1: minuto de fuso > 59 (+00:60) e total fora de -12:00..+14:00 (+14:01, -12:01).
+    for (const effectiveFrom of ["01/12/2031", "2031-02-30T00:00:00Z", "2031-12-01", "2031-12-01T00:00:00",
+      "2031-12-01T00:00:00+00:60", "2031-12-01T00:00:00+14:01", "2031-12-01T00:00:00-12:01"]) {
+      await assert.rejects(
+        async () => svc.create("stripe", payload(effectiveFrom), null),
+        (thrown: unknown) => {
+          assert.ok(thrown instanceof ProviderTariffError, `${effectiveFrom}: esperado ProviderTariffError, veio ${String(thrown)}`);
+          assert.equal(thrown.code, "provider_tariff_invalid", `${effectiveFrom}: ${thrown.message}`);
+          assert.equal(thrown.statusCode, 422);
+          return true;
+        },
+      );
     }
     // Nada foi escrito: nem as leituras literais, nem o que o parser frouxo produziria
-    // (2031-02-30 rolado para 2031-03-02; datas sem fuso gravadas como meia-noite local ou UTC).
+    // (2031-02-30 rolado para 2031-03-02; datas sem fuso gravadas como meia-noite local ou UTC;
+    // fusos fabricados: +00:60 → 23:00Z do dia anterior, +14:01 → 09:59Z, -12:01 → 12:01Z).
     const rows = await (await admin()).$queryRawUnsafe<Array<{ n: number }>>(
       `SELECT count(*)::int AS n FROM billing_provider_tariffs
        WHERE provider='stripe' AND effective_from IN (
          '2031-03-02T00:00:00Z','2031-01-12T00:00:00Z','2031-01-12T03:00:00Z',
-         '2031-12-01T00:00:00Z','2031-12-01T03:00:00Z')`,
+         '2031-12-01T00:00:00Z','2031-12-01T03:00:00Z',
+         '2031-11-30T23:00:00Z','2031-11-30T09:59:00Z','2031-12-01T12:01:00Z')`,
     );
     assert.equal(rows[0]!.n, 0, "nenhuma versão rejeitada pode existir no banco");
   });
