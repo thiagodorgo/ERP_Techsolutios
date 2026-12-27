@@ -4,6 +4,7 @@ import { PrismaOnlineIngressStore } from "../impound-payments/impound-payment.on
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
+import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { BILLING_ENTRY_SQL, entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import { ENTRY_YARD_ID_SQL, YardTransferReader } from "../impound/impound-yard-transfer.js";
@@ -1677,13 +1678,13 @@ function mapSettlementReversal(row: ImpoundSettlementReversal): StoredSettlement
   };
 }
 
-/** Unidade do ato: UMA withTenantRls por quitação — contexto financeiro tx-bound (createFinancialUowContextForTx),
- * ledger tx-bound e depósito do ato tx-bound. Nada aqui abre segunda transação. */
+/** Uma transação por tentativa, com financeiro e depósito do ato ligados ao mesmo tx.
+ * Um conflito que o banco desfez repete a unidade inteira, inclusive o ingresso on-line. */
 export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>): Promise<T> {
-    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+    return runLedgerWrite(() => withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const charges = new PrismaChargeRepository(tx);
       return work({
         fin: createFinancialUowContextForTx(tx, tenantId),
@@ -1716,7 +1717,7 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
           return new PrismaAuctionSettledWithdrawal(tx).withdrawAfterFullSettlementAtomic({ tenantId, processId, actorId, occurredAt });
         },
       });
-    });
+    }));
   }
 
   peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<PeekedManualSettlement | undefined> {

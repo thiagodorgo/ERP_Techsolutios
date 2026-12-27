@@ -10,7 +10,7 @@ import {
   membershipBoundaries,
   todayBusinessDate,
   type MemberRow,
-} from "../../subscription-billing/economic-groups/membership.rules.js";
+} from "../../economic-groups/membership.rules.js";
 import { groupProbeClock } from "./group-peer-probe.js";
 
 // -----------------------------------------------------------------------------------------------

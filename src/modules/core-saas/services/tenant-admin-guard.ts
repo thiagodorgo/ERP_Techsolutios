@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
-import { membershipBoundaries, todayBusinessDate, type MemberRow } from "../../subscription-billing/economic-groups/membership.rules.js";
+import { membershipBoundaries, todayBusinessDate, type MemberRow } from "../../economic-groups/membership.rules.js";
 import { grantSharesGroupThrough, readGrantOrigin, readMembershipRows, readOriginMembershipRows } from "./grant-group-guard.js";
 import { groupProbeClock } from "./group-peer-probe.js";
 

@@ -8,7 +8,7 @@ import {
   groupOfTenantOn,
   todayBusinessDate,
   type MemberRow,
-} from "../../subscription-billing/economic-groups/membership.rules.js";
+} from "../../economic-groups/membership.rules.js";
 
 // Relogio injetavel da volta: os testes trocam groupProbeClock.now para ancorar o dia de negocio
 // de Sao Paulo (K12 usa 2026-11-21T01:30:00Z = 22:30 de SP do dia anterior).
