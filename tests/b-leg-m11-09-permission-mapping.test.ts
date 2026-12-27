@@ -344,3 +344,25 @@ test("B-LEG-M11-09 T-10: catálogo usa letras de origem ou a lista fechada do si
     );
   }
 });
+
+test("B-LEG-M11-09 T-04: resolve as 23 combinações do estudo", () => {
+  const combinations = [
+    "CONS+FISCV+USR+NOT+VEIC", "GEST+FIN+FISCV", "SUP+NFE+FISCV", "CONS", "LIB+NFE",
+    "SUP+ANUL+NFE+FISCV", "CONS+FISCV+NOT", "CONS+NOT+VEIC", "OPER+NOT+VEIC+REL",
+    "LIB+EST+TIT+REL", "OPER+FISCV+NOT+VEIC", "LIB+EST+NFE+FISCV+NOT", "SUP+NFE+FISCV+USR",
+    "GEST", "GEST+FIN", "CONS+FISCV+NOT+REL", "LIB", "CONS+FISCV+NOT+VEIC", "OPER",
+    "GEST+FIN+FISC", "CGER", "SUP+ANUL+NFE+FISCV+USR", "OPER+EST",
+  ];
+  const capabilities = [...new Set([...financeLetters, ...authorityManagerLetters, ...supervisorLetters, "P15"])];
+  const map = Mapping.parseLegacyProfileMap(profileMap(...combinations.map((categories, index) => ({
+    ...validEntry, legacyProfileKey: String(index), categories, capabilities,
+  }))));
+  for (const [index, categories] of combinations.entries()) {
+    const result = Mapping.resolveLegacyPermissionMapping(row({ us_nivel: String(index) }), map);
+    const expected = LEGACY_ACCESS_ROLE_KEYS.filter((role) => categories.split("+").some(
+      (code) => Mapping.LEGACY_PROFILE_CATEGORY_ROLES[code as keyof typeof Mapping.LEGACY_PROFILE_CATEGORY_ROLES] === role,
+    ));
+    assert.equal(result.resolved, true, categories);
+    assert.deepEqual(result.roleKeys, expected, categories);
+  }
+});
