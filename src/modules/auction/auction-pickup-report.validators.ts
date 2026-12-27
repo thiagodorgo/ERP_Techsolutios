@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { parseBusinessDate } from "../../config/business-time.js";
+
 import { AuctionError } from "./auction.types.js";
 import type { AuctionPickupReportFilters } from "./auction-pickup-report.types.js";
 
@@ -44,8 +46,8 @@ export function parseAuctionPickupReportFilters(query: Record<string, unknown>):
 function parseDay(value: unknown, field: string): Date | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || !DAY_PATTERN.test(value)) throw invalid(`invalid_${field}`);
-  const instant = new Date(`${value}T00:00:00.000Z`);
-  if (Number.isNaN(instant.getTime()) || instant.toISOString().slice(0, 10) !== value || value.startsWith("0000")) {
+  const instant = parseBusinessDate(value);
+  if (Number.isNaN(instant.getTime()) || value.startsWith("0000")) {
     throw invalid(`invalid_${field}`);
   }
   return instant;

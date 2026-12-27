@@ -42,7 +42,7 @@ async function withRoute(run: (get: (options: {
   }
 }
 
-async function fixture() {
+async function fixture(includeYearBoundary = false) {
   const tenant = randomUUID();
   const profile = randomUUID();
   const otherProfile = randomUUID();
@@ -76,7 +76,9 @@ async function fixture() {
   const a2 = await seed(yardA.id, profile, "DEF4G56", new Date("2026-07-16T15:00:00Z"));
   const b = await seed(yardB.id, otherProfile, "GHI7J89", new Date("2026-07-17T15:00:00Z"));
   await seed(yardA.id, profile, "JKL1M23", null);
-  return { tenant, user, yardUser, authorityUser, teamUser, yardA, yardB, a1, a2, b };
+  const december = includeYearBoundary ? await seed(yardA.id, profile, "MNO1P23", new Date("2027-01-01T01:30:00Z")) : null;
+  const january = includeYearBoundary ? await seed(yardA.id, profile, "PQR4S56", new Date("2027-01-01T03:10:00Z")) : null;
+  return { tenant, user, yardUser, authorityUser, teamUser, yardA, yardB, a1, a2, b, december, january };
 
   async function seed(yardId: string, profileId: string, plate: string, date: Date | null) {
     const id = randomUUID();
@@ -193,5 +195,23 @@ test("T-A10 — as duas permissões são exigidas e filtros inválidos retornam 
     const pending = await get({ tenant: randomUUID(), query: "&status=documents_pending" });
     assert.equal(pending.status, 400);
     assert.equal(pending.body.error.reason, "invalid_status");
+  });
+});
+
+
+test("retiradas seguem o dia de São Paulo na virada do ano e recusam datas inválidas", async () => {
+  const ctx = await fixture(true);
+  await withRoute(async (get) => {
+    const december = await get({ ...ctx, query: "&released_from=2026-12-01&released_to_exclusive=2027-01-01" });
+    const january = await get({ ...ctx, query: "&released_from=2027-01-01&released_to_exclusive=2027-02-01" });
+    assert.equal(december.status, 200);
+    assert.deepEqual(december.body.data.items.map((item: { id: string }) => item.id), [ctx.december!.id]);
+    assert.equal(january.status, 200);
+    assert.deepEqual(january.body.data.items.map((item: { id: string }) => item.id), [ctx.january!.id]);
+    for (const day of ["2026-06-31", "0000-01-01", "2026-6-01"]) {
+      const invalid = await get({ ...ctx, query: `&released_from=${day}&released_to_exclusive=2027-01-01` });
+      assert.equal(invalid.status, 400);
+      assert.equal(invalid.body.error.reason, "invalid_released_from");
+    }
   });
 });
