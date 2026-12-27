@@ -1,10 +1,12 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
+import { novaPessoa } from "./helpers/work-order-yard.js";
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
 import {
-  COMPLETO, desmontarMundoTriagem, linha, linhasDa, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, novoServico, pedir, totalDeOs, type MundoTriagem,
+  COMPLETO, desmontarMundoTriagem, linha, linhasDa, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, novaUnidade, novoServico, pedir, pessoa, totalDeOs, type MundoTriagem,
 } from "./helpers/triagem-mundo.js";
 
 // O chamado nasce completo, uma vez só, com a OS, no aceite; e o processo leva o que a triagem completou.
@@ -80,6 +82,78 @@ if (!databaseUrl) {
     await m.h.admin.$executeRaw`UPDATE authority_removal_requests SET service_catalog_id = ${semCustodia}::uuid, yard_id = ${m.inativo}::uuid WHERE id = ${pedido.id}::uuid`;
     const r = await aceitar(m, pedido.id);
     assert.deepEqual([r.status, r.body.error.pendingFields], [422, ["yard", "service"]]);
+  });
+
+  test("TRI aceite: operadores recebem apenas pedidos completos do próprio pátio", async () => {
+    const m = await mundo();
+    const operadores = [await pessoa(m, "operator", { patios: [m.p1] }), await pessoa(m, "operator", { patios: [m.p2] })];
+    const credenciais = [await novaCredencial(m, m.unidade), await novaCredencial(m, await novaUnidade(m.h.admin, m.org, m.p2))];
+    const pedidos = [];
+    for (const credencial of credenciais) {
+      const criado = await pedir(m, credencial, { ...COMPLETO, plate: novaPlaca() });
+      assert.equal(criado.status, 200, JSON.stringify(criado.body));
+      pedidos.push((await linhasDa(m, credencial))[0]!);
+    }
+    const inicial = await totalDeOs(m);
+    const outroTenant = await novaPessoa(m.h, m.outraOrg, "operator", "empresa");
+    const semPermissao = [await pessoa(m, "viewer", "empresa"), await pessoa(m, "field_technician", "empresa")];
+    for (const quem of semPermissao) {
+      assert.equal((await noConsole(m, quem, "POST", `/${pedidos[0]!.id}/receive`)).status, 403);
+    }
+    for (const quem of [operadores[1]!, outroTenant]) {
+      const oculto = await noConsole(m, quem, "POST", `/${pedidos[0]!.id}/receive`);
+      const inexistente = await noConsole(m, quem, "POST", `/${randomUUID()}/receive`);
+      assert.equal(oculto.status, 404);
+      assert.deepEqual(oculto, inexistente);
+      const fila = await noConsole(m, quem, "GET", "?status=OPEN&limit=100");
+      assert.equal(fila.status, 200);
+      assert.ok(!fila.body.data.some((item: { id: string }) => item.id === pedidos[0]!.id));
+    }
+    assert.equal(await totalDeOs(m), inicial);
+    for (const pedido of pedidos) {
+      const atual = await linha(m, pedido.id);
+      assert.deepEqual([atual.status, atual.work_order_id], ["OPEN", null]);
+    }
+    for (const [i, pedido] of pedidos.entries()) {
+      const operador = operadores[i]!;
+      const antes = await noConsole(m, operador, "GET", "?status=OPEN&limit=100");
+      assert.equal(antes.status, 200);
+      assert.ok(antes.body.data.some((item: { id: string }) => item.id === pedido.id));
+      const recebido = await noConsole(m, operador, "POST", `/${pedido.id}/receive`);
+      assert.equal(recebido.status, 200, JSON.stringify(recebido.body));
+      const gravado = await linha(m, pedido.id);
+      assert.equal(gravado.status, "RECEIVED");
+      assert.ok(gravado.work_order_id);
+      assert.equal(await totalDeOs(m), inicial + i + 1);
+      const repetido = await noConsole(m, operador, "POST", `/${pedido.id}/receive`);
+      assert.deepEqual([repetido.status, repetido.body.error.reason], [409, "call_already_received"]);
+      assert.equal((await linha(m, pedido.id)).work_order_id, gravado.work_order_id);
+      assert.equal(await totalDeOs(m), inicial + i + 1);
+      const depois = await noConsole(m, operador, "GET", "?status=OPEN&limit=100");
+      assert.equal(depois.status, 200);
+      assert.ok(!depois.body.data.some((item: { id: string }) => item.id === pedido.id));
+    }
+  });
+
+  test("TRI aceite: preferências de alarme são pessoais nas rotas GET e PUT", async () => {
+    const m = await mundo();
+    const usuarios = [await pessoa(m, "operator", { patios: [m.p1] }), await pessoa(m, "operator", { patios: [m.p2] })];
+    for (const usuario of usuarios) {
+      const inicial = await noConsole(m, usuario, "GET", "/preferences");
+      assert.deepEqual([inicial.status, inicial.body], [200, { data: { alarmSound: false } }]);
+    }
+    const salvo = await noConsole(m, usuarios[0]!, "PUT", "/preferences", { alarmSound: true });
+    assert.deepEqual([salvo.status, salvo.body], [200, { data: { alarmSound: true } }]);
+    for (const [i, usuario] of usuarios.entries()) {
+      const relido = await noConsole(m, usuario, "GET", "/preferences");
+      assert.deepEqual([relido.status, relido.body], [200, { data: { alarmSound: i === 0 } }]);
+    }
+    const outro = await noConsole(m, usuarios[1]!, "PUT", "/preferences", { alarmSound: true });
+    assert.deepEqual([outro.status, outro.body], [200, { data: { alarmSound: true } }]);
+    const primeiro = await noConsole(m, usuarios[0]!, "PUT", "/preferences", { alarmSound: false });
+    assert.deepEqual([primeiro.status, primeiro.body], [200, { data: { alarmSound: false } }]);
+    const relido = await noConsole(m, usuarios[1]!, "GET", "/preferences");
+    assert.deepEqual([relido.status, relido.body], [200, { data: { alarmSound: true } }]);
   });
 
   test("TRI aceite: dez pares de aceites simultâneos dão uma OS e um só vencedor", async () => {
