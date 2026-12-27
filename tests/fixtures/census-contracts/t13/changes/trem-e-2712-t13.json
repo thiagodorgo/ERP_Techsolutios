@@ -53,6 +53,11 @@
       "kind": "add",
       "key": "L1\tsrc/modules/auth/services/account-security.service.ts\tAccountSecurityService.resolveLoginSecondFactor\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×3",
       "reason": "N7-LOGINAUDIT: comandos de controle do savepoint na transação, sem leitura ou gravação de tabela."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/release/legacy-billed-period-check-prisma.repository.ts\t-.assertNoMixedChargeDuplicates\ttx\tRAW-SQL($executeRaw)\tservice_catalog\tPARAMETRO(tx)\t×1",
+      "reason": "N8-CONFLIB: trava as linhas de service_catalog usadas na conferência, por tenant_id e IDs de serviço, antes de reler os nomes."
     }
   ]
 }

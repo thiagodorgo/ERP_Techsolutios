@@ -344,6 +344,7 @@ export const CHEQUE_REPO_KIND = {
   attachBounceEntry: "write",
   list: "read",
   findById: "read",
+  findByIdForUpdate: "read",
   findActiveByLinkedEntry: "read",
   // B-SAN3-12a (§4.2, R2-07) — o conjunto pendente do título: leitura; o re-check da baixa lê pela unidade.
   findPendingByTitle: "read",

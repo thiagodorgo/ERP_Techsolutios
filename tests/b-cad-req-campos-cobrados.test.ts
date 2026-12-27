@@ -333,6 +333,10 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({ rota: "/fiscal/issuer-settings", corpo: { scopeType: "TENANT", issuerDocument: cnpj(), issuerMunicipalityCode: "3550308", credentialSecretRef: "secret://teste", effectiveFrom: "2027-01-01" } }),
     campos: { scope: ["scopeType"], validity: ["effectiveFrom"], credential_secret_ref: ["credentialSecretRef"] },
   },
+  externalConsultationCredential: {
+    monta: async () => ({ rota: "/external-consultation-credentials", corpo: { partnerName: `Parceiro ${n()}`, partnerCnpj: cnpj() } }),
+    campos: { partnerName: ["partnerName"], partnerCnpj: ["partnerCnpj"] },
+  },
   fiscalServiceClassification: {
     monta: async () => ({ rota: "/fiscal/service-classifications", corpo: { serviceCode: `S${n()}`, description: `Classificação ${n()}`, allBranches: true, effectiveFrom: "2027-01-01" } }),
     campos: { service_code: ["serviceCode"], description: ["description"], scope: ["allBranches"], validity: ["effectiveFrom"] },

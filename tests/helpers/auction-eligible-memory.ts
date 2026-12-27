@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getMemoryImpoundRepositoryForTests } from "../../src/modules/impound/impound.service.js";
-import { getMemoryNotificationRepositoryForTests } from "../../src/modules/impound/impound.notifications.service.js";
+import { createMemoryNotificationService, getMemoryNotificationRepositoryForTests } from "../../src/modules/impound/impound.notifications.service.js";
 import { getMemoryAuctionRepositoryForTests } from "../../src/modules/auction/auction.service.js";
 import { getMemoryChargeRepositoryForTests } from "../../src/modules/charging/charge.service.js";
 import { getMemoryPriceTableRepositoryForTests } from "../../src/modules/price-tables/price-table.service.js";
@@ -33,7 +33,20 @@ export async function seedEligibleProcess(tenantId: string): Promise<string> {
   for (const kind of ["OWNER_INITIAL", "COMPLEMENTARY_EDICT"] as const) {
     const result = await notifications.markDue({ tenantId, processId: process.id, kind, dueAt: enteredAt, occurredAt: enteredAt });
     if (!result.notification) throw new Error("Notificação não criada");
-    await notifications.issue({ tenantId, processId: process.id, notificationId: result.notification.id, channel: "POSTAL", issuedAt: enteredAt, occurredAt: enteredAt });
+    const notificationId = result.notification.id;
+    await notifications.issue({
+      tenantId, processId: process.id, notificationId, channel: "POSTAL", issuedAt: enteredAt, occurredAt: enteredAt,
+      ...(kind === "OWNER_INITIAL" ? { firstDispatch: { arNumber: "AA123456789BR" } } : {}),
+    });
+    if (kind === "OWNER_INITIAL") {
+      const dispatches = createMemoryNotificationService().dispatchService!;
+      const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["impound:notify"] } as const;
+      const [dispatch] = await dispatches.list(actor, process.id, notificationId);
+      if (!dispatch) throw new Error("Envio da notificação inicial não criado");
+      await dispatches.recordReturn(actor, process.id, notificationId, dispatch.id, {
+        returned_at: enteredAt.toISOString(), result: "DELIVERED",
+      });
+    }
   }
   return process.id;
 }

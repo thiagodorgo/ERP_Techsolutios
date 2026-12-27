@@ -1675,6 +1675,7 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.eligiblePasswordPairs", "tx.user", "user.findFirstOrThrow", "users", "PARAMETRO(tx)", "×1"), "N9-SENHAIRMAO: lê a caixa atual do par por tenant_id e id para compará-la com a caixa comprovada."],
   [k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.writeRecoveredPasswordToFamily", "tx.localAuthCredential", "localAuthCredential.findFirst", "local_auth_credentials", "PARAMETRO(tx)", "×1"), "N9-SENHAIRMAO: lê a credencial por tenant_id e user_id para preservar senha definitiva no aceite."],
   [k("L1", "src/modules/auth/services/account-security.service.ts", "AccountSecurityService.resolveLoginSecondFactor", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×3"), "N7-LOGINAUDIT: comandos de controle do savepoint na transação, sem leitura ou gravação de tabela."],
+  [k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.assertNoMixedChargeDuplicates", "tx", "RAW-SQL($executeRaw)", "service_catalog", "PARAMETRO(tx)", "×1"), "N8-CONFLIB: trava as linhas de service_catalog usadas na conferência, por tenant_id e IDs de serviço, antes de reler os nomes."],
 ]);
 
 const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([

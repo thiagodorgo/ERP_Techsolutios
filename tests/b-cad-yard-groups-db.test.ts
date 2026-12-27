@@ -186,8 +186,11 @@ if (!connectionString) {
 
   test("grupo só com pátio inativo desativa; o pátio não reativa em grupo inativo", async () => {
     const grupo = (await novoGrupo({ name: "Só inativo" })).id;
+    const conta = (await h!.admin.financialAccount.create({
+      data: { tenant_id: org, name: "Caixa do pátio parado", status: "active", is_active: true, currency: "BRL" },
+    })).id;
     const patio = (await h!.admin.yard.create({
-      data: { tenant_id: org, branch_id: filial, name: "Pátio parado", address: "x", yard_group_id: grupo, active: false },
+      data: { tenant_id: org, branch_id: filial, name: "Pátio parado", address: "x", yard_group_id: grupo, financial_account_id: conta, active: false },
     })).id;
     const desativado = await chamar(amplo, "PATCH", `/yard-groups/${grupo}`, { active: false });
     assert.equal(desativado.status, 200, JSON.stringify(desativado.corpo));
