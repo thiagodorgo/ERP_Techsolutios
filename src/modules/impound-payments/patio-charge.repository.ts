@@ -172,7 +172,7 @@ export class InMemoryPatioChargeRepository implements PatioChargeRepository {
     if (!(await this.confirmLease(row, lease))) return false;
     const current = this.rows.get(row.id)!;
     this.rows.set(row.id, { ...current, status: "DONE", leaseUntil: null });
-    this.done.push({ ledgerId: row.ledgerId, done });
+    this.done.push({ ledgerId: row.ledgerId, done: { ...done } });
     return true;
   }
 

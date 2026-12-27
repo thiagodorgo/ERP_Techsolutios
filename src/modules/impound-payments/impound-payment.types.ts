@@ -63,9 +63,10 @@ export const SETTLED_HELD_REASONS = ["overpayment", "duplicate_payment"] as cons
 export const CANCEL_REASONS = ["cancel", "expire", "manual_settlement", "due_changed", "sibling_funds_held", "connection_retired"] as const;
 export type CancelReason = (typeof CANCEL_REASONS)[number];
 
-// P-REC-1 — os três meios obrigatórios. Boleto fora (L4/Q7: "o boleto atrasa a liberação").
+// P-REC-1 — meios obrigatórios da conexão legada. O Stripe tem requisitos próprios e recusa débito.
 export const PAYMENT_METHODS = ["pix", "credit_card", "debit_card"] as const;
-export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+export const ACCEPTED_PAYMENT_METHODS = [...PAYMENT_METHODS, "boleto"] as const;
+export type PaymentMethod = (typeof ACCEPTED_PAYMENT_METHODS)[number];
 
 // P-REC-3 — só a TAXA DE PÁTIO é cobrável on-line: os encargos exigíveis do ledger do charging (remoção, diária e
 // avulso). Multa e taxa do órgão "por lá" (REGISTRO-PENDENTE.md:86): nenhuma linha nem intenção as representa. O
@@ -144,6 +145,8 @@ export type ImpoundPaymentIntent = {
   readonly externalChargeId?: string;
   readonly payUrl?: string;
   readonly pixCopyPaste?: string;
+  readonly boletoLine?: string;
+  readonly boletoUrl?: string;
   readonly expiresAt: Date;
   readonly settledChargeIds: readonly string[];
   readonly settledAt?: Date;

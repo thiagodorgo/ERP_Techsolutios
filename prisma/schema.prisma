@@ -6850,6 +6850,8 @@ model ImpoundPaymentIntent {
   external_charge_id          String?        @unique
   pay_url                     String?
   pix_copy_paste              String?
+  boleto_line                 String?
+  boleto_url                  String?
   expires_at                  DateTime       @db.Timestamptz(6)
   settled_charge_ids          String[]       @db.Uuid
   settled_at                  DateTime?      @db.Timestamptz(6)
