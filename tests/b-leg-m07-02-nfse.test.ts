@@ -56,6 +56,7 @@ import {
   resetFiscalDocumentRuntimeForTests,
 } from "../src/modules/fiscal/fiscal-document.service.js";
 import { NfseDispatchClosedError, type NfseIssueOutcome, type NfseIssueRequest, type NfseIssuerPort, type NfseLookupResult } from "../src/modules/fiscal/nfse-issuer.port.js";
+import * as fiscalDocumentValidators from "../src/modules/fiscal/fiscal-document.validators.js";
 import { toFiscalDocumentDto } from "../src/modules/fiscal/fiscal.dto.js";
 import type { FiscalActor } from "../src/modules/fiscal/fiscal.types.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
@@ -362,6 +363,74 @@ test("T-02: amount forjado no body é ignorado e regra DRAFT bloqueia sem reserv
   await expectReason(draftService.issue(actor(draftTenant), { processId: draftContext.processId, chargeId: draftContext.chargeIds[0]! }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` }), "fiscal_classification_missing");
   assert.equal(await getMemoryFiscalDocumentRepositoryForTests().findByCharge(draftTenant, draftContext.processId, draftContext.chargeIds[0]!), undefined);
   assert.equal(stub.requests.length, 0);
+});
+
+function recipientFixtures() {
+  const complete = makeSnapshot();
+  const address = complete.contacts[0]!;
+  return {
+    complete,
+    incomplete: makeSnapshot({
+      displayName: "  ", documentKey: "123",
+      contacts: [{ ...address, street: " ", neighborhood: "", city: "", state: "sp", postalCode: "123", ibgeCode: "456" }],
+    }),
+    noAddress: makeSnapshot({ contacts: [] }),
+    noIbge: makeSnapshot({ contacts: [{ ...address, ibgeCode: undefined }] }),
+    foreign: makeSnapshot({ documentType: "FOREIGN", documentKey: "EXT-123", contacts: [] }),
+  };
+}
+
+test("T-02C0-TOMADOR: coletor devolve só a condição e os campos na ordem do POST", () => {
+  const fixtures = recipientFixtures();
+  const now = new Date();
+  const role = {
+    id: randomUUID(), tenantId: randomUUID(), processId: randomUUID(), partyId: randomUUID(),
+    role: "OWNER", source: "test", effectiveAt: now, createdAt: now,
+  };
+  const gaps = (snapshot: PartyRoleSnapshot) => fiscalDocumentValidators.collectRecipientGaps({ ...role, snapshot });
+
+  assert.deepEqual(gaps(fixtures.complete), { foreign: false, missing: [] });
+  assert.deepEqual(gaps(fixtures.noIbge), { foreign: false, missing: ["ibgeCode"] });
+  assert.deepEqual(gaps(fixtures.incomplete), {
+    foreign: false, missing: ["displayName", "document", "street", "neighborhood", "city", "state", "postalCode", "ibgeCode"],
+  });
+  assert.deepEqual(gaps(fixtures.noAddress), { foreign: false, missing: ["address"] });
+  assert.deepEqual(gaps(fixtures.foreign), { foreign: true, missing: [] });
+});
+
+test("T-02C0-TOMADOR: emissão preserva o 422 e não grava documento na recusa", async () => {
+  const tenantId = await resetAll();
+  const fixtures = recipientFixtures();
+  const stub = new IssuerStub();
+  const service = makeService(stub);
+  const documents = getMemoryFiscalDocumentRepositoryForTests();
+  const incomplete = {
+    statusCode: 422, code: "FISCAL_RECIPIENT_INCOMPLETE", reason: "recipient_fields_missing",
+  };
+  const cases = [
+    [fixtures.noIbge, { ...incomplete, message: "Recipient fiscal data is missing or invalid: ibgeCode." }],
+    [fixtures.incomplete, {
+      ...incomplete,
+      message: "Recipient fiscal data is missing or invalid: displayName, document, street, neighborhood, city, state, postalCode, ibgeCode.",
+    }],
+    [fixtures.noAddress, { ...incomplete, message: "Recipient fiscal data is missing or invalid: address." }],
+    [fixtures.foreign, {
+      statusCode: 422, code: "FISCAL_RECIPIENT_PENDING_REVIEW", reason: "foreign_recipient_fiscal_review",
+      message: "Foreign recipients require fiscal review before issuing an NFS-e.",
+    }],
+  ] as const;
+
+  await seedFiscalCatalog(tenantId);
+  for (const [snapshot, expected] of cases) {
+    const context = await makeReleasedProcess(tenantId, ["150.00"]);
+    await seedYardTaxRule(tenantId, context.yardId);
+    await seedPartyRole(tenantId, context.processId, "OWNER", snapshot);
+    const target = { processId: context.processId, chargeId: context.chargeIds[0]! };
+    const issue = service.issue(actor(tenantId), target, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` });
+    await assert.rejects(issue, expected);
+    assert.deepEqual(await documents.listByProcessIds(tenantId, [context.processId]), []);
+    assert.equal(stub.calls.length, 0);
+  }
 });
 
 // ── T-03 ─ tomador por papel, independente de quem retira; validações sem eco de PII ───────────────────────────
