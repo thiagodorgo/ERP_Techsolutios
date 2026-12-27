@@ -44,8 +44,9 @@ export type SettlementReversalUnitInput = {
   readonly settlementId: string;
   readonly parsed: SettlementReversalBody;
   readonly fingerprint: string;
-  /** Data do recebimento lida FORA da unidade: só define quais meses travar primeiro (o ato é imutável). */
+  /** Campos imutáveis lidos antes da unidade para escolher as travas do estorno de balcão. */
   readonly paidAt: Date;
+  readonly origin: StoredManualSettlement["origin"];
   readonly now: Date;
   /** Os dias devidos até agora (teto e congelamento), pela MESMA conta da varredura — vem do serviço. */
   readonly duePeriods: (accrual: AccrualContext, now: Date) => readonly DuePeriod[];
@@ -108,9 +109,12 @@ export async function runSettlementReversalInUnit(
   // (1) Período PRIMEIRO, sem repetir e em ordem crescente: o mês do recebimento (o título cancelado é dele) e o de
   // hoje (o contra-lançamento é dele). Fechado, qualquer um dos dois ⇒ 422 period_closed.
   const competencia = deriveCompetencia(input.now);
-  const months = [...new Set([deriveCompetencia(input.paidAt), competencia])].sort();
-  for (const month of months) await assertTitlePaymentPeriodInUnit(unit.fin, month); // REVERSAL_BOTH_MONTHS
-  if (input.parsed.vehicleLocation === "IN_YARD" && input.parsed.spotId) await unit.lockReturnSpot(tenantId, input.parsed.spotId);
+  // A origem imutável permite chegar à recusa on-line mesmo com o período fechado.
+  if (input.origin !== "online") {
+    const months = [...new Set([deriveCompetencia(input.paidAt), competencia])].sort();
+    for (const month of months) await assertTitlePaymentPeriodInUnit(unit.fin, month); // REVERSAL_BOTH_MONTHS
+    if (input.parsed.vehicleLocation === "IN_YARD" && input.parsed.spotId) await unit.lockReturnSpot(tenantId, input.parsed.spotId);
+  }
   // (2) Processo FOR UPDATE; depois pátio e ator, com o recorte decidido nesta transação.
   const process = await unit.findProcessForUpdate(tenantId, input.processId);
   if (!process) throw settlementNotFoundError();
@@ -120,6 +124,9 @@ export async function runSettlementReversalInUnit(
   // (3) O ato, relido sob a trava. De outro processo = inexistente.
   const settlement = await unit.settlements.findById(tenantId, input.settlementId);
   if (!settlement || settlement.processId !== input.processId) throw settlementNotFoundError();
+  if (settlement.origin === "online") {
+    throw new ChargeError(409, "CHARGE_CONFLICT", "online_settlement_refund_required", "Refund this online settlement through the payment provider.");
+  }
   // (4) Repetição antes de qualquer regra: o mesmo pedido devolve o gravado, mesmo que o veículo já tenha saído depois.
   const byAction = await unit.reversals.findByAction(tenantId, userId, input.parsed.clientActionId);
   if (byAction) return replaySettlementReversal(byAction, input.fingerprint, settlement);

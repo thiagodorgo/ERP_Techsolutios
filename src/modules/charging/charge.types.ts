@@ -303,6 +303,7 @@ export type EstornoInstruction = {
 
 export type SettleProcessInput = {
   readonly tenantId: string;
+  readonly origin?: "online";
   readonly processId: string;
   readonly estornos: readonly EstornoInstruction[]; // DAILYs a estornar (service-computed; idempotente no repo)
   readonly note?: string;
@@ -569,6 +570,7 @@ export type ManualSettlementReceiptV2 = Omit<ManualSettlementReceiptV1, "version
   readonly issuedAt: string; // = impound_manual_settlements.created_at
   /** Agrupamento apenas para fotografias emitidas após esta alteração. */
   readonly dailyGroupingVersion?: 1;
+  readonly origin?: "online";
   readonly lines: readonly ManualSettlementReceiptLineV2[];
   readonly letterhead: ManualSettlementReceiptLetterhead;
   readonly payer: ManualSettlementReceiptPayer;
@@ -652,6 +654,11 @@ export type StoredManualSettlementLine = {
 /** O ato como está gravado (impound_manual_settlements + lines). */
 export type StoredManualSettlement = {
   readonly id: string;
+  readonly origin: "counter" | "online";
+  readonly paymentIntentId: string | null;
+  readonly receiptId: string | null;
+  readonly actNumber: number | null;
+  readonly postingDate: string | null;
   readonly tenantId: string;
   readonly processId: string;
   readonly actorUserId: string;
@@ -669,6 +676,14 @@ export type StoredManualSettlement = {
 };
 
 export type PeekedManualSettlement = StoredManualSettlement & { readonly reversed: boolean };
+
+export type OnlineSettlementOrigin = {
+  readonly origin: "online";
+  readonly paymentIntentId: string;
+  readonly receiptId: string;
+  readonly actNumber: number;
+  readonly postingDate: string;
+};
 
 export type InsertManualSettlementInput = {
   readonly id: string;
@@ -688,7 +703,7 @@ export type InsertManualSettlementInput = {
   readonly createdBy: string;
   /** F2b — instante do ato, o MESMO copiado para `issuedAt` do recibo v2 (default: agora). */
   readonly createdAt?: Date;
-};
+} & ({ readonly origin?: "counter" } | OnlineSettlementOrigin);
 
 /**
  * Marcador de violação de unicidade do ato (ação/entrada/linha). Lançado DENTRO da tx — no Prisma o P2002

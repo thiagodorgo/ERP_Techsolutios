@@ -184,12 +184,18 @@ export function chargeEventType(kind: ProcessCharge["kind"]): CustodyEventType {
 }
 
 // Ω5P PR-10a — payload canônico do CustodyEvent SETTLEMENT (I2). §allowlist §2.8 ESTRITA: SÓ event/settledTotal
-// (STRING, canonicalJson exige money como string) + chargeIds (referências). BAIXO-1: `note` (texto livre) NÃO
+// (STRING, canonicalJson exige money como string) + chargeIds (referências) no balcão. O ato on-line inclui origin.
+// BAIXO-1: `note` (texto livre) NÃO
 // entra na cadeia append-only/não-retificável — vive só na coluna de domínio RLS'd settlement_note (mesma
 // disciplina do payload RELEASE, que não carrega texto livre). Os chargeIds são ordenados p/ determinismo do hash.
-export function buildSettlementEventPayload(settledTotal: string, chargeIds: readonly string[]): CanonicalValue {
+export function buildSettlementEventPayload(
+  settledTotal: string,
+  chargeIds: readonly string[],
+  origin?: SettleProcessInput["origin"],
+): CanonicalValue {
   return {
     event: "SETTLEMENT",
+    ...(origin ? { origin } : {}),
     settledTotal,
     chargeIds: [...chargeIds].sort(),
   };
@@ -818,7 +824,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
         processId: input.processId,
         event: {
           type: "SETTLEMENT",
-          payload: buildSettlementEventPayload(settledTotal, chargeIds),
+          payload: buildSettlementEventPayload(settledTotal, chargeIds, input.origin),
           occurredAt: input.occurredAt,
           actorId: input.actorId,
         },
@@ -1282,7 +1288,11 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
     ) {
       throw new ManualSettlementDuplicateActionError("impound_manual_settlements_actor_action_key");
     }
-    if (this.rows.some((row) => row.tenantId === input.tenantId && row.entryId === input.entryId)) {
+    if (input.origin === "online") {
+      if (this.rows.some((row) => row.tenantId === input.tenantId && row.receiptId === input.receiptId && row.actNumber === input.actNumber)) {
+        throw new ManualSettlementDuplicateActionError("impound_manual_settlements_online_act_key");
+      }
+    } else if (this.rows.some((row) => row.tenantId === input.tenantId && row.origin === "counter" && row.entryId === input.entryId)) {
       throw new ManualSettlementDuplicateActionError("impound_manual_settlements_entry_key");
     }
     // Um ato VIGENTE por cobrança (no banco, o gatilho impound_settlement_line_single_active): o estornado não conta.
@@ -1296,6 +1306,11 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
     }
     const stored: StoredManualSettlement = {
       id: input.id,
+      origin: input.origin ?? "counter",
+      paymentIntentId: input.origin === "online" ? input.paymentIntentId : null,
+      receiptId: input.origin === "online" ? input.receiptId : null,
+      actNumber: input.origin === "online" ? input.actNumber : null,
+      postingDate: input.origin === "online" ? input.postingDate : null,
       tenantId: input.tenantId,
       processId: input.processId,
       actorUserId: input.actorUserId,

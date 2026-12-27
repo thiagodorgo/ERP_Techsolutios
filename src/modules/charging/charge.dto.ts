@@ -246,6 +246,7 @@ function toManualSettlementReceiptV2Dto(receipt: ManualSettlementReceiptV2) {
   return {
     version: 2 as const,
     ...(receipt.dailyGroupingVersion === 1 ? { dailyGroupingVersion: 1 as const } : {}),
+    ...(receipt.origin === "online" ? { origin: receipt.origin } : {}),
     id: receipt.settlementId,
     processId: receipt.processId,
     titleId: receipt.titleId,

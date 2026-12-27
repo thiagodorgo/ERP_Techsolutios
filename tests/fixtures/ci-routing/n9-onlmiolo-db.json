@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-onlmiolo-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita gravação e releitura Prisma do vínculo da quitação on-line e do recibo de balcão no esquema migrado."
+}

@@ -118,8 +118,11 @@ test("T04C-15 C-3 — forma de chamada fecha os três pontos (Emenda 4 V2)", () 
     "src/modules/impound/impound.repository.ts": 2,
     [IMP_PRISMA]: 1,
   });
-  // .settleProcess( fora de charge*.repository.ts: só os 2 do runManualSettlementInUnit.
-  assert.deepEqual(tallyOutside(/\.settleProcess\(/g, [CH_PRISMA, CH_MEMORY]), { [CH_SERVICE]: 2 });
+  // .settleProcess( fora de charge*.repository.ts: reconciliação no serviço e quitação no miolo compartilhado.
+  assert.deepEqual(tallyOutside(/\.settleProcess\(/g, [CH_PRISMA, CH_MEMORY]), {
+    [CH_SERVICE]: 1,
+    "src/modules/charging/charge.settlement-core.ts": 1,
+  });
   // .reverseDailyCharges( fora de charge*.repository.ts: o chamador reconcileDailyAccrual e, desde
   // B-LEG-M03-CONFERENCIA-PERIODO F2, a correção da conferência do sistema antigo. Ela não grava estorno próprio: passa pela
   // mesma função, que confere o rito fiscal (D7_ENTRY_CORRECTION) antes da 1ª escrita.
