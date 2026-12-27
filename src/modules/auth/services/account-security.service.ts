@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
+import { LoginSuccessAuditError, type LoginSuccessAuditDetails } from "./local-auth-login.service.js";
 import { hashPassword } from "./password.service.js";
 import {
   createOpaqueToken,
@@ -110,10 +111,13 @@ export interface AccountSecurityRepository {
   consumeTotpStep(tenantId: string, userId: string, step: bigint): Promise<boolean>;
   consumeRecoveryCode(tenantId: string, userId: string, codeHash: string): Promise<boolean>;
   listIndividualPermissionKeys?(tenantId: string, userId: string): Promise<readonly string[]>;
+  within?(tx: Prisma.TransactionClient): AccountSecurityRepository;
+  recordCompletedLogin?(challenge: StoredMfaLoginChallenge): Promise<void>;
   replaceLoginChallenge?(input: {
     tenantId: string;
     userId: string;
     tokenHash: string;
+    loginAudit?: LoginSuccessAuditDetails;
     purpose: "verify" | "enroll";
     origin: "login" | "tenant_switch";
     expiresAt: Date;
@@ -499,18 +503,23 @@ export class AccountSecurityService {
     userId: string;
     roleKeys: readonly string[];
     rolePermissions: readonly string[];
-  }): Promise<SecondFactorRequirement> {
+  }, tx?: Prisma.TransactionClient): Promise<SecondFactorRequirement> {
+    const scoped = tx && this.repository.within?.(tx);
+    const repository = scoped ?? this.repository;
+    // O reset da senha já aconteceu. Uma falha na leitura da política não deve desfazê-lo.
+    if (tx && scoped) await tx.$executeRaw`SAVEPOINT login_second_factor`;
     try {
-      const enrollment = await this.repository.findEnrollment(input.tenantId, input.userId);
-      const individual = this.repository.listIndividualPermissionKeys
-        ? await this.repository.listIndividualPermissionKeys(input.tenantId, input.userId)
-        : [];
-      return resolveSecondFactorRequirement({
+      const enrollment = await repository.findEnrollment(input.tenantId, input.userId);
+      const individual = await repository.listIndividualPermissionKeys?.(input.tenantId, input.userId) ?? [];
+      const requirement = resolveSecondFactorRequirement({
         roles: input.roleKeys,
         permissions: [...new Set([...input.rolePermissions, ...individual])],
         enrollmentStatus: enrollment?.status ?? null,
       });
+      if (tx && scoped) await tx.$executeRaw`RELEASE SAVEPOINT login_second_factor`;
+      return requirement;
     } catch {
+      if (tx && scoped) await tx.$executeRaw`ROLLBACK TO SAVEPOINT login_second_factor`;
       throw new AccountSecurityError("second_factor_check_unavailable", 503);
     }
   }
@@ -520,6 +529,7 @@ export class AccountSecurityService {
     userId: string;
     purpose: "verify" | "enroll";
     origin: "login" | "tenant_switch";
+    loginAudit?: LoginSuccessAuditDetails;
     ipAddress?: string;
     userAgent?: string;
   }): Promise<{ readonly challengeToken: string; readonly expiresIn: number }> {
@@ -588,7 +598,7 @@ export class AccountSecurityService {
         ? await repository.countRemainingRecoveryCodes(challenge.tenantId, challenge.userId)
         : 0;
       await this.recheckChallengePassword(repository, challenge);
-      const session = await openSession?.(await this.readLoginPairForChallenge(challenge, repository), method, tx);
+      const session = await this.openCompletedLogin(challenge, repository, method, tx, openSession);
       return { method, recoveryCodesRemaining, session };
     });
     if ("error" in outcome) throw outcome.error;
@@ -636,10 +646,29 @@ export class AccountSecurityService {
           await consumeChallengeAndClearFailures(repository, challenge);
         },
       );
-      const session = await openSession?.(await this.readLoginPairForChallenge(challenge, repository), "enrollment", tx);
+      const session = await this.openCompletedLogin(challenge, repository, "enrollment", tx, openSession);
       return { recoveryCodes, session };
     });
     return { challenge, ...result };
+  }
+
+  private async openCompletedLogin<S>(
+    challenge: StoredMfaLoginChallenge,
+    repository: AccountSecurityRepository,
+    method: SecondFactorMethod,
+    tx: Prisma.TransactionClient | undefined,
+    openSession?: SecondFactorSessionOpener<S>,
+  ): Promise<S | undefined> {
+    if (!openSession) return undefined;
+    const pair = await this.readLoginPairForChallenge(challenge, repository);
+    if (challenge.origin === "login") {
+      try {
+        await repository.recordCompletedLogin?.(challenge);
+      } catch (error) {
+        throw new LoginSuccessAuditError("Unable to record login audit.", { cause: error });
+      }
+    }
+    return openSession(pair, method, tx);
   }
 
   async readLoginPairForChallenge(

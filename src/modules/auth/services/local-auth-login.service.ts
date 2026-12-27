@@ -1,6 +1,8 @@
+import type { Prisma } from "@prisma/client";
+
 import { EnterpriseAuditLogService } from "../../core-saas/audit/audit-log.service.js";
 import type { AuditLogWriter } from "../../core-saas/audit/audit-log.service.js";
-import type { EnterpriseAuditLogInput } from "../../core-saas/audit/audit-log.types.js";
+import type { EnterpriseAuditLogInput, EnterpriseAuditLogRecord } from "../../core-saas/audit/audit-log.types.js";
 import { normalizeCredentialEmail } from "../repositories/local-auth-credential.repository.js";
 import {
   type LocalAuthLoginInput,
@@ -111,6 +113,7 @@ export type AnonymousLoginOperations = {
     user: { readonly id: string; readonly email: string },
     roleCount: number,
     auditContext: LocalAuthAuditContext,
+    auditGate?: AnonymousLoginAuditGate,
   ): Promise<void>;
 };
 
@@ -148,6 +151,54 @@ type LocalAuthAuditContext = Pick<
   "requestId" | "correlationId" | "ipAddress" | "userAgent"
 >;
 
+export type LoginSuccessAuditDetails = LocalAuthAuditContext & {
+  readonly email: string;
+  readonly actorEmail: string;
+  readonly roleCount: number;
+  readonly loginMode?: "without_org";
+};
+
+export type LoginSuccessAudit = LoginSuccessAuditDetails & {
+  readonly tenantId: string;
+  readonly userId: string;
+};
+
+export type LoginAuditGate = (
+  audit: LoginSuccessAudit,
+  roleKeys: readonly string[],
+  tx?: Prisma.TransactionClient,
+) => Promise<boolean>;
+
+export type AnonymousLoginAuditGate = (
+  audit: LoginSuccessAudit,
+  tx?: Prisma.TransactionClient,
+) => Promise<boolean>;
+
+export function recordLoginSuccess(
+  auditLogs: AuditLogWriter,
+  audit: LoginSuccessAudit,
+  publishEvent = true,
+): Promise<EnterpriseAuditLogRecord> {
+  return new EnterpriseAuditLogService(auditLogs, { publishEvent }).record({
+    tenantId: audit.tenantId,
+    actorId: audit.userId,
+    actorType: "user",
+    actorEmail: audit.actorEmail,
+    action: "auth.login.success",
+    resourceType: "auth_session",
+    resourceId: audit.userId,
+    outcome: "success",
+    severity: "info",
+    requestId: audit.requestId,
+    correlationId: audit.correlationId,
+    ipAddress: audit.ipAddress,
+    userAgent: audit.userAgent,
+    metadata: { email: audit.email, roleCount: audit.roleCount, loginMode: audit.loginMode },
+  });
+}
+
+export class LoginSuccessAuditError extends Error {}
+
 export class LocalAuthLoginService {
   // Só a composição de banco a fornece (`auth-runtime.ts`).
   declare readonly runAnonymousLocked?: AnonymousLockedRunner;
@@ -161,10 +212,29 @@ export class LocalAuthLoginService {
     private readonly runWithTenantContext: TenantContextRunner = async (_tenantId, work) => work(),
     private readonly resolvePairIdentity: PairIdentityResolver = async () => null,
     private readonly sharedPassword?: SharedPasswordPort,
+    private readonly transaction?: Prisma.TransactionClient,
   ) {}
+
+  recordSessionLogin(audit: LoginSuccessAudit, success: boolean, _tx?: Prisma.TransactionClient): Promise<EnterpriseAuditLogRecord> {
+    if (success) {
+      return recordLoginSuccess(this.auditLogs, audit, false);
+    }
+    return new EnterpriseAuditLogService(this.auditLogs, { publishEvent: false }).record({
+      tenantId: audit.tenantId,
+      actorId: null,
+      actorType: "anonymous",
+      action: "auth.login.failed",
+      resourceType: "auth_session",
+      resourceId: null,
+      outcome: "failure",
+      severity: "warning",
+      metadata: { reason: "session_creation_failed" },
+    });
+  }
 
   async authenticateLocalCredential(
     input: LocalAuthLoginInput,
+    auditGate?: LoginAuditGate,
   ): Promise<LocalAuthLoginResult> {
     const tenantId = input.tenant_id.trim();
     const email = normalizeCredentialEmail(input.email);
@@ -175,7 +245,7 @@ export class LocalAuthLoginService {
         correlationId: input.correlation_id,
         ipAddress: input.ip_address,
         userAgent: input.user_agent,
-      }),
+      }, auditGate),
     );
   }
 
@@ -184,6 +254,7 @@ export class LocalAuthLoginService {
     email: string,
     password: string,
     auditContext: LocalAuthAuditContext,
+    auditGate?: LoginAuditGate,
   ): Promise<LocalAuthLoginResult> {
     const tenant = await this.tenants.findById(tenantId);
 
@@ -247,22 +318,10 @@ export class LocalAuthLoginService {
     const roles = await this.userRoles.listByUserForTenant(user.id, tenantId);
 
     await this.clearSharedPassword(credential, tenantId, email);
-    await new EnterpriseAuditLogService(this.auditLogs).record({
-      tenantId,
-      actorId: user.id,
-      actorType: "user",
-      actorEmail: user.email,
-      action: "auth.login.success",
-      resourceType: "auth_session",
-      resourceId: user.id,
-      outcome: "success",
-      severity: "info",
-      ...auditContext,
-      metadata: {
-        email,
-        roleCount: roles.length,
-      },
-    });
+    const audit = { ...auditContext, tenantId, userId: user.id, actorEmail: user.email, email, roleCount: roles.length };
+    if (!auditGate || await auditGate(audit, roles.map(({ role }) => role.key), this.transaction)) {
+      await recordLoginSuccess(this.auditLogs, audit);
+    }
 
     return {
       ok: true,
@@ -391,25 +450,16 @@ export class LocalAuthLoginService {
     user: { readonly id: string; readonly email: string },
     roleCount: number,
     auditContext: LocalAuthAuditContext,
+    auditGate?: AnonymousLoginAuditGate,
   ): Promise<void> {
     await this.clearSharedPassword({ id: credentialId }, tenantId, user.email);
-    await new EnterpriseAuditLogService(this.auditLogs).record({
-      tenantId,
-      actorId: user.id,
-      actorType: "user",
-      actorEmail: user.email,
-      action: "auth.login.success",
-      resourceType: "auth_session",
-      resourceId: user.id,
-      outcome: "success",
-      severity: "info",
-      ...auditContext,
-      metadata: {
-        email: normalizeCredentialEmail(user.email),
-        roleCount,
-        loginMode: "without_org",
-      },
-    });
+    const audit: LoginSuccessAudit = {
+      ...auditContext, tenantId, userId: user.id, actorEmail: user.email,
+      email: normalizeCredentialEmail(user.email), roleCount, loginMode: "without_org",
+    };
+    if (!auditGate || await auditGate(audit, this.transaction)) {
+      await recordLoginSuccess(this.auditLogs, audit);
+    }
   }
 
   // B-O6R-07a CICLO 2 (C2·3) — a cobrança da falha anônima como ATO ÚNICO PÓS-VEREDICTO: chamada

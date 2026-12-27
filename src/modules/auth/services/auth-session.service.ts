@@ -3,7 +3,8 @@ import { createHash, createHmac, hkdfSync, randomUUID, timingSafeEqual } from "n
 import type { Prisma } from "@prisma/client";
 
 import { env } from "../../../config/env.js";
-import { EnterpriseAuditLogService, type AuditLogWriter } from "../../core-saas/audit/audit-log.service.js";
+import { EnterpriseAuditLogService, publishAuditLogCreated, type AuditLogWriter } from "../../core-saas/audit/audit-log.service.js";
+import type { EnterpriseAuditLogRecord } from "../../core-saas/audit/audit-log.types.js";
 import { AuthSessionRepository } from "../repositories/auth-session.repository.js";
 import {
   getAccessTokenExpiresInSeconds,
@@ -91,7 +92,10 @@ export class AuthSessionService {
     return new AuthSessionService((_tenantId, work) => work(tx), this.createAuditLogRepository, this.options);
   }
 
-  async createSession(input: CreateSessionInput): Promise<AuthSessionTokenResult> {
+  async createSession(
+    input: CreateSessionInput,
+    recordCompletedLogin?: (tx: Prisma.TransactionClient) => Promise<EnterpriseAuditLogRecord>,
+  ): Promise<AuthSessionTokenResult> {
     const sessionId = randomUUID();
     const refreshTokenExpiresIn = getRefreshTokenExpiresInSeconds();
     const refreshTokenExpiresAt = new Date(Date.now() + refreshTokenExpiresIn * 1000);
@@ -102,7 +106,7 @@ export class AuthSessionService {
     });
     const refreshTokenHash = hashRefreshToken(refreshToken);
 
-    const personalData = await this.runWithTenantContext(input.tenant_id, async (tx) => {
+    const { personalData, sessionAudit, loginAudit } = await this.runWithTenantContext(input.tenant_id, async (tx) => {
       const personal = env.CORE_SAAS_PERSISTENCE === "prisma" ? await personalDataStatusInTransaction(tx, { tenantId: input.tenant_id, userId: input.user_id }, new Date(), true) : null;
       await new AuthSessionRepository(tx).create({
         id: sessionId,
@@ -116,7 +120,7 @@ export class AuthSessionService {
           ? { second_factor_at: new Date(), second_factor_method: input.second_factor_method }
           : {}),
       });
-      await this.recordAudit(tx, {
+      const sessionAudit = await this.recordAudit(tx, {
         tenantId: input.tenant_id,
         actorId: input.user_id,
         action: "auth.session.created",
@@ -130,9 +134,15 @@ export class AuthSessionService {
           expiresAt: refreshTokenExpiresAt,
           secondFactor: input.second_factor_method ?? "not_required",
         },
-      });
-      return personal;
+      }, !recordCompletedLogin);
+      const loginAudit = await recordCompletedLogin?.(tx);
+      return { personalData: personal, sessionAudit, loginAudit };
     });
+    // A entrada por senha publica os dois registros somente depois de confirmar a transação.
+    if (loginAudit) {
+      if (sessionAudit) await publishAuditLogCreated(sessionAudit);
+      await publishAuditLogCreated(loginAudit);
+    }
 
     return {
       personalData,
@@ -498,12 +508,13 @@ export class AuthSessionService {
   private async recordAudit(
     tx: Prisma.TransactionClient,
     input: Parameters<EnterpriseAuditLogService["record"]>[0],
-  ): Promise<void> {
+    publishEvent = true,
+  ): Promise<EnterpriseAuditLogRecord | undefined> {
     if (!this.createAuditLogRepository) {
       return;
     }
 
-    await new EnterpriseAuditLogService(this.createAuditLogRepository(tx)).record(input);
+    return new EnterpriseAuditLogService(this.createAuditLogRepository(tx), { publishEvent }).record(input);
   }
 }
 

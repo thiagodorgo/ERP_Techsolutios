@@ -99,6 +99,7 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
               : credentials.resetFailedAttempts(pair.credentialId, pair.tenantId));
           }),
       },
+      tx,
     );
 
   // B-SEG-2FA-PASSE — uma transação só para a entrada sem organização: trava as famílias dos candidatos em ordem
@@ -122,16 +123,23 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
           (await inTenant(tenantId)).verifyAnonymousCandidate({ tenant_id: tenantId, email, password }, verifyPasswordFn),
         registerFailure: async (tenantId, credentialId, email, auditContext) =>
           (await inTenant(tenantId)).registerAnonymousFailure(tenantId, credentialId, email, auditContext),
-        finalizeSuccess: async (tenantId, credentialId, user, roleCount, auditContext) =>
-          (await inTenant(tenantId)).finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext),
+        finalizeSuccess: async (tenantId, credentialId, user, roleCount, auditContext, auditGate) =>
+          (await inTenant(tenantId)).finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext, auditGate),
       });
     });
 
   const service = {
     runAnonymousLocked,
-    authenticateLocalCredential(input) {
+    recordSessionLogin(audit, success, tx) {
+      if (tx) return buildService(tx).recordSessionLogin(audit, success);
+      // O registro de falha roda depois que a transação da sessão já foi revertida.
+      return withTenantRls(prisma, audit.tenantId, async (tx) =>
+        buildService(tx).recordSessionLogin(audit, success),
+      );
+    },
+    authenticateLocalCredential(input, auditGate) {
       return withTenantRls(prisma, input.tenant_id, async (tx) =>
-        buildService(tx).authenticateLocalCredential(input),
+        buildService(tx).authenticateLocalCredential(input, auditGate),
       );
     },
     // B-O6R-01 — verificação anônima de UM candidato, na organização do candidato (withTenantRls
@@ -143,9 +151,9 @@ async function createLocalAuthLoginService(): Promise<LocalAuthLoginService> {
     },
     // B-O6R-01 — finalização do sucesso anônimo único (contadores + auditoria na organização
     // que autenticou).
-    finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext) {
+    finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext, auditGate) {
       return withTenantRls(prisma, tenantId, async (tx) =>
-        buildService(tx).finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext),
+        buildService(tx).finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext, auditGate),
       );
     },
     // B-O6R-07a CICLO 2 (C2·3) — cobrança única pós-veredicto da falha anônima, na organização do

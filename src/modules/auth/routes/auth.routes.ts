@@ -32,10 +32,18 @@ import {
   type IdentityLinkError,
   type IdentityLinkService,
 } from "../services/identity-link.service.js";
-import type { LocalAuthLoginService, AnonymousCandidateResult } from "../services/local-auth-login.service.js";
+import {
+  LoginSuccessAuditError,
+  type AnonymousCandidateResult,
+  type LocalAuthLoginService,
+  type LoginAuditGate,
+  type LoginSuccessAuditDetails,
+  type LoginSuccessAudit,
+} from "../services/local-auth-login.service.js";
 import type { LocalAuthLoginResult } from "../types/auth.types.js";
 import type { verifyPassword } from "../services/password.service.js";
 import type { ICoreSaasService } from "../../core-saas/services/core-saas-service.interface.js";
+import { publishAuditLogCreated } from "../../core-saas/audit/audit-log.service.js";
 import { CoreSaasError } from "../../core-saas/types/core-saas.types.js";
 import {
   createPersistentRbacContextMiddleware,
@@ -171,8 +179,8 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
               { tenant_id: tenantId, email, password },
               verifyPasswordFn,
             ),
-          finalizeSuccess: (tenantId, credentialId, user, roleCount, auditContext) =>
-            loginService.finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext),
+          finalizeSuccess: (tenantId, credentialId, user, roleCount, auditContext, auditGate) =>
+            loginService.finalizeAnonymousLogin(tenantId, credentialId, user, roleCount, auditContext, auditGate),
           // B-O6R-07a CICLO 2 (C2·3) — cobrança única pós-veredicto da falha anônima.
           registerFailure: (tenantId, credentialId, email, auditContext) =>
             loginService.registerAnonymousFailure(tenantId, credentialId, email, auditContext),
@@ -397,6 +405,35 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         return;
       }
 
+      const checkSecondFactor = async (
+        tenantId: string, userId: string, roleKeys: readonly string[], tx?: Parameters<LoginAuditGate>[2],
+      ) => {
+        try {
+          const security = await resolveAccountSecurityService();
+          const requirement = await security.resolveLoginSecondFactor({
+            tenantId, userId, roleKeys, rolePermissions: resolveLoginPermissions(roleKeys),
+          }, tx);
+          return { ok: true as const, security, requirement };
+        } catch (error) {
+          return { ok: false as const, error };
+        }
+      };
+      let secondFactor: Awaited<ReturnType<typeof checkSecondFactor>> | undefined;
+      let loginAudit: LoginSuccessAuditDetails | undefined;
+      const completion: { audit?: LoginSuccessAudit } = {};
+      const checkMfa = env.CORE_SAAS_PERSISTENCE === "prisma" || options.getAccountSecurityService;
+      const gate: LoginAuditGate = async (audit, roleKeys, tx) => {
+        completion.audit = audit;
+        if (checkMfa) {
+          secondFactor = await checkSecondFactor(audit.tenantId, audit.userId, roleKeys, tx);
+          if (secondFactor.ok) {
+            const { tenantId: _tenantId, userId: _userId, ...details } = audit;
+            loginAudit = details;
+          }
+        }
+        return false;
+      };
+
       let resolvedTenantId = parsedBody.tenantId;
       let loginResult: LocalAuthLoginResult;
 
@@ -415,6 +452,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           password: parsedBody.password,
           ipAddress: request.ip,
           userAgent: readHeader(request.headers["user-agent"]),
+          auditGate: gate,
         });
 
         if (outcome.kind === "rate_limited") {
@@ -474,7 +512,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           correlation_id: readHeader(request.headers["x-correlation-id"]) ?? readRequestId(request),
           ip_address: request.ip,
           user_agent: readHeader(request.headers["user-agent"]),
-        });
+        }, gate);
       }
 
       if (!loginResult.ok) {
@@ -537,21 +575,18 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       }
 
       const roleKeys = loginResult.roles.map((role) => role.key);
-      if (env.CORE_SAAS_PERSISTENCE === "prisma" || options.getAccountSecurityService) {
+      if (checkMfa) {
         try {
-          const security = await resolveAccountSecurityService();
-          const requirement = await security.resolveLoginSecondFactor({
-            tenantId: loginResult.user.tenant_id,
-            userId: loginResult.user.id,
-            roleKeys,
-            rolePermissions: resolveLoginPermissions(roleKeys),
-          });
+          const decision = secondFactor ?? await checkSecondFactor(loginResult.user.tenant_id, loginResult.user.id, roleKeys);
+          if (!decision.ok) throw decision.error;
+          const { security, requirement } = decision;
           if (requirement !== "none") {
             const challenge = await security.issueLoginChallenge({
               tenantId: loginResult.user.tenant_id,
               userId: loginResult.user.id,
               purpose: requirement,
               origin: "login",
+              loginAudit,
               ipAddress: request.ip,
               userAgent: readHeader(request.headers["user-agent"]),
             });
@@ -573,14 +608,27 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       }
       // B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA) — a sessão nasce ANTES do token, para o token carregá-la (`sid`).
       // Se a assinatura falhar depois, sobra uma sessão sem token entregue, que vence sozinha (R4 do plano).
-      const loginSession = await (
-        await resolveSessionService()
-      ).createSession({
-        tenant_id: loginResult.user.tenant_id,
-        user_id: loginResult.user.id,
-        user_agent: readHeader(request.headers["user-agent"]),
-        ip_address: request.ip,
-      });
+      const audit = completion.audit;
+      let loginSession: Awaited<ReturnType<AuthSessionService["createSession"]>>;
+      try {
+        const sessions = await resolveSessionService();
+        loginSession = await sessions.createSession({
+          tenant_id: loginResult.user.tenant_id,
+          user_id: loginResult.user.id,
+          user_agent: readHeader(request.headers["user-agent"]),
+          ip_address: request.ip,
+        }, audit && (async (tx) => {
+          return (await resolveLoginService()).recordSessionLogin(audit, true, tx);
+        }));
+      } catch (error) {
+        if (audit) {
+          try {
+            const failure = await (await resolveLoginService()).recordSessionLogin(audit, false);
+            await publishAuditLogCreated(failure);
+          } catch { /* preserva o erro original */ }
+        }
+        throw error;
+      }
       const tokenScope = resolveAccessTokenScope(loginResult.mustChangePassword, roleKeys, !!loginSession.personalData?.bloqueado);
       const accessToken = await issueAccessToken({
         user_id: loginResult.user.id,
@@ -622,12 +670,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         },
       });
     } catch {
-      response.status(500).json({
-        error: {
-          code: "INTERNAL_SERVER_ERROR",
-          message: "Unable to process login.",
-        },
-      });
+      sendLoginServerError(response);
     }
   });
 
@@ -1466,7 +1509,15 @@ function sendSecondFactorRequirement(
   });
 }
 
+function sendLoginServerError(response: Response): void {
+  response.status(500).json({ error: { code: "INTERNAL_SERVER_ERROR", message: "Unable to process login." } });
+}
+
 export function sendAccountSecurityError(response: Response, error: unknown): void {
+  if (error instanceof LoginSuccessAuditError) {
+    sendLoginServerError(response);
+    return;
+  }
   if (!(error instanceof AccountSecurityError)) {
     // C-08 (CA-10) — falha de servidor não vira "link vencido": a classe do erro vai ao log, sem
     // mensagem nem dado pessoal, e a resposta é 503 (o link continua valendo, tente de novo).

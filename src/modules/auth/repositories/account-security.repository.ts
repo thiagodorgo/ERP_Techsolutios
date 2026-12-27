@@ -13,8 +13,10 @@ import {
   type RecoveryPair,
   type SecurityUser,
   type StoredMfaEnrollment,
+  type StoredMfaLoginChallenge,
 } from "../services/account-security.service.js";
 import { lockPasswordFamily, passwordFamilyLockKey, sameCredentialEmail } from "../services/password-family.js";
+import { recordLoginSuccess } from "../services/local-auth-login.service.js";
 import { AuthSessionRepository } from "./auth-session.repository.js";
 import { revokeOpenLoginChallengesForPairs } from "./mfa-login-challenge-revocation.js";
 import { lockOpenLinks, lockUserSecurityFlow, readFamilyPairs, revokeOpenLinks } from "./open-link-revocation.js";
@@ -23,6 +25,10 @@ type PasswordConsumptionInput = Parameters<AccountSecurityRepository["consumePas
 
 export class PrismaAccountSecurityRepository implements AccountSecurityRepository {
   constructor(private readonly client: PrismaClient) {}
+
+  within(tx: Prisma.TransactionClient): PrismaAccountSecurityRepository {
+    return new PrismaAccountSecurityRepository(joinedTo(tx));
+  }
 
   findSecurityUserByEmail(tenantId: string, normalizedEmail: string): Promise<SecurityUser | null> {
     return withTenantRls(this.client, tenantId, async (tx) => {
@@ -276,7 +282,7 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
       await lockPasswordFamily(tx, tenantId, userId);
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa");
       await lockUserSecurityFlow(tx, tenantId, userId, "mfa-login");
-      return work(new PrismaAccountSecurityRepository(joinedTo(tx)), tx);
+      return work(this.within(tx), tx);
     });
   }
 
@@ -384,7 +390,43 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         action: "auth.login.second_factor_required",
         entity: "mfa_login_challenge",
         entity_id: created.id,
-        metadata: { purpose: input.purpose, origin: input.origin },
+        metadata: { purpose: input.purpose, origin: input.origin, loginAudit: input.loginAudit },
+      });
+    });
+  }
+
+  recordCompletedLogin(challenge: StoredMfaLoginChallenge): Promise<void> {
+    return withTenantRls(this.client, challenge.tenantId, async (tx) => {
+      const requiredEvent = await tx.auditLog.findFirst({
+        where: {
+          tenant_id: challenge.tenantId,
+          actor_user_id: challenge.userId,
+          action: "auth.login.second_factor_required",
+          entity: "mfa_login_challenge",
+          entity_id: challenge.id,
+        },
+        select: { metadata: true },
+      });
+      const metadata = requiredEvent?.metadata;
+      const audit = metadata && typeof metadata === "object" && !Array.isArray(metadata)
+        ? metadata.loginAudit
+        : undefined;
+      // Um passe emitido antes deste código já teve sucesso auditado no acerto da senha.
+      if (!audit || typeof audit !== "object" || Array.isArray(audit)) return;
+      if (typeof audit.email !== "string" || typeof audit.actorEmail !== "string" || typeof audit.roleCount !== "number") {
+        throw new Error("Invalid deferred login audit.");
+      }
+      await recordLoginSuccess(new AuditLogRepository(tx), {
+        tenantId: challenge.tenantId,
+        userId: challenge.userId,
+        email: audit.email,
+        actorEmail: audit.actorEmail,
+        roleCount: audit.roleCount,
+        loginMode: audit.loginMode === "without_org" ? audit.loginMode : undefined,
+        requestId: typeof audit.requestId === "string" ? audit.requestId : undefined,
+        correlationId: typeof audit.correlationId === "string" ? audit.correlationId : undefined,
+        ipAddress: typeof audit.ipAddress === "string" ? audit.ipAddress : undefined,
+        userAgent: typeof audit.userAgent === "string" ? audit.userAgent : undefined,
       });
     });
   }

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n7-loginaudit-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita as duas vias HTTP com credenciais, desafios, sessões e eventos persistidos no PostgreSQL para conferir as contagens e os metadados da auditoria de login."
+}

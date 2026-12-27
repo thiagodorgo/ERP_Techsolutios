@@ -60,31 +60,30 @@ export class EnterpriseAuditLogService {
     };
 
     if (this.options.publishEvent ?? true) {
-      const publish = this.options.publishDomainEvent ?? publishDomainEvent;
-
-      await publish(
-        "audit_log.created",
-        {
-          auditLogId: auditRecord.id,
-          action: auditRecord.action,
-          resourceType: auditRecord.resourceType,
-          resourceId: auditRecord.resourceId,
-          outcome: auditRecord.outcome,
-          severity: auditRecord.severity,
-        },
-        {
-          tenantId: auditRecord.tenantId,
-          actorId: auditRecord.actorId ?? undefined,
-          correlationId: auditRecord.correlationId,
-        },
-        {
-          logger: this.options.logger,
-        },
-      );
+      await publishAuditLogCreated(auditRecord, this.options);
     }
 
     return auditRecord;
   }
+}
+
+export async function publishAuditLogCreated(
+  audit: EnterpriseAuditLogRecord,
+  options: Pick<EnterpriseAuditLogServiceOptions, "publishDomainEvent" | "logger"> = {},
+): Promise<void> {
+  const publish = options.publishDomainEvent ?? publishDomainEvent;
+  await publish("audit_log.created", {
+    auditLogId: audit.id,
+    action: audit.action,
+    resourceType: audit.resourceType,
+    resourceId: audit.resourceId,
+    outcome: audit.outcome,
+    severity: audit.severity,
+  }, {
+    tenantId: audit.tenantId,
+    actorId: audit.actorId ?? undefined,
+    correlationId: audit.correlationId,
+  }, { logger: options.logger });
 }
 
 export function buildAuditMetadata(

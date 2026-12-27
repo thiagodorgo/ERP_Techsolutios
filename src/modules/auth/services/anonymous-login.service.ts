@@ -14,7 +14,7 @@ import {
 import { normalizeCredentialEmail } from "../repositories/local-auth-credential.repository.js";
 import { hashPassword, verifyPassword } from "./password.service.js";
 import type {
-  AnonymousCandidateResult, AnonymousLockedRunner,
+  AnonymousCandidateResult, AnonymousLockedRunner, AnonymousLoginOperations, LoginAuditGate,
   LocalAuthLoginService,
 } from "./local-auth-login.service.js";
 import type { LocalAuthLoginResult } from "../types/auth.types.js";
@@ -65,13 +65,7 @@ type AnonymousLoginDeps = {
     password: string,
     verifyPasswordFn: typeof verifyPassword,
   ) => Promise<AnonymousCandidateResult>;
-  readonly finalizeSuccess: (
-    tenantId: string,
-    credentialId: string,
-    user: { readonly id: string; readonly email: string },
-    roleCount: number,
-    auditContext: { readonly ipAddress?: string; readonly userAgent?: string },
-  ) => Promise<void>;
+  readonly finalizeSuccess: AnonymousLoginOperations["finalizeSuccess"];
   // B-O6R-07a CICLO 2 (C2·3) — cobrança da falha como ATO ÚNICO PÓS-VEREDICTO (em produção:
   // `LocalAuthLoginService.registerAnonymousFailure`, espelhado em `auth-runtime.ts` sob
   // withTenantRls). Opcional pela mesma razão estrutural das demais deps de arnês: dublês que não
@@ -137,6 +131,7 @@ export class AnonymousLoginService {
     readonly password: string;
     readonly ipAddress?: string;
     readonly userAgent?: string;
+    readonly auditGate?: LoginAuditGate;
   }): Promise<AnonymousLoginOutcome> {
     const startMs = this.clock();
     const email = normalizeCredentialEmail(input.email);
@@ -184,7 +179,7 @@ export class AnonymousLoginService {
 
   // Do veredicto à cobrança/zeragem, sobre as operações recebidas.
   private async decide(
-    input: { readonly password: string; readonly ipAddress?: string; readonly userAgent?: string },
+    input: { readonly password: string; readonly ipAddress?: string; readonly userAgent?: string; readonly auditGate?: LoginAuditGate },
     email: string,
     candidates: readonly AnonymousLoginCandidateRef[],
     operations: Pick<AnonymousLoginDeps, "verifyCandidate" | "finalizeSuccess" | "registerFailure">,
@@ -257,6 +252,7 @@ export class AnonymousLoginService {
     }
 
     const [winner] = successes;
+    const { auditGate } = input;
 
     await operations.finalizeSuccess(
       winner.candidate.tenantId,
@@ -264,6 +260,7 @@ export class AnonymousLoginService {
       { id: winner.result.user.id, email: winner.result.user.email },
       winner.result.roles.length,
       { ipAddress: input.ipAddress, userAgent: input.userAgent },
+      auditGate && ((audit, tx) => auditGate(audit, winner.result.roles.map((role) => role.key), tx)),
     );
 
     return {
