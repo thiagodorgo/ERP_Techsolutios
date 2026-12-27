@@ -29,6 +29,9 @@ const MOTOR_FUNCTIONS = ["summarizeAccrual", "computeDuePeriods"] as const;
 // charge.service.ts, 2 em charge.repository.ts, 2 em charge-prisma.repository.ts.
 const CALL_SITES_MIN = 10;
 const MOTOR_CALLERS: readonly string[] = [
+  // Diárias encerradas no dia da venda (e3a512cd9): auctionDailiesAfterStop separa as diárias posteriores ao corte pelo
+  // MOTOR, com computeDuePeriods(buildAccrualParams({ ...context }, stop)); nenhum parâmetro é montado à mão.
+  "src/modules/auction/auction.repository.ts",
   "src/modules/charging/charge-prisma.repository.ts",
   "src/modules/charging/charge.repository.ts",
   "src/modules/charging/charge.service.ts",
