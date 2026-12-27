@@ -69,6 +69,7 @@ export function EditarProcessoModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [vehicleTypeError, setVehicleTypeError] = useState<string | null>(null);
+  const [ownerNameError, setOwnerNameError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -83,6 +84,7 @@ export function EditarProcessoModal({
     setSaving(true);
     setError(null);
     setVehicleTypeError(null);
+    setOwnerNameError(null);
     try {
       const correctedEntry = enteredAt === originalEntry ? undefined : entryDateToIso(enteredAt);
       const typed = {
@@ -114,6 +116,7 @@ export function EditarProcessoModal({
       onSaved();
     } catch (caught) {
       if (caught instanceof ApiError && caught.reason === "vehicle_type_required") setVehicleTypeError("Informe o tipo de veículo.");
+      else if (caught instanceof ApiError && caught.field === "owner_name") setOwnerNameError("Informe o nome do proprietário.");
       else if (caught instanceof ApiError && caught.status === 403) setError("Você não tem permissão para corrigir este processo.");
       else if (caught instanceof ApiError && caught.status === 409) setError("O processo precisa estar confirmado antes da correção.");
       else if (caught instanceof ApiError && caught.reason === "entry_correction_daily_unpostable") setError("A correção não foi salva: falta diária a lançar e não há tarifa vigente na nova data de entrada. Cadastre a tarifa e corrija de novo.");
@@ -143,7 +146,10 @@ export function EditarProcessoModal({
           <Input label="Ano" type="number" min={1900} max={2200} value={year} onChange={(event) => setYear(event.target.value)} />
           <Input label="Documento de remoção" value={removalDocumentNumber} maxLength={80} onChange={(event) => setRemovalDocumentNumber(event.target.value)} />
           <Input label="Motorista" value={driverName} maxLength={160} onChange={(event) => setDriverName(event.target.value)} />
-          <Input label="Nome do proprietário" value={ownerName} maxLength={160} onChange={(event) => setOwnerName(event.target.value)} />
+          <div>
+          <Input label="Nome do proprietário" value={ownerName} maxLength={160} aria-invalid={ownerNameError ? true : undefined} onChange={(event) => { setOwnerName(event.target.value); setOwnerNameError(null); }} />
+          {ownerNameError ? <small className="form-error" role="alert">{ownerNameError}</small> : null}
+          </div>
           <AddressFields value={ownerAddress} onChange={setOwnerAddress} context={context} />
           <Input label="Entrada no pátio" type="datetime-local" value={enteredAt} max={entryDateInputValue(new Date())} onChange={(event) => setEnteredAt(event.target.value)} helper="Corrigir a data ou a hora da entrada exige uma permissão específica do seu perfil." />
           <Input label="Motivo da correção da data" value={entryDateReason} maxLength={500} onChange={(event) => setEntryDateReason(event.target.value)} helper="Obrigatório quando a data ou a hora da entrada for alterada." />

@@ -107,3 +107,22 @@ for (const [field, message] of CRITERIA) {
     }
   });
 }
+
+test("recusa do servidor no nome do proprietário: a janela marca o campo e volta ao passo dele", async () => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === "POST"
+      ? reply(422, { error: { code: "IMPOUND_INVALID", reason: "creation_requirement_missing", field: "owner_name", message: "x" } })
+      : previous(input, init)) as typeof fetch;
+  try {
+    const page = await mount({ step: 2 });
+    await page.submit();
+    assert.ok(text(page.container).includes("Falta o nome do proprietário."), text(page.container));
+    const marked = elements(page.container, (el) => el.localName === "input" && el.getAttribute("aria-invalid") === "true");
+    assert.equal(marked.length, 1);
+    assert.equal(readProcessDraft(processDraftKey(ORG, USER))!.step, 0);
+    await page.unmount();
+  } finally {
+    globalThis.fetch = previous;
+  }
+});

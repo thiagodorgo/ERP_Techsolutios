@@ -574,7 +574,9 @@ export function describeProcessCreateFailure(error: { readonly status: number; r
 
 /** Campo do formulário que o servidor apontou no erro; campo desconhecido = nenhum (a tela mostra a mensagem geral). */
 export function processCreateServerField(field: string | undefined): ProcessCreateField | null {
-  return field && Object.prototype.hasOwnProperty.call(SERVER_FIELD_MESSAGES, field) ? (field as ProcessCreateField) : null;
+  // Os critérios de abertura são apontados com o nome do corpo do pedido (`owner_name`).
+  const name = field?.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+  return name && Object.prototype.hasOwnProperty.call(SERVER_FIELD_MESSAGES, name) ? (name as ProcessCreateField) : null;
 }
 
 export function processCreateServerMessage(field: ProcessCreateField): string {
