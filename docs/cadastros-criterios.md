@@ -4,6 +4,8 @@ O registro nasce completo ou é recusado, em toda porta que o cria.
 
 Cheque nasce com conta, banco, número único na conta e uma modalidade de liquidação, à vista ou bom para. A exclusão lógica preserva a reserva do número. A migração mantém os cheques antigos sem alterar números ou vencimentos. Se encontrar duplicatas históricas, o serviço continua recusando números repetidos.
 
+Apólice de seguro nasce com cobertura informada e vigência válida; uma cobertura vazia é recusada.
+
 **Cheques duplicados.** Consulta operacional para listar todos os documentos dos grupos repetidos na organização, inclusive os excluídos. Em `psql`, informe o ID da organização autorizada na variável `tenant_id`.
 
 ```sql
