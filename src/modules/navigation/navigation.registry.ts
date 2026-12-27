@@ -815,6 +815,23 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/reports/stock"],
   },
+  // B-LEG-M13-04 04c — Faturamento por veículo (dinheiro): a mesma régua do Estoque em custódia, com a chave própria.
+  {
+    id: "reports.billing",
+    label: "Faturamento",
+    description: "Faturamento dos pátios por veículo, com os itens de cada valor.",
+    path: "/relatorios/faturamento",
+    icon: "ReceiptText",
+    group: "tenant",
+    order: 276,
+    status: "implemented",
+    requiredPermissions: ["reports:money:read"],
+    actionPermissions: ["screen:reports.billing"],
+    requiredScreenPermissions: ["screen:reports.billing"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+    relatedEndpoints: ["GET /api/v1/reports/billing", "GET /api/v1/reports/billing/export", "GET /api/v1/reports/billing/exports/:exportJobId"],
+  },
   // Ω5P PR-15a + B-LEG-M06-01 01c-R — Leilões: a VISIBILIDADE do menu volta a impound:read puro (paridade byte a byte
   // com a main — D-DONO-1512-GESTOR-VE-LEILOES: nenhum dos 17 papéis perde a tela). Papéis ERP entram por
   // impound:read; a chave screen:patios.auctions só é exigida dos perfis legacy_* e essa distinção mora no predicado

@@ -1,0 +1,311 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test, { after } from "node:test";
+
+import { buildBillingReport } from "../../src/modules/reports/billing/billing.report";
+import type { BillingRow } from "../../src/modules/reports/billing/billing.types";
+import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+
+// B-LEG-M13-04 04c — a tela Faturamento montada de verdade, com o `fetch` como único dublê. O corpo da resposta sai do
+// montador REAL do servidor (`buildBillingReport`), então nome de campo que mude lá quebra aqui. Dados fictícios.
+process.env.VITE_USE_MOCKS = "false";
+const dom = installMiniDom();
+const tab = new Map<string, string>();
+(dom.win as unknown as { sessionStorage: unknown }).sessionStorage = { getItem: (key: string) => tab.get(key) ?? null, setItem: (key: string, value: string) => void tab.set(key, value), removeItem: (key: string) => void tab.delete(key) };
+(dom.win as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined });
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => void consoleErrors.push(args.map(String).join(" "));
+after(() => { console.error = originalConsoleError; assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo"); });
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter, useLocation } = await import("react-router-dom");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+const { buildCommandDestinations } = await import("../src/components/command-palette/logic");
+const { MVP_NAV_PATHS, buildSidebarNav, canAccessBillingReport, computeHiddenNavPaths } = await import("../src/layouts/appSidebarNav");
+const { BillingReportPage } = await import("../src/modules/reports/billing/BillingReportPage");
+const { adaptBillingReport, adaptBillingScopes } = await import("../src/modules/reports/billing/billing-report.adapter");
+const { buildBillingExportPath, buildBillingPath, businessToday, chartFilters, defaultPeriod, downloadBilling, filtersFromSearch, monthPeriod, searchFromFilters } = await import("../src/modules/reports/billing/billing-report.service");
+
+const h = React.createElement;
+const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
+const idle = async () => { for (let i = 0; i < 8; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0)))); };
+
+const PATH = "/relatorios/faturamento";
+const READ = ["reports:read", "reports:money:read", "screen:reports.billing"];
+const ALL = [...READ, "reports:export"];
+const YARD = "0d130400-0000-4000-8000-0000000000aa";
+const TODAY = businessToday();
+const PERIOD = defaultPeriod(TODAY);
+
+const common = { currency: "BRL", source: "erp" as const, yardId: YARD, yardName: "Pátio Norte", branchId: null, branchName: null };
+const car = { ...common, processId: "p-1", plate: "TST7B81", brand: "Ford", model: "Ka SE", enteredAt: "2026-12-01T01:30:00.000Z", exitedAt: "2026-12-05T18:00:00.000Z", adjusted: true };
+const ROWS: BillingRow[] = [
+  { ...car, amount: "300.00", description: "Diária", quantity: "3", unitAmount: "100.00", date: "2026-12-05", paymentDate: "2026-12-05", eventKind: "receipt", publicDfeReference: ["1234"] },
+  { ...car, amount: "-50.00", description: "Diária", quantity: "3", unitAmount: "100.00", date: "2026-12-08", paymentDate: "2026-12-05", eventKind: "reversal" },
+  { ...common, processId: "p-2", plate: "DEM0X33", brand: "Honda", model: null, amount: "200.00", description: "Remoção", quantity: "1", unitAmount: "200.00", date: "2026-12-09", paymentDate: "2026-12-09", eventKind: "receipt", adjusted: false },
+  { ...common, processId: "legacy:v-1", source: "historical", plate: "OLD0A11", brand: null, model: "Gol", amount: "80.00", description: "Guarda", quantity: "2", unitAmount: "40.00", date: "2026-12-10", paymentDate: "2026-12-10", selected: false },
+];
+const MONTHS = Array.from({ length: 12 }, (_, index) => { const date = new Date(`${TODAY.slice(0, 7)}-01T00:00:00Z`); date.setUTCMonth(date.getUTCMonth() - 11 + index); return { competence: date.toISOString().slice(0, 7), total: index === 0 ? "0.00" : `${index}000.00` }; });
+type Overrides = { readonly rows?: readonly BillingRow[]; readonly groupBy?: "vehicle" | "item" | "yard" | "branch"; readonly pending?: number };
+/** Os totais NÃO são a soma das linhas, de propósito: se a tela somasse, apareceria R$ 530,00 no lugar de R$ 987.654,32. */
+function payload({ rows = ROWS, groupBy = "vehicle", pending = 0 }: Overrides = {}) {
+  const report = buildBillingReport(rows, { limit: 50, offset: 0 }, { groupBy, pendingReviewCount: pending });
+  return { ...report, view: "vehicles", appliedFilters: {}, series12Months: MONTHS, totals: { ...report.totals, total: rows.length ? "987654.32" : "0.00", average: rows.length ? "4321.09" : "0.00", processCount: rows.length ? 228 : 0, adjustedProcessCount: rows.length ? 17 : 0, yardCount: rows.length ? 9 : 0 } };
+}
+
+type Answer = Response | "offline";
+type Handler = (query: URLSearchParams, path: string) => Answer | Promise<Answer>;
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(status < 400 ? { data } : data), { status, headers: { "content-type": "application/json" } });
+const refusal = (status: number, reason: string) => json({ error: { code: "X", reason, message: "technical message" } }, status);
+const byGroup: Handler = (query) => json(payload({ groupBy: query.get("group_by") as "vehicle" }));
+let billing: Handler = byGroup;
+let calls: string[] = [];
+const file = () => new Response("arquivo", { status: 200, headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": "attachment; filename=\"faturamento.csv\"" } });
+let exporter: Handler = file;
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
+  calls.push(`${url.pathname}${url.search}`);
+  const answer = url.pathname === "/reports/scopes" ? json({ organizationWide: true, branches: [{ id: "0d130400-0000-4000-8000-0000000000bb", label: "Filial Sul", kind: "FILIAL" }], yards: [{ id: YARD, label: "Pátio Norte", kind: "PATIO" }], authorities: [] })
+    : url.pathname === "/reports/billing" ? await billing(url.searchParams, url.pathname)
+      : url.pathname.startsWith("/reports/billing/export") ? await exporter(url.searchParams, url.pathname) : json(null);
+  if (answer === "offline") throw new TypeError("Failed to fetch");
+  return answer;
+}) as typeof fetch;
+
+async function mount({ permissions = ALL, url = PATH }: { readonly permissions?: readonly string[]; readonly url?: string } = {}) {
+  dom.storage.clear(); tab.clear(); calls = [];
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], permissions: [...permissions] as never } });
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["finance"], scope: "tenant" }));
+  const root = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const app = createRoot(root as unknown as Element);
+  let address = "";
+  const Address = () => { address = useLocation().search; return null; };
+  await act(async () => app.render(h(MemoryRouter, { initialEntries: [url] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(BillingReportPage), h(Address)))))));
+  await idle();
+  return { root, address: () => new URLSearchParams(address), close: async () => { await act(async () => app.unmount()); dom.doc.body.removeChild(root); } };
+}
+const plain = (el: MiniDomNode) => text(el).replace(/\u00a0/g, " ");
+const all = (root: MiniDomNode, tag: string, match: (el: MiniDomElement) => boolean = () => true) => elements(root, (el) => el.localName === tag && match(el));
+const button = (root: MiniDomNode, label: RegExp) => all(root, "button", (el) => label.test((el.getAttribute("aria-label") ?? plain(el)).trim()))[0];
+const state = (root: MiniDomNode, name: string) => elements(root, (el) => el.getAttribute("data-state") === name)[0];
+const lines = (root: MiniDomNode) => all(root, "tr", (el) => propsOf(el).onKeyDown !== undefined);
+const details = (root: MiniDomNode) => elements(root, (el) => el.getAttribute("data-billing-detail-expanded") !== null);
+const cards = (root: MiniDomNode) => all(root, "button", (el) => /\bpat-kpi\b/.test(el.getAttribute("class") ?? ""));
+const pressed = (root: MiniDomNode) => cards(root).filter((el) => el.getAttribute("aria-pressed") === "true").map((el) => (el.getAttribute("aria-label") ?? "").split(":")[0]);
+async function press(el: MiniDomElement | undefined, what: string) { assert.ok(el, `não achei: ${what}`); await act(async () => (propsOf(el).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} })); await idle(); }
+async function key(el: MiniDomElement | undefined, name: string) { assert.ok(el); await act(async () => (propsOf(el).onKeyDown as (event: unknown) => void)({ key: name, preventDefault() {} })); await idle(); }
+const queryOf = (call: string) => Object.fromEntries(new URL(call, "http://x").searchParams);
+const billingCalls = () => calls.filter((call) => call.startsWith("/reports/billing?"));
+
+test("T-04c-07 menu, rota e busca de telas exigem as três chaves", async () => {
+  assert.equal(canAccessBillingReport(READ), true);
+  const menu = [{ path: PATH, status: "implemented" }];
+  assert.equal(computeHiddenNavPaths(menu, [PATH], READ).has(PATH), false);
+  for (const missing of READ) assert.equal(computeHiddenNavPaths(menu, [PATH], READ.filter((item) => item !== missing)).has(PATH), true, `menu sem ${missing}`);
+  assert.equal(computeHiddenNavPaths([], [PATH], READ).has(PATH), true, "módulo desligado no servidor esconde o item");
+  assert.equal(MVP_NAV_PATHS.has(PATH), true);
+  for (const role of ["tenant_admin", "manager", "finance", "auditor"]) assert.equal(buildSidebarNav([role]).some((group) => group.items.some((item) => item.path === PATH)), true, role);
+  const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(app, /path="\/relatorios\/faturamento"\s+element=\{\s+<PermissionGuard permissions=\{\["reports:read"\]\}>\s+<PermissionGuard permissions=\{\["reports:money:read"\]\}>\s+<PermissionGuard permissions=\{\["screen:reports\.billing"\]\}>\s+<BillingReportPage \/>/);
+  const found = (permissions: readonly string[]) => buildCommandDestinations(["manager"], (item) => permissions.includes(item)).some((item) => item.path === PATH);
+  assert.deepEqual([found(["reports:read", "reports:money:read"]), found(READ)], [false, true]);
+});
+
+test("T-04c-01 estados obrigatórios: carregando, vazio e erro", async () => {
+  billing = () => new Promise(() => undefined);
+  let page = await mount();
+  assert.ok(state(page.root, "loading"));
+  assert.equal(/R\$/.test(plain(page.root)), false, "número antes da resposta");
+  await page.close();
+
+  billing = () => json(payload({ rows: [] }));
+  page = await mount();
+  assert.match(plain(state(page.root, "empty")!), /Nenhum valor faturado com estes filtros/);
+  assert.equal(propsOf(button(page.root, /^Exportar/)!).disabled, true, "não exporta conjunto vazio");
+  await page.close();
+
+  for (const [answer, copy] of [["offline", /Tente novamente para consultar/], [refusal(409, "mixed_currency"), /mais de uma moeda/], [refusal(409, "billing_allocation_mismatch"), /não bate com os itens/], [json({ items: [] }), /Tente novamente/]] as const) {
+    billing = () => (answer === "offline" ? answer : answer.clone());
+    page = await mount();
+    assert.match(plain(state(page.root, "error")!), copy);
+    assert.equal(/R\$|technical/.test(plain(page.root)), false, "valor ou texto técnico no erro");
+    billing = byGroup;
+    await press(button(page.root, /Tentar novamente/), "tentar de novo");
+    assert.equal(lines(page.root).length, 3);
+    await page.close();
+  }
+});
+
+test("T-04c-01b na recarga: 401 e 403 apagam tudo; queda mantém o que estava, com aviso", async () => {
+  for (const status of [401, 403]) {
+    billing = byGroup;
+    const page = await mount();
+    assert.match(plain(page.root), /R\$ 987\.654,32/);
+    billing = () => refusal(status, "role_required");
+    await press(button(page.root, /Atualizar/), "atualizar");
+    assert.match(plain(state(page.root, "forbidden")!), /Acesso não permitido/, String(status));
+    assert.equal(/R\$|TST7B81|Pátio Norte|987/.test(plain(page.root)), false, `sobrou dado depois do ${status}`);
+    assert.equal(cards(page.root).length + lines(page.root).length, 0);
+    assert.equal(button(page.root, /^Exportar/), undefined);
+    await page.close();
+  }
+  for (const drop of ["offline", refusal(503, "billing_source_incomplete")] as const) {
+    billing = byGroup;
+    const page = await mount();
+    billing = () => (drop === "offline" ? drop : drop.clone());
+    await press(button(page.root, /Atualizar/), "atualizar");
+    assert.match(plain(state(page.root, "stale")!), /Dados desatualizados/);
+    assert.match(plain(page.root), /R\$ 987\.654,32/);
+    assert.equal(lines(page.root).length, 3);
+    // Filtro novo que cai não fica com os números do filtro anterior.
+    await press(button(page.root, /^Com ajuste ou estorno/), "ajuste");
+    assert.ok(state(page.root, "error"));
+    assert.equal(lines(page.root).length, 0);
+    await page.close();
+  }
+});
+
+test("T-04c-02 cartões e gráfico filtram, o filtro aparece e sai num clique", async () => {
+  billing = byGroup;
+  const page = await mount();
+  assert.equal(billingCalls().length, 1, "no padrão, um pedido só alimenta lista, cartões e gráfico");
+  for (const value of ["R$ 987.654,32", "228", "17", "R$ 4.321,09", "em 9 pátios"]) assert.ok(plain(page.root).includes(value), value);
+  assert.equal(/R\$ 530,00/.test(plain(page.root)), false, "a tela somou as linhas");
+  assert.deepEqual(pressed(page.root), ["Veículos"]);
+
+  await press(button(page.root, /^Com ajuste ou estorno$/), "ajuste");
+  assert.equal(page.address().get("ajuste"), "sim");
+  assert.deepEqual(billingCalls().slice(-2).map((call) => queryOf(call).with_adjustment), ["true", undefined], "a lista filtra; os cartões seguem o conjunto todo");
+  assert.deepEqual(pressed(page.root), ["Com ajuste ou estorno"]);
+  assert.match(plain(page.root), /Filtro: Só com ajuste ou estorno/);
+  await press(button(page.root, /^Limpar filtro$/), "tirar o filtro");
+  assert.equal(page.address().toString(), "");
+
+  const month = MONTHS[9]!.competence;
+  const column = () => all(page.root, "button", (el) => /ui-column-bars__column/.test(el.getAttribute("class") ?? ""));
+  assert.equal(column().length, 12);
+  assert.match(column()[9]!.getAttribute("aria-label")!.replace(/\u00a0/g, " "), /R\$ 9\.000,00 faturados/);
+  await press(column()[9], "mês");
+  assert.deepEqual([page.address().get("de"), page.address().get("ate")], [monthPeriod(month, TODAY).from, monthPeriod(month, TODAY).to]);
+  assert.equal(column()[9]!.getAttribute("aria-pressed"), "true", "o gráfico continua nos mesmos 12 meses");
+  await press(column()[9], "mês de novo");
+  assert.equal(page.address().toString(), "");
+
+  await press(button(page.root, /^Faturado/), "faturado");
+  assert.equal(page.address().get("ver"), "item");
+  assert.deepEqual(lines(page.root).map((row) => plain(row.childNodes[0] as MiniDomNode)), ["Diária", "Remoção", "Guarda"]);
+  await press(button(page.root, /^Valor médio/), "valor médio");
+  assert.equal(page.address().get("ver"), "patio");
+  await key(lines(page.root)[0], "Enter");
+  await press(button(page.root, /Ver os veículos deste pátio/), "só este pátio");
+  assert.equal(page.address().toString(), `patio=${YARD}`);
+  assert.match(plain(page.root), /Filtro: Pátio: Pátio Norte/);
+  await page.close();
+});
+
+test("T-04c-03 clique, Enter e Espaço abrem um detalhe por vez; Escape fecha e o foco fica na linha", async () => {
+  billing = byGroup;
+  const page = await mount({ permissions: [...ALL, "impound:read"] });
+  const [first, second, old] = lines(page.root);
+  assert.equal(propsOf(first!).tabIndex, 0);
+  assert.equal(all(first!, "button").length, 0, "botão na linha");
+  await press(first, "linha");
+  assert.equal(details(page.root).length, 1);
+  assert.equal(first!.getAttribute("aria-expanded"), "true");
+  const opened = plain(details(page.root)[0]!);
+  // 01/12 01:30 em Greenwich ainda é 30/11 na operação.
+  for (const value of ["30/11/2026 a 05/12/2026", "Recebimento", "Estorno", "-R$ 50,00", "R$ 250,00", "1234"]) assert.ok(opened.includes(value), value);
+  assert.equal(all(page.root, "a", (el) => el.getAttribute("href") === "/patios/processos/p-1").length, 1);
+  await key(second, "Enter");
+  assert.deepEqual([details(page.root).length, first!.getAttribute("aria-expanded"), second!.getAttribute("aria-expanded")], [1, "false", "true"]);
+  await key(second, "Escape");
+  assert.equal(details(page.root).length, 0);
+  assert.equal(lines(page.root)[1], second, "a mesma linha segue no lugar, com o foco");
+  await key(old, " ");
+  assert.match(plain(details(page.root)[0]!), /Sistema antigo, não selecionado/);
+  assert.equal(all(page.root, "a", (el) => /processos/.test(el.getAttribute("href") ?? "")).length, 0, "registro do sistema antigo não tem processo para abrir");
+  await page.close();
+  const plainUser = await mount();
+  await press(lines(plainUser.root)[0], "linha");
+  assert.equal(all(plainUser.root, "a").length, 0, "sem leitura de processo não há atalho");
+  await plainUser.close();
+});
+
+test("T-04c-05 a exportação manda exatamente os filtros visíveis, e só quem exporta vê o botão", async () => {
+  billing = byGroup; exporter = file;
+  const url = `${PATH}?de=2026-10-01&ate=2026-10-31&ver=item&data=saida&situacao=liberados&ajuste=nao&patio=${YARD}`;
+  const page = await mount({ url });
+  const listed = billingCalls().map(queryOf).find((query) => query.with_adjustment === "false")!;
+  await press(button(page.root, /^Exportar · 3 linhas/), "exportar");
+  await press(all(page.root, "button", (el) => /CSV/.test(plain(el)))[0], "csv");
+  const sent = queryOf(calls.find((call) => call.startsWith("/reports/billing/export?"))!);
+  const { limit, offset, ...visible } = listed;
+  assert.deepEqual([limit, offset], ["50", "0"]);
+  assert.deepEqual(sent, { ...visible, format: "csv" });
+  assert.deepEqual(visible, { view: "vehicles", from: "2026-10-01", to: "2026-10-31", group_by: "item", order_by: "exit", situation: "released", with_adjustment: "false", yard_id: YARD });
+
+  exporter = () => refusal(403, "role_required");
+  await press(button(page.root, /^Exportar/), "exportar");
+  await press(all(page.root, "button", (el) => /XLSX/.test(plain(el)))[0], "xlsx");
+  assert.match(plain(page.root), /Seu perfil não pode gerar este arquivo/);
+  await page.close();
+  const auditor = await mount({ permissions: READ });
+  assert.equal(button(auditor.root, /^Exportar/), undefined);
+  await auditor.close();
+});
+
+test("T-04c-05b arquivo grande é preparado em segundo plano e baixado quando fica pronto", async () => {
+  const filters = filtersFromSearch(new URLSearchParams(), TODAY);
+  let asked = 0;
+  exporter = (_query, path) => (path.endsWith("/export") ? json({ status: "queued", export_job_id: "job-1" }, 202) : ++asked < 3 ? json({ status: "queued", export_job_id: "job-1" }, 202) : file());
+  calls = [];
+  const waits: number[] = [];
+  const done = await downloadBilling(filters, "csv", async (ms) => void waits.push(ms));
+  assert.deepEqual([done.fileName, await done.blob.text(), waits.length], ["faturamento.csv", "arquivo", 3]);
+  assert.deepEqual(calls, [buildBillingExportPath(filters, "csv"), ...Array.from({ length: 3 }, () => "/reports/billing/exports/job-1")]);
+  exporter = () => json({ status: "queued", export_job_id: "job-1" }, 202);
+  await assert.rejects(downloadBilling(filters, "csv", async () => undefined), /ainda está sendo preparado/);
+});
+
+test("A12 aviso dos registros antigos fora do total, tela estreita e nada técnico", async () => {
+  billing = (query) => json(payload({ groupBy: query.get("group_by") as "vehicle", pending: 3 }));
+  const page = await mount();
+  const notice = elements(page.root, (el) => el.getAttribute("data-pendencias") !== null)[0];
+  assert.match(plain(notice!), /ficam fora do total\. 3 registros a conferir/);
+  await press(button(page.root, /^Filtrar$/), "filtros");
+  assert.match(plain(page.root), /Todos os seus pátiosPátio Norte/, "o filtro de pátio usa o nome que o servidor manda");
+  assert.equal(/[a-z]+_[a-z_]+|undefined|NaN|tenant|screen:|reports:|legacy|settled|[0-9a-f]{8}-/.test(plain(page.root)), false, "termo técnico na tela");
+  assert.equal(/Diárias do mês|Serviços por veículo/.test(plain(page.root)), false, "visão que ainda não existe não aparece");
+  await page.close();
+});
+
+test("filtros no endereço, gráfico parado e resposta fora do contrato", () => {
+  const today = "2026-12-27";
+  const filters = filtersFromSearch(new URLSearchParams(`de=2026-01-01&ate=2026-06-30&ver=filial&data=entrada&situacao=no_patio&ajuste=sim&patio=${YARD}&pagina=3`), today);
+  assert.deepEqual(filtersFromSearch(searchFromFilters(filters, today), today), filters);
+  assert.equal(filters.offset, 100);
+  const dirty = filtersFromSearch(new URLSearchParams("de=2026-13-01&ate=2026-06-30&ver=toString&data=x&situacao=__proto__&ajuste=1&patio=abc&pagina=-2"), today);
+  assert.deepEqual(dirty, { from: "2026-12-01", to: today, groupBy: "vehicle", orderBy: "payment", situation: undefined, withAdjustment: undefined, yardId: undefined, branchId: undefined, limit: 50, offset: 0 });
+  assert.equal(searchFromFilters(dirty, today).toString(), "");
+  assert.equal(filtersFromSearch(new URLSearchParams("de=2026-07-01&ate=2026-06-30"), today).from, "2026-12-01", "período invertido");
+
+  const chart = (from: string, to: string) => { const next = chartFilters({ ...dirty, from, to }, today); return [next.from, next.to]; };
+  assert.deepEqual(chart("2026-12-01", today), ["2026-12-01", today]);
+  assert.deepEqual(chart("2026-02-01", "2026-02-28"), [today, today]);
+  assert.deepEqual(chart("2024-02-01", "2024-02-10"), ["2024-02-29", "2024-02-29"]);
+  assert.equal(chartFilters({ ...dirty, withAdjustment: true, groupBy: "item" }, today).withAdjustment, undefined);
+  assert.deepEqual(monthPeriod("2026-12", today), { from: "2026-12-01", to: today });
+  assert.equal(businessToday(new Date("2026-12-28T02:59:00Z")), today, "23h59 na operação ainda é o dia 27");
+  assert.match(buildBillingPath(dirty), /^\/reports\/billing\?view=vehicles&from=2026-12-01&to=2026-12-27&group_by=vehicle&order_by=payment&limit=50&offset=0$/);
+
+  const good = payload();
+  assert.equal(adaptBillingReport({ data: good }).items.length, 3);
+  for (const broken of [{ ...good, total: undefined }, { ...good, totals: { ...good.totals, total: 10 } }, { ...good, series12Months: undefined }, { ...good, items: [{ ...good.items[0], amount: undefined }] }, null]) assert.throws(() => adaptBillingReport({ data: broken }), /fora do contrato/);
+  assert.deepEqual(adaptBillingScopes({ data: { yards: [{ id: YARD, label: "Pátio Norte" }, { id: "x" }] } }), { yards: [{ id: YARD, name: "Pátio Norte" }], branches: [] });
+});

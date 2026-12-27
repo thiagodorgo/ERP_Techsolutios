@@ -11,6 +11,7 @@ import { ADMIN_INHERITANCE_BASELINE } from "./admin-inheritance.baseline.js";
 const SCREEN_REPORTS_PROCESS_MOVEMENTS = "screen:reports.processMovements" as const;
 const SCREEN_REPORTS_REMOVALS = "screen:reports.removals" as const;
 const SCREEN_REPORTS_STOCK = "screen:reports.stock" as const;
+const SCREEN_REPORTS_BILLING = "screen:reports.billing" as const;
 
 export const PERMISSION_CATALOG = [
   // SUPERADA por D-COBRANCA-ASSINATURA-FRANQUIA; órfãs até limpeza, sem apagar a tabela permissions.
@@ -354,6 +355,7 @@ export const PERMISSION_CATALOG = [
   SCREEN_REPORTS_REMOVALS,
   "reports:money:read",
   SCREEN_REPORTS_STOCK,
+  SCREEN_REPORTS_BILLING,
   "reports:export",
   "commissions:read",
   "commissions:read_own",
@@ -1054,7 +1056,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(1186|1206|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|decisoes-dono\.md:(1186|1206|1216|1217|1393|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "impound:notice_edict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
@@ -1106,6 +1108,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   // D-DONO-2212-RODADA-11 item 3 (decisoes-dono.md:2631, 22/12): "administrador, gestor, financeiro, auditor". Só o
   // administrador da organização; os dois da plataforma não foram citados e ficam de fora.
   { permission: "screen:reports.stock", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2631" },
+  // D-DONO-2712-FATURAMENTO-QUEM-VE: os mesmos quatro perfis do Estoque em custódia; a plataforma fica de fora.
+  { permission: "screen:reports.billing", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:3429" },
 ];
 
 export const ADMIN_POST_MARK_WITHDRAWN = [
@@ -1138,6 +1142,8 @@ export const ADMIN_POST_MARK_WITHDRAWN = [
   { permission: "payouts:reconcile", role: "platform_admin", decisionRef: "decisoes-dono.md:1217" },
   { permission: "screen:reports.stock", role: "super_admin", decisionRef: "decisoes-dono.md:2631" },
   { permission: "screen:reports.stock", role: "platform_admin", decisionRef: "decisoes-dono.md:2631" },
+  { permission: "screen:reports.billing", role: "super_admin", decisionRef: "decisoes-dono.md:3429" },
+  { permission: "screen:reports.billing", role: "platform_admin", decisionRef: "decisoes-dono.md:3429" },
   // B-LEG-M05-07 — o edital mensal é do administrador da organização e do gestor, nunca da plataforma.
   { permission: "impound:notice_edict", role: "super_admin", decisionRef: "decisoes-dono.md:2996" },
   { permission: "impound:notice_edict", role: "platform_admin", decisionRef: "decisoes-dono.md:2996" },
@@ -1388,6 +1394,7 @@ export const ROLE_PERMISSIONS = {
     "screen:reports.removals",
     "reports:money:read",
     SCREEN_REPORTS_STOCK,
+    SCREEN_REPORTS_BILLING,
     "reports:export",
     "field_location:read",
     "field_location:history",
@@ -1782,6 +1789,7 @@ export const ROLE_PERMISSIONS = {
     "reports:read",
     "reports:money:read",
     SCREEN_REPORTS_STOCK,
+    SCREEN_REPORTS_BILLING,
     "reports:export",
     "commissions:read",
     "commissions:calculate",
@@ -2024,6 +2032,7 @@ export const ROLE_PERMISSIONS = {
     SCREEN_REPORTS_REMOVALS,
     "reports:money:read",
     SCREEN_REPORTS_STOCK,
+    SCREEN_REPORTS_BILLING,
     "work_orders:read",
     "field_location:read",
     "field_location:history",

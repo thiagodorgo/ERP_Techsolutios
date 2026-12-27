@@ -436,6 +436,17 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    // B-LEG-M13-04 04c — Faturamento (dinheiro): só a chave da tela, pelo mesmo motivo do Estoque em custódia.
+    id: "tenant-reports-billing",
+    label: "Faturamento",
+    path: "/relatorios/faturamento",
+    scope: "finance",
+    mode: "operation",
+    requiredPermissions: ["screen:reports.billing"],
+    icon: "ReceiptText",
+    status: "implemented",
+  },
+  {
     id: "tenant-commissions",
     label: "Remunerações",
     path: "/finance/commissions",

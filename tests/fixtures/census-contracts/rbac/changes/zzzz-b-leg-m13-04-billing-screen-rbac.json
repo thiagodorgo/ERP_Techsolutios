@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m13-04-billing-screen",
+  "reason": "Tela Faturamento por veiculo (B-LEG-M13-04, fatia 04c): a chave de tela entra apos a do Estoque em custodia para administrador da organizacao, gestor, financeiro e auditor, por resposta do dono (D-DONO-2712-FATURAMENTO-QUEM-VE).",
+  "decisionRef": "B-LEG-M13-04",
+  "operations": [
+    { "kind": "catalog-only", "key": "screen:reports.billing", "after": "screen:reports.stock" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:reports.billing", "after": "screen:reports.stock" },
+    { "kind": "grant", "role": "manager", "permission": "screen:reports.billing", "after": "screen:reports.stock" },
+    { "kind": "grant", "role": "finance", "permission": "screen:reports.billing", "after": "screen:reports.stock" },
+    { "kind": "grant", "role": "auditor", "permission": "screen:reports.billing", "after": "screen:reports.stock" }
+  ]
+}
