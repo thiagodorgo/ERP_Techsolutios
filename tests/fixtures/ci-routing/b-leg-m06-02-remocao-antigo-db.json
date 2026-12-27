@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m06-02-remocao-antigo-db.test.ts",
+  "destination": "postgres",
+  "reason": "As duas rotas devem reler a conferência na transação da cobrança, devolver o motivo correto e manter o livro sem nova remoção."
+}

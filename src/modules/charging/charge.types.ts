@@ -136,6 +136,8 @@ export type RemovalUnitContext = {
    * memória) fornecem; opcional só para dublês de teste antigos que montam o contexto à mão.
    */
   readonly lockProcessAndAssertScope?: (actor: ChargeActorContext, processId: string) => Promise<void>;
+  /** Guarda de remoção sob a mesma trava, fornecida pelo runner Prisma que lê a conferência. */
+  readonly assertLegacyRemovalAllowed?: (tenantId: string, processId: string) => Promise<void>;
 };
 
 export interface RemovalUnitRunner {
@@ -390,6 +392,8 @@ export class ChargeError extends Error {
 // tarifa, a modalidade e os termos do catálogo; o REPOSITÓRIO lê a base do teto SOB a trava do processo e aplica
 // R-1 a R-3 por applyItemTerms (charge.item-terms.ts) na MESMA transação em que grava a linha.
 export type CreateChargeWithItemInput = {
+  /** Definido pelo serviço de lançamento avulso. A conferência lança o próprio reboque em aberto. */
+  readonly checkLegacyRemoval?: true;
   readonly tenantId: string;
   readonly processId: string;
   readonly kind: "REMOVAL" | "ADDITIONAL";
