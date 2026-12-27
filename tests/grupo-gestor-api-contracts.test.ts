@@ -41,7 +41,7 @@ test("GM-7 · contrato e censo registram as 3 rotas sem alterar as 10 do B-ASS-0
   ] as const) {
     const route = `${method} /api/v1/platform/billing/economic-groups${suffix}`;
     assert.equal(fixture[route], permission, route);
-    assert.ok(contract.includes(`\`/api/v1/platform/billing/economic-groups${suffix}\``));
+    assert.ok(contract.includes(`| ${method} | \`/platform/billing/economic-groups${suffix}\` | \`${permission}\` |`), route);
   }
 });
 

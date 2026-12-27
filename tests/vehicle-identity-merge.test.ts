@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import type { PrismaClient } from "@prisma/client";
+import { env } from "../src/config/env.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 
 import assert from "node:assert/strict";
@@ -422,13 +423,22 @@ if (!connectionString) {
       assert.ok(client);
       const first = await post(baseUrl, "/api/v1/vehicle-identities", headers(tenantId, "manager"), { plate: "GDT0001" });
       assert.equal(first.status, 201);
-      const second = await client.thirdPartyVehicleIdentity.create({
-        data: { tenant_id: tenantId, plate_raw: "GDT0001", plate_key: "GDT0001", unidentified: false, confidence: "PROVISIONAL" },
-      });
+      // Semeia a duplicata histórica no repositório que a rota consulta.
+      const secondId = randomUUID();
+      if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+        await client.thirdPartyVehicleIdentity.create({
+          data: { id: secondId, tenant_id: tenantId, plate_raw: "GDT0001", plate_key: "GDT0001", unidentified: false, confidence: "PROVISIONAL" },
+        });
+      } else {
+        const repository = getMemoryVehicleIdentityRepositoryForTests();
+        const original = await repository.findIdentityById(tenantId, first.body.data.id);
+        assert.ok(original);
+        repository.seedIdentityForTests({ ...original, id: secondId });
+      }
 
       const get1 = await getReq(baseUrl, `/api/v1/vehicle-identities/${first.body.data.id}`, headers(tenantId, "manager"));
       assert.equal(get1.status, 200);
-      assert.deepEqual(get1.body.data.duplicateCandidates, [second.id]);
+      assert.deepEqual(get1.body.data.duplicateCandidates, [secondId]);
     });
   });
 }

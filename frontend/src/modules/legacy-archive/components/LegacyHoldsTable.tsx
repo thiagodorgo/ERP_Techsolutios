@@ -31,6 +31,7 @@ export function LegacyHoldDetail({
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
+          <Field label="Código da pendência">{issue.id}</Field>
           <Field label="Motivo">{issue.reason}</Field>
         </div>
         <div className="pat-ab-detail-col">
