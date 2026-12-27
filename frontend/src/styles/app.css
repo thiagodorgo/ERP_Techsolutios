@@ -9926,3 +9926,6 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   .cx-forma { border-bottom: 1px solid var(--border-subtle); }
   .cx-movimento { overflow-x: auto; }
 }
+/* Troca de pátio — as janelas de confirmar a chegada e de cancelar: em paisagem, duas colunas e o botão sempre à vista. */
+.ui-modal--lg:has(> .ui-modal__body > .troca-patio-janela) { width: min(760px, 96vw); }
+.troca-patio-janela { display: grid; gap: var(--space-12); }

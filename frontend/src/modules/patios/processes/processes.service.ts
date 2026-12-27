@@ -628,6 +628,8 @@ export class ProcessExitError extends Error {
   }
 }
 
+export const YARD_TRANSFER_IN_TRANSIT_MESSAGE = "O veículo está a caminho de outro pátio. Confirme a chegada ou cancele a troca.";
+
 const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   charges_missing: "As diárias ainda não foram calculadas. Calcule o débito na ficha e tente de novo.",
   no_charges_posted: "O processo ainda não tem cobrança lançada. Calcule o débito na ficha e tente de novo.",
@@ -635,7 +637,19 @@ const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   debt_not_calculated: "O débito ainda não foi calculado. A ordem judicial dispensa o pagamento, não o cálculo.",
   exit_authorization_required: "Só quem autoriza saídas pode registrar esta saída. Peça ao Supervisor ou ao Gestor de unidade.",
   repair_uses_release_flow: "Para reparo, use a saída para reparo da liberação, com autorização e data de volta.",
-  yard_transfer_unavailable: "O veículo continua neste pátio. Para mudar de pátio, chame o Gestor de unidade.",
+  yard_transfer_unavailable: "O veículo continua neste pátio. Para mudar de pátio, use Registrar saída, Outro pátio da empresa.",
+  yard_transfer_in_transit: YARD_TRANSFER_IN_TRANSIT_MESSAGE,
+  yard_transfer_lot_active: "O veículo está num lote de leilão. Retire o lote antes de trocar de pátio.",
+  yard_transfer_closed: "Esta troca já foi encerrada.",
+  yard_transfer_forbidden: "Você não trabalha no pátio desta troca. Peça a quem trabalha nele.",
+  plate_confirmation_required: "Confira a placa antes de confirmar a chegada.",
+  cancel_reason_required: "Escreva o motivo do cancelamento, com pelo menos 5 letras.",
+  spot_not_free: "Esta vaga acabou de ser ocupada. Escolha outra.",
+  destination_yard_not_found: "O pátio de destino não está disponível. Escolha outro.",
+  destination_yard_invalid: "Escolha um pátio diferente do atual.",
+  destination_spot_not_found: "A vaga de destino não foi encontrada. Escolha outra.",
+  destination_spot_yard_mismatch: "A vaga escolhida não é do pátio de destino. Escolha outra.",
+  concurrent_custody_append: "Outra pessoa mexeu neste veículo agora. Nada foi gravado; tente de novo.",
   release_document_required: "Anexe ao veículo o ofício ou o mandado que autoriza a saída.",
   judicial_order_document_required: "Anexe o mandado da ordem judicial deste veículo, guardado e não apagado.",
   authority_reference_required: "Informe o número do documento que autoriza a saída.",
@@ -658,7 +672,7 @@ export function processExitErrorMessage(reason: string | null, status: number): 
   return "Não foi possível registrar a saída.";
 }
 
-function exitError(error: unknown): ProcessExitError {
+export function toProcessExitError(error: unknown): ProcessExitError {
   if (error instanceof ProcessExitError) return error;
   if (error instanceof ApiError) return new ProcessExitError(error.status, error.reason ?? null);
   return new ProcessExitError(0, "network");
@@ -685,7 +699,7 @@ export async function getExitAggregates(
     if (!aggregates) throw new ProcessExitError(502, "aggregates_contract_invalid");
     return aggregates;
   } catch (error) {
-    throw exitError(error);
+    throw toProcessExitError(error);
   }
 }
 
@@ -696,6 +710,19 @@ export async function registerOtherDestinationExit(
   input: OtherDestinationExitInput,
 ): Promise<ProcessExitAct> {
   if (isMockMode()) throw new ProcessExitError(503, "mock_mode");
+  const body = otherDestinationExitBody(input);
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/exits`, { ...context, method: "POST", body });
+    const act = adaptProcessExitActResponse(response);
+    if (!act) throw new ProcessExitError(502, "exit_contract_invalid");
+    return act;
+  } catch (error) {
+    throw toProcessExitError(error);
+  }
+}
+
+/** O corpo da rota de saída, o mesmo para outro destino e para outro pátio da empresa. */
+export function otherDestinationExitBody(input: OtherDestinationExitInput): Record<string, unknown> {
   const body: Record<string, unknown> = {
     destination_type: input.destinationType,
     exit_at: input.exitAt,
@@ -711,14 +738,7 @@ export async function registerOtherDestinationExit(
   if (input.issuerBody?.trim()) body.issuer_body = input.issuerBody.trim();
   if (input.samePersonReason?.trim()) body.same_person_reason = input.samePersonReason.trim();
   if (input.confirmedDebtAmount) body.confirmed_debt_amount = input.confirmedDebtAmount;
-  try {
-    const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/exits`, { ...context, method: "POST", body });
-    const act = adaptProcessExitActResponse(response);
-    if (!act) throw new ProcessExitError(502, "exit_contract_invalid");
-    return act;
-  } catch (error) {
-    throw exitError(error);
-  }
+  return body;
 }
 
 /**
@@ -769,7 +789,7 @@ export async function registerJudicialExit(context: ProcessesApiContext, process
     if (!act) throw new ProcessExitError(502, "exit_contract_invalid");
     return act;
   } catch (error) {
-    throw exitError(error);
+    throw toProcessExitError(error);
   }
 }
 
@@ -795,6 +815,8 @@ const DUPLICATE_VOID_MESSAGES: Readonly<Record<string, string>> = {
 /** D7 — recusa do servidor em frase de negócio. */
 export function impoundActionErrorMessage(reason: string | null, status: number, code: string | null = null): string {
   switch (reason) {
+    case "yard_transfer_in_transit":
+      return YARD_TRANSFER_IN_TRANSIT_MESSAGE;
     case "void_effect_exists":
       return DUPLICATE_VOID_MESSAGES[code ?? ""] ?? "Não é possível anular: o processo já tem cobrança emitida, notificação enviada, saída registrada ou bloqueio ativo.";
     case "void_blocked_by_renajud":

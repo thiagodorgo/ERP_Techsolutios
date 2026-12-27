@@ -396,6 +396,56 @@ test("T-05b outro destino com documento aberto no A fecha ao trocar para o B e n
   });
 });
 
+// Troca de pátio (ED-6): autorização, documento, pátio e vaga escolhidos no A não atravessam para o B. No A o mesmo gesto grava.
+test("T-05d outro pátio da empresa: documento, autorização, pátio e vaga escolhidos no A não se gravam no B", async () => {
+  const yards = [{ id: "patio-destino", name: "Pátio Destino", active: true }];
+  const answerTransfer = (call: Call): Response | undefined => {
+    if (call.method === "GET" && /^\/yards(\?|$)/.test(call.path)) return json(200, { data: yards, pagination: { limit: 100, offset: 0, total: 1 } });
+    if (call.method === "GET" && call.path.startsWith("/yards/patio-destino/occupancy")) return json(200, { data: { summary: { total: 1, free: 1, occupied: 0, blocked: 0 }, items: [{ id: "vaga-destino", code: "D-01", status: "FREE", vehicleClass: "CAR", covered: false }] } });
+    const exit = call.method === "POST" ? /^\/impound-processes\/([^/?]+)\/exits$/.exec(call.path) : null;
+    if (exit) return json(201, { data: { id: "troca-a", processId: exit[1], status: "IN_TRANSIT" } });
+    return answerOtherExit(call);
+  };
+  const select = (root: MiniDomElement, label: RegExp) => byTag(root, "label").filter((el) => label.test(text(el).trim())).flatMap((el) => byTag(el, "select"))[0]!;
+  const fill = async (page: MiniDomElement) => {
+    await press(page, /^Registrar saída/);
+    const window = dialog(page, "Registrar saída do pátio")!;
+    if (buttons(window, /Outro destino/).length > 0) await press(window, /Outro destino/);
+    await type(elements(window, (el) => el.getAttribute("data-campo") === "destinationType")[0]!, "SAME_TENANT_YARD");
+    await settle();
+    await type(select(window, /^Pátio de destino/), "patio-destino");
+    await settle();
+    await type(select(window, /^Vaga livre/), "vaga-destino");
+    await chooseDocument(window, DOC_A.id);
+    await type(field(window, /^Número do documento/), MARK);
+    await type(field(window, /^Motivo da saída/), MARK);
+    return window;
+  };
+  answer = answerTransfer;
+  await withApp(dossier.address(A), async (page) => {
+    await until(page, dossier.shown(A));
+    await settle();
+    await submit(await fill(page));
+    const sent = sentTo(A).filter((call) => JSON.stringify(call.body).includes(MARK));
+    assert.equal(sent.length, 1, `o gesto não gravou no A: ${JSON.stringify(writes)}`);
+    assert.deepEqual([sent[0]!.body.document_id, sent[0]!.body.destination_yard_id, sent[0]!.body.destination_spot_id], [DOC_A.id, "patio-destino", "vaga-destino"]);
+  });
+  answer = answerTransfer;
+  await withApp(dossier.address(A), async (page) => {
+    await until(page, dossier.shown(A));
+    await settle();
+    await fill(page);
+    await move(dossier.address(B));
+    await until(page, dossier.shown(B));
+    await settle();
+    const leftover = dialog(page, "Registrar saída do pátio");
+    if (leftover) await submit(leftover);
+    assert.deepEqual(writes, [], "a autorização, o documento ou o destino do A foi gravado no B");
+    assert.equal(leftover, undefined, "a janela do A continuou aberta no B");
+    assert.equal(typedOnScreen(page).length, 0);
+  });
+});
+
 // B-SAIDA-JUDICIAL-MANDADO: o mandado é mais um "o que a pessoa escolheu no A" — a troca de veículo tem de limpá-lo
 // como limpa o texto. A prova é o PEDIDO: no A o mesmo gesto grava o mandado do A; no B o mandado do A não vem
 // escolhido nem vai na gravação.

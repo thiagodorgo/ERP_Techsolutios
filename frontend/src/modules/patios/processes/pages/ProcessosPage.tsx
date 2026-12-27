@@ -35,6 +35,7 @@ import { ProcessosViewA } from "../components/aparencias/ProcessosViewA";
 import type { ListFocus, ProcessosViewProps } from "../components/aparencias/ProcessosViewA";
 import { ProcessosViewB } from "../components/aparencias/ProcessosViewB";
 import { ProcessosViewC } from "../components/aparencias/ProcessosViewC";
+import { YardTransfersPanel } from "../components/YardTransfersPanel";
 import { formatCount, formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
 import {
   NO_RESTRICTION_DETAIL,
@@ -538,7 +539,7 @@ export function ProcessosPage() {
   const viewProps: ProcessosViewProps = {
     headerActions,
     filters: filterRow,
-    notices: <>{notices}{personGapPanel}</>,
+    notices: <>{notices}<YardTransfersPanel context={context} onChanged={() => void refresh()} />{personGapPanel}</>,
     extraChips,
     items,
     total: pagination.total,

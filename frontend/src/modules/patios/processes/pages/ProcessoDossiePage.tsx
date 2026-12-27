@@ -41,6 +41,7 @@ import { ProcessoAtosPanel } from "../components/ProcessoAtosPanel";
 import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
 import { VacateSpotModal } from "../components/VacateSpotModal";
 import { VehicleLookupPanel } from "../components/VehicleLookupPanel";
+import { InTransitPill, YardTransferCard } from "../components/YardTransferCard";
 import { ProcessoDossieViewA } from "../components/aparencias/ProcessoDossieViewA";
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/ProcessoDossieViewA";
 import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
@@ -50,6 +51,7 @@ import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useDossieIndicators, useProcessDossie } from "../useProcessDossie";
+import { useYardTransferReach } from "../useYardTransfers";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
 
 // B-LEG-M01-04 (fatia 04b) — a Ficha do processo sai com as 3 aparências aprovadas
@@ -86,11 +88,14 @@ export function ProcessoDossiePage() {
   const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
   // B-SAIDA-SEM-AUTORIZACAO: outro destino é de quem autoriza saídas; a ordem judicial segue de quem pode liberar veículos
   // (o servidor decide de novo, numa transação só).
-  const exitGestures = exitActions(can, process?.status ?? "RECEPTION");
+  // Com o veículo a caminho de outro pátio, só se confirma a chegada ou se cancela a troca: a saída e a vaga esperam.
+  const yardTransfer = process?.yardTransfer ?? null;
+  const transferReach = useYardTransferReach(context, yardTransfer !== null);
+  const exitGestures = exitActions(can, yardTransfer ? "RECEPTION" : process?.status ?? "RECEPTION");
   // B-SAIDA-SEM-AUTORIZACAO — vaga só se toca enquanto o veículo continua sob a guarda: depois de sair (ou encerrado/
   // anulado) "Alocar vaga"/"Mover vaga"/"Liberar vaga" não valem mais. O servidor recusaria; a tela esconde o gesto.
   const spotClosedStatuses: readonly ImpoundStatus[] = ["RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"];
-  const canTouchSpot = canAllocate && process !== null && !spotClosedStatuses.includes(process.status);
+  const canTouchSpot = canAllocate && process !== null && !yardTransfer && !spotClosedStatuses.includes(process.status);
   // B-LEG-M01-04 (04b) — checks da liberação e contagem de ofícios, para o que falta liberar e os indicadores.
   const { release, releaseFailed, documentsCount } = useDossieIndicators(processId, context, lastUpdatedAt, Boolean(process));
   // "Agora" das contas de dias e de restrição ativa: o instante da última leitura bem-sucedida da ficha.
@@ -180,7 +185,7 @@ export function ProcessoDossiePage() {
         kicker="PÁTIOS · PROCESSOS"
         title={
           <>
-            {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} /> {process.financialInstitutionName ? <StatusPill label={`Financiado · ${process.financialInstitutionName}`} bg="var(--surface-panel-muted)" fg="var(--color-status-info)" icon={<Landmark size={12} />} /> : null}
+            {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} /> {yardTransfer ? <InTransitPill /> : null} {process.financialInstitutionName ? <StatusPill label={`Financiado · ${process.financialInstitutionName}`} bg="var(--surface-panel-muted)" fg="var(--color-status-info)" icon={<Landmark size={12} />} /> : null}
           </>
         }
         subtitle={
@@ -240,7 +245,7 @@ export function ProcessoDossiePage() {
 
     // Dado carregado e a atualização falhou: o dado fica e a faixa avisa (§7). Falha de uma ação em primeiro plano com a
     // ficha à vista: aviso com "tentar de novo", sem esconder a ficha.
-    const banners = stale ? (
+    const readingBanner = stale ? (
       <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void reload()} />
     ) : error ? (
       <div role="alert" className="pat-banner pat-banner--warning">
@@ -251,6 +256,25 @@ export function ProcessoDossiePage() {
         </Button>
       </div>
     ) : null;
+    const banners = (
+      <>
+        {readingBanner}
+        {yardTransfer ? (
+          <Card title="A caminho de outro pátio">
+            <YardTransferCard
+              key={yardTransfer.id}
+              transfer={yardTransfer}
+              reach={transferReach}
+              context={context}
+              onChanged={() => {
+                void reload();
+                void reloadStatement();
+              }}
+            />
+          </Card>
+        ) : null}
+      </>
+    );
 
     const sections: DossieSections = {
       identity: (
@@ -492,6 +516,12 @@ export function ProcessoDossiePage() {
           currency={statement?.currency ?? "BRL"}
           appearance={appearance}
           onClose={() => setExitModalOpen(false)}
+          // Escolher o pátio e a vaga de destino lê o cadastro de pátios: sem essa leitura a opção não aparece.
+          onTransferStarted={can("yard:read") ? async () => {
+            setExitModalOpen(false);
+            await reload();
+            await reloadStatement();
+          } : undefined}
           onDone={async (act) => {
             setExitModalOpen(false);
             setExitAct(act);

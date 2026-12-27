@@ -16,6 +16,10 @@ import {
   registerOtherDestinationExit,
   ProcessExitError,
 } from "../processes.service";
+import { getYardOccupancy } from "../../yards/yards.service";
+import type { YardItem, YardSpotItem } from "../../yards/yards.types";
+import { listTransferDestinationYards, startYardTransfer } from "../yard-transfers.service";
+import { SpotPickerSelectors } from "./SpotPickerModal";
 import type {
   CustodyDocumentOption,
   ExitDocumentKind,
@@ -30,20 +34,25 @@ import type {
 // AUTORIZACAO, 3ª entrega), que exige quem autorize (release:approve), documento guardado do veículo e o que ele é. A tela
 // valida o óbvio (obrigatórios, data nunca no futuro); o servidor decide o resto numa transação só (erro = nada muda).
 // O débito mostrado é o SALDO que o servidor devolveu na guia de débitos: a tela não soma, não recalcula e não quita
-// (E-01C-06). As três aparências da ficha mudam só a arrumação. Reparo e troca de pátio continuam pelos caminhos deles:
-// não aparecem aqui. A ordem judicial exige mandado guardado (B-SAIDA-JUDICIAL-MANDADO), conferido no servidor, e usa a
+// (E-01C-06). As três aparências da ficha mudam só a arrumação. O reparo continua pelo caminho dele: não aparece
+// aqui. Outro pátio da empresa pede também pátio e vaga livre, e a resposta é uma troca em andamento, não um ato de saída;
+// a dívida vai junto com o veículo, sem quitar nem reajustar nada. A ordem judicial exige mandado guardado (B-SAIDA-JUDICIAL-MANDADO), conferido no servidor, e usa a
 // MESMA grade/lista/rodapé do outro destino, com o débito sempre à vista sem rolar.
 
 export type ExitKindChoice = "other" | "judicial";
 
-/** Destinos de saída que o servidor aceita nesta tela: reparo usa a liberação; a troca de pátio ainda não existe. */
-export type ExitDestination = "AUTHORITY" | "OTHER" | "THEFT_REPORT";
+/** Destinos de saída que o servidor aceita nesta tela: reparo usa a liberação. */
+export type ExitDestination = "AUTHORITY" | "OTHER" | "THEFT_REPORT" | "SAME_TENANT_YARD";
 
 export const EXIT_DESTINATION_LABELS: Readonly<Record<ExitDestination, string>> = {
   AUTHORITY: "Órgão público",
   OTHER: "Outro destino",
   THEFT_REPORT: "Comunicação de furto",
+  SAME_TENANT_YARD: "Outro pátio da empresa",
 };
+
+/** Recusas que tiram a vaga escolhida do jogo: a tela relê as vagas e pede outra. */
+const SPOT_REFUSALS: readonly string[] = ["spot_not_free", "destination_spot_not_found", "destination_spot_yard_mismatch"];
 
 export const EXIT_DOCUMENT_KIND_LABELS: Readonly<Record<ExitDocumentKind, string>> = {
   RELEASE_DOCUMENT: "Documento de liberação",
@@ -124,6 +133,7 @@ export function ExitProcessModal({
   appearance = "A",
   onClose,
   onDone,
+  onTransferStarted,
 }: {
   readonly process: ProcessDetail;
   readonly context: ProcessesApiContext;
@@ -143,6 +153,8 @@ export function ExitProcessModal({
   readonly appearance?: Appearance;
   readonly onClose: () => void;
   readonly onDone: (act: ProcessExitAct) => void;
+  /** A troca de pátio começou. Sem ele (quem não lê o cadastro de pátios), "Outro pátio da empresa" não é oferecido. */
+  readonly onTransferStarted?: () => void;
 }) {
   const [kind, setKind] = useState<ExitKindChoice>(!canJudicial ? "other" : canOther ? initialKind : "judicial");
   const [exitAt, setExitAt] = useState(() => nowLocalInput());
@@ -176,9 +188,22 @@ export function ExitProcessModal({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // Recusa clara do servidor (nada gravado) é diferente de resposta perdida (pode ter gravado).
+  const [transferRefused, setTransferRefused] = useState(false);
   const [refusedDebt, setRefusedDebt] = useState<null | "loading" | "unavailable" | { balance: string; currency: string }>(null);
   const [isDebtRefusal, setIsDebtRefusal] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
+  // Outro pátio da empresa — pátio de destino e vaga livre, lidos só quando esse destino é escolhido.
+  const [yards, setYards] = useState<readonly YardItem[]>([]);
+  const [yardId, setYardId] = useState("");
+  const [spots, setSpots] = useState<readonly YardSpotItem[]>([]);
+  const [spotId, setSpotId] = useState("");
+  const [loadingYards, setLoadingYards] = useState(false);
+  const [loadingSpots, setLoadingSpots] = useState(false);
+  const [yardsError, setYardsError] = useState<string | null>(null);
+  const [spotsError, setSpotsError] = useState<string | null>(null);
+  const [yardsRead, setYardsRead] = useState(0);
+  const [spotsRead, setSpotsRead] = useState(0);
 
   const visibleBalance = refusedDebt === null ? debtBalance : typeof refusedDebt === "object" ? refusedDebt.balance : null;
   const visibleCurrency = refusedDebt !== null && typeof refusedDebt === "object" ? refusedDebt.currency : currency;
@@ -187,6 +212,7 @@ export function ExitProcessModal({
   const lock = kind !== "judicial" ? null : rereadPending && process.status !== "JUDICIAL_HOLD" ? null : judicialLock(process, visibleBalance);
   const debtText = visibleBalance === null ? null : formatMoney(visibleBalance, visibleCurrency);
   const isTheft = destination === "THEFT_REPORT";
+  const isTransfer = kind === "other" && destination === "SAME_TENANT_YARD";
   const effectiveKind: ExitDocumentKind = isTheft ? "POLICE_REPORT" : documentKind;
   const acceptedTypes = exitDocumentTypesFor(effectiveKind);
   const offeredDocuments = documents.filter((item) => item.documentType !== null && (acceptedTypes as readonly string[]).includes(item.documentType));
@@ -232,6 +258,54 @@ export function ExitProcessModal({
     if (samePersonRequired) samePersonRef.current?.focus();
   }, [samePersonRequired]);
 
+  useEffect(() => {
+    if (!isTransfer) return undefined;
+    let active = true;
+    setLoadingYards(true);
+    setYardsError(null);
+    listTransferDestinationYards(context, process.yardId).then(
+      (items) => {
+        if (active) setYards(items);
+      },
+      () => {
+        if (active) setYardsError("Tente novamente para consultar os pátios disponíveis.");
+      },
+    ).finally(() => {
+      if (active) setLoadingYards(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [context, isTransfer, process.yardId, yardsRead]);
+
+  useEffect(() => {
+    if (!isTransfer || !yardId) return undefined;
+    let active = true;
+    setLoadingSpots(true);
+    setSpotsError(null);
+    getYardOccupancy(context, yardId).then(
+      (occupancy) => {
+        if (active) setSpots(occupancy.items.filter((spot) => spot.status === "FREE"));
+      },
+      () => {
+        if (active) setSpotsError("Tente novamente para consultar as vagas livres.");
+      },
+    ).finally(() => {
+      if (active) setLoadingSpots(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [context, isTransfer, yardId, spotsRead]);
+
+  function chooseYard(next: string) {
+    setYardId(next);
+    setSpotId("");
+    setSpots([]);
+    setSpotsError(null);
+    setLoadingSpots(Boolean(next));
+  }
+
   const attachmentsContext = useMemo<AttachmentsApiContext>(
     () => ({ token: context.token, tenantId: context.tenantId, branchId: context.branchId, role: context.role }),
     [context.token, context.tenantId, context.branchId, context.role],
@@ -275,6 +349,10 @@ export function ExitProcessModal({
       if (!orderReference.trim()) errors.orderReference = "Informe o documento da ordem.";
       if (!mandados.some((item) => item.id === orderDocumentId)) errors.orderDocumentId = "Anexe ou escolha o mandado judicial.";
       return errors;
+    }
+    if (isTransfer) {
+      if (!yardId) errors.destinationYardId = "Escolha o pátio de destino.";
+      if (!spotId) errors.destinationSpotId = "Escolha a vaga de destino.";
     }
     if (!chosenDocument) errors.documentId = "Escolha ou anexe o documento que autoriza a saída.";
     if (!authorityReference.trim()) errors.authorityReference = "Informe o número do documento que autoriza a saída.";
@@ -330,8 +408,7 @@ export function ExitProcessModal({
       setRefusedDebt((current) => current === null ? null : "unavailable");
       const exitIso = new Date(exitAt).toISOString();
       try {
-        const act = await registerOtherDestinationExit(context, process.id, {
-          destinationType: destination,
+        const input = {
           exitAt: exitIso,
           reason: reason.trim(),
           documentId,
@@ -341,9 +418,20 @@ export function ExitProcessModal({
           ...(effectiveKind === "POLICE_REPORT" ? { issuerBody: issuerBody.trim() } : {}),
           ...(samePersonReason.trim() ? { samePersonReason: samePersonReason.trim() } : {}),
           ...(confirmedDebtAmount === undefined ? {} : { confirmedDebtAmount }),
-        });
-        onDone(act);
+        };
+        if (destination === "SAME_TENANT_YARD") {
+          await startYardTransfer(context, process.id, { ...input, destinationYardId: yardId, destinationSpotId: spotId });
+          onTransferStarted?.();
+          return;
+        }
+        onDone(await registerOtherDestinationExit(context, process.id, { ...input, destinationType: destination }));
       } catch (error) {
+        if (error instanceof ProcessExitError && error.reason && SPOT_REFUSALS.includes(error.reason)) {
+          setSpotId("");
+          setSpots([]);
+          setSpotsRead((value) => value + 1);
+        }
+        setTransferRefused(error instanceof ProcessExitError && error.status >= 400 && error.status < 500);
         // A recusa por segunda pessoa é o servidor PEDINDO o motivo: revela o campo e devolve o foco a ele.
         if (error instanceof ProcessExitError && error.reason === "release_second_person_required") {
           setSamePersonRequired(true);
@@ -411,7 +499,7 @@ export function ExitProcessModal({
   }
 
   const subtitle = [process.vehiclePlate, [process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" ")].filter(Boolean).join(" · ");
-  const submitLabel = kind === "judicial" ? "Registrar saída judicial" : "Registrar saída";
+  const submitLabel = kind === "judicial" ? "Registrar saída judicial" : isTransfer ? "Iniciar troca de pátio" : "Registrar saída";
   const lockReason = lock === "hold" ? "Registre o levantamento do bloqueio antes" : lock === "debt" ? "Calcule o débito antes de registrar a saída judicial" : null;
 
   const kindSelector = canOther && canJudicial ? (
@@ -509,7 +597,15 @@ export function ExitProcessModal({
     setSamePersonReason("");
     setSamePersonRequired(false);
     setFieldErrors({});
+    chooseYard("");
   }
+
+  const transferProblems = [
+    !loadingYards && !yardsError && yards.length === 0 ? "Você não alcança nenhum outro pátio ativo da empresa." : null,
+    yardId && !loadingSpots && !spotsError && spots.length === 0 ? "Nenhuma vaga livre neste pátio. Escolha outro pátio." : null,
+    yardId ? null : fieldErrors.destinationYardId,
+    spotId ? null : fieldErrors.destinationSpotId,
+  ].filter((problem): problem is string => Boolean(problem));
 
   const otherFields = (
     <div className="exit-process-fields">
@@ -517,7 +613,29 @@ export function ExitProcessModal({
         <option value="AUTHORITY">{EXIT_DESTINATION_LABELS.AUTHORITY}</option>
         <option value="OTHER">{EXIT_DESTINATION_LABELS.OTHER}</option>
         <option value="THEFT_REPORT">{EXIT_DESTINATION_LABELS.THEFT_REPORT}</option>
+        {onTransferStarted ? <option value="SAME_TENANT_YARD">{EXIT_DESTINATION_LABELS.SAME_TENANT_YARD}</option> : null}
       </Select>
+      {isTransfer ? (
+        <>
+          <SpotPickerSelectors
+            yards={yards}
+            yardId={yardId}
+            spots={spots}
+            spotId={spotId}
+            loadingYards={loadingYards}
+            loadingSpots={loadingSpots}
+            yardsError={yardsError}
+            spotsError={spotsError}
+            onYardChange={chooseYard}
+            onSpotChange={setSpotId}
+            onRetryYards={() => setYardsRead((value) => value + 1)}
+            onRetrySpots={() => setSpotsRead((value) => value + 1)}
+          />
+          {transferProblems.map((problem) => (
+            <small key={problem} role="alert" className="exit-field-full" style={{ color: "var(--color-status-danger)" }}>{problem}</small>
+          ))}
+        </>
+      ) : null}
       {isTheft ? (
         <div className="ui-field" data-documento-fixo="boletim">
           <span>O que o documento é</span>
@@ -541,7 +659,7 @@ export function ExitProcessModal({
         <label className="ui-field" htmlFor="other-destination-reason">
           <span>Motivo da saída *</span>
           <textarea id="other-destination-reason" className="ui-input" value={reason} onChange={(event) => setReason(event.target.value)} rows={2} maxLength={500} data-campo="reason" />
-          {fieldErrors.reason ? <small role="alert">{fieldErrors.reason}</small> : <small>Ex.: veículo reivindicado pelo órgão, com a documentação apresentada.</small>}
+          {fieldErrors.reason ? <small role="alert">{fieldErrors.reason}</small> : <small>{isTransfer ? "Ex.: pátio lotado, veículo vai para onde há vaga." : "Ex.: veículo reivindicado pelo órgão, com a documentação apresentada."}</small>}
         </label>
       </div>
       <div className="exit-field-full">{documentPicker}</div>
@@ -633,7 +751,15 @@ export function ExitProcessModal({
     );
 
   const otherDebtNote: ReactNode =
-    kind !== "other" || visibleBalance === null ? null : (
+    isTransfer ? (
+      <div className="pat-banner" data-outro-debito="">
+        <Info size={15} aria-hidden="true" />
+        <span>
+          <b>{debtText ? `Débito apurado: ${debtText}. ` : null}A dívida vai junto com o veículo</b>
+          {canReadDebt && !debtText ? " O valor ainda não foi lido; ele aparece aqui para você conferir antes de a troca começar." : null}
+        </span>
+      </div>
+    ) : kind !== "other" || visibleBalance === null ? null : (
       <div className="pat-banner" data-outro-debito="">
         <Info size={15} aria-hidden="true" />
         <span><b>Débito apurado: {debtText}</b> Recebido do servidor; a tela não soma nem quita.</span>
@@ -659,7 +785,16 @@ export function ExitProcessModal({
     </ul>
   );
 
-  const whatHappens = kind === "judicial" ? judicialWhatHappens : otherWhatHappens;
+  const transferWhatHappens = (
+    <ul className="pat-ab-detail-note" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }} aria-label="O que vai acontecer">
+      <li>A vaga daqui fica livre agora, e a vaga escolhida fica reservada no pátio de destino.</li>
+      <li>O chamado aberto do órgão vai junto com o veículo.</li>
+      <li>O pátio de destino confere a placa e confirma a chegada.</li>
+      <li>Enquanto o veículo estiver a caminho, a troca pode ser cancelada, com o motivo.</li>
+    </ul>
+  );
+
+  const whatHappens = kind === "judicial" ? judicialWhatHappens : isTransfer ? transferWhatHappens : otherWhatHappens;
 
   const judicialConfirmation = (
     <dl className="pat-ab-detail-grid" style={{ gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "6px 14px", margin: 0 }} data-passo="conferir">
@@ -686,6 +821,12 @@ export function ExitProcessModal({
     <dl className="pat-ab-detail-grid" style={{ gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "6px 14px", margin: 0 }} data-passo="conferir">
       <dt>Destino</dt>
       <dd>{EXIT_DESTINATION_LABELS[destination]}</dd>
+      {isTransfer ? (
+        <>
+          <dt>Pátio e vaga</dt>
+          <dd>{yards.find((yard) => yard.id === yardId)?.name} · {spots.find((spot) => spot.id === spotId)?.code}</dd>
+        </>
+      ) : null}
       <dt>Documento</dt>
       <dd>{EXIT_DOCUMENT_KIND_LABELS[effectiveKind]}</dd>
       <dt>Número</dt>
@@ -728,14 +869,14 @@ export function ExitProcessModal({
       <div>{kind === "judicial" ? judicialFields : otherFields}</div>
       <aside aria-label="O que vai acontecer" style={{ display: "grid", gap: 10 }}>
         <strong>O que vai acontecer</strong>
-        {kind === "judicial" ? null : otherDebtNote}
+        {kind === "judicial" || isTransfer ? null : otherDebtNote}
         {whatHappens}
       </aside>
     </div>
   ) : (
     <>
       {kind === "judicial" ? judicialFields : otherFields}
-      {kind === "judicial" ? null : otherDebtNote}
+      {kind === "judicial" || isTransfer ? null : otherDebtNote}
       {appearance === "B" ? null : whatHappens}
     </>
   );
@@ -749,13 +890,13 @@ export function ExitProcessModal({
         <div className="exit-process-head" data-cabecalho-modal="">
           <p className="pat-ab-detail-note" style={{ margin: "0 0 10px" }}>{memoSubtitle}</p>
           {failure ? (
-            <Alert title="Não foi possível registrar a saída." tone="danger">
-              {isDebtRefusal ? "A saída não foi realizada." : "Não foi possível confirmar a saída. Confira a ficha e o extrato antes de tentar de novo."} {failure}
+            <Alert title={isTransfer ? "Não foi possível iniciar a troca de pátio." : "Não foi possível registrar a saída."} tone="danger">
+              {isTransfer && transferRefused ? "A troca não começou." : isDebtRefusal ? "A saída não foi realizada." : "Não foi possível confirmar a saída. Confira a ficha e o extrato antes de tentar de novo."} {failure}
               {isDebtRefusal ? (refusedDebt === "loading" ? " Atualizando o extrato…" : refusedDebt === "unavailable" ? " Não foi possível atualizar o extrato. Consulte a guia de débitos." : refusedDebt ? ` Extrato atualizado: débito agora de ${debtText}.` : null) : null}
             </Alert>
           ) : null}
           {appearance === "B" && step === 2 ? null : kindSelector}
-          {kind === "judicial" ? debtPanel : null}
+          {kind === "judicial" ? debtPanel : isTransfer ? otherDebtNote : null}
         </div>
         <div className="exit-process-miolo">{body}</div>
         <div className="exit-process-footer" data-rodape-modal="">
