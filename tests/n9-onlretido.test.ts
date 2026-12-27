@@ -403,4 +403,3 @@ test("retido com dois ingressos usa a data da última alocação necessária", a
   assert.equal(receipt.paidAt, later.toISOString());
   assert.deepEqual(await w.apply(), receipt);
 });
-
