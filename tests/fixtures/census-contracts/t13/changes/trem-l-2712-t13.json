@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-l-2712-t13",
+  "reason": "Acessos autorizados dos vagões do trem L de 27/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-winner.repository.ts\tPrismaAuctionWinnerRepository.findForSale\ttx\tRAW-SQL($queryRaw)\tauction_sale_winners\tPARAMETRO(tx)\t×1",
+      "reason": "LEIL16A: grava a identidade com a organização na unidade de venda ou relê pela mesma organização e venda, conforme a autorização de 00:00 e 07:39."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-winner.repository.ts\tPrismaAuctionWinnerRepository.save\ttx\tRAW-SQL($executeRaw)\tauction_sale_winners\tPARAMETRO(tx)\t×1",
+      "reason": "LEIL16A: grava a identidade com a organização na unidade de venda ou relê pela mesma organização e venda, conforme a autorização de 00:00 e 07:39."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-uow/financial-uow-prisma.ts\t-.createFinancialUowContextForTx\ttx.costCenter\tcostCenter.findFirst\tcost_centers\tPARAMETRO(tx)\t×1",
+      "reason": "M12-08B: valida classificação ou registra o comprovante pela organização na unidade financeira, conforme o voto de 7c1b07000."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/financial-uow/financial-uow-prisma.ts\t-.createFinancialUowContextForTx\ttx.financialCategory\tfinancialCategory.findFirst\tfinancial_categories\tPARAMETRO(tx)\t×1",
+      "reason": "M12-08B: valida classificação ou registra o comprovante pela organização na unidade financeira, conforme o voto de 7c1b07000."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-uow/financial-uow-prisma.ts\tnew PrismaClassificationActionRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "M12-08B: valida classificação ou registra o comprovante pela organização na unidade financeira, conforme o voto de 7c1b07000."
+    }
+  ]
+}
