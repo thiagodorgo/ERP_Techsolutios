@@ -235,6 +235,7 @@ type SendRow = {
   sender_email: string; cc_emails: string[]; subject: string;
   download_id: string; download_hash: string; download_expires_at: Date;
   confirm_id: string; confirm_hash: string; confirm_expires_at: Date;
+  has_withdrawn_lot: boolean;
 };
 
 async function loadSend(client: PrismaClient, tenantId: string, attemptId: string): Promise<SendRow> {
@@ -243,7 +244,10 @@ async function loadSend(client: PrismaClient, tenantId: string, attemptId: strin
       SELECT d.id::text AS dispatch_id,d.recipient_email,d.artifact_ref,a.id::text AS attempt_id,
              a.sender_email,a.cc_emails,a.subject,
              dt.id::text AS download_id,dt.token_hash AS download_hash,dt.expires_at AS download_expires_at,
-             ct.id::text AS confirm_id,ct.token_hash AS confirm_hash,ct.expires_at AS confirm_expires_at
+             ct.id::text AS confirm_id,ct.token_hash AS confirm_hash,ct.expires_at AS confirm_expires_at,
+             EXISTS (SELECT 1 FROM auction_lot_dispatch_items i
+               JOIN auction_lots l ON l.tenant_id=i.tenant_id AND l.id=i.lot_id
+              WHERE i.tenant_id=${tenantId}::uuid AND i.dispatch_id=d.id AND l.withdrawn_at IS NOT NULL) AS has_withdrawn_lot
         FROM auction_lot_dispatch_attempts a
         JOIN auction_lot_dispatches d ON d.tenant_id=a.tenant_id AND d.id=a.dispatch_id
         JOIN auction_lot_dispatch_tokens dt ON dt.tenant_id=a.tenant_id AND dt.attempt_id=a.id AND dt.kind='DOWNLOAD'
@@ -278,6 +282,10 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
     if (!tenantId || !attemptId) throw new Error("lot_send_job_context_required");
     const prisma = dependencies?.client ?? (await import("../../database/prisma.js")).prisma;
     const row = await loadSend(prisma, tenantId, attemptId);
+    if (row.has_withdrawn_lot) {
+      await markOutcome(prisma, tenantId, row, { errorCode: "lot_changed_before_send" });
+      return;
+    }
     const download = await issueLotLink({ tenantId, tokenId: row.download_id, kind: "DOWNLOAD", now: new Date(row.download_expires_at.getTime() - LOT_LINK_TTL_MS) });
     const confirm = await issueLotLink({ tenantId, tokenId: row.confirm_id, kind: "CONFIRM", now: new Date(row.confirm_expires_at.getTime() - LOT_LINK_TTL_MS) });
     if (download.nonceHash !== row.download_hash || confirm.nonceHash !== row.confirm_hash) throw new Error("lot_link_hash_mismatch");
