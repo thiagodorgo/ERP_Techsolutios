@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
+import type { ProcessCharge } from "@prisma/client";
 
 import { createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { abrirCaixa } from "./helpers/financeiro-montagem.js";
@@ -1011,6 +1012,76 @@ if (!connectionString) {
   });
 
   // ── T-03 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+  test("T-CONTRATO33 · 409 exit_debt_changed mantém só o débito devido e o reenvio não duplica", async (t) => {
+    for (const kind of ["judicial", "outro destino"] as const) {
+      await t.test(kind, async (caseTest) => {
+        const judicial = kind === "judicial";
+        // Guincho de 200,00 já pago, tarifa atual de 260,00 e três períodos completos de 100,00.
+        const processId = await vehicle({ days: 3, tow: { charged: 200, now: 260 } });
+        const spotId = await spot(a.yardX, processId);
+        const body = { confirmed_debt_amount: "0.00", exit_at: new Date().toISOString() };
+        const request = judicial
+          ? { ...body, document_id: await document(processId, "mandado"), court_case_number: "0001",
+              court_name: "1ª Vara", officer_name: "Oficial de teste", officer_functional_id: "M1", order_reference: "Mandado 1" }
+          : { ...(await order(processId)), ...body };
+        const attempt = () => judicial
+          ? call(people.gestor, "POST", `/impound-processes/${processId}/judicial-exit`, request)
+          : exit(people.supervisor, processId, request);
+        const where = { tenant_id: a.tenantId, process_id: processId };
+        const readCharges = (): Promise<ProcessCharge[]> => admin.processCharge.findMany({
+          where, orderBy: [{ kind: "asc" }, { period_seq: "asc" }, { id: "asc" }],
+        });
+        const chargeShape = (line: ProcessCharge) =>
+          [line.kind, line.period_seq, line.total_amount.toFixed(2)];
+        const original = await readCharges();
+        assert.deepEqual(original.map(chargeShape), [["REMOVAL", null, "200.00"]]);
+        const removal = original[0]!;
+        assert.ok(removal.settled_at);
+        assert.equal(await dueCents(processId), 0);
+        const readCustody = () => admin.impoundProcess.findFirstOrThrow({
+          where: { tenant_id: a.tenantId, id: processId },
+          select: { status: true, frozen_at: true, daily_paid_stop_at: true, yard_id: true },
+        });
+        const before = await readCustody();
+        const spotBefore = await spotOf(spotId);
+        const events = () => admin.custodyEvent.findMany({ where, orderBy: { seq: "asc" }, select: { id: true, type: true } });
+        const beforeEvents = await events();
+        const dailyLines = [1, 2, 3].map((period) => ["DAILY", period, "100.00"]);
+        const expected = judicial ? dailyLines : [["ADJUSTMENT", null, "60.00"], ...dailyLines];
+
+        const assertRefusalWithoutExit = async () => {
+          assert.deepEqual(reason(await attempt()), [409, "exit_debt_changed"]);
+          assert.deepEqual(await readCustody(), before, "custódia e congelamento permanecem iguais");
+          assert.equal(await admin.processExit.count({ where }), 0);
+          assert.equal(await admin.impoundProcessDocument.count({ where }), 0, "sem termo emitido");
+          assert.deepEqual(await spotOf(spotId), spotBefore, "a vaga continua ocupada");
+        };
+        await assertRefusalWithoutExit();
+        const afterFirst = await readCharges();
+        assert.deepEqual(afterFirst.find((line) => line.id === removal.id), removal, "guincho original intacto");
+        const newLines = afterFirst.filter((line) => line.id !== removal.id);
+        assert.deepEqual(newLines.map(chargeShape), expected);
+        assert.ok(newLines.every((line) => line.settled_at === null), "lançamentos em aberto");
+        if (!judicial) assert.equal(newLines[0]!.adjustment_of_charge_id, removal.id, "reajuste vinculado ao guincho");
+        const afterEvents = await events();
+        const dailyEvents = ["CHARGE_ACCRUAL", "CHARGE_ACCRUAL", "CHARGE_ACCRUAL"];
+        assert.deepEqual(
+          afterEvents.slice(beforeEvents.length).map((event: { type: string }) => event.type),
+          judicial ? dailyEvents : [...dailyEvents, "ADJUSTMENT"],
+          "a trilha registra apenas os lançamentos de cobrança",
+        );
+        const expectedDue = judicial ? 30_000 : 36_000;
+        assert.equal(await dueCents(processId), expectedDue);
+
+        await assertRefusalWithoutExit();
+        assert.deepEqual(await readCharges(), afterFirst, "repetir o mesmo 409 preserva as linhas e seus IDs");
+        assert.deepEqual(await events(), afterEvents, "repetir o mesmo 409 não duplica a trilha de cobrança");
+        assert.equal(await dueCents(processId), expectedDue);
+        caseTest.diagnostic(`2 × 409 exit_debt_changed; novas linhas ${JSON.stringify(expected)}; saldo ${expectedDue} centavos; 0 ato e 0 termo`);
+      });
+    }
+  });
+
   test("para fora so quitado ou com ordem escrita (diarias)", async () => {
     const debts: readonly [number, string] = [409, "exit_debts_unsettled"];
     const daysAgo = (days: number) => new Date(Date.now() - days * DAY).toISOString();

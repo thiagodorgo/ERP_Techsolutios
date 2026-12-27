@@ -2932,10 +2932,16 @@ situação, entrada e cobranças.
 Nenhuma rota e nenhuma permissão nova.
 
 - `POST …/exits` e `POST …/judicial-exit` aceitam `confirmed_debt_amount` (opcional; decimal com até duas casas): o valor que a
-  pessoa conferiu na tela. Se o saldo lido sob a trava for outro, 409 `exit_debt_changed` e a saída não é registrada;
-  na saída para outro destino, diárias e reajuste do reboque podem ser lançados após a recusa para atualizar o extrato
-  (o lançamento é tentado separadamente e pode falhar). Formato inválido é 400 `confirmed_debt_amount_invalid`.
-  Na saída judicial, saldo e retrato são relidos depois da trava do processo.
+  pessoa conferiu na tela. Se o saldo lido sob a trava for outro, a API responde 409 `exit_debt_changed`.
+  O veículo continua no pátio, com o mesmo congelamento de diárias e a vaga mantida, sem ato de saída nem termo judicial.
+  - Na saída judicial, as diárias vencidas até a hora do registro são lançadas antes da conferência e permanecem no
+    extrato mesmo com o 409. O saldo e o retrato da dívida são relidos sob a trava do processo.
+  - Na saída para outro destino, após a recusa o servidor tenta lançar, em uma transação separada, as diárias vencidas
+    até a hora do registro e a diferença positiva do reboque pela tarifa vigente. Se esse lançamento falhar, a resposta
+    continua sendo 409.
+  - Os lançamentos atualizam o extrato e a trilha de cobrança. Repetir a tentativa com as mesmas diárias devidas e a
+    mesma tarifa de reboque preserva os encargos já lançados, sem duplicá-los.
+  - Formato inválido é 400 `confirmed_debt_amount_invalid`.
 - `GET /api/v1/impound-processes/:processId` (`impound:read`, mesmo recorte de pátio):
   - `exitDocuments[]` `{ id, documentType, fileName, uploadedAt, uploadedByName }`: ofícios e mandados guardados desta passagem.
     Só para quem registra a saída (`impound:transition` com `release:approve` ou `release:process`) e com o veículo no pátio.

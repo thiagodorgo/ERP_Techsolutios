@@ -365,10 +365,10 @@ export class ReleaseService {
     return { recipientName: party.displayName, recipientDocument: party.documentKey, recipientRelationship: relationship, recipientPartyId, invoiceRecipientRole };
   }
 
-  // B-LEG-M01-06a — contato de quem retira (T-09/T-10), usado por setRecipient e pelo dossiê de reparo; o start padrão
-  // não grava contato. Com pessoa escolhida, o retrato sai dos contatos CORRENTES dela (PHONE e ADDRESS) e o corpo
-  // explícito vence campo a campo. Contato do cadastro que não cabe na coluna ou não é telefone válido fica de fora: o
-  // gate cobra o campo, em vez de o ato falhar. changedParty: a pessoa mudou, então o que ela não tem é apagado (null).
+  // A abertura padrão, a edição do retirador e a montagem do dossiê de reparo gravam os contatos resolvidos aqui.
+  // Com pessoa escolhida na organização, os contatos atuais (PHONE e ADDRESS) completam o retrato campo a campo.
+  // O corpo explícito prevalece. Do cadastro, entram apenas telefone válido e valores que cabem nas colunas.
+  // Na troca de pessoa, null sinaliza contato ausente. setRecipient recusa se isso remover um contato obrigatório já gravado.
   private async resolveRecipientContacts(
     tenantId: string,
     explicit: RecipientContactFields,
