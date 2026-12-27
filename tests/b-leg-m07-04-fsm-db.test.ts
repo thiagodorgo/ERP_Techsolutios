@@ -63,7 +63,7 @@ if (!connectionString) {
             payload_digest, dispatch_state, created_by, updated_by)
           VALUES (${documentId}::uuid, ${tenant.id}::uuid, ${process!.id}::uuid, ${charge!.id}::uuid,
             ${yard!.id}::uuid, 'NFSE', 'DRAFT', 150, 'BRL', 'OWNER', '{}'::jsonb,
-            ${classification!.id}::uuid, ${tax!.id}::uuid, ${setting!.id}::uuid, '{}'::jsonb,
+            ${classification!.id}::uuid, ${tax!.id}::uuid, ${setting!.id}::uuid, '{"municipalServiceCode":"060400"}'::jsonb,
             ${user!.id}::uuid, ${`fsm-${suffix}`}, repeat('a',64), 'PENDING', ${user!.id}::uuid, ${user!.id}::uuid)`;
         return { documentId, userId: user!.id };
       });

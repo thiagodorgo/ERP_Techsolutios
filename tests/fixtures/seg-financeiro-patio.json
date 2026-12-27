@@ -106,6 +106,7 @@
     "POST /api/v1/financial-periods/:period/reopen": {"classe": "ORGANIZACAO", "decisao": "D-DONO-2212-RODADA-5-FINANCEIRO (22/12): reabrir o mês é só da organização inteira (Q-FP-3)"},
     "POST /api/v1/financial-title-settlement-batches": {"classe": "OUTRO_DONO", "bloco": "B-J4-BAIXA-AGRUPADA-CAIXA"},
     "POST /api/v1/financial-titles": {"classe": "PATIO"},
+    "POST /api/v1/financial-titles/:financialTitleId/classification": {"classe": "PATIO"},
     "POST /api/v1/financial-titles/:financialTitleId/pay": {"classe": "PATIO"},
     "POST /api/v1/financial-titles/installments": {"classe": "PATIO"},
     "POST /api/v1/financial-titles/installments/preview": {"classe": "PATIO"},

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "zzzz-n9-fiscal-configuration-screen-rbac",
+  "reason": "Registra no contrato RBAC a tela Configuração fiscal para administradores e perfis principais do pátio, na mesma lista da migração 20270106120000; ler e gravar o cadastro seguem exigindo fiscal_config:manage.",
+  "decisionRef": "B-REQUISITOS-CADASTROS",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:tenant.fiscalConfiguration", "after": "screen:finance.fiscalDocuments" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:tenant.fiscalConfiguration", "after": "screen:finance.fiscalDocuments" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:tenant.fiscalConfiguration", "after": "screen:finance.fiscalDocuments" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:tenant.fiscalConfiguration", "after": "screen:finance.fiscalDocuments" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:tenant.fiscalConfiguration", "after": "screen:finance.fiscalDocuments" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:tenant.fiscalConfiguration", "after": "screen:finance.fiscalDocuments" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:tenant.fiscalConfiguration", "after": "screen:finance.fiscalDocuments" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:tenant.fiscalConfiguration", "after": "screen:finance.fiscalDocuments" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:tenant.fiscalConfiguration", "after": "screen:finance.fiscalDocuments" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:tenant.fiscalConfiguration", "after": "screen:finance.fiscalDocuments" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:tenant.fiscalConfiguration", "after": "screen:finance.fiscalDocuments" }
+  ]
+}

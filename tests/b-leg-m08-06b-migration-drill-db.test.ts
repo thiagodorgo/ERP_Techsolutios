@@ -6,7 +6,7 @@
 //
 // O que se prova (decisão do dono, decisoes-dono.md:1197 — documento de saída sem pessoa): party_id deixa de
 // ser NOT NULL; o CHECK novo, pelo nome e pelo texto inteiro, impede linha sem pessoa com papel ou com dado
-// pessoal; a ROTA real grava os três documentos com party_id NULL; o drill por prefixo é atômico e a descida
+// pessoal; as ROTAS reais gravam os três documentos com party_id NULL; o drill por prefixo é atômico e a descida
 // devolve o estado do bloco anterior.
 import "dotenv/config";
 
@@ -283,14 +283,23 @@ if (!connectionString) {
       const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
       const ids: string[] = [];
       for (const slug of ["transport-authorization", "driver-term", "repair-shop-term"]) {
-        const response = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/exit-documents/${slug}/prints`, {
-          method: "POST",
-          headers,
-          body: "{}",
-        });
-        const body = (await response.json()) as any;
-        assert.equal(response.status, 201, `${slug}: ${JSON.stringify(body)}`);
-        ids.push(body.data.id);
+        const post = async (rota: string) => {
+          const response = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/${rota}`, { method: "POST", headers, body: "{}" });
+          return { status: response.status, body: (await response.json()) as any };
+        };
+        const direct = await post(`exit-documents/${slug}/prints`);
+        if (slug === "transport-authorization") {
+          assert.equal(direct.status, 201, `${slug}: ${JSON.stringify(direct.body)}`);
+          ids.push(direct.body.data.id);
+          continue;
+        }
+        // Os dois termos só se imprimem pela versão guardada (dea36cf79): a rota antiga recusa, a de emissão grava.
+        assert.equal(direct.status, 409, `${slug}: ${JSON.stringify(direct.body)}`);
+        assert.equal(direct.body.error.reason, "versioned_document_required");
+        const documentType = slug === "driver-term" ? "DRIVER_TERM" : "REPAIR_SHOP_TERM";
+        const issued = await post(`documents/${documentType}/issue-and-print`);
+        assert.equal(issued.status, 201, `${slug}: ${JSON.stringify(issued.body)}`);
+        ids.push(issued.body.data.print.id);
       }
       const rows = (await db.$queryRawUnsafe(
         `SELECT document_type, party_id, party_role, party_role_id, with_personal_data FROM process_document_prints
@@ -306,7 +315,7 @@ if (!connectionString) {
           party_role_id: null,
           with_personal_data: false,
         })),
-        "os três documentos gravados pela rota têm party_id NULL, sem papel e sem dado pessoal",
+        "os três documentos gravados pelas rotas têm party_id NULL, sem papel e sem dado pessoal",
       );
       assert.equal(new Set(ids).size, 3);
       const logs = (await db.$queryRawUnsafe(

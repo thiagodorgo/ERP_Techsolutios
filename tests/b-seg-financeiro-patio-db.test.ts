@@ -1073,6 +1073,10 @@ if (!connectionString) {
     "PATCH /api/v1/financial-titles/:financialTitleId": titleProbe("PATCH", "", () => ({ amount: 1 })),
     "PATCH /api/v1/financial-titles/:financialTitleId/status": titleProbe("PATCH", "/status", () => ({ status: "cancelled" })),
     "DELETE /api/v1/financial-titles/:financialTitleId": titleProbe("DELETE"),
+    // O corpo é completo e válido na forma: a recusa vem do pátio do título, não de campo ausente.
+    "POST /api/v1/financial-titles/:financialTitleId/classification": titleProbe("POST", "/classification", () => ({
+      cost_center_id: randomUUID(), origin_category_id: randomUUID(), client_action_id: randomUUID(),
+    })),
     "POST /api/v1/financial-titles/:financialTitleId/pay": titleProbe("POST", "/pay", (w) => ({ account_id: w.a1, amount: 10, payment_method: "pix" })),
     // B-SEG-FINANCEIRO-PATIO (F3/F4) — as listas, o relatório, a exportação, as classificações e as contas
     // recortam pelo pátio: planta-se no pátio 2 e a leitura do pátio 1 continua igual à do inexistente.

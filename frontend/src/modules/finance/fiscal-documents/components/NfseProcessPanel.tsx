@@ -61,7 +61,7 @@ function Prop({ label, children }: { readonly label: string; readonly children: 
 }
 
 function Pill({ row, pending = null }: { readonly row: NfseRow; readonly pending?: PendingFiscalService | null }) {
-  if (pending) return <StatusPill sm label="Falta serviço fiscal" bg="#fef3c7" fg="#92400e" />;
+  if (pending) return <StatusPill sm label="Falta serviço fiscal" bg="color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" fg="var(--color-status-warning)" />;
   const tone = FISCAL_SITUATION[row.situation];
   return <StatusPill sm label={tone.label} bg={tone.bg} fg={tone.fg} />;
 }

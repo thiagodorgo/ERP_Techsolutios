@@ -223,7 +223,8 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
   const yardB = await createYard(tenantA, branchB);
   await createBranch(tenantB, "Filial B");
   await restrictToBranch(tenantA, actorUserId, branchA);
-  // Incluir lote é de quem vê a organização inteira; o ator medido segue restrito à filial A.
+  // Incluir lote e semear evento de outra filial ou sem filial é de quem vê a organização inteira; o ator medido segue
+  // restrito à filial A.
   const quemInclui = { ...actorA, userId: await createActorUser(tenantA) };
   await concederEmpresaInteira(admin, tenantA, quemInclui.userId);
 
@@ -241,13 +242,14 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
   ];
   const seeded = new Map<string, { id: string; lots: number }>();
   for (const plan of eventPlans) {
-    const created = await auctionService.create(actorA, {
-      name: plan.name,
-      auction_on: plan.auctionOn,
-      classification: plan.classification,
-      branch_id: plan.branchId,
-      client_action_id: randomUUID(),
-    });
+    const body = { name: plan.name, auction_on: plan.auctionOn, classification: plan.classification, branch_id: plan.branchId };
+    // Escrever recurso de filial exige a própria filial; o geral, a empresa inteira (PP-SEG-FILIAL-RECURSO).
+    const daFilialA = plan.branchId === branchA;
+    if (!daFilialA) {
+      await assert.rejects(auctionService.create(actorA, { ...body, client_action_id: randomUUID() }),
+        { statusCode: 403, reason: "branch_scope_forbidden" });
+    }
+    const created = await auctionService.create(daFilialA ? actorA : quemInclui, { ...body, client_action_id: randomUUID() });
     await setEventFlags(tenantA, created.event.id, plan.status);
     seeded.set(plan.name, { id: created.event.id, lots: 0 });
   }
@@ -269,14 +271,20 @@ test("T-01c0-06 -db: resumo, funil, lote e publicar no Postgres sob papel sem by
   await auctionService.addLot(quemInclui, seeded.get("Rascunho futuro A")!.id, { process_id: eligibleWithLotA });
 
   const summary = await auctionService.summary(actorA, { month: today.slice(0, 7) });
-  assert.equal(summary.active, 5);
-  assert.equal(summary.draft, 2);
+  // Vê os cinco da filial A e os três gerais, sem filial (PP-SEG-FILIAL-RECURSO: "vê, mas não edita"); nenhum da filial B.
+  const visiveis = (await auctionService.list(actorA, { limit: "50", includeCancelled: "true" })).items.map((row) => row.event.id);
+  assert.deepEqual(
+    [...visiveis].sort(),
+    eventPlans.filter((plan) => plan.branchId !== branchB).map((plan) => seeded.get(plan.name)!.id).sort(),
+  );
+  assert.equal(summary.active, 7);
+  assert.equal(summary.draft, 3);
   assert.equal(summary.published, 2);
-  assert.equal(summary.passed, 1);
-  assert.equal(summary.cancelled, 0);
-  assert.equal(summary.next_30, 3);
+  assert.equal(summary.passed, 2);
+  assert.equal(summary.cancelled, 1);
+  assert.equal(summary.next_30, 4);
   assert.equal(summary.next_7, 2);
-  assert.equal(summary.no_classification, 0);
+  assert.equal(summary.no_classification, 1);
   assert.equal(summary.lots_upcoming, 4);
   assert.deepEqual(summary.branches.map((row) => row.id), [branchA]);
   assert.ok(summary.next_event);
