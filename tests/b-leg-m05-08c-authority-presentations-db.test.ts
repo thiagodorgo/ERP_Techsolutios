@@ -211,4 +211,22 @@ test("M05-08c: apresentações da autoridade no PostgreSQL", { skip: !connection
       }
     }
   });
+  await t.test("T-08C-LIMITE-DB: prazo igual e um milissegundo depois", async () => {
+    const row = await seed(organization, profile, root, now, "none");
+    for (const [instant, state, overdue, expectedTotal] of [
+      [now, "OPEN", false, 2],
+      [new Date(now.getTime() + 1), "OVERDUE", true, 3],
+    ] as const) {
+      const scope = { tenantId: organization, unitIds: [root, child], now: instant };
+      const list = await queue.listPresentations({ ...scope, limit: 20, offset: 0 });
+      const filtered = await queue.listPresentations({ ...scope, state: "OVERDUE", limit: 20, offset: 0 });
+      const detail = await queue.findPresentation({ ...scope, processId: row.processId, presentationId: row.id }, false);
+      const listed = list.items.find(item => item.presentationId === row.id);
+      assert.deepEqual([list.total, listed?.state, listed?.overdue], [3, state, overdue]);
+      assert.equal(filtered.total, expectedTotal);
+      assert.equal(filtered.items.some(item => item.presentationId === row.id), overdue);
+      assert.deepEqual([detail?.row.state, detail?.row.overdue], [state, overdue]);
+    }
+  });
+
 });
