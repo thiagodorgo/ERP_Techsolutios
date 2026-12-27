@@ -1637,7 +1637,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     });
     // A transição pode falhar. Só depois dela encerre o edital lotado e a suspensão de diárias.
     this.closeLottedEdicts(input.tenantId, input.processId);
-    await this.impound.clearLegacyFreeze(input.tenantId, input.processId);
+    await this.impound.clearLegacyFreeze(input.tenantId, input.processId, process.status);
     await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
     return { status: "ACTIVE_CUSTODY", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
   }
