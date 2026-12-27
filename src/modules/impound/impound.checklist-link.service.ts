@@ -17,9 +17,9 @@ import type { ImpoundActorContext } from "./impound.types.js";
 import { buildYardPhotoRequirements, type YardPhotoRequirement } from "./impound.intake.js";
 import {
   InMemoryImpoundChecklistLinkRepository,
+  toYardScopeFilter,
   yardProcessInScope,
   type ImpoundChecklistLinkRepository,
-  type YardProcessScopeFilter,
   type YardProcessSummary,
 } from "./impound.checklist-link.repository.js";
 import type { ChecklistRunSummary, ImpoundProcessChecklistLink } from "./impound.checklist-link.types.js";
@@ -699,14 +699,6 @@ function yardConflictReasonForStatus(status: string): string {
   if (status === "in_progress") return "yard_checklist_already_active";
   if (status === "cancelled") return "checklist_run_cancelled";
   return "checklist_run_locked";
-}
-
-function toYardScopeFilter(scope: EffectiveUserAccessScope): YardProcessScopeFilter {
-  return {
-    branchIds: [...scope.branchIds],
-    yardIds: [...scope.yardIds],
-    authorityIds: [...scope.authorityIds],
-  };
 }
 
 type YardProcessFilterKey = "branchId" | "uopId" | "yardId";

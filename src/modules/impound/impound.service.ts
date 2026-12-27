@@ -37,6 +37,7 @@ import type { Tariff } from "../tariffs/tariff.types.js";
 import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
 import type { OccupancyService } from "../yard/yard.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import { toYardScopeFilter, yardProcessInScope } from "./impound.checklist-link.repository.js";
 import { yardSyncClientRunKey } from "./impound.checklist-link.service.js";
 import { verifyChain, type VerifyChainResult } from "./impound.hashchain.js";
 import {
@@ -1449,6 +1450,18 @@ export class ImpoundService {
       branchName: process.branchId ? names.get(process.branchId) : undefined,
       uopName: process.uopId ? names.get(process.uopId) : undefined,
     }));
+  }
+
+  /**
+   * F12 — alcance da VISTORIA de custódia: a mesma regra da porta que lista e cria (`yardProcessInScope`:
+   * filial, UOP, pátio ou órgão). Só a vistoria usa; `get` e as demais telas de custódia seguem em pátio ou órgão.
+   */
+  async assertYardChecklistReach(actor: ImpoundActorContext, processId: string): Promise<void> {
+    const process = await this.repository.findProcessById(actor.tenantId, parseRequiredUuid(processId, "processId"));
+    const scope = process && (await this.resolveScope(actor));
+    if (!process || !scope || (!scope.organizationWide && !yardProcessInScope(process, toYardScopeFilter(scope)))) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
   }
 
   private async getWithScope(
