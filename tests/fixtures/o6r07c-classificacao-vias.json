@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 191
+  "n": 192
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -64,6 +64,14 @@
   "n": 1
  },
  "MIDDLEWARE /api/v1/billing/subscription · tenantContextMiddleware": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
+ "MIDDLEWARE /api/v1/external-consultation-credentials · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
+ "MIDDLEWARE /api/v1/external-consultation-credentials · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
   "n": 1
  },
@@ -512,6 +520,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/expense-reports/:reportId/items/:itemId/receipt/file": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/external-consultation-credentials": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2495,6 +2507,14 @@
   "classe": "N",
   "n": 1
  },
+ "ROTA POST /api/v1/external-consultation-credentials": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/external-consultation-credentials/:credentialId/revoke": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/faq": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3637,7 +3657,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 101
+  "n": 102
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

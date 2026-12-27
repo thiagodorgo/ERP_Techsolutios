@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "n9-notamao1",
+  "reason": "Registra notas fiscais manuais com tenant_id obrigatório e RLS forçado no censo de medição.",
+  "decisionRef": "N9-NOTAMAO1",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "fiscal_manual_documents"
+    }
+  ]
+}

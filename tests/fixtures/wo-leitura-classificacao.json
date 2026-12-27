@@ -194,6 +194,9 @@
     "classe": "SEM-DADO-DE-OS",
     "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
   },
+  "GET /api/v1/external-consultation-credentials": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/faq": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -1268,6 +1271,14 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/billing/subscription · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/external-consultation-credentials · (anônima)": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/external-consultation-credentials · tenantContextMiddleware": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },

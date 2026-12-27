@@ -1664,6 +1664,17 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/yard/yard-prisma.repository.ts", "-.checkAccountLink", "tx.impoundPaymentIntent", "impoundPaymentIntent.findFirst.where.process", "impound_processes", "PARAMETRO(tx)", "×1"), "N9-ONLCONTA: consulta impound_processes com tenant_id na consulta ou na relação composta, no executor da organização."],
   [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.findYardAccount", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "N9-ONLCONTA: consulta yards com tenant_id na consulta ou na relação composta, no executor da organização."],
   [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.findYardAccount", "tx", "RAW-SQL($queryRaw)", "financial_accounts", "PARAMETRO(tx)", "×1"), "N9-ONLCONTA: consulta financial_accounts com tenant_id na consulta ou na relação composta, no executor da organização."],
+  // Trem E de 27/12: acessos autorizados no evento trem-e-2712-t13.json.
+  [k("L1", "src/modules/core-saas/access-scope/branch-resource-scope.ts", "-.canWriteBranchResourcesInTx", "tx", "RAW-SQL($queryRaw)", "users", "PARAMETRO(tx)", "×1"), "N7-RECF10TX: lê e trava o usuário da gravação por tenant_id e id."],
+  [k("L1", "src/modules/fiscal/fiscal-manual-document-prisma.repository.ts", "-.lockProcess", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"), "N9-NOTAMAO1: lê e toma FOR SHARE; processo e pátio atual. Usa o tenant_id do contexto."],
+  [k("L1", "src/modules/fiscal/fiscal-manual-document-prisma.repository.ts", "-.findRegistration", "tx.fiscalManualDocument", "fiscalManualDocument.findFirst", "fiscal_manual_documents", "PARAMETRO(tx)", "×1"), "N9-NOTAMAO1: lê replay por ator e ação. Usa o tenant_id do contexto."],
+  [k("L1", "src/modules/fiscal/fiscal-manual-document-prisma.repository.ts", "-.assertNoDuplicate", "tx.fiscalManualDocument", "fiscalManualDocument.findFirst", "fiscal_manual_documents", "PARAMETRO(tx)", "×2"), "N9-NOTAMAO1: lê chave de acesso ativa e número ativo do processo. Usa o tenant_id do contexto."],
+  [k("L1", "src/modules/fiscal/fiscal-manual-document-prisma.repository.ts", "-.assertNoDuplicate", "tx.fiscalDocument", "fiscalDocument.findFirst", "fiscal_documents", "PARAMETRO(tx)", "×1"), "N9-NOTAMAO1: lê chave emitida não cancelada. Usa o tenant_id do contexto."],
+  [k("L1", "src/modules/fiscal/fiscal-manual-document-prisma.repository.ts", "-.insertDocument", "tx.fiscalManualDocument", "fiscalManualDocument.create", "fiscal_manual_documents", "PARAMETRO(tx)", "×1"), "N9-NOTAMAO1: grava documento na organização da ação. Usa o tenant_id do contexto."],
+  [k("L1", "src/modules/fiscal/fiscal-manual-document-prisma.repository.ts", "-.writeAudit", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"), "N9-NOTAMAO1: grava trilha sanitizada e atômica na organização da alteração. Usa o tenant_id do contexto."],
+  [k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.eligiblePasswordPairs", "tx.user", "user.findFirstOrThrow", "users", "PARAMETRO(tx)", "×1"), "N9-SENHAIRMAO: lê a caixa atual do par por tenant_id e id para compará-la com a caixa comprovada."],
+  [k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.writeRecoveredPasswordToFamily", "tx.localAuthCredential", "localAuthCredential.findFirst", "local_auth_credentials", "PARAMETRO(tx)", "×1"), "N9-SENHAIRMAO: lê a credencial por tenant_id e user_id para preservar senha definitiva no aceite."],
+  [k("L1", "src/modules/auth/services/account-security.service.ts", "AccountSecurityService.resolveLoginSecondFactor", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×3"), "N7-LOGINAUDIT: comandos de controle do savepoint na transação, sem leitura ou gravação de tabela."],
 ]);
 
 const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([
@@ -1775,10 +1786,6 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
   [
     k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.upsertPairPassword", "tx.localAuthCredential", "localAuthCredential.upsert", "local_auth_credentials", "PARAMETRO(tx)", "×1"),
     "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: o upsert da credencial saiu de setPasswordAndRevoke para a função própria upsertPairPassword, usada por applyPersonPassword (aceite do convite) e por writeRecoveredPasswordToFamily (recuperação da família); chave composta tenant_id_user_id e tenant_id repetido nos dados, no tx de withTenantRls do consume*. A chave antiga (setPasswordAndRevoke.localAuthCredential.upsert) saiu do guarda via t13/changes/b-senha-convite-f1-t13.json. T-04/T-23 de tests/b-senha-convite-pessoa-db.test.ts provam a gravação da senha em todos os pátios da pessoa.",
-  ],
-  [
-    k("L1", "src/modules/auth/repositories/account-security.repository.ts", "-.writeRecoveredPasswordToFamily", "tx.user", "user.findFirstOrThrow", "users", "PARAMETRO(tx)", "×1"),
-    "B-SENHA-CONVITE-ANTES-DO-EMAIL F1: writeRecoveredPasswordToFamily resolve cada par da família (readActorPasswordFamily) por tx.user.findFirstOrThrow (tenant_id + user_id) para setIdentityRlsContext do par antes de upsertPairPassword, no tx de withTenantRls de consumePasswordRecoveryAndSetPassword. Coberto por T-04/T-05 de tests/b-fecha-m11-05r-recovery-family-db.test.ts e por T-04/T-23 de tests/b-senha-convite-pessoa-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS.",
   ],
   [
     k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.appendReplacementAudit", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),
