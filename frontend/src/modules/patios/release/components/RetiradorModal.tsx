@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from "react";
 
 import { Alert, Button, Input, Modal, Select, formatBrazilianPostalCode } from "../../../../components/ui";
+import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { useProcessPeople } from "../../processes/useProcessPeople";
 import type { ProcessPartyDto, ProcessesApiContext } from "../../processes/processes.types";
+import type { CepAddress } from "../../../registry/geo/cep.types";
 import type { RecipientContactKey, RecipientInput, ReleaseDto } from "../release.types";
 
 // F22 — quem retira é pedido UMA vez: na abertura da liberação. A liberação antiga, aberta sem os dados, abre esta mesma
@@ -86,6 +88,7 @@ export function RetiradorModal({
   readonly onSubmit: (input: RecipientInput) => Promise<RetiradorFailure | null>;
   readonly onClose: () => void;
 }) {
+  const cepFill = useCepFill();
   const people = useProcessPeople(context, processId);
   const [partyId, setPartyId] = useState("");
   const [values, setValues] = useState<Partial<Record<Field | "document" | "authorization", string>>>({});
@@ -107,6 +110,17 @@ export function RetiradorModal({
     setValues((current) => ({ ...current, [key]: next }));
     setErrors((current) => ({ ...current, [key === "document" ? "person" : key]: undefined }));
     setFailure(null);
+  }
+
+  /** O CEP preenche só o que esta janela está pedindo; número e complemento digitados ficam. */
+  function fillByCep(address: CepAddress): void {
+    const found: ReadonlyArray<readonly [Field, string]> = [
+      ["recipientStreet", address.logradouro],
+      ["recipientNeighborhood", address.bairro],
+      ["recipientCity", address.cidade],
+      ["recipientState", address.uf],
+    ];
+    for (const [key, next] of found) if (next && asked(key)) type(key, cepFill(key, value(key), next));
   }
 
   function emptyRequired(all: boolean): Errors {
@@ -162,6 +176,24 @@ export function RetiradorModal({
       </p>
     ) : null;
 
+  const cepInput = () =>
+    asked("recipientPostalCode") ? (
+      <div>
+        <CepField
+          id="retirador-recipientPostalCode"
+          name="recipientPostalCode"
+          label={LABELS.recipientPostalCode}
+          context={context}
+          value={value("recipientPostalCode")}
+          disabled={busy}
+          focusId="retirador-recipientNumber"
+          onValueChange={(next) => type("recipientPostalCode", formatBrazilianPostalCode(next))}
+          onFound={fillByCep}
+        />
+        {problem("recipientPostalCode")}
+      </div>
+    ) : null;
+
   const input = (key: Field) =>
     asked(key) ? (
       <div>
@@ -172,7 +204,6 @@ export function RetiradorModal({
           value={value(key)}
           maxLength={MAX[key]}
           type={key === "recipientPhone" ? "tel" : "text"}
-          inputMode={key === "recipientPostalCode" ? "numeric" : undefined}
           autoComplete="off"
           autoFocus={key === (askName ? "recipientName" : REQUIRED.find((field) => asked(field)))}
           disabled={busy}
@@ -180,7 +211,7 @@ export function RetiradorModal({
           aria-describedby={errors[key] ? `retirador-erro-${key}` : undefined}
           onChange={(event) => {
             const next = event.target.value;
-            type(key, key === "recipientState" ? next.toUpperCase() : key === "recipientPostalCode" ? formatBrazilianPostalCode(next) : next);
+            type(key, key === "recipientState" ? next.toUpperCase() : next);
           }}
           onBlur={() => (key === "recipientPhone" && values[key] ? setValues((current) => ({ ...current, [key]: formatPhone(current[key] ?? "") })) : undefined)}
         />
@@ -262,7 +293,7 @@ export function RetiradorModal({
           <section className="quitacao__coluna">
             <h3>Contato e endereço</h3>
             {input("recipientPhone")}
-            {input("recipientPostalCode")}
+            {cepInput()}
             {input("recipientStreet")}
             {input("recipientNumber")}
           </section>

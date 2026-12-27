@@ -1,6 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Accordion, Alert, Button, Input, Modal } from "../../../../components/ui";
 import { WorkOrderYardField } from "../../../work-orders/components/WorkOrderForm";
 import { useWorkOrderYardOptions } from "../../../work-orders/useWorkOrderYardOptions";
@@ -86,6 +87,7 @@ export function ServiceQuoteApproveDialog({
   readonly onClose: () => void;
 }) {
   const [rule, setRule] = useState<DestinationRule | "loading">(destinationRule ?? "loading");
+  const cepFill = useCepFill();
   const [form, setForm] = useState<FormState>({});
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ApproveFormField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -195,7 +197,17 @@ export function ServiceQuoteApproveDialog({
         <Field id={FIELD_ID.serviceState} label="Estado" value={form.serviceState ?? ""} onChange={(value) => update("serviceState", value)} maxLength={2} />
       </div>
       <div style={oneThird}>
-        <Field id={FIELD_ID.serviceZipCode} label="CEP" value={form.serviceZipCode ?? ""} onChange={(value) => update("serviceZipCode", value)} />
+        <CepField
+          id={FIELD_ID.serviceZipCode}
+          context={context}
+          value={form.serviceZipCode ?? ""}
+          onValueChange={(value) => update("serviceZipCode", value)}
+          line={{ value: form.serviceAddress ?? "", onChange: (value) => update("serviceAddress", value) }}
+          onFound={(found) => {
+            update("serviceCity", cepFill("serviceCity", form.serviceCity ?? "", found.cidade));
+            update("serviceState", cepFill("serviceState", form.serviceState ?? "", found.uf));
+          }}
+        />
       </div>
       <div style={oneThird}>
         <Field id={FIELD_ID.serviceLatitude} label="Latitude" value={form.serviceLatitude ?? ""} onChange={(value) => update("serviceLatitude", value)} error={fieldErrors.serviceLatitude} inputMode="decimal" />
@@ -226,7 +238,17 @@ export function ServiceQuoteApproveDialog({
         <Field id={FIELD_ID.destinationState} label="Estado" value={form.destinationState ?? ""} onChange={(value) => update("destinationState", value)} maxLength={2} />
       </div>
       <div style={oneThird}>
-        <Field id={FIELD_ID.destinationZipCode} label="CEP" value={form.destinationZipCode ?? ""} onChange={(value) => update("destinationZipCode", value)} />
+        <CepField
+          id={FIELD_ID.destinationZipCode}
+          context={context}
+          value={form.destinationZipCode ?? ""}
+          onValueChange={(value) => update("destinationZipCode", value)}
+          line={{ value: form.destinationAddress ?? "", onChange: (value) => update("destinationAddress", value) }}
+          onFound={(found) => {
+            update("destinationCity", cepFill("destinationCity", form.destinationCity ?? "", found.cidade));
+            update("destinationState", cepFill("destinationState", form.destinationState ?? "", found.uf));
+          }}
+        />
       </div>
       <div style={oneThird}>
         <Field id={FIELD_ID.destinationLatitude} label="Latitude" value={form.destinationLatitude ?? ""} onChange={(value) => update("destinationLatitude", value)} error={fieldErrors.destinationLatitude} inputMode="decimal" />

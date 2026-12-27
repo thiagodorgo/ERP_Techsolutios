@@ -1306,7 +1306,6 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/geographic-codes",
       "GET /api/v1/geographic-codes/:codeId",
       "PATCH /api/v1/geographic-codes/:codeId",
-      "GET /api/v1/geo/cep/:cep",
     ],
   },
   {

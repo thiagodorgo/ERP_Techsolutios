@@ -1,8 +1,8 @@
 import type { CSSProperties } from "react";
 import { useState } from "react";
 
-import { Alert, Button, Input } from "../ui";
-import { lookupCep } from "../../modules/registry/geo/cep.service";
+import { Input } from "../ui";
+import { CepField, useCepFill } from "./CepField";
 import type { CepApiContext } from "../../modules/registry/geo/cep.types";
 
 // B-LEG-M12-01 (emenda ENDERECO-E-CEP, item 2) — componente ÚNICO de endereço, na biblioteca.
@@ -35,8 +35,6 @@ const gridStyle: CSSProperties = {
 };
 
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const cepRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)" };
-const cepFieldStyle: CSSProperties = { flex: 1 };
 
 const EMPTY: AddressFormValue = {
   cep: "",
@@ -50,10 +48,8 @@ const EMPTY: AddressFormValue = {
 };
 
 export function CepAddressFields({ context, value, onChange, disabled }: CepAddressFieldsProps) {
+  const cepFill = useCepFill();
   const [fields, setFields] = useState<AddressFormValue>({ ...EMPTY, ...(value ?? {}) });
-  const [message, setMessage] = useState<string | null>(null);
-  const [messageTone, setMessageTone] = useState<"info" | "warning">("info");
-  const [loading, setLoading] = useState(false);
 
   function commit(next: AddressFormValue) {
     setFields(next);
@@ -64,51 +60,35 @@ export function CepAddressFields({ context, value, onChange, disabled }: CepAddr
     commit({ ...fields, [key]: fieldValue });
   }
 
-  async function buscar() {
-    if (!context) {
-      setMessage("Não foi possível consultar o CEP; digite o endereço à mão.");
-      setMessageTone("warning");
-      return;
-    }
-
-    setLoading(true);
-    setMessage(null);
-    const result = await lookupCep(context, fields.cep);
-    setLoading(false);
-
-    if (result.status === "found") {
-      commit({ ...fields, ...result.address });
-      setMessage("Endereço preenchido pelo CEP.");
-      setMessageTone("info");
-      return;
-    }
-
-    setMessage(result.message);
-    setMessageTone("warning");
-  }
-
   return (
     <div>
       <div style={gridStyle}>
         <div style={fullWidth}>
-          <div style={cepRowStyle}>
-            <div style={cepFieldStyle}>
-              <Input
-                id="address-cep"
-                label="CEP *"
-                inputMode="numeric"
-                autoComplete="postal-code"
-                maxLength={9}
-                placeholder="00000-000"
-                value={fields.cep}
-                disabled={disabled}
-                onChange={(event) => setField("cep", event.target.value)}
-              />
-            </div>
-            <Button type="button" variant="secondary" onClick={() => void buscar()} disabled={disabled || loading || !context}>
-              {loading ? "Buscando…" : "Buscar CEP"}
-            </Button>
-          </div>
+          <CepField
+            id="address-cep"
+            label="CEP *"
+            autoComplete="postal-code"
+            placeholder="00000-000"
+            context={context}
+            value={fields.cep}
+            disabled={disabled}
+            withButton
+            focusId="address-numero"
+            onValueChange={(next) => setField("cep", next)}
+            onFound={(address) =>
+              // O que a pessoa já digitou em número e complemento não é apagado; campo que o CEP não informa também não.
+              commit({
+                ...fields,
+                cep: address.cep,
+                logradouro: cepFill("logradouro", fields.logradouro, address.logradouro),
+                complemento: cepFill("complemento", fields.complemento, address.complemento),
+                bairro: cepFill("bairro", fields.bairro, address.bairro),
+                cidade: cepFill("cidade", fields.cidade, address.cidade),
+                uf: cepFill("uf", fields.uf, address.uf),
+                ibge: cepFill("ibge", fields.ibge, address.ibge),
+              })
+            }
+          />
         </div>
 
         <div style={fullWidth}>
@@ -189,14 +169,6 @@ export function CepAddressFields({ context, value, onChange, disabled }: CepAddr
           />
         </div>
       </div>
-
-      {message ? (
-        <div style={{ marginTop: "var(--space-8)" }}>
-          <Alert title={messageTone === "info" ? "Endereço" : "Atenção"} tone={messageTone}>
-            {message}
-          </Alert>
-        </div>
-      ) : null}
     </div>
   );
 }

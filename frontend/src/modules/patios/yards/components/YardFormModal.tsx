@@ -1,6 +1,7 @@
 import type { CSSProperties, FormEvent } from "react";
 import { useRef, useState } from "react";
 
+import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import {
@@ -98,6 +99,7 @@ export function YardFormModal({
   const [legalName, setLegalName] = useState(textOrEmpty(yard?.legalName));
   const [tradeName, setTradeName] = useState(textOrEmpty(yard?.tradeName));
   const [cityIbgeCode, setCityIbgeCode] = useState(textOrEmpty(yard?.cityIbgeCode));
+  const cepFill = useCepFill();
   const [street, setStreet] = useState(textOrEmpty(yard?.street));
   const [addressNumber, setAddressNumber] = useState(textOrEmpty(yard?.addressNumber));
   const [addressComplement, setAddressComplement] = useState(textOrEmpty(yard?.addressComplement));
@@ -327,8 +329,32 @@ export function YardFormModal({
             error={fieldErrors.financialAccountId}
           />
           <Field id={FIELD_ID.cityIbgeCode} label="Código IBGE do município" required={!isEdit} value={cityIbgeCode} onChange={setCityIbgeCode} error={fieldErrors.cityIbgeCode} maxLength={7} inputMode="numeric" autoComplete="off" helper="7 dígitos; é o município da nota fiscal." />
-          {/* A busca de endereço pelo CEP (outro ramo) entra neste campo. */}
-          <Field id={FIELD_ID.zipCode} label="CEP" required={!isEdit} value={zipCode} onChange={setZipCode} error={fieldErrors.zipCode} maxLength={9} inputMode="numeric" autoComplete="off" helper="Somente números (8 dígitos)." />
+          <div>
+            <CepField
+              id={FIELD_ID.zipCode}
+              label={isEdit ? "CEP" : "CEP *"}
+              required={!isEdit}
+              helper="Preenche o endereço."
+              context={context}
+              value={zipCode}
+              onValueChange={setZipCode}
+              focusId={FIELD_ID.addressNumber}
+              aria-invalid={fieldErrors.zipCode ? true : undefined}
+              aria-describedby={fieldErrors.zipCode ? `${FIELD_ID.zipCode}-error` : undefined}
+              onFound={(found) => {
+                setStreet(cepFill("logradouro", street, found.logradouro));
+                setAddressNeighborhood(cepFill("bairro", addressNeighborhood, found.bairro));
+                setAddressCity(cepFill("cidade", addressCity, found.cidade));
+                setAddressState(cepFill("uf", addressState, found.uf));
+                setCityIbgeCode(cepFill("ibge", cityIbgeCode, found.ibge));
+              }}
+            />
+            {fieldErrors.zipCode ? (
+              <small className="form-error" id={`${FIELD_ID.zipCode}-error`}>
+                {fieldErrors.zipCode}
+              </small>
+            ) : null}
+          </div>
           <div>
             {/* V2 — o fuso aparece pelo nome (ex.: "Brasília (UTC−3)"); o identificador técnico fica só no valor. */}
             <Select id={FIELD_ID.timezone} label={isEdit ? "Fuso horário" : "Fuso horário *"} value={timezone} aria-invalid={fieldErrors.timezone ? true : undefined} onChange={(event) => setTimezone(event.target.value)}>

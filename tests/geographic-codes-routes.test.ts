@@ -56,7 +56,7 @@ test("contrato geographic-codes: lista com geographic:read e isolamento por tena
   });
 });
 
-test("contrato CEP: 403 sem geographic:read e 400 para CEP inválido (com permissão)", async () => {
+test("contrato CEP: 403 sem permissão de tela com endereço e 400 para CEP inválido (com permissão)", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const noPermission = legacyHeaders(seed.tenantA, seed.adminA, "manager", ["dashboard:read"]);
     const denied = await requestJson(baseUrl, "/api/v1/geo/cep/01001000", { headers: noPermission });

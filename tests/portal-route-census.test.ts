@@ -7,6 +7,7 @@ instalarRegistroDeCaminhos();
 
 const CLOSED_PORTAL_ROTAS = [
   "GET /portal/v1/authority/approvals",
+  "GET /portal/v1/authority/cep/:cep",
   "GET /portal/v1/authority/custodies/:processId/documents",
   "GET /portal/v1/authority/custodies/:processId/documents/:attachmentId/download",
   "GET /portal/v1/authority/dashboard",

@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { type CSSProperties, type FormEvent, type ReactNode, useState } from "react";
 
+import { CepField, useCepFill } from "../../../components/patterns/CepField";
 import { Alert, Button, Card, Input, Select } from "../../../components/ui";
 import { CustomerFormModal } from "../../registry/customers/components/CustomerFormModal";
 import { ServiceFormModal } from "../../registry/service-catalog/components/ServiceFormModal";
@@ -196,6 +197,7 @@ export function WorkOrderForm({
   readonly onCancel: () => void;
   readonly onSubmit: (payload: WorkOrderCreatePayload) => Promise<CreateWorkOrderOutcome | void>;
 }) {
+  const cepFill = useCepFill();
   const [state, setState] = useState<FormState>(initialState);
   const [errors, setErrors] = useState<string[]>([]);
   const [quickCreate, setQuickCreate] = useState<QuickCreateKind>(null);
@@ -378,7 +380,13 @@ export function WorkOrderForm({
               <Input label="Endereço de origem" value={state.serviceAddress} onChange={(event) => setState({ ...state, serviceAddress: event.target.value })} />
               <Input label="Cidade" value={state.serviceCity} onChange={(event) => setState({ ...state, serviceCity: event.target.value })} />
               <Input label="Estado" value={state.serviceState} onChange={(event) => setState({ ...state, serviceState: event.target.value })} maxLength={2} />
-              <Input label="CEP" value={state.serviceZipCode} onChange={(event) => setState({ ...state, serviceZipCode: event.target.value })} />
+              <CepField
+                context={context}
+                value={state.serviceZipCode}
+                onValueChange={(next) => setState((current) => ({ ...current, serviceZipCode: next }))}
+                line={{ value: state.serviceAddress, onChange: (next) => setState((current) => ({ ...current, serviceAddress: next })) }}
+                onFound={(found) => setState((current) => ({ ...current, serviceCity: cepFill("serviceCity", current.serviceCity, found.cidade), serviceState: cepFill("serviceState", current.serviceState, found.uf) }))}
+              />
               <Input label="Latitude" value={state.serviceLatitude} onChange={(event) => setState({ ...state, serviceLatitude: event.target.value })} inputMode="decimal" />
               <Input label="Longitude" value={state.serviceLongitude} onChange={(event) => setState({ ...state, serviceLongitude: event.target.value })} inputMode="decimal" />
               <Input label="Agendada para" type="datetime-local" value={state.scheduledFor} onChange={(event) => setState({ ...state, scheduledFor: event.target.value })} />
@@ -391,7 +399,13 @@ export function WorkOrderForm({
                 <Input label="Endereço de destino" value={state.destinationAddress} onChange={(event) => setState({ ...state, destinationAddress: event.target.value })} />
                 <Input label="Cidade" value={state.destinationCity} onChange={(event) => setState({ ...state, destinationCity: event.target.value })} />
                 <Input label="Estado" value={state.destinationState} onChange={(event) => setState({ ...state, destinationState: event.target.value })} maxLength={2} />
-                <Input label="CEP" value={state.destinationZipCode} onChange={(event) => setState({ ...state, destinationZipCode: event.target.value })} />
+                <CepField
+                  context={context}
+                  value={state.destinationZipCode}
+                  onValueChange={(next) => setState((current) => ({ ...current, destinationZipCode: next }))}
+                  line={{ value: state.destinationAddress, onChange: (next) => setState((current) => ({ ...current, destinationAddress: next })) }}
+                  onFound={(found) => setState((current) => ({ ...current, destinationCity: cepFill("destinationCity", current.destinationCity, found.cidade), destinationState: cepFill("destinationState", current.destinationState, found.uf) }))}
+                />
                 <Input label="Latitude" value={state.destinationLatitude} onChange={(event) => setState({ ...state, destinationLatitude: event.target.value })} inputMode="decimal" />
                 <Input label="Longitude" value={state.destinationLongitude} onChange={(event) => setState({ ...state, destinationLongitude: event.target.value })} inputMode="decimal" />
               </div>

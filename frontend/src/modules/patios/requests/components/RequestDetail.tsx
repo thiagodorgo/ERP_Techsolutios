@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { StatePanel } from "../../../../components/patterns";
+import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Button, Input, Select, Skeleton } from "../../../../components/ui";
 import { formatDateTime } from "../../processes/processes.adapter";
 import { actionMessage, contentEntries, formOf, missingIn, PENDING_LABELS, reasonOf, triagePatch } from "../requests.adapter";
@@ -33,10 +34,11 @@ export function RequestDetail({
   readonly canReceive: boolean;
   readonly canOpenWorkOrder: boolean;
   readonly edits: TriageEdits;
-  readonly onEdits: (edits: TriageEdits) => void;
+  readonly onEdits: (update: (current: TriageEdits) => TriageEdits) => void;
   /** A fila mudou; `notice` aparece acima da lista (a linha pode sair do filtro). */
   readonly onChanged: (notice?: string) => void;
 }) {
+  const cepFill = useCepFill();
   const [load, setLoad] = useState<Load | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [message, setMessage] = useState<Message | null>(null);
@@ -95,7 +97,8 @@ export function RequestDetail({
   // Pedido que já nasceu com OS é aceito como está.
   const missing = editable ? missingIn(form) : [];
   const set = (key: keyof TriageForm) => (value: string) => {
-    onEdits({ ...edits, [key]: value });
+    // Atualização funcional: o CEP grava endereço, cidade e UF em seguida, e nenhuma gravação pode apagar a outra.
+    onEdits((current) => ({ ...current, [key]: value }));
     setMessage(null);
   };
 
@@ -108,7 +111,7 @@ export function RequestDetail({
       if (patch) {
         current = await saveTriage(context, detail.id, patch);
         saved = true;
-        onEdits({});
+        onEdits(() => ({}));
         setLoad({ detail: current, options, optionsFailed });
       }
       if (kind === "accept") {
@@ -223,6 +226,16 @@ export function RequestDetail({
             <Input {...fieldProps("ownerName", "Proprietário", "owner_name")} maxLength={160} onChange={(event) => set("ownerName")(event.target.value)} />
             <Input {...fieldProps("vehicleModel", "Modelo", "vehicle_model")} maxLength={60} onChange={(event) => set("vehicleModel")(event.target.value)} />
             <Input {...fieldProps("vehicleColor", "Cor", "vehicle_color")} maxLength={30} onChange={(event) => set("vehicleColor")(event.target.value)} />
+            <CepField
+              label="CEP (preenche o endereço)"
+              context={context}
+              disabled={busy !== null}
+              line={{ value: form.address, onChange: set("address") }}
+              onFound={(found) => {
+                set("city")(cepFill("city", form.city, found.cidade));
+                set("state")(cepFill("state", form.state, found.uf));
+              }}
+            />
             <Input {...fieldProps("address", "Endereço da remoção")} maxLength={500} onChange={(event) => set("address")(event.target.value)} />
             <Input {...fieldProps("city", "Cidade")} maxLength={80} onChange={(event) => set("city")(event.target.value)} />
             <Input {...fieldProps("state", "UF")} maxLength={2} onChange={(event) => set("state")(event.target.value.toUpperCase())} />
@@ -257,7 +270,7 @@ export function RequestDetail({
           onClose={() => setMerging(false)}
           onDone={(target) => {
             setMerging(false);
-            onEdits({});
+            onEdits(() => ({}));
             onChanged(`Pedido juntado ao outro pedido${target.plate ? ` da placa ${target.plate}` : ""}.`);
           }}
           onStale={() => {

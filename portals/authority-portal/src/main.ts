@@ -1,5 +1,6 @@
 import "./styles.css";
 import {
+  lookupCep,
   acceptLocationNotice,
   decideApproval,
   getDashboard,
@@ -622,6 +623,41 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
   });
   locationInput.setAttribute("aria-label", "Local do veículo");
 
+  // O pedido não guarda CEP: ele só preenche o local, que continua editável.
+  const cepInput = el("input", {
+    class: "field-input", id: "cep", name: "cep", type: "text", autocomplete: "off",
+    inputMode: "numeric", maxLength: 9, placeholder: "00000-000",
+  });
+  cepInput.setAttribute("aria-label", "CEP do local");
+  const cepStatus = el("p", { class: "field-hint", role: "status" });
+  cepStatus.setAttribute("aria-live", "polite");
+  let wantedCep = "";
+  let filledLocation = "";
+  cepInput.addEventListener("input", () => {
+    const digits = cepInput.value.replace(/\D/g, "");
+    if (digits === wantedCep) return;
+    wantedCep = digits;
+    cepStatus.textContent = "";
+    if (digits.length !== 8 || !authoritySession) return;
+    cepStatus.textContent = "Buscando…";
+    void lookupCep(authoritySession, digits).then((outcome) => {
+      if (digits !== wantedCep) return;
+      if (outcome.kind !== "found") {
+        cepStatus.textContent = outcome.kind === "not_found" ? "CEP não encontrado." : "Não foi possível consultar o CEP. Digite o local à mão.";
+        return;
+      }
+      const { logradouro, bairro, cidade, uf } = outcome.address;
+      const line = [logradouro, bairro, [cidade, uf].filter(Boolean).join(" - ")].filter(Boolean).join(", ");
+      if (!locationInput.value.trim() || locationInput.value === filledLocation) {
+        filledLocation = line;
+        locationInput.value = line;
+        cepStatus.textContent = "Local preenchido pelo CEP. Acrescente o número.";
+      } else {
+        cepStatus.textContent = `CEP encontrado: ${line}. O local já digitado foi mantido.`;
+      }
+    });
+  });
+
   const basisInput = el("textarea", {
     class: "field-input", id: "legalBasis", name: "legalBasis", maxLength: 240, rows: 3,
     placeholder: "Fundamento legal da remoção (opcional)",
@@ -641,6 +677,9 @@ function renderRemovalForm(error = "", typed?: RemovalInput, refusal = ""): void
   const form = el("form", { class: "card form", noValidate: true }, [
     el("label", { class: "field-label", htmlFor: "plate" }, ["Placa do veículo"]),
     plateInput,
+    el("label", { class: "field-label", htmlFor: "cep" }, ["CEP do local"]),
+    cepInput,
+    cepStatus,
     el("label", { class: "field-label", htmlFor: "location" }, ["Local do veículo"]),
     locationInput,
     el("label", { class: "field-label", htmlFor: "legalBasis" }, ["Fundamento legal"]),
