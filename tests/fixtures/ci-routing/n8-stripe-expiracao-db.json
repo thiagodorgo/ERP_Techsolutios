@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n8-stripe-expiracao-db.test.ts",
+  "destination": "postgres",
+  "reason": "A posse da rodada de expiração e a conclusão do cancelamento dependem da trava de processo e da visibilidade entre transações do PostgreSQL."
+}

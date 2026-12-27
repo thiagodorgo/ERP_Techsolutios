@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m03-05b-patio-charge-dispatch-db.test.ts",
+  "destination": "postgres",
+  "reason": "O despacho usa a fila Prisma, a posse por tentativa e a gravação do link na intenção e do identificador no livro em PostgreSQL."
+}

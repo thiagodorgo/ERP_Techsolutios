@@ -11,7 +11,7 @@ export function createStripeAdapter(
   return new StripePaymentAdapter(client, async (kind) => {
     const secret = await vault.readSecretForProvider("stripe", environment, kind);
     return secret?.reveal() ?? null;
-  });
+  }, undefined, undefined, environment === "production");
 }
 
 export { StripePaymentAdapter } from "./stripe.adapter.js";

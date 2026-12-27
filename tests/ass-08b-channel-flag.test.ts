@@ -10,7 +10,7 @@
 // `enabledInvoicePorts` (outbox/channel.runtime.ts), deixa este arquivo vermelho.
 
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import test from "node:test";
 
 import { env } from "../src/config/env.js";
@@ -72,6 +72,52 @@ test("PR530-02: a flag BILLING_PROVIDERS_ENABLED decide os compositores de produ
   } finally {
     mutableEnv.BILLING_PROVIDERS_ENABLED = previous.flag;
     mutableEnv.CORE_SAAS_PERSISTENCE = previous.persistence;
+    resetVaultRuntimeForTests();
+  }
+});
+
+test("Webhook Stripe do patio usa o ingresso de producao com os portoes existentes", async () => {
+  const previous = { ...mutableEnv };
+  try {
+    mutableEnv.CORE_SAAS_PERSISTENCE = "memory";
+    mutableEnv.BILLING_PROVIDERS_ENABLED = true;
+    await arrangeEnabledProviders();
+    const { configs } = getMemoryVaultForTests();
+    await configs.upsert({ provider: "stripe", kind: "payment", environment: "sandbox", settings: {} }, new Date());
+    assert.equal(await resolveWebhookTargetFromRuntime("stripe"), null);
+    configs.setEnabledForTests("stripe", true);
+
+    const { vault } = await createDefaultVaultRuntime();
+    const secret = randomBytes(24).toString("hex");
+    await vault.setCredential({
+      provider: "stripe", environment: "sandbox", actorId: null,
+      credential: { kind: "webhook_secret", secret },
+    });
+    const target = await resolveWebhookTargetFromRuntime("stripe");
+    assert.equal(target?.provider, "stripe");
+    assert.ok(target);
+
+    const timestamp = Math.floor(Date.now() / 1000);
+    const event = {
+      id: "evt_fixture", type: "checkout.session.completed", livemode: false,
+      data: { object: { id: "cs_fixture", metadata: { external_reference: "patio:intent_fixture" } } },
+    };
+    async function verify(payload: unknown) {
+      const rawBody = JSON.stringify(payload);
+      const signature = createHmac("sha256", secret).update(`${timestamp}.${rawBody}`).digest("hex");
+      return target!.verify({ rawBody, headers: { "stripe-signature": `t=${timestamp},v1=${signature}` }, query: {} });
+    }
+    assert.deepEqual(await verify(event), {
+      ok: true, eventId: event.id, kind: event.type,
+      externalResourceId: "cs_fixture", externalReference: "patio:intent_fixture",
+    });
+    assert.equal((await verify({ ...event, livemode: true })).ok, false);
+    assert.equal((await verify({ ...event, account: "acct_fixture" })).ok, false);
+    mutableEnv.BILLING_PROVIDERS_ENABLED = false;
+    assert.equal(await resolveWebhookTargetFromRuntime("stripe"), null);
+  } finally {
+    mutableEnv.BILLING_PROVIDERS_ENABLED = previous.BILLING_PROVIDERS_ENABLED;
+    mutableEnv.CORE_SAAS_PERSISTENCE = previous.CORE_SAAS_PERSISTENCE;
     resetVaultRuntimeForTests();
   }
 });

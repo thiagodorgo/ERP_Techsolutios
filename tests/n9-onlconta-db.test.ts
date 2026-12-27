@@ -4,9 +4,11 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { runImpoundPaymentExpiry } from "../src/modules/impound-payments/impound-payment.expiry.js";
 import { RlsPrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
 import { ImpoundPaymentService, ORGANIZATION_SCOPE_READER } from "../src/modules/impound-payments/impound-payment.service.js";
 import { PAYMENT_METHODS } from "../src/modules/impound-payments/impound-payment.types.js";
+import { PrismaProviderTariffRepository } from "../src/modules/subscription-billing/providers/provider-tariff.prisma.js";
 import { RlsPrismaYardRepository } from "../src/modules/yard/yard-prisma.repository.js";
 import { YardService } from "../src/modules/yard/yard.service.js";
 
@@ -47,6 +49,17 @@ test("N9-TDB · cobrança nova exige conta apta e saldo retido impede retirada",
       return process.id;
     };
 
+    let now = new Date();
+    await db.billingProviderConfig.upsert({
+      where: { provider: "stripe" },
+      create: { provider: "stripe", kind: "payment", environment: "sandbox" },
+      update: {},
+    });
+    const tariff = await new PrismaProviderTariffRepository(db).create({
+      provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable",
+      installmentCount: 0, fixedFeeCents: 100, percentageRateMicros: 0,
+      calculationRule: "gross_up_minimum_net_v1", effectiveFrom: now, createdBy: null,
+    });
     const paymentRepository = new RlsPrismaImpoundPaymentRepository(db);
     const connectionId = randomUUID();
     const payments = new ImpoundPaymentService(
@@ -56,9 +69,22 @@ test("N9-TDB · cobrança nova exige conta apta e saldo retido impede retirada",
         provider: "stripe", methods: PAYMENT_METHODS,
       }) },
       { isEnabled: async () => true },
-      undefined,
+      () => now,
       ORGANIZATION_SCOPE_READER,
       { get: async () => ({}) },
+      {
+        resolve: async ({ yardId, serviceDueCents, at }) => {
+          const yardAmountCents = Math.floor(serviceDueCents / 2);
+          return {
+            ok: true,
+            value: {
+              yardId, serviceDueCents, platformMarginPercentage: "0", yardAmountCents, managerAmountCents: serviceDueCents - yardAmountCents,
+              yardRecipientRef: "yard:test", managerRecipientRef: "manager:test", platformRecipientRef: "platform:test",
+              tariff, chargeBusinessAt: at,
+            },
+          };
+        },
+      },
     );
     const chargeYard = await newYard("Pátio da cobrança");
     const chargeProcessId = await newProcess(chargeYard.id);
@@ -66,7 +92,9 @@ test("N9-TDB · cobrança nova exige conta apta e saldo retido impede retirada",
       INSERT INTO process_charges (tenant_id, process_id, kind, unit_amount, total_amount)
       VALUES (${tenantId}::uuid, ${chargeProcessId}::uuid, 'REMOVAL', 100, 100)
     `;
-    const createPayment = () => payments.create(actor, chargeProcessId, { payerName: "Pessoa Teste", payerDocument: "529.982.247-25" });
+    const createPayment = (methods = ["pix"]) => payments.create(actor, chargeProcessId, {
+      payerName: "Pessoa Teste", payerDocument: "529.982.247-25", methods, clientActionId: randomUUID(),
+    });
     const unavailable = {
       statusCode: 422, code: "ONLINE_PAYMENT_UNAVAILABLE", reason: "yard_account_missing",
       message: "A conta financeira do pátio precisa estar apta a receber pagamentos on-line.",
@@ -92,6 +120,39 @@ test("N9-TDB · cobrança nova exige conta apta e saldo retido impede retirada",
     await assert.rejects(yardService.update(actor, chargeYard.id, { financial_account_id: null }), {
       statusCode: 422, code: "YARD_INCOMPLETE", reason: "yard_incomplete",
     });
+
+    await assert.rejects(() => createPayment(["debit_card"]), {
+      statusCode: 422, code: "ONLINE_PAYMENT_UNAVAILABLE", reason: "payment_methods_insufficient",
+    });
+    const first = await createPayment();
+    assert.equal(first.status, "pending");
+
+    now = first.expiresAt;
+    await runImpoundPaymentExpiry({
+      repo: paymentRepository,
+      resolvePort: async () => { throw new Error("Intenção sem despacho não precisa do provedor."); },
+    }, tenantId, now);
+    const expired = await paymentRepository.findById(tenantId, first.id);
+    assert.equal(expired?.status, "cancelled");
+    assert.equal(expired?.cancelReason, "expire");
+
+    await db.financialAccount.update({ where: { id: account.id }, data: { is_active: false } });
+    await assert.rejects(createPayment, unavailable);
+    await db.financialAccount.update({ where: { id: account.id }, data: { is_active: true } });
+
+    const results = await Promise.allSettled([createPayment(), createPayment()]);
+    const created = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+    const rejected = results.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
+    assert.equal(created.length, 1);
+    assert.equal(rejected.length, 1);
+    assert.equal(rejected[0].statusCode, 409);
+    assert.equal(rejected[0].reason, "payment_already_pending");
+    assert.notEqual(created[0]?.id, first.id);
+    assert.equal(created[0]?.status, "pending");
+    assert.equal(await db.impoundPaymentIntent.count({ where: { tenant_id: tenantId, process_id: chargeProcessId } }), 2);
+    assert.equal(await db.impoundPaymentRef.count({ where: { tenant_id: tenantId } }), 2);
+    assert.equal(await db.patioChargeOutbox.count({ where: { tenant_id: tenantId, status: "PENDING" } }), 1);
+    assert.equal(await db.patioChargeOutbox.count({ where: { tenant_id: tenantId, status: "FAILED" } }), 1);
 
     for (const status of ["pending", "settled"] as const) {
       const yard = await newYard(`Pátio ${status}`, account.id);

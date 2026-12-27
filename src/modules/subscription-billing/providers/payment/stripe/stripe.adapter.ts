@@ -60,6 +60,35 @@ type StripeIntent = {
   readonly latest_charge?: string | StripeCharge | null;
 };
 
+type CheckoutSession = {
+  id: string;
+  url?: string | null;
+  status?: string;
+  payment_status?: string;
+  amount_total?: number;
+  currency?: string;
+  created?: number;
+  metadata?: Record<string, string>;
+  customer?: string | null;
+  payment_intent?: string | StripeIntent | null;
+};
+
+function checkoutStatus(session: CheckoutSession): ChargeStatus {
+  if (session.status === "expired") return "cancelled";
+  if (session.status === "open") return "pending";
+  const intent = session.payment_intent;
+  if (session.status !== "complete" || typeof intent !== "object" || intent === null) return "unknown";
+  if (intent.status !== "succeeded") return stripeStatusToOurs(intent.status ?? "");
+  if (session.payment_status !== "paid" || !isPositiveCents(session.amount_total) ||
+      session.currency !== "brl" || intent.currency !== "brl" ||
+      intent.amount !== session.amount_total || intent.amount_received !== session.amount_total ||
+      !session.metadata?.external_reference ||
+      intent.metadata?.external_reference !== session.metadata.external_reference) {
+    throw new ProviderValidationError("Checkout payment mismatch.");
+  }
+  return "paid";
+}
+
 type StripeList = { readonly data?: readonly StripeIntent[]; readonly has_more?: boolean };
 
 function isPositiveCents(value: unknown): value is number {
@@ -80,10 +109,6 @@ function pathId(id: string): string {
   return encodeURIComponent(id);
 }
 
-function paymentMethod(method: PaymentMethod): string {
-  return method === "credit_card" || method === "debit_card" ? "card" : method;
-}
-
 function headerOf(headers: VerifyWebhookInput["headers"], name: string): string | undefined {
   const value = headers[name] ?? headers[name.toLowerCase()];
   return Array.isArray(value) ? value[0] : value;
@@ -101,6 +126,8 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     private readonly client: BillingHttpClient,
     private readonly readSecret: StripeSecretReader,
     private readonly clock: () => Date = () => new Date(),
+    private readonly returnUrl = process.env.STRIPE_CHECKOUT_RETURN_URL,
+    private readonly expectedWebhookLivemode?: boolean,
   ) {}
 
   async ensureCustomer(profile: CustomerProfile): Promise<{ readonly customerId: string }> {
@@ -108,7 +135,10 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       op: "ensureCustomer.create",
       method: "POST",
       path: "/customers",
-      headers: await this.authHeaders(),
+      headers: {
+        ...(await this.authHeaders()),
+        ...(profile.idempotencyKey ? { "Idempotency-Key": "customer:" + profile.idempotencyKey } : {}),
+      },
       formBody: {
         name: profile.name,
         "metadata[document_reference]": profile.document,
@@ -120,36 +150,99 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
   }
 
   async createCharge(input: CreateChargeInput): Promise<ChargeResult> {
+    if (!this.supportedMethods().includes(input.method)) {
+      throw new ProviderValidationError("Payment method is not available.");
+    }
     if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
       throw new ProviderValidationError("Invalid charge amount.");
     }
-    const intent = await this.call<StripeIntent>({
+    const returnUrl = this.returnUrl && URL.canParse(this.returnUrl) ? new URL(this.returnUrl) : undefined;
+    if (!returnUrl || returnUrl.protocol !== "https:" || returnUrl.username || returnUrl.password) {
+      throw new ProviderNotConfiguredError("Checkout requires an HTTPS return URL.");
+    }
+    const reference = input.reconciliationReference ?? input.externalReference;
+    // Depois de uma queda, a listagem encontra a mesma Session mesmo se a chave já foi removida pelo Stripe.
+    if (input.recoverFromReference) {
+      const candidates = await this.listChargesByExternalReference(input.externalReference);
+      if (candidates.length > 1) throw new ProviderValidationError("Ambiguous Checkout reference.");
+      if (candidates[0]) {
+        if (!candidates[0].chargeId.startsWith("cs_")) throw new ProviderValidationError("Existing legacy payment.");
+        const existing = await this.session(candidates[0].chargeId);
+        return this.checkoutResult(existing, input, reference);
+      }
+    }
+    const session = await this.call<CheckoutSession>({
       op: "createCharge",
       method: "POST",
-      path: "/payment_intents",
+      path: "/checkout/sessions",
       headers: {
         ...(await this.authHeaders()),
         "Idempotency-Key": input.idempotencyKey ?? input.externalReference,
       },
       formBody: {
-        amount: String(input.amountCents),
-        currency: "brl",
+        mode: "payment",
+        success_url: returnUrl.href,
+        cancel_url: returnUrl.href,
+        "adaptive_pricing[enabled]": "false",
+        "line_items[0][price_data][unit_amount]": String(input.amountCents),
+        "line_items[0][price_data][currency]": "brl",
+        "line_items[0][price_data][product_data][name]": "Pagamento",
+        "line_items[0][quantity]": "1",
         customer: input.customerId,
-        "metadata[external_reference]": input.externalReference,
-        "payment_method_types[0]": paymentMethod(input.method),
+        "metadata[external_reference]": reference,
+        ...(input.reconciliationReference ? { "metadata[ledger_reference]": input.externalReference } : {}),
+        "payment_intent_data[metadata][external_reference]": reference,
+        "payment_method_types[0]": input.method === "credit_card" ? "card" : input.method,
       },
       cardTimeout: input.method === "credit_card",
     });
-    return { chargeId: intent.id, status: stripeStatusToOurs(intent.status ?? "") };
+    return this.checkoutResult(session, input, reference);
+  }
+
+  private checkoutResult(session: CheckoutSession, input: CreateChargeInput, reference: string): ChargeResult {
+    if (!session.id?.startsWith("cs_") || session.amount_total !== input.amountCents || session.currency !== "brl" ||
+        session.metadata?.external_reference !== reference ||
+        (input.reconciliationReference && session.metadata?.ledger_reference !== input.externalReference)) {
+      throw new ProviderUnavailableError("Invalid Checkout Session.");
+    }
+    const status = checkoutStatus(session);
+    if (status === "unknown") throw new ProviderUnavailableError("Unconfirmed Checkout status.");
+    // Checkout cria o PaymentIntent mais tarde. A Session é a identidade estável da cobrança no ERP.
+    if (session.status !== "open") return { chargeId: session.id, status };
+    if (!session.url?.startsWith("https://checkout.stripe.com/")) throw new ProviderUnavailableError("Missing Checkout URL.");
+    return { chargeId: session.id, status, payUrl: session.url };
+  }
+
+  private async session(id: string): Promise<CheckoutSession> {
+    const session = await this.call<CheckoutSession>({
+      op: "getSession", method: "GET",
+      path: `/checkout/sessions/${pathId(id)}?expand[]=payment_intent.latest_charge.balance_transaction`,
+      headers: await this.authHeaders(),
+    });
+    if (session.id !== id) throw new ProviderValidationError("Unexpected Checkout Session.");
+    return session;
   }
 
   async getCharge(chargeId: string): Promise<ChargeLookup> {
+    if (chargeId.startsWith("cs_")) {
+      const session = await this.session(chargeId);
+      const status = checkoutStatus(session);
+      const raw = { id: chargeId, status, externalReference: session.metadata?.external_reference, customer: session.customer };
+      if (status !== "paid" || typeof session.payment_intent !== "object" || session.payment_intent === null) {
+        return { status, raw };
+      }
+      return this.lookupIntent(session.payment_intent, raw);
+    }
     const intent = await this.call<StripeIntent>({
       op: "getCharge",
       method: "GET",
       path: `/payment_intents/${pathId(chargeId)}?expand[]=latest_charge.balance_transaction`,
       headers: await this.authHeaders(),
     });
+    return this.lookupIntent(intent, { id: intent.id, status: intent.status ?? "unknown" });
+  }
+
+  private async lookupIntent(intent: StripeIntent, raw: ChargeLookup["raw"]): Promise<ChargeLookup> {
     let providerFeeCents: number | undefined;
     const charge = intent.latest_charge;
     const transaction = typeof charge === "object" && charge !== null ? charge.balance_transaction : undefined;
@@ -168,12 +261,15 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       status: stripeStatusToOurs(intent.status ?? ""),
       ...(Number.isSafeInteger(intent.amount_received) ? { paidCents: intent.amount_received } : {}),
       ...(providerFeeCents === undefined ? {} : { providerFeeCents }),
-      raw: { id: intent.id, status: intent.status ?? "unknown" },
+      raw,
     };
   }
 
   async listChargesByExternalReference(ref: string): Promise<readonly ExternalChargeCandidate[]> {
     if (!/^[A-Za-z0-9:_-]{1,120}$/.test(ref)) throw new ProviderValidationError("Invalid external reference.");
+    const candidates = await this.listCheckoutSessions(ref);
+    if (candidates.length > 0 || ref.startsWith("patio:")) return candidates;
+    // Cobranças anteriores ao Checkout guardavam o PaymentIntent como identidade.
     const query = encodeURIComponent(`metadata['external_reference']:'${ref}'`);
     const page = await this.call<StripeList>({
       op: "listChargesByExternalReference",
@@ -197,7 +293,52 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     });
   }
 
+  private async listCheckoutSessions(ref: string): Promise<ExternalChargeCandidate[]> {
+    // Checkout não oferece filtro de metadata. A lista completa inclui sessões sem PaymentIntent.
+    const candidates: ExternalChargeCandidate[] = [];
+    const visited = new Set<string>();
+    const headers = await this.authHeaders();
+    let cursor: string | undefined;
+    for (let pageNumber = 0; pageNumber < 100; pageNumber++) {
+      const page = await this.call<{ data?: CheckoutSession[]; has_more?: boolean }>({
+        op: "listCheckoutSessions", method: "GET",
+        path: "/checkout/sessions?limit=100&expand[]=data.payment_intent" +
+          (cursor ? "&starting_after=" + pathId(cursor) : ""),
+        headers,
+      });
+      if (!Array.isArray(page.data) || typeof page.has_more !== "boolean") break;
+      for (const session of page.data) {
+        if (session.metadata?.ledger_reference !== ref && session.metadata?.external_reference !== ref) continue;
+        if (!session.id?.startsWith("cs_") || !isPositiveCents(session.amount_total) ||
+            session.currency !== "brl" || !isPositiveCents(session.created)) {
+          throw new ProviderUnavailableError("Invalid Checkout candidate.");
+        }
+        candidates.push({
+          chargeId: session.id, status: checkoutStatus(session), amountCents: session.amount_total,
+          createdAt: new Date(session.created * 1000).toISOString(),
+        });
+      }
+      if (!page.has_more) return candidates;
+      const next = page.data.at(-1)?.id;
+      if (!next || visited.has(next)) break;
+      visited.add(next);
+      cursor = next;
+    }
+    throw new ProviderUnavailableError("Incomplete Checkout list.");
+  }
+
   async cancelCharge(chargeId: string): Promise<{ readonly chargeId: string; readonly status: ChargeStatus }> {
+    if (chargeId.startsWith("cs_")) {
+      const current = await this.session(chargeId);
+      if (current.status === "expired") return { chargeId, status: "cancelled" };
+      if (current.status !== "open") throw new ProviderValidationError("Checkout cannot be expired.");
+      const expired = await this.call<CheckoutSession>({
+        op: "cancelCharge", method: "POST", path: `/checkout/sessions/${pathId(chargeId)}/expire`,
+        headers: await this.authHeaders(), formBody: {},
+      });
+      if (expired.id !== chargeId || expired.status !== "expired") throw new ProviderUnavailableError("Expiration unconfirmed.");
+      return { chargeId, status: "cancelled" };
+    }
     const intent = await this.call<StripeIntent>({
       op: "cancelCharge",
       method: "POST",
@@ -212,19 +353,28 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     if (amountCents !== undefined && !isPositiveCents(amountCents)) {
       throw new ProviderValidationError("Invalid refund amount.");
     }
-    const remaining = await this.assertRefundable(chargeId, amountCents);
+    let intentId = chargeId;
+    if (chargeId.startsWith("cs_")) {
+      const session = await this.session(chargeId);
+      if (checkoutStatus(session) !== "paid" || typeof session.payment_intent !== "object" || session.payment_intent === null) {
+        throw new ProviderValidationError("Unpaid Checkout.");
+      }
+      intentId = session.payment_intent.id;
+    }
+    const remaining = await this.assertRefundable(intentId, amountCents);
     const refund = await this.call<{ readonly payment_intent?: string; readonly status?: string }>({
       op: "refund",
       method: "POST",
       path: "/refunds",
       headers: await this.authHeaders(),
       formBody: {
-        payment_intent: chargeId,
+        payment_intent: intentId,
         ...(amountCents === undefined ? {} : { amount: String(amountCents) }),
       },
     });
+    if (refund.payment_intent !== intentId) throw new ProviderUnavailableError("Unexpected refund payment.");
     const settled: ChargeStatus = amountCents !== undefined && amountCents < remaining ? "partially_refunded" : "refunded";
-    return { chargeId: refund.payment_intent ?? chargeId, status: refund.status === "succeeded" ? settled : "unknown" };
+    return { chargeId, status: refund.status === "succeeded" ? settled : "unknown" };
   }
 
   async registerWebhook(_input: RegisterWebhookInput): Promise<RegisterWebhookResult> {
@@ -243,18 +393,31 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     if (ageSeconds > 300) return { ok: false };
     const expected = createHmac("sha256", secret).update(`${timestamp}.${input.rawBody}`, "utf8").digest("hex");
     if (!signatures.some((candidate) => safeEqualHex(candidate, expected))) return { ok: false };
+    let event;
     try {
-      const event = JSON.parse(input.rawBody) as { id?: string; type?: string; data?: { object?: StripeIntent } };
-      return {
-        ok: true,
-        eventId: event.id,
-        kind: event.type,
-        chargeId: event.data?.object?.id,
-        externalReference: event.data?.object?.metadata?.external_reference,
+      event = JSON.parse(input.rawBody) as {
+        id?: string; type?: string; livemode?: boolean; account?: string; data?: { object?: StripeIntent };
       };
     } catch {
       return { ok: false };
     }
+    if (!event || (this.expectedWebhookLivemode !== undefined &&
+        (event.livemode !== this.expectedWebhookLivemode || event.account !== undefined))) return { ok: false };
+    const object = event.data?.object;
+    let chargeId = object?.id;
+    const reference = object?.metadata?.external_reference;
+    if (chargeId?.startsWith("pi_") && reference?.startsWith("patio:")) {
+      const page = await this.call<{ data?: CheckoutSession[]; has_more?: boolean }>({
+        op: "resolveSession", method: "GET",
+        path: `/checkout/sessions?payment_intent=${pathId(chargeId)}`,
+        headers: await this.authHeaders(),
+      });
+      const session = page.data?.[0];
+      if (page.has_more !== false || page.data?.length !== 1 || !session?.id?.startsWith("cs_") ||
+          session.payment_intent !== chargeId || session.metadata?.external_reference !== reference) return { ok: false };
+      chargeId = session.id;
+    }
+    return { ok: true, eventId: event.id, kind: event.type, chargeId, externalReference: reference };
   }
 
   async testConnection(): Promise<ConnectionTestResult> {
@@ -269,7 +432,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
   }
 
   supportedMethods(): readonly PaymentMethod[] {
-    return ["pix", "credit_card", "debit_card", "boleto"];
+    return ["pix", "credit_card", "boleto"];
   }
 
   describe(): ProviderDescription {
@@ -311,7 +474,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       path: `/payment_intents/${pathId(chargeId)}?expand[]=latest_charge`,
       headers: await this.authHeaders(),
     });
-    if (intent.currency !== "brl") throw new ProviderValidationError("Unsupported refund currency.");
+    if (intent.id !== chargeId || intent.currency !== "brl") throw new ProviderValidationError("Unexpected refund payment or currency.");
     const received = intent.amount_received;
     if (!isPositiveCents(received)) throw new ProviderValidationError("The charge has no received amount to refund.");
     const charge = intent.latest_charge;

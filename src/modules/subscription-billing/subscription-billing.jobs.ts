@@ -5,6 +5,7 @@
 // catch-up (G3). Para cada organização, UMA transação própria em `withTenantRlsBudget` (lock 5 s,
 // statement 30 s) — não `forEachTenantRls` (E14).
 
+import { runPatioChargeDispatch } from "../impound-payments/patio-charge.dispatch.js";
 import { createLogger } from "../../infra/logging/logger.js";
 
 import { getDefaultJobQueue } from "../../infra/jobs/job.queue.js";
@@ -458,8 +459,26 @@ function recurringBillingHandler(
   };
 }
 
+async function dispatchLeg<T>(leg: "subscription" | "patio", run: () => Promise<T>): Promise<T | { code: string }> {
+  try {
+    return await run();
+  } catch (error) {
+    const code = failureCode(error);
+    logger.error({ code }, `billing.dispatch-outbox: falha no despacho de ${leg}`);
+    return { code };
+  }
+}
+
+/** Uma falha de uma fila não interrompe a outra nem multiplica o próximo tick. */
+export async function runBillingDispatchRound({ deps, jobs }: LoadedBillingChannel) {
+  const subscription = await dispatchLeg("subscription", () => jobs.runBillingDispatch(deps));
+  const patioDispatch = deps.patioDispatch;
+  const patio = patioDispatch ? await dispatchLeg("patio", () => runPatioChargeDispatch(patioDispatch)) : undefined;
+  return { subscription, patio };
+}
+
 export function createBillingDispatchOutboxJobHandler(options: BillingChannelHandlerOptions = {}): JobHandler {
-  return recurringBillingHandler("billing.dispatch-outbox", ({ deps, jobs }) => jobs.runBillingDispatch(deps), () => BILLING_DISPATCH_INTERVAL_MS, options);
+  return recurringBillingHandler("billing.dispatch-outbox", runBillingDispatchRound, () => BILLING_DISPATCH_INTERVAL_MS, options);
 }
 
 export function createBillingPollPendingJobHandler(options: BillingChannelHandlerOptions = {}): JobHandler {

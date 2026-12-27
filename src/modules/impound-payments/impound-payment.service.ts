@@ -43,6 +43,7 @@ export const ONLINE_PAYMENT_TTL_MS = 24 * 60 * 60 * 1000;
 export const OPEN_WATCH_INTERVAL_MS = 30 * 60 * 1000;
 
 const INTENTS_TABLE = "impound_payment_intents";
+const STRIPE_INTENT_METHODS = ["pix", "credit_card"] as const satisfies readonly PaymentMethod[];
 
 // Portas com PADRÃO FAIL-CLOSED (v3 §9.1): sem o REC-04, a organização não tem modo → 422 `payment_mode_unset`; sem o
 // REC-02a, o canal está desligado → 422 `channel_disabled`. O padrão RECUSA; não é "noop".
@@ -142,7 +143,12 @@ export class ImpoundPaymentService {
     const intentAccount: IntentAccount = { scope: "organization", connectionId: account.connectionId };
 
     // O corpo (pagador e meios) só é lido com o canal ligado e a conta resolvida.
-    const input = parseCreateIntentBody(body);
+    const stripe = resolution.provider === "stripe";
+    const requiredMethods = stripe ? STRIPE_INTENT_METHODS : PAYMENT_METHODS;
+    const input = parseCreateIntentBody(body, requiredMethods);
+    if (stripe && input.methods.includes("debit_card")) {
+      throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "Debit is not available for Stripe online payments.");
+    }
     const now = this.clock();
     const created = await this.repository.withProcessLock(tenantId, normalizedId, async (scope) => {
       // (c0) idempotência (tenant, ator, client_action_id) — fluxo 017. A MESMA chave no MESMO processo devolve a
@@ -186,9 +192,10 @@ export class ImpoundPaymentService {
         throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "held_funds_pending", "Resolve the held funds of this process before charging again.");
       }
 
-      // (f) a conta resolvida tem os três meios (P-REC-1).
-      if (!PAYMENT_METHODS.every((method) => resolution.methods.includes(method))) {
-        throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient", "The payment account does not offer Pix, credit and debit.");
+      // (f) a conta resolvida tem os meios exigidos para o provedor.
+      if (!requiredMethods.every((method) => resolution.methods.includes(method))) {
+        throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "payment_methods_insufficient",
+          stripe ? "The payment account does not offer Pix and credit." : "The payment account does not offer Pix, credit and debit.");
       }
 
       const yardAccount = await scope.findYardAccount();

@@ -2456,6 +2456,11 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   baixa um valor zerado.
 - **Conta do pátio no pagamento on-line.** `PATCH /yards/:yardId` devolve 422 `YARD_INCOMPLETE` (`yard_incomplete`) ao retirar a conta de um pátio que permaneceria ativo ou reativar um pátio sem conta. Pátios legados sem conta podem atualizar os demais campos. A retirada de conta de pátio inativo com intenção de pagamento viva ou valor retido devolve 409 `YARD_ACCOUNT_IN_USE` (`yard_account_in_use`).
 - `POST /impound-processes/:processId/online-payment` exige que a conta financeira vinculada ao pátio do processo exista, esteja ativa e seja em BRL. Caso contrário, devolve 422 `ONLINE_PAYMENT_UNAVAILABLE` (`yard_account_missing`) com a mesma resposta para todos os casos, antes de gravar intenção, referência ou fila. A repetição idempotente que devolve uma intenção existente continua funcionando.
+- **Meios no Stripe.** O adaptador disponibiliza Pix, boleto e cartão de crédito. A intenção on-line do pátio
+  em Stripe aceita Pix e cartão de crédito no contrato vigente. Uma solicitação com débito retorna
+  422 `ONLINE_PAYMENT_UNAVAILABLE` / `payment_methods_insufficient` antes de gravar a intenção. Ao recuperar
+  uma sessão Stripe expirada durante o despacho, a fila registra a falha e encerra a intenção se aquela for a
+  única cobrança e não houver valor pago registrado, liberando um novo pedido.
 - O portal público não recebe papel ou token do ERP; permanece em BFF/sessão opaca e allowlist próprios.
 - **Fronteiras de pagamento (B-LEG-M03-09a).** A quitação manual (`charges/settle`, fluxo `015`) e a cobrança
   on-line (`online-payment`, fluxo `017`) recusam, ANTES de qualquer normalização, leitura de valor ou escrita,

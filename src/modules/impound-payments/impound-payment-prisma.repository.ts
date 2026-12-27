@@ -6,12 +6,12 @@ import { ChargeService } from "../charging/charge.service.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
-import type { ImpoundPaymentRepository, IntentWriteScope, YardPaymentAccount } from "./impound-payment.repository.js";
+import type { ImpoundExpiryRepository, ImpoundExpiryWriteScope, ImpoundPaymentRepository, IntentWriteScope, YardPaymentAccount } from "./impound-payment.repository.js";
 // B-LEG-M03-05 (05b-1-R2, R2.4 item 4) — o livro grava no MESMO `tx` (`writeLedgerInTx`). O repositório do livro com transação
 // PRÓPRIA (`PrismaImpoundPaymentLedgerRepository`) é o que a mutação M-R2-03 troca aqui: importado para a mutação medir a
 // propriedade (atomicidade), não um ReferenceError.
 import { ImpoundPaymentLedgerError } from "./impound-payment-ledger.service.js";
-import { PrismaImpoundPaymentLedgerRepository, writeLedgerInTx } from "./impound-payment-ledger.prisma.js";
+import { writeLedgerInTx } from "./impound-payment-ledger.prisma.js";
 import {
   ImpoundPaymentError,
   LIVE_LINK_STATUSES,
@@ -152,7 +152,7 @@ const NO_TARIFF: TariffResolver = async () => undefined;
 
 // Wrapper RLS: cada método abre UMA transação da organização (`withTenantRls`). A criação inteira — trava do processo, estado
 // do dossiê, devido capado, irmãs, intenção, referência e fila — roda num só `tx` (v3 §5.2, R-KEEP-3).
-export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentRepository {
+export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentRepository, ImpoundExpiryRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   processExists(tenantId: string, processId: string): Promise<boolean> {
@@ -190,6 +190,23 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundPaymentRepository(tx).findByClientAction(tenantId, actorId, clientActionId));
   }
 
+  listExpiryCandidates(tenantId: string, now: Date, retryBefore: Date, limit: number): Promise<readonly ImpoundPaymentIntent[]> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const rows = await tx.impoundPaymentIntent.findMany({
+        where: {
+          tenant_id: tenantId,
+          OR: [
+            { status: "pending", expires_at: { lte: now } },
+            { status: "cancel_requested", updated_at: { lte: retryBefore } },
+          ],
+        },
+        orderBy: [{ updated_at: "asc" }, { id: "asc" }],
+        take: limit,
+      });
+      return rows.map(mapIntent);
+    });
+  }
+
   withProcessLock<T>(tenantId: string, processId: string, work: (scope: IntentWriteScope) => Promise<T>): Promise<T | undefined> {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const repository = new PrismaImpoundPaymentRepository(tx);
@@ -208,6 +225,7 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
         findByClientAction: (_scopeTenantId, actorId, clientActionId) => repository.findByClientAction(tenantId, actorId, clientActionId),
         insertIntent: (input) => repository.insertIntent(input),
         insertRef: (ref) => repository.insertRef(ref),
+        expiry: prismaExpiryScope(tx, tenantId, processId),
         // Sem retrato do livro (2 ou 3 meios, PERGUNTA-DONO-05b-1 aberta; ou sem porta de entradas) não há onde gravar a
         // linha: falha FECHADA com a MESMA recusa de antes, e o `tx` desfaz a intenção e a referência. Com retrato (um meio
         // só, 05b-1-R2), o livro, as partes e a linha de `patio_charge_outbox` nascem neste MESMO `tx` (R2.4 item 4).
@@ -225,6 +243,67 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
       });
     });
   }
+}
+
+function prismaExpiryScope(tx: Prisma.TransactionClient, tenantId: string, processId: string): ImpoundExpiryWriteScope {
+  const intentWhere = (id: string) => ({ id, tenant_id: tenantId, process_id: processId });
+  const attemptWhere = (intent: ImpoundPaymentIntent) => ({
+    ...intentWhere(intent.id),
+    status: "cancel_requested",
+    updated_at: intent.updatedAt,
+    external_charge_id: intent.externalChargeId ?? null,
+    paid_amount: 0,
+  });
+
+  return {
+    findIntent: async (id) => {
+      const row = await tx.impoundPaymentIntent.findFirst({ where: intentWhere(id) });
+      return row ? mapIntent(row) : undefined;
+    },
+    closeUnsentCharges: async (id, now) => {
+      const rows = await tx.$queryRaw<Array<{ status: string; attempts: number }>>`
+        SELECT o.status, o.attempts FROM patio_charge_outbox o
+        JOIN impound_payment_ledgers l ON l.tenant_id = o.tenant_id AND l.id = o.ledger_id
+        WHERE o.tenant_id = ${tenantId}::uuid AND l.intent_id = ${id}::uuid AND o.kind = 'patio_charge_create'
+        ORDER BY o.id FOR UPDATE OF o
+      `;
+      await tx.patioChargeOutbox.updateMany({
+        where: { tenant_id: tenantId, kind: "patio_charge_create", status: "PENDING", ledger: { tenant_id: tenantId, intent_id: id } },
+        data: { status: "FAILED", lease_until: null, last_error_code: "intent_expired", updated_at: now },
+      });
+      if (rows.some((row) => row.status === "LEASED")) return "leased";
+      return rows.some((row) => row.attempts > 0 || row.status === "DONE") ? "uncertain" : "clear";
+    },
+    requestCancellation: async (intent, now) => {
+      const row = await tx.impoundPaymentIntent.update({
+        where: intentWhere(intent.id),
+        data: { status: "cancel_requested", cancel_reason: intent.cancelReason ?? "expire", updated_at: now },
+      });
+      return mapIntent(row);
+    },
+    confirmCancellation: async (intent, now) => {
+      const changed = await tx.impoundPaymentIntent.updateMany({
+        where: attemptWhere(intent),
+        data: { status: "cancelled", updated_at: now },
+      });
+      if (changed.count === 0) return;
+      await tx.impoundPaymentRef.update({
+        where: { intent_id: intent.id, tenant_id: tenantId },
+        data: { external_charge_id: intent.externalChargeId ?? null, watch: "none", next_check_at: null, watch_until: null },
+      });
+    },
+    recordRecoveredCharge: async (intent, chargeId) => {
+      const changed = await tx.impoundPaymentIntent.updateMany({
+        where: attemptWhere(intent),
+        data: { external_charge_id: chargeId, updated_at: intent.updatedAt },
+      });
+      if (changed.count === 0) return;
+      await tx.impoundPaymentRef.update({
+        where: { intent_id: intent.id, tenant_id: tenantId },
+        data: { external_charge_id: chargeId },
+      });
+    },
+  };
 }
 
 // A troca do vínculo e a inativação da conta esperam até a intenção e a fila terminarem de gravar.
