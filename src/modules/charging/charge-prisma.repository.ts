@@ -25,7 +25,7 @@ import { assertFiscalRitoInTx } from "../fiscal/fiscal-reversal.guard.js";
 import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
 import { PrismaBranchRepository } from "../branches/branch-prisma.repository.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
-import { readLegacyChargeBasisTx } from "../release/release-legacy-billed-period.js";
+import { readLegacyChargeBasisTx, readLegacyRemovalStateTx } from "../release/release-legacy-billed-period.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
   assertSystemDailyReversalText,
@@ -164,6 +164,22 @@ const legacyHoldPredicate = Prisma.sql`
     ORDER BY lbc.seq DESC
     LIMIT 1
   ), false)`;
+
+export async function assertLegacyRemovalAllowedTx(tx: Prisma.TransactionClient, tenantId: string, processId: string): Promise<void> {
+  const state = await readLegacyRemovalStateTx(tx, tenantId, processId);
+  switch (state) {
+    case "not_applicable":
+      return;
+    case "unconfirmed":
+      throw new ChargeError(409, "CHARGE_CONFLICT", "legacy_billed_period_unconfirmed", "Confira o período cobrado no sistema antigo antes de lançar a remoção.");
+    case "already_charged":
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A remoção já foi lançada para este processo.");
+    case "needs_correction":
+      throw new ChargeError(409, "CHARGE_CONFLICT", "legacy_removal_needs_check_correction", "A conferência informa que nada foi cobrado no sistema antigo e falta o reboque. Corrija a conferência.");
+    case "settled_in_legacy":
+      throw new ChargeError(409, "CHARGE_CONFLICT", "legacy_removal_settled_in_legacy", "O reboque já foi recebido no sistema antigo.");
+  }
+}
 
 // Repositório de baixo nível sobre um executor de tx. As acumulações/lançamentos rodam FOR UPDATE do processo +
 // INSERT do encargo + append do CustodyEvent (REPLICA FIEL de insertEventTx reusando só as PURAS computeEventHash/
@@ -504,7 +520,9 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (!locked) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-item
+    const tx = this.client as Prisma.TransactionClient;
+    if (input.scopeActor) await assertChargeProcessInScopeInTx(tx, input.scopeActor, locked); // recorte-patio-03r tx-item
+    if (input.checkLegacyRemoval && input.kind === "REMOVAL") await assertLegacyRemovalAllowedTx(tx, input.tenantId, input.processId);
     return this.insertChargeWithItemUnderLock(input, locked);
   }
 
@@ -1328,6 +1346,7 @@ export class PrismaRemovalUnitRunner implements RemovalUnitRunner {
       return work({
         charges,
         lockProcessAndAssertScope: (actor, processId) => charges.lockProcessAndAssertScope(actor, processId),
+        assertLegacyRemovalAllowed: (orgId, processId) => assertLegacyRemovalAllowedTx(tx, orgId, processId),
         resolveCatalog: createPrismaRemovalCatalogResolver(txFacade),
         tariffRepo,
         scopedResolver: (input) => resolvePublishedPriceTableIdsScoped(priceRepo, input),

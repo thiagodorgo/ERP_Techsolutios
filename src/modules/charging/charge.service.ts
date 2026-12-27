@@ -256,6 +256,7 @@ export class ChargeService {
           if (byAction.processId === normalizedId) return byAction;
           throw new ChargeError(409, "CHARGE_CONFLICT", "client_action_id_reused", "A chave de ação já foi usada em outro processo.");
         }
+        await context.assertLegacyRemovalAllowed?.(actor.tenantId, normalizedId); // remocao direta
         const accrual = await context.charges.loadAccrualContext(actor.tenantId, normalizedId);
         if (!accrual) {
           throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -530,6 +531,7 @@ export class ChargeService {
       occurredAt: new Date(),
       scopeActor: actor,
       ...key,
+      checkLegacyRemoval: true,
     });
   }
 
