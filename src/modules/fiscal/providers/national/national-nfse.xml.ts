@@ -9,10 +9,9 @@
 // TSComplementoEndereco, TSBairro, TSDesc2000, TSDec15V2, TSOpSimpNac, TSRegimeApuracaoSimpNac,
 // TSRegEspTrib, TSRTCFinNFSe, TSRTCIndDest). As facets abaixo são transcritas desses tipos.
 //
-// NAMESPACE: o XSD oficial declara "http://www.sped.fazenda.gov.br/nfse"; o contrato F0 do repositório
-// congela "urn:nfse:nacional:v1.02" como marcador e o mandato desta fatia manda PRESERVAR o namespace do
-// contrato (o arquivo do contrato está fora do PERMITIDO). A reconciliação do namespace fica registrada
-// no diário do bloco (## REGISTRO PENDENTE) — nomes, ordem e facets já são os oficiais v1.02.
+// NAMESPACE: OFICIAL do leiaute nacional v1.02 — "http://www.sped.fazenda.gov.br/nfse" (targetNamespace
+// de DPS_v1.02.xsd), fixado no contrato (conserto G2 da junta j1dpsxml-2712): a DPS gerada aqui e as
+// fixtures usam o namespace oficial, validado contra o XSD; nomes, ordem e facets já eram os oficiais.
 //
 // Dinheiro: valores monetários viajam e saem como STRING decimal; nenhuma conversão para binário de
 // ponto flutuante é usada neste módulo (vServ é derivado de centavos por aritmética de string).

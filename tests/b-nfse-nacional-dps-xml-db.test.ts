@@ -178,6 +178,9 @@ test("T-NAC-02 PostgreSQL | a declaração DPS v1.02 reproduz a identificação 
     // O mesmo documento gravado gera a mesma declaração: relendo a linha do banco, bytes idênticos.
     const stored = await repository.findById(document.tenantId, document.id);
     assert.ok(stored);
+    // G1 (j1dpsxml-2712): o instante da emissão é GRAVADO na reserva — a releitura devolve o MESMO
+    // created_at (dhEmi imutável entre a reserva e a releitura do mesmo documento).
+    assert.equal(stored.createdAt.getTime(), document.createdAt.getTime());
     assert.equal(buildNationalDpsXml(declarationOf(stored)), xml);
 
     // Replay da reserva devolve o mesmo documento persistido -> mesmos bytes de declaração.

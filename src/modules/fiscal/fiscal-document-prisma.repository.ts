@@ -564,6 +564,10 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         issue_identity_version: record.issueIdentityVersion,
         issue_reissue: record.issueReissue,
         dispatch_state: record.dispatchState,
+        // O instante da reserva é GRAVADO (paridade com o repositório em memória): a reserva devolve
+        // record.createdAt e a releitura do banco devolve o MESMO instante — a dhEmi da DPS nacional
+        // não pode mudar entre a reserva e a releitura do mesmo documento (junta j1dpsxml-2712, G1).
+        created_at: record.createdAt,
         created_by: record.actorId,
         updated_by: record.actorId,
       },

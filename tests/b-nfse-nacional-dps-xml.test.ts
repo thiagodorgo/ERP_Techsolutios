@@ -5,8 +5,9 @@
 // tiposComplexos_v1.02.xsd (TCDPS/TCInfDPS/TCInfoPrestador/TCInfoPessoa/TCServ/TCCServ/TCInfoValores) e
 // tiposSimples_v1.02.xsd (TSIdDPS, TSSerieDPS, TSNumDPS, TSDec15V2, TSDateTimeUTC, TSData, TSCodMunIBGE,
 // TSCodTribNac, TSCEP, TSCPF, TSCNPJ, enums tpAmb/finNFSe/indDest/opSimpNac/regEspTrib).
-// O namespace é o preservado do contrato F0 (mandato: "Preserve versão, namespace"); o XSD oficial usa
-// "http://www.sped.fazenda.gov.br/nfse" — reconciliação registrada no diário do bloco (## REGISTRO PENDENTE).
+// O namespace é o OFICIAL do leiaute nacional v1.02 ("http://www.sped.fazenda.gov.br/nfse",
+// targetNamespace de DPS_v1.02.xsd) — conserto G2 da junta (j1dpsxml-2712): a DPS e a fixture usam o
+// namespace oficial, validado contra o XSD; o marcador sintético de F0 foi reconciliado no contrato.
 // Dados fictícios; valores monetários viajam como string decimal validada da cobrança — nunca Number.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -81,7 +82,7 @@ function fixture(overrides: Partial<NationalDpsBuildInput> = {}): NationalDpsBui
 
 // Bytes esperados — DPS mínima do fluxo ERP na ordem exata da sequência TCInfDPS do XSD oficial v1.02.
 const ESPERADO = `<?xml version="1.0" encoding="UTF-8"?>
-<DPS xmlns="urn:nfse:nacional:v1.02" versao="1.02">
+<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">
   <infDPS Id="DPS355030821234567800019000023000000000000001">
     <tpAmb>2</tpAmb>
     <dhEmi>2026-12-27T12:00:00+00:00</dhEmi>
@@ -153,8 +154,9 @@ function assertAscending(xml: string, tags: readonly string[]): void {
 test("T-NAC-02 recorte XML | fixture validada contra o XSD v1.02 produz os bytes esperados e passa no contrato", () => {
   const xml = buildNationalDpsXml(fixture());
   assert.equal(xml, ESPERADO);
-  // Namespace preservado do contrato F0, como o mandato manda.
+  // Namespace OFICIAL do leiaute nacional v1.02 (targetNamespace de DPS_v1.02.xsd), fixado no contrato.
   assert.ok(xml.includes(`xmlns="${NFS_E_NATIONAL_V102_NAMESPACE}"`));
+  assert.ok(xml.includes('xmlns="http://www.sped.fazenda.gov.br/nfse"'), "o namespace oficial é literal no XML");
   // Validação de contrato (versão 1.02 + namespace + limites + XML proibido): não lança.
   assertSupportedContractDocument(xml);
   // Ordem oficial TCInfDPS (XSD v1.02), sequência estrita dos filhos presentes.
