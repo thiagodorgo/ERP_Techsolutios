@@ -455,6 +455,7 @@ if (!connectionString) {
       },
       listLatest: (input: Parameters<typeof real.listLatest>[0]) => real.listLatest(input),
       listHistory: (input: Parameters<typeof real.listHistory>[0]) => real.listHistory(input),
+      listOperatorIds: (input: Parameters<typeof real.listOperatorIds>[0]) => real.listOperatorIds(input),
     };
     const service = new FieldLocationService(probe);
 

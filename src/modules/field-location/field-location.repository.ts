@@ -28,6 +28,9 @@ export interface FieldLocationRepository {
   record(input: RecordFieldLocationInput, guard?: FieldLocationWriteGuard): Promise<FieldOperatorLocation>;
   listLatest(input: ListLatestFieldLocationsInput): Promise<readonly FieldOperatorLocation[]>;
   listHistory(input: ListFieldLocationHistoryInput): Promise<readonly FieldOperatorLocation[]>;
+  // B-SEG-USUARIO-ALVO B1b — os operadores com algum ponto na janela: os candidatos do alcance, resolvidos
+  // em lote ANTES da consulta de `listLatest` (que recebe só quem quem pede alcança, dentro do limite).
+  listOperatorIds(input: { readonly tenantId: string; readonly since?: Date }): Promise<readonly string[]>;
 }
 
 export class InMemoryFieldLocationRepository implements FieldLocationRepository {
@@ -64,11 +67,14 @@ export class InMemoryFieldLocationRepository implements FieldLocationRepository 
   }
 
   async listLatest(input: ListLatestFieldLocationsInput): Promise<readonly FieldOperatorLocation[]> {
+    const allowed = input.operatorUserIds === undefined ? undefined : new Set(input.operatorUserIds);
     const latestByOperator = new Map<string, FieldOperatorLocation>();
 
     for (const location of this.sortedByRecordedAtDesc()) {
       if (location.tenantId !== input.tenantId) continue;
       if (input.since && location.recordedAt < input.since) continue;
+      // B-SEG-USUARIO-ALVO B1b — quem está fora do alcance não ocupa vaga nem antes nem depois do limite.
+      if (allowed && !allowed.has(location.operatorUserId)) continue;
       if (latestByOperator.has(location.operatorUserId)) continue;
 
       latestByOperator.set(location.operatorUserId, location);
@@ -86,6 +92,18 @@ export class InMemoryFieldLocationRepository implements FieldLocationRepository 
       .filter((location) => !input.to || location.recordedAt <= input.to)
       .filter((location) => !input.sources || input.sources.includes(location.source))
       .slice(0, input.limit ?? 100);
+  }
+
+  async listOperatorIds(input: { readonly tenantId: string; readonly since?: Date }): Promise<readonly string[]> {
+    const ids = new Set<string>();
+
+    for (const location of this.locations.values()) {
+      if (location.tenantId !== input.tenantId) continue;
+      if (input.since && location.recordedAt < input.since) continue;
+      ids.add(location.operatorUserId);
+    }
+
+    return [...ids];
   }
 
   reset(): void {

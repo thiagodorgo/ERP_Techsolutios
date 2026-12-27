@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-usuario-alvo-local-db.test.ts",
+  "destination": "postgres",
+  "reason": "O portão do usuário-alvo na localização depende do alcance gravado (user_access_scopes) e do RLS: medido com o app inteiro sob papel efêmero NOSUPERUSER sem BYPASSRLS, com o leitor oficial em lote, e não por dublê em memória."
+}
