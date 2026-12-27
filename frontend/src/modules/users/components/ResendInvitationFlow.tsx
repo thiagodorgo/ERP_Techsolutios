@@ -17,10 +17,13 @@ export function ResendInvitationFlow({
   user,
   context,
   onClose,
+  onSent,
 }: {
   readonly user: User;
   readonly context: UsersApiContext;
   readonly onClose: () => void;
+  /** Depois do envio confirmado: quem abriu recarrega a linha. */
+  readonly onSent?: () => void;
 }) {
   const [state, setState] = useState<ResendState>({ status: "idle" });
   const inFlight = useRef(false);
@@ -32,6 +35,7 @@ export function ResendInvitationFlow({
     try {
       await resendInvitation(context, user.id);
       setState({ status: "sent" });
+      onSent?.();
     } catch (error) {
       setState({ status: "error", message: interpretResendInvitationError(error) });
     } finally {

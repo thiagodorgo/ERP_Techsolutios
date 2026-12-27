@@ -1,4 +1,4 @@
-import { Activity, Clock, Lock, LogIn, MonitorSmartphone, ShieldCheck, UserCheck, UserPlus, Users, UserX } from "lucide-react";
+import { Activity, Clock, Lock, LogIn, MailWarning, MonitorSmartphone, ShieldCheck, UserCheck, UserPlus, Users, UserX } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { KpiStatCard } from "../../../components/patterns";
@@ -51,6 +51,30 @@ function kpiPress(props: AlvoProps, key: string | null, label: string, value: nu
   };
 }
 
+/** "Convites a resolver" (A e B): só existe quando o servidor informa algum convite pendente ou vencido. */
+function InvitesKpi(props: PanelProps) {
+  const { model } = props;
+  if (model.invites === 0) return null;
+  return (
+    <KpiStatCard
+      icon={MailWarning}
+      iconColor="#B45309"
+      iconBg="#FFFBEB"
+      value={model.invites}
+      label="Convites a resolver"
+      hint="ainda sem senha criada"
+      tag={
+        model.invitesExpired
+          ? { label: `${model.invitesExpired} ${model.invitesExpired === 1 ? "vencido" : "vencidos"}`, ...TAG.warn }
+          : { label: "aguardando", ...TAG.roxo }
+      }
+      {...kpiPress(props, "convites", "Convites a resolver", model.invites)}
+    />
+  );
+}
+
+const kpiRowClass = (model: UsersAccessModel) => `pat-kpi-row pat-kpi-row--${model.invites > 0 ? 6 : 5}`;
+
 export function UsersKpiSkeleton({ count }: { readonly count: number }) {
   return (
     <div className={`pat-kpi-row pat-kpi-row--${count}`} aria-busy="true">
@@ -86,7 +110,7 @@ function GrowthSpark({ values, color }: { readonly values: readonly number[]; re
 export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) {
   const { model } = props;
   return (
-    <div className="pat-kpi-row pat-kpi-row--5" aria-live="polite">
+    <div className={kpiRowClass(model)} aria-live="polite">
       <KpiStatCard
         icon={Users}
         iconColor="#2563EB"
@@ -156,6 +180,7 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
         tag={model.adminDormant ? { label: `${model.adminDormant} sem uso há 30+ dias`, ...TAG.crit } : model.admins ? { label: "revisar", ...TAG.roxo } : undefined}
         {...kpiPress(props, "admins", "Com acesso total", model.admins)}
       />
+      <InvitesKpi {...props} />
     </div>
   );
 }
@@ -248,7 +273,7 @@ function LockedKpi({ label, note }: { readonly label: string; readonly note: str
 export function UsersKpisB(props: PanelProps) {
   const { model } = props;
   return (
-    <div className="pat-kpi-row pat-kpi-row--5" aria-live="polite">
+    <div className={kpiRowClass(model)} aria-live="polite">
       {model.today === null ? (
         <LockedKpi label="Acessaram hoje" note={props.accessNote} />
       ) : (
@@ -325,6 +350,7 @@ export function UsersKpisB(props: PanelProps) {
           {...kpiPress(props, "comsessao", "Sessões abertas agora", model.openSessions)}
         />
       )}
+      <InvitesKpi {...props} />
     </div>
   );
 }
@@ -513,7 +539,7 @@ function CheckRow(props: AlvoProps & { readonly filterKey: string; readonly valu
 export function UsersHealthC(props: PanelProps) {
   const { model } = props;
   if (model.total === 0) return null;
-  const attention = [model.adminDormant, model.inactiveWithSession, model.dormant, model.neverOver7Days].reduce<number>((sum, value) => sum + (value ?? 0), 0);
+  const attention = [model.adminDormant, model.inactiveWithSession, model.dormant, model.neverOver7Days, model.invites].reduce<number>((sum, value) => sum + (value ?? 0), 0);
   return (
     <section className="pat-an-card users-health">
       <div className="pat-an-card__title">
@@ -533,6 +559,7 @@ export function UsersHealthC(props: PanelProps) {
           <CheckRow {...props} filterKey="dormentes" value={model.dormant} label="Ativos sem acesso há mais de 30 dias" color="#B45309" note={props.accessNote} />
           <CheckRow {...props} filterKey="sem-primeiro" value={model.neverOver7Days} label="Cadastrados há 7+ dias sem primeiro acesso" color="#B45309" note={props.accessNote} />
           <CheckRow {...props} filterKey="multi" value={model.multipleProfiles} label="Com mais de um perfil" color="#2563EB" note="" />
+          {model.invites > 0 ? <CheckRow {...props} filterKey="convites" value={model.invites} label="Convites a resolver" color="#B45309" note="" /> : null}
         </div>
       </div>
     </section>

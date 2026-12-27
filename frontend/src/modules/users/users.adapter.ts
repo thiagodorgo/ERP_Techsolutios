@@ -13,6 +13,7 @@ import type {
   UsersData,
   UsersPagination,
   UsersStatusFilter,
+  UserSituation,
   UserStatus,
 } from "./users.types";
 
@@ -23,17 +24,25 @@ const EMAIL_MAX = 254;
 // Enum real do backend é active|inactive; "invited" fica mapeado por robustez (nunca fabricado).
 // inactive usa o tom neutro (muted) — o design system não expõe um tom "muted" dedicado.
 // PR-C TELAS PADRONIZADAS: rótulo do invited alinhado ao design ("Convite pendente").
-const USER_STATUS_META: Record<UserStatus, { label: string; tone: "default" | "success" | "warning" }> = {
+const USER_STATUS_META: Record<UserSituation, { label: string; tone: "default" | "success" | "warning" }> = {
   active: { label: "Ativo", tone: "success" },
   inactive: { label: "Inativo", tone: "default" },
   invited: { label: "Convite pendente", tone: "warning" },
+  expired: { label: "Convite vencido", tone: "warning" },
 };
 
-export function getUserStatusLabel(status: UserStatus): string {
+/** Inativo continua Inativo; "Convite vencido" vence "Convite pendente", que vence "Ativo". */
+export function userSituation(user: Pick<User, "status" | "invitationPending" | "invitationExpired">): UserSituation {
+  if (user.status !== "active") return user.status;
+  if (user.invitationExpired === true) return "expired";
+  return user.invitationPending === true ? "invited" : "active";
+}
+
+export function getUserStatusLabel(status: UserSituation): string {
   return USER_STATUS_META[status]?.label ?? "—";
 }
 
-export function getUserStatusTone(status: UserStatus) {
+export function getUserStatusTone(status: UserSituation) {
   return USER_STATUS_META[status]?.tone ?? ("default" as const);
 }
 
@@ -301,6 +310,8 @@ function adaptUser(input: unknown): User | null {
     teams: adaptUserTeams(item.teams),
     status: coerceStatus(readString(item, ["status"])),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    invitationPending: item.invitationPending === true,
+    invitationExpired: item.invitationExpired === true,
     ...(typeof item.manageable === "boolean" ? { manageable: item.manageable } : {}),
   };
 }
@@ -362,7 +373,7 @@ export function filterUsers(items: readonly User[], filters: { search: string; i
   const search = normalize(filters.search);
 
   return items.filter((user) => {
-    if (filters.isActive === "active" && user.status !== "active") return false;
+    if (filters.isActive === "active" && userSituation(user) !== "active") return false;
     if (filters.isActive === "inactive" && user.status === "active") return false;
     if (!search) return true;
 
@@ -388,9 +399,10 @@ export function computeUserTotals(items: readonly User[]): UserTotals {
   const roleSet = new Set<string>();
 
   for (const user of items) {
-    if (user.status === "active") ativos += 1;
-    else if (user.status === "invited") convidados += 1;
-    else inativos += 1;
+    const situation = userSituation(user);
+    if (situation === "active") ativos += 1;
+    else if (situation === "inactive") inativos += 1;
+    else convidados += 1;
     for (const role of user.roles) roleSet.add(role);
   }
 
