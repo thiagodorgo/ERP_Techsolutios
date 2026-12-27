@@ -164,7 +164,7 @@ export class FinancialYardStampService {
       }
 
       // 5. Histórico do título e trilha (quantidade e soma) — o repositório grava o registro de trilha.
-      const appliedAt = new Date();
+      const appliedAt = await this.repository.readApplyTime(tx, actor.tenantId, batchId);
       await this.repository.setBatchApplied(tx, actor.tenantId, batchId, actor.userId, formerAccounts, sumCents, count, appliedAt);
       await this.recordTitleHistory(tx, actor, families, appliedAt);
 

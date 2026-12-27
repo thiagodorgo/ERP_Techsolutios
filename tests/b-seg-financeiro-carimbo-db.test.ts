@@ -418,6 +418,56 @@ if (!connectionString) {
     assert.deepEqual(reason(await call(actor, "POST", `/financial-yard-stamps/batches/${batch.batchId}/undo`, { reason: "outra justificativa" })), [409, "batch_not_draft"]);
   });
 
+  test("T-CB-06-RELOGIO desfazer conserva a conciliação posterior com Node adiantado", async (t) => {
+    const org = await organization();
+    const yardId = await org.yard();
+    const accountId = await org.account([yardId]);
+    const actor = await org.user("org");
+    const untouched = await certainFamily(org, yardId, accountId, actor);
+    const reconciled = await certainFamily(org, yardId, accountId, actor);
+    const batch = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "certain" }), 201);
+    const batchPath = `/financial-yard-stamps/batches/${batch.batchId}`;
+    const familyOf = (titleId: string) => batch.families.find((family: any) => family.items.some((item: any) => item.recordId === titleId))!.familyId as string;
+
+    const [{ dbBefore, nodeAhead }] = await admin.$queryRaw<Array<{ dbBefore: Date; nodeAhead: Date }>>`
+      SELECT clock_timestamp() AS "dbBefore", clock_timestamp() + interval '10 minutes' AS "nodeAhead"
+    `;
+    t.mock.timers.enable({ apis: ["Date"], now: nodeAhead });
+    try {
+      const applied = ok(await call(actor, "POST", `${batchPath}/apply`, {}));
+      assert.deepEqual([...applied.applied].sort(), [familyOf(untouched.titleId), familyOf(reconciled.titleId)].sort());
+    } finally {
+      t.mock.timers.reset();
+    }
+
+    // Um milissegundo garante a ordem mesmo na precisão de Date, sem esperar o relógio avançar.
+    const [{ reconciledAt }] = await admin.$queryRaw<Array<{ reconciledAt: Date }>>`
+      SELECT clock_timestamp() + interval '1 millisecond' AS "reconciledAt"
+    `;
+    assert.ok(reconciledAt < nodeAhead);
+    await admin.financialEntry.update({
+      where: { id: reconciled.entryId, tenant_id: org.tenantId },
+      data: { reconciled: true, reconciled_at: reconciledAt, reconciled_by: actor.userId },
+    });
+
+    const undo = ok(await call(actor, "POST", `${batchPath}/undo`, { reason: "marcação errada de pátio" }));
+    const reconciledFamily = familyOf(reconciled.titleId);
+    assert.deepEqual(undo.kept, [reconciledFamily]);
+    assert.deepEqual(undo.keptReasons, [{ familyId: reconciledFamily, reason: "reconciled_after" }]);
+    assert.equal(await yardsOfTitle(reconciled.titleId), yardId);
+    assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: reconciled.entryId } })).yard_id, yardId);
+
+    // O histórico que o próprio apply gravou tem o mesmo instante do lote e permite desfazer.
+    const storedBatch = await admin.financialYardStampBatch.findUniqueOrThrow({ where: { id: batch.batchId, tenant_id: org.tenantId } });
+    assert.ok(storedBatch.applied_at && storedBatch.applied_at >= dbBefore && storedBatch.applied_at < reconciledAt);
+    const history = await admin.financialTitleChange.findMany({ where: { tenant_id: org.tenantId, title_id: untouched.titleId } });
+    assert.equal(history.length, 1);
+    assert.deepEqual(history[0].occurred_at, storedBatch.applied_at);
+    assert.deepEqual(undo.undone, [familyOf(untouched.titleId)]);
+    assert.equal(await yardsOfTitle(untouched.titleId), null);
+    assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: untouched.entryId } })).yard_id, null);
+  });
+
   test("T-CB-07 marcar à mão, com a família inteira e a conta certa", async () => {
     const org = await organization();
     const yardId = await org.yard();
