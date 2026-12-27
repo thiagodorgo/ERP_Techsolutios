@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+function createComplete(service: any, ctx: any, body: Record<string, unknown>) {
+  return service.create(ctx, { category: "other", service_type: "other", pricing_mode: body.base_price !== undefined ? "fixed" : "on_estimate", is_vehicle_service: false, ...body });
+}
+
 test("service-catalog service cria, lista, busca, atualiza, desativa e isola tenants", async () => {
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   const { createMemoryServiceCatalogService, resetServiceCatalogRuntimeForTests } = await import(
@@ -18,14 +22,14 @@ test("service-catalog service cria, lista, busca, atualiza, desativa e isola ten
   const managerB = actor(tenantB, randomUUID(), ["manager"], ["service_catalog:read", "service_catalog:create"]);
 
   try {
-    const first = await service.create(managerA, {
+    const first = await createComplete(service, managerA, {
       name: "Guincho de Veiculo Leve",
       description: "Remocao de veiculos ate 3.5t.",
       category: "guincho",
       estimated_duration_minutes: 90,
       base_price: 350.5,
     });
-    const second = await service.create(managerA, { name: "Chaveiro Automotivo" });
+    const second = await createComplete(service, managerA, { name: "Chaveiro Automotivo" });
 
     assert.equal(first.isActive, true);
     assert.equal(first.status, "active");
@@ -56,11 +60,11 @@ test("service-catalog service cria, lista, busca, atualiza, desativa e isola ten
     assert.equal(inactive.items[0].id, second.id);
 
     await assert.rejects(
-      () => service.create(managerA, { name: "Guincho de Veiculo Leve" }),
+      () => createComplete(service, managerA, { name: "Guincho de Veiculo Leve" }),
       /already exists/,
     );
 
-    const sameNameOtherTenant = await service.create(managerB, { name: "Guincho de Veiculo Leve" });
+    const sameNameOtherTenant = await createComplete(service, managerB, { name: "Guincho de Veiculo Leve" });
     assert.equal(sameNameOtherTenant.tenantId, tenantB);
 
     await assert.rejects(() => service.get(managerB, first.id), /Service was not found/);
@@ -78,14 +82,14 @@ test("service-catalog service valida payloads e filtros", async () => {
   const manager = actor(randomUUID(), randomUUID(), ["manager"], ["service_catalog:create", "service_catalog:read"]);
 
   try {
-    await assert.rejects(() => service.create(manager, { name: "" }), /name is required/);
-    await assert.rejects(() => service.create(manager, {}), /name is required/);
+    await assert.rejects(() => createComplete(service, manager, { name: "" }), /name is required/);
+    await assert.rejects(() => createComplete(service, manager, {}), /name is required/);
     await assert.rejects(
-      () => service.create(manager, { name: "Preco Negativo", base_price: -1 }),
+      () => createComplete(service, manager, { name: "Preco Negativo", base_price: -1 }),
       /basePrice must be a number/,
     );
     await assert.rejects(
-      () => service.create(manager, { name: "Duracao Invalida", estimated_duration_minutes: -5 }),
+      () => createComplete(service, manager, { name: "Duracao Invalida", estimated_duration_minutes: -5 }),
       /estimatedDurationMinutes must be an integer/,
     );
     await assert.rejects(() => service.list(manager, { limit: "0" }), /limit must be between 1 and 100/);
@@ -103,11 +107,12 @@ test("service-catalog service aceita base_price como string numerica e arredonda
   const manager = actor(randomUUID(), randomUUID(), ["manager"], ["service_catalog:create", "service_catalog:read"]);
 
   try {
-    const created = await service.create(manager, { name: "Servico Precificado", base_price: "199.999" });
+    const created = await createComplete(service, manager, { name: "Servico Precificado", base_price: "199.999" });
     assert.equal(created.basePrice, 200);
     assert.equal(typeof created.basePrice, "number");
 
-    const zeroPriced = await service.create(manager, { name: "Servico Cortesia", base_price: 0 });
+    const { getMemoryServiceCatalogRepositoryForTests } = await import("../src/modules/service-catalog/service-catalog.service.js");
+    const zeroPriced = await getMemoryServiceCatalogRepositoryForTests().create({ tenantId: manager.tenantId, name: "Servico Cortesia", basePrice: 0, status: "active", requiresDestination: false });
     assert.equal(zeroPriced.basePrice, 0);
   } finally {
     resetServiceCatalogRuntimeForTests();
@@ -127,7 +132,7 @@ test("service-catalog persiste service_type + requires_destination e o DTO retor
   ]);
 
   try {
-    const reboque = await service.create(manager, {
+    const reboque = await createComplete(service, manager, {
       name: "Reboque",
       service_type: "reboque",
       requires_destination: true,
@@ -140,7 +145,7 @@ test("service-catalog persiste service_type + requires_destination e o DTO retor
     assert.equal(dto.requiresDestination, true);
 
     // Sem requires_destination → default false; service_type opcional preservado.
-    const socorro = await service.create(manager, { name: "Socorro", service_type: "socorro" });
+    const socorro = await createComplete(service, manager, { name: "Socorro", service_type: "socorro" });
     assert.equal(socorro.serviceType, "socorro");
     assert.equal(socorro.requiresDestination, false);
 
@@ -149,7 +154,7 @@ test("service-catalog persiste service_type + requires_destination e o DTO retor
 
     // requires_destination é boolean estrito.
     await assert.rejects(
-      () => service.create(manager, { name: "Invalido", requires_destination: "yes" }),
+      () => createComplete(service, manager, { name: "Invalido", requires_destination: "yes" }),
       /requiresDestination must be a boolean/,
     );
   } finally {
@@ -170,7 +175,7 @@ test("B-LEG-M03-02: catálogo persiste franquia e teto quantitativos sem perder 
   ]);
 
   try {
-    const created = await service.create(manager, {
+    const created = await createComplete(service, manager, {
       name: "Diaria de patio",
       free_allowance: "2.500001",
       quantity_cap: 30,
@@ -190,11 +195,11 @@ test("B-LEG-M03-02: catálogo persiste franquia e teto quantitativos sem perder 
     assert.equal(updated.quantityCap, 45.25);
 
     await assert.rejects(
-      () => service.create(manager, { name: "Franquia invalida", free_allowance: -1 }),
+      () => createComplete(service, manager, { name: "Franquia invalida", free_allowance: -1 }),
       /freeAllowance must be a number greater than or equal to zero/,
     );
     await assert.rejects(
-      () => service.create(manager, { name: "Teto invalido", quantity_cap: Number.POSITIVE_INFINITY }),
+      () => createComplete(service, manager, { name: "Teto invalido", quantity_cap: Number.POSITIVE_INFINITY }),
       /quantityCap must be a number greater than or equal to zero/,
     );
   } finally {

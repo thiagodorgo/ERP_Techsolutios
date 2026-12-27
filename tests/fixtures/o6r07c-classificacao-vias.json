@@ -315,6 +315,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/authority-removals/:callId/handoff": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/authority-removals/:callId/options": {
   "classe": "LEITURA",
   "n": 1
@@ -991,6 +995,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/legacy-archive/media-counters": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/legacy-archive/records": {
   "classe": "LEITURA",
   "n": 1
@@ -1487,6 +1495,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/reports/billing": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/billing/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/billing/exports/:exportJobId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/reports/cash-flow-projection": {
   "classe": "LEITURA",
   "n": 1
@@ -1504,6 +1524,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/reports/notification-edicts": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/notification-edicts/monthly": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1656,6 +1680,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/tenant/checklists/:checklistId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/tenant/checklists/applicability": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1868,6 +1896,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/document-types/:documentTypeId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/expense-policies/:policyId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2084,6 +2116,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/tenant/checklists/:checklistId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/tenant/checklists/applicability/:ruleId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2408,6 +2444,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/document-types": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/expense-policies": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3328,6 +3368,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/tenant/checklists/:checklistId/publish": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/tenant/checklists/applicability": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

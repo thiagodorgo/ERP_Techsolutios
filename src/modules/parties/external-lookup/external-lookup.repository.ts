@@ -3,7 +3,7 @@ import { deriveBusinessDate, endOfBusinessDay } from "../../../config/business-t
 import type { PartyRoleSnapshot } from "../process-party.types.js";
 import type { ExternalLookupCallItem, ExternalLookupCallPage, ExternalLookupContext, ExternalLookupOutcome, ExternalLookupOwnerSuggestion, ExternalLookupPage, ExternalLookupReservation, ExternalLookupRepository, ExternalOwner, RecordLookupInput } from "./external-lookup.types.js";
 import { ExternalLookupError, ExternalLookupReservationSettledError, publicFailureReason } from "./external-lookup.types.js";
-import { buildOwnerSuggestion, compareOwnerIdentity } from "./external-lookup.identity.js";
+import { buildOwnerSuggestion, compareOwnerIdentity, hasNewOwnerRequirements } from "./external-lookup.identity.js";
 import { buildOwnerSnapshot } from "./external-lookup.normalize.js";
 import type { ExternalVehicleLookupRepository, RecordVehicleLookupInput, AccountedVehicleCall, VehicleLookupCallItem } from "./external-vehicle-lookup.types.js";
 import { planVehicleFill, buildVehicleResultJson, pickVehicleFields } from "./external-vehicle-lookup.apply.js";
@@ -152,15 +152,17 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
           const candidate = [...this.parties.values()].find((party) => party.tenantId === input.tenantId && party.documentType === owner.documentType && party.documentKey === owner.documentKey);
           if (candidate && compareOwnerIdentity(candidate, owner) === "MATCH") { partyId = candidate.id; application = "OWNER_LINKED"; }
         }
-        if (!partyId) {
+        if (!partyId && hasNewOwnerRequirements(owner)) {
           partyId = randomUUID();
           this.parties.set(partyId, { id: partyId, tenantId: input.tenantId, displayName: owner.displayName, documentType: owner.documentType, documentKey: owner.documentKey, documentCountry: owner.documentCountry, contacts: [] });
           partyCreated = true;
           application = "OWNER_CREATED";
         }
+        if (partyId) {
         contactsAdded = mergeContacts(this.parties.get(partyId)!, owner);
         process.ownerPartyId = partyId;
         this.ownerSnapshots.set(input.processId, buildOwnerSnapshot(owner, new Date()));
+        } else { application = "NOT_APPLIED"; }
       }
       this.privateResults.push(input.result.opaqueResult);
     }

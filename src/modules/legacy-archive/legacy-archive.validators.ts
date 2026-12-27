@@ -1,3 +1,4 @@
+import { M03_ARCHIVE_FINANCIAL_SOURCES } from "../legacy-import/importers/m03.js";
 import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import {
   isLegacyArchiveSourceTable,
@@ -46,12 +47,14 @@ export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly Legac
     "origem_veiculos_uf", "ramos", "situacoes", "status_notificacao", "status_veiculos", "teste",
     "tipo_veiculo_empresa", "tipo_veiculo_fipe", "token", "veiculos_renajud", "webhook",
     "documentos_fiscais", "tabela_servicos", "unid_fed", "patios", "patio_split", "itens_planilha_setor_split",
+    ...M03_ARCHIVE_FINANCIAL_SOURCES.filter((source) => source !== "conta_corrente" && source !== "itens_planilha"),
   ],
 };
 
 // B-LEG-M07-08 — o arquivo fiscal antigo é leitura financeira: exige `legacy_archive:read_financial`.
 export const FINANCIAL_LEGACY_SOURCES: readonly LegacyArchiveSourceTable[] = [
-  "conferencia_evidencia", "conta_corrente", "webhook", "itens_planilha", "itens_planilha_setor_antiga",
+  ...M03_ARCHIVE_FINANCIAL_SOURCES,
+  "conferencia_evidencia", "webhook", "itens_planilha_setor_antiga",
   "documentos_fiscais", "tabela_servicos", "unid_fed", "patios", "patio_split", "itens_planilha_setor_split", "pessoas",
 ];
 
@@ -122,6 +125,25 @@ export function parseLegacyArchivePeopleFilter(query: Record<string, unknown>, s
 
 export function parseLegacyArchiveSummaryInput(query: Record<string, unknown>): { readonly screen: LegacyArchiveScreen } {
   return { screen: requireEnum(query.screen, LEGACY_ARCHIVE_SCREENS, "screen_invalid") };
+}
+
+// B-LEG-M02-15b-fix (PR-2) — 13ª rota: origem obrigatória e exata (os três parâmetros, sem paginação).
+export type LegacyM02MediaCounterQuery = {
+  readonly sourceSystem: string;
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+};
+
+export function parseLegacyM02MediaCounterQuery(query: Record<string, unknown>): LegacyM02MediaCounterQuery {
+  const sourceSystem = requiredNonBlankString(query.sourceSystem, "source_system_invalid");
+  const sourceTable = requiredNonBlankString(query.sourceTable, "source_table_invalid");
+  const sourceKey = requiredNonBlankString(query.sourceKey, "source_key_invalid");
+  return { sourceSystem, sourceTable, sourceKey };
+}
+
+function requiredNonBlankString(value: unknown, reason: string): string {
+  if (typeof value !== "string" || !value.trim()) throw new LegacyArchiveValidationError(reason);
+  return value;
 }
 
 function optionalPattern(value: unknown, pattern: RegExp, reason: string): string | undefined {

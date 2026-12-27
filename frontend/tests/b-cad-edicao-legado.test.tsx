@@ -124,6 +124,13 @@ test("reboque: antigo sem fornecedor nem pátio desativa; retirar o fornecedor o
   }
 });
 
+test("reboque: mudar validade envia a data originalmente lida", async () => {
+  const modal = await mount(reboqueModal({ ...reboque, authorizedUntil: "2099-01-10T23:59:59.999-03:00" }));
+  await change(byId(modal.container, "reboque-authorized-until"), { value: "2099-02-12" });
+  await submit(modal.container);
+  assert.deepEqual(sent.map((call) => call.body), [{ authorizedUntil: "2099-02-12", expected_authorized_until: "2099-01-10" }]);
+  await modal.unmount();
+});
 const filial = { id: "f1", tenantId: "t1", kind: "FILIAL", name: "Antiga", code: "OLD", status: "active", cnpj: null, tradeName: null, stateRegistration: null, phone: null, companyEmail: null, postalCode: null, street: null, number: null, complement: null, district: null, city: null, cityIbge: null, state: null, contactName: null, contactEmail: null, contactPhone: null, accountantName: null, accountantEmail: null, accountantPhone: null, logoAttachmentId: null };
 const filialModal = (branch: unknown) =>
   React.createElement(BranchFormModal, { branch: branch as never, context: {}, onClose: () => undefined, onSaved: () => undefined });

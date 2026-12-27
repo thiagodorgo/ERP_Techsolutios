@@ -33,6 +33,8 @@ if (!connectionString) {
   let amplo: Record<string, string>;
   let soA: Record<string, string>;
   let soAUserId = "";
+  let filialA: Record<string, string>;
+  let filialAUserId = "";
   let sAB = "";
   let sB = "";
 
@@ -108,6 +110,9 @@ if (!connectionString) {
     const restrito = await pessoa("soa", { scope_type: "YARD", yard_id: w.a.y });
     soA = restrito.headers;
     soAUserId = restrito.userId;
+    const daFilial = await pessoa("filiala", { scope_type: "BRANCH", branch_id: w.a.br });
+    filialA = daFilial.headers;
+    filialAUserId = daFilial.userId;
     sAB = await supplier(amplo, [Y(w.a.y), Y(w.b.y)]);
     sB = await supplier(amplo, [Y(w.b.y)]);
   });
@@ -137,7 +142,11 @@ if (!connectionString) {
     assert.equal(swap.status, 404, JSON.stringify(swap.body));
     assert.equal(swap.reason, "supplier_not_found");
     assert.deepEqual(await snapshot(rA.id), before1);
-    const ok = await call(soA, "PATCH", `/provider-vehicles/${rA.id}`, { kind: "MUNK" });
+    // Decisão do dono de 12/12 ("vê, mas não edita"): quem só tem o pátio não edita a viatura; quem tem a filial edita.
+    const soPatio = await call(soA, "PATCH", `/provider-vehicles/${rA.id}`, { kind: "MUNK" });
+    assert.deepEqual([soPatio.status, soPatio.reason], [403, "branch_scope_forbidden"], JSON.stringify(soPatio.body));
+    assert.deepEqual(await snapshot(rA.id), before1);
+    const ok = await call(filialA, "PATCH", `/provider-vehicles/${rA.id}`, { kind: "MUNK" });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
   });
 
@@ -152,11 +161,14 @@ if (!connectionString) {
     assert.ok(ids.includes(rA.id));
     assert.ok(!ids.includes(rB.id));
     assert.equal((await call(amplo, "GET", `/provider-vehicles/${rB.id}`)).status, 200);
-    // O antigo sem pátio não é de pátio nenhum: segue só a visibilidade do prestador (o balcão renova a validade dele).
+    // O antigo sem pátio e sem filial é da organização: o do pátio vê (se vê o prestador), mas só a organização edita.
     const legado = (supplier_id: string) => admin.providerVehicle.create({ data: { tenant_id: w.org, supplier_id, plate: plate(), kind: "RAMPA" } });
     const visivel = await legado(sAB);
     const invisivel = await legado(sB);
-    assert.equal((await call(soA, "PATCH", `/provider-vehicles/${visivel.id}`, { kind: "MUNK" })).status, 200);
+    assert.equal((await call(soA, "GET", `/provider-vehicles/${visivel.id}`)).status, 200);
+    assert.equal((await call(soA, "PATCH", `/provider-vehicles/${visivel.id}`, { kind: "MUNK" })).status, 403);
+    assert.equal((await linha(visivel.id)).kind, "RAMPA");
+    assert.equal((await call(amplo, "PATCH", `/provider-vehicles/${visivel.id}`, { kind: "MUNK" })).status, 200);
     assert.equal((await call(soA, "PATCH", `/provider-vehicles/${invisivel.id}`, { kind: "MUNK" })).status, 404);
     assert.equal((await linha(invisivel.id)).kind, "RAMPA");
   });
@@ -164,12 +176,14 @@ if (!connectionString) {
   test("A-04 serviço de criação: pátio fora do alcance e prestador de fora da organização são 404, nada gravado", async () => {
     const { createDefaultProviderVehicleService } = await import("../src/modules/provider-vehicles/provider-vehicle.service.js");
     const service = await createDefaultProviderVehicleService();
-    const actor = { tenantId: w.org, userId: soAUserId, roles: ["tenant_admin" as const], permissions: ["provider_vehicles:create" as const] };
+    const actor = { tenantId: w.org, userId: filialAUserId, roles: ["tenant_admin" as const], permissions: ["provider_vehicles:create" as const] };
     const p = plate();
     const base = { plate: p, kind: "RAMPA", authorized_until: "2030-01-15" };
     await assert.rejects(() => service.create(actor, { ...base, supplier_id: sAB, yard_id: w.b.y }), (e: any) => e.statusCode === 404 && e.reason === "yard_not_found");
     await assert.rejects(() => service.create(actor, { ...base, supplier_id: sB, yard_id: w.a.y }), (e: any) => e.statusCode === 404 && e.reason === "supplier_not_found");
     await assert.rejects(() => service.create(actor, { ...base, supplier_id: randomUUID(), yard_id: w.a.y }), (e: any) => e.statusCode === 404 && e.reason === "supplier_not_found");
+    assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.org, plate: p } }), 0);
+    await assert.rejects(() => service.create({ ...actor, userId: soAUserId }, { ...base, supplier_id: sAB, yard_id: w.a.y }), (e: any) => e.statusCode === 403 && e.reason === "branch_scope_forbidden");
     assert.equal(await admin.providerVehicle.count({ where: { tenant_id: w.org, plate: p } }), 0);
     const ok = await service.create(actor, { ...base, supplier_id: sAB, yard_id: w.a.y });
     assert.equal(ok.yardId, w.a.y);
@@ -189,6 +203,16 @@ if (!connectionString) {
     assert.equal(got.status, 200, JSON.stringify(got.body));
   });
 
+  test("validade lida divergente e tipo inválido não alteram o reboque no banco", async () => {
+    const item = await reboque(sAB, w.a.y);
+    const before = (await linha(item.id)).authorized_until.toISOString();
+    for (const [expected, status, reason] of [["2030-01-14", 409, "authorization_changed"], [42, 400, "invalid_date"]] as const) {
+      const got = await call(amplo, "PATCH", `/provider-vehicles/${item.id}`, { expected_authorized_until: expected, authorized_until: "2030-03-01" });
+      assert.equal(got.status, status, JSON.stringify(got.body));
+      assert.equal(got.reason, reason);
+      assert.equal((await linha(item.id)).authorized_until.toISOString(), before);
+    }
+  });
   test("I-04 trocar a placa de um reboque isento derruba a isenção na mesma gravação", async () => {
     const p = plate();
     const base = { tenant_id: w.org, plate: p, kind: "RAMPA", supplier_id: sAB, yard_id: w.a.y, branch_id: w.a.br, plate_duplicate_exempt: true };
@@ -242,5 +266,41 @@ if (!connectionString) {
     // Prestador que já existe (mesmo documento) segue sendo vinculado sem pedir cadastro completo.
     const reuso = await titulo({ name: "outro nome", document: "99888777000190" });
     assert.equal(reuso.status, 201, JSON.stringify(reuso.body));
+  });
+
+  // P-VOTOS-2512-41 (P1 do voto j1182f-2512, sonda P4) — CORRIDA: outra transação trava a linha do reboque e
+  // troca o pátio enquanto o editor restrito ao pátio A faz o PATCH. O editor espera a trava, o serviço
+  // RECONFERE o alcance dentro da transação (FOR UPDATE) e responde 404 sem gravar nada. Sem a reconferência
+  // dentro da trava (mutação M1 do voto, que sobrevivia à suíte) este teste fica vermelho.
+  test("P4-01 corrida: pátio muda enquanto o restrito edita (linha travada) => 404 e nada gravado", async () => {
+    const r = await reboque(sAB, w.a.y);
+    let pending: Promise<{ status: number; body: unknown }> | undefined;
+    let waiting = 0;
+    await admin.$transaction(
+      async (tx: any) => {
+        await tx.$queryRawUnsafe(`SELECT id FROM provider_vehicles WHERE id = $1::uuid FOR UPDATE`, r.id);
+        pending = call(soA, "PATCH", `/provider-vehicles/${r.id}`, { kind: "MUNK" });
+        // Janela de 25 s para o PATCH CHEGAR à trava: sob carga (CI com 4 arquivos simultâneos) a latência
+        // do request varia segundos; com a janela curta da sonda (4 s) a corrida podia não ser exercitada
+        // (medido: rodada B5 de n5erro500d-2512, waiting=0 com o servidor saturado). Observou o espera →
+        // troca o pátio na hora; a trava fica segurada só o intervalo de uma sondagem (~100 ms).
+        for (let i = 0; i < 250 && waiting === 0; i++) {
+          await new Promise((res) => setTimeout(res, 100));
+          const rows: any[] = await admin.$queryRawUnsafe(
+            `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+          );
+          waiting = rows[0].n;
+        }
+        await tx.providerVehicle.update({
+          where: { tenant_id_id: { tenant_id: w.org, id: r.id } },
+          data: { yard_id: w.b.y, branch_id: w.b.br },
+        });
+      },
+      { timeout: 60000 },
+    );
+    const got = await pending!;
+    assert.ok(waiting > 0, "o PATCH do restrito precisa esperar a trava da linha (corrida não exercitada)");
+    assert.equal(got.status, 404, JSON.stringify(got.body));
+    assert.equal((await linha(r.id)).kind, "RAMPA");
   });
 }

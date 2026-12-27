@@ -32,6 +32,7 @@ if (!connectionString) {
   let org = "";
   let outraOrg = "";
   let filial = "";
+  let conta = "";
   let grupoAtivo = "";
   let grupoInativo = "";
   let grupoAlheio = "";
@@ -77,6 +78,7 @@ if (!connectionString) {
     ({ tenantId: org } = await novaOrganizacao(h, "grupo-422"));
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid`, [...TODOS_OS_MODULOS], org);
     filial = (await admin.branch.create({ data: { tenant_id: org, name: "Filial", code: `F-${randomUUID().slice(0, 8)}` } })).id;
+    conta = (await admin.financialAccount.create({ data: { tenant_id: org, name: "Caixa" } })).id;
     grupoAtivo = (await admin.yardGroup.create({ data: { tenant_id: org, name: "Grupo ativo" } })).id;
     grupoInativo = (await admin.yardGroup.create({ data: { tenant_id: org, name: "Grupo inativo", active: false } })).id;
 
@@ -95,6 +97,11 @@ if (!connectionString) {
     name: `Pátio ${randomUUID().slice(0, 8)}`,
     address: "Endereço sintético",
     branchId: filial,
+    financialAccountId: conta,
+    confirmSharedAccount: true,
+    cityIbgeCode: "3550308",
+    zipCode: "01001000",
+    timezone: "America/Sao_Paulo",
     ...(grupo !== undefined ? { yardGroupId: grupo } : {}),
   });
 

@@ -56,7 +56,7 @@ export async function acquirePeriodLockExclusive(
 // colisão de hashtext (int4) entre chaves distintas é custo de LIVENESS (espera a mais), nunca de corretude — o re-check
 // do consumo decide pelo estado real de audit_logs.
 export async function acquireNamedLockExclusive(
-  tx: Prisma.TransactionClient,
+  tx: { $executeRaw(query: TemplateStringsArray, ...values: unknown[]): PromiseLike<number> },
   key: string,
 ): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;

@@ -3,7 +3,7 @@ import { Router, type Response } from "express";
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
-import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { ExpenseManagementController, type ExpenseManagementServiceResolver } from "./expense-management.controller.js";
 import { createDefaultExpenseManagementService } from "./expense-management.service.js";
 import { registerExpenseReceiptRoutes } from "./expense-receipt.routes.js";
@@ -21,6 +21,7 @@ export const EXPENSE_MANAGEMENT_PERMISSIONS = {
   reportUpdate: "expense_report:update",
   reportSubmit: "expense_report:submit",
   policyRead: "expense_policy:read",
+  policyWrite: "expense_report:approve_finance",
   syncWrite: "expense_sync:write",
 } as const;
 
@@ -42,6 +43,25 @@ export function createExpenseManagementRouter(
     requirePermission(EXPENSE_MANAGEMENT_PERMISSIONS.policyRead),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.listPolicies(request));
+    }),
+  );
+
+  const canWritePolicy = [
+    requirePermission(EXPENSE_MANAGEMENT_PERMISSIONS.policyRead),
+    requirePermission(EXPENSE_MANAGEMENT_PERMISSIONS.policyWrite),
+  ];
+  router.post(
+    "/expense-policies",
+    ...canWritePolicy,
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.writePolicy(request));
+    }),
+  );
+  router.patch(
+    "/expense-policies/:policyId",
+    ...canWritePolicy,
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.writePolicy(request, readRouteParam(request.params.policyId)));
     }),
   );
 

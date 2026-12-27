@@ -14,6 +14,7 @@ import {
 import { InMemoryChecklistRepository } from "../src/modules/checklists/checklist.repository.js";
 import { ChecklistService } from "../src/modules/checklists/checklist.service.js";
 import { ChecklistError } from "../src/modules/checklists/checklist.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 const actor = { tenantId: "10000000-0000-4000-8000-000000000001", userId: "10000000-0000-4000-8000-000000000002" };
 
@@ -32,7 +33,7 @@ test("CE-3/7/8/9/14: memória trava versão, estrutura em uso e expõe activeRun
     name: "Vistoria", type: "custom", schema: {},
     components: [{ componentKey: "obs", type: "observation", label: "Obs", required: true, config: {}, validationRules: {}, visibilityRules: {} }],
   });
-  const published = await service.publishTemplate(actor, created.id, created.updatedAt);
+  const published = await service.publishTemplate(actor, created.id, created.updatedAt, regraSemEfeito());
   assert.equal(published.activeRuns, 0);
   const run = await service.createRun(actor, { checklistId: created.id, answers: [] });
   const detail = await service.getTemplateDetail(actor, created.id);
@@ -71,9 +72,9 @@ test("CE-10/11: publish e archive recusam token defasado", async () => {
     components: [{ componentKey: "obs", type: "observation", label: "Obs", required: true, config: {}, validationRules: {}, visibilityRules: {} }],
   });
   const saved = await service.updateTemplate(actor, created.id, { expectedUpdatedAt: created.updatedAt, name: "Nova" });
-  await assert.rejects(service.publishTemplate(actor, created.id, created.updatedAt), (error: unknown) => error instanceof ChecklistError && error.reason === "template_changed_since_read");
+  await assert.rejects(service.publishTemplate(actor, created.id, created.updatedAt, regraSemEfeito()), (error: unknown) => error instanceof ChecklistError && error.reason === "template_changed_since_read");
   await assert.rejects(service.archiveTemplate(actor, created.id, created.updatedAt), (error: unknown) => error instanceof ChecklistError && error.reason === "template_changed_since_read");
-  const published = await service.publishTemplate(actor, created.id, saved.updatedAt);
+  const published = await service.publishTemplate(actor, created.id, saved.updatedAt, regraSemEfeito());
   assert.equal(published.status, "published");
 });
 
@@ -87,7 +88,7 @@ test("CE-10c: modelo arquivado continua servindo a vistoria viva", async () => {
       { componentKey: "foto", type: "photo_upload", label: "Foto", required: true, config: {}, validationRules: {}, visibilityRules: {} },
     ],
   });
-  const published = await service.publishTemplate(actor, created.id, created.updatedAt);
+  const published = await service.publishTemplate(actor, created.id, created.updatedAt, regraSemEfeito());
   const run = await service.createRun(actor, { checklistId: created.id, answers: [] });
   const photo = published.components.find((component) => component.componentKey === "foto")!;
 
@@ -164,7 +165,7 @@ test("CE-1/2a/2b/3/14 (REST): token obrigatório, componentKey obrigatório, 409
     assert.deepEqual(after.body.data.components.map((c: { label: string }) => c.label), ["Obs da primeira", "Fotos"]);
 
     // CE-14 — activeRuns em publish e GET: 0 → 1 depois de abrir a vistoria → 0 depois de concluir.
-    const published = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: after.body.data.updatedAt } });
+    const published = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: after.body.data.updatedAt, applicability: regraSemEfeito() } });
     assert.equal(published.status, 200);
     assert.equal(published.body.data.activeRuns, 0);
     const run = await createRun(baseUrl, h, created.id);
@@ -283,12 +284,12 @@ test("CE-9a/9b/9c/9d/9e (REST): status com vistoria viva só vai para inativo; p
     current = toInactive.body.data;
 
     // CE-9c — a porta de publicar continua dando versão + 1.
-    const republish = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: current.updatedAt } });
+    const republish = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: current.updatedAt, applicability: regraSemEfeito() } });
     assert.equal(republish.status, 200);
     assert.equal(republish.body.data.version, current.version + 1);
 
     // CE-9e — sem viva, rascunho ↔ inativo livres.
-    const free = await createDraftTemplate(baseUrl, h);
+    const free = await createDraftTemplate(baseUrl, h, "Rascunho sem vistoria");
     let freeCurrent = (await requestJson(baseUrl, `/api/v1/tenant/checklists/${free.id}`, { headers: h })).body.data;
     for (const status of ["inactive", "draft"]) {
       const moved = await requestJson(baseUrl, `/api/v1/tenant/checklists/${free.id}`, {
@@ -372,7 +373,7 @@ test("E3-20 (REST): arquivado → 404 nas 5 portas", async () => {
     assertNotFound(await requestJson(baseUrl, url, { headers: h }), "GET");
     assertNotFound(await requestJson(baseUrl, url, { method: "PATCH", headers: h, body: { expectedUpdatedAt: token, name: "depois de arquivar" } }), "PATCH");
     assertNotFound(await requestJson(baseUrl, `${url}?expectedUpdatedAt=${encodeURIComponent(token)}`, { method: "DELETE", headers: h }), "DELETE");
-    assertNotFound(await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: token } }), "publish");
+    assertNotFound(await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: token, applicability: regraSemEfeito() } }), "publish");
     assertNotFound(await requestJson(baseUrl, "/api/v1/mobile/checklist-runs", { method: "POST", headers: h, body: { checklistId: tpl.id } }), "createRun");
     assertNotFound(await requestJson(baseUrl, `/api/v1/mobile/checklists/${tpl.id}/render`, { headers: h }), "render sem vistoria viva");
 
@@ -412,12 +413,12 @@ test("CE-11a/11b (REST): publicar com o token da própria gravação depois que 
       body: { expectedUpdatedAt: readB.updatedAt, components: [componentPayload(readB, "obs", { required: true })] },
     });
     assert.equal(savedB.status, 200);
-    const publishA = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: savedA.body.data.updatedAt } });
+    const publishA = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: savedA.body.data.updatedAt, applicability: regraSemEfeito() } });
     assert.equal(publishA.status, 409);
     assert.equal(publishA.body.error.reason, "template_changed_since_read");
     assert.equal((await requestJson(baseUrl, url, { headers: h })).body.data.status, "draft");
     const reread = (await requestJson(baseUrl, url, { headers: h })).body.data;
-    const publishAgain = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: reread.updatedAt } });
+    const publishAgain = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: reread.updatedAt, applicability: regraSemEfeito() } });
     assert.equal(publishAgain.status, 200);
     assert.equal(publishAgain.body.data.version, reread.version + 1);
     const semToken = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: h, body: { /* sem-token-proposital */ } });
@@ -433,7 +434,7 @@ test("CE-12 (REST): as três portas devolvem 404 para o modelo de outra organiza
     const url = `/api/v1/tenant/checklists/${tplA.id}`;
     const token = (await requestJson(baseUrl, url, { headers: hA })).body.data.updatedAt as string;
     const patch = await requestJson(baseUrl, url, { method: "PATCH", headers: hB, body: { expectedUpdatedAt: token, name: "intruso" } });
-    const publish = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: hB, body: { expectedUpdatedAt: token } });
+    const publish = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: hB, body: { expectedUpdatedAt: token, applicability: regraSemEfeito() } });
     const remove = await requestJson(baseUrl, `${url}?expectedUpdatedAt=${encodeURIComponent(token)}`, { method: "DELETE", headers: hB });
     for (const response of [patch, publish, remove]) {
       assert.equal(response.status, 404);
@@ -445,7 +446,7 @@ test("CE-12 (REST): as três portas devolvem 404 para o modelo de outra organiza
     // E4-05: com o token ERRADO (− 1 ms) as três portas de B continuam 404 (nunca 409 stale), e A segue intacto.
     const wrong = new Date(Date.parse(token) - 1).toISOString();
     const wrongPatch = await requestJson(baseUrl, url, { method: "PATCH", headers: hB, body: { expectedUpdatedAt: wrong, name: "intruso" } });
-    const wrongPublish = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: hB, body: { expectedUpdatedAt: wrong } });
+    const wrongPublish = await requestJson(baseUrl, `${url}/publish`, { method: "POST", headers: hB, body: { expectedUpdatedAt: wrong, applicability: regraSemEfeito() } });
     const wrongRemove = await requestJson(baseUrl, `${url}?expectedUpdatedAt=${encodeURIComponent(wrong)}`, { method: "DELETE", headers: hB });
     for (const response of [wrongPatch, wrongPublish, wrongRemove]) {
       assert.equal(response.status, 404, JSON.stringify(response.body));
@@ -465,7 +466,7 @@ test("CE-8c: a auditoria sai do `previous` lido sob a trava e o serviço não l�
     name: "Auditoria", type: "custom", schema: {},
     components: [{ componentKey: "obs", type: "observation", label: "Obs", required: false, config: {}, validationRules: {}, visibilityRules: {} }],
   });
-  const published = await service.publishTemplate(actor, created.id, created.updatedAt);
+  const published = await service.publishTemplate(actor, created.id, created.updatedAt, regraSemEfeito());
   repository.getTemplateCalls = 0;
   const saved = await service.updateTemplate(actor, created.id, {
     expectedUpdatedAt: published.updatedAt,
@@ -567,12 +568,12 @@ function idOf(template: TemplateBody, key: string): string {
   return template.components.find((item) => item.componentKey === key)!.id;
 }
 
-async function createDraftTemplate(baseUrl: string, h: Record<string, string>): Promise<{ id: string }> {
+async function createDraftTemplate(baseUrl: string, h: Record<string, string>, name = "Rascunho de trava"): Promise<{ id: string }> {
   const created = await requestJson(baseUrl, "/api/v1/tenant/checklists", {
     method: "POST",
     headers: h,
     body: {
-      name: "Rascunho de trava",
+      name,
       type: "towing_collection",
       schema: { sections: [{ name: "Veículo" }] },
       components: [
@@ -588,7 +589,7 @@ async function createDraftTemplate(baseUrl: string, h: Record<string, string>): 
 async function createPublishedTemplate(baseUrl: string, h: Record<string, string>): Promise<{ id: string }> {
   const draft = await createDraftTemplate(baseUrl, h);
   const read = (await requestJson(baseUrl, `/api/v1/tenant/checklists/${draft.id}`, { headers: h })).body.data;
-  const published = await requestJson(baseUrl, `/api/v1/tenant/checklists/${draft.id}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: read.updatedAt } });
+  const published = await requestJson(baseUrl, `/api/v1/tenant/checklists/${draft.id}/publish`, { method: "POST", headers: h, body: { expectedUpdatedAt: read.updatedAt, applicability: regraSemEfeito() } });
   assert.equal(published.status, 200, JSON.stringify(published.body));
   return draft;
 }

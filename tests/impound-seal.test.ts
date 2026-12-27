@@ -13,6 +13,7 @@ import {
 } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { toImpoundProcessListDto } from "../src/modules/impound/impound.dto.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 const actor = (tenantId = randomUUID()): ImpoundActorContext => ({
   tenantId, userId: randomUUID(), roles: ["manager"],
@@ -32,7 +33,7 @@ test("T-17: cadastro conserva lacre declarado; chegada confirma em STATUS_CHANGE
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
   const a = actor();
-  const created = await service.create(a, body("DECLARADO"));
+  const created = await service.create(a, withVehicleType(a, body("DECLARADO")));
   assert.equal(created.status, "IN_REMOVAL");
   assert.equal(created.sealNumber, "DECLARADO");
   assert.equal(created.enteredAt, undefined);
@@ -51,7 +52,7 @@ test("T-17: chegada sem lacre conserva declaração e não cria SEAL", async () 
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
   const a = actor();
-  const created = await service.create(a, body("DECLARADO"));
+  const created = await service.create(a, withVehicleType(a, body("DECLARADO")));
   const received = await service.transition(a, created.id, { to: "RECEPTION" });
   assert.equal(received.sealNumber, "DECLARADO");
   assert.deepEqual((await service.listEvents(a, created.id)).map((event) => event.type), ["STATUS_CHANGE", "STATUS_CHANGE"]);
@@ -63,7 +64,7 @@ test("T-17: outra aresta recusa lacre na chegada", async () => {
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
   const a = actor();
-  const created = await service.create(a, body());
+  const created = await service.create(a, withVehicleType(a, body()));
   await assert.rejects(() => service.transition(a, created.id, { to: "JUDICIAL_HOLD", sealNumber: "L-1" }),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 400);
   assert.deepEqual((await service.listEvents(a, created.id)).map((event) => event.type), ["STATUS_CHANGE"]);
@@ -107,7 +108,7 @@ test("T-09: falha no append do SEAL reverte status, entered_at, coluna, eventos,
   resetImpoundRuntimeForTests();
   const service = createMemoryImpoundService();
   const a = actor();
-  const created = await service.create(a, body("DECLARADO"));
+  const created = await service.create(a, withVehicleType(a, body("DECLARADO")));
   const antes = await chainSnapshot(service, a, created.id);
   assert.equal(antes.status, "IN_REMOVAL", "ponto de partida: processo ainda em remoção");
 
@@ -133,7 +134,7 @@ test("T-10: create/lista/ficha leem a coluna corrente do mesmo tenant; PATCH liv
   const service = createMemoryImpoundService();
   const a = actor();
   const outra = actor();
-  const created = await service.create(a, body("DECLARADO"));
+  const created = await service.create(a, withVehicleType(a, body("DECLARADO")));
 
   assert.equal(created.sealNumber, "DECLARADO", "o create devolve a coluna corrente");
   const lista = await service.list(a, { limit: 10 });

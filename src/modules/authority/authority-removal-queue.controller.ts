@@ -44,6 +44,10 @@ export class AuthorityRemovalQueueController {
     return { data: await (await this.resolveService()).get(actorOf(request), callIdOf(request)) };
   }
 
+  async handoff(request: Request) {
+    return { data: await (await this.resolveService()).handoff(actorOf(request), callIdOf(request)) };
+  }
+
   async options(request: Request) {
     return { data: await (await this.resolveService()).options(actorOf(request), callIdOf(request)) };
   }

@@ -101,6 +101,10 @@ test("pátio novo sem grupo não salva e aponta o campo Grupo (M-08)", async () 
   await change(byId(container, "yard-field-name"), "Pátio Central");
   await change(byId(container, "yard-field-address"), "Av. das Indústrias, 1000");
   await change(byId(container, "yard-field-branch"), "b-1");
+  // B-CADSEM (F16) — os quatro obrigatórios preenchidos: o que falta aqui é só o grupo.
+  await change(byId(container, "yard-field-financial-account"), "acc-1");
+  await change(byId(container, "yard-field-ibge"), "3550308");
+  await change(byId(container, "yard-field-zip"), "01001000");
   await submit(container);
 
   assert.ok(text(container).includes("Informe o grupo do pátio."), text(container));

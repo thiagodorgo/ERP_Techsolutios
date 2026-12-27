@@ -330,8 +330,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     draft: EntryChargeDraft,
     opening: CustodyEventDraft,
   ): Promise<ImpoundProcess> {
-    const tariffs = await this.client.$queryRaw<Array<{ service_catalog_id: string | null; unit_price: string; currency: string }>>`
-      SELECT service_catalog_id, unit_price::text AS unit_price, currency
+    const tariffs = await this.client.$queryRaw<Array<{ service_catalog_id: string | null; applies_to_all_services: boolean; legacy_all_services: boolean; unit_price: string; currency: string }>>`
+      SELECT service_catalog_id, applies_to_all_services, legacy_all_services, unit_price::text AS unit_price, currency
       FROM tariffs
       WHERE tenant_id = ${tenantId}::uuid AND id = ${draft.tariffId}::uuid
       FOR SHARE
@@ -339,7 +339,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const tariff = tariffs[0];
     if (
       !tariff ||
-      tariff.service_catalog_id !== draft.serviceCatalogId ||
+      (tariff.service_catalog_id !== draft.serviceCatalogId && !(tariff.service_catalog_id === null && tariff.applies_to_all_services && !tariff.legacy_all_services)) ||
       tariff.unit_price !== draft.unitAmount ||
       tariff.currency !== draft.currency
     ) {

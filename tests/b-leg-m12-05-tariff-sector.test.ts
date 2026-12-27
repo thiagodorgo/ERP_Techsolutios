@@ -9,6 +9,7 @@ import {
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
 import { resolveTariff } from "../src/modules/tariffs/tariff-resolution.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 const TENANT = "10000000-0000-4000-8000-000000000001";
 const PROCESS = "20000000-0000-4000-8000-000000000001";
@@ -127,7 +128,7 @@ test("B-LEG-M12-05: controller devolve warnings ao entrar em custódia ativa sem
     roles: ["manager"],
     permissions: ["impound:read", "impound:create", "impound:transition"],
   } as const;
-  const process = await impoundService.create(actor, {
+  const process = await impoundService.create(actor, withVehicleType(actor, {
     profile_id: "70000000-0000-4000-8000-000000000001",
     origin_authority: "Autoridade de teste",
     vehicle_plate: "ABC1D23",
@@ -138,7 +139,7 @@ test("B-LEG-M12-05: controller devolve warnings ao entrar em custódia ativa sem
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
     yard_id: "80000000-0000-4000-8000-000000000001",
-  });
+  }));
   const transitioned = {
     ...process,
     status: "ACTIVE_CUSTODY" as const,

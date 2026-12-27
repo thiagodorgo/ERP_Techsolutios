@@ -471,6 +471,8 @@
     "screen:patios.yards :: PATCH /api/v1/yards/:yardId",
     "screen:registry.priceTables :: PATCH /api/v1/price-tables/:priceTableId",
     "screen:registry.priceTables :: POST /api/v1/price-tables",
+    "screen:registry.providerVehicles :: GET /api/v1/provider-vehicles",
+    "screen:registry.providerVehicles :: PATCH /api/v1/provider-vehicles/:vehicleId",
     "screen:tenant.legacyArchive :: GET /api/v1/legacy-archive/records",
     "screen:tenant.legacyArchiveAccessLog :: GET /api/v1/legacy-archive/records",
     "screen:tenant.legacyArchiveMedia :: GET /api/v1/legacy-archive/records"

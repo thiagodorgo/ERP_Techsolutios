@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // CHECKLIST P1 PR-03 (D-CHK-P1-RUN-LIFECYCLE) — bateria VIVA do ciclo de vida da vistoria contra o Postgres
 // REAL. A suíte de rotas do módulo roda inteira em `CORE_SAAS_PERSISTENCE=memory`, então NADA lá toca as
@@ -478,7 +479,7 @@ async function seedScenario(ctx: BootstrapContext): Promise<Scenario> {
       { componentKey: "avarias", type: "damage_map", label: "Avarias", required: false, config: {}, validationRules: {}, visibilityRules: {} },
     ],
   });
-  const published = await repo.publishTemplate(tenant.id, template.id, user.id);
+  const published = await repo.publishTemplate(tenant.id, template.id, user.id, undefined, regraSemEfeito());
   assert.ok(published, "o modelo semeado precisa publicar");
 
   const byKey = new Map(published!.components.map((component) => [component.componentKey, component.id]));
@@ -561,6 +562,7 @@ async function teardown(
       // teardown estoura em `cloud_usage_events_tenant_id_fkey` ao apagar a organizacao.
       await tx.cloudUsageEvent.deleteMany({ where: { tenant_id: tenantId } });
       await tx.checklistTemplateComponent.deleteMany({ where: { tenant_id: tenantId } });
+      await tx.checklistApplicabilityRule.deleteMany({ where: { tenant_id: tenantId } });
       await tx.checklistTemplate.deleteMany({ where: { tenant_id: tenantId } });
       await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
       await tx.user.deleteMany({ where: { tenant_id: tenantId } });

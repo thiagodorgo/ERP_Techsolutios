@@ -10,6 +10,7 @@ import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.j
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 // B-LEG-M03-03e-a/b — T-E08/T-E09/T-E18/T-EB-PAT (parte em Prisma real, sob papel efêmero NOSUPERUSER NOBYPASSRLS,
 // com JWT real e RBAC do banco). A leitura não escreve nada e os erros da entrada não gravam: o instantâneo do banco
@@ -169,6 +170,7 @@ async function setup(): Promise<Deps> {
 
     const marca = randomUUID().slice(0, 8);
     const tenant = await admin.tenant.create({ data: { name: `E18 ${marca}`, slug: `e18-${marca}`, modules: ["patios"] } });
+    await seedVehicleType(admin, tenant.id);
     tenants.push(tenant.id);
     const owner = await admin.user.create({ data: { tenant_id: tenant.id, name: "E18", email: `e18-${marca}@example.com` } });
     // Papel e concessões da própria organização: banco só migrado (job sem seed) não tem o papel de sistema, e o que
@@ -199,7 +201,7 @@ async function setup(): Promise<Deps> {
       data: { tenant_id: tenant.id, user_id: yardReader.id, scope_type: "YARD", yard_id: yard.id, created_by: owner.id, updated_by: owner.id },
     });
     const impound = new ImpoundService(new impoundRepoModule.RlsPrismaImpoundRepository(admin));
-    const processo = await impound.create({ tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] } as never, {
+    const processo = await impound.create({ tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] } as never, withSeededVehicleType({ tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] }, {
       profile_id: profile.id,
       origin_authority: "Autoridade solicitante",
       vehicle_unidentified: true,
@@ -209,9 +211,9 @@ async function setup(): Promise<Deps> {
       vehicle_color: "Prata",
       removal_document_number: "REM-E18",
       yard_id: yard.id,
-    });
+    }));
     await admin.jurisdictionProfile.update({ where: { id: profile.id }, data: { entry_composition_required: false } });
-    const processoSemExigencia = await impound.create({ tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] } as never, {
+    const processoSemExigencia = await impound.create({ tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] } as never, withSeededVehicleType({ tenantId: tenant.id, userId: owner.id, roles: ["tenant_admin"], permissions: ["impound:read", "impound:create"] }, {
       profile_id: profile.id,
       origin_authority: "Autoridade solicitante",
       vehicle_unidentified: true,
@@ -221,7 +223,7 @@ async function setup(): Promise<Deps> {
       vehicle_color: "Branco",
       removal_document_number: "REM-E18-Y",
       yard_id: otherYard.id,
-    });
+    }));
     const tenantB = await admin.tenant.create({ data: { name: `E18 B ${marca}`, slug: `e18-b-${marca}`, modules: ["patios"] } });
     tenants.push(tenantB.id);
     const profileB = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantB.id, name: `Perfil B ${marca}`, scope: "PUBLIC_AGREEMENT" } });

@@ -71,6 +71,8 @@ export type LegacyM02MediaCounterInput = {
   /** Coluna-contadora do legado (ex.: ve_qnt_foto_docto); prefixo das colunas de posição do grupo. */
   readonly column: string;
   readonly declared: number;
+  /** Custódia declarada para o contador; sem ela, a observação herda a custódia da primeira peça da origem. */
+  readonly custody?: LegacyM02MediaCustody;
 };
 
 /** Porta da cópia privada do M14: bytes por referência opaca; null = arquivo ausente. */
@@ -105,10 +107,20 @@ export type LegacyM02MediaCounters = {
   readonly held: number;
 };
 
+export type LegacyM02MediaCounterObservation = {
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly column: string;
+  readonly declared: number;
+  readonly found: number;
+  readonly custody: LegacyM02MediaCustody | null;
+};
+
 export type LegacyM02MediaPlan = {
   readonly pieces: readonly PlannedLegacyM02MediaPiece[];
   readonly issues: readonly LegacyImportIssueDraft[];
   readonly counters: LegacyM02MediaCounters;
+  readonly counterObservations: readonly LegacyM02MediaCounterObservation[];
 };
 
 export type LegacyM02MediaPlanInput = {
@@ -207,6 +219,14 @@ export async function planLegacyM02Media(input: LegacyM02MediaPlanInput): Promis
   }
 
   const pieces: PlannedLegacyM02MediaPiece[] = [];
+
+  // Devolve a custódia da primeira peça da mesma origem, ou null. Fechamento sobre `pieces` para manter
+  // a âncora literal da M44 (chamada com dois argumentos).
+  function custodyOfOrigin(sourceTable: string, sourceKey: string): LegacyM02MediaCustody | null {
+    const piece = pieces.find((candidate) => candidate.sourceTable === sourceTable && candidate.sourceKey === sourceKey);
+    return piece === undefined ? null : piece.custody;
+  }
+
   const issueReasons = new Map<string, { readonly draft: Omit<LegacyImportIssueDraft, "reason">; readonly reasons: string[] }>();
   const addIssue = (piece: LegacyM02MediaPieceInput, issueClass: string): void => {
     const sourceKeyRef = legacyIssueKeyRef(input.sourceSystem, piece.sourceTable, piece.sourceKey);
@@ -243,6 +263,7 @@ export async function planLegacyM02Media(input: LegacyM02MediaPlanInput): Promis
   }
 
   // Contador legado × arquivo físico: divergência vira pendência; o contador nunca vira prova.
+  const counterObservations: LegacyM02MediaCounterObservation[] = [];
   for (const counter of input.counters ?? []) {
     assertNonBlank(counter.column, "counter_column");
     if (!Number.isSafeInteger(counter.declared) || counter.declared < 0) {
@@ -255,6 +276,7 @@ export async function planLegacyM02Media(input: LegacyM02MediaPlanInput): Promis
         piece.sourceColumn.startsWith(counter.column) &&
         piece.bytes !== null,
     ).length;
+    counterObservations.push({ sourceTable: counter.sourceTable, sourceKey: counter.sourceKey, column: counter.column, declared: counter.declared, found: physical, custody: counter.custody ?? custodyOfOrigin(counter.sourceTable, counter.sourceKey) });
     if (physical !== counter.declared) {
       const sourceKeyRef = legacyIssueKeyRef(input.sourceSystem, counter.sourceTable, counter.sourceKey);
       const key = `${counter.sourceTable}\n${sourceKeyRef}\nMISSING_MEDIA`;
@@ -275,5 +297,5 @@ export async function planLegacyM02Media(input: LegacyM02MediaPlanInput): Promis
   const stored = pieces.filter((piece) => piece.status === "stored").length;
   const absent = pieces.filter((piece) => piece.status === "missing").length;
   const held = pieces.filter((piece) => piece.status === "scan_failed" || piece.status === "quarantine").length;
-  return { pieces, issues, counters: { total: pieces.length, stored, absent, held } };
+  return { pieces, issues, counters: { total: pieces.length, stored, absent, held }, counterObservations };
 }

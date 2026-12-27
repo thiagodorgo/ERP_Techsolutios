@@ -354,6 +354,8 @@ export function adaptNotificationLetter(response: unknown): NotificationLetter |
   const footer = asRecord(issuer.footer);
   const buyer = asRecord(data.buyer);
   const restricted = data.restricted === true;
+  const authoritySeal = asRecord(asRecord(data.marks)?.authoritySeal);
+  const attachmentId = text(authoritySeal?.attachmentId);
   return {
     deliveryMode: "MANUAL",
     source: data.source === "dispatch" ? "dispatch" : "preview",
@@ -374,7 +376,10 @@ export function adaptNotificationLetter(response: unknown): NotificationLetter |
       branchEmail: text(issuer.branchEmail),
       footer: { address: text(footer?.address) ?? "", phone: text(footer?.phone) ?? "", email: text(footer?.email) ?? "" },
     },
-    marks: { primaryLogoAvailable: asRecord(data.marks)?.primaryLogoAvailable === true },
+    marks: {
+      primaryLogoAvailable: asRecord(data.marks)?.primaryLogoAvailable === true,
+      ...(attachmentId ? { authoritySeal: { attachmentId, roleTitle: text(authoritySeal?.roleTitle) } } : {}),
+    },
   };
 }
 

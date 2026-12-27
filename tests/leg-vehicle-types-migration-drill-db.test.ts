@@ -85,6 +85,7 @@ if (!connectionString) {
     skip: "Defina DATABASE_URL para executar o drill das migrações de tipos de veículo.",
   });
 } else {
+  // A chave única da criação virou parcial (só tipo ativo) na 20261229240000_vehicle_type_active_unique.
   test(`${TABLE_MIGRATION}: tabela, RLS FORCE, política por tenant, chave única por nome e FK`, async () => {
     const db = await getPrisma();
     const catalog = (await db.$queryRawUnsafe(`
@@ -95,7 +96,7 @@ if (!connectionString) {
           WHERE n.nspname = 'public' AND c.relname = '${TABLE}' AND c.relrowsecurity AND c.relforcerowsecurity) AS forced,
         (SELECT count(*)::int FROM pg_policies WHERE tablename = '${TABLE}'
           AND qual LIKE '%app.current_tenant_id%' AND with_check LIKE '%app.current_tenant_id%') AS policies,
-        (SELECT count(*)::int FROM pg_indexes WHERE tablename = '${TABLE}' AND indexname = '${TABLE}_tenant_id_name_key') AS unique_name,
+        (SELECT count(*)::int FROM pg_indexes WHERE tablename = '${TABLE}' AND indexname = '${TABLE}_tenant_name_active_unique') AS unique_name,
         (SELECT count(*)::int FROM pg_constraint WHERE conname = '${TABLE}_tenant_id_fkey' AND contype = 'f') AS fk_tenant
     `)) as Array<{ tables: number; forced: number; policies: number; unique_name: number; fk_tenant: number }>;
     assert.deepEqual(catalog[0], { tables: 1, forced: 1, policies: 1, unique_name: 1, fk_tenant: 1 });

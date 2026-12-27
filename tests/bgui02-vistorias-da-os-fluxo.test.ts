@@ -6,6 +6,7 @@ import test from "node:test";
 import { buildChecklistAdjustmentBody, type ChecklistChange } from "../frontend/src/modules/work-orders/work-order-checklists.model.js";
 import type { WorkOrderChecklistLink } from "../frontend/src/modules/work-orders/work-orders.types.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-GUI-02 — o caminho inteiro, no servidor, com o corpo que a TELA monta (o `buildChecklistAdjustmentBody` real do front,
 // como `b-san3-25-corpo-do-faturamento.test.ts` faz com o corpo do faturamento). App inteiro em memória
@@ -251,7 +252,7 @@ async function publishTemplate(baseUrl: string, seed: SeedData, name: string): P
   const publish = await req(baseUrl, `/api/v1/tenant/checklists/${id}/publish`, {
     method: "POST",
     headers: headers(seed, "tenant_admin"),
-    body: { expectedUpdatedAt: current.body.data.updatedAt },
+    body: { expectedUpdatedAt: current.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(publish.status, 200, JSON.stringify(publish.body));
   return id;

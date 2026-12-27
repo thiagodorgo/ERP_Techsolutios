@@ -329,7 +329,7 @@ test("T-LG-04: rejeição não grava — versão errada 409 · corpo 400 · sem 
 });
 
 // ── T-LG-05 ──────────────────────────────────────────────────────────────────────────────────────────────────
-test("T-LG-05: censo das 19 rotas de negócio = 403 sem aceite vigente · régua 401/401/401/pass", async () => {
+test("T-LG-05: censo das 20 rotas de negócio = 403 sem aceite vigente · régua 401/401/401/pass", async () => {
   const { repo, service } = buildHarness();
   const id = await seedCredential(repo, { username: "censo.notice", password: "senha-ok-1234" });
 
@@ -343,7 +343,7 @@ test("T-LG-05: censo das 19 rotas de negócio = 403 sem aceite vigente · régua
       .filter(([method, on]) => on && method !== "_all")
       .map(([method]) => ({ method: method.toUpperCase(), path: layer.route!.path }));
   });
-  assert.equal(business.length, 19, "19 rotas de negócio reordenadas DEPOIS do gate");
+  assert.equal(business.length, 20, "20 rotas de negócio reordenadas DEPOIS do gate");
 
   await withApp(service, async (baseUrl) => {
     const token = await signAuthoritySession({ credentialId: id }, { secret: AUTHORITY_SECRET });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-SAN3-14, Emenda 3 (E3.1) — A TRAVA DA ENTREGA TAMBÉM NA RELEITURA DO CAS.
 //
@@ -60,7 +61,7 @@ async function montar() {
       { type: "observation", label: "Observações do guincheiro", required: false, config: {}, validationRules: {}, visibilityRules: {} },
     ],
   });
-  await checklistService.publishTemplate(atorChecklist, template.id);
+  await checklistService.publishTemplate(atorChecklist, template.id, undefined, regraSemEfeito());
 
   /** O arnês muda a situação direto no repositório; `on_site` vai pela porta da base (veredito `office`). */
   const situacaoDoArnes = async (workOrderId: string, status: string): Promise<void> => {

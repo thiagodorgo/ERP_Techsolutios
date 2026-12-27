@@ -17,6 +17,7 @@ import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impou
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
 
 const REGISTRO = JSON.parse(readFileSync(new URL("../config/requisitos-de-criacao.json", import.meta.url), "utf8"));
@@ -113,7 +114,11 @@ const pessoa = () => {
 };
 const filial = () =>
   cria("/branches", { name: `Filial ${n()}`, code: `F-${n()}`, cnpj: "11222333000181", postalCode: "01000000", street: "Rua Um", city: "Cidade", state: "SP" });
-const patio = async (branch?: string) => cria("/yards", { name: `Pátio ${n()}`, address: "Rua Um, 1", branch_id: branch ?? (await filial()) });
+const corpoDoPatio = async (branch?: string) => ({
+  name: `Pátio ${n()}`, address: "Rua Um, 1", branch_id: branch ?? (await filial()), yard_group_id: await cria("/yard-groups", { name: `Grupo ${n()}` }),
+  financial_account_id: await conta(), city_ibge_code: "3550308", zip_code: "01001000", timezone: "America/Sao_Paulo",
+});
+const patio = async (branch?: string) => cria("/yards", await corpoDoPatio(branch));
 const area = async () => cria(`/yards/${await patio()}/areas`, { name: `Área ${n()}`, code: `A${n()}`, kind: "BLOCK" });
 
 const uuid = () => randomUUID();
@@ -138,7 +143,7 @@ const filialDoPrestador = async () => {
 };
 const prestador = async () => cria("/suppliers", { name: `Prestador ${n()}`, document: cnpj(), phone: "11999990000", accessScopes: [{ type: "BRANCH", resourceId: await filialDoPrestador() }] });
 const tabela = () => cria("/price-tables", { name: `Tabela ${n()}`, currency: "BRL", valid_from: "2027-01-01", valid_to: "2027-12-31", scope: "PRIVATE_CONTRACT" });
-const servico = () => cria("/service-catalog", { name: `Serviço ${n()}`, category: "towing", service_type: "tow" });
+const servico = () => cria("/service-catalog", { name: `Serviço ${n()}`, category: "towing", service_type: "tow", pricing_mode: "on_estimate", is_vehicle_service: false });
 const empresaParte = () => cria("/parties", { kind: "COMPANY", document_type: "CNPJ", display_name: `Empresa ${n()}`, document: cnpj(), contacts: [{ kind: "PHONE", source: "OPERATOR", phone: "11999990000" }] });
 const conta = () => cria("/financial-accounts", { name: `Conta ${n()}`, kind: "cash" });
 
@@ -176,8 +181,8 @@ const CASOS: Record<string, Caso> = {
     campos: { company_document: ["cnpj"], address: ["street", "number", "district", "city", "state", "postalCode"] },
   },
   yard: {
-    monta: async () => ({ rota: "/yards", corpo: { name: `Pátio ${n()}`, address: "Rua Um, 1", branch_id: await filial() } }),
-    campos: { branch_id: ["branch_id"], yard_group_id: [], financial_account_id: [] },
+    monta: async () => ({ rota: "/yards", corpo: await corpoDoPatio() }),
+    campos: Object.fromEntries(["branch_id", "yard_group_id", "financial_account_id", "city_ibge_code", "zip_code", "timezone"].map((campo) => [campo, [campo]])),
   },
   yardGroup: {
     monta: async () => ({ rota: "/yard-groups", corpo: { name: `Grupo ${n()}` } }),
@@ -252,17 +257,29 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({ rota: "/letter-cadastros/signatories", corpo: { branch_id: await filial(), authority_unit_id: await unidade(), signatory_role: "AUTHORITY", full_name: "Nome", position: "Cargo", valid_from: "2027-01-01", valid_until: "2027-12-31" } }),
     campos: { authority_unit_id: ["authority_unit_id"] },
   },
+  expensePolicy: {
+    monta: async () => ({ rota: "/expense-policies", corpo: { name: "Política", limits: { fuel: 100 } } }),
+    campos: { name: ["name"], policy_terms: ["limits"] },
+  },
+  expenseReport: {
+    monta: async () => ({ rota: "/expense-reports", corpo: { period_start: "2026-06-01", period_end: "2026-06-30", origin: "campo", cost_center: "Operação" } }),
+    campos: { period_start: ["period_start"], period_end: ["period_end"], origin: ["origin"], cost_center: ["cost_center"] },
+  },
+  scheduledNotification: {
+    monta: async () => ({ rota: "/notifications/scheduled", corpo: { title: "Prazo", message: "Verificar", notify_at: "2999-01-01T09:00", visibility: "private" } }),
+    campos: { title: ["title"], message: ["message"], notify_at: ["notify_at"], visibility: ["visibility"] },
+  },
   officialAuthoritySeal: {
-    monta: async () => ({ rota: "/letter-cadastros/authority-seals", corpo: { branch_id: await filial(), authority_unit_id: await unidade(), authorized_from: "2027-01-01" } }),
-    campos: { branch_id: ["branch_id"], authority_unit_id: ["authority_unit_id"] },
+    monta: async () => ({ rota: "/letter-cadastros/authority-seals", corpo: { branch_id: await filial(), authority_unit_id: await unidade(), role_title: "Autoridade", authorized_from: "2027-01-01" } }),
+    campos: { branch_id: ["branch_id"], authority_unit_id: ["authority_unit_id"], role_title: ["role_title"], authorized_from: ["authorized_from"] },
   },
   vehicleType: {
     monta: async () => ({ rota: "/vehicle-types", corpo: { name: `Tipo ${n()}`, category: "CAR" } }),
-    campos: { name: ["name"] },
+    campos: { name: ["name"], category: ["category"] },
   },
   serviceCatalog: {
-    monta: async () => ({ rota: "/service-catalog", corpo: { name: `Serviço ${n()}`, category: "towing", service_type: "tow" } }),
-    campos: { category: ["category"], type: ["service_type"] },
+    monta: async () => ({ rota: "/service-catalog", corpo: { name: `Serviço ${n()}`, category: "towing", service_type: "tow", pricing_mode: "on_estimate", is_vehicle_service: false } }),
+    campos: { category: ["category"], type: ["service_type"], pricing_mode: ["pricing_mode"], is_vehicle_service: ["is_vehicle_service"] },
   },
   priceTable: {
     monta: async () => ({ rota: "/price-tables", corpo: { name: `Tabela ${n()}`, currency: "BRL", valid_from: "2027-01-01", valid_to: "2027-12-31", scope: "PRIVATE_CONTRACT" } }),
@@ -277,16 +294,16 @@ const CASOS: Record<string, Caso> = {
     campos: { sheet_id: "no-endereco" },
   },
   tariff: {
-    monta: async () => ({ rota: "/tariffs", corpo: { priceTableId: await tabela(), serviceCatalogId: await servico(), unitPrice: 10, currency: "BRL", origin: "manual", name: `Tarifa ${n()}`, validFrom: "2027-01-01", validTo: "2027-12-31" } }),
-    campos: { service_catalog_id: ["serviceCatalogId"], validity: ["validFrom", "validTo"] },
+    monta: async () => ({ rota: "/tariffs", corpo: { priceTableId: await tabela(), serviceCatalogId: await servico(), unitPrice: 10, currency: "BRL", origin: "manual", name: `Tarifa ${n()}`, billingMode: "UNIT", validFrom: "2027-01-01", validTo: "2027-12-31" } }),
+    campos: { price_table_id: ["priceTableId"], billing_mode: ["billingMode"], valid_from: ["validFrom"], service_scope: ["serviceCatalogId"] },
   },
   tag: { monta: async () => ({ rota: "/tags", corpo: { name: `Marca ${n()}` } }), campos: { name: ["name"] } },
   faqItem: {
-    monta: async () => ({ rota: "/faq", corpo: { topic: "Assunto", subject: `Título ${n()}`, answer: "Resposta" } }),
-    campos: { name: [] },
+    monta: async () => ({ rota: "/faq", corpo: { topic: `Assunto ${n()}`, subject: `Título ${n()}`, answer: "Resposta" } }),
+    campos: { topic: ["topic"], subject: ["subject"], answer: ["answer"] },
   },
   poi: { monta: async () => ({ rota: "/pois", corpo: { name: `Ponto ${n()}`, latitude: -23.5, longitude: -46.6 } }), campos: { name: ["name"] } },
-  holidayDate: { monta: async () => ({ rota: "/holidays", corpo: { name: `Feriado ${n()}`, month: 1 + (sequencia % 12), day: 1 + (sequencia % 27) } }), campos: { name: ["name"] } },
+  holidayDate: { monta: async () => ({ rota: "/holidays", corpo: { name: `Feriado ${n()}`, month: 1 + (sequencia % 12), day: 1 + (sequencia % 27) } }), campos: { name: ["name"], month: ["month"], day: ["day"] } },
   documentType: { monta: async () => ({ rota: "/document-types", corpo: { name: `Documento ${n()}`, paymentMethod: "pix", shortName: String.fromCharCode(65 + (sequencia % 26), 65 + (Math.floor(sequencia / 26) % 26)) } }), campos: { name: ["name"] } },
   financialAccount: {
     monta: async () => ({ rota: "/financial-accounts", corpo: { name: `Banco ${n()}`, kind: "bank", bankName: "001", agency: "1234", accountNumber: `${n()}` } }),
@@ -343,6 +360,15 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({ rota: "/inventory-items", corpo: { sku: `SKU-${n()}`, name: `Item ${n()}`, unit: "un", purchasePrice: 10, salePrice: 12 } }),
     campos: { price: ["purchasePrice", "salePrice"] },
   },
+  auctionRoundEdict: {
+    monta: async () => {
+      const repo = getMemoryImpoundRepositoryForTests();
+      const process = await repo.openFromRemovalAtomic({ tenantId, serviceOrderId: uuid(), profileId: uuid(), originAuthority: "Autoridade", unidentifiedReason: "Sem placa", completedAt: new Date(), actorId: undefined });
+      await repo.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "ACTIVE_CUSTODY", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: new Date(), actorId: undefined } });
+      return { rota: `/impound-processes/${process.id}/auction/edicts`, corpo: { round_number: 1, edict_reference: "EDITAL-1", classification: "CONSERVED", published_at: "2026-01-01", business_days: 15 } };
+    },
+    campos: { classification: ["classification"], published_at: ["published_at"], business_days: ["business_days"] },
+  },
   auctionEdict: {
     monta: async () => ({ rota: "/auction-events", corpo: { client_action_id: uuid(), name: `Leilão ${n()}`, auction_on: "2027-02-01", branch_id: await filial(), edict_on: "2027-01-10" } }),
     campos: { branch_id: ["branch_id"], edict_date: ["edict_on"] },
@@ -357,6 +383,25 @@ const CASOS: Record<string, Caso> = {
     },
     // O número do lote não é recebido pela rota.
     campos: { event_id: "no-endereco", number: [], classification: ["classification"] },
+  },
+  impoundProcess: {
+    monta: async () => ({
+      rota: "/impound-processes",
+      corpo: {
+        profile_id: uuid(), origin_authority: "Autoridade", vehicle_plate: placa(), vehicle_brand: "Fabricante", vehicle_model: "Modelo", vehicle_color: "Cor",
+        removal_document_number: `REM-${n()}`, yard_id: await patio(), vehicle_type_id: await cria("/vehicle-types", { name: `Tipo ${n()}`, category: "CAR" }),
+      },
+    }),
+    campos: { vehicle_type_id: ["vehicle_type_id"] },
+  },
+  checklistApplicabilityRule: {
+    monta: async () => {
+      const modelo = await post({ rota: "/tenant/checklists", corpo: { name: `Checklist ${n()}`, type: "custom", components: [{ type: "vehicle_selector", label: "Campo" }] } });
+      const publicado = await post({ rota: `/tenant/checklists/${modelo.data.id}/publish`, corpo: { expectedUpdatedAt: modelo.data.updatedAt, applicability: regraSemEfeito() } });
+      assert.equal(publicado.status, 200, publicado.texto);
+      return { rota: "/tenant/checklists/applicability", corpo: { templateId: modelo.data.id, role: "custody_yard", vehicleInspectionType: "CAR", yardId: await patio() } };
+    },
+    campos: { template_id: ["templateId"], applicability_role: ["role"], vehicle_inspection_type: ["vehicleInspectionType"] },
   },
   checklistTemplate: { monta: async () => ({ rota: "/tenant/checklists", corpo: { name: `Checklist ${n()}`, type: "custom", components: [{ type: "vehicle_selector", label: "Campo" }] } }), campos: { name: ["name"] } },
   thirdPartyVehicleIdentity: {

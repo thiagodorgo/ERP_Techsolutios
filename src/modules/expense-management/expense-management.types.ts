@@ -48,6 +48,14 @@ export type ExpensePolicy = {
   readonly updatedAt: Date;
 };
 
+export type WriteExpensePolicyInput = {
+  readonly tenantId: string;
+  readonly previousId?: string;
+  readonly name: string;
+  readonly categoryRules: ExpenseJsonRecord;
+  readonly limits: ExpenseJsonRecord;
+};
+
 export type ExpenseCategory = {
   readonly key: string;
   readonly label: string;
@@ -156,6 +164,7 @@ export type ListResult<T> = {
 
 export type ListExpenseReportsInput = {
   readonly tenantId: string;
+  readonly missingCostCenter?: boolean;
   readonly employeeUserId?: string;
   readonly status?: ExpenseReportStatus;
   readonly limit: number;
@@ -263,6 +272,7 @@ export class ExpenseManagementError extends Error {
     readonly code: string,
     readonly reason: string,
     message: string,
+    readonly field?: string,
   ) {
     super(message);
     this.name = "ExpenseManagementError";

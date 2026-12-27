@@ -7,6 +7,7 @@
 //   - credencial do emissor dentro de `df_json` é removida antes da gravação (`CREDENTIAL_REMOVED`, info);
 //   - `tabela_servicos` (0 linhas) é estrutura preservada; `unid_fed.uf_aliqinterna` fica no histórico, sem regra ativa;
 //   - empresa antiga (`df_empresa`) é FILIAL da organização do lote (D-M02-7), nunca o contexto da organização.
+import { LEGACY_CARD_POLICY, screenLegacyFiscalArchiveInput } from "../card-sanitizer.js";
 import type { LegacyImportBatch } from "@prisma/client";
 
 import type { LegacyColumnDestination, LegacyColumnPlan } from "../legacy-column-plan.js";
@@ -286,12 +287,13 @@ export class LegacyFiscalArchiveRunner {
 
   async run(input: RunLegacyFiscalArchiveInput): Promise<LegacyFiscalArchiveLoadResult> {
     assertAuthorizedTenant(input.tenantId);
-    assertFiscalManifest(input.tables, input.manifest);
-    await assertAndClaimLegacyImportBranch(this.repository, input.tenantId, input.sourceOrganizationMap);
-    let batch = input.existingBatchId
-      ? await this.requireBatch(input.tenantId, input.existingBatchId)
-      : await this.repository.createBatch(input.tenantId, input);
-    if (input.existingBatchId && batch.source_organization_map_version !== (input.sourceOrganizationMapVersion ?? null)) {
+    const safeInput = screenLegacyFiscalArchiveInput(input, LEGACY_CARD_POLICY, FISCAL_KEY_COLUMNS);
+    assertFiscalManifest(safeInput.tables, safeInput.manifest);
+    await assertAndClaimLegacyImportBranch(this.repository, safeInput.tenantId, safeInput.sourceOrganizationMap);
+    let batch = safeInput.existingBatchId
+      ? await this.requireBatch(safeInput.tenantId, safeInput.existingBatchId)
+      : await this.repository.createBatch(safeInput.tenantId, safeInput);
+    if (safeInput.existingBatchId && batch.source_organization_map_version !== (safeInput.sourceOrganizationMapVersion ?? null)) {
       throw new Error("legacy_import_checkpoint_identity_mismatch:source_organization_map_version");
     }
     const checkpoint = checkpointIndex(batch.checkpoint);
@@ -300,11 +302,11 @@ export class LegacyFiscalArchiveRunner {
     const fiscal: MutableLegacyFiscalReconciliationRow[] = [];
     const plan = compileLegacyFiscalColumnPlan();
 
-    for (let tableIndex = checkpoint; tableIndex < input.tables.length; tableIndex += 1) {
-      const table = input.tables[tableIndex]!;
-      requireOrganizationMap(input, table);
+    for (let tableIndex = checkpoint; tableIndex < safeInput.tables.length; tableIndex += 1) {
+      const table = safeInput.tables[tableIndex]!;
+      requireOrganizationMap(safeInput, table);
       const columns = plan.filter((column) => column.table === table.name);
-      const map = input.sourceOrganizationMap ?? {};
+      const map = safeInput.sourceOrganizationMap ?? {};
       const sourceKeys: string[] = [];
       const preservedKeys: string[] = [];
       const heldKeys: string[] = [];
@@ -312,7 +314,7 @@ export class LegacyFiscalArchiveRunner {
       const transformed = table.rows.map((row) => {
         const branchId = resolveBranchId(row, map);
         if (table.name === LEGACY_FISCAL_DOCUMENT_TABLE) {
-          const item = transformLegacyFiscalDocumentRow(row, input.sourceSystem);
+          const item = transformLegacyFiscalDocumentRow(row, safeInput.sourceSystem);
           const record = { ...item.record, branchId };
           sourceKeys.push(record.sourceKey);
           (item.held ? heldKeys : preservedKeys).push(record.sourceKey);
@@ -328,7 +330,7 @@ export class LegacyFiscalArchiveRunner {
           return { record, issues: item.issues };
         }
         const item = transformLegacyRow({
-          sourceSystem: input.sourceSystem,
+          sourceSystem: safeInput.sourceSystem,
           table: table.name,
           keyColumns: FISCAL_KEY_COLUMNS[table.name],
           businessDateColumn: FISCAL_BUSINESS_DATE_COLUMN[table.name],
@@ -347,8 +349,8 @@ export class LegacyFiscalArchiveRunner {
         rowsHeld: counters.rowsHeld + held,
         rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
       };
-      const committed = await this.repository.commitTable(input.tenantId, {
-        ...input,
+      const committed = await this.repository.commitTable(safeInput.tenantId, {
+        ...safeInput,
         batchId: batch.id,
         table: table.name,
         nextTableIndex: tableIndex + 1,
@@ -366,12 +368,12 @@ export class LegacyFiscalArchiveRunner {
     }
 
     reconcileLegacyImportCounters(counters);
-    if (await this.repository.countOpenBlockingIssues(input.tenantId, batch.id)) {
+    if (await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id)) {
       throw new Error("legacy_import_blocking_issues_open");
     }
-    const done = await this.repository.resumeBatch(input.tenantId, batch.id, {
-      ...input,
-      checkpoint: { nextTableIndex: input.tables.length, complete: true },
+    const done = await this.repository.resumeBatch(safeInput.tenantId, batch.id, {
+      ...safeInput,
+      checkpoint: { nextTableIndex: safeInput.tables.length, complete: true },
       counters,
       state: "done",
       finishedAt: new Date(),

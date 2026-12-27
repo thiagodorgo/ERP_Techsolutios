@@ -34,6 +34,9 @@ function reset() {
   return { pt: createMemoryPriceTableService(), tariff: createMemoryTariffService() };
 }
 
+// F15: tarifa só nasce com modo de cobrança e data de início; o início remoto deixa valer só a janela que cada teste escreve.
+const EXIGENCIAS_DA_TARIFA = { billing_mode: "UNIT", valid_from: "2000-01-01T00:00:00Z" } as const;
+
 type SeedOpts = {
   readonly scope?: typeof PUBLIC | typeof PRIVATE;
   readonly category?: string;
@@ -60,12 +63,13 @@ async function seed(
     valid_to: opts.validTo,
   });
   await tariff.create(ctx, {
+    ...EXIGENCIAS_DA_TARIFA,
     price_table_id: table.id,
     service_catalog_id: opts.serviceCatalogId,
     customer_id: opts.customerId,
     unit_price: opts.unitPrice ?? 100,
     origin: "manual",
-    valid_from: opts.tariffValidFrom,
+    ...(opts.tariffValidFrom ? { valid_from: opts.tariffValidFrom } : {}),
     valid_to: opts.tariffValidTo,
   });
   await pt.update(ctx, table.id, { status: "published" });
@@ -178,7 +182,7 @@ test("resolveTariff: só tabelas PUBLICADAS entram (rascunho é ignorado)", asyn
   const ctx = actor();
   const service = randomUUID();
   const draft = await pt.create(ctx, { name: `T-${randomUUID()}` });
-  await tariff.create(ctx, { price_table_id: draft.id, service_catalog_id: service, unit_price: 999, origin: "manual" });
+  await tariff.create(ctx, { ...EXIGENCIAS_DA_TARIFA, price_table_id: draft.id, service_catalog_id: service, unit_price: 999, origin: "manual" });
   // NÃO publica.
 
   const resolve = createMemoryResolveTariff();
@@ -241,7 +245,7 @@ test("RN-TAR-01: publicar 2ª tabela mesmo bucket + janela sobreposta + serviço
   await seed(pt, tariff, ctx, { scope: PUBLIC, category: "CAR", serviceCatalogId: service, validFrom: "2026-01-01T00:00:00Z", validTo: "2026-12-31T00:00:00Z" });
 
   const clash = await pt.create(ctx, { name: `T-${randomUUID()}`, scope: PUBLIC, vehicle_category: "CAR", valid_from: "2026-06-01T00:00:00Z", valid_to: "2027-06-01T00:00:00Z" });
-  await tariff.create(ctx, { price_table_id: clash.id, service_catalog_id: service, unit_price: 200, origin: "manual" });
+  await tariff.create(ctx, { ...EXIGENCIAS_DA_TARIFA, price_table_id: clash.id, service_catalog_id: service, unit_price: 200, origin: "manual" });
 
   await assert.rejects(
     () => pt.update(ctx, clash.id, { status: "published" }),
@@ -283,7 +287,7 @@ test("RN-TAR-01: legado (NULL,NULL) — duas tabelas curinga overlap + serviço 
   await seed(pt, tariff, ctx, { serviceCatalogId: service, validFrom: "2026-01-01T00:00:00Z", validTo: "2026-12-31T00:00:00Z" });
 
   const clash = await pt.create(ctx, { name: `T-${randomUUID()}`, valid_from: "2026-03-01T00:00:00Z", valid_to: "2026-09-01T00:00:00Z" });
-  await tariff.create(ctx, { price_table_id: clash.id, service_catalog_id: service, unit_price: 5, origin: "manual" });
+  await tariff.create(ctx, { ...EXIGENCIAS_DA_TARIFA, price_table_id: clash.id, service_catalog_id: service, unit_price: 5, origin: "manual" });
   await assert.rejects(
     () => pt.update(ctx, clash.id, { status: "published" }),
     (e: unknown) => e instanceof PriceTableError && e.statusCode === 409 && e.code === "TARIFF_OVERLAP",
@@ -307,7 +311,7 @@ test("RN-TAR-01 (property): overlap ⇔ janelas se cruzam no mesmo bucket+servi�
 
     await seed(pt, tariff, ctx, { scope: PUBLIC, category: "CAR", serviceCatalogId: service, validFrom: iso(aFrom), validTo: iso(aTo) });
     const second = await pt.create(ctx, { name: `T-${randomUUID()}`, scope: PUBLIC, vehicle_category: "CAR", valid_from: iso(bFrom), valid_to: iso(bTo) });
-    await tariff.create(ctx, { price_table_id: second.id, service_catalog_id: service, unit_price: 7, origin: "manual" });
+    await tariff.create(ctx, { ...EXIGENCIAS_DA_TARIFA, price_table_id: second.id, service_catalog_id: service, unit_price: 7, origin: "manual" });
 
     const overlaps = aFrom <= bTo && bFrom <= aTo; // intervalos fechados.
     if (overlaps) {
@@ -334,7 +338,7 @@ test("RN-TAR-01 ponto (ii): inserir serviço numa tabela JÁ PUBLICADA que colid
 
   // Agora adiciona o serviço B na tabela T (JÁ PUBLICADA) → passa a compartilhar B com T' na janela sobreposta → 409.
   await assert.rejects(
-    () => tariff.create(ctx, { price_table_id: tableT, service_catalog_id: serviceB, unit_price: 15, origin: "manual" }),
+    () => tariff.create(ctx, { ...EXIGENCIAS_DA_TARIFA, price_table_id: tableT, service_catalog_id: serviceB, unit_price: 15, origin: "manual" }),
     (e: unknown) => (e as { statusCode?: number; code?: string }).statusCode === 409 && (e as { code?: string }).code === "TARIFF_OVERLAP",
   );
 });
@@ -346,7 +350,7 @@ test("RN-TAR-01 ponto (ii): inserir serviço numa tabela RASCUNHO nunca dispara 
   await seed(pt, tariff, ctx, { scope: PUBLIC, category: "CAR", serviceCatalogId: service, validFrom: "2026-01-01T00:00:00Z", validTo: "2026-12-31T00:00:00Z" });
   // Tabela em RASCUNHO no mesmo bucket/janela/serviço → adicionar tarifa NÃO trava (só a publicação travaria).
   const draft = await pt.create(ctx, { name: `T-${randomUUID()}`, scope: PUBLIC, vehicle_category: "CAR", valid_from: "2026-03-01T00:00:00Z", valid_to: "2026-09-01T00:00:00Z" });
-  const added = await tariff.create(ctx, { price_table_id: draft.id, service_catalog_id: service, unit_price: 9, origin: "manual" });
+  const added = await tariff.create(ctx, { ...EXIGENCIAS_DA_TARIFA, price_table_id: draft.id, service_catalog_id: service, unit_price: 9, origin: "manual" });
   assert.ok(added.id, "adding a tariff to a draft table never triggers RN-TAR-01");
 });
 
@@ -376,7 +380,7 @@ test("F2: editar a janela de uma tabela JÁ PUBLICADA para sobrepor outra do mes
   await seed(pt, tariff, ctx, { scope: PUBLIC, category: "CAR", serviceCatalogId: service, validFrom: "2026-01-01T00:00:00Z", validTo: "2026-06-30T00:00:00Z" });
   // B publica em janela DISJUNTA (ok).
   const b = await pt.create(ctx, { name: `T-${randomUUID()}`, scope: PUBLIC, vehicle_category: "CAR", valid_from: "2026-07-01T00:00:00Z", valid_to: "2026-12-31T00:00:00Z" });
-  await tariff.create(ctx, { price_table_id: b.id, service_catalog_id: service, unit_price: 20, origin: "manual" });
+  await tariff.create(ctx, { ...EXIGENCIAS_DA_TARIFA, price_table_id: b.id, service_catalog_id: service, unit_price: 20, origin: "manual" });
   const published = await pt.update(ctx, b.id, { status: "published" });
   assert.equal(published.status, "published", "disjoint window publishes");
   // Agora edita a janela de B (JÁ publicada) p/ retroagir a Jan → sobrepõe A → 409 (bypass fechado).
@@ -393,7 +397,7 @@ test("F2: editar a CATEGORIA de uma tabela publicada p/ colidir com outra do buc
   await seed(pt, tariff, ctx, { scope: PUBLIC, category: "CAR", serviceCatalogId: service, validFrom: "2026-01-01T00:00:00Z", validTo: "2026-12-31T00:00:00Z" });
   // B publica no bucket MOTO (não colide com CAR).
   const b = await pt.create(ctx, { name: `T-${randomUUID()}`, scope: PUBLIC, vehicle_category: "MOTORCYCLE", valid_from: "2026-01-01T00:00:00Z", valid_to: "2026-12-31T00:00:00Z" });
-  await tariff.create(ctx, { price_table_id: b.id, service_catalog_id: service, unit_price: 20, origin: "manual" });
+  await tariff.create(ctx, { ...EXIGENCIAS_DA_TARIFA, price_table_id: b.id, service_catalog_id: service, unit_price: 20, origin: "manual" });
   await pt.update(ctx, b.id, { status: "published" });
   // Muda a categoria de B para CAR (bucket de A) → colisão → 409.
   await assert.rejects(
@@ -453,7 +457,7 @@ test("F8: mesmo bucket + janela sobreposta, tarifas que diferem SÓ pelo cliente
   assert.ok(t2, "tables differing only by customer do not conflict");
   // MESMO cliente (custA) no mesmo bucket/janela → 409.
   const t3 = await pt.create(ctx, { name: `T-${randomUUID()}`, scope: PUBLIC, vehicle_category: "CAR", valid_from: "2026-03-01T00:00:00Z", valid_to: "2026-09-01T00:00:00Z" });
-  await tariff.create(ctx, { price_table_id: t3.id, service_catalog_id: service, customer_id: custA, unit_price: 5, origin: "manual" });
+  await tariff.create(ctx, { ...EXIGENCIAS_DA_TARIFA, price_table_id: t3.id, service_catalog_id: service, customer_id: custA, unit_price: 5, origin: "manual" });
   await assert.rejects(
     () => pt.update(ctx, t3.id, { status: "published" }),
     (e: unknown) => e instanceof PriceTableError && e.statusCode === 409 && e.code === "TARIFF_OVERLAP",

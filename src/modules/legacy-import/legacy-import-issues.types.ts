@@ -49,6 +49,14 @@ export const LEGACY_IMPORT_ISSUE_CODES = [
   "hold_missing_criteria",
   // B-PATIO-FILIAL-OBRIGATORIA F2 — filial do pátio divergente entra por último (migração 20261226040100_add_patio_filial_issue_codes).
   "PATIO_FILIAL_DIVERGENTE",
+  // B-LEG-M05-08b — espera da projeção das apresentações antigas (veiculos_apresentar) entra por último
+  // (migração 20261230120000_add_m05_presentation_issue_codes). M05_E07 já pertence ao perfil de repasse (F2).
+  "M05_E08",
+  "M05_E09",
+  "M05_E10",
+  "M05_E11",
+  "M05_E12",
+  "M05_E13",
 ] as const;
 export type LegacyImportIssueCode = (typeof LEGACY_IMPORT_ISSUE_CODES)[number];
 

@@ -40,6 +40,7 @@ const settle = async () => {
   }
 };
 
+const VEHICLE_TYPE = "55555555-5555-4555-8555-555555555555";
 const FIVE = ["legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"] as const;
 const [OPERATOR] = FIVE;
 const permissionsOf = (role: string) => [...(ROLE_PERMISSIONS as Record<string, readonly string[]>)[role]!];
@@ -70,7 +71,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (answer === "queda") throw new TypeError("Failed to fetch");
     return reply(answer.status, answer.body);
   }
-  if (path === "/impound-processes/entry-options") return reply(200, { data: { yards: [{ id: YARD, name: "Pátio Sintético" }], profiles: [{ id: PROFILE, name: "Convênio Sintético" }], vehicleTypes: [] } });
+  if (path === "/impound-processes/entry-options") return reply(200, { data: { yards: [{ id: YARD, name: "Pátio Sintético" }], profiles: [{ id: PROFILE, name: "Convênio Sintético" }], vehicleTypes: [{ id: VEHICLE_TYPE, name: "Automóvel" }] } });
   if (path === "/impound-processes/branch-options") return reply(200, { data: { sectors: [], uops: [], defaultBranchId: null, defaultUopId: null } });
   if (path === "/impound-processes/entry-charge-suggestion") return reply(200, { data: { items: [ITEM] } });
   if (path === "/impound-processes/entry-charge-preview" && permissionsOf(role).includes("charging:read")) {
@@ -106,7 +107,7 @@ function start(queue: Answer[], userId = ANA): void {
   sent = [];
   writeProcessDraft(processDraftKey(ORG, userId), {
     ...EMPTY_PROCESS_DRAFT, step: 2, plate: "ABC1D23", brand: "Fabricante", model: "Modelo", color: "Cor", profileId: PROFILE, yardId: YARD,
-    originAuthority: "Autoridade Municipal", removalDocumentNumber: "REM-0001",
+    originAuthority: "Autoridade Municipal", removalDocumentNumber: "REM-0001", vehicleTypeId: VEHICLE_TYPE,
   });
 }
 const button = (m: Mounted, label: string) => elements(m.container, (el) => el.localName === "button" && text(el).trim() === label)[0];

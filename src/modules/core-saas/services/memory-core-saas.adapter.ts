@@ -5,6 +5,9 @@ import type {
   AuthenticatedActor,
   CreateTenantInput,
   CreateUserInput,
+  FinancialAuditFilters,
+  FinancialAuditPage,
+  FinancialAuditQuery,
   GrantedUserAccess,
   GrantUserAccessInput,
   ListTenantOptions,
@@ -156,7 +159,11 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
     return this.registry.getAuditEventsForTenant(tenantId);
   }
 
-  async getFinancialAuditEvents(tenantId: string, query: import("../types/core-saas.types.js").FinancialAuditQuery): Promise<import("../types/core-saas.types.js").FinancialAuditPage> {
+  async listFinancialAuditActorIds(tenantId: string, filters: FinancialAuditFilters): Promise<readonly string[]> {
+    return this.registry.listFinancialAuditActorIds(tenantId, filters);
+  }
+
+  async getFinancialAuditEvents(tenantId: string, query: FinancialAuditQuery): Promise<FinancialAuditPage> {
     return this.registry.getFinancialAuditEvents(tenantId, query);
   }
 }

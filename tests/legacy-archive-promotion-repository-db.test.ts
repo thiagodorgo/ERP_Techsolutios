@@ -68,6 +68,7 @@ if (!connectionString) {
           await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
           await tx.$executeRawUnsafe(`DELETE FROM historical_links WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
           await tx.$executeRawUnsafe(`DELETE FROM historical_records WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
+          await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
           await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = ANY($1::uuid[])`, h.tenantIds);
           await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = ANY($1::uuid[])`, h.tenantIds);
@@ -78,6 +79,17 @@ if (!connectionString) {
       await h.roleA.drop();
       await h.admin.$disconnect();
     }
+  });
+
+  test("pátio de promoção existe somente na organização correta", async () => {
+    const h = await getHarness();
+    const a = await seedOrg(h, "yard-a");
+    const b = await seedOrg(h, "yard-b");
+    const yard = await h.admin.yard.create({ data: { tenant_id: b.tenantId, name: "Pátio sintético", address: "Endereço sintético" } });
+    const repo = new PrismaLegacyArchivePromotionRepository(h.admin);
+    assert.equal(await repo.yardExists(a.tenantId, randomUUID()), false);
+    assert.equal(await repo.yardExists(a.tenantId, yard.id), false);
+    assert.equal(await repo.yardExists(b.tenantId, yard.id), true);
   });
 
   test("B-LEG-M14-03P RD1: a 1ª promoção cria o vínculo histórico → processo", async () => {

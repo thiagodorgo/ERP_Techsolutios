@@ -33,7 +33,7 @@ export class PrismaHolidayRepository implements HolidayRepository {
       return mapHolidayRecord(record);
     } catch (error) {
       if (isUniqueViolation(error)) {
-        throw new HolidayError(409, "HOLIDAY_CONFLICT", "duplicate_month_day", "A holiday for this month/day already exists.");
+        throw new HolidayError(409, "HOLIDAY_CONFLICT", "holiday_exists", "Já existe feriado ativo nesta data e abrangência.");
       }
       throw error;
     }
@@ -71,7 +71,7 @@ export class PrismaHolidayRepository implements HolidayRepository {
       return updated[0] ? mapHolidayRecord(updated[0]) : undefined;
     } catch (error) {
       if (isUniqueViolation(error)) {
-        throw new HolidayError(409, "HOLIDAY_CONFLICT", "duplicate_month_day", "A holiday for this month/day already exists.");
+        throw new HolidayError(409, "HOLIDAY_CONFLICT", "holiday_exists", "Já existe feriado ativo nesta data e abrangência.");
       }
       throw error;
     }

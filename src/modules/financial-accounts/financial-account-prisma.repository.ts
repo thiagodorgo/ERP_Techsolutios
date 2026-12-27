@@ -110,6 +110,13 @@ export class PrismaFinancialAccountRepository implements FinancialAccountReposit
       FOR UPDATE
     `);
     if (!locked[0]) return undefined;
+    const activeYard = await this.client.yard.findFirst({
+      where: { tenant_id: tenantId, financial_account_id: financialAccountId, active: true },
+      select: { id: true },
+    });
+    if (activeYard) {
+      throw new FinancialAccountError(409, "ACCOUNT_IN_USE_BY_YARD", "account_in_use_by_yard", "A conta financeira está vinculada a um pátio ativo.");
+    }
     // Delete LÓGICO: só age em conta ATIVA (is_active=true no WHERE → re-delete casa 0 linhas → 404).
     const updated = await this.client.financialAccount.updateManyAndReturn({
       where: { tenant_id: tenantId, id: financialAccountId, is_active: true },

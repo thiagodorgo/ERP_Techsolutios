@@ -6,6 +6,7 @@ import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { abrirArnesDoGate, TODOS_OS_MODULOS, type ArnesDoGate, type Resposta } from "./helpers/san3-18-gate.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-MOBILE-GATE-CHAVE (item 66 do portão) — T2: a régua de cada gate do app é medida NO SERVIDOR, papel a papel.
 //
@@ -191,7 +192,7 @@ async function novaRun(tokenAdmin: string, alvoDoDespacho: string) {
   assert.equal(criado.status, 201, `modelo de checklist: ${JSON.stringify(criado.body)}`);
   const publicado = await gate.chamar("POST", `/api/v1/tenant/checklists/${criado.body.data.id}/publish`, {
     token: tokenAdmin,
-    body: { expectedUpdatedAt: criado.body.data.updatedAt },
+    body: { expectedUpdatedAt: criado.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(publicado.status, 200, `publicação: ${JSON.stringify(publicado.body)}`);
   const os = await gate.chamar("POST", "/api/v1/work-orders", {
@@ -296,7 +297,7 @@ async function semearCustodiaDePatio(tokenAdmin: string, orgId: string): Promise
   assert.equal(criado.status, 201, `modelo de pátio: ${JSON.stringify(criado.body)}`);
   const publicado = await gate.chamar("POST", `/api/v1/tenant/checklists/${criado.body.data.id}/publish`, {
     token: tokenAdmin,
-    body: { expectedUpdatedAt: criado.body.data.updatedAt },
+    body: { expectedUpdatedAt: criado.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(publicado.status, 200, `publicação do modelo de pátio: ${JSON.stringify(publicado.body)}`);
   repo.registerYardTemplateForTests(orgId, "TRUCK", "custody_yard", publicado.body.data.id as string);

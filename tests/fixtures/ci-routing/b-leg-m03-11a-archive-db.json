@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m03-11a-archive-db.test.ts",
+  "destination": "postgres",
+  "reason": "F11a grava páginas do acervo M03, mapas, espera e checkpoint no PostgreSQL."
+}

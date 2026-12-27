@@ -130,7 +130,14 @@ export function toYardAreaDto(area: YardArea) {
 }
 
 export function toYardAreaListDto(areas: readonly YardArea[]) {
-  return { items: areas.map(toYardAreaDto) };
+  const topNames = new Map<string, number>();
+  for (const area of areas) {
+    if (!area.parentId) topNames.set(area.name, (topNames.get(area.name) ?? 0) + 1);
+  }
+  return { items: areas.map((area) => ({
+    ...toYardAreaDto(area),
+    duplicateTopName: !area.parentId && (topNames.get(area.name) ?? 0) > 1,
+  })) };
 }
 
 export function toYardSpotDto(spot: YardSpot) {

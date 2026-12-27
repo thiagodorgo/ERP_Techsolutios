@@ -775,6 +775,8 @@ export type SettlementUnitContext = {
   readonly charges: SettlementChargePort;
   readonly settlements: ManualSettlementStore;
   readonly reversals: SettlementReversalStore; // B-LEG-M03-08a
+  lockReturnSpot(tenantId: string, spotId: string): Promise<void>;
+  undoReleasedInYard(input: { tenantId: string; processId: string; spotId: string; yardId: string | null; actorId: string; occurredAt: Date }): Promise<void>;
   findProcessForUpdate(tenantId: string, processId: string): Promise<SettlementProcessRef | undefined>;
   /** B-LEG-M03-03r — recorte de pátio do ator decidido NA transação, depois da trava do processo e antes do replay. */
   // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio, lida sob a mesma trava (a baixa só usa essa conta).

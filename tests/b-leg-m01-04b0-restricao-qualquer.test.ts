@@ -21,6 +21,7 @@ import {
   type LegalRestrictionType,
 } from "../src/modules/impound/impound.types.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { memoryVehicleTypeId, withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 // -------------------------------------------------------------------------------------------------------------
 // B-LEG-M01-04b0 — filtro `restriction_type=ANY` da lista de processos. Contracto: devolve cada processo da
@@ -51,7 +52,7 @@ const ENTRY = {
 };
 
 async function makeProcess(service: ImpoundService, a: ImpoundActorContext, extra: Record<string, unknown> = {}): Promise<ImpoundProcess> {
-  return service.create(a, { ...ENTRY, profile_id: randomUUID(), yard_id: randomUUID(), vehicle_plate: "PLA1A23", ...extra });
+  return service.create(a, withVehicleType(a, { ...ENTRY, profile_id: randomUUID(), yard_id: randomUUID(), vehicle_plate: "PLA1A23", ...extra }));
 }
 
 function restrictionBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -268,6 +269,7 @@ async function createProcess(baseUrl: string, headers: Record<string, string>, p
     method: "POST",
     headers,
     body: {
+      vehicle_type_id: memoryVehicleTypeId(headers["x-tenant-id"]!),
       profile_id: randomUUID(),
       origin_authority: "Autoridade Municipal",
       vehicle_plate: plate,

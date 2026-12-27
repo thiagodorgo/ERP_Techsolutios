@@ -352,7 +352,7 @@ test("RENAJUD-12: reciclagem por sucata e por inservibilidade com Renajud ativo 
   const eligible = async (): Promise<string> => {
     const id = await seedReleasable(tenantId, { status: "AUCTION_ELIGIBLE", frozenAt });
     for (const round of [1, 2]) {
-      await auction.registerEdict(who, id, { round_number: round, edict_reference: `EDITAL-2026/00${round}`, published_at: new Date().toISOString(), business_days: 15 });
+      await auction.registerEdict(who, id, { classification: "CONSERVED", round_number: round, edict_reference: `EDITAL-2026/00${round}`, published_at: new Date().toISOString(), business_days: 15 });
       await auction.recordAttempt(who, id, { round_number: round });
     }
     return id;

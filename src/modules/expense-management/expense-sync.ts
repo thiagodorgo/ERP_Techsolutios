@@ -146,15 +146,26 @@ export type ExpenseSyncCommand =
 
 type RawRecord = Record<string, unknown>;
 
+export function assertReportCostCenter(input: CreateExpenseReportInput): void {
+  if (!input.costCenter) {
+    throw new ExpenseManagementError(422, "EXPENSE_INVALID", "expense_report_incomplete",
+      "Informe o centro de custo ou marque Não se aplica.", "cost_center");
+  }
+}
+
 /** Create: empregado resolvido pela permissão do ator (só quem lê todos escolhe outro empregado). */
-export function parseCreateReportCommand(actor: ExpenseActorContext, body: RawRecord): CreateExpenseReportInput {
+export function parseCreateReportCommand(
+  actor: ExpenseActorContext,
+  body: RawRecord,
+  options?: { readonly allowMissingCostCenterForReplay: boolean },
+): CreateExpenseReportInput {
   const periodStart = parseRequiredDate(body.periodStart ?? body.period_start, "periodStart");
   const periodEnd = parseRequiredDate(body.periodEnd ?? body.period_end, "periodEnd");
   if (periodEnd < periodStart) {
     throw new ExpenseManagementError(400, "EXPENSE_INVALID", "invalid_period", "periodEnd must be after periodStart.");
   }
 
-  return {
+  const input: CreateExpenseReportInput = {
     tenantId: actor.tenantId,
     employeeUserId: resolveEmployeeUserId(actor, body),
     periodStart,
@@ -162,13 +173,16 @@ export function parseCreateReportCommand(actor: ExpenseActorContext, body: RawRe
     origin: assertNonEmptyString(body.origin, "origin", 80),
     workOrderId: parseOptionalUuid(body.workOrderId ?? body.work_order_id, "workOrderId"),
     projectId: optionalString(body.projectId ?? body.project_id, 120),
-    costCenter: optionalString(body.costCenter ?? body.cost_center, 120),
+    costCenter: (body.cost_center_not_applicable ?? body.costCenterNotApplicable) === true
+      ? "Não se aplica" : optionalString(body.costCenter ?? body.cost_center, 120),
     city: optionalString(body.city, 120),
     advanceAmount: parseNonNegativeNumber(body.advanceAmount ?? body.advance_amount, "advanceAmount", 0),
     currency: optionalString(body.currency, 8) ?? "BRL",
     policyVersion: optionalString(body.policyVersion ?? body.policy_version, 80),
     createdBy: actor.userId,
   };
+  if (!options?.allowMissingCostCenterForReplay) assertReportCostCenter(input);
+  return input;
 }
 
 export function parseCreateItemCommand(tenantId: string, reportId: string, body: RawRecord, actorUserId = tenantId): CreateExpenseItemInput {
@@ -224,7 +238,8 @@ function resolveEmployeeUserId(actor: ExpenseActorContext, body: RawRecord): str
 /** Tipo do lote → comando normalizado. Tipo fora da lista (inclusive `receipt.attach`) → 400 antes de qualquer tx. */
 export function parseSyncCommand(actor: ExpenseActorContext, type: string, payload: RawRecord): ExpenseSyncCommand {
   if (type === "expense_report.create") {
-    return { type, input: parseCreateReportCommand(actor, payload) };
+    // Recibos de envios antigos precisam recomputar o mesmo fingerprint. A escrita nova valida no efeito.
+    return { type, input: parseCreateReportCommand(actor, payload, { allowMissingCostCenterForReplay: true }) };
   }
   if (type === "expense_item.create") {
     const reportId = parseRequiredUuid(payload.reportId ?? payload.report_id, "reportId");

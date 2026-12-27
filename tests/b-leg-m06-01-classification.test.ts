@@ -138,14 +138,21 @@ test("edital: classe canônica persistida, inválida recusada e preparo CONSERVE
     const invalidProcessId = await seedEligibleProcess(tenantId);
     const invalid = await request(base, invalidProcessId, "edicts", tenantId, actorId, {
       round_number: 1, classification: "CONSERVADO", edict_reference: "EDITAL-2026/013",
+      published_at: new Date().toISOString(), business_days: 15,
     });
     assert.equal(invalid.status, 422, JSON.stringify(invalid));
     assert.equal(reason(invalid), "classification_invalid");
 
+    // Edital novo exige a classificação; o antigo, gravado sem ela, continua existindo e o preparo não o aceita.
     const withoutClassification = await request(base, invalidProcessId, "edicts", tenantId, actorId, {
       round_number: 1, edict_reference: "EDITAL-2026/014", published_at: new Date().toISOString(), business_days: 15,
     });
-    assert.equal(withoutClassification.status, 201, JSON.stringify(withoutClassification));
+    assert.equal(withoutClassification.status, 422, JSON.stringify(withoutClassification));
+    assert.equal(reason(withoutClassification), "edict_incomplete");
+    await getMemoryAuctionRepositoryForTests().registerEdictAtomic({
+      tenantId, processId: invalidProcessId, roundNumber: 1, edictReference: "EDITAL-2026/014",
+      publishedAt: new Date(), businessDays: 15, actorId, occurredAt: new Date(),
+    });
     const appraisalWithoutClassification = await request(base, invalidProcessId, "appraisal", tenantId, actorId, {
       round_number: 1, appraisal_amount: "10000.00", min_bid_amount: "8000.00",
     });

@@ -83,6 +83,7 @@ export type FinanceiroViewModel = {
   readonly onRetry: () => void;
   readonly onNewAccount: () => void;
   readonly onNewEntry: () => void;
+  readonly onExpenses?: () => void;
   readonly onPay: (title: FinancialTitle, initialAccountId?: string) => void;
   /** Formulário de baixa inline da aparência B; a A ignora e conserva seu modal. */
   readonly payPanel?: { readonly titleId: string; readonly node: ReactNode } | null;
@@ -225,6 +226,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       subtitle="Registre recebimentos e pagamentos, acompanhe o saldo de cada conta e concilie com o extrato do banco."
       actions={
         <>
+          {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
           {access.createEntry ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}>
               <Plus size={15} aria-hidden="true" />

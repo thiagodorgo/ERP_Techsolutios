@@ -125,6 +125,8 @@ export type PatiosViewProps = {
   readonly onRetryMissingFiscal?: () => void;
   readonly missingOnly: boolean;
   readonly onToggleMissingOnly: () => void;
+  /** B-CADSEM (F16) — com o filtro "Falta completar" ligado, as linhas da lista (vêm do servidor, como as do filtro fiscal). */
+  readonly completing?: { readonly items: readonly YardItem[]; readonly onClear: () => void } | null;
   readonly serverTotal: number;
   readonly partialWindow: boolean;
   readonly loading: boolean;

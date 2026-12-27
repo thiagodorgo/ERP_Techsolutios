@@ -104,7 +104,7 @@ export interface RemovalUnit {
   isRemovalService(serviceCatalogId: string): Promise<boolean>;
   insert(input: NewRemoval): Promise<string>;
   appendEntries(id: string, entries: readonly JoinedRemovalEntry[]): Promise<void>;
-  saveTriage(id: string, userId: string, columns: RemovalTriageColumns): Promise<void>;
+  saveTriage(id: string, userId: string, columns: RemovalTriageColumns, clearNewInfo: boolean): Promise<void>;
   originateWorkOrder(input: Omit<SystemRemovalWorkOrderInput, "tenantId">): Promise<string>;
   markReceived(id: string, userId: string, workOrderId: string): Promise<Date>;
   markMerged(id: string, targetId: string): Promise<void>;
@@ -252,7 +252,7 @@ export async function runRemovalUnit<T>(
               updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 millisecond')
           WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid`;
       },
-      async saveTriage(id, userId, columns) {
+      async saveTriage(id, userId, columns, clearNewInfo) {
         await tx.$executeRaw`
           UPDATE authority_removal_requests
           SET owner_name = ${columns.ownerName}, plate = ${columns.plate}, vehicle_model = ${columns.vehicleModel},
@@ -261,7 +261,7 @@ export async function runRemovalUnit<T>(
               vehicle_color = ${columns.vehicleColor}, address = ${columns.address}, city = ${columns.city}, state = ${columns.state},
               latitude = ${columns.latitude}::numeric(10,7), longitude = ${columns.longitude}::numeric(10,7),
               yard_id = ${columns.yardId}::uuid, service_catalog_id = ${columns.serviceCatalogId}::uuid,
-              triaged_by = ${userId}::uuid, triaged_at = clock_timestamp(), new_info_at = NULL,
+              triaged_by = ${userId}::uuid, triaged_at = clock_timestamp(), new_info_at = CASE WHEN ${clearNewInfo} THEN NULL ELSE new_info_at END,
               updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 millisecond')
           WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid`;
       },

@@ -62,7 +62,13 @@ test("T-B03-db exige audit read com sessao e permissoes persistidas", async () =
 }));
 
 test("T-B11-db faz pushdown tenant ator periodo e familia", async () => fixture(async ({ service, tenantA, userA, ids }) => {
-  const result = await service.getFinancialAuditEvents(tenantA, { visibleActorIds: [userA], actorId: userA, from: new Date("2026-01-01T00:00:01Z"), to: new Date("2026-01-01T00:00:02Z"), limit: 50, offset: 0 });
+  const filters = { actorId: userA, from: new Date("2026-01-01T00:00:01Z"), to: new Date("2026-01-01T00:00:02Z") };
+  assert.deepEqual(await service.listFinancialAuditActorIds(tenantA, filters), [userA]);
+  assert.deepEqual(await service.listFinancialAuditActorIds(tenantA, { action: "other.deleted" }), []);
+  assert.deepEqual(await service.listFinancialAuditActorIds(tenantA, {
+    action: "financial_title.status_changed", from: new Date("2026-01-01T00:00:08Z"),
+  }), []);
+  const result = await service.getFinancialAuditEvents(tenantA, { ...filters, visibleActorIds: [userA], limit: 50, offset: 0 });
   assert.deepEqual(result.events.map((e) => e.id), [ids[2], ids[1]]);
   assert.equal(result.total, 2);
   const cancelled = await service.getFinancialAuditEvents(tenantA, { visibleActorIds: [userA], action: "financial_title.status_changed", limit: 50, offset: 0 });

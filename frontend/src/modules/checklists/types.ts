@@ -304,3 +304,33 @@ export type ChecklistRunComparison = {
     divergence: boolean;
   };
 };
+
+// F21 — qual vistoria vale para qual etapa, tipo de veículo e pátio (contrato `checklist_applicability@2026-12-26.b-cadsem-f21`).
+export type ApplicabilityRole = "collection" | "delivery" | "generic" | "custody_yard" | "custody_exit";
+export type ApplicabilityVehicleType = "CAR" | "MOTORCYCLE" | "TRUCK" | "TRAILER";
+
+export type ApplicabilityRuleInput = {
+  readonly role: ApplicabilityRole;
+  readonly vehicleInspectionType?: ApplicabilityVehicleType;
+  /** Ausente = todos os pátios. */
+  readonly yardId?: string;
+};
+
+export type ApplicabilityRule = {
+  readonly id: string;
+  readonly templateId: string;
+  readonly role: ApplicabilityRole;
+  readonly vehicleInspectionType: ApplicabilityVehicleType | null;
+  readonly yardId: string | null;
+  readonly serviceType: string | null;
+  readonly serviceCatalogId: string | null;
+  readonly customerId: string | null;
+  readonly isActive: boolean;
+};
+
+export type ApplicabilityRulePatch = {
+  readonly role?: ApplicabilityRole;
+  readonly vehicleInspectionType?: ApplicabilityVehicleType | null;
+  readonly yardId?: string | null;
+  readonly isActive?: boolean;
+};

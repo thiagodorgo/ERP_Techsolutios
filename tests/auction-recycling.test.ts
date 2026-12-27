@@ -191,14 +191,14 @@ async function makeEligibleProcess(tenantId: string): Promise<Ctx> {
 
 // Registra um edital COMPLETO (ref + published_at + business_days>=15 — prova de certame REAL) e fecha a rodada deserta.
 async function edictBackedStrike(auction: ReturnType<typeof createMemoryAuctionService>, who: AuctionActorContext, processId: string, round: number): Promise<void> {
-  await auction.registerEdict(who, processId, { round_number: round, edict_reference: `EDITAL-2026/00${round}`, published_at: new Date().toISOString(), business_days: 15 });
+  await auction.registerEdict(who, processId, { classification: "CONSERVED", round_number: round, edict_reference: `EDITAL-2026/00${round}`, published_at: new Date().toISOString(), business_days: 15 });
   await auction.recordAttempt(who, processId, { round_number: round });
 }
 
 // Registra um edital INCOMPLETO (só referência — sem published_at nem business_days>=15) e fecha a rodada deserta. O
 // strike CONTA (o gate do strike exige só a EXISTÊNCIA de um certame designado), mas o edital NÃO embasa a SUCATA.
 async function incompleteEdictStrike(auction: ReturnType<typeof createMemoryAuctionService>, who: AuctionActorContext, processId: string, round: number): Promise<void> {
-  await auction.registerEdict(who, processId, { round_number: round, edict_reference: `EDITAL-INC/00${round}` });
+  await getMemoryAuctionRepositoryForTests().registerEdictAtomic({ tenantId: who.tenantId, processId, roundNumber: round, edictReference: `EDITAL-INC/00${round}`, occurredAt: new Date() });
   await auction.recordAttempt(who, processId, { round_number: round });
 }
 
@@ -319,7 +319,7 @@ test("registerEdict num processo fora de {ACTIVE_CUSTODY, AUCTION_ELIGIBLE} ⇒ 
   await auction.reclassifyScrap(who, ctx.processId);
   // Agora em DIRECT_RECYCLING: registrar um novo edital é 409 auction_edict_wrong_state (não encadeia AUCTION_LOTTED).
   await assert.rejects(
-    () => auction.registerEdict(who, ctx.processId, { round_number: 3, edict_reference: "EDITAL-2026/003" }),
+    () => auction.registerEdict(who, ctx.processId, { round_number: 3, edict_reference: "EDITAL-2026/003", classification: "CONSERVED", published_at: "2026-01-01", business_days: 15 }),
     (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409 && (error as { reason?: string }).reason === "auction_edict_wrong_state",
   );
 });
@@ -419,7 +419,7 @@ test("ACTIVE_CUSTODY→DIRECT_RECYCLING aceita classification vinda de um edital
   const who = actor(tenantId);
 
   // Edital com classification=UNRECOVERABLE registrado (round 1). O corpo do reclassify não traz classification.
-  await auction.registerEdict(who, ctx.processId, { round_number: 1, classification: "UNRECOVERABLE", edict_reference: "EDITAL-2026/001" });
+  await auction.registerEdict(who, ctx.processId, { round_number: 1, classification: "UNRECOVERABLE", edict_reference: "EDITAL-2026/001", published_at: "2026-01-01", business_days: 15 });
   const view = await auction.reclassifyUnrecoverable(who, ctx.processId, { reason: "Inservível conforme classificação do edital" });
   assert.equal(view.status, "DIRECT_RECYCLING");
 });

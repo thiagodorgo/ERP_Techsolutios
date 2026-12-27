@@ -1,4 +1,4 @@
-export type LetterActor = { readonly tenantId: string; readonly userId: string };
+export type LetterActor = { readonly tenantId: string; readonly userId: string; readonly roles?: readonly string[] };
 export type AuctioneerStatus = "ACTIVE" | "INACTIVE";
 export type SignatoryRole = "AUTHORITY" | "REPRESENTATIVE";
 export type SignatoryStatus = "ACTIVE" | "EXPIRED" | "REVOKED";
@@ -18,7 +18,7 @@ export type OfficialSignatory = {
 };
 export type OfficialAuthoritySeal = {
   readonly id: string; readonly tenantId: string; readonly branchId: string; readonly authorityUnitId: string;
-  readonly attachmentId: string | null; readonly status: SealStatus; readonly authorizedFrom: Date;
+  readonly roleTitle?: string | null; readonly attachmentId: string | null; readonly status: SealStatus; readonly authorizedFrom: Date;
   readonly authorizedUntil: Date | null; readonly createdAt: Date; readonly updatedAt: Date;
 };
 export type IssuerContext = { readonly branchId: string; readonly authorityUnitId: string | null };

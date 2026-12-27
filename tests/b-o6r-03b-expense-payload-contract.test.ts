@@ -29,7 +29,7 @@ test("RB4b · os três payloads literais do Dart são aceitos pelo parser real d
   const itemKeys = payloadKeysBetween("Future<ExpenseMutationResult> addItem", "Future<ExpenseMutationResult> submitReport");
   const submitKeys = payloadKeysBetween("Future<ExpenseMutationResult> submitReport", "Future<SyncAction?> attachReceiptPlaceholder");
 
-  assertKeys(createKeys, ["employeeUserId", "periodStart", "periodEnd", "origin", "advanceAmount"]);
+  assertKeys(createKeys, ["employeeUserId", "periodStart", "periodEnd", "origin", "advanceAmount", "cost_center"]);
   assertKeys(itemKeys, ["report_id", "category_key", "spent_at", "amount"]);
   assertKeys(submitKeys, ["report_id"]);
 
@@ -62,6 +62,7 @@ function sample(keys: Set<string>): Record<string, unknown> {
     periodEnd: "2026-11-09T10:00:00.000Z",
     origin: "mobile",
     advanceAmount: 0,
+    cost_center: "Operações",
     category_key: "fuel",
     spent_at: "2026-11-09T10:00:00.000Z",
     amount: 42,

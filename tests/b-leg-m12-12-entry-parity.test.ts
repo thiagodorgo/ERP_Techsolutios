@@ -18,6 +18,7 @@ import {
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import { memoryVehicleTypeId, withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 // B-LEG-M12-12 — paridade da entrada manual (RN-PP-016): o conjunto mínimo do velho é exigido NO SERVIDOR.
 // Dados sintéticos (nenhum dado real do sistema velho).
@@ -91,7 +92,7 @@ test("B-LEG-M12-12: entrada manual recusa NO SERVIDOR cada campo mínimo ausente
     const body = minimumEntry();
     delete body[snake];
     await assert.rejects(
-      () => service.create(a, body),
+      () => service.create(a, withVehicleType(a, body)),
       (error: unknown) =>
         error instanceof ImpoundError &&
         error.statusCode === 400 &&
@@ -108,7 +109,7 @@ test("B-LEG-M12-12: entrada completa grava e o veículo aparece na fila em páti
   const service = setup();
   const a = actor();
   const yardId = randomUUID();
-  const created = await service.create(a, minimumEntry({ yard_id: yardId }));
+  const created = await service.create(a, withVehicleType(a, minimumEntry({ yard_id: yardId })));
   assert.equal(created.status, "IN_REMOVAL");
   assert.equal(created.vehicleBrand, "Fiat");
   assert.equal(created.vehicleModel, "Uno");
@@ -126,11 +127,11 @@ test("B-LEG-M12-12: entrada completa grava e o veículo aparece na fila em páti
 test("B-LEG-M12-12: bem não identificado com justificativa continua aceito com o mínimo da entrada", async () => {
   const service = setup();
   const a = actor();
-  const created = await service.create(a, minimumEntry({
+  const created = await service.create(a, withVehicleType(a, minimumEntry({
     vehicle_plate: undefined,
     vehicle_unidentified: true,
     unidentified_reason: "Placa adulterada",
-  }));
+  })));
   assert.equal(created.vehicleUnidentified, true);
   assert.equal(created.unidentifiedReason, "Placa adulterada");
   assert.equal(created.vehicleBrand, "Fiat");
@@ -142,14 +143,14 @@ test("B-LEG-M12-12: pátio omitido herda do recorte do usuário; sem herança po
   const service = scopedService([{ scope_type: "YARD", yard_id: yardId }]);
   const body = minimumEntry();
   delete body.yard_id;
-  const created = await service.create(a, body);
+  const created = await service.create(a, withVehicleType(a, body));
   assert.equal(created.yardId, yardId, "o pátio vem da concessão do usuário (0 no velho)");
 
   const semRecorte = scopedService([{ scope_type: "ORGANIZATION", resource_id: null }]);
   const outro = minimumEntry();
   delete outro.yard_id;
   await assert.rejects(
-    () => semRecorte.create(actor(), outro),
+    () => { const other = actor(); return semRecorte.create(other, withVehicleType(other, outro)); },
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "required_field" && error.message.includes("yardId"),
   );
 });
@@ -166,12 +167,12 @@ test("B-LEG-M12-12: setor/filial herda do recorte do usuário e do pátio; UOP h
     { scope_type: "BRANCH", branch_id: setor },
     { scope_type: "YARD", yard_id: yardId },
   ]);
-  const created = await service.create(a, minimumEntry({ yard_id: yardId }));
+  const created = await service.create(a, withVehicleType(a, minimumEntry({ yard_id: yardId })));
   assert.equal(created.branchId, setor, "setor herdado da concessão do usuário");
   assert.equal(created.uopId, uop, "UOP única do pátio herdada na entrada");
 
   const doPatio = scopedService([{ scope_type: "YARD", yard_id: yardId }]);
-  const herdadoDoPatio = await doPatio.create(a, minimumEntry({ yard_id: yardId }));
+  const herdadoDoPatio = await doPatio.create(a, withVehicleType(a, minimumEntry({ yard_id: yardId })));
   assert.equal(herdadoDoPatio.branchId, setor, "setor herdado da filial do pátio");
 });
 
@@ -188,22 +189,22 @@ test("B-LEG-M12-12: vínculos de setor/UOP falham fechados por organização, ti
   const uopAlheia = await seedBranch(b.tenantId, "UOP", { yardId });
 
   await assert.rejects(
-    () => service.create(a, minimumEntry({ yard_id: yardId, branch_id: setorAlheio })),
+    () => service.create(a, withVehicleType(a, minimumEntry({ yard_id: yardId, branch_id: setorAlheio }))),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 404,
     "filial de outra organização não entra no processo",
   );
   await assert.rejects(
-    () => service.create(a, minimumEntry({ yard_id: yardId, uop_id: uopAlheia })),
+    () => service.create(a, withVehicleType(a, minimumEntry({ yard_id: yardId, uop_id: uopAlheia }))),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 404,
     "UOP de outra organização não entra no processo",
   );
   await assert.rejects(
-    () => service.create(a, minimumEntry({ yard_id: yardId, branch_id: uop })),
+    () => service.create(a, withVehicleType(a, minimumEntry({ yard_id: yardId, branch_id: uop }))),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "invalid_branch_kind",
     "setor não pode ser uma UOP",
   );
   await assert.rejects(
-    () => service.create(a, minimumEntry({ yard_id: yardId, uop_id: uopDeOutroPatio })),
+    () => service.create(a, withVehicleType(a, minimumEntry({ yard_id: yardId, uop_id: uopDeOutroPatio }))),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "uop_yard_mismatch",
     "UOP de outro pátio não entra no processo",
   );
@@ -236,7 +237,7 @@ test("B-LEG-M12-12: HTTP POST /impound-processes recusa sem fabricante e avisa a
     assert.equal(erro.error.field, "vehicleBrand");
     assert.match(erro.error.message, /vehicleBrand/);
 
-    const completo = await fetch(base, { method: "POST", headers, body: JSON.stringify(minimumEntry()) });
+    const completo = await fetch(base, { method: "POST", headers, body: JSON.stringify(minimumEntry({ vehicle_type_id: memoryVehicleTypeId(headers["x-tenant-id"]) })) });
     assert.equal(completo.status, 201);
     const criado = (await completo.json()) as { data: { warnings: { code: string }[]; branchId: string | null } };
     assert.deepEqual(criado.data.warnings, [{

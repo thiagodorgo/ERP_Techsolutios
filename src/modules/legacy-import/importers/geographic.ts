@@ -447,33 +447,33 @@ function buildHeldIssues(
   cidades: readonly LegacyCidadeRow[],
   ufAtendida: readonly LegacyUfAtendidaRow[],
 ): LegacyImportIssueDraft[] {
-  const citySourceKeyByHeld = new Map<string, string>();
+  const citySourceKeyByHeld = new Map<string, string[]>();
   for (const row of cidades) {
     if (isDeleted(row.cid_apagado)) continue;
     const name = text(row.cid_nome) ?? "";
     const uf = text(row.cid_uf) ?? "";
     const cidCod = key(row.cid_cod) ?? "";
-    citySourceKeyByHeld.set(
-      heldCityIdentity(name, uf, cidCod),
-      nonZeroKey(row.cid_id) ?? requiredKey(row.cid_id, "legacy_cidade_source_key_missing"),
-    );
+    const identity = heldCityIdentity(name, uf, cidCod);
+    const keys = citySourceKeyByHeld.get(identity) ?? [];
+    keys.push(nonZeroKey(row.cid_id) ?? requiredKey(row.cid_id, "legacy_cidade_source_key_missing"));
+    citySourceKeyByHeld.set(identity, keys);
   }
 
-  const ufSourceKeyByHeld = new Map<string, string>();
+  const ufSourceKeyByHeld = new Map<string, string[]>();
   for (const row of ufAtendida) {
     if (isDeleted(row.uf_apagado)) continue;
     const sigla = text(row.uf_sigla) ?? "";
-    ufSourceKeyByHeld.set(
-      sigla.trim().toUpperCase(),
-      nonZeroKey(row.uf_id) ?? requiredKey(row.uf_id, "legacy_uf_atendida_source_key_missing"),
-    );
+    const identity = sigla.trim().toUpperCase();
+    const keys = ufSourceKeyByHeld.get(identity) ?? [];
+    keys.push(nonZeroKey(row.uf_id) ?? requiredKey(row.uf_id, "legacy_uf_atendida_source_key_missing"));
+    ufSourceKeyByHeld.set(identity, keys);
   }
 
   return catalog.held.map((entry) => {
     const sourceKey =
       entry.source === "cidades"
-        ? citySourceKeyByHeld.get(heldCityIdentity(entry.name ?? "", entry.uf ?? "", entry.legacyCode ?? ""))
-        : ufSourceKeyByHeld.get((entry.uf ?? "").trim().toUpperCase());
+        ? citySourceKeyByHeld.get(heldCityIdentity(entry.name ?? "", entry.uf ?? "", entry.legacyCode ?? ""))?.shift()
+        : ufSourceKeyByHeld.get((entry.uf ?? "").trim().toUpperCase())?.shift();
     if (!sourceKey) throw new Error("legacy_geographic_held_source_key_missing");
     return issueForHeldGeography(sourceSystem, entry, sourceKey);
   });

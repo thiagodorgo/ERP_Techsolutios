@@ -34,6 +34,9 @@ export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceR
   router.get("/legacy-archive/records", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.list(request))));
   // B-LEG-M11-08b-0 — os números do recorte numa resposta só (mesmos portões da lista: `read` + a chave da tela).
   router.get("/legacy-archive/summary", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.summary(request))));
+  // B-LEG-M02-15b-fix (PR-2) — 13ª rota: contadores por origem (query exata), sem a chave de tela.
+  router.get("/legacy-archive/media-counters", requirePermission(LEGACY_ARCHIVE_PERMISSIONS.read),
+    requirePermission(LEGACY_ARCHIVE_PERMISSIONS.yard), handleAsyncRoute(async (request, response) => sendResult(response, await controller.mediaCounters(request))));
   router.get("/legacy-archive/records/:recordId", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.get(request))));
   router.get("/legacy-archive/records/:recordId/attachments", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.listAttachments(request))));
   router.get("/legacy-archive/records/:recordId/attachments/:attachmentId/file", ...readGates, handleAsyncRoute(async (request, response) => sendResult(response, await controller.downloadAttachment(request))));

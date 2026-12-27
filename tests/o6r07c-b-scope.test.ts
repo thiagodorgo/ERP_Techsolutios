@@ -10,6 +10,7 @@ import test, { after } from "node:test";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-O6R-07c-b1 (Ω6R-SEC-002, o último P0) — O DESPACHO GRAVA A ATRIBUIÇÃO; AS 23 VIAS GANHAM ESCOPO; O SERVIDOR
 // RESPONDE COM CONFLITO.
@@ -1195,7 +1196,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
       },
     });
     assert.equal(criado.status, 201, JSON.stringify(criado.body));
-    const publicado = await req(`/api/v1/tenant/checklists/${criado.body.data.id}/publish`, { method: "POST", headers: hAdmin, body: { expectedUpdatedAt: criado.body.data.updatedAt } });
+    const publicado = await req(`/api/v1/tenant/checklists/${criado.body.data.id}/publish`, { method: "POST", headers: hAdmin, body: { expectedUpdatedAt: criado.body.data.updatedAt, applicability: regraSemEfeito() } });
     assert.equal(publicado.status, 200, JSON.stringify(publicado.body));
     modeloId = criado.body.data.id as string;
     componentId = publicado.body.data.components[0].id as string;

@@ -5663,15 +5663,6 @@ a.pat-cell-main:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px;
   color: #94a3b8;
   margin-top: 2px;
 }
-.ckb-ed-soon-pill {
-  font-size: 10.5px;
-  font-weight: 700;
-  padding: 4px 10px;
-  border-radius: 99px;
-  background: #f3e8ff;
-  color: #7e22ce;
-  white-space: nowrap;
-}
 .ckb-ed-rule {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr 36px;
@@ -5687,43 +5678,50 @@ a.pat-cell-main:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px;
   color: #64748b;
   margin-bottom: 5px;
 }
-.ckb-ed-rule-box {
-  padding: 9px 11px;
-  border: 1px solid #e2e8f0;
-  border-radius: 9px;
+/* F21 — linhas de regra da aplicabilidade (3 campos + ações). */
+.ckb-ed-rule--applic {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(190px, auto);
+}
+.ckb-ed-rule-value {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
   font-size: 12.5px;
   font-weight: 600;
   color: #334155;
-  background: #f8fafc;
-  cursor: not-allowed;
 }
-.ckb-ed-rule-del {
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
-  border: 1px solid #e2e8f0;
-  background: #fff;
-  color: #cbd5e1;
+.ckb-ed-rule-actions {
   display: flex;
   align-items: center;
-  justify-content: center;
-  cursor: not-allowed;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 44px;
 }
-.ckb-ed-rule-add-wrap {
-  padding: 13px 18px;
+.ckb-ed-btn--rule {
+  min-height: 44px;
 }
-.ckb-ed-rule-add {
+.ckb-ed-btn--rule:focus-visible {
+  outline: 2px solid var(--color-core-accent);
+  outline-offset: 1px;
+}
+.ckb-ed-rule-note {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 13px;
-  background: #fff;
-  border: 1.5px dashed #cbd5e1;
-  border-radius: 9px;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 11px 18px;
   font-size: 12.5px;
+  color: var(--color-status-audit);
+}
+.ckb-ed-rule-note--erro {
+  color: var(--color-status-warning);
   font-weight: 700;
-  color: #94a3b8;
-  cursor: not-allowed;
+}
+@media (max-width: 900px) {
+  .ckb-ed-rule--applic {
+    grid-template-columns: 1fr;
+  }
 }
 .ckb-ed-publish-card {
   background: #fff;

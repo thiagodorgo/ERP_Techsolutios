@@ -49,6 +49,68 @@ if (!connectionString) {
   const connection = withApplicationName(connectionString, applicationName);
   process.env.DATABASE_URL = connection;
 
+  test("T-A-DB-01: uma quitação aparece uma vez em Recebidos com as mesmas referências, centavos, conta, meio e data", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "m0405-recebidos", new Date(Date.now() - 3_600_000));
+      await seedRemoval(h, s, "123.45");
+      const accountId = await seedAccount(h, s.tenantId);
+      const body = { account_id: accountId, payment_method: "cash", amount: "123.45", client_action_id: randomUUID() };
+      const first = receiptOf(await h.charge.settle(s.actor, s.processId, body), "primeiro");
+      const replay = receiptOf(await h.charge.settle(s.actor, s.processId, body), "replay");
+      assert.equal(replay.replayed, true);
+      assert.equal(replay.receipt.entryId, first.receipt.entryId);
+      const { FinancialSettlementService } = await import("../src/modules/financial-entries/financial-settlement.service.js");
+      const { RlsPrismaFinancialSettlementRepository } = await import("../src/modules/financial-entries/financial-settlement-prisma.repository.js");
+      const service = new FinancialSettlementService(new RlsPrismaFinancialSettlementRepository(h.client));
+      const result = await service.list({ tenantId: s.tenantId, userId: s.userId, roles: ["finance"], permissions: ["financial_receivables:read"] }, { view: "received" });
+      assert.equal(result.items.length, 1);
+      assert.deepEqual(result.aggregate, { count: 1, amountCents: 12345 });
+      assert.equal(result.items[0]!.entryId, first.receipt.entryId);
+      assert.equal(result.items[0]!.titleId, first.receipt.titleId);
+      assert.equal(result.items[0]!.accountId, accountId);
+      assert.equal(result.items[0]!.paymentMethod, "cash");
+      assert.equal(result.items[0]!.amountCents, 12345);
+      assert.equal(result.items[0]!.occurredAt.toISOString(), new Date(first.receipt.paidAt).toISOString());
+      await h.withTenantRls(h.client, s.tenantId, async (tx) => {
+        const process = await tx.impoundProcess.findFirstOrThrow({ where: { tenant_id: s.tenantId, id: s.processId } });
+        const title = await tx.financialTitle.findFirstOrThrow({ where: { tenant_id: s.tenantId, id: first.receipt.titleId } });
+        const entry = await tx.financialEntry.findFirstOrThrow({ where: { tenant_id: s.tenantId, id: first.receipt.entryId } });
+        assert.ok(process.yard_id);
+        assert.equal(title.yard_id, process.yard_id);
+        assert.equal(entry.yard_id, process.yard_id);
+      });
+    } finally {
+      await teardown(h);
+    }
+  });
+  test("T-A-DB-05: R$ 0,01 e R$ 123,45 fecham ao centavo entre recibo, título, lançamento e agregado", async () => {
+    const h = await bootstrap(connection);
+    try {
+      for (const [amount, cents] of [["0.01", 1], ["123.45", 12345]] as const) {
+        const s = await seedCustody(h, `m0405-centavos-${cents}`, new Date(Date.now() - 3_600_000));
+        await seedRemoval(h, s, amount);
+        const accountId = await seedAccount(h, s.tenantId);
+        const act = receiptOf(await h.charge.settle(s.actor, s.processId, { account_id: accountId, payment_method: "cash", amount, client_action_id: randomUUID() }), amount);
+        assert.equal(act.receipt.amount, amount);
+        await h.withTenantRls(h.client, s.tenantId, async (tx) => {
+          const title = await tx.financialTitle.findFirstOrThrow({ where: { tenant_id: s.tenantId, id: act.receipt.titleId } });
+          const entry = await tx.financialEntry.findFirstOrThrow({ where: { tenant_id: s.tenantId, id: act.receipt.entryId } });
+          assert.equal(title.amount.toFixed(2), amount);
+          assert.equal(entry.amount.toFixed(2), amount);
+        });
+        const { FinancialSettlementService } = await import("../src/modules/financial-entries/financial-settlement.service.js");
+        const { RlsPrismaFinancialSettlementRepository } = await import("../src/modules/financial-entries/financial-settlement-prisma.repository.js");
+        const received = await new FinancialSettlementService(new RlsPrismaFinancialSettlementRepository(h.client)).list(
+          { tenantId: s.tenantId, userId: s.userId, roles: ["finance"], permissions: ["financial_receivables:read"] }, { view: "received" },
+        );
+        assert.equal(received.items[0]!.amountCents, cents);
+        assert.deepEqual(received.aggregate, { count: 1, amountCents: cents });
+      }
+    } finally {
+      await teardown(h);
+    }
+  });
   test("T-05/A-04: valor forjado e corte de leilão recusam ANTES de qualquer escrita — banco idêntico", async () => {
     const h = await bootstrap(connection);
     try {
@@ -175,7 +237,7 @@ if (!connectionString) {
     }
   });
 
-  test("T-06/A-03: dois cliques com a mesma chave de ação ⇒ UM título, UM recebimento, UM ato e o MESMO recibo", async () => {
+  test("T-A-DB-02: clique duplo concorrente e replay mantêm um título, um lançamento e um vínculo", async () => {
     const h = await bootstrap(connection);
     try {
       const s = await seedCustody(h, "t06-clique", new Date(Date.now() - 3_600_000));
@@ -486,6 +548,62 @@ if (!connectionString) {
         (error: unknown) => isDomainError(error, 409, "no_pending_charges"),
       );
       assert.deepEqual(await snapshot(h, s.tenantId, s.processId), depois, "reconciliação repetida não duplica nada");
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-04a-15: fonte de faturamento confere recebimento manual no banco", async () => {
+    const h = await bootstrap(connection);
+    try {
+      const s = await seedCustody(h, "relatorio-recebimento", new Date(Date.now() - 3_600_000));
+      await seedRemoval(h, s, "150.00");
+      const accountId = await seedAccount(h, s.tenantId);
+      const act = receiptOf(await h.charge.settle(s.actor, s.processId, {
+        account_id: accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID(),
+      }), "recebimento");
+      const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(act.receipt.paidAt));
+      const { PrismaBillingSource } = await import("../src/modules/reports/billing/billing.repository.js");
+      const { sumCanonicalMoney } = await import("../src/modules/reports/billing/billing.money.js");
+      const scope = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() };
+      const rows = await new PrismaBillingSource(h.client).list(s.tenantId, scope, { view: "vehicles", from: day, to: day, orderBy: "payment" });
+      const ledger = await h.withTenantRls(h.client, s.tenantId, (tx) => tx.impoundManualSettlement.aggregate({ where: { tenant_id: s.tenantId, process_id: s.processId }, _sum: { amount: true } }));
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].processId, s.processId);
+      const finance = await h.withTenantRls(h.client, s.tenantId, (tx) => tx.financialEntry.aggregate({
+        where: { tenant_id: s.tenantId, direction: "in", deleted_at: null, manual_settlements: { some: { process_id: s.processId, paid_at: new Date(act.receipt.paidAt) } } },
+        _sum: { amount: true },
+      }));
+      assert.equal(sumCanonicalMoney(rows).total, ledger._sum.amount?.toFixed(2));
+      assert.equal(sumCanonicalMoney(rows).total, finance._sum.amount?.toFixed(2));
+      assert.equal(sumCanonicalMoney(rows).total, "150.00");
+
+      const historicalDay = new Date(Date.parse(day) - 2 * MS_PER_DAY).toISOString().slice(0, 10);
+      const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+      const archive = {
+        tenant_id: s.tenantId, source_system: "legacy", record_class: "historical", period_state: "historical",
+      };
+      try {
+        await h.withTenantRls(h.client, s.tenantId, (tx) => tx.historicalRecord.createMany({ data: [
+          { ...archive, source_table: "veiculos", source_key: "62", payload_schema_version: "veiculos@2",
+            payload: { ve_id: 62, ve_empresa: 2, ve_data_pagto: historicalDay, ve_apagado: "N" } },
+          { ...archive, source_table: "veiculos_itens", source_key: "63", payload_schema_version: "veiculos_itens@1",
+            payload: { vei_id_veic: 62, vei_empresa: 2, vei_apagado: "N", vei_selecionado: "S",
+              vei_quant_cobrada: 1, vei_valunit: "25.00", vei_valtotal: "25.00", vei_descricao: "Guarda", vei_tipo_cobranca: "Diária" } },
+        ] }));
+        const service = new BillingReportService(new PrismaBillingSource(h.client, day), {
+          async listByUserForTenant() { return [{ scope_type: "ORGANIZATION" }]; },
+        });
+        const unified = await service.list({ tenantId: s.tenantId, userId: s.userId }, {
+          view: "vehicles", from: historicalDay, to: day, orderBy: "payment",
+        });
+        assert.equal(unified.total, 2);
+        assert.equal(unified.totals.total, "175.00");
+        assert.equal(unified.pendingReviewCount, 0);
+        assert.deepEqual(unified.items.map((item) => [item.source, item.amount]), [["historical", "25.00"], ["erp", "150.00"]]);
+      } finally {
+        await h.withTenantRls(h.client, s.tenantId, (tx) => tx.historicalRecord.deleteMany({ where: { tenant_id: s.tenantId, source_system: "legacy" } }));
+      }
     } finally {
       await teardown(h);
     }

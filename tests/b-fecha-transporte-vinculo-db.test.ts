@@ -5,7 +5,7 @@ import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
-import { buildApplicationName, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
+import { buildApplicationName, waitForOwnBlockedOrSettled, withApplicationName } from "./helpers/pg-barrier.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "prisma";
 process.env.LOG_LEVEL = "silent";
@@ -67,7 +67,10 @@ test("T-08 · CA-08: exclusão concorrente devolve 422 sem gravar vínculo", asy
     await remover.query("DELETE FROM party_kinds WHERE tenant_id = $1 AND party_id = $2", [tenant, party.id]);
     await remover.query("DELETE FROM parties WHERE tenant_id = $1 AND id = $2", [tenant, party.id]);
     const pending = request("PATCH", `/provider-vehicles/${vehicleId}`, { transporterPartyId: party.id });
-    await waitForOwnBlockedStatement(h.admin, { applicationName, fragment: "provider_vehicles", label: "vínculo aguarda exclusão" });
+    // Barreira SEM fragmento: sem o conserto o vínculo bloqueia na FK de provider_vehicles; com o conserto,
+    // bloqueia antes, no FOR UPDATE da pessoa. As duas formas bloqueiam atrás da exclusão.
+    const deletionState = await waitForOwnBlockedOrSettled(h.admin, { applicationName, loser: pending, label: "vínculo aguarda exclusão" });
+    assert.match(deletionState, /^bloqueado/, `a gravação do vínculo deveria bloquear atrás da exclusão (resolveu: ${deletionState})`);
     await remover.query("COMMIT");
     const result = await pending;
     assert.equal(result.status, 422, JSON.stringify(result.body));
@@ -120,4 +123,56 @@ test("T-08 · CA-08: vínculo exige pessoa não mesclada e papel vigente da mesm
   const cleared = await request("PATCH", `/provider-vehicles/${vehicleId}`, { transporterPartyId: null });
   assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
   assert.equal(cleared.body.data.transporterPartyId, null);
+});
+
+test("T-09 · P-1230-CORRIDA-PAPEL: encerrar o papel durante a gravação não deixa o vínculo nascer com papel encerrado", async () => {
+  const party = await h.admin.party.create({ data: { tenant_id: tenant, kind: "PERSON", display_name: "Transportador corrida", document_type: "NONE" } });
+  await h.admin.partyKind.create({ data: { tenant_id: tenant, party_id: party.id, kind: "AUTHORIZED_TRANSPORTER" } });
+
+  // Tx B (o "encerrar o papel" de party.update) segura a LINHA da pessoa — é o lockParty do update de pessoa.
+  const { Client } = await import("pg");
+  const encerrador = new Client({ connectionString: process.env.DATABASE_URL });
+  await encerrador.connect();
+  try {
+    await encerrador.query("BEGIN");
+    await encerrador.query("SELECT id FROM parties WHERE tenant_id = $1 AND id = $2 FOR UPDATE", [tenant, party.id]);
+    const tb = await encerrador.query("SELECT pg_backend_pid()::int AS pid");
+    const blockerPid = tb.rows[0].pid as number;
+
+    // Tx A: a gravação do vínculo. Sem o conserto, a checagem do papel lê SEM trava e a escrita bloqueia só na FK;
+    // com o conserto, a checagem bloqueia logo no FOR UPDATE da pessoa. Nas duas formas, bloqueia atrás do encerrador.
+    const pending = request("PATCH", `/provider-vehicles/${vehicleId}`, { transporterPartyId: party.id });
+    const state = await waitForOwnBlockedOrSettled(h.admin, {
+      applicationName,
+      blockedBy: blockerPid,
+      loser: pending,
+      label: "vínculo aguarda o encerramento do papel",
+    });
+    assert.match(state, /^bloqueado/, `a gravação do vínculo deveria bloquear atrás do encerramento do papel (resolveu: ${state})`);
+
+    // Encerra o papel de transportador (a mesma escrita do party.update) e libera a linha da pessoa.
+    await encerrador.query(
+      "UPDATE party_kinds SET ended_at = now() WHERE tenant_id = $1 AND party_id = $2 AND kind = 'AUTHORIZED_TRANSPORTER' AND ended_at IS NULL",
+      [tenant, party.id],
+    );
+    await encerrador.query("COMMIT");
+
+    const result = await pending;
+    const kindRow = await h.admin.partyKind.findFirst({ where: { tenant_id: tenant, party_id: party.id, kind: "AUTHORIZED_TRANSPORTER" } });
+    const vehicleRow = await h.admin.providerVehicle.findUniqueOrThrow({ where: { id: vehicleId } });
+
+    if (result.status === 200) {
+      // Vínculo gravado: o papel TEM de seguir vigente — senão o reboque nasce com papel encerrado (P-1230).
+      assert.equal(vehicleRow.transporter_party_id, party.id);
+      assert.equal(kindRow?.ended_at, null, "P-1230-CORRIDA-PAPEL: vínculo gravado com papel de transportador já encerrado");
+    } else {
+      assert.equal(result.status, 422, JSON.stringify(result.body));
+      assert.equal(result.body?.error?.reason, "transporter_not_found");
+      assert.equal(vehicleRow.transporter_party_id, null);
+      assert.ok(kindRow?.ended_at != null, "arranjo: o papel tinha de sair encerrado");
+    }
+  } finally {
+    await encerrador.query("ROLLBACK");
+    await encerrador.end();
+  }
 });

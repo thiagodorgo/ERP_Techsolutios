@@ -103,7 +103,7 @@ test("recordAttempt sem edital da rodada ⇒ 409 auction_edict_missing; com edit
   assert.equal(view.attempts.length, 0);
 
   // Registra o edital da rodada 1 (ato explícito, impound:transition) → habilita o strike.
-  const reg = await auction.registerEdict(who, ctx.processId, { round_number: 1, edict_reference: "EDITAL-2026/001", edict_platform: "Leiloeiro Oficial", business_days: 15 });
+  const reg = await auction.registerEdict(who, ctx.processId, { classification: "CONSERVED", published_at: "2026-01-01", business_days: 15, round_number: 1, edict_reference: "EDITAL-2026/001", edict_platform: "Leiloeiro Oficial" });
   assert.equal(reg.created, true);
   assert.equal(reg.edict.roundNumber, 1);
 
@@ -129,13 +129,13 @@ test("registerEdict é PURO (status inalterado) + idempotente por round_number (
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
 
-  const first = await auction.registerEdict(who, ctx.processId, { round_number: 1, edict_reference: "EDITAL-2026/001" });
+  const first = await auction.registerEdict(who, ctx.processId, { classification: "CONSERVED", published_at: "2026-01-01", business_days: 15, round_number: 1, edict_reference: "EDITAL-2026/001" });
   assert.equal(first.created, true);
   let process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
   assert.equal(process?.status, "AUCTION_ELIGIBLE", "registrar o edital NÃO transiciona (appendEvent é PURO)");
   assert.equal(process?.frozenAt, undefined, "registrar o edital NÃO congela");
 
-  const dup = await auction.registerEdict(who, ctx.processId, { round_number: 1, edict_reference: "EDITAL-2026/999" });
+  const dup = await auction.registerEdict(who, ctx.processId, { classification: "CONSERVED", published_at: "2026-01-01", business_days: 15, round_number: 1, edict_reference: "EDITAL-2026/999" });
   assert.equal(dup.created, false, "2º registro da MESMA rodada = no-op (idempotência)");
   assert.equal(dup.edict.edictReference, "EDITAL-2026/001", "mantém o primeiro edital (não sobrescreve)");
 
@@ -152,7 +152,7 @@ test("edictRef MASCARADO amarra o strike ao edital (AUCTION_LOTTED + AUCTION_CLO
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
 
-  await auction.registerEdict(who, ctx.processId, { round_number: 1, edict_reference: "EDITAL-2026/0777", business_days: 15, auctioneer_ref: "Leiloeiro João da Silva CPF 123" });
+  await auction.registerEdict(who, ctx.processId, { classification: "CONSERVED", published_at: "2026-01-01", business_days: 15, round_number: 1, edict_reference: "EDITAL-2026/0777", auctioneer_ref: "Leiloeiro João da Silva CPF 123" });
   await auction.recordAttempt(who, ctx.processId, { round_number: 1, notes: "nota interna sigilosa" });
 
   const events = await getMemoryImpoundRepositoryForTests().listEvents(tenantId, ctx.processId);

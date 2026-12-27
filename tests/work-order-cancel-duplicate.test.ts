@@ -37,6 +37,7 @@ import {
   getMemoryPriceTableRepositoryForTests,
   resetPriceTableRuntimeForTests,
 } from "../src/modules/price-tables/price-table.service.js";
+import { exigenciasDoServico } from "./helpers/service-requirements.js";
 
 function actor(tenantId = randomUUID()): WorkOrderActorContext {
   return {
@@ -463,7 +464,7 @@ test("duplicate de OS com cliente+serviço SEM tarifa vigente → SUCESSO (a val
   const s = setup();
   const ctx = actor();
   const cliente = await s.customers.create(ctx, { name: "Transportadora Andrade", document: "11144477735", phone: "11999990000" });
-  const { id: serviceCatalogId } = await s.serviceCatalog.create(ctx, { name: "Remoção de veículo" });
+  const { id: serviceCatalogId } = await s.serviceCatalog.create(ctx, exigenciasDoServico({ name: "Remoção de veículo" }));
 
   // Com tarifa vigente a OS-fonte nasce normalmente (a validação #4 do create passa).
   await seedTariff(ctx.tenantId, serviceCatalogId, 400);

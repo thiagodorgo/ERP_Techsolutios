@@ -69,6 +69,8 @@ export type YardAreaItem = {
   readonly covered: boolean;
   readonly vehicleClass: YardVehicleClass;
   readonly vehicleClassLabel: string;
+  /** B-CADSEM (F16) — área de topo cujo nome se repete no pátio (dado antigo a acertar). */
+  readonly duplicateTopName?: boolean;
 };
 
 export type YardSpotItem = {
@@ -122,6 +124,8 @@ export type YardsFilters = {
   readonly search: string;
   readonly isActive: YardActiveFilter;
   readonly missingFiscal?: boolean;
+  /** B-CADSEM (F16) — só os pátios sem conta financeira, município, CEP ou fuso. */
+  readonly missingComplete?: boolean;
   readonly limit?: number;
   readonly offset?: number;
 };

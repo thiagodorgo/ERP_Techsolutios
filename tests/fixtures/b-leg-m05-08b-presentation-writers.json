@@ -1,0 +1,61 @@
+{
+  "originTable": "veiculos_apresentar",
+  "originColumns": [
+    "ve_id", "ve_veic_placa", "ve_veic_chassi", "ve_veic_renavan", "ve_veic_marca",
+    "ve_veic_modelo", "ve_veic_cor", "ve_prop_nome", "ve_prop_cpfcnpj", "ve_prop_cnh",
+    "ve_prop_end", "ve_prop_end_num", "ve_prop_end_compl", "ve_prop_bairro", "ve_prop_cidade",
+    "ve_prop_uf", "ve_prop_cep", "ve_prop_fone", "ve_data_saida", "ve_data_apresentacao",
+    "ve_empresa", "ve_apagado", "ve_reparo", "ve_confirmado", "ve_status",
+    "ve_obs", "ve_data_baixa", "ve_usuario", "ve_notificado"
+  ],
+  "columnDestinations": {
+    "ve_id": "ImpoundPresentation",
+    "ve_empresa": "ImpoundPresentation",
+    "ve_apagado": "ImpoundPresentation",
+    "ve_status": "ImpoundPresentation",
+    "ve_usuario": "ImpoundPresentation",
+    "ve_veic_placa": "ImpoundProcess",
+    "ve_veic_chassi": "ImpoundProcess",
+    "ve_veic_renavan": "ImpoundProcess",
+    "ve_veic_marca": "ImpoundProcess",
+    "ve_veic_modelo": "ImpoundProcess",
+    "ve_veic_cor": "ImpoundProcess",
+    "ve_data_saida": "ImpoundRelease",
+    "ve_data_apresentacao": "ImpoundRelease",
+    "ve_data_baixa": "CustodyEvent",
+    "ve_obs": "CustodyEvent",
+    "ve_notificado": "ProcessNotification",
+    "ve_prop_nome": "Party",
+    "ve_prop_cpfcnpj": "PartyDocument",
+    "ve_prop_cnh": "PartyDocument",
+    "ve_prop_end": "PartyContact",
+    "ve_prop_end_num": "PartyContact",
+    "ve_prop_end_compl": "PartyContact",
+    "ve_prop_bairro": "PartyContact",
+    "ve_prop_cidade": "PartyContact",
+    "ve_prop_uf": "PartyContact",
+    "ve_prop_cep": "PartyContact",
+    "ve_prop_fone": "PartyContact",
+    "ve_reparo": "Attachment",
+    "ve_confirmado": "HistoricalRecord"
+  },
+  "importPathWriters": {
+    "ImpoundPresentation": [
+      {
+        "file": "src/modules/legacy-import/legacy-import-prisma.repository.ts",
+        "function": "persistM05PresentationTx"
+      }
+    ]
+  },
+  "reservedDestinations": {
+    "HistoricalRecord": { "writer": "commitTable", "module": "M14" },
+    "ImpoundProcess": { "writer": "persistM01ProcessTx", "module": "M01" },
+    "ImpoundRelease": { "writer": "persistM01ReleaseTx", "module": "M01" },
+    "CustodyEvent": { "writer": "persistM01CustodyEventTx", "module": "M01" },
+    "ProcessNotification": { "writer": "persistM01ProcessNotificationTx", "module": "M01" },
+    "Party": { "writer": "ensureParty", "module": "M08" },
+    "PartyDocument": { "writer": "ensurePartyDocument", "module": "M08" },
+    "PartyContact": { "writer": "ensurePartyContact", "module": "M08" },
+    "Attachment": { "writer": "storeOpenAttachment", "module": "M02" }
+  }
+}

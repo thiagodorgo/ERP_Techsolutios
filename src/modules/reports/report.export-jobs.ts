@@ -7,7 +7,7 @@ import type { ProcessExportKind } from "./report.process.types.js";
 // B-LEG-M13-02 — loja de jobs de exportacao DOS RELATORIOS NOVOS. O TTL e reusado do M13-01 e o dono
 // do job e a tripla tenant+usuario+tipo (kind). Um id de job do relatorio financeiro NAO baixa por
 // aqui (T-14), e um job de outro tenant/usuario retorna null antes de expor qualquer arquivo (M13).
-export type ExportJobKind = ProcessExportKind | "financial_titles";
+export type ExportJobKind = ProcessExportKind | "financial_titles" | "billing";
 export type ExportJob = {
   readonly tenantId: string;
   readonly userId: string;
@@ -15,6 +15,7 @@ export type ExportJob = {
   readonly status: "queued" | "ready" | "failed";
   readonly expiresAt: number;
   readonly file?: ReportExportFile;
+  readonly scopeKey?: string;
 };
 
 export class ExportJobStore {
@@ -22,9 +23,9 @@ export class ExportJobStore {
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
-  enqueue(tenantId: string, userId: string, kind: ExportJobKind): string {
+  enqueue(tenantId: string, userId: string, kind: ExportJobKind, scopeKey?: string): string {
     const jobId = randomUUID();
-    this.jobs.set(jobId, { tenantId, userId, kind, status: "queued", expiresAt: this.now() + JOB_TTL_MS });
+    this.jobs.set(jobId, { tenantId, userId, kind, ...(scopeKey === undefined ? {} : { scopeKey }), status: "queued", expiresAt: this.now() + JOB_TTL_MS });
     return jobId;
   }
 

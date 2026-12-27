@@ -68,6 +68,12 @@ export class AuthorityRemovalQueueService {
     return this.read(actor, callId, true);
   }
 
+  async handoff(actor: AuthorityRemovalQueueActor, callId: string) {
+    const handoff = await this.repository.handoff(actor, callId);
+    if (!handoff) throw removalNotFound();
+    return handoff;
+  }
+
   async options(actor: AuthorityRemovalQueueActor, callId: string): Promise<AuthorityRemovalOptions> {
     const options = await this.repository.options(actor, callId);
     if (!options) throw removalNotFound();

@@ -35,6 +35,7 @@ import {
   createMemoryWorkOrderService,
   resetWorkOrderRuntimeForTests,
 } from "../src/modules/work-orders/work-order.service.js";
+import { exigenciasDoServico } from "./helpers/service-requirements.js";
 
 function actor(tenantId = randomUUID()): ServiceQuoteActorContext {
   return {
@@ -58,7 +59,7 @@ function setup() {
 
 async function seedServiceCatalog(ctx: ServiceQuoteActorContext): Promise<string> {
   const service = createMemoryServiceCatalogService();
-  const created = await service.create(ctx, { name: `Serviço ${randomUUID()}` });
+  const created = await service.create(ctx, exigenciasDoServico({ name: `Serviço ${randomUUID()}` }));
   return created.id;
 }
 

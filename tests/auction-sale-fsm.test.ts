@@ -188,7 +188,7 @@ test("prep exige CONSERVED (registrado no edital) E avaliação>0 (sigilosa art.
   const who = actor(tenantId);
 
   // Edital SEM classification CONSERVED (omitida) → prep bloqueia por classificação.
-  await auction.registerEdict(who, ctx.processId, { round_number: 1, edict_reference: "EDITAL-2026/010", published_at: new Date().toISOString(), business_days: 15 });
+  await getMemoryAuctionRepositoryForTests().registerEdictAtomic({ tenantId, processId: ctx.processId, roundNumber: 1, edictReference: "EDITAL-2026/010", publishedAt: new Date(), businessDays: 15, occurredAt: new Date() });
   await assert.rejects(() => auction.prepareForAuction(who, ctx.processId, { round_number: 1 }), is409("prep_classification_not_conserved"));
 
   // Registra a rodada 2 CONSERVED mas SEM avaliação → prep bloqueia por avaliação.
@@ -211,7 +211,7 @@ test("lot exige edital COMPLETO da rodada (>=15 d.u.) E min_bid>0", async () => 
   const who = actor(tenantId);
 
   // Edital CONSERVED com business_days=10 (< 15) → incompleto. Avaliação presente p/ passar do prep.
-  await auction.registerEdict(who, ctx.processId, { round_number: 1, classification: "CONSERVED", edict_reference: "EDITAL-2026/010", published_at: new Date().toISOString(), business_days: 10 });
+  await getMemoryAuctionRepositoryForTests().registerEdictAtomic({ tenantId, processId: ctx.processId, roundNumber: 1, classification: "CONSERVED", edictReference: "EDITAL-2026/010", publishedAt: new Date(), businessDays: 10, occurredAt: new Date() });
   await auction.setAppraisal(who, ctx.processId, { round_number: 1, appraisal_amount: "10000.00", min_bid_amount: "8000.00" });
   await auction.prepareForAuction(who, ctx.processId, { round_number: 1 });
   await assert.rejects(() => auction.lotForAuction(who, ctx.processId, { round_number: 1 }), is409("lot_edict_incomplete"));
@@ -428,7 +428,7 @@ test("CRÍTICO-1: vender uma rodada NÃO-LOTADA (rebaixar reserva / SCRAP) → 4
 
   // Prepara uma rodada 2 "isca" (edital incompleto business_days=1, reserva 100) + uma rodada 9 SCRAP, ANTES do lote
   // (a reserva congela no lote — MÉDIO-2). Só a rodada 1 será LOTADA.
-  await auction.registerEdict(who, ctx.processId, { round_number: 2, classification: "CONSERVED", edict_reference: "EDITAL-ISCA", published_at: new Date().toISOString(), business_days: 1 });
+  await getMemoryAuctionRepositoryForTests().registerEdictAtomic({ tenantId, processId: ctx.processId, roundNumber: 2, classification: "CONSERVED", edictReference: "EDITAL-ISCA", publishedAt: new Date(), businessDays: 1, occurredAt: new Date() });
   await auction.setAppraisal(who, ctx.processId, { round_number: 2, appraisal_amount: "200.00", min_bid_amount: "100.00" });
   await auction.registerEdict(who, ctx.processId, { round_number: 9, classification: "SCRAP", edict_reference: "EDITAL-SUCATA", published_at: new Date().toISOString(), business_days: 15 });
   await makeLotted(ctx, auction, who); // lota a rodada 1 (reserva 8000)

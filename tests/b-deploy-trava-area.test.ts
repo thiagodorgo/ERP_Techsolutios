@@ -180,11 +180,13 @@ test("T-24b ninguém decide sobre pessoa pela leitura crua do alcance", () => {
     "src/modules/core-saas/routes/audit.routes.ts", // auditoria, alcance efetivo em lote
     "src/modules/core-saas/routes/users.routes.ts", // ler e gravar alcance
     "src/modules/core-saas/store/prisma-core-saas.store.ts", // gestor de unidade edita pelo cargo, com a conta única
+    "src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts", // tempo real, alcance efetivo em lote
   ]);
   for (const arquivo of ["src/modules/auth/services/identity-link.service.ts", "src/modules/auth/services/session-admin.service.ts"]) {
     assert.match(semComentario(arquivo), /\breadWriterAndTargetReach\(/, `${arquivo} usa alcance efetivo na transação`);
   }
   assert.match(semComentario("src/modules/core-saas/routes/audit.routes.ts"), /\bresolveUsersReach\(/, "auditoria usa alcance efetivo em lote");
+  assert.match(semComentario("src/modules/field-ops-realtime/field-ops-realtime.subscriber-filter.ts"), /\bresolveUsersReach\b/, "tempo real usa alcance efetivo em lote");
   for (const rota of ["src/modules/auth/routes/auth.routes.ts", "src/modules/core-saas/routes/users.routes.ts"]) {
     assert.match(semComentario(rota), /\bresolveUserTargetReach\(/, `${rota} decide pela conta única`);
     assert.doesNotMatch(semComentario(rota), /\b(resolveActorAccessScope|resolveCanonicalUserAccessScopes|RlsUserAccessScopeRepository)\b/, `${rota} não lê a crua`);

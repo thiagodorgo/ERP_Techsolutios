@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // CHECKLIST P1 PR-04c (BLOQUEANTE 1 + ALTA 2 da verificação) — O PORTO LIGADO NA COMPOSIÇÃO DE VERDADE.
 //
@@ -494,11 +495,11 @@ async function withRealComposition(cb: (ctx: RealCompositionContext) => Promise<
     },
     publishTemplate: async (name) => {
       const created = await ctx.createTemplate(name);
-      await checklistService.publishTemplate(actorContext, created.id);
+      await checklistService.publishTemplate(actorContext, created.id, undefined, regraSemEfeito());
       return created;
     },
     publishExisting: async (checklistId) => {
-      await checklistService.publishTemplate(actorContext, checklistId);
+      await checklistService.publishTemplate(actorContext, checklistId, undefined, regraSemEfeito());
     },
     archiveTemplate: async (checklistId) => {
       await checklistService.archiveTemplate(actorContext, checklistId);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { exigenciasDoServico } from "./helpers/service-requirements.js";
 
 // Ω3F-2a — origem/destino + campos dinâmicos por tipo. Cobre: 422 destination_required no create/update
 // (lendo o tipo do catálogo), persistência conjunta de origem+destino, service_details por tipo, tipos que
@@ -243,11 +244,11 @@ test("Ω3F-2a: wiring padrão (createDefaultReferenceResolvers) lê requires_des
   const manager = actor();
 
   try {
-    const reboque = await catalogService.create(manager, {
+    const reboque = await catalogService.create(manager, exigenciasDoServico({
       name: `Reboque ${randomUUID()}`,
       service_type: "reboque",
       requires_destination: true,
-    });
+    }));
 
     // O resolver padrão lê o catálogo (mesmo singleton de memória) e aplica o 422.
     await assert.rejects(

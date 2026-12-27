@@ -113,6 +113,7 @@ import { createLegacyArchiveRouter } from "./modules/legacy-archive/index.js";
 import { createFaqRouter } from "./modules/support/faq/index.js";
 import { createReferenceDocumentRouter } from "./modules/support/documents/index.js";
 import { createReportRouter } from "./modules/reports/index.js";
+import type { BillingReportServiceResolver } from "./modules/reports/billing/billing.controller.js";
 import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/legacy-archive.controller.js";
 import type { LegacyArchivePromotionServiceResolver } from "./modules/legacy-archive/legacy-archive-promotion.controller.js";
 import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
@@ -128,6 +129,7 @@ import { healthRouter } from "./routes/health.routes.js";
 // no serviço de identidade e ESTE app o serve — a única configuração em que o RLS das transações
 // centrais existe de verdade.
 export type CreateAppOptions = {
+  readonly resolveBillingReportService?: BillingReportServiceResolver;
   readonly getIdentityLinkService?: Parameters<typeof createIdentityLinkRouter>[0];
   readonly resolveLegacyArchiveService?: LegacyArchiveServiceResolver;
   readonly resolveLegacyArchivePromotionService?: LegacyArchivePromotionServiceResolver;
@@ -240,7 +242,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // B-LEG-M14-03 — leitor tenant-scoped do arquivo do sistema antigo. O prefixo é NÚCLEO, mas
   // módulo+tela continuam obrigatórios no router; identidades de plataforma são recusadas no serviço.
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(options.resolveLegacyArchiveService, options.resolveLegacyArchivePromotionService));
-  app.use("/api/v1", attachAuthenticatedActor(), createReportRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createReportRouter(undefined, undefined, undefined, options.resolveBillingReportService));
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(options.resolveLegacyImportIssuesService));
   // B-GRV-MIGRACAO-MIDIA — envio da virada por link temporário multipart; só tenant_admin (decisoes-dono.md:1742).
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyMediaUploadRouter(options.resolveLegacyMediaUploadService));

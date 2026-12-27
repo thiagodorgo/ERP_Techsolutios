@@ -1,5 +1,8 @@
 import { apiRequest } from "../../services/api/client";
 import type {
+  ApplicabilityRule,
+  ApplicabilityRuleInput,
+  ApplicabilityRulePatch,
   ChecklistApiContext,
   CreateTenantChecklistInput,
   TenantChecklist,
@@ -58,11 +61,42 @@ export function publishTenantChecklistFromApi(
   context: ChecklistApiContext,
   checklistId: string,
   expectedUpdatedAt: string,
+  applicability: readonly ApplicabilityRuleInput[] = [],
 ): Promise<TenantChecklist> {
   return apiRequest<ApiResponse<TenantChecklist>>(`/tenant/checklists/${checklistId}/publish`, {
     ...toRequestOptions(context),
     method: "POST",
-    body: { expectedUpdatedAt },
+    body: { expectedUpdatedAt, ...(applicability.length > 0 ? { applicability } : {}) },
+  }).then((response) => response.data);
+}
+
+export function listApplicabilityRulesFromApi(context: ChecklistApiContext): Promise<ApplicabilityRule[]> {
+  return apiRequest<ApiResponse<ApplicabilityRule[]>>("/tenant/checklists/applicability", toRequestOptions(context)).then(
+    (response) => response.data,
+  );
+}
+
+export function createApplicabilityRuleFromApi(
+  context: ChecklistApiContext,
+  templateId: string,
+  rule: ApplicabilityRuleInput,
+): Promise<ApplicabilityRule> {
+  return apiRequest<ApiResponse<ApplicabilityRule>>("/tenant/checklists/applicability", {
+    ...toRequestOptions(context),
+    method: "POST",
+    body: { ...rule, templateId },
+  }).then((response) => response.data);
+}
+
+export function updateApplicabilityRuleFromApi(
+  context: ChecklistApiContext,
+  ruleId: string,
+  patch: ApplicabilityRulePatch,
+): Promise<ApplicabilityRule> {
+  return apiRequest<ApiResponse<ApplicabilityRule>>(`/tenant/checklists/applicability/${encodeURIComponent(ruleId)}`, {
+    ...toRequestOptions(context),
+    method: "PATCH",
+    body: patch,
   }).then((response) => response.data);
 }
 

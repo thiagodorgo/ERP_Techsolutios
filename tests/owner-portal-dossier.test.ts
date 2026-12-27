@@ -42,6 +42,7 @@ import {
   resetJurisdictionRuntimeForTests,
 } from "../src/modules/jurisdiction/jurisdiction.service.js";
 import type { ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 const TENANT = randomUUID();
 const LOG_SECRET = "test-portal-log-secret";
@@ -114,7 +115,7 @@ async function seedProcessWithSession(input: {
   const yard = await criarPatioComFilial(yardService, actor(), { name: yardName, address: "Av. das Custódias, 1000 - Centro" });
 
   const impound = createMemoryImpoundService();
-  const process = await impound.create(actor(), {
+  const process = await impound.create(actor(), withVehicleType(actor(), {
     profile_id: profile.id,
     origin_authority: input.originAuthority ?? "Órgão Autuante XPTO",
     vehicle_plate: input.plate,
@@ -126,7 +127,7 @@ async function seedProcessWithSession(input: {
     yard_id: yard.id,
     // B-LEG-M12-12 — documento de remoção é obrigatório na entrada manual (RN-PP-016).
     removal_document_number: "REM-2026-0001",
-  });
+  }));
   // Transição p/ RECEPÇÃO ⇒ entered_at = t0 (necessário p/ os prazos derivados).
   const received = await impound.transition(actor(), process.id, { to: "RECEPTION" });
 

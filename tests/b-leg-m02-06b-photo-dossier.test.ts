@@ -27,6 +27,7 @@ import {
 import type { ImpoundActorContext, ImpoundProcess } from "../src/modules/impound/impound.types.js";
 import { ImpoundError } from "../src/modules/impound/impound.types.js";
 import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 // B-LEG-M12-12 (#710, na main) — o servidor passou a exigir o mínimo da entrada manual (RN-PP-016); dados fictícios.
 function manualEntryMinimum() {
@@ -160,12 +161,12 @@ test("B-LEG-M02-06b: REPAIRS sem presentationId é recusado mesmo com a permiss�
 
 test("B-LEG-M02-06b: filtro sem foto obrigatória atua antes da paginação e preserva o total", async () => {
   const { service, currentActor, process: missing } = await setup();
-  const complete = await service.create(currentActor, {
+  const complete = await service.create(currentActor, withVehicleType(currentActor, {
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST9Z99",
     ...manualEntryMinimum(),
-  });
+  }));
   await service.saveInspection(currentActor, complete.id, {});
   const requiredSets = (await service.getInspection(currentActor, complete.id)).requiredSets;
   for (const position of requiredSets) {
@@ -194,12 +195,12 @@ test("B-LEG-M02-06b: filtro conta somente foto ENTRY armazenada e mantém isolam
     file: uploadFile(JPEG_BYTES, "saida.jpg", "image/jpeg"),
   });
 
-  const invalidated = await service.create(currentActor, {
+  const invalidated = await service.create(currentActor, withVehicleType(currentActor, {
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST8Y88",
     ...manualEntryMinimum(),
-  });
+  }));
   await service.saveInspection(currentActor, invalidated.id, {});
   const requiredSets = (await service.getInspection(currentActor, invalidated.id)).requiredSets;
   let invalidatedPhotoId = "";
@@ -214,12 +215,12 @@ test("B-LEG-M02-06b: filtro conta somente foto ENTRY armazenada e mantém isolam
   await service.invalidateInspectionPhoto(currentActor, invalidated.id, invalidatedPhotoId, { reason: "Imagem sem legibilidade" });
 
   const otherActor: ImpoundActorContext = { ...currentActor, tenantId: randomUUID(), userId: randomUUID() };
-  const otherTenant = await service.create(otherActor, {
+  const otherTenant = await service.create(otherActor, withVehicleType(otherActor, {
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST7X77",
     ...manualEntryMinimum(),
-  });
+  }));
   await service.saveInspection(otherActor, otherTenant.id, {});
 
   const result = await service.list(currentActor, { missing_required_entry_photos: true, limit: 100, offset: 0 });
@@ -263,12 +264,12 @@ async function setup() {
     roles: ["manager"],
     permissions: ["impound:read", "impound:create", "impound:inspect"],
   };
-  const process = await service.create(currentActor, {
+  const process = await service.create(currentActor, withVehicleType(currentActor, {
     profile_id: randomUUID(),
     origin_authority: "Autoridade de teste",
     vehicle_plate: "TST1A23",
     ...manualEntryMinimum(),
-  });
+  }));
   await service.saveInspection(currentActor, process.id, {});
   return { service, currentActor, process };
 }

@@ -171,7 +171,7 @@ export type NotificationLetter = {
     /** Rodapé de sede: endereço, telefone e e-mail da pessoa jurídica da organização ("" quando falta). */
     readonly footer: { readonly address: string; readonly phone: string; readonly email: string };
   };
-  readonly marks: { readonly primaryLogoAvailable: boolean };
+  readonly marks: { readonly primaryLogoAvailable: boolean; readonly authoritySeal?: { readonly attachmentId: string; readonly roleTitle: string | null } };
 };
 
 // ── B-LEG-M08-05b — envios com AR (DTOs REAIS de `impound.notification-dispatch.dto.ts`) ─────────────────────────

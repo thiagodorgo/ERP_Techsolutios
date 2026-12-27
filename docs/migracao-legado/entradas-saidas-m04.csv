@@ -1,0 +1,24 @@
+item_id;tipo;origem;descricao;status_erp;em_uso;modulo
+E-014;ES;ES/entrada/formulario_gravacao;CadBancos.php grava bancos;parcial;sim;M04
+E-017;ES;ES/entrada/formulario_gravacao;CadClientes.php grava pessoas;parcial;nao_identificado;M04
+E-019;ES;ES/entrada/formulario_gravacao;CadColaboradores.php grava pessoas;parcial;nao_identificado;M04
+E-025;ES;ES/entrada/formulario_gravacao;CadFornecedores.php grava log;existe;nao_identificado;M04
+E-026;ES;ES/entrada/formulario_gravacao;CadFornecedores.php grava pessoas;parcial;nao_identificado;M04
+E-071;ES;ES/entrada/formulario_gravacao;CaixaAbrir.php grava bancos;parcial;nao_identificado;M04
+E-072;ES;ES/entrada/formulario_gravacao;CaixaAbrir.php grava log;existe;nao_identificado;M04
+E-075;ES;ES/entrada/formulario_gravacao;FatNotaEntrada.php grava caixa_aberto;parcial;nao_identificado;M04
+E-080;ES;ES/entrada/formulario_gravacao;FatOrdemServico.php grava caixa_aberto;parcial;nao_identificado;M04
+E-085;ES;ES/entrada/formulario_gravacao;FinLancaDespesa.php grava bancos;parcial;nao_identificado;M04
+E-086;ES;ES/entrada/formulario_gravacao;FinLancaDespesa.php grava caixa_aberto;parcial;nao_identificado;M04
+E-087;ES;ES/entrada/formulario_gravacao;FinLancaDespesa.php grava contas;parcial;nao_identificado;M04
+E-089;ES;ES/entrada/formulario_gravacao;FinLancaDespesa.php grava log;existe;nao_identificado;M04
+E-091;ES;ES/entrada/formulario_gravacao;FinLancaDespesa2.php grava bancos;parcial;nao_identificado;M04
+E-092;ES;ES/entrada/formulario_gravacao;FinLancaDespesa2.php grava caixa_aberto;parcial;nao_identificado;M04
+E-093;ES;ES/entrada/formulario_gravacao;FinLancaDespesa2.php grava contas;parcial;nao_identificado;M04
+E-095;ES;ES/entrada/formulario_gravacao;FinLancaDespesa2.php grava log;existe;nao_identificado;M04
+E-097;ES;ES/entrada/formulario_gravacao;FinMovCaixa.php grava bancos;parcial;nao_identificado;M04
+E-098;ES;ES/entrada/formulario_gravacao;FinMovCaixa.php grava log;existe;nao_identificado;M04
+E-099;ES;ES/entrada/formulario_gravacao;Modal/CaixaAbrir.php grava bancos;parcial;nao_identificado;M04
+E-100;ES;ES/entrada/formulario_gravacao;Modal/CaixaAbrir.php grava log;existe;nao_identificado;M04
+E-152;ES;ES/entrada/formulario_gravacao;logs.php grava bancos;parcial;nao_identificado;M04
+E-195;ES;ES/entrada/formulario_gravacao;veicNotificar.php grava bancos;parcial;sim;M04

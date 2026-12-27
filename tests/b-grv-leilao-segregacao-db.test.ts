@@ -25,7 +25,7 @@ if (!connectionString) {
   const { createDefaultAuctionService } = await import("../src/modules/auction/auction.service.js");
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const { RlsPrismaAuctionRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
-  const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
+  const { createEphemeralRole, withRoleCatalogLock } = await import("./helpers/auth-identity-fixture.js");
   const { ensurePermission } = await import("./helpers/db-permissions.js");
   const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
 
@@ -788,7 +788,7 @@ if (!connectionString) {
     try {
       const address = server.address();
       assert.ok(address && typeof address !== "string");
-      await client.$executeRawUnsafe(`ALTER TABLE auction_same_person_exceptions ADD CONSTRAINT "${constraint}" CHECK (act <> 'PICKUP_AUTHORIZATION_REPLACEMENT') NOT VALID`);
+      await withRoleCatalogLock(client, (tx) => tx.$executeRawUnsafe(`ALTER TABLE auction_same_person_exceptions ADD CONSTRAINT "${constraint}" CHECK (act <> 'PICKUP_AUTHORIZATION_REPLACEMENT') NOT VALID`));
       try {
       const body = { ...f.fields, reason: "Segundo ajuste", same_person_reason: "Exceção justificada" };
       const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/impound-processes/${f.ctx.processId}/auction/pickup-authorizations/${f.replacement.authorization.id}/replace`, {
@@ -801,7 +801,7 @@ if (!connectionString) {
         SELECT count(*)::int AS n FROM auction_pickup_authorization_revocations WHERE tenant_id = ${f.ctx.tenantId}::uuid AND revoked_authorization_id = ${f.replacement.authorization.id}::uuid`);
       assert.equal(n, 0);
       } finally {
-        await client.$executeRawUnsafe(`ALTER TABLE auction_same_person_exceptions DROP CONSTRAINT "${constraint}"`);
+        await withRoleCatalogLock(client, (tx) => tx.$executeRawUnsafe(`ALTER TABLE auction_same_person_exceptions DROP CONSTRAINT "${constraint}"`));
       }
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
@@ -974,7 +974,7 @@ if (!connectionString) {
         const pickupBefore = await pickupState(ctx, spotId);
         const countsBefore = await f4Counts(ctx);
         const constraint = `f4_notice_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-        await client.$executeRawUnsafe(`ALTER TABLE notifications ADD CONSTRAINT "${constraint}" CHECK (type <> 'auction.same_person_exception') NOT VALID`);
+        await withRoleCatalogLock(client, (tx) => tx.$executeRawUnsafe(`ALTER TABLE notifications ADD CONSTRAINT "${constraint}" CHECK (type <> 'auction.same_person_exception') NOT VALID`));
         try {
           const failed = await call();
           assert.ok(failed.status >= 400, `${step.path}: ${failed.status} ${failed.text}`);
@@ -982,7 +982,7 @@ if (!connectionString) {
           assert.deepEqual(await pickupState(ctx, spotId), pickupBefore, step.path);
           assert.deepEqual(await f4Counts(ctx), countsBefore, step.path);
         } finally {
-          await client.$executeRawUnsafe(`ALTER TABLE notifications DROP CONSTRAINT "${constraint}"`);
+          await withRoleCatalogLock(client, (tx) => tx.$executeRawUnsafe(`ALTER TABLE notifications DROP CONSTRAINT "${constraint}"`));
         }
         const accepted = await call();
         assert.equal(accepted.status, step.status, `${step.path}: ${accepted.text}`);

@@ -4,6 +4,8 @@ import {
   type AuctionClassification,
 } from "./auction.types.js";
 
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
+
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function parseRequiredUuid(value: unknown, field: string): string {
@@ -83,6 +85,33 @@ export function parseClassification(value: unknown): AuctionClassification | und
     throw new AuctionError(422, "AUCTION_INVALID", "classification_invalid", "classification must be one of CONSERVED, SCRAP or UNRECOVERABLE.");
   }
   return normalized as AuctionClassification;
+}
+
+// Critérios da porta de criação; editais históricos continuam acessíveis.
+export function parseNewEdictRequirements(body: Record<string, unknown>) {
+  const values = {
+    classification: body.classification,
+    published_at: body.published_at ?? body.publishedAt,
+    business_days: body.business_days ?? body.businessDays,
+  };
+  const missing = Object.entries(values)
+    .filter(([, value]) => value === undefined || value === null || (typeof value === "string" && value.trim() === ""))
+    .map(([field]) => field);
+  if (missing.length) {
+    throw new AuctionError(422, "AUCTION_INVALID", "edict_incomplete", `Campos obrigatórios do edital: ${missing.join(", ")}.`);
+  }
+  assertCreationRequirements("auctionRoundEdict", values);
+  const classification = parseClassification(values.classification);
+  if (!classification) {
+    throw new AuctionError(422, "AUCTION_INVALID", "classification_invalid", "classification must be one of CONSERVED, SCRAP or UNRECOVERABLE.");
+  }
+  const publishedAt = parsePublishedAt(values.published_at);
+  const numericDays = typeof values.business_days === "number" ? values.business_days : Number(String(values.business_days).trim());
+  if (Number.isInteger(numericDays) && numericDays < 15) {
+    throw new AuctionError(422, "AUCTION_INVALID", "edict_period_too_short", "O prazo do edital deve ser de pelo menos 15 dias úteis.");
+  }
+  const businessDays = parseBusinessDays(values.business_days);
+  return { classification, publishedAt, businessDays };
 }
 
 // B-LEG-M06-01 (E6; D5 na recomendação): mapa dos 5 rótulos de classe do sistema antigo para as 3 classes canônicas.

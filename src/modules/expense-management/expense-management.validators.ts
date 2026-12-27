@@ -1,3 +1,4 @@
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   EXPENSE_POLICY_STATUSES,
   EXPENSE_REPORT_STATUSES,
@@ -117,6 +118,34 @@ export function parsePolicyStatus(value: unknown, fallback: ExpensePolicyStatus 
   if (EXPENSE_POLICY_STATUSES.includes(normalized as ExpensePolicyStatus)) return normalized as ExpensePolicyStatus;
 
   throw new ExpenseManagementError(400, "EXPENSE_INVALID", "invalid_policy_status", "policy status is invalid.");
+}
+
+export function parseExpensePolicy(body: ExpenseJsonRecord) {
+  const name = optionalString(body.name);
+  const categoryRules = sanitizeJsonRecord(body.category_rules ?? body.categoryRules);
+  const rawLimits = body.limits;
+  const limits = sanitizeJsonRecord(rawLimits);
+  const explicitNoLimits = body.no_limits === true || body.noLimits === true;
+  const invalidLimits = (rawLimits !== undefined && !isPlainRecord(rawLimits))
+    || Object.values(limits).some((limit) => typeof limit !== "number" || !Number.isFinite(limit) || limit < 0);
+  if (!name || invalidLimits || Object.values(categoryRules).some((rule) => !isMeaningfulPolicyRule(rule))
+    || (explicitNoLimits && Object.keys(limits).length > 0)
+    || (!explicitNoLimits && Object.keys(limits).length === 0 && Object.keys(categoryRules).length === 0)) {
+    throw new ExpenseManagementError(422, "EXPENSE_INVALID", "expense_policy_incomplete",
+      "Informe nome, uma regra de categoria ou limite não negativo, ou marque Sem limites.");
+  }
+  const declaredTerms = explicitNoLimits ? { noLimits: true } : limits;
+  assertCreationRequirements("expensePolicy", { name, policy_terms: { categoryRules, limits: declaredTerms } });
+  return { name, categoryRules, limits: declaredTerms };
+}
+
+function isMeaningfulPolicyRule(rule: unknown): boolean {
+  if (typeof rule === "boolean") return true;
+  if (typeof rule === "number") return Number.isFinite(rule) && rule >= 0;
+  if (typeof rule === "string") return Boolean(rule.trim());
+  if (!isPlainRecord(rule)) return false;
+  const values = Object.values(rule);
+  return values.length > 0 && values.every(isMeaningfulPolicyRule);
 }
 
 export function sanitizeJsonRecord(value: unknown): ExpenseJsonRecord {

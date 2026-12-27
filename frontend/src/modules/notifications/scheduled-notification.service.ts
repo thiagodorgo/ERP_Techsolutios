@@ -66,6 +66,7 @@ export async function listCentralScheduledNotifications(
   if (filters.status) query.set("status", filters.status);
   if (filters.from) query.set("from", filters.from);
   if (filters.to) query.set("to", filters.to);
+  if (filters.invalidSource) query.set("invalid_source", "true");
   const suffix = query.toString();
   const path = suffix ? `/notifications/scheduled/central?${suffix}` : "/notifications/scheduled/central";
 

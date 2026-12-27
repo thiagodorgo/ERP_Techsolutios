@@ -25,6 +25,16 @@ export class ExpenseManagementController {
     };
   }
 
+  async writePolicy(request: Request, previousId?: string) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const policy = await service.writePolicy(actor, request.body ?? {}, previousId);
+    await recordRequestAuditBestEffort(request, {
+      action: previousId ? "expense_policy.versioned" : "expense_policy.created",
+      resourceType: "expense_policy", resourceId: policy.id, outcome: "success", severity: "info",
+    });
+    return { status: 201, data: toExpensePolicyDto(policy) };
+  }
+
   async listCategories(request: Request) {
     const [service] = await this.resolveServiceWithActor(request);
     return {

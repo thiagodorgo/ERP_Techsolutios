@@ -261,7 +261,7 @@ if (!connectionString) {
     assert.equal(personal.snapshot.document, CPF_Z);
   });
 
-  test("[P-2] A9: documento pontuado reutiliza a pessoa (1 pessoa, OWNER_LINKED); dígito inválido vira NONE/PROVISIONAL (M15)", async () => {
+  test("[P-2] A9: documento pontuado reutiliza a pessoa (1 pessoa, OWNER_LINKED); dígito inválido não cria pessoa e a consulta fica registrada (M15, F12)", async () => {
     const w = await world();
     await newParty(w.tenantId, CPF_X);
     await new ExternalLookupService(repository, provider([found(owner(pontuado(CPF_X)))]), organizationWide, at("2026-12-04T15:00:00.000Z")).lookupOwner(w.actor, w.processId);
@@ -271,8 +271,12 @@ if (!connectionString) {
     const other = await w.newProcess();
     const invalid = `${CPF_Y.slice(0, 10)}${(Number(CPF_Y[10]) + 1) % 10}`;
     await new ExternalLookupService(repository, provider([found(owner(invalid, { displayName: "Pessoa Sem Documento Válido" }))]), organizationWide, at("2026-12-04T15:00:00.000Z")).lookupOwner(w.actor, other);
-    const [created] = await db.$queryRawUnsafe(`SELECT document_type, document_key, identity_confidence FROM parties WHERE tenant_id=$1::uuid AND display_name='Pessoa Sem Documento Válido'`, w.tenantId);
-    assert.deepEqual([created.document_type, created.document_key, created.identity_confidence], ["NONE", null, "PROVISIONAL"]);
+    // F12: pessoa sem documento válido não nasce pela busca externa. A resposta fica na consulta, sem vínculo.
+    const created = await db.$queryRawUnsafe(`SELECT id FROM parties WHERE tenant_id=$1::uuid AND display_name='Pessoa Sem Documento Válido'`, w.tenantId);
+    assert.equal(created.length, 0);
+    const [call] = (await repository.listCallsByProcess(w.tenantId, other, { limit: 5 })).items;
+    assert.deepEqual([call?.status, call?.application], ["FOUND", "NOT_APPLIED"]);
+    assert.equal((await new PrismaProcessPartyRoleRepository(db).listByProcess(w.tenantId, other)).length, 0);
   });
 
   test("[P-3] A9: CEP com hífen e UF minúscula entram normalizados (M16)", async () => {
@@ -284,21 +288,26 @@ if (!connectionString) {
 
   test("[P-5] A9: nenhuma resposta dentro do tipo ExternalOwner derruba a gravação por CHECK", async () => {
     const w = await world(50);
+    // Com documento e contato, o dado estranho é gravado; sem um dos dois (F12), nada nasce, e a consulta fica registrada.
+    // Documento estrangeiro sem país não conta como documento (caso 0).
     const odd: ExternalOwner[] = [
       owner(undefined, { documentType: "FOREIGN", documentKey: " ab-12 " }),
       owner(undefined, { documentType: "FOREIGN", documentKey: "ab12", documentCountry: " py " }),
       owner(undefined, { documentType: "CNPJ", documentKey: "11111111111111" }),
       owner(undefined, { documentType: "CPF", documentKey: "   " }),
-      owner(undefined, { address: { street: "Via", city: "Cidade", state: "XYZ", postalCode: "123" } }),
-      owner(undefined, { address: { street: " ", city: "Cidade", state: "SP" } }),
+      owner(CPF_Z, { address: { street: "Via", city: "Cidade", state: "XYZ", postalCode: "123" } }),
+      owner(CPF_Z, { address: { street: " ", city: "Cidade", state: "SP" } }),
       owner(undefined, { phone: "   ", email: "" }),
       owner(CPF_Z, { documentCountry: "BR" }),
     ];
-    for (const o of odd) {
+    const applied = [false, true, false, false, true, true, false, true];
+    for (const [index, o] of odd.entries()) {
       const processId = await w.newProcess();
       const result = await new ExternalLookupService(repository, provider([found(o)]), organizationWide, at("2026-12-04T15:00:00.000Z")).lookupOwner(w.actor, processId);
       assert.equal(result.status, "FOUND", JSON.stringify(o.documentType));
-      assert.notEqual(result.application, "NOT_APPLIED", "aplicado, sem cair no registro de falha");
+      assert.equal(result.application !== "NOT_APPLIED", applied[index], `caso ${index}: aplicado só com documento e contato`);
+      const calls = (await repository.listCallsByProcess(w.tenantId, processId, { limit: 5 })).items;
+      assert.deepEqual(calls.map((item) => item.status), ["FOUND"], `caso ${index}: uma consulta, sem cair no registro de falha`);
     }
   });
 

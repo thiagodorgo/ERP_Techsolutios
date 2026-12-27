@@ -99,9 +99,11 @@ test("service-catalog valida nome obrigatorio, preco/duracao invalidos e filtra 
   assert.ok(fields.includes("basePrice"));
   assert.ok(fields.includes("estimatedDurationMinutes"));
 
-  // basePrice 0 e duração 0 são válidos; sem preço/duração também.
-  assert.equal(validateServiceItem({ name: "Guincho", basePrice: 0, estimatedDurationMinutes: 0 }).length, 0);
-  assert.equal(validateServiceItem({ name: "Guincho" }).length, 0);
+  // Duração 0 é válida; sob orçamento dispensa preço. Categoria, tipo, forma de preço e veículo são exigidos.
+  const complete = { name: "Guincho", category: "Remoção", serviceType: "reboque", pricingMode: "on_estimate", isVehicleService: true } as const;
+  assert.equal(validateServiceItem({ ...complete, estimatedDurationMinutes: 0 }).length, 0);
+  assert.equal(validateServiceItem(complete).length, 0);
+  assert.equal(validateServiceItem({ name: "Guincho" }).length, 4);
 
   const base = {
     description: null,

@@ -215,7 +215,7 @@ if (!connectionString) {
   async function seedConcessaoPair(
     h: Harness,
     tag: string,
-    options: { readonly originValidTo?: string | null } = {},
+    options: { readonly originValidTo?: string | null; readonly destAdmin?: boolean } = {},
   ): Promise<ConcessaoScenario> {
     const group = await newGroup(h, tag);
     const origin = await newTenant(h, `${tag}p`);
@@ -225,7 +225,7 @@ if (!connectionString) {
 
     const email = `sc-${tag}-${Date.now()}-${randomHex(4)}@example.com`;
     const originUser = await newUser(h, origin.id, email);
-    const destUser = await newUser(h, dest.id, email);
+    const destUser = options.destAdmin ? await newTenantAdmin(h, dest.id, email) : await newUser(h, dest.id, email);
     const identity = await h.admin.authIdentity.create({ data: { id: randomUUID() } });
 
     await linkUser(h, identity.id, origin.id, originUser.id, "backfill");
@@ -883,5 +883,73 @@ if (!connectionString) {
       after.map((row) => [row.seq.toString(), row.state]),
       before.map((row) => [row.seq.toString(), row.state]),
     );
+  });
+
+  test("X11 — a saída do grupo não derruba o último administrador ativo da organização", async () => {
+    const h = await harness();
+    const fx = await seedConcessaoPair(h, "x11", { destAdmin: true });
+    const { sessionLiveness } = await import("../src/modules/auth/services/session-liveness.service.js");
+
+    await leaveGroup(h, fx.originTenantId);
+
+    const verdict = await sessionLiveness.check({
+      userId: fx.destUserId,
+      tenantId: fx.destTenantId,
+      sessionId: fx.destSessionId,
+    });
+
+    assert.equal(verdict, "alive", "o último administrador segue com a sessão viva (a queda foi adiada)");
+
+    const destUser = await h.admin.user.findFirst({
+      where: { id: fx.destUserId, tenant_id: fx.destTenantId },
+      select: { status: true },
+    });
+    assert.equal(destUser?.status, "active", "o usuário continua ativo");
+
+    assert.equal(
+      await groupExitAudits(h, fx.destTenantId, fx.destUserId),
+      0,
+      "sem auditoria de queda: a queda não aconteceu",
+    );
+  });
+
+  test("X12 — duas quedas ao mesmo tempo: a organização nunca fica sem administrador ativo", async () => {
+    const h = await harness();
+    const group = await newGroup(h, "x12");
+    const origin = await newTenant(h, "x12p");
+    const dest = await newTenant(h, "x12y");
+    await insertMembership(h, origin.id, group.id, "2026-11-01", null);
+    await insertMembership(h, dest.id, group.id, "2026-11-01", null);
+
+    const emailSuffix = `${Date.now()}-${randomHex(4)}`;
+    const adminA = await newTenantAdmin(h, dest.id, `x12a-${emailSuffix}@example.com`);
+    const adminB = await newTenantAdmin(h, dest.id, `x12b-${emailSuffix}@example.com`);
+
+    const identityA = await h.admin.authIdentity.create({ data: { id: randomUUID() } });
+    const identityB = await h.admin.authIdentity.create({ data: { id: randomUUID() } });
+    await linkUser(h, identityA.id, dest.id, adminA.id, "concessao");
+    await linkUser(h, identityB.id, dest.id, adminB.id, "concessao");
+    await newCreationLog(h, dest.id, adminA.id, origin.id);
+    await newCreationLog(h, dest.id, adminB.id, origin.id);
+    const sessionA = await newSession(h, dest.id, adminA.id);
+    const sessionB = await newSession(h, dest.id, adminB.id);
+
+    const { sessionLiveness } = await import("../src/modules/auth/services/session-liveness.service.js");
+
+    await leaveGroup(h, origin.id);
+
+    await Promise.all([
+      sessionLiveness.check({ userId: adminA.id, tenantId: dest.id, sessionId: sessionA.id }),
+      sessionLiveness.check({ userId: adminB.id, tenantId: dest.id, sessionId: sessionB.id }),
+    ]);
+
+    const [active] = await h.admin.$queryRaw<Array<{ count: number }>>`
+      SELECT count(DISTINCT u.id)::int AS count
+      FROM users u
+      JOIN user_role_assignments ura ON ura.tenant_id = u.tenant_id AND ura.user_id = u.id
+      JOIN roles r ON r.id = ura.role_id AND r.key = 'tenant_admin'
+      WHERE u.tenant_id = ${dest.id}::uuid AND u.status = 'active'
+    `;
+    assert.equal(active?.count ?? 0, 1, "exatamente um dos dois administradores permanece ativo");
   });
 }

@@ -549,3 +549,17 @@ test("B-LEG-M14-03P P16: falha na execução é registrada como falha e propaga 
   assert.equal(h.promotion.outcomes[0]?.outcome, "failed");
   assert.equal((h.promotion.outcomes[0]?.metadata as unknown as Record<string, unknown>).result, "failed");
 });
+
+test("promoção recusa pátio inexistente ou de outra organização antes de pedir aprovação", async () => {
+  const h = harness();
+  let requests = 0;
+  h.promotion.yardExists = async () => false;
+  const approvals = memoryApprovalService();
+  const original = approvals.request.bind(approvals);
+  approvals.request = async (...args) => { requests++; return original(...args); };
+  const service = new LegacyArchivePromotionService(h.read, h.promotion, async () => approvals);
+  for (const yardId of [randomUUID(), PROMOTION_OTHER_YARD_ID]) {
+    await assert.rejects(service.requestPromotionApproval(adminActor(), PROMOTION_RECORD_ID, promotionRequest({ yardId })), archiveError(404, "not_found"));
+  }
+  assert.equal(requests, 0);
+});

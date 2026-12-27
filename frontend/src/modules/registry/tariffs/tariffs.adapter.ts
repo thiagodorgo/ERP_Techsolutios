@@ -82,6 +82,10 @@ export function validateTariff(input: TariffCreatePayload): TariffFieldError[] {
   const rule = input.rule ?? "";
   if (rule.length > RULE_MAX) errors.push({ field: "rule", message: `Regra deve ter no máximo ${RULE_MAX} caracteres.` });
 
+  if (!input.billingMode) errors.push({ field: "billingMode", message: "Escolha a modalidade de cobrança." });
+  if (!input.serviceCatalogId && !input.appliesToAllServices) errors.push({ field: "serviceCatalogId", message: "Escolha um serviço ou marque que vale para todos." });
+  if (!input.validFrom) errors.push({ field: "validFrom", message: "Informe o início da vigência." });
+
   const from = parseDate(input.validFrom);
   const to = parseDate(input.validTo);
   if (input.validFrom && !from) errors.push({ field: "validFrom", message: "Início da vigência deve ser uma data válida." });
@@ -153,6 +157,9 @@ function adaptTariff(input: unknown): TariffItem | null {
     name: readNullableString(item, ["name"]),
     priceTableId,
     serviceCatalogId: readNullableString(item, ["serviceCatalogId", "service_catalog_id"]),
+    appliesToAllServices: readBoolean(item, ["appliesToAllServices", "applies_to_all_services"]) ?? false,
+    legacyAllServices: readBoolean(item, ["legacyAllServices", "legacy_all_services"]) ?? false,
+    billingMode: readBillingMode(item),
     customerId: readNullableString(item, ["customerId", "customer_id"]),
     unitPrice: readNumber(item, ["unitPrice", "unit_price"]) ?? 0,
     currency: (readString(item, ["currency"]) ?? "BRL").toUpperCase(),
@@ -164,6 +171,19 @@ function adaptTariff(input: unknown): TariffItem | null {
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
+}
+
+export const BILLING_MODE_OPTIONS = [
+  { value: "DAILY", label: "Diária" },
+  { value: "UNIT", label: "Unitária" },
+  { value: "DISTANCE", label: "Por km rodado" },
+  { value: "HOURLY", label: "Por hora" },
+  { value: "AMOUNT", label: "Por valor" },
+] as const;
+
+function readBillingMode(item: Record<string, unknown>): TariffItem["billingMode"] {
+  const value = readString(item, ["billingMode", "billing_mode"]);
+  return BILLING_MODE_OPTIONS.find((option) => option.value === value)?.value ?? null;
 }
 
 function adaptPagination(

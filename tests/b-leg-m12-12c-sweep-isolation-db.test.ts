@@ -42,6 +42,7 @@ type Org = {
   readonly profileId: string;
   readonly yardId: string;
   readonly dailyCatalogId: string;
+  readonly carTypeId: string;
 };
 type Mods = {
   service: any;
@@ -134,6 +135,7 @@ if (!connectionString) {
       data: { tenant_id: tenant.id, name: `Perfil ${suffix}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: daily.id },
     });
     const yard = await admin.yard.create({ data: { tenant_id: tenant.id, name: "Pátio Central", address: "Rua Exemplo, 1" } });
+    const car = await admin.vehicleType.create({ data: { tenant_id: tenant.id, name: `Automóvel ${suffix}`, category: "CAR" } });
     return {
       tenantId: tenant.id,
       actor: { tenantId: tenant.id, userId: user.id, roles: ["manager"], permissions: PERMISSIONS },
@@ -141,6 +143,7 @@ if (!connectionString) {
       profileId: profile.id,
       yardId: yard.id,
       dailyCatalogId: daily.id,
+      carTypeId: car.id,
     };
   }
 
@@ -177,6 +180,7 @@ if (!connectionString) {
       vehicle_model: "Modelo",
       vehicle_color: "Cor",
       removal_document_number: "REM-0001",
+      vehicle_type_id: org.carTypeId,
       ...overrides,
     };
   }

@@ -1,0 +1,266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Resumo público de prontidão de corte",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "count": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"},
+    "passed_gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"passed": {"const": true}, "evidence_sha256": {"$ref": "#/$defs/sha256"}},
+      "required": ["passed", "evidence_sha256"]
+    },
+    "gate": {
+      "oneOf": [
+        {"$ref": "#/$defs/passed_gate"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"passed": {"const": false}, "reason": {"type": "string"}},
+          "required": ["passed", "reason"]
+        }
+      ]
+    }
+  },
+  "properties": {
+    "schema_version": {"const": "1"},
+    "stage": {"enum": ["T-7", "T0", "opening"]},
+    "status": {"enum": ["blocked", "ready"]},
+    "decision_refs": {
+      "type": "array",
+      "prefixItems": [
+        {"const": "D-DONO-0612-M14-LOTE1"},
+        {"const": "D-DONO-0712-M14-LOTE2"},
+        {"const": "D-DONO-0712-M14-MIDIA-PRAZO"}
+      ],
+      "minItems": 3,
+      "items": false
+    },
+    "snapshot_sha256": {"$ref": "#/$defs/sha256"},
+    "manifest_sha256": {"$ref": "#/$defs/sha256"},
+    "approved_head": {"type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"},
+    "contract_version": {"type": "string", "pattern": "^[a-zA-Z0-9._@-]{1,64}$"},
+    "transformer_version": {"type": "string", "pattern": "^[a-zA-Z0-9._@-]{1,64}$"},
+    "source_count": {"$ref": "#/$defs/count"},
+    "target_count": {"$ref": "#/$defs/count"},
+    "held_count": {"$ref": "#/$defs/count"},
+    "structure_only_count": {"$ref": "#/$defs/count"},
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gate_01": {
+          "description": "Fonte congelada",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {"enum": ["legacy_write_freeze_probe_missing", "legacy_write_freeze_probe_invalid"]}
+          }
+        },
+        "gate_02": {
+          "description": "Snapshot, manifesto e versões consistentes",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "enum": [
+                "final_snapshot_manifest_and_versions_missing",
+                "final_snapshot_manifest_and_versions_invalid"
+              ]
+            }
+          }
+        },
+        "gate_03": {
+          "description": "Dinheiro inexplicado zero",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {"reason": {"enum": ["reconciliation_money_missing", "reconciliation_money_invalid"]}}
+        },
+        "gate_04": {
+          "description": "Fiscal íntegro",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {"reason": {"enum": ["reconciliation_fiscal_missing", "reconciliation_fiscal_invalid"]}}
+        },
+        "gate_05": {
+          "description": "Partição das contagens",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {"enum": ["reconciliation_row_partition_missing", "reconciliation_row_partition_invalid"]}
+          }
+        },
+        "gate_06": {
+          "description": "Mídia indispensável íntegra",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {"reason": {"enum": ["required_media_manifest_missing", "required_media_manifest_invalid"]}}
+        },
+        "gate_07": {
+          "description": "Mídia opcional aceita formalmente",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "enum": ["optional_media_formal_requests_missing", "optional_media_formal_requests_invalid"]
+            }
+          }
+        },
+        "gate_08": {
+          "description": "Pendências bloqueantes fechadas",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {"enum": ["blocking_and_accepted_issues_missing", "blocking_and_accepted_issues_invalid"]}
+          }
+        },
+        "gate_09": {
+          "description": "89 fluxos aprovados",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "enum": ["active_flow_inventory_and_results_missing", "active_flow_inventory_and_results_invalid"]
+            }
+          }
+        },
+        "gate_10": {
+          "description": "T5 e T7 aceitos",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {"enum": ["t5_and_t7_acceptance_results_missing", "t5_and_t7_acceptance_results_invalid"]}
+          }
+        },
+        "gate_11": {
+          "description": "Restore comprovado",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {"reason": {"enum": ["restore_drill_result_missing", "restore_drill_result_invalid"]}}
+        },
+        "gate_12": {
+          "description": "Duas provas de volta atrás",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {"reason": {"enum": ["m14_11_rollback_receipts_missing", "m14_11_rollback_receipts_invalid"]}}
+        },
+        "gate_13": {
+          "description": "Ensaio de aceite",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "enum": [
+                "acceptance_rehearsal_and_capability_receipts_missing",
+                "acceptance_rehearsal_and_capability_receipts_invalid"
+              ]
+            }
+          }
+        },
+        "gate_14": {
+          "description": "Janela suficiente",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "enum": [
+                "rehearsal_phase_timings_and_agreed_window_missing",
+                "rehearsal_phase_timings_and_agreed_window_invalid"
+              ]
+            }
+          }
+        },
+        "gate_15": {
+          "description": "Aprovações de área e administrativa",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "enum": [
+                "area_roster_and_administrative_approval_missing",
+                "area_roster_and_administrative_approval_invalid"
+              ]
+            }
+          }
+        },
+        "gate_16": {
+          "description": "Chave antiga rotacionada",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "enum": ["legacy_key_rotation_confirmation_missing", "legacy_key_rotation_confirmation_invalid"]
+            }
+          }
+        },
+        "gate_17": {
+          "description": "Evidência pública sanitizada",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {"enum": ["public_evidence_artifacts_missing", "public_evidence_artifacts_invalid"]}
+          }
+        },
+        "gate_18": {
+          "description": "Ausência de efeitos externos",
+          "$ref": "#/$defs/gate",
+          "type": "object",
+          "properties": {
+            "reason": {
+              "enum": ["rehearsal_external_effects_probe_missing", "rehearsal_external_effects_probe_invalid"]
+            }
+          }
+        }
+      },
+      "required": [
+        "gate_01",
+        "gate_02",
+        "gate_03",
+        "gate_04",
+        "gate_05",
+        "gate_06",
+        "gate_07",
+        "gate_08",
+        "gate_09",
+        "gate_10",
+        "gate_11",
+        "gate_12",
+        "gate_13",
+        "gate_14",
+        "gate_15",
+        "gate_16",
+        "gate_17",
+        "gate_18"
+      ]
+    }
+  },
+  "required": ["schema_version", "stage", "status", "decision_refs", "gates"],
+  "dependentRequired": {
+    "snapshot_sha256": ["manifest_sha256", "approved_head", "contract_version", "transformer_version"],
+    "manifest_sha256": ["snapshot_sha256", "approved_head", "contract_version", "transformer_version"],
+    "approved_head": ["snapshot_sha256", "manifest_sha256", "contract_version", "transformer_version"],
+    "contract_version": ["snapshot_sha256", "manifest_sha256", "approved_head", "transformer_version"],
+    "transformer_version": ["snapshot_sha256", "manifest_sha256", "approved_head", "contract_version"],
+    "source_count": ["target_count", "held_count", "structure_only_count"],
+    "target_count": ["source_count", "held_count", "structure_only_count"],
+    "held_count": ["source_count", "target_count", "structure_only_count"],
+    "structure_only_count": ["source_count", "target_count", "held_count"]
+  },
+  "if": {"properties": {"status": {"const": "ready"}}, "required": ["status"]},
+  "then": {
+    "required": [
+      "snapshot_sha256",
+      "manifest_sha256",
+      "approved_head",
+      "contract_version",
+      "transformer_version",
+      "source_count",
+      "target_count",
+      "held_count",
+      "structure_only_count"
+    ],
+    "properties": {"gates": {"type": "object", "additionalProperties": {"$ref": "#/$defs/passed_gate"}}}
+  }
+}

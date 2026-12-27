@@ -105,7 +105,10 @@ async function serverFixture() {
     historicalRecord({ id: "30000000-0000-4000-8000-000000000303", tenant_id: otherTenant.id, source_table: "config", payload_schema_version: "config@1", payload: {} }),
   ];
   const peopleRepository = new FakeLegacyArchivePeopleRepository(repository);
-  const service = new LegacyArchiveService(repository, async () => memoryApprovalService(), undefined, peopleRepository);
+  const service = new LegacyArchiveService(repository, async () => memoryApprovalService(), undefined, peopleRepository, {
+    // O recorte com fonte financeira exige o leitor de alcance (B-LEG-M03-11a): aqui, a organização inteira.
+    listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+  });
   const server = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyArchiveService: async () => service }).listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

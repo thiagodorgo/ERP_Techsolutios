@@ -432,7 +432,7 @@ export function validateProcessCreate(input: ProcessCreatePayload, now: Date = n
   }
 
   // B-LEG-M12-12b — o mínimo da entrada manual (RN-PP-016) que o servidor também exige (B-LEG-M12-12).
-  for (const field of ["vehicleBrand", "vehicleModel", "vehicleColor", "removalDocumentNumber", "yardId"] as const) {
+  for (const field of ["vehicleTypeId", "vehicleBrand", "vehicleModel", "vehicleColor", "removalDocumentNumber", "yardId"] as const) {
     if (!(input[field] ?? "").trim()) errors.push({ field, message: PROCESS_CREATE_REQUIRED_MESSAGES[field] });
   }
   for (const field of ["removalCalledTime", "removalArrivalTime"] as const) {
@@ -493,6 +493,7 @@ const CLOCK_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DISTANCE_PATTERN = /^(?:0|[1-9]\d{0,8})(?:\.\d{1,3})?$/;
 
 const PROCESS_CREATE_REQUIRED_MESSAGES = {
+  vehicleTypeId: "Informe o tipo de veículo.",
   vehicleBrand: "Informe o fabricante.",
   vehicleModel: "Informe o modelo.",
   vehicleColor: "Informe a cor.",
@@ -506,6 +507,7 @@ const SERVER_FIELD_MESSAGES: Readonly<Record<ProcessCreateField, string>> = {
   originAuthority: "Falta a autoridade solicitante.",
   vehiclePlate: "Falta a identificação do veículo.",
   unidentifiedReason: "Falta a justificativa do bem não identificado.",
+  vehicleTypeId: "Falta o tipo de veículo.",
   vehicleBrand: "Falta o fabricante do veículo.",
   vehicleModel: "Falta o modelo do veículo.",
   vehicleColor: "Falta a cor do veículo.",
@@ -579,6 +581,7 @@ export function processCreateServerMessage(field: ProcessCreateField): string {
 const STEP_BY_FIELD: Readonly<Record<ProcessCreateField, 0 | 1 | 2>> = {
   vehiclePlate: 0,
   unidentifiedReason: 0,
+  vehicleTypeId: 0,
   vehicleBrand: 0,
   vehicleModel: 0,
   vehicleColor: 0,

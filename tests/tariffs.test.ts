@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   createMemoryTariffService,
   resetTariffRuntimeForTests,
+  getMemoryTariffRepositoryForTests,
 } from "../src/modules/tariffs/tariff.service.js";
 import { TariffError, type TariffActorContext } from "../src/modules/tariffs/tariff.types.js";
 
@@ -22,6 +23,11 @@ function service() {
   return createMemoryTariffService();
 }
 
+function createComplete(svc: ReturnType<typeof createMemoryTariffService>, ctx: TariffActorContext, body: Record<string, unknown>) {
+  const hasService = body.service_catalog_id !== undefined || body.serviceCatalogId !== undefined;
+  return svc.create(ctx, { billing_mode: "UNIT", valid_from: "2026-01-01", applies_to_all_services: !hasService, ...body });
+}
+
 function baseBody(overrides: Record<string, unknown> = {}) {
   return {
     price_table_id: randomUUID(),
@@ -34,7 +40,7 @@ function baseBody(overrides: Record<string, unknown> = {}) {
 test("cria Tarifa com defaults (currency BRL, status active, isActive true)", async () => {
   const svc = service();
   const priceTableId = randomUUID();
-  const tariff = await svc.create(actor(), { price_table_id: priceTableId, unit_price: 99.9, origin: "catalogo" });
+  const tariff = await createComplete(svc, actor(), { price_table_id: priceTableId, unit_price: 99.9, origin: "catalogo" });
   assert.equal(tariff.currency, "BRL");
   assert.equal(tariff.status, "active");
   assert.equal(tariff.isActive, true);
@@ -45,7 +51,7 @@ test("cria Tarifa com defaults (currency BRL, status active, isActive true)", as
 
 test("normaliza currency informada (usd → USD)", async () => {
   const svc = service();
-  const tariff = await svc.create(actor(), baseBody({ currency: "usd", name: "Guincho leve" }));
+  const tariff = await createComplete(svc, actor(), baseBody({ currency: "usd", name: "Guincho leve" }));
   assert.equal(tariff.currency, "USD");
   assert.equal(tariff.name, "Guincho leve");
 });
@@ -54,7 +60,7 @@ test("B-LEG-M03-02: cria e atualiza tarifa com modalidade de cobrança canônica
   const { toTariffDto, toTariffListDto } = await import("../src/modules/tariffs/tariff.dto.js");
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, baseBody({ billing_mode: "daily" }));
+  const created = await createComplete(svc, ctx, baseBody({ billing_mode: "daily" }));
   assert.equal(created.billingMode, "DAILY");
   assert.equal(toTariffDto(created).billingMode, "DAILY");
 
@@ -66,7 +72,7 @@ test("B-LEG-M03-02: cria e atualiza tarifa com modalidade de cobrança canônica
 test("B-LEG-M03-02: rejeita modalidade de cobrança fora do contrato", async () => {
   const svc = service();
   await assert.rejects(
-    () => svc.create(actor(), baseBody({ billing_mode: "por_evento_desconhecido" })),
+    () => createComplete(svc, actor(), baseBody({ billing_mode: "por_evento_desconhecido" })),
     (e: unknown) => e instanceof TariffError && e.statusCode === 400 && e.reason === "invalid_billing_mode",
   );
 });
@@ -74,7 +80,7 @@ test("B-LEG-M03-02: rejeita modalidade de cobrança fora do contrato", async () 
 test("unit_price ausente → 400", async () => {
   const svc = service();
   await assert.rejects(
-    () => svc.create(actor(), { price_table_id: randomUUID(), origin: "manual" }),
+    () => createComplete(svc, actor(), { price_table_id: randomUUID(), origin: "manual" }),
     (e: unknown) => e instanceof TariffError && e.statusCode === 400,
   );
 });
@@ -82,7 +88,7 @@ test("unit_price ausente → 400", async () => {
 test("unit_price negativo → 400", async () => {
   const svc = service();
   await assert.rejects(
-    () => svc.create(actor(), baseBody({ unit_price: -5 })),
+    () => createComplete(svc, actor(), baseBody({ unit_price: -5 })),
     (e: unknown) => e instanceof TariffError && e.statusCode === 400 && e.reason === "invalid_unit_price",
   );
 });
@@ -90,7 +96,7 @@ test("unit_price negativo → 400", async () => {
 test("origin ausente → 400", async () => {
   const svc = service();
   await assert.rejects(
-    () => svc.create(actor(), { price_table_id: randomUUID(), unit_price: 10 }),
+    () => createComplete(svc, actor(), { price_table_id: randomUUID(), unit_price: 10 }),
     (e: unknown) => e instanceof TariffError && e.statusCode === 400,
   );
 });
@@ -98,11 +104,11 @@ test("origin ausente → 400", async () => {
 test("price_table_id ausente/ inválido → 400", async () => {
   const svc = service();
   await assert.rejects(
-    () => svc.create(actor(), { unit_price: 10, origin: "manual" }),
+    () => createComplete(svc, actor(), { unit_price: 10, origin: "manual" }),
     (e: unknown) => e instanceof TariffError && e.statusCode === 400,
   );
   await assert.rejects(
-    () => svc.create(actor(), { price_table_id: "nope", unit_price: 10, origin: "manual" }),
+    () => createComplete(svc, actor(), { price_table_id: "nope", unit_price: 10, origin: "manual" }),
     (e: unknown) => e instanceof TariffError && e.statusCode === 400 && e.reason === "invalid_uuid",
   );
 });
@@ -113,7 +119,7 @@ test("duplicidade natural-key (mesmos 4 campos não-nulos) → 409 duplicate_tar
   const priceTableId = randomUUID();
   const serviceCatalogId = randomUUID();
   const customerId = randomUUID();
-  await svc.create(ctx, {
+  await createComplete(svc, ctx, {
     price_table_id: priceTableId,
     service_catalog_id: serviceCatalogId,
     customer_id: customerId,
@@ -122,7 +128,7 @@ test("duplicidade natural-key (mesmos 4 campos não-nulos) → 409 duplicate_tar
   });
   await assert.rejects(
     () =>
-      svc.create(ctx, {
+      createComplete(svc, ctx, {
         price_table_id: priceTableId,
         service_catalog_id: serviceCatalogId,
         customer_id: customerId,
@@ -138,13 +144,13 @@ test("A1: tarifa padrão (customer NULL) e por-cliente coexistem para o mesmo se
   const ctx = actor();
   const priceTableId = randomUUID();
   const serviceCatalogId = randomUUID();
-  const padrao = await svc.create(ctx, {
+  const padrao = await createComplete(svc, ctx, {
     price_table_id: priceTableId,
     service_catalog_id: serviceCatalogId,
     unit_price: 100,
     origin: "manual",
   });
-  const porCliente = await svc.create(ctx, {
+  const porCliente = await createComplete(svc, ctx, {
     price_table_id: priceTableId,
     service_catalog_id: serviceCatalogId,
     customer_id: randomUUID(),
@@ -161,14 +167,14 @@ test("A1: dois clientes distintos para o mesmo serviço não colidem", async () 
   const ctx = actor();
   const priceTableId = randomUUID();
   const serviceCatalogId = randomUUID();
-  await svc.create(ctx, {
+  await createComplete(svc, ctx, {
     price_table_id: priceTableId,
     service_catalog_id: serviceCatalogId,
     customer_id: randomUUID(),
     unit_price: 80,
     origin: "manual",
   });
-  const other = await svc.create(ctx, {
+  const other = await createComplete(svc, ctx, {
     price_table_id: priceTableId,
     service_catalog_id: serviceCatalogId,
     customer_id: randomUUID(),
@@ -182,15 +188,15 @@ test("A1: dois defaults (customer/service NULL) na mesma tabela não colidem (NU
   const svc = service();
   const ctx = actor();
   const priceTableId = randomUUID();
-  await svc.create(ctx, { price_table_id: priceTableId, unit_price: 50, origin: "manual" });
-  const second = await svc.create(ctx, { price_table_id: priceTableId, unit_price: 60, origin: "manual" });
+  await createComplete(svc, ctx, { price_table_id: priceTableId, unit_price: 50, origin: "manual" });
+  const second = await createComplete(svc, ctx, { price_table_id: priceTableId, unit_price: 60, origin: "manual" });
   assert.ok(second.id);
 });
 
 test("isolamento: get de outro tenant → 404", async () => {
   const svc = service();
   const owner = actor();
-  const created = await svc.create(owner, baseBody());
+  const created = await createComplete(svc, owner, baseBody());
   await assert.rejects(
     () => svc.get(actor(), created.id),
     (e: unknown) => e instanceof TariffError && e.statusCode === 404,
@@ -200,7 +206,7 @@ test("isolamento: get de outro tenant → 404", async () => {
 test("isolamento: update de outro tenant → 404", async () => {
   const svc = service();
   const owner = actor();
-  const created = await svc.create(owner, baseBody());
+  const created = await createComplete(svc, owner, baseBody());
   await assert.rejects(
     () => svc.update(actor(), created.id, { unit_price: 5 }),
     (e: unknown) => e instanceof TariffError && e.statusCode === 404,
@@ -211,8 +217,8 @@ test("list filtra por price_table_id", async () => {
   const svc = service();
   const ctx = actor();
   const priceTableId = randomUUID();
-  await svc.create(ctx, { price_table_id: priceTableId, unit_price: 10, origin: "manual" });
-  await svc.create(ctx, { price_table_id: randomUUID(), unit_price: 20, origin: "manual" });
+  await createComplete(svc, ctx, { price_table_id: priceTableId, unit_price: 10, origin: "manual" });
+  await createComplete(svc, ctx, { price_table_id: randomUUID(), unit_price: 20, origin: "manual" });
   const filtered = await svc.list(ctx, { price_table_id: priceTableId });
   assert.equal(filtered.items.length, 1);
   assert.equal(filtered.total, 1);
@@ -222,7 +228,7 @@ test("list filtra por price_table_id", async () => {
 test("list filtra por is_active e faz soft-delete via is_active=false", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, baseBody());
+  const created = await createComplete(svc, ctx, baseBody());
   const off = await svc.update(ctx, created.id, { is_active: false });
   assert.equal(off.isActive, false);
   const actives = await svc.list(ctx, { is_active: true });
@@ -234,8 +240,8 @@ test("list filtra por is_active e faz soft-delete via is_active=false", async ()
 test("list search por name e por origin", async () => {
   const svc = service();
   const ctx = actor();
-  await svc.create(ctx, baseBody({ name: "Guincho pesado", origin: "manual" }));
-  await svc.create(ctx, baseBody({ name: "Prancha", origin: "importacao" }));
+  await createComplete(svc, ctx, baseBody({ name: "Guincho pesado", origin: "manual" }));
+  await createComplete(svc, ctx, baseBody({ name: "Prancha", origin: "importacao" }));
   const byName = await svc.list(ctx, { search: "guincho" });
   assert.equal(byName.items.length, 1);
   assert.equal(byName.items[0]!.name, "Guincho pesado");
@@ -247,7 +253,7 @@ test("list search por name e por origin", async () => {
 test("update de campos (unit_price, origin, rule, status)", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, baseBody({ unit_price: 100 }));
+  const created = await createComplete(svc, ctx, baseBody({ unit_price: 100 }));
   const updated = await svc.update(ctx, created.id, {
     unit_price: 250,
     origin: "revisao",
@@ -263,7 +269,7 @@ test("update de campos (unit_price, origin, rule, status)", async () => {
 test("get retorna a tarifa criada no mesmo tenant", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, baseBody());
+  const created = await createComplete(svc, ctx, baseBody());
   const fetched = await svc.get(ctx, created.id);
   assert.equal(fetched.id, created.id);
 });
@@ -274,7 +280,7 @@ test("list DTO emite validFrom/validTo (coluna Vigência)", async () => {
   const { toTariffListDto } = await import("../src/modules/tariffs/tariff.dto.js");
   const svc = service();
   const ctx = actor();
-  await svc.create(ctx, baseBody({ valid_from: "2026-07-01T00:00:00Z", valid_to: "2026-12-31T00:00:00Z" }));
+  await createComplete(svc, ctx, baseBody({ valid_from: "2026-07-01T00:00:00Z", valid_to: "2026-12-31T00:00:00Z" }));
   const result = await svc.list(ctx, {});
   const dto = toTariffListDto(result);
   assert.equal(dto.items.length, 1);
@@ -286,7 +292,7 @@ test("list DTO emite validFrom/validTo null quando sem vigência", async () => {
   const { toTariffListDto } = await import("../src/modules/tariffs/tariff.dto.js");
   const svc = service();
   const ctx = actor();
-  await svc.create(ctx, baseBody());
+  await getMemoryTariffRepositoryForTests().create({ tenantId: ctx.tenantId, priceTableId: randomUUID(), unitPrice: 1, currency: "BRL", origin: "legacy", status: "active" });
   const dto = toTariffListDto(await svc.list(ctx, {}));
   assert.equal(dto.items[0]!.validFrom, null);
   assert.equal(dto.items[0]!.validTo, null);

@@ -178,6 +178,10 @@ export function createAuthorityPortalRouter(
   // impressão HTML inerte. Mesmo gate das filas (JWE+ACTIVE+unidade, sem claim ERP); o /print usa handler
   // DEDICADO (CSP `sandbox`), NUNCA o sendVerifiedFile (que emitiria `default-src 'none'; sandbox allow-downloads`).
   router.get(
+    "/notification-edicts",
+    handle((request) => reportController.monthlyEdicts(request)),
+  );
+  router.get(
     "/reports/notification-edicts",
     handle((request) => reportController.listEdicts(request)),
   );

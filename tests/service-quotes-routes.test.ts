@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import { exigenciasDoServico } from "./helpers/service-requirements.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
 test("POST /service-quotes congela o preço da Tarifa publicada e retorna 201 (DTO completo)", async () => {
@@ -408,7 +409,7 @@ async function withQuoteApi(callback: (context: QuoteApiContext) => Promise<void
 
   const seedServiceCatalog: SeedServiceCatalogFn = async (tenantId) => {
     const catalogActor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
-    const created = await createMemoryServiceCatalogService().create(catalogActor, { name: `Serviço ${randomUUID()}` });
+    const created = await createMemoryServiceCatalogService().create(catalogActor, exigenciasDoServico({ name: `Serviço ${randomUUID()}` }));
     return created.id;
   };
 

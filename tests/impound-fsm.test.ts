@@ -13,6 +13,7 @@ import {
 import { IMPOUND_TRANSITIONS, resolveTransition } from "../src/modules/impound/impound.transitions.js";
 import { IMPOUND_STATUSES, ImpoundError, type ImpoundActorContext, type ImpoundStatus } from "../src/modules/impound/impound.types.js";
 import { seedInspectionPhoto } from "./helpers/impound-photo-seed.js";
+import { withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 function actor(tenantId = randomUUID()): ImpoundActorContext {
   return {
@@ -29,7 +30,7 @@ function setup() {
 }
 
 async function openProcess(service: ReturnType<typeof setup>, a: ImpoundActorContext) {
-  return service.create(a, {
+  return service.create(a, withVehicleType(a, {
     profile_id: randomUUID(),
     origin_authority: "Órgão X",
     vehicle_plate: "ABC1D23",
@@ -39,7 +40,7 @@ async function openProcess(service: ReturnType<typeof setup>, a: ImpoundActorCon
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
     yard_id: randomUUID(),
-  });
+  }));
 }
 
 // Move o processo (no store InMemory) para um `status` alvo SEM passar pela FSM (para exercitar arestas cuja

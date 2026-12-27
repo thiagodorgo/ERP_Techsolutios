@@ -6,6 +6,7 @@ import { Alert, Button, Checkbox, EmptyState, Input, Modal, Select, Skeleton } f
 import type { NotificationApiContext } from "../notification.types";
 import {
   interpretCreateError,
+  getSourceTypeLabel,
   REMIND_BEFORE_OPTIONS,
   validateScheduledNotification,
   VISIBILITY_OPTIONS,
@@ -305,6 +306,11 @@ export function CreateNotificationDialog({ open, onClose, context, onCreated, de
   }
 
   async function handleSubmit() {
+    if (source?.sourceType && source.sourceType !== "manual" && !source.sourceId) {
+      setFieldError("Abra o agendamento a partir do cadastro de origem.");
+      setFeedback(null);
+      return;
+    }
     const problems = validateScheduledNotification({ title, message, notifyAt, visibility, selectedRecipientIds });
     if (problems.length > 0) {
       setFieldError(problems[0]);
@@ -343,6 +349,7 @@ export function CreateNotificationDialog({ open, onClose, context, onCreated, de
 
   return (
     <Modal title="Nova notificação" open={open} onClose={handleClose}>
+      <p>Origem: {getSourceTypeLabel(source?.sourceType ?? "manual")}</p>
       <CreateNotificationForm
         notifyAt={notifyAt}
         remindBefore={remindBefore}

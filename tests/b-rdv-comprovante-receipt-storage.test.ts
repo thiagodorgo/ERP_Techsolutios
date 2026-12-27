@@ -112,7 +112,7 @@ async function createReportWithItem(baseUrl: string, tenant: Tenant, user: User,
   const reportResponse = await fetch(`${baseUrl}/api/v1/expense-reports`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ periodStart: "2026-11-01", periodEnd: "2026-11-07", origin: "mobile" }),
+    body: JSON.stringify({ periodStart: "2026-11-01", periodEnd: "2026-11-07", origin: "mobile", cost_center: "Operacao" }),
   });
   const reportBody = await readJson(reportResponse);
   assert.equal(reportResponse.status, 201, `setup createReport: ${JSON.stringify(reportBody)}`);

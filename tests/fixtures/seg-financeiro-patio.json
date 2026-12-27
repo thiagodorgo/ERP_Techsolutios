@@ -66,6 +66,9 @@
     "GET /api/v1/reports/exports/:exportJobId": {"classe": "PATIO"},
     "GET /api/v1/reports/financial-titles": {"classe": "PATIO"},
     "GET /api/v1/reports/financial-titles/export": {"classe": "PATIO"},
+    "GET /api/v1/reports/billing": {"classe": "OUTRO_DONO", "bloco": "B-LEG-M13-04"},
+    "GET /api/v1/reports/billing/export": {"classe": "OUTRO_DONO", "bloco": "B-LEG-M13-04"},
+    "GET /api/v1/reports/billing/exports/:exportJobId": {"classe": "OUTRO_DONO", "bloco": "B-LEG-M13-04"},
     "GET /api/v1/reports/stock": {"classe": "OUTRO_DONO", "bloco": "B-SEG-ORCAMENTO-ESTOQUE-PATIO"},
     "GET /api/v1/work-orders/:workOrderId/financial-items": {"classe": "ABERTA"},
     "PATCH /api/v1/cheques/:chequeId": {"classe": "PATIO"},
@@ -157,9 +160,11 @@
     "src/modules/financial-yard-stamps/financial-yard-stamp.evidence.ts": {"alcance": "organizacao", "motivo": "prova do carimbo de pátio; só a organização inteira vê, e a prova carrega apenas ids"},
     "src/modules/financial-yard-stamps/financial-yard-stamp.service.ts": {"alcance": "organizacao", "motivo": "carimbo de pátio do legado; as rotas exigem acesso à organização inteira (403 aos demais)"},
     "src/modules/group-panel/group-panel.prisma.ts": {"alcance": "organizacao", "motivo": "painel do grupo: soma a organização inteira de quem gere o grupo, por decisão do bloco dele"},
+    "src/modules/notifications/scheduled-notification-sources.ts": {"alcance": "organizacao", "motivo": "aviso agendado: diz só se existe na organização um título com o id informado; não devolve linha, valor nem pátio"},
     "src/modules/registry/financial-classifications/financial-classifications-prisma.repository.ts": {"alcance": "recebe", "motivo": "uso, origem e sugestão recebem os yardIds do serviço e recortam pelo pátio do título"},
     "src/modules/registry/financial-classifications/financial-classifications.service.ts": {"alcance": "recorta", "motivo": "uso e sugestão de classificação: resolve o alcance e passa yardIds à consulta"},
     "src/modules/reports/report.cash-flow.repository.ts": {"alcance": "recebe", "motivo": "a projeção de caixa recebe o alcance do serviço; conta com lançamento de pátio fora do alcance não entra no saldo"},
-    "src/modules/reports/report.repository.ts": {"alcance": "recebe", "motivo": "o relatório de títulos recebe o alcance do serviço e recorta pelo pátio do título, não da conta"}
+    "src/modules/reports/report.repository.ts": {"alcance": "recebe", "motivo": "o relatório de títulos recebe o alcance do serviço e recorta pelo pátio do título, não da conta"},
+    "src/modules/yard/yard-prisma.repository.ts": { "alcance": "recorta", "motivo": "só pergunta se a conta do pátio já teve liquidação, no pátio travado e depois de canSeeYard; não devolve linha" }
   }
 }

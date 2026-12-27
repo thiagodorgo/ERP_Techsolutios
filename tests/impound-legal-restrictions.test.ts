@@ -25,6 +25,7 @@ import {
 } from "../src/modules/release/release.service.js";
 import { resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { memoryVehicleTypeId, withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 // -------------------------------------------------------------------------------------------------------------
 // B-LEG-M01-04a — restrições legais e perfil operacional: domínio, serviço e DTO em memória. A contraprova de
@@ -55,7 +56,7 @@ const ENTRY = {
 };
 
 async function makeProcess(service: ImpoundService, a: ImpoundActorContext, extra: Record<string, unknown> = {}): Promise<ImpoundProcess> {
-  return service.create(a, { ...ENTRY, profile_id: randomUUID(), yard_id: randomUUID(), vehicle_plate: "ABC1D23", ...extra });
+  return service.create(a, withVehicleType(a, { ...ENTRY, profile_id: randomUUID(), yard_id: randomUUID(), vehicle_plate: "ABC1D23", ...extra }));
 }
 
 function seededProcess(tenantId: string, overrides: Partial<ImpoundProcess> = {}): ImpoundProcess {
@@ -493,6 +494,7 @@ async function createProcess(baseUrl: string, headers: Record<string, string>, p
     method: "POST",
     headers,
     body: {
+      vehicle_type_id: memoryVehicleTypeId(headers["x-tenant-id"]!),
       profile_id: randomUUID(),
       origin_authority: "Autoridade Municipal",
       vehicle_plate: plate,

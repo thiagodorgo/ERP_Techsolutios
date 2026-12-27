@@ -5,6 +5,7 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -336,7 +337,7 @@ async function publicarModelo(
     ],
   });
 
-  return service.publishTemplate(actor, template.id);
+  return service.publishTemplate(actor, template.id, undefined, regraSemEfeito());
 }
 
 async function bootstrap() {

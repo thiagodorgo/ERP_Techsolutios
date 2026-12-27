@@ -9,6 +9,7 @@ import { withTenantRls } from "../src/database/rls.js";
 import { PrismaProviderVehicleRepository } from "../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js";
 import { readEffectiveReachInTx } from "../src/modules/core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard } from "../src/modules/core-saas/access-scope/user-access-scope.js";
+import { RlsYardBranchReader, canWriteBranchResource, resolveReadableBranchResourceScope } from "../src/modules/core-saas/access-scope/branch-resource-scope.js";
 import { createPersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
 import { AuditLogRepository } from "../src/modules/core-saas/repositories/audit-log.repository.js";
 import { EnterpriseAuditLogService } from "../src/modules/core-saas/audit/audit-log.service.js";
@@ -104,10 +105,17 @@ export async function applyTransition(db: PrismaClient, input: ApplyRequest): Pr
     const result = await visibleRows(tx, input.tenantId, input.authorizations, input.mapping);
     let changed = 0;
     const actor = { tenantId: input.tenantId, userId: input.operatorId };
+    const reach = await readEffectiveReachInTx(tx, actor);
+    const readable = await resolveReadableBranchResourceScope(reach, new RlsYardBranchReader(currentTxClient), input.tenantId);
     const vehicles = new PrismaProviderVehicleRepository(tx);
+    // Recuperar é editar: como no PATCH, além de ver a viatura é preciso poder gravar na filial dela.
+    const findEditable = async (id: string) => {
+      const vehicle = await vehicles.findVisibleById(actor, id, reach, readable);
+      return vehicle && canWriteBranchResource(reach, vehicle.branchId ?? null) ? vehicle : undefined;
+    };
     for (const row of result.rows) {
       if (row.group !== "RECUPERAR" || !row.recoverUntil) continue;
-      await assertOperatorMayRecover(() => vehicles.findVisibleById(actor, row.id), async (yardId) => canAccessRequiredYard(await readEffectiveReachInTx(tx, actor), yardId));
+      await assertOperatorMayRecover(() => findEditable(row.id), async (yardId) => canAccessRequiredYard(reach, yardId));
       const updated = await tx.providerVehicle.updateMany({ where: { id: row.id, tenant_id: input.tenantId, is_active: true, authorized_until: null }, data: { authorized_until: row.recoverUntil, updated_by: input.operatorId } });
       if (updated.count !== 1) continue;
       await new EnterpriseAuditLogService(new AuditLogRepository(tx), { publishEvent: false }).record({

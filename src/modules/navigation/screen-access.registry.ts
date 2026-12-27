@@ -147,6 +147,8 @@ export function deriveScreenPermissions(
 // B-GRV-TELA-OPERACAO-PATIO (F1) — operações ligadas a uma tela sem passar por `relatedEndpoints` (que é de menu e tem de
 // casar com o módulo). São as rotas de nome literal que só estavam ligadas porque o padrão `:processId` as engolia.
 // `entry-options` e `entry-charge-suggestion` nascem na F0 do acesso à entrada e já entram ligadas.
+// D-DONO-2612-TELA-DESLIGADA: liberar, aprovar e quitar pertencem SÓ à tela Liberações, mesmo quando o painel aparece no
+// Detalhe do processo ou do pátio. Assim, desligar um detalhe tira só aquela tela, e sem Liberações ninguém opera.
 export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   "patios.processes": [
     "GET /api/v1/impound-processes/branch-options",
@@ -157,7 +159,17 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   ],
   "patios.auctions": ["GET /api/v1/impound-processes/auction-funnel"],
   "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
-  "patios.yardDetail": ["GET /api/v1/price-tables/yard-sheets"],
+  "patios.processDetail": [
+    "GET /api/v1/impound-processes/:processId/inspection",
+    "GET /api/v1/provider-vehicles",
+    "PATCH /api/v1/provider-vehicles/:vehicleId",
+  ],
+  "patios.yardDetail": [
+    "GET /api/v1/price-tables/yard-sheets",
+    "GET /api/v1/impound-processes/:processId/inspection",
+    "GET /api/v1/provider-vehicles",
+    "PATCH /api/v1/provider-vehicles/:vehicleId",
+  ],
   "registry.priceTables": ["GET /api/v1/price-tables/yard-sheets"],
   "finance.receivables": ["GET /api/v1/financial-titles/next-document"],
   "finance.payables": ["GET /api/v1/financial-titles/next-document"],

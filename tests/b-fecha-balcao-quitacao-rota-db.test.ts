@@ -193,6 +193,37 @@ if (!connectionString) {
     assert.deepEqual(refusal(await preview(undefined, process.id)), [403, "tenant_required"], "sem sessão");
   });
 
+  test("quem atende quita: Liberação, Gestor, Supervisor e Gestor de unidade, só com o perfil real, no próprio pátio", async () => {
+    const { h, a } = await world();
+    const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+    for (const role of ALLOWED) {
+      const keys = (ROLE_PERMISSIONS as Record<string, readonly string[]>)[role]!;
+      assert.equal(keys.includes("financial_entries:create"), false, `${role} quita sem a escrita do Financeiro`);
+      const who = await person(a, role, a.yardX);
+      assert.equal(await h.admin.userPermissionGrant.count({ where: { tenant_id: a.tenantId, user_id: who.userId, effect: "allow" } }), 0, `${role}: nenhuma concessão individual`);
+      const mine = await seedProcess(a);
+      const body = { amount: "300.00", account_id: a.accountId, payment_method: "pix", occurred_at: await today() };
+      const paid = await settle(who, mine.id, body);
+      assert.equal(paid.status, 200, `${role}: ${JSON.stringify(paid.body)}`);
+      const entry = await h.admin.financialEntry.findUniqueOrThrow({ where: { id: paid.body.data.settlement.entryId } });
+      assert.deepEqual([entry.amount.toFixed(2), entry.yard_id, entry.created_by], ["300.00", a.yardX, who.userId], role);
+      assert.equal((await preview(who, mine.id)).body.data.kind, "nothing_due", role);
+
+      const neighbour = await seedProcess(a, { yardId: a.yardY });
+      assert.deepEqual(refusal(await settle(who, neighbour.id, body)), [404, "process_not_found"], `${role}: outro pátio`);
+      assert.equal(await h.admin.impoundManualSettlement.count({ where: { process_id: neighbour.id } }), 0, role);
+    }
+    // Quem escreve no Financeiro, mas não tem a quitação, continua fora: o perfil real `finance`.
+    assert.ok(ROLE_PERMISSIONS.finance.includes("financial_entries:create") && !ROLE_PERMISSIONS.finance.includes("charging:settle"));
+    const refused = await seedProcess(a);
+    for (const role of DENIED) {
+      assert.equal((ROLE_PERMISSIONS as Record<string, readonly string[]>)[role]!.includes("charging:settle"), false, role);
+      const reply = await settle(await person(a, role, a.yardX), refused.id, { amount: "300.00", account_id: a.accountId, payment_method: "pix" });
+      assert.deepEqual(refusal(reply), [403, "permission_required"], role);
+    }
+    assert.equal(await h.admin.impoundManualSettlement.count({ where: { process_id: refused.id } }), 0);
+  });
+
   test("previa rota: cada uma das duas chaves e exigida sozinha", async () => {
     const { h, a } = await world();
     const process = await seedProcess(a);

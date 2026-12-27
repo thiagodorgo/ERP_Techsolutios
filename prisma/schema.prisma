@@ -218,6 +218,7 @@ model Tenant {
   legacy_reconciliation_results             LegacyReconciliationResult[]
   legacy_record_maps                        LegacyRecordMap[]
   legacy_inspection_maps                    LegacyInspectionMap[]
+  legacy_m02_media_counters                 LegacyM02MediaCounter[]
   financial_institutions                    FinancialInstitution[]
   holiday_dates                             HolidayDate[]
   tenant_cloud_charges                      TenantCloudCharge[]
@@ -443,6 +444,7 @@ model OfficialAuthoritySeal {
   tenant_id           String    @db.Uuid
   branch_id           String    @db.Uuid
   authority_unit_id   String    @db.Uuid
+  role_title          String?
   attachment_id       String?   @db.Uuid
   status              String    @default("ACTIVE")
   authorized_from     DateTime  @db.Timestamptz(6)
@@ -457,7 +459,6 @@ model OfficialAuthoritySeal {
   attachment          Attachment? @relation(fields: [tenant_id, attachment_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_authority_seals_attachment_fk")
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, branch_id, authority_unit_id], map: "official_authority_seals_tenant_branch_authority_key")
   @@index([tenant_id, authority_unit_id], map: "official_authority_seals_tenant_authority_idx")
   @@map("official_authority_seals")
 }
@@ -1382,6 +1383,7 @@ model ChecklistApplicabilityRule {
   service_type       String?
   customer_id        String?           @db.Uuid
   vehicle_inspection_type String?
+  yard_id            String?           @db.Uuid
   role               String            @default("generic")
   is_active          Boolean           @default(true)
   notes              String?
@@ -1394,6 +1396,7 @@ model ChecklistApplicabilityRule {
   template           ChecklistTemplate @relation(fields: [tenant_id, template_id], references: [tenant_id, id], onDelete: Restrict)
   service_catalog    ServiceCatalog?   @relation(fields: [tenant_id, service_catalog_id], references: [tenant_id, id], onDelete: Restrict)
   customer           Customer?         @relation(fields: [tenant_id, customer_id], references: [tenant_id, id], onDelete: Restrict)
+  yard               Yard?             @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
   // CHECKLIST P1 PR-04c-A — back-relation da junção: as linhas de vistoria que ESTA regra resolveu.
   work_order_checklists WorkOrderChecklist[]
 
@@ -2417,6 +2420,8 @@ model ServiceCatalog {
   // Ω3F-2 (C4) — discriminador de tipo: dirige os campos dinâmicos do form (#23) e o 422 de destino (#24).
   // Soft-enum String (reboque|socorro|residencial|outro), NÃO enum Prisma — tipos são configuráveis por
   // organização (spec §1.2). requires_destination separado para o cliente decidir por tipo. Aditivo/nullable.
+  pricing_mode                          String?
+  is_vehicle_service                    Boolean?
   service_type                          String?
   requires_destination                  Boolean               @default(false)
   // Ω5P PR-06 (D-Ω5P-REC-04) — gatilho OS→custódia ORIGEM-AGNÓSTICO. Nomeia o perfil normativo da custódia que
@@ -2503,6 +2508,8 @@ model Tariff {
   tenant_id          String          @db.Uuid
   price_table_id     String          @db.Uuid
   service_catalog_id String?         @db.Uuid
+  applies_to_all_services Boolean     @default(false)
+  legacy_all_services Boolean         @default(false)
   customer_id        String?         @db.Uuid
   name               String?
   unit_price         Decimal         @db.Decimal(12, 2)
@@ -3421,7 +3428,6 @@ model VehicleType {
   impound_processes ImpoundProcess[]
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, name])
   @@index([tenant_id, is_active])
   @@index([tenant_id, category])
   @@index([tenant_id, created_at])
@@ -4757,6 +4763,7 @@ model Yard {
   authority_removal_requests AuthorityRemovalRequest[] @relation("AuthorityRemovalRequestYard")
   work_orders          WorkOrder[]
   provider_vehicles    ProviderVehicle[]
+  checklist_applicability_rules ChecklistApplicabilityRule[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -4962,6 +4969,7 @@ model YardArea {
   name          String
   covered       Boolean    @default(false)
   vehicle_class String     @default("ANY")
+  enforce_top_name_unique Boolean @default(true) // só o banco escreve: a migração marcou os nomes repetidos antigos e o gatilho religa ao alterar
   created_by    String?    @db.Uuid
   updated_by    String?    @db.Uuid
   created_at    DateTime   @default(now()) @db.Timestamptz(6)
@@ -5645,6 +5653,7 @@ model ImpoundProcess {
   external_lookup_reservations ExternalLookupReservation[]
   document_prints          ProcessDocumentPrint[]
   historical_attachments   HistoricalAttachment[]
+  legacy_m02_media_counters LegacyM02MediaCounter[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
@@ -6557,6 +6566,7 @@ model ImpoundManualSettlement {
   @@unique([tenant_id, actor_user_id, client_action_id], map: "impound_manual_settlements_actor_action_key")
   @@unique([tenant_id, entry_id], map: "impound_manual_settlements_entry_key")
   @@index([tenant_id, process_id, paid_at])
+  @@index([tenant_id, paid_at, process_id], map: "impound_manual_settlements_tenant_paid_process_idx")
   @@map("impound_manual_settlements")
 }
 
@@ -6595,7 +6605,7 @@ model ImpoundSettlementReversal {
   client_action_id      String // 1..120 (CHECK no SQL)
   request_fingerprint   String // sha-256 (hex) do pedido canônico (CHECK no SQL)
   reason                String // 3..500 (CHECK no SQL)
-  reopened_charge_count Int // > 0 (CHECK no SQL)
+  reopened_charge_count Int // >= 0 (CHECK no SQL)
   occurred_at           DateTime @db.Timestamptz(6)
   created_at            DateTime @default(now()) @db.Timestamptz(6)
   tenant                Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
@@ -6610,6 +6620,7 @@ model ImpoundSettlementReversal {
   @@unique([tenant_id, actor_user_id, client_action_id], map: "impound_settlement_reversals_actor_action_key")
   @@unique([tenant_id, counter_entry_id], map: "impound_settlement_reversals_counter_entry_key")
   @@index([tenant_id, process_id])
+  @@index([tenant_id, occurred_at, settlement_id], map: "impound_settlement_reversals_tenant_occurred_settlement_idx")
   @@map("impound_settlement_reversals")
 }
 
@@ -7023,6 +7034,12 @@ model ImpoundPresentation {
   voided_at    DateTime? @db.Timestamptz(6)
   voided_by    String?   @db.Uuid
   void_reason  String?
+  // B-LEG-M05-08b — procedência da importação das apresentações antigas (A14.3 adaptada à base entregue): a linha
+  // LEGACY_IMPORT admite autor/motivo ausentes nos CHECKs; origin/legacy_source_key/legacy_payload_hash são
+  // imutáveis após atribuição (trigger impound_presentations_lock_import_origin). Backfill não rotula linha MANUAL.
+  origin              String   @default("MANUAL") @db.VarChar(20) // MANUAL|LEGACY_IMPORT (app-validado + CHECK)
+  legacy_source_key   String?  @db.VarChar(190)
+  legacy_payload_hash String?  @db.Char(64)
   created_by   String?   @db.Uuid
   updated_by   String?   @db.Uuid
   created_at   DateTime  @default(now()) @db.Timestamptz(6)
@@ -7034,6 +7051,7 @@ model ImpoundPresentation {
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, release_id])
+  @@unique([tenant_id, legacy_source_key])
   @@index([tenant_id, process_id, due_at], map: "impound_presentations_tenant_process_due_idx")
   @@index([tenant_id, due_at, presented_at, voided_at], map: "impound_presentations_tenant_due_open_idx")
   @@map("impound_presentations")
@@ -8344,6 +8362,7 @@ model HistoricalRecord {
   links                       HistoricalLink[]
   legacy_user_reconciliations LegacyUserReconciliation[]
   legacy_inspection_maps      LegacyInspectionMap[]
+  legacy_m02_media_counters   LegacyM02MediaCounter[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, source_table, source_key], map: "historical_records_origin_key")
@@ -8408,6 +8427,40 @@ model HistoricalAttachment {
   @@index([tenant_id, kind])
   @@index([tenant_id, import_batch_id])
   @@map("historical_attachments")
+}
+
+// B-LEG-M02-15b-fix (PR-2) — contador declarado × achado do legado M02, gravado por origem (tabela, chave,
+// coluna-contadora). Persiste o par para toda custódia: processo na custódia aberta, registro histórico na
+// encerrada; sem peça, a custódia pode ser nula (só o leitor de organização enxerga). Nunca carrega caminho,
+// chave de armazenamento ou binário.
+model LegacyM02MediaCounter {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  source_system        String
+  source_table         String
+  source_key           String
+  counter_column       String
+  declared_count       Int
+  found_count          Int
+  process_id           String?  @db.Uuid
+  historical_record_id String?  @db.Uuid
+  import_batch_id      String   @db.Uuid
+  created_by           String?  @db.Uuid
+  updated_by           String?  @db.Uuid
+  created_at           DateTime @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant            Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process           ImpoundProcess?   @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  historical_record HistoricalRecord? @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+  import_batch      LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, source_system, source_table, source_key, counter_column], map: "legacy_m02_media_counters_origin_key")
+  @@index([tenant_id, process_id])
+  @@index([tenant_id, historical_record_id])
+  @@index([tenant_id, import_batch_id])
+  @@map("legacy_m02_media_counters")
 }
 
 // B-LEG-M14-12 — ordem probatória para eliminar somente cópias temporárias do acervo.
@@ -8519,6 +8572,7 @@ model LegacyImportBatch {
   historical_links            HistoricalLink[]
   legacy_user_reconciliations LegacyUserReconciliation[]
   legacy_inspection_maps      LegacyInspectionMap[]
+  legacy_m02_media_counters   LegacyM02MediaCounter[]
   issues                 LegacyImportIssue[]
   reconciliation_results LegacyReconciliationResult[]
   tenant_lease           LegacyImportTenantLease?

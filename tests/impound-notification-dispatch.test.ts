@@ -293,6 +293,7 @@ test("controlador só libera carta completa com parties:read_personal", async ()
   const request = (permissions: NotificationActorContext["permissions"]) =>
     ({
       params: { processId, notificationId },
+      query: {},
       body: { recipient_role_id: roleId },
       tenantContext: { ...actor(permissions) },
     }) as unknown as Request;
@@ -421,7 +422,7 @@ test("T-E422-A5 composição usa a filial emissora do pátio do processo (yard �
       },
       `emissor = filial do pátio do processo (modo ${canReadPersonal ? "completo" : "restrito"})`,
     );
-    assert.deepEqual(letter.marks, { primaryLogoAvailable: false });
+    assert.deepEqual(letter.marks, { authoritySeal: undefined, primaryLogoAvailable: false });
   }
   // Porta real: pátio → filial pelos repositórios oficiais, sempre com o tenant do ator.
   const branches = new InMemoryBranchRepository();

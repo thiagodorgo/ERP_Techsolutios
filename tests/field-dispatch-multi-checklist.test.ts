@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { pickPrimaryChecklistLink, type WorkOrderChecklistLink } from "../src/modules/work-orders/work-order-checklists.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // CHECKLIST P1 PR-04c — O DESPACHO COM UM CONJUNTO DE VISTORIAS.
 //
@@ -881,7 +882,7 @@ async function withDispatch(cb: (ctx: DispatchContext) => Promise<void>): Promis
         if (publishOnFreeze) {
           const alvo = publishOnFreeze;
           publishOnFreeze = undefined;
-          await checklistService.publishTemplate(actorContext, alvo);
+          await checklistService.publishTemplate(actorContext, alvo, undefined, regraSemEfeito());
         }
       },
       recordDeferred: async ({ checklistId, role }) => {
@@ -915,7 +916,7 @@ async function withDispatch(cb: (ctx: DispatchContext) => Promise<void>): Promis
     missing,
     publishTemplate: async (name) => {
       const created = await ctx.createTemplate(name);
-      await checklistService.publishTemplate(actorContext, created.id);
+      await checklistService.publishTemplate(actorContext, created.id, undefined, regraSemEfeito());
       return created;
     },
     archiveTemplate: async (checklistId) => {

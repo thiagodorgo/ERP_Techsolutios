@@ -102,6 +102,7 @@ class LocalExpenseRepository extends ChangeNotifier {
   Future<ExpenseMutationResult> createReport({
     required String title,
     required double advanceAmount,
+    String? costCenter,
   }) async {
     await load();
     final localId = 'PC-local-${_reportSequence++}';
@@ -134,6 +135,7 @@ class LocalExpenseRepository extends ChangeNotifier {
         'periodStart': createdAt.toIso8601String(),
         'periodEnd': createdAt.toIso8601String(),
         'origin': 'mobile',
+        'cost_center': costCenter,
         'advanceAmount': advanceAmount,
       },
     );

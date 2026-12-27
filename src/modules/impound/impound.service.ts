@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { applyM01AdminBornBlock } from "../core-saas/permissions/catalog.js";
 
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
@@ -31,7 +32,7 @@ import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evide
 import { normalizePlateKey } from "../portal-shared/index.js";
 import { parseOptionalVehicleCategory } from "../price-tables/price-table.validators.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
-import type { TariffRepository } from "../tariffs/tariff.repository.js";
+import { tariffMatchesService, type TariffRepository } from "../tariffs/tariff.repository.js";
 import type { Tariff } from "../tariffs/tariff.types.js";
 import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
 import type { OccupancyService } from "../yard/yard.service.js";
@@ -963,6 +964,8 @@ export class ImpoundService {
     const entryDate = await this.resolveDeclaredEntryDate(actor, body, now);
     // §3.3.3 — categoria do veículo derivada do tipo quando não informada (a diária e a prévia dependem dela).
     const vehicleTypeId = parseOptionalUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId");
+    if (!vehicleTypeId) throw new ImpoundError(422, "IMPOUND_INVALID", "vehicle_type_required", "Informe o tipo de veículo.", "vehicleTypeId");
+    assertCreationRequirements("impoundProcess", { vehicle_type_id: vehicleTypeId });
     const vehicleCategory = await this.resolveEntryVehicleCategory(
       actor.tenantId,
       parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
@@ -1157,7 +1160,7 @@ export class ImpoundService {
       if (!tariff) {
         throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
       }
-      if (tariff.serviceCatalogId !== item.serviceCatalogId) {
+      if (!tariffMatchesService(tariff, item.serviceCatalogId)) {
         throw new ImpoundError(422, "CHARGE_INVALID", "charge_item_source_mismatch", "O item de cobrança não corresponde ao serviço da tarifa.");
       }
       const unitAmount = toMoneyString(tariff.unitPrice);
@@ -1640,6 +1643,12 @@ export class ImpoundService {
         : rawFinancialInstitution === null || rawFinancialInstitution === ""
           ? null
           : await this.resolveOptionalFinancialInstitution(actor.tenantId, rawFinancialInstitution);
+    const rawVehicleTypeId = Object.prototype.hasOwnProperty.call(body, "vehicle_type_id")
+      ? body.vehicle_type_id : body.vehicleTypeId;
+    const vehicleTypeId = parseNullableUuid(rawVehicleTypeId, "vehicleTypeId");
+    if (current.vehicleTypeId && vehicleTypeId === null) {
+      throw new ImpoundError(422, "IMPOUND_INVALID", "vehicle_type_required", "Informe o tipo de veículo.", "vehicleTypeId");
+    }
     const patch = {
       vehiclePlate: normalizePlatePatch(body.vehicle_plate ?? body.vehiclePlate),
       vehicleChassis: normalizeChassisPatch(body.vehicle_chassis ?? body.vehicleChassis),
@@ -1651,7 +1660,7 @@ export class ImpoundService {
       vehicleCategory: body.vehicle_category === undefined && body.vehicleCategory === undefined
         ? undefined
         : parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory) ?? null,
-      vehicleTypeId: parseNullableUuid(body.vehicle_type_id ?? body.vehicleTypeId, "vehicleTypeId"),
+      vehicleTypeId,
       removalDocumentNumber: nullableString(body.removal_document_number ?? body.removalDocumentNumber, 80),
       driverName: nullableString(body.driver_name ?? body.driverName, 160),
       ownerName: nullableString(body.owner_name ?? body.ownerName, 160),

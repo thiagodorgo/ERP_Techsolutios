@@ -7,7 +7,6 @@ import {
   Copy,
   ExternalLink,
   GripVertical,
-  HelpCircle,
   Lock,
   Plus,
   RefreshCcw,
@@ -92,6 +91,15 @@ import {
   updateTenantChecklist,
 } from "../checklist.service";
 import { CHECKLIST_STATUS_TONE, resolveChecklistComponentTile } from "../checklist-tiles";
+import {
+  APPLICABILITY_MISSING_HERE_MESSAGE,
+  APPLICABILITY_MISSING_MESSAGE,
+  ApplicabilitySection,
+  applicabilityErrorMessage,
+  lacksApplicability,
+  useApplicabilityRules,
+} from "../components/ApplicabilitySection";
+import type { ApplicabilityState } from "../components/ApplicabilitySection";
 import { ChecklistFieldInspector } from "../components/ChecklistFieldInspector";
 import { ChecklistPreviewDock, ChecklistPreviewModal } from "../components/ChecklistPreview";
 import { ChecklistToast, useChecklistToast } from "../components/ChecklistToast";
@@ -203,6 +211,7 @@ export function ChecklistEditorPage({
   initialPreviewMode,
   initialConflict,
   initialLockBlock,
+  initialApplicability,
 }: {
   readonly initialChecklist?: TenantChecklist;
   /**
@@ -210,6 +219,8 @@ export function ChecklistEditorPage({
    * pessoa" salvou e o rascunho desta sessão. Produção nunca passa.
    */
   readonly initialConflict?: { readonly latest: TenantChecklist; readonly draft?: ChecklistEditorDraft; readonly openedAt?: string };
+  /** Costura de teste: regras e pátios já lidos (SSR não roda efeitos). */
+  readonly initialApplicability?: Partial<ApplicabilityState>;
   /** Costura de teste: o bloco da aparência B já aberto. */
   readonly initialLockBlock?: EditorLockBlock;
   readonly initialComponents?: readonly TenantChecklistComponentCatalogItem[];
@@ -230,12 +241,14 @@ export function ChecklistEditorPage({
   const canUpdate = can("tenant_checklists:update");
   const canPublish = can("tenant_checklists:publish");
   const canReadRuns = can("checklist_runs:read");
+  const canCreate = can("tenant_checklists:create");
 
   const apiContext = useMemo(
     () => buildChecklistApiContext(activeContext, session?.accessToken),
     [activeContext, session?.accessToken],
   );
   const { toast, showToast } = useChecklistToast();
+  const applicability = useApplicabilityRules(apiContext, checklistId, initialApplicability);
 
   const { appearance } = useScreenAppearance(CHECKLIST_EDITOR_APPEARANCE_KEY);
 
@@ -611,7 +624,13 @@ export function ChecklistEditorPage({
 
     setSaving(true);
     try {
-      const published = await publishTenantChecklist(apiContext, checklist.id, publishTokenAfterSave(saved, checklist));
+      const published = await publishTenantChecklist(
+        apiContext,
+        checklist.id,
+        publishTokenAfterSave(saved, checklist),
+        applicability.pending,
+      );
+      void applicability.published();
       setChecklist(published);
       setLock(nextEditorLock(published));
       setOpenedAt(new Date().toISOString());
@@ -621,7 +640,15 @@ export function ChecklistEditorPage({
       setPreviewOpen(false);
       showToast("Modelo publicado — já está disponível no aplicativo para as próximas ordens.", "ok");
     } catch (error) {
-      await handleWriteError(error, "publish", "Falha ao publicar o modelo.");
+      const reason = applicabilityErrorMessage(error);
+      if (reason) {
+        showToast(reason, "warn");
+        setPreviewOpen(false);
+        // Nome repetido se resolve no cabeçalho; o resto, na aba das regras.
+        if (!(error instanceof ApiError && error.reason === "template_name_exists")) setTab("aplicabilidade");
+      } else {
+        await handleWriteError(error, "publish", "Falha ao publicar o modelo.");
+      }
     } finally {
       setSaving(false);
     }
@@ -964,6 +991,16 @@ export function ChecklistEditorPage({
 
       {/* Bloqueio de publicação (protótipo): faixa âmbar logo abaixo do header, com a MESMA
           mensagem que o Publicar carrega no title e dispara no clique. */}
+      {canPublish && !publishState.message && checklist.status !== "inactive" && lacksApplicability(applicability) ? (
+        <div className="ckb-ed-rule-note ckb-ed-rule-note--erro" role="status">
+          <span>{tab === "aplicabilidade" ? APPLICABILITY_MISSING_HERE_MESSAGE : APPLICABILITY_MISSING_MESSAGE}</span>
+          {tab === "aplicabilidade" ? null : (
+            <button type="button" className="ckb-ed-btn ckb-ed-btn--rule" onClick={() => handleTabChange("aplicabilidade")}>
+              Abrir aplicabilidade
+            </button>
+          )}
+        </div>
+      ) : null}
       {publishState.message ? (
         <div className="ckb-ed-blockbar" role="status">
           <AlertTriangle size={16} aria-hidden="true" />
@@ -1166,7 +1203,27 @@ export function ChecklistEditorPage({
           ) : null}
         </div>
       ) : (
-        <ApplicabilityTab />
+        <div className="ckb-ed-aplic" role="tabpanel" id="ckb-panel-aplicabilidade" aria-labelledby="ckb-tab-aplicabilidade">
+          <div className="ckb-ed-aplic-inner">
+            <ApplicabilitySection
+              key={checklist.id}
+              status={applicability.status}
+              rules={applicability.rules}
+              pending={applicability.pending}
+              yards={applicability.yards}
+              yardsFailed={applicability.yardsFailed}
+              templateStatus={checklist.status}
+              canCreate={canCreate}
+              canUpdate={canUpdate}
+              canPublish={canPublish}
+              onAdd={(rule) => applicability.add(rule, checklist.status === "published")}
+              onChange={applicability.change}
+              onRemovePending={applicability.removePending}
+              onReload={() => void applicability.reload()}
+            />
+            <PublishEffectsCard />
+          </div>
+        </div>
       )}
 
       {showPreviewModal ? (
@@ -1437,88 +1494,27 @@ function FieldActionButton({
   );
 }
 
-/**
- * Aba Aplicabilidade — ESTÁTICA e assumidamente "Em breve" (D-007: as duas linhas são exemplo
- * ilustrativo inerte, nunca dado real da organização). A aplicabilidade de verdade é a
- * sub-sequência do PR-04 (D-CHK-P1-APPLICABILITY).
- */
-function ApplicabilityTab() {
-  const exampleRules = [
-    { servico: "Guincho — remoção", cliente: "Todos os clientes", fase: "Coleta" },
-    { servico: "Guincho — remoção", cliente: "Seguradora Atlas", fase: "Entrega" },
-  ];
-
+/** "O que acontece ao publicar" — o cartão da aba Aplicabilidade. */
+function PublishEffectsCard() {
   return (
-    <div className="ckb-ed-aplic" role="tabpanel" id="ckb-panel-aplicabilidade" aria-labelledby="ckb-tab-aplicabilidade">
-      <div className="ckb-ed-aplic-inner">
-        <div className="ckb-ed-info">
-          <div className="ckb-ed-info-tile" aria-hidden="true">
-            <HelpCircle size={16} />
-          </div>
-          <div>
-            <div className="ckb-ed-info-title">Quando este checklist é enviado ao técnico</div>
-            <div className="ckb-ed-info-sub">
-              As regras abaixo definem em quais serviços o modelo entra automaticamente. Quem despacha a ordem ainda pode
-              ajustar antes de enviar.
-            </div>
-          </div>
+    <div className="ckb-ed-publish-card">
+      <div className="ckb-ed-publish-title">O que acontece ao publicar</div>
+      <p className="ckb-ed-publish-text">
+        Publicar congela esta versão do modelo. Ordens já despachadas continuam com a versão que receberam — nada muda
+        para o técnico que já está em campo.
+      </p>
+      <div className="ckb-ed-publish-tiles">
+        <div className="ckb-ed-publish-tile ckb-ed-publish-tile--ok">
+          <div className="ckb-ed-publish-tile-title">Novas ordens</div>
+          <div className="ckb-ed-publish-tile-sub">Recebem a versão recém-publicada</div>
         </div>
-
-        <div className="ckb-ed-card">
-          <div className="ckb-ed-card-head">
-            <div>
-              <div className="ckb-ed-card-title">Regras de aplicação</div>
-              <div className="ckb-ed-card-sub">Uma ordem pode receber mais de um checklist</div>
-            </div>
-            <span className="ckb-ed-soon-pill">Em breve</span>
-          </div>
-          {exampleRules.map((rule) => (
-            <div key={`${rule.cliente}-${rule.fase}`} className="ckb-ed-rule" title="Exemplo ilustrativo — em breve">
-              <div>
-                <span className="ckb-ed-rule-label">Tipo de serviço</span>
-                <div className="ckb-ed-rule-box">{rule.servico}</div>
-              </div>
-              <div>
-                <span className="ckb-ed-rule-label">Cliente</span>
-                <div className="ckb-ed-rule-box">{rule.cliente}</div>
-              </div>
-              <div>
-                <span className="ckb-ed-rule-label">Fase</span>
-                <div className="ckb-ed-rule-box">{rule.fase}</div>
-              </div>
-              <button type="button" className="ckb-ed-rule-del" aria-label="Remover regra" disabled>
-                <Trash2 size={14} aria-hidden="true" />
-              </button>
-            </div>
-          ))}
-          <div className="ckb-ed-rule-add-wrap">
-            <button type="button" className="ckb-ed-rule-add" disabled>
-              <Plus size={14} aria-hidden="true" />
-              Adicionar regra
-            </button>
-          </div>
+        <div className="ckb-ed-publish-tile">
+          <div className="ckb-ed-publish-tile-title">Em andamento</div>
+          <div className="ckb-ed-publish-tile-sub">Mantêm a versão recebida no despacho</div>
         </div>
-
-        <div className="ckb-ed-publish-card">
-          <div className="ckb-ed-publish-title">O que acontece ao publicar</div>
-          <p className="ckb-ed-publish-text">
-            Publicar congela esta versão do modelo. Ordens já despachadas continuam com a versão que receberam — nada muda
-            para o técnico que já está em campo.
-          </p>
-          <div className="ckb-ed-publish-tiles">
-            <div className="ckb-ed-publish-tile ckb-ed-publish-tile--ok">
-              <div className="ckb-ed-publish-tile-title">Novas ordens</div>
-              <div className="ckb-ed-publish-tile-sub">Recebem a versão recém-publicada</div>
-            </div>
-            <div className="ckb-ed-publish-tile">
-              <div className="ckb-ed-publish-tile-title">Em andamento</div>
-              <div className="ckb-ed-publish-tile-sub">Mantêm a versão recebida no despacho</div>
-            </div>
-            <div className="ckb-ed-publish-tile">
-              <div className="ckb-ed-publish-tile-title">Concluídas</div>
-              <div className="ckb-ed-publish-tile-sub">Ficam imutáveis, com trilha de auditoria</div>
-            </div>
-          </div>
+        <div className="ckb-ed-publish-tile">
+          <div className="ckb-ed-publish-tile-title">Concluídas</div>
+          <div className="ckb-ed-publish-tile-sub">Ficam imutáveis, com trilha de auditoria</div>
         </div>
       </div>
     </div>

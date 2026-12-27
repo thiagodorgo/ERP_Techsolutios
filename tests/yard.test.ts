@@ -11,7 +11,7 @@ import {
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
 import { YardError, type YardActorContext } from "../src/modules/yard/yard.types.js";
-import { seedMemoryFilial } from "./helpers/yard-branch-seed.js";
+import { exigenciasDoPatio, seedMemoryFilial } from "./helpers/yard-branch-seed.js";
 
 function actor(tenantId = randomUUID()): YardActorContext {
   return {
@@ -28,7 +28,7 @@ function setup() {
 }
 
 async function seedSpot(services: ReturnType<typeof setup>, a: YardActorContext, code = "A-01") {
-  const yard = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "Pátio Central", address: "Rua X, 100" });
+  const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio Central", address: "Rua X, 100" });
   const area = await services.yard.createArea(a, yard.id, { kind: "block", name: `Quadra ${code}` });
   const spot = await services.yard.createSpot(a, area.id, { code });
   return { yard, area, spot };
@@ -40,7 +40,7 @@ test("cria Pátio com defaults (timezone, active, sem capacityHint)", async () =
   const services = setup();
   const a = actor();
   const filial = seedMemoryFilial(a.tenantId);
-  const yard = await services.yard.create(a, { branch_id: filial, name: "Pátio Norte", address: "Av. Central, 42" });
+  const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: filial, name: "Pátio Norte", address: "Av. Central, 42" });
   assert.equal(yard.name, "Pátio Norte");
   assert.equal(yard.address, "Av. Central, 42");
   assert.equal(yard.timezone, "America/Sao_Paulo");
@@ -52,14 +52,14 @@ test("cria Pátio com defaults (timezone, active, sem capacityHint)", async () =
 test("Pátio sem name/address → 400", async () => {
   const services = setup();
   const a = actor();
-  await assert.rejects(() => services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), address: "Rua Y" }), (e: unknown) => e instanceof YardError && e.statusCode === 400);
-  await assert.rejects(() => services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "Pátio" }), (e: unknown) => e instanceof YardError && e.statusCode === 400);
+  await assert.rejects(() => services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), address: "Rua Y" }), (e: unknown) => e instanceof YardError && e.statusCode === 400);
+  await assert.rejects(() => services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio" }), (e: unknown) => e instanceof YardError && e.statusCode === 400);
 });
 
 test("cria e atualiza Pátio (name/active/capacityHint)", async () => {
   const services = setup();
   const a = actor();
-  const yard = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "Pátio Sul", address: "Rua Z, 9", capacity_hint: 50 });
+  const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio Sul", address: "Rua Z, 9", capacity_hint: 50 });
   assert.equal(yard.capacityHint, 50);
   const updated = await services.yard.update(a, yard.id, { name: "Pátio Sul II", active: false });
   assert.equal(updated.name, "Pátio Sul II");
@@ -69,7 +69,7 @@ test("cria e atualiza Pátio (name/active/capacityHint)", async () => {
 test("cria Área normalizando kind/vehicleClass e Vaga com status FREE", async () => {
   const services = setup();
   const a = actor();
-  const yard = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
+  const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   const area = await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra A", vehicle_class: "truck", covered: true });
   assert.equal(area.kind, "BLOCK");
   assert.equal(area.vehicleClass, "TRUCK");
@@ -83,7 +83,7 @@ test("cria Área normalizando kind/vehicleClass e Vaga com status FREE", async (
 test("Área com kind inválido → 400; Vaga com vehicleClass inválido → 400", async () => {
   const services = setup();
   const a = actor();
-  const yard = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
+  const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   await assert.rejects(
     () => services.yard.createArea(a, yard.id, { kind: "cell", name: "X" }),
     (e: unknown) => e instanceof YardError && e.statusCode === 400 && e.reason === "invalid_kind",
@@ -98,8 +98,8 @@ test("Área com kind inválido → 400; Vaga com vehicleClass inválido → 400"
 test("Área filha (parent) só pode referenciar área do MESMO pátio", async () => {
   const services = setup();
   const a = actor();
-  const yardA = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "A", address: "Rua A" });
-  const yardB = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "B", address: "Rua B" });
+  const yardA = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "A", address: "Rua A" });
+  const yardB = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "B", address: "Rua B" });
   const block = await services.yard.createArea(a, yardA.id, { kind: "block", name: "Quadra 1" });
   // filho válido no mesmo pátio
   const corridor = await services.yard.createArea(a, yardA.id, { kind: "corridor", name: "Corredor 1", parent_id: block.id });
@@ -114,7 +114,7 @@ test("Área filha (parent) só pode referenciar área do MESMO pátio", async ()
 test("Área homônima sob o MESMO parent → 409 (natural key soft, cobre o topo parent=NULL)", async () => {
   const services = setup();
   const a = actor();
-  const yard = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
+  const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra 1" });
   await assert.rejects(
     () => services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra 1" }),
@@ -138,7 +138,7 @@ test("Pátio de um tenant é invisível a outro (get → 404)", async () => {
   const services = setup();
   const a = actor();
   const b = actor();
-  const yard = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
+  const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   await assert.rejects(
     () => services.yard.get(b, yard.id),
     (e: unknown) => e instanceof YardError && e.statusCode === 404,
@@ -204,7 +204,7 @@ test("I1: allocate FREE→OCCUPIED; re-allocate na mesma vaga → 409 SPOT_NOT_F
 test("I1b: MESMO processId em outra vaga → 409 PROCESS_ALREADY_PARKED", async () => {
   const services = setup();
   const a = actor();
-  const yard = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
+  const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   const area = await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra 1" });
   const s1 = await services.yard.createSpot(a, area.id, { code: "A-01" });
   const s2 = await services.yard.createSpot(a, area.id, { code: "A-02" });
@@ -237,7 +237,7 @@ test("I1: vacate → FREE e permite re-alocar; vacate de vaga livre → 409", as
 test("I1: move preserva o processId e nunca deixa 2 vagas com o mesmo processo", async () => {
   const services = setup();
   const a = actor();
-  const yard = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
+  const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   const area = await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra 1" });
   const s1 = await services.yard.createSpot(a, area.id, { code: "A-01" });
   const s2 = await services.yard.createSpot(a, area.id, { code: "A-02" });
@@ -258,7 +258,7 @@ test("I1: move preserva o processId e nunca deixa 2 vagas com o mesmo processo",
 test("I1: move para vaga ocupada → 409 SPOT_NOT_FREE; de vaga livre → 409 SPOT_NOT_OCCUPIED; mesma vaga → 400", async () => {
   const services = setup();
   const a = actor();
-  const yard = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
+  const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   const area = await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra 1" });
   const s1 = await services.yard.createSpot(a, area.id, { code: "A-01" });
   const s2 = await services.yard.createSpot(a, area.id, { code: "A-02" });
@@ -285,7 +285,7 @@ test("I1: move para vaga ocupada → 409 SPOT_NOT_FREE; de vaga livre → 409 SP
 test("mapa de ocupação resume free/occupied/blocked por pátio", async () => {
   const services = setup();
   const a = actor();
-  const yard = await services.yard.create(a, { branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
+  const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   const area = await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra 1" });
   const s1 = await services.yard.createSpot(a, area.id, { code: "A-01" });
   await services.yard.createSpot(a, area.id, { code: "A-02" });

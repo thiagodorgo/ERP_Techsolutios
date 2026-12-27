@@ -16,6 +16,11 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 export class PrismaVehicleTypeRepository implements VehicleTypeRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
+  async findActiveByName(tenantId: string, name: string): Promise<VehicleType | undefined> {
+    const record = await this.client.vehicleType.findFirst({ where: { tenant_id: tenantId, name, is_active: true } });
+    return record ? mapVehicleTypeRecord(record) : undefined;
+  }
+
   async create(input: CreateVehicleTypeInput): Promise<VehicleType> {
     try {
       const record = await this.client.vehicleType.create({
@@ -32,7 +37,7 @@ export class PrismaVehicleTypeRepository implements VehicleTypeRepository {
       return mapVehicleTypeRecord(record);
     } catch (error) {
       if (isUniqueViolation(error)) {
-        throw new VehicleTypeError(409, "VEHICLE_TYPE_CONFLICT", "duplicate_name", "A vehicle type with this name already exists.");
+        throw new VehicleTypeError(409, "VEHICLE_TYPE_CONFLICT", "vehicle_type_name_exists", "A vehicle type with this name already exists.");
       }
       throw error;
     }
@@ -67,7 +72,7 @@ export class PrismaVehicleTypeRepository implements VehicleTypeRepository {
       return updated[0] ? mapVehicleTypeRecord(updated[0]) : undefined;
     } catch (error) {
       if (isUniqueViolation(error)) {
-        throw new VehicleTypeError(409, "VEHICLE_TYPE_CONFLICT", "duplicate_name", "A vehicle type with this name already exists.");
+        throw new VehicleTypeError(409, "VEHICLE_TYPE_CONFLICT", "vehicle_type_name_exists", "A vehicle type with this name already exists.");
       }
       throw error;
     }
@@ -76,6 +81,10 @@ export class PrismaVehicleTypeRepository implements VehicleTypeRepository {
 
 export class RlsPrismaVehicleTypeRepository implements VehicleTypeRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  findActiveByName(tenantId: string, name: string): Promise<VehicleType | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaVehicleTypeRepository(tx).findActiveByName(tenantId, name));
+  }
 
   create(input: CreateVehicleTypeInput): Promise<VehicleType> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaVehicleTypeRepository(tx).create(input));

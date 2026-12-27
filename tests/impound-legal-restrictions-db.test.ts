@@ -8,6 +8,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 // -------------------------------------------------------------------------------------------------------------
 // B-LEG-M01-04a — contraprova de BANCO das restrições legais e do perfil operacional. O que só o PostgreSQL
@@ -49,6 +50,7 @@ async function bootstrap(connection: string): Promise<{ admin: Admin; service: S
 
 async function seedTenant(admin: Admin, suffix: string): Promise<TenantCtx> {
   const tenant = await admin.tenant.create({ data: { name: `Restricao Legal ${suffix}`, slug: `restricao-${suffix}` } });
+  await seedVehicleType(admin, tenant.id);
   const { profileId, yardId, userId, readerId } = await withTenantRls(admin, tenant.id, async (tx) => {
     const profiles = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
@@ -79,7 +81,7 @@ async function seedTenant(admin: Admin, suffix: string): Promise<TenantCtx> {
 }
 
 async function openProcess(service: Service, ctx: TenantCtx, plate = "ABC1D23"): Promise<string> {
-  const process = await service.create(ctx.manager, {
+  const process = await service.create(ctx.manager, withSeededVehicleType(ctx.manager, {
     profile_id: ctx.profileId,
     origin_authority: "Autoridade de teste",
     vehicle_plate: plate,
@@ -88,7 +90,7 @@ async function openProcess(service: Service, ctx: TenantCtx, plate = "ABC1D23"):
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
     yard_id: ctx.yardId,
-  });
+  }));
   return process.id;
 }
 

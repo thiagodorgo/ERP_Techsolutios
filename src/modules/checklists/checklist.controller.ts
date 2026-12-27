@@ -1,3 +1,4 @@
+import type { ChecklistApplicabilityRule } from "./applicability/checklist-applicability.types.js";
 import type { Request } from "express";
 
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
@@ -19,7 +20,11 @@ import {
   parseMultipartChecklistAttachmentRequest,
 } from "./checklist-attachment.storage.js";
 import {
+  parseApplicabilityFilter,
   parseCompleteChecklistRunDto,
+  parseCreateApplicabilityRuleDto,
+  parsePublishApplicabilityDto,
+  parseUpdateApplicabilityRuleDto,
   parseCreateChecklistAcknowledgementDto,
   parseCreateChecklistAttachmentDto,
   parseCreateChecklistMarkerDto,
@@ -112,11 +117,37 @@ export class ChecklistController {
       actor,
       readRouteParam(request.params.checklistId),
       parseExpectedUpdatedAtDto(request.body as Record<string, unknown>),
+      parsePublishApplicabilityDto(request.body as Record<string, unknown>),
     );
 
     return {
       data: toChecklistTemplateDetailDto(template, template.activeRuns),
     };
+  }
+
+  async listApplicabilityRules(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const rules = await service.listApplicabilityRules(actor, parseApplicabilityFilter(request.query as Record<string, unknown>));
+
+    return { data: rules.map(toApplicabilityRuleDto) };
+  }
+
+  async createApplicabilityRule(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const rule = await service.createApplicabilityRule(actor, parseCreateApplicabilityRuleDto(request.body as Record<string, unknown>));
+
+    return { status: 201, data: toApplicabilityRuleDto(rule) };
+  }
+
+  async updateApplicabilityRule(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const rule = await service.updateApplicabilityRule(
+      actor,
+      readRouteParam(request.params.ruleId),
+      parseUpdateApplicabilityRuleDto(request.body as Record<string, unknown>),
+    );
+
+    return { data: toApplicabilityRuleDto(rule) };
   }
 
   async listChecklistTemplates(request: Request) {
@@ -390,5 +421,20 @@ function toRunDetailsDto(details: {
     attachments: details.attachments.map(toChecklistAttachmentDto),
     markers: details.markers.map(toChecklistMarkerDto),
     acknowledgements: details.acknowledgements.map(toChecklistAcknowledgementDto),
+  };
+}
+
+// Allowlist da resposta: a organização nunca sai no corpo.
+function toApplicabilityRuleDto(rule: ChecklistApplicabilityRule) {
+  return {
+    id: rule.id,
+    templateId: rule.templateId,
+    role: rule.role,
+    vehicleInspectionType: rule.vehicleInspectionType ?? null,
+    yardId: rule.yardId ?? null,
+    serviceType: rule.serviceType ?? null,
+    serviceCatalogId: rule.serviceCatalogId ?? null,
+    customerId: rule.customerId ?? null,
+    isActive: rule.isActive,
   };
 }

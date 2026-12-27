@@ -275,6 +275,22 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "b-leg-m05-08b-import-origin-migration-drill-db.test.ts",
+      {
+        count: 4,
+        reason:
+          "B-LEG-M05-08b: drill da procedência das apresentações em base PRÓPRIA E DESCARTÁVEL (CREATE DATABASE por execução). Composição das 4: CREATE ROLE 1 e DROP ROLE 1, os únicos de cluster, sob withRoleCatalogLock na base compartilhada; GRANT 2 (esquema public e as tabelas) na base própria, sob a mesma trava",
+      },
+    ],
+    [
+      "b-leg-m05-08b-issue-codes-migration-drill-db.test.ts",
+      {
+        count: 4,
+        reason:
+          "B-LEG-M05-08b: drill dos códigos de pendência das apresentações em base PRÓPRIA E DESCARTÁVEL (CREATE DATABASE por execução). Composição das 4: CREATE ROLE 1 e DROP ROLE 1, os únicos de cluster, sob withRoleCatalogLock na base compartilhada; GRANT 2 (esquema public e a tabela do drill) na base própria, sob a mesma trava",
+      },
+    ],
+    [
       "b-patio-filial-f2-legacy-db.test.ts",
       {
         count: 5,

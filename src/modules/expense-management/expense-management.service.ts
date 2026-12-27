@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import {
   InMemoryExpenseManagementRepository,
@@ -27,6 +28,7 @@ import {
   mapTransientSyncFailure,
   parseCreateItemCommand,
   parseCreateReportCommand,
+  assertReportCostCenter,
   prepareSyncAction,
   syncBusyError,
   syncCommandReportId,
@@ -42,6 +44,8 @@ import {
   parseOptionalDate,
   parseOptionalUuid,
   parseReportStatus,
+  parseExpensePolicy,
+  parseRequiredUuid,
 } from "./expense-management.validators.js";
 
 type RawRecord = Record<string, unknown>;
@@ -76,6 +80,14 @@ export class ExpenseManagementService {
     });
   }
 
+  writePolicy(actor: ExpenseActorContext, body: RawRecord, previousId?: string) {
+    const policy = parseExpensePolicy(body);
+    return this.repository.writePolicy({
+      ...policy, tenantId: actor.tenantId,
+      previousId: previousId === undefined ? undefined : parseRequiredUuid(previousId, "policyId"),
+    });
+  }
+
   listCategories(): ListResult<ExpenseCategory> {
     return {
       items: expenseCategories,
@@ -91,6 +103,7 @@ export class ExpenseManagementService {
       tenantId: actor.tenantId,
       employeeUserId: canReadAll ? optionalString(query.employeeUserId ?? query.employee_user_id, 80) : actor.userId,
       status: parseReportStatus(query.status),
+      missingCostCenter: (query.missing_cost_center ?? query.missingCostCenter) === "true",
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     });
@@ -342,6 +355,10 @@ export class ExpenseManagementService {
   }
 
   private async applyCreateReport(repository: ExpenseDomainRepository, actor: ExpenseActorContext, input: CreateExpenseReportInput): Promise<ExpenseReport> {
+    assertReportCostCenter(input);
+    assertCreationRequirements("expenseReport", {
+      period_start: input.periodStart, period_end: input.periodEnd, origin: input.origin, cost_center: input.costCenter,
+    });
     const report = await repository.createReport(input);
     await this.recordEvent(repository, actor, report.id, "expense_report.created", { status: report.status });
 

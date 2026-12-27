@@ -144,19 +144,21 @@ if (!connectionString) {
     assert.equal((await chamar(deA, "GET", `/tow-drivers/${id}`)).status, 404, "movido para o pátio B, sai do alcance do pátio A");
   });
 
-  test("reuso do vínculo de usuário nunca devolve guincheiro fora do alcance", async () => {
+  test("from-user (sem filial) exige a organização: o pátio A é recusado no portão de filial", async () => {
     const { TowDriverService } = await import("../src/modules/tow-drivers/tow-driver.service.js");
     const { RlsPrismaTowDriverRepository } = await import("../src/modules/tow-drivers/tow-driver-prisma.repository.js");
+    const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
+    const { RlsYardBranchReader } = await import("../src/modules/core-saas/access-scope/branch-resource-scope.js");
     const admin = h!.admin;
     const vinculado = await novoUsuario(h!, org, "vinculado", "manager");
     await admin.towDriver.create({ data: { tenant_id: org, supplier_id: prestador, user_id: vinculado.userId, full_name: "Vinculado em B", yard_id: patioB } });
-    const service = new TowDriverService(new RlsPrismaTowDriverRepository(h!.client));
+    const service = new TowDriverService(new RlsPrismaTowDriverRepository(h!.client), undefined, undefined, undefined, new RlsUserAccessScopeRepository(h!.client), new RlsYardBranchReader(h!.client));
     await assert.rejects(
       () => service.linkUserToDriver(
         { tenantId: org, userId: deAUserId, roles: ["manager"], permissions: ["tow_drivers:create"] },
         { userId: vinculado.userId, fullName: "Vinculado em B", supplierId: prestador, yardId: patioA },
       ),
-      (error: any) => error.statusCode === 409 && error.reason === "user_already_linked",
+      (error: any) => error.statusCode === 403 && error.reason === "branch_scope_forbidden",
     );
   });
 }

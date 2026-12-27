@@ -321,6 +321,84 @@ if (!connectionString) {
     }
   }
 
+  test("T-A-DB-03: falha depois das escritas responde erro e não deixa quitação nem linha em Recebidos", async () => {
+    const w = await seedWorld("m0405-falha");
+    const p = await newProcess(w);
+    await addCharge(w, p, "123.45");
+    const before = await picture(w.tenantId);
+    const receivedBefore = await finance(w.org, "GET", "/financial-settlements?view=received");
+    assert.equal(receivedBefore.status, 200);
+    const name = `m0405_fail_${randomUUID().replaceAll("-", "")}`;
+    await exec(`CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN IF NEW.tenant_id = '${w.tenantId}'::uuid THEN RAISE EXCEPTION 'falha sintética'; END IF; RETURN NEW; END; $fn$`);
+    try {
+      await exec(`CREATE TRIGGER ${name} BEFORE INSERT ON impound_manual_settlements FOR EACH ROW EXECUTE FUNCTION ${name}()`);
+      const response = await settle(w, p, settleBody(w, "123.45"));
+      assert.ok(response.status >= 400, `a gravação falhou: ${response.status}`);
+      assert.deepEqual(await picture(w.tenantId), before);
+      const receivedAfter = await finance(w.org, "GET", "/financial-settlements?view=received");
+      assert.equal(receivedAfter.status, 200);
+      assert.deepEqual(receivedAfter.body, receivedBefore.body);
+    } finally {
+      await exec(`DROP TRIGGER IF EXISTS ${name} ON impound_manual_settlements`);
+      await exec(`DROP FUNCTION IF EXISTS ${name}()`);
+    }
+  });
+
+  test("T-A-DB-06: período fechado recusa pela rota e nada muda no banco nem em Recebidos", async () => {
+    const w = await seedWorld("m0405-periodo");
+    const p = await newProcess(w);
+    await addCharge(w, p, "123.45");
+    await closeMonth(w, deriveCompetencia(new Date()));
+    const before = await picture(w.tenantId);
+    const receivedBefore = await finance(w.org, "GET", "/financial-settlements?view=received");
+    assert.equal(receivedBefore.status, 200);
+    const response = await settle(w, p, settleBody(w, "123.45"));
+    assert.equal(said(response), "422 period_closed");
+    assert.deepEqual(await picture(w.tenantId), before);
+    const receivedAfter = await finance(w.org, "GET", "/financial-settlements?view=received");
+    assert.equal(receivedAfter.status, 200);
+    assert.deepEqual(receivedAfter.body, receivedBefore.body);
+  });
+  test("T-A-DB-04: POST, GET detalhado e recebimento de outra organização ficam 404/invisíveis", async () => {
+    const a = await seedWorld("m0405-a");
+    const b = await seedWorld("m0405-b");
+    const p = await newProcess(a);
+    await addCharge(a, p, "123.45");
+    const act = await pay(a, p, "123.45");
+    const beforeA = await picture(a.tenantId);
+    const beforeB = await picture(b.tenantId);
+    const otherPost = await settle(b, p, settleBody(b, "123.45"));
+    assert.equal(otherPost.status, 404);
+    const otherReceipt = await call(b.org, "GET", `/impound-processes/${p}/settlement-receipt/${act.id}`);
+    assert.equal(otherReceipt.status, 404);
+    const receivedA = await finance(a.org, "GET", "/financial-settlements?view=received");
+    const receivedB = await finance(b.org, "GET", "/financial-settlements?view=received");
+    assert.equal(receivedA.status, 200);
+    assert.equal(receivedB.status, 200);
+    assert.ok(receivedA.body.items.some((item: Json) => item.entryId === act.entryId));
+    assert.equal(receivedB.body.items.some((item: Json) => item.entryId === act.entryId), false);
+    assert.equal(receivedB.body.aggregate.count, 0);
+    assert.deepEqual(await picture(a.tenantId), beforeA);
+    assert.deepEqual(await picture(b.tenantId), beforeB);
+  });
+  test("ponte HTTP: recibo aparece uma vez em Recebidos e desaparece no estorno", async () => {
+    const w = await seedWorld("m0405-http");
+    const p = await newProcess(w);
+    await addCharge(w, p, "123.45");
+    const act = await pay(w, p, "123.45");
+    const received = await finance(w.org, "GET", "/financial-settlements?view=received");
+    assert.equal(received.status, 200);
+    assert.deepEqual(received.body.aggregate, { count: 1, amountCents: 12345 });
+    assert.equal(received.body.items.length, 1);
+    const item = received.body.items[0];
+    assert.deepEqual([item.entryId, item.titleId, item.accountId, item.amountCents, item.paymentMethod, item.occurredAt],
+      [act.entryId, act.titleId, w.account, 12345, "cash", act.paidAt]);
+    assert.equal((await undo(w.org, p, act.id)).status, 201);
+    const after = await finance(w.org, "GET", "/financial-settlements?view=received");
+    assert.equal(after.status, 200);
+    assert.deepEqual(after.body.aggregate, { count: 0, amountCents: 0 });
+    assert.deepEqual(after.body.items, []);
+  });
   // ── T-01 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   test("estorno: dinheiro e titulo voltam juntos", async () => {
@@ -349,6 +427,9 @@ if (!connectionString) {
     assert.deepEqual(history, [{ kind: "status_changed", changes: { status: { from: "open", to: "cancelled" } }, actor_user_id: w.org.userId }]);
     const counters = await rows(`SELECT direction, amount::text, title_id, account_id FROM financial_entries WHERE reversal_of = $1::uuid`, act.entryId);
     assert.deepEqual(counters, [{ direction: "out", amount: "149.99", title_id: null, account_id: w.account }]);
+    const stamps = await rows(`SELECT id, yard_id FROM financial_entries WHERE tenant_id = $1::uuid AND (id = $2::uuid OR reversal_of = $2::uuid) ORDER BY direction`, w.tenantId, act.entryId);
+    assert.equal(stamps.length, 2);
+    assert.ok(stamps.every((entry) => entry.yard_id === w.yardX), "recebimento e contrapartida preservam o pátio");
 
     const read = await call(w.org, "GET", `/impound-processes/${p}/settlement-receipt/${act.id}`);
     assert.equal(read.status, 200);
@@ -752,15 +833,75 @@ if (!connectionString) {
 
     // Todas as situações do processo, uma a uma, contra a lista do que pode.
     const { IMPOUND_TRANSITIONS } = await import("../src/modules/impound/impound.transitions.js");
-    const allowed = new Set(["RECEPTION", "ACTIVE_CUSTODY", "JUDICIAL_HOLD", "RELEASE_IN_PROGRESS", "AUCTION_ELIGIBLE", "AUCTION_PREP"]);
+    const allowed = new Set(["RECEPTION", "ACTIVE_CUSTODY", "JUDICIAL_HOLD", "RELEASE_IN_PROGRESS", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED"]);
     for (const status of Object.keys(IMPOUND_TRANSITIONS)) {
       const p = await newProcess(w);
       await addCharge(w, p, "150.00");
       const act = await pay(w, p, "150.00");
       await exec(`UPDATE impound_processes SET status = $2 WHERE id = $1::uuid`, p, status);
-      if (allowed.has(status)) assert.equal((await undo(w.org, p, act.id)).status, 201, status);
+      if (allowed.has(status) || ["AUCTIONED", "AUCTION_CLOSED", "CLOSED"].includes(status)) {
+        const reply = await undo(w.org, p, act.id);
+        assert.equal(reply.status, 201, `${status} ${JSON.stringify(reply.body)}`);
+        // Arrematado ou encerrado: só o Financeiro volta (título cancelado, contra-lançamento); as cobranças seguem quitadas.
+        const [charges] = await rows(`SELECT count(*)::int AS total, count(*) FILTER (WHERE settled_at IS NULL)::int AS open FROM process_charges WHERE process_id = $1::uuid`, p);
+        const [counter] = await rows(`SELECT count(*)::int AS n, min(direction) AS direction, min(amount)::text AS amount FROM financial_entries WHERE reversal_of = $1::uuid`, act.entryId);
+        const [title] = await rows(`SELECT status, paid_amount::text AS paid FROM financial_titles WHERE id = $1::uuid`, act.titleId);
+        const [process] = await rows(`SELECT status FROM impound_processes WHERE id = $1::uuid`, p);
+        assert.deepEqual(counter, { n: 1, direction: "out", amount: "150.00" }, status);
+        assert.deepEqual([title!.status, Number(title!.paid)], ["cancelled", 0], status);
+        assert.equal(process!.status, status);
+        const [record] = await rows(`SELECT reopened_charge_count AS n FROM impound_settlement_reversals WHERE settlement_id = $1::uuid`, act.id);
+        if (allowed.has(status)) assert.ok(record!.n > 0 && charges!.open === record!.n, `${status}: cobranças reabertas`);
+        else assert.deepEqual([record!.n, charges!.open], [0, 0], `${status}: nenhuma cobrança reaberta`);
+      }
       else await refuses(status, p, act.id, "409 reversal_not_allowed");
     }
+  });
+
+  test("T-04a-10/11/15: faturamento e Financeiro reconhecem recebimento e estorno em seus dias", async () => {
+    const w = await seedWorld("relatorio-estorno");
+    const processId = await newProcess(w, new Date(Date.now() - 3 * DAY));
+    await addCharge(w, processId, "150.00");
+    const act = await pay(w, processId, "150.00", {
+      occurred_at: new Date(Date.now() - 2 * DAY).toISOString(),
+      payment_method: "pix",
+    });
+    assert.equal((await undo(w.org, processId, act.id)).status, 201);
+    const [counter] = await rows(`
+      SELECT r.occurred_at, e.amount::text AS amount, e.direction FROM impound_settlement_reversals r
+      JOIN financial_entries e ON e.tenant_id = r.tenant_id AND e.id = r.counter_entry_id
+      WHERE r.tenant_id = $1::uuid AND r.settlement_id = $2::uuid
+    `, w.tenantId, act.id);
+    assert.equal(counter?.direction, "out");
+    const { deriveBusinessDate } = await import("../src/config/business-time.js");
+    const { PrismaBillingSource } = await import("../src/modules/reports/billing/billing.repository.js");
+    const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+    const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
+    assert.ok(role);
+    const service = new BillingReportService(new PrismaBillingSource(role.client), new RlsUserAccessScopeRepository(role.client));
+    const paid = deriveBusinessDate(new Date(act.paidAt));
+    const reversed = deriveBusinessDate(new Date(counter.occurred_at));
+    assert.notEqual(paid, reversed);
+    const query = (date: string) => ({ view: "vehicles" as const, from: date, to: date });
+    const receipts = await service.list(w.org, query(paid));
+    const reversals = await service.list(w.org, query(reversed));
+    assert.equal(receipts.totals.total, "150.00");
+    assert.equal(reversals.totals.total, "-150.00");
+    assert.equal(reversals.totals.total, `-${counter.amount}`);
+    assert.deepEqual(receipts.items[0]?.lines?.map((line) => [line.date, line.eventKind]), [[paid, "receipt"]]);
+    assert.deepEqual(reversals.items[0]?.lines?.map((line) => [line.date, line.eventKind]), [[reversed, "reversal"]]);
+    assert.equal((await service.list(w.org, { ...query(paid), situation: "settled" })).total, 0);
+    assert.equal((await service.list(w.ax, query(reversed))).totals.total, "-150.00");
+    const outside = await service.list(w.ay, query(reversed));
+    assert.equal(outside.total, 0);
+    assert.equal(outside.totals.total, "0.00");
+    assert.equal(outside.series12Months.length, 12);
+    assert.ok(outside.series12Months.every((month) => month.total === "0.00"));
+    const other = await seedWorld("relatorio-outra-organizacao");
+    const tenantControl = await service.list(other.org, query(reversed));
+    assert.equal(tenantControl.total, 0);
+    assert.equal(tenantControl.totals.total, "0.00");
+    assert.deepEqual(tenantControl.series12Months, outside.series12Months);
   });
 
   // ── o Financeiro e os dois lançamentos do estorno ────────────────────────────────────────────────────────────────
@@ -1084,6 +1225,62 @@ if (!connectionString) {
     assert.deepEqual(await owed(w, p), { due: "700.00", days: 10 });
   });
 
+  test("estorno em lote real mantém lote e reabre cobranças", async () => {
+    const w = await seedWorld("real-lot");
+    const p = await newProcess(w);
+    await addCharge(w, p, "100.00");
+    const act = await pay(w, p, "100.00");
+    const eventId = await one(`INSERT INTO auction_events (tenant_id, name, auction_on, created_by, updated_by, client_action_id)
+      VALUES ($1::uuid, 'Leilão', CURRENT_DATE, $2::uuid, $2::uuid, $3::uuid) RETURNING id`, w.tenantId, w.org.userId, randomUUID());
+    const lotId = await one(`INSERT INTO auction_lots (tenant_id, event_id, process_id, created_by, updated_by)
+      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $4::uuid) RETURNING id`, w.tenantId, eventId, p, w.org.userId);
+    await exec(`UPDATE impound_processes SET status = 'LOTTED' WHERE id = $1::uuid`, p);
+    const before = await rows(`SELECT status, withdrawn_at, withdraw_reason, withdrawn_by FROM auction_lots WHERE id = $1::uuid`, lotId);
+    const result = await undo(w.org, p, act.id);
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    assert.deepEqual(await rows(`SELECT status, withdrawn_at, withdraw_reason, withdrawn_by FROM auction_lots WHERE id = $1::uuid`, lotId), before);
+    const charges = await rows(`SELECT settled_at FROM process_charges WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND id = ANY($3::uuid[])`, w.tenantId, p, act.chargeIds);
+    assert.equal(charges.length, act.chargeIds.length);
+    assert.ok(charges.every((charge) => charge.settled_at === null));
+  });
+  test("estorno após saída real mantém saída e reabre o débito", async () => {
+    const w = await seedWorld("outside");
+    const r = await readyToLeave(w);
+    assert.equal((await release.consume(releaseActor(w), r.processId)).release.status, "COMPLETED");
+    const before = await rows(`SELECT status, frozen_at, billing_entered_at, billing_entry_locked_at FROM impound_processes WHERE id = $1::uuid`, r.processId);
+    const exits = await rows(`SELECT status, released_at FROM impound_releases WHERE process_id = $1::uuid`, r.processId);
+    const reply = await undo(w.org, r.processId, r.act.id, { ...reverseBody(), vehicle_location: "OUTSIDE" });
+    assert.equal(reply.status, 201, JSON.stringify(reply.body));
+    assert.deepEqual(await rows(`SELECT status, frozen_at, billing_entered_at, billing_entry_locked_at FROM impound_processes WHERE id = $1::uuid`, r.processId), before);
+    assert.deepEqual(await rows(`SELECT status, released_at FROM impound_releases WHERE process_id = $1::uuid`, r.processId), exits);
+    const charges = await rows(`SELECT settled_at FROM process_charges WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND id = ANY($3::uuid[])`, w.tenantId, r.processId, r.act.chargeIds);
+    assert.equal(charges.length, r.act.chargeIds.length);
+    assert.ok(charges.every((charge) => charge.settled_at === null));
+  });
+  test("estorno após saída indevida devolve veículo ao pátio e ocupa vaga", async () => {
+    const w = await seedWorld("inside");
+    const r = await readyToLeave(w);
+    assert.equal((await release.consume(releaseActor(w), r.processId)).release.status, "COMPLETED");
+    const area = await one(`INSERT INTO yard_areas (tenant_id, yard_id, kind, name) VALUES ($1::uuid, $2::uuid, 'BLOCK', 'Quadra') RETURNING id`, w.tenantId, w.yardX);
+    const spot = await one(`INSERT INTO yard_spots (tenant_id, area_id, code) VALUES ($1::uuid, $2::uuid, 'A1') RETURNING id`, w.tenantId, area);
+    const blocked = await one(`INSERT INTO yard_spots (tenant_id, area_id, code, status) VALUES ($1::uuid, $2::uuid, 'A2', 'BLOCKED') RETURNING id`, w.tenantId, area);
+    await exec(`UPDATE impound_processes SET billing_entry_locked_at = now(), billing_entered_at = entered_at - interval '1 day' WHERE id = $1::uuid`, r.processId);
+    const before = await picture(w.tenantId);
+    assert.equal(said(await undo(w.org, r.processId, r.act.id, { ...reverseBody(), vehicle_location: "IN_YARD", spot_id: blocked })), "409 spot_not_available");
+    assert.deepEqual(await picture(w.tenantId), before, "vaga indisponível não altera dinheiro nem custódia");
+    const reply = await undo(w.org, r.processId, r.act.id, { ...reverseBody(), vehicle_location: "IN_YARD", spot_id: spot });
+    assert.equal(reply.status, 201, JSON.stringify(reply.body));
+    const [process] = await rows(`SELECT status, frozen_at, billing_entry_locked_at, billing_entered_at FROM impound_processes WHERE id = $1::uuid`, r.processId);
+    assert.equal(process.status, "ACTIVE_CUSTODY");
+    assert.equal(process.frozen_at, null);
+    assert.equal(process.billing_entry_locked_at, null);
+    assert.equal(process.billing_entered_at, null);
+    const [occupied] = await rows(`SELECT status, current_process_id FROM yard_spots WHERE id = $1::uuid`, spot);
+    assert.deepEqual(occupied, { status: "OCCUPIED", current_process_id: r.processId });
+    const charges = await rows(`SELECT settled_at FROM process_charges WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND id = ANY($3::uuid[])`, w.tenantId, r.processId, r.act.chargeIds);
+    assert.equal(charges.length, r.act.chargeIds.length);
+    assert.ok(charges.every((charge) => charge.settled_at === null));
+  });
   async function purge(tenantId: string): Promise<void> {
     await admin.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
@@ -1091,8 +1288,8 @@ if (!connectionString) {
       for (const table of [
         "impound_settlement_reversals", "impound_manual_settlement_lines", "impound_manual_settlements", "fiscal_documents",
         "financial_title_changes", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "release_requirement_checks",
-        "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "attachments",
-        "yards", "branches", "financial_accounts", "tariffs", "price_tables", "jurisdiction_profiles", "service_catalog", "user_permission_grants", "user_role_assignments", "roles", "user_access_scopes", "users", "audit_logs",
+        "auction_lots", "auction_events", "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_processes", "attachments",
+        "yard_spots", "yard_areas", "yards", "branches", "financial_accounts", "tariffs", "price_tables", "jurisdiction_profiles", "service_catalog", "user_permission_grants", "user_role_assignments", "roles", "user_access_scopes", "users", "audit_logs",
       ]) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
       }

@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // B-GUI-02 (Emenda 2, §1) — A PRIMÁRIA É A COLETA, PELA ETAPA, E NÃO PELA POSIÇÃO.
 //
@@ -390,7 +391,7 @@ async function publishTemplate(baseUrl: string, seed: SeedData, name: string): P
   const publish = await req(baseUrl, `/api/v1/tenant/checklists/${create.body.data.id}/publish`, {
     method: "POST",
     headers: h,
-    body: { expectedUpdatedAt: create.body.data.updatedAt },
+    body: { expectedUpdatedAt: create.body.data.updatedAt, applicability: regraSemEfeito() },
   });
   assert.equal(publish.status, 200, JSON.stringify(publish.body));
   return { id: create.body.data.id as string };

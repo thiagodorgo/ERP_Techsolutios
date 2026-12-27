@@ -140,7 +140,7 @@ test("T-01 scripts: INSERT em SQL e create em script entram no censo e a porta i
 
 const AMOSTRA_NAO_COBRADA: Record<string, string[]> = {
   tenant: ["admin_name", "admin_email"],
-  yard: ["yard_group_id", "financial_account_id"], yardSpot: ["vehicle_class"],
+  yardSpot: ["vehicle_class"],
   operatorProfile: ["full_name", "phone"],
 };
 
@@ -152,6 +152,12 @@ test("T-01 amostra: critérios ainda não cobrados são identificados com falta 
     assert.ok(entrada.falta?.bloco?.trim(), `${modelo}: falta fatia`);
     assert.ok(entrada.falta?.nota?.trim(), `${modelo}: falta explicação`);
   }
+});
+
+test("T-01 F16: o pátio não tem mais critério por cobrar", () => {
+  const { exige, naoCobrados } = lerRegistro().cadastros.yard;
+  assert.deepEqual(naoCobrados, []);
+  assert.deepEqual(exige, ["branch_id", "yard_group_id", "financial_account_id", "city_ibge_code", "zip_code", "timezone"]);
 });
 
 test("T-01 critério não cobrado sem falta reprova a guarda", () => {

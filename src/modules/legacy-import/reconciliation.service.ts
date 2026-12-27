@@ -1,13 +1,20 @@
+import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import type { LegacyReconciliationRepository } from "./reconciliation.repository.js";
 import type { LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 
 export class LegacyReconciliationService {
-  constructor(private readonly repository: LegacyReconciliationRepository) {}
+  constructor(
+    private readonly repository: LegacyReconciliationRepository,
+    private readonly accessScopes?: UserAccessScopeReader,
+  ) {}
 
   async generate(tenantId: string, actorUserId: string | null, snapshot: LegacyReconciliationSnapshot) {
-    const report = reconcileLegacySnapshot(snapshot);
+    const geography = snapshot.geographicProjection
+      ? await this.repository.geographicComparisons?.(tenantId, snapshot.batchId, snapshot.geographicProjection)
+      : snapshot.geography;
+    const report = reconcileLegacySnapshot(geography === undefined ? snapshot : { ...snapshot, geography });
     await this.repository.save(tenantId, actorUserId, report);
     return report;
   }
@@ -16,10 +23,19 @@ export class LegacyReconciliationService {
     requirePermission(actor, "legacy_import:read");
     requirePermission(actor, "legacy_import:read_reconciliation");
     if (!isUuid(batchId)) throw new LegacyReconciliationHttpError(400, "batch_id_invalid");
+    if (!this.accessScopes) throw new LegacyReconciliationHttpError(503, "scope_reader_unavailable");
+    const scope = await resolveActorAccessScope(this.accessScopes, actor);
+    if (!canAccessScopedResource(scope, {})) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
     const rows = await this.repository.list(actor.tenantId, batchId);
     if (rows.length === 0) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
     const first = rows[0]!;
-    if (rows.some((row) => row.report_version !== first.report_version || row.integrity_sha256 !== first.integrity_sha256)) {
+    const dimensions = first.report_version === "legacy_reconciliation@1"
+      ? ["counts", "money", "fiscal", "media", "parity"]
+      : first.report_version === "legacy_reconciliation@2"
+        ? ["counts", "money", "fiscal", "media", "parity", "geography"]
+        : [];
+    if (rows.length !== dimensions.length || new Set(rows.map((row) => row.dimension)).size !== dimensions.length ||
+        rows.some((row) => !dimensions.includes(row.dimension) || row.report_version !== first.report_version || row.integrity_sha256 !== first.integrity_sha256)) {
       throw new LegacyReconciliationHttpError(409, "reconciliation_integrity_mismatch");
     }
     return {

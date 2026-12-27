@@ -10,6 +10,7 @@ import type {
 import { VehicleTypeError } from "./vehicle-types.types.js";
 
 export interface VehicleTypeRepository {
+  findActiveByName(tenantId: string, name: string): Promise<VehicleType | undefined>;
   create(input: CreateVehicleTypeInput): Promise<VehicleType>;
   list(input: ListVehicleTypeInput): Promise<ListVehicleTypeResult>;
   findById(tenantId: string, vehicleTypeId: string): Promise<VehicleType | undefined>;
@@ -20,9 +21,13 @@ export interface VehicleTypeRepository {
 export class InMemoryVehicleTypeRepository implements VehicleTypeRepository {
   private readonly vehicleTypes = new Map<string, VehicleType>();
 
+  async findActiveByName(tenantId: string, name: string): Promise<VehicleType | undefined> {
+    return [...this.vehicleTypes.values()].find((item) => item.tenantId === tenantId && item.name === name && item.isActive);
+  }
+
   async create(input: CreateVehicleTypeInput): Promise<VehicleType> {
-    if (this.hasName(input.tenantId, input.name)) {
-      throw new VehicleTypeError(409, "VEHICLE_TYPE_CONFLICT", "duplicate_name", "A vehicle type with this name already exists.");
+    if (input.isActive !== false && this.hasName(input.tenantId, input.name)) {
+      throw new VehicleTypeError(409, "VEHICLE_TYPE_CONFLICT", "vehicle_type_name_exists", "A vehicle type with this name already exists.");
     }
 
     const now = new Date();
@@ -62,8 +67,8 @@ export class InMemoryVehicleTypeRepository implements VehicleTypeRepository {
     const current = await this.findById(input.tenantId, input.vehicleTypeId);
     if (!current) return undefined;
 
-    if (input.name !== undefined && input.name !== current.name && this.hasName(input.tenantId, input.name)) {
-      throw new VehicleTypeError(409, "VEHICLE_TYPE_CONFLICT", "duplicate_name", "A vehicle type with this name already exists.");
+    if ((input.isActive ?? current.isActive) && [...this.vehicleTypes.values()].some((item) => item.id !== current.id && item.tenantId === input.tenantId && item.name === (input.name ?? current.name) && item.isActive)) {
+      throw new VehicleTypeError(409, "VEHICLE_TYPE_CONFLICT", "vehicle_type_name_exists", "A vehicle type with this name already exists.");
     }
 
     const updated: VehicleType = {
@@ -80,7 +85,7 @@ export class InMemoryVehicleTypeRepository implements VehicleTypeRepository {
   }
 
   private hasName(tenantId: string, name: string): boolean {
-    return [...this.vehicleTypes.values()].some((item) => item.tenantId === tenantId && item.name === name);
+    return [...this.vehicleTypes.values()].some((item) => item.tenantId === tenantId && item.name === name && item.isActive);
   }
 
   private sorted(): VehicleType[] {

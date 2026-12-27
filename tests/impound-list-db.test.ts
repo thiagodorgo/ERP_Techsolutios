@@ -541,3 +541,30 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
   });
 }
+
+if (connectionString) test("PATCH: tipo existente não pode ser apagado no repositório Prisma", async () => {
+  const { client, service } = await bootstrap(connectionString);
+  const ctx = await seedTenant(client, uniq());
+  const { withTenantRls } = await import("../src/database/rls.js");
+  try {
+    const processId = await seedProcess(client, ctx, { plate: "ZZZ9Z99", authority: "A", brand: "Original" });
+    await withTenantRls(client, ctx.tenantId, async (tx) => {
+      const type = await tx.vehicleType.create({ data: { tenant_id: ctx.tenantId, name: "Tipo teste", category: "CAR" } });
+      await tx.impoundProcess.update({ where: { id: processId }, data: { vehicle_type_id: type.id } });
+    });
+    const before = await service.get(actorOf(ctx), processId);
+    await assert.rejects(() => service.update(actorOf(ctx), processId, { vehicle_type_id: null, vehicle_brand: "Alterada" }),
+      (error: unknown) => error instanceof Error && "reason" in error && error.reason === "vehicle_type_required");
+    const after = await service.get(actorOf(ctx), processId);
+    assert.equal(after.vehicleTypeId, before.vehicleTypeId);
+    assert.equal(after.vehicleBrand, before.vehicleBrand);
+    assert.equal(after.custodySeqHead, before.custodySeqHead);
+  } finally {
+    await client.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+      await tx.$executeRaw`DELETE FROM vehicle_types WHERE tenant_id = ${ctx.tenantId}::uuid`;
+    });
+    await teardown(client, ctx.tenantId);
+    await client.$disconnect();
+  }
+});

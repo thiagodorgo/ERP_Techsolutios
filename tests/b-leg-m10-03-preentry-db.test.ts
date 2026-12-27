@@ -137,6 +137,33 @@ if (!connectionString) {
     return rows[0];
   }
 
+  // A fila work_order.status_change e a rota de status concluem a OS pelo mesmo serviço. Não confundir com
+  // field_dispatch.status_change: a prova da etapa do despacho é separada.
+  test("T-29: REST e ação offline de status da OS convergem na derivação de km", async () => {
+    const h = await harness();
+    const { tenantId, token } = await operador(h, "km-convergencia");
+    const viaRest = await criarOsInProgress(h, tenantId, "km-rest");
+    const viaOffline = await criarOsInProgress(h, tenantId, "km-offline");
+    for (const id of [viaRest, viaOffline]) {
+      await h.admin.workOrder.update({ where: { id }, data: { removal_requested_at: new Date(), mileage_start: 10, mileage_end: 52 } });
+    }
+    const rest = await requestJson(h.baseUrl, `/api/v1/work-orders/${viaRest}/status`, {
+      method: "PATCH", headers: portador(token), body: { status: "completed" },
+    });
+    assert.equal(rest.status, 200, JSON.stringify(rest.body));
+    const sync = await chamar(h, token, [{
+      client_action_id: randomUUID(), type: "work_order.status_change",
+      payload: { work_order_id: viaOffline, status: "completed" },
+    }]);
+    assert.equal(sync.status, 200, JSON.stringify(sync.body));
+    assert.equal(sync.body.data.summary.accepted, 1, JSON.stringify(sync.body));
+    for (const id of [viaRest, viaOffline]) {
+      const os = await h.admin.workOrder.findUniqueOrThrow({ where: { id } });
+      assert.equal(os.status, "completed");
+      assert.equal(os.tow_km_to_delivery?.toString(), "42");
+    }
+  });
+
   test("B-LEG-M10-03 T-03A-DB02: aceito grava tudo; replay duravel nao duplica", async () => {
     const h = await harness();
     const { tenantId, token } = await operador(h, "db02");

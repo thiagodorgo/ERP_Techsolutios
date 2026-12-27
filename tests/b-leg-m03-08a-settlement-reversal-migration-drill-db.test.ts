@@ -3,6 +3,7 @@
 //   (b) só inserção; um estorno por recibo; UM ato vigente por cobrança — antes, durante e depois do estorno;
 //   (c) RLS sob papel NOSUPERUSER NOBYPASSRLS;
 //   (d) a volta atrás devolve o índice antigo com recibos gravados, o corpo reaplica, e todo prefixo quebrado é atômico;
+//   (f) 20261230130000_settlement_reversal_zero_reopened: a contagem passa a aceitar 0, e só isso; prefixo atômico; a volta recusa com 0 gravado.
 //   (e) depois de uma cobrança quitada duas vezes, a volta atrás FALHA inteira (o limite escrito no rodapé).
 import "dotenv/config";
 
@@ -22,6 +23,10 @@ const MIGRATION_NAME = "20261223130000_m03_08a_settlement_reversal";
 const REVERSALS = "impound_settlement_reversals";
 const LINES = "impound_manual_settlement_lines";
 const sql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION_NAME, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
+const ZERO_MIGRATION_NAME = "20261230130000_settlement_reversal_zero_reopened";
+const zeroSql = readFileSync(path.join(ROOT, "prisma", "migrations", ZERO_MIGRATION_NAME, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
+const zeroBody = zeroSql.slice(zeroSql.indexOf("BEGIN;") + 6, zeroSql.indexOf("\nCOMMIT;")).split(";").map((statement) => statement.trim()).filter(Boolean);
+const zeroRollback = zeroSql.slice(zeroSql.indexOf("-- ROLLBACK")).split("\n").filter((line) => line.startsWith("-- ALTER ")).map((line) => line.slice(3).replace(/;\s*$/, ""));
 const flat = (value: string): string => value.replace(/\s+/g, " ").trim();
 
 /** Sentenças do corpo, respeitando `$fn$ … $fn$` (o `;` do plpgsql não separa sentença). */
@@ -62,6 +67,14 @@ test("T-09 (estático): transação explícita, só acréscimo mais a troca de U
   const guard = statements.findIndex((statement) => statement.startsWith(`CREATE TRIGGER "impound_settlement_line_single_active"`));
   assert.ok(guard >= 0 && guard < statements.indexOf(drops[0]!), "o gatilho novo já está de pé quando o índice cai");
   assert.equal(rollbackStatements().length, 7);
+});
+
+test("contagem zero (estático): só a troca do CHECK, em transação, com a volta escrita", () => {
+  assert.match(zeroSql, /^BEGIN;/m);
+  assert.match(zeroSql, /^COMMIT;/m);
+  assert.equal(zeroBody.length, 2);
+  assert.ok(zeroBody.every((statement) => /^ALTER TABLE "impound_settlement_reversals" (DROP|ADD) CONSTRAINT "impound_settlement_reversals_count_chk"/.test(statement)));
+  assert.equal(zeroRollback.length, 2);
 });
 
 const connectionString = process.env.DATABASE_URL;
@@ -234,7 +247,16 @@ if (!connectionString) {
     });
     db = createPrismaClient(targetUrl);
 
-    // (a)
+    // (a) O deploy inteiro termina na contagem >= 0; a volta da migração do zero devolve o que a da 08a criou (> 0).
+    const ZERO = { ...FULL, constraints: FULL.constraints.map((item) => item.replace("(reopened_charge_count > 0)", "(reopened_charge_count >= 0)")) };
+    assert.notDeepEqual(ZERO, FULL);
+    // O deploy traz também o índice do faturamento mensal (20261230150000), de migração posterior: conferido aqui e retirado,
+    // porque o replay do corpo do bloco não o recria.
+    const monthly = `CREATE INDEX impound_settlement_reversals_tenant_occurred_settlement_idx ${PREFIX} (tenant_id, occurred_at, settlement_id)`;
+    assert.deepEqual(await catalog(), { ...ZERO, reversalIndexes: [...ZERO.reversalIndexes, monthly] });
+    await apply([`DROP INDEX impound_settlement_reversals_tenant_occurred_settlement_idx`]);
+    assert.deepEqual(await catalog(), ZERO);
+    await apply(zeroRollback);
     assert.deepEqual(await catalog(), FULL);
 
     // (b) um ato vigente por cobrança
@@ -312,5 +334,20 @@ if (!connectionString) {
     await apply(statements);
     assert.deepEqual(await catalog(), FULL, "o corpo reaplica com recibos gravados");
     assert.deepEqual(await rows(`SELECT count(*)::int AS n FROM impound_manual_settlements`), receipts, "nenhum recibo se perdeu");
+
+    // (f) contagem zero: prefixo quebrado não deixa resíduo; depois dela 0 entra, -1 não; com 0 gravado a volta recusa inteira.
+    for (let k = 1; k <= zeroBody.length; k += 1) {
+      await assert.rejects(apply([...zeroBody.slice(0, k), `SELECT * FROM m03_08b_prefix_failure_${k}`]), `prefixo ${k}`);
+      assert.deepEqual(await catalog(), FULL, `prefixo ${k} não deixa resíduo`);
+    }
+    const z = await seedChain("zero");
+    const zeroAct = await act(z, z.chargeId);
+    await assert.rejects(reversal(z, zeroAct, { count: 0 }), /impound_settlement_reversals_count_chk/, "antes, 0 é recusado");
+    await apply(zeroBody);
+    assert.deepEqual(await catalog(), ZERO);
+    await assert.rejects(reversal(z, zeroAct, { count: -1 }), /impound_settlement_reversals_count_chk/);
+    await reversal(z, zeroAct, { count: 0 });
+    await assert.rejects(apply(zeroRollback), /impound_settlement_reversals_count_chk/, "com 0 gravado, a volta recusa");
+    assert.deepEqual(await catalog(), ZERO, "a volta recusada não deixa nada pela metade");
   });
 }

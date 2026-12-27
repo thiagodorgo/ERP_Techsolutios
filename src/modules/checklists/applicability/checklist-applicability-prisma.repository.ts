@@ -9,6 +9,7 @@ import {
   ChecklistApplicabilityError,
   checklistApplicabilityBucketConflictError,
   checklistApplicabilityServiceAxisError,
+  checklistApplicabilityYardNotFoundError,
   type ChecklistApplicabilityRole,
   type ChecklistApplicabilityRule,
   type CreateChecklistApplicabilityRuleInput,
@@ -54,6 +55,7 @@ const RULE_SELECT = {
   service_type: true,
   customer_id: true,
   vehicle_inspection_type: true,
+  yard_id: true,
   role: true,
   is_active: true,
   notes: true,
@@ -72,6 +74,7 @@ type ChecklistApplicabilityRuleRecord = {
   readonly service_type: string | null;
   readonly customer_id: string | null;
   readonly vehicle_inspection_type: string | null;
+  readonly yard_id: string | null;
   readonly role: string;
   readonly is_active: boolean;
   readonly notes: string | null;
@@ -101,6 +104,7 @@ export class PrismaChecklistApplicabilityRepository implements ChecklistApplicab
           service_type: input.serviceType ?? null,
           customer_id: input.customerId ?? null,
           vehicle_inspection_type: input.vehicleInspectionType ?? null,
+          yard_id: input.yardId ?? null,
           role: input.role,
           is_active: input.isActive ?? true,
           notes: input.notes ?? null,
@@ -188,6 +192,7 @@ export class PrismaChecklistApplicabilityRepository implements ChecklistApplicab
           service_type: input.serviceType,
           customer_id: input.customerId,
           vehicle_inspection_type: input.vehicleInspectionType,
+          yard_id: input.yardId,
           role: input.role,
           is_active: input.isActive,
           notes: input.notes,
@@ -297,6 +302,7 @@ function mapRuleRecord(record: ChecklistApplicabilityRuleRecord): ChecklistAppli
     serviceType: record.service_type ?? undefined,
     customerId: record.customer_id ?? undefined,
     vehicleInspectionType: record.vehicle_inspection_type ?? undefined,
+    yardId: record.yard_id ?? undefined,
     // O CHECK `checklist_applicability_rules_role_chk` é quem garante que só as três fases do domínio existem
     // no banco. O casamento entre o CHECK e a união de TypeScript é travado por teste
     // (`tests/checklist-applicability-prisma-db.test.ts`): estender um sem o outro reprova a suíte — é o mesmo
@@ -393,6 +399,9 @@ function sanitizeApplicabilityFailure(error: unknown, operation: string): unknow
  */
 function invalidReferenceError(error: unknown): ChecklistApplicabilityError {
   const constraint = structuredConstraintHint(error);
+
+  // Pátio de outra organização (ou inexistente) responde como não encontrado, sem revelar onde existe.
+  if (constraint.includes("yard")) return checklistApplicabilityYardNotFoundError();
 
   const detalhe = constraint.includes("template")
     ? "O modelo de vistoria informado não existe nesta organização."

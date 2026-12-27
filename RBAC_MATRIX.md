@@ -79,7 +79,7 @@ Pedido de compra (B-FROTA-COMPRAS c1): `purchase_orders:update` → `operator`, 
 ### Arquivo do sistema antigo (B-LEG-M14-03)
 
 - `legacy_archive:read`: tenant_admin, manager, operator, finance e auditor.
-- `legacy_archive:read_financial`: tenant_admin, manager, finance e auditor.
+- `legacy_archive:read_financial`: tenant_admin, manager, finance e auditor. As fontes M03 respeitam o escopo efetivo de filial e pátio. Registros M03 sem vínculo de pátio são visíveis a quem tem escopo de organização.
 - `legacy_archive:export`: tenant_admin e finance; toda exportação com ao menos uma linha exige aprovação, em até 24 horas, por outro tenant_admin da mesma organização e vale para um uso.
 - `legacy_archive:promote` (B-LEG-M14-03P): somente tenant_admin; a promoção de registro encerrado a processo novo exige motivo, aprovação de OUTRO tenant_admin da mesma organização em até 24 horas, uso único por aprovação, e cria processo novo ligado ao histórico sem editar o registro nem recalcular efeitos retroativos.
 - `legacy_archive:read_yard`: tenant_admin, manager, operator, finance e auditor.
@@ -91,7 +91,7 @@ Pedido de compra (B-FROTA-COMPRAS c1): `purchase_orders:update` → `operator`, 
 
 - `legacy_import:read` e `legacy_import:read_holds`: tenant_admin e finance.
 - `legacy_import:hold_resolve`: somente tenant_admin; toda decisão exige motivo e auditoria.
-- `legacy_import:read_reconciliation`: tenant_admin e finance; o backend exige também `legacy_import:read` e devolve somente agregados do lote.
+- `legacy_import:read_reconciliation`: tenant_admin e finance; o backend exige também `legacy_import:read` e escopo de organização para devolver os agregados do lote.
 - `legacy_import:write`: somente `tenant_admin` e `platform_admin`; `super_admin` e todos os demais papéis ficam excluídos da chave. O `platform_admin` grava somente depois de selecionar a organização ativa e dentro do `actor.tenantId` dela — exceção única à regra de que `platform_admin` não usa rotas da organização. Não cria acesso cross-tenant e não libera as chaves de leitura (`legacy_import:read`, `legacy_import:read_holds`, `legacy_import:read_reconciliation`) automaticamente.
 - `legacy_import:media_upload` (B-GRV-MIGRACAO-MIDIA): somente `tenant_admin`, na própria organização. Nasce bloqueada para `super_admin` e `platform_admin` no efetivo final (papel, papel misto e concessão individual `allow` não a devolvem); a rota exige também o papel `tenant_admin`, então concessão individual a outro papel não abre o envio. Dá acesso às 5 rotas de envio da virada por link temporário (`/legacy-import/media-uploads`).
 - `legacy_import:run` (B-LEG-M14-14, D-DONO-1812-PERMISSOES-LEGADO): somente `tenant_admin`, na própria organização, para executar a carga do legado; o backend exige o papel `tenant_admin` E a chave. Nasce bloqueada para `super_admin` e `platform_admin`, que executam só por `platform:legacy-import:run`.
@@ -325,6 +325,8 @@ O `B-LEG-M11-03` ativa o catálogo fixo aprovado: dez categorias (o administrado
 
 A autorização efetiva é a união das categorias, complementos e concessões individuais `allow`, menos toda negação individual `deny` vigente. `deny` vence. **B-GRAVE-HIERARQUIA-ACESSO B1:** atribuir o perfil `tenant_admin` (em criação e em edição de usuário) exige que o ator seja `tenant_admin` ou papel de plataforma; manter `tenant_admin` em quem já o tem não é atribuir. Alterações exigem a autoridade definida pelo bloco, motivo, organização do ator e auditoria; validade futura, expirada ou revogada não concede acesso. Financeiro não recebe `charging:settle` por categoria: somente pessoas explicitamente designadas o recebem por ajuste individual. O domínio de notificação é fixo: devido, emitido, dispensado e falhou.
 
+**B-LEG-M04-05a — quitação no balcão (D-DONO-2612-BALCAO-QUITA):** quem atende também quita, no pátio dele. O POST de quitação exige `charging:settle` e `screen:impound_settlement`, e não pede `financial_entries:create`. Quitam por perfil: administrador da organização, Gestor, Liberação, Supervisor de pátio e Gestor de unidade. O acesso é calculado pelas permissões efetivas, inclusive negações individuais. O detalhe do recibo exige `impound:read` e `screen:financial_receipt_detail`; organização e pátio são conferidos no servidor.
+
 **B-LEG-M03-03e-a — opções e itens de entrada:** `charging:entry_items` e `screen:impound_charges` autorizam opções e composição; o recibo aceita `charging:read` ou `charging:entry_items` junto à tela. Papéis: super_admin, platform_admin, tenant_admin, manager, legacy_yard_operator, legacy_release_operator, legacy_yard_supervisor, legacy_unit_manager e legacy_unit_authority_manager. Isenção exige também `charging:create`. O operador mantém `charging:read`, sem `charging:create` ou `charging:settle`. Organização e pátio são conferidos no servidor; fora do recorte, 404.
 
   - Alcance na escrita (B-SEG-FILIAL-ESCRITA, decisão do dono de 22/12): `branches:create` e `branches:update` valem só dentro do alcance da pessoa. Editar a filial e o logotipo: a empresa inteira ou a filial. Criar filial: só a empresa inteira. Mudar um setor de filial: as duas. Pátio, equipe e autoridade não dão a filial. O administrador da organização (`tenant_admin`) com pátio ou filial gravados é restrito como os demais; sem alcance gravado, vale como empresa inteira só como passagem para conta antiga. `platform_admin` e `super_admin` seguem o alcance gravado: sem ele, não escrevem. A leitura continua de toda a organização.
@@ -350,3 +352,9 @@ A autorização efetiva é a união das categorias, complementos e concessões i
 O app de campo (Flutter) é só do guincheiro (`D-DONO-1611-APP-SO-GUINCHO`). Usá-lo exige `mobile:tow:access`, e cada tela do app tem chave própria (`D-MIG-PERMISSAO-POR-TELA`): `screen:mobile.workOrders` (Minhas OS, a tela inicial), `screen:mobile.towExecution` (execução do serviço de guincho) e `screen:mobile.towInspection` (vistoria do guincho). Recebem as quatro chaves `field_technician` e `technician`; `super_admin`, `platform_admin` e `tenant_admin` as herdam por construção do catálogo. Nenhum outro papel as recebe, nem categoria ou complemento `legacy_*`: vistoriador e pátio usam a web responsiva, e o agente do órgão usa o portal próprio, sem papel ERP. As telas do app não entram no catálogo de telas da web.
 
 O app passa a ler o perfil do banco, como a web: o ajuste de perfil da organização e a negação individual `deny` vigente valem no app (inclusive nas ações, como `field_location:send` na telemetria). Nesta fatia o canal é informativo: o bootstrap diz `access.channel.tow_app.allowed` e as telas liberadas, mas perfil sem canal ainda recebe 200; a recusa dura é do `B-LEG-M10-07`. O backend continua sendo a autoridade: toda rota do app exige a própria permissão.
+
+A política de despesa é lida com `expense_policy:read`. Criar e editar uma versão exige essa permissão junto com `expense_report:approve_finance`, com escopo da organização. A gestão de versões usa as chaves existentes da administração e do financeiro.
+
+## Edital mensal de notificações (B-LEG-M05-07)
+
+A prévia mensal exige `impound:notice_edict`, concedida a `tenant_admin` e `manager`. O portal de autoridade usa sessão ativa e escopo de unidade próprio.

@@ -1,6 +1,7 @@
 // B-LEG-M08-08 F2 — executor determinístico das pessoas do M08.
 // O executor não conhece Prisma: o alvo concreto prende todas as operações de uma tabela ao mesmo tx/RLS.
 
+import { LEGACY_CARD_POLICY, sanitizeLegacyCardTable } from "../card-sanitizer.js";
 import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
 import type { LegacyHistoricalRecordInput, LegacyImportCounters } from "../legacy-import.types.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
@@ -270,18 +271,23 @@ async function projectParty(target: M08ProjectionTargetTx, party: PlannedParty, 
 export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Promise<ApplyLegacyM08PeopleResult> {
   compileLegacyM08ColumnPlan(input.inventory);
   const organizationMap = input.sourceOrganizationMap ?? {};
+  const safeRows = new Map(LEGACY_M08_TABLES.map((name) => [
+    name, sanitizeLegacyCardTable({
+      name, keyColumns: [LEGACY_M08_KEY_COLUMNS[name]], rows: input.rows[name] ?? [],
+    }, LEGACY_CARD_POLICY).rows,
+  ] as const));
   const result: MutableResult = { rowsRead: 0, archived: 0, held: 0, structureOnly: 0, partiesCreated: 0, partiesReused: 0, documents: 0, contacts: 0, kinds: 0, roles: 0, bankAccountHolds: 0, autoMerges: 0, suggestions: 0, awaitingOwnerDecision: 0 };
   const byOrganization = new Map<string, MutableOrganizationMetrics>();
   const deletedInSource: Record<string, number> = {};
   const deletedVehicleKeys = new Set(
-    (input.rows.veiculos ?? []).filter((row) => isLegacyRowDeleted("veiculos", row)).map((row) => sourceKey("veiculos", row)),
+    (safeRows.get("veiculos") ?? []).filter((row) => isLegacyRowDeleted("veiculos", row)).map((row) => sourceKey("veiculos", row)),
   );
   let reconciliationWritten = 0;
   let reconciliationHeld = 0;
   let reconciliationSkippedStructureOnly = 0;
 
   for (const table of LEGACY_M08_TABLES) {
-    const rows = input.rows[table] ?? [];
+    const rows = safeRows.get(table) ?? [];
     result.rowsRead += rows.length;
     if (rows.length === 0) {
       if (STRUCTURE_ONLY.has(table)) result.structureOnly += 1;

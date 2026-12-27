@@ -62,11 +62,10 @@ export function createAuditRouter(service: ICoreSaasService, resolveReadableActo
         throw unprocessable("eventClass", "Unknown event class.");
       }
 
-      const all = await service.getAuditEventsForTenant(actor.tenantId);
-      const visible = await resolveReadableActors(actor, [...new Set(all.map((event) => event.actor_user_id))]);
-
       if (eventClass === "financial_adjustment") {
         // O recorte por pessoa entra antes de contar e paginar: o total é o de quem lê. usuario-alvo=auditoria-financeira
+        const candidates = await service.listFinancialAuditActorIds(actor.tenantId, query);
+        const visible = await resolveReadableActors(actor, candidates);
         const page = await service.getFinancialAuditEvents(actor.tenantId, { ...query, visibleActorIds: [...visible] });
         const nextOffset = page.total > query.offset + query.limit ? query.offset + query.limit : undefined;
         response.status(200).json({ data: page.events.map(toFinancialAuditEventView), total: page.total,
@@ -74,6 +73,8 @@ export function createAuditRouter(service: ICoreSaasService, resolveReadableActo
         return;
       }
 
+      const all = await service.getAuditEventsForTenant(actor.tenantId);
+      const visible = await resolveReadableActors(actor, [...new Set(all.map((event) => event.actor_user_id))]);
       const filtered = all
         .filter((event) => visible.has(event.actor_user_id)) // usuario-alvo=auditoria-lista
         .filter((event) => matchesFilters(event, query))

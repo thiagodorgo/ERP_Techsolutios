@@ -55,6 +55,7 @@ export class InMemoryTariffRepository implements TariffRepository {
       .filter((tariff) => tariff.tenantId === input.tenantId)
       .filter((tariff) => input.priceTableId === undefined || tariff.priceTableId === input.priceTableId)
       .filter((tariff) => input.isActive === undefined || tariff.isActive === input.isActive)
+      .filter((tariff) => !input.incomplete || !tariff.billingMode || !tariff.validFrom || (!tariff.serviceCatalogId && !tariff.appliesToAllServices) || Boolean(tariff.serviceCatalogId && tariff.appliesToAllServices))
       .filter((tariff) => matchesSearch(tariff, input.search));
 
     return {
@@ -91,6 +92,7 @@ export class InMemoryTariffRepository implements TariffRepository {
     const updated: Tariff = {
       ...current,
       ...definedFields(input),
+      serviceCatalogId: input.serviceCatalogId === null ? undefined : input.serviceCatalogId ?? current.serviceCatalogId,
       updatedAt: new Date(),
     };
     this.tariffs.set(updated.id, updated);
@@ -128,6 +130,11 @@ function matchesSearch(tariff: Tariff, search: string | undefined): boolean {
   return [tariff.name, tariff.origin].filter(Boolean).some((value) => String(value).toLowerCase().includes(normalized));
 }
 
+// Tarifas gerais herdadas mantêm a seleção anterior, que só aceitava serviço exato.
+export function tariffMatchesService(tariff: Pick<Tariff, "serviceCatalogId" | "appliesToAllServices" | "legacyAllServices">, serviceCatalogId: string): boolean {
+  return tariff.serviceCatalogId === serviceCatalogId || (tariff.serviceCatalogId === undefined && tariff.appliesToAllServices === true && tariff.legacyAllServices !== true);
+}
+
 // Ω3-a — candidato aplicável: ativo, tabela publicada, serviço exato, cliente-específico OU padrão
 // (customer NULL), e vigência cobrindo hoje (bordas ausentes = aberto). Compartilhado InMemory×Prisma.
 export function isApplicableCandidate(
@@ -141,7 +148,7 @@ export function isApplicableCandidate(
   if (tariff.tenantId !== tenantId) return false;
   if (!tariff.isActive) return false;
   if (!publishedPriceTableIds.has(tariff.priceTableId)) return false;
-  if (tariff.serviceCatalogId !== serviceCatalogId) return false;
+  if (!tariffMatchesService(tariff, serviceCatalogId)) return false;
   if (tariff.customerId !== undefined && tariff.customerId !== customerId) return false;
   if (tariff.validFrom && tariff.validFrom.getTime() > now.getTime()) return false;
   if (tariff.validTo && tariff.validTo.getTime() < now.getTime()) return false;
@@ -152,8 +159,9 @@ export function isApplicableCandidate(
 // reproduzível (não depender da ordem de linhas do banco):
 //   1) cliente-específico vence tarifa padrão (customer NULL);
 //   2) maior valid_from (mais recente/vigente); ausência de valid_from = mais antigo;
-//   3) mais recente created_at;
-//   4) id ascendente (desempate final estável).
+//   3) serviço específico vence tarifa geral nova na mesma vigência;
+//   4) mais recente created_at;
+//   5) id ascendente (desempate final estável).
 // Compartilhado InMemory×Prisma para paridade exata.
 export function pickApplicableTariff(candidates: readonly Tariff[], customerId: string | undefined): Tariff | undefined {
   if (candidates.length === 0) return undefined;
@@ -165,6 +173,10 @@ export function pickApplicableTariff(candidates: readonly Tariff[], customerId: 
     const leftFrom = left.validFrom ? left.validFrom.getTime() : Number.NEGATIVE_INFINITY;
     const rightFrom = right.validFrom ? right.validFrom.getTime() : Number.NEGATIVE_INFINITY;
     if (leftFrom !== rightFrom) return rightFrom - leftFrom;
+
+    const leftScope = left.serviceCatalogId ? 0 : 1;
+    const rightScope = right.serviceCatalogId ? 0 : 1;
+    if (leftScope !== rightScope) return leftScope - rightScope;
 
     const leftCreated = left.createdAt.getTime();
     const rightCreated = right.createdAt.getTime();

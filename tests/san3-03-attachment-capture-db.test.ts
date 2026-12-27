@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -115,7 +116,7 @@ async function seedScenario(ctx: Context): Promise<Seed> {
     schema: {},
     components: [{ componentKey: "photo", type: "observation", label: "Foto", required: false, config: {}, validationRules: {}, visibilityRules: {} }],
   });
-  const published = await ctx.repo.publishTemplate(tenant.id, template.id, user.id);
+  const published = await ctx.repo.publishTemplate(tenant.id, template.id, user.id, undefined, regraSemEfeito());
   assert.ok(published?.components[0]);
   const { run } = await ctx.repo.createRun(
     { tenantId: tenant.id, actorUserId: user.id, checklistId: template.id, answers: [] },
@@ -175,6 +176,7 @@ async function teardownTenant(ctx: Context, tenantId: string) {
     await tx.checklistRun.deleteMany({ where: { tenant_id: tenantId } });
     await tx.cloudUsageEvent.deleteMany({ where: { tenant_id: tenantId } });
     await tx.checklistTemplateComponent.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.checklistApplicabilityRule.deleteMany({ where: { tenant_id: tenantId } });
     await tx.checklistTemplate.deleteMany({ where: { tenant_id: tenantId } });
     await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
     await tx.user.deleteMany({ where: { tenant_id: tenantId } });

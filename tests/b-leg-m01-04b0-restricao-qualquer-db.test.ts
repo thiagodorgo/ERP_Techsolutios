@@ -8,6 +8,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 // -------------------------------------------------------------------------------------------------------------
 // B-LEG-M01-04b0 — contraprova de BANCO do filtro `restriction_type=ANY`. O que o PostgreSQL prova: o `total`
@@ -50,6 +51,7 @@ async function bootstrap(connection: string): Promise<{ admin: Admin; service: S
 
 async function seedTenant(admin: Admin, suffix: string): Promise<TenantCtx> {
   const tenant = await admin.tenant.create({ data: { name: `Restricao Qualquer ${suffix}`, slug: `restricao-qualquer-${suffix}` } });
+  await seedVehicleType(admin, tenant.id);
   const { profileId, secondaryProfileId, yardId, secondaryYardId, userId, readerId } = await withTenantRls(admin, tenant.id, async (tx) => {
     const profiles = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
@@ -103,7 +105,7 @@ async function openProcess(
   profileId = ctx.profileId,
   yardId = ctx.yardId,
 ): Promise<string> {
-  const process = await service.create(ctx.manager, {
+  const process = await service.create(ctx.manager, withSeededVehicleType(ctx.manager, {
     profile_id: profileId,
     origin_authority: "Autoridade de teste",
     vehicle_plate: plate,
@@ -112,7 +114,7 @@ async function openProcess(
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
     yard_id: yardId,
-  });
+  }));
   return process.id;
 }
 

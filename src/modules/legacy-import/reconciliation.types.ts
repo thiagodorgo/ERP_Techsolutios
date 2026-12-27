@@ -20,6 +20,7 @@ export type LegacyMoneyExplanation = {
 };
 
 export type LegacyReconciliationSnapshot = {
+  readonly geographicProjection?: import("./importers/geographic.js").LegacyGeographyProjection;
   readonly batchId: string;
   tables: Array<{
     readonly sourceTable: string;
@@ -35,6 +36,7 @@ export type LegacyReconciliationSnapshot = {
     source: LegacyMoneyAmounts;
     target: LegacyMoneyAmounts;
   }>;
+  geography?: readonly { sourceTable: string; sourceKey: string; field: string; sourceValue: unknown; targetValue: unknown }[];
   moneyExplanations?: readonly LegacyMoneyExplanation[];
   fiscal: Array<{
     documentKey: string;
@@ -57,15 +59,17 @@ export type LegacyReconciliationSnapshot = {
 };
 
 export type LegacyReconciliationBlocker = {
-  readonly code: "MONEY_UNEXPLAINED" | "COUNT_UNEXPLAINED" | "FISCAL_UNEXPLAINED" | "MEDIA_REQUIRED_MISSING" | "PARITY_UNEXPLAINED";
+  readonly code: "GEOGRAPHY_FIELD_MISMATCH" | "MONEY_UNEXPLAINED" | "COUNT_UNEXPLAINED" | "FISCAL_UNEXPLAINED" | "MEDIA_REQUIRED_MISSING" | "PARITY_UNEXPLAINED";
   readonly dimension: string;
   readonly differenceCents?: string;
   readonly differenceCount?: number;
+  readonly sourceRef?: string;
 };
 
 export type LegacyReconciliationReport = {
-  readonly version: "legacy_reconciliation@1";
+  readonly version: "legacy_reconciliation@1" | "legacy_reconciliation@2";
   readonly batchId: string;
+  readonly geography?: Readonly<Record<string, number>>;
   readonly status: "ready" | "blocked";
   readonly counts: {
     readonly tables: readonly {
@@ -131,4 +135,33 @@ export type LegacyReconciliationReport = {
   }[];
   readonly blockers: readonly LegacyReconciliationBlocker[];
   readonly integritySha256: string;
+};
+
+/** Receipt emitted by a capability owner; integer values remain exact decimal strings. */
+export type LegacyCutoverCapabilityReceipt = {
+  readonly module: string;
+  readonly capability_id: string;
+  readonly contract_version: string;
+  readonly approved_head: string;
+  readonly transformer_version: string;
+  readonly test_run: string;
+  readonly ci_run: string;
+  readonly source_count: string;
+  readonly target_count: string;
+  readonly held_count: string;
+  readonly structure_only_count: string;
+  readonly money_difference_cents: string;
+  readonly blocking_issues: number;
+  readonly decision_refs: readonly string[];
+  readonly integrity_sha256: string;
+  readonly snapshot_sha256: string;
+  readonly kind: "technical_provisional" | "acceptance";
+  readonly status: "passed" | "blocked";
+  readonly head_reachable: boolean;
+  readonly current: boolean;
+};
+
+export type LegacyCutoverReadinessReport = {
+  readonly status: "ready" | "blocked";
+  readonly blockers: readonly string[];
 };

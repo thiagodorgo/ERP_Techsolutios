@@ -20,6 +20,7 @@ process.env.LOG_LEVEL = "silent";
 
 import { ROLE_PERMISSIONS, resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 type Json = Record<string, any>;
 
@@ -158,7 +159,7 @@ async function withListApi(callback: (ctx: Ctx) => Promise<void>): Promise<void>
     const publicado = await requestJson(baseUrl, `/api/v1/tenant/checklists/${criado.body.data.id}/publish`, {
       method: "POST",
       headers: gestorHeaders,
-      body: { expectedUpdatedAt: criado.body.data.updatedAt },
+      body: { expectedUpdatedAt: criado.body.data.updatedAt, applicability: regraSemEfeito() },
     });
     assert.equal(publicado.status, 200, `publicação do modelo ${tipo}: ${JSON.stringify(publicado.body)}`);
     modelos[tipo] = publicado.body.data.id as string;

@@ -10,6 +10,8 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { RlsYardBranchReader } from "../src/modules/core-saas/access-scope/branch-resource-scope.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { RlsPrismaProviderVehicleRepository } from "../src/modules/provider-vehicles/provider-vehicle-prisma.repository.js";
 import { ProviderVehicleService } from "../src/modules/provider-vehicles/provider-vehicle.service.js";
 import {
@@ -84,6 +86,16 @@ if (!process.env.DATABASE_URL) {
   let role: EphemeralRole | undefined;
   const tenantIds: string[] = [];
 
+  // Fiação F10a/F10b: chamadas DIRETAS ao repositório Prisma (sem o serviço) declaram o alcance da organização inteira.
+  const orgReach = {
+    organizationWide: true,
+    branchIds: new Set<string>(),
+    yardIds: new Set<string>(),
+    teamIds: new Set<string>(),
+    authorityIds: new Set<string>(),
+  };
+  const orgReadable = { organizationWide: true, branchIds: new Set<string>(), includesGlobal: true };
+
   after(async () => {
     try {
       if (role) await role.drop();
@@ -132,10 +144,10 @@ if (!process.env.DATABASE_URL) {
       return row ? { id: row.id, name: row.name, status: row.status } : undefined;
     };
 
-    const pvSvc = new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(role.client));
+    const pvSvc = new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(role.client), undefined, new RlsUserAccessScopeRepository(role.client), new RlsYardBranchReader(role.client));
     const tdBase = new RlsPrismaTowDriverRepository(role.client);
-    const tdSvc = new TowDriverService(tdBase, resolveUser);
-    const tdSvcFalhaPosCreate = new TowDriverService(repoComFalhaPosCreate(role.client, tdBase), resolveUser);
+    const tdSvc = new TowDriverService(tdBase, resolveUser, undefined, undefined, new RlsUserAccessScopeRepository(role.client), new RlsYardBranchReader(role.client));
+    const tdSvcFalhaPosCreate = new TowDriverService(repoComFalhaPosCreate(role.client, tdBase), resolveUser, undefined, undefined, new RlsUserAccessScopeRepository(role.client), new RlsYardBranchReader(role.client));
 
     return {
       tenantId: tenant.id,
@@ -473,7 +485,7 @@ if (!process.env.DATABASE_URL) {
     });
 
     const repo = new RlsRepo(observed);
-    const listA = await repo.list({ tenantId: w.tenantId, actorUserId: w.org.userId, limit: 50, offset: 0 });
+    const listA = await repo.list({ tenantId: w.tenantId, actorUserId: w.org.userId, actorReach: orgReach, readable: orgReadable, limit: 50, offset: 0 });
     const idsA = listA.items.map((v) => v.id);
     assert.ok(idsA.includes(vA1.id), "vA1 visivel no tenant A");
     assert.ok(idsA.includes(vA2.id), "vA2 visivel no tenant A");
@@ -494,7 +506,7 @@ if (!process.env.DATABASE_URL) {
     assertPhase(w.tenantId);
     seen.length = 0;
 
-    const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.foreignUser.id, limit: 50, offset: 0 });
+    const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.foreignUser.id, actorReach: orgReach, readable: orgReadable, limit: 50, offset: 0 });
     const idsB = listB.items.map((v) => v.id);
     assert.ok(idsB.includes(vB1.id), "vB1 visivel no tenant B");
     assert.equal(idsB.includes(vA1.id), false, "vA1 NAO visivel no tenant B");
@@ -524,7 +536,7 @@ if (!process.env.DATABASE_URL) {
     });
 
     const repo = new RlsRepo(observed);
-    const listA = await repo.list({ tenantId: w.tenantId, actorUserId: w.orgTd.userId, limit: 50, offset: 0 });
+    const listA = await repo.list({ tenantId: w.tenantId, actorUserId: w.orgTd.userId, actorReach: orgReach, readable: orgReadable, limit: 50, offset: 0 });
     const idsA = listA.items.map((d) => d.id);
     assert.ok(idsA.includes(tdA1.id), "tdA1 visivel no tenant A");
     assert.ok(idsA.includes(tdA2.id), "tdA2 visivel no tenant A");
@@ -545,7 +557,7 @@ if (!process.env.DATABASE_URL) {
     assertPhase(w.tenantId);
     seen.length = 0;
 
-    const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.foreignUser.id, limit: 50, offset: 0 });
+    const listB = await repo.list({ tenantId: w.foreignTenantId, actorUserId: w.foreignUser.id, actorReach: orgReach, readable: orgReadable, limit: 50, offset: 0 });
     const idsB = listB.items.map((d) => d.id);
     assert.ok(idsB.includes(tdB1.id), "tdB1 visivel no tenant B");
     assert.equal(idsB.includes(tdA1.id), false, "tdA1 NAO visivel no tenant B");

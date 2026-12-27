@@ -1,0 +1,134 @@
+import { buildXlsx } from "../report.export.js";
+import { sumCanonicalMoney } from "./billing.money.js";
+import type { BillingRow } from "./billing.types.js";
+import type { BillingVehiclesQuery } from "./billing.validators.js";
+
+export const BILLING_HISTORY_NOTICE = "Há registros históricos a conferir. Seus valores ficam fora do total.";
+
+type GroupBy = NonNullable<BillingVehiclesQuery["groupBy"]>;
+type BillingItem = BillingRow & {
+  groupKey?: string;
+  processCount?: number;
+  lines?: BillingRow[];
+};
+
+function publicBillingRow(row: BillingRow): BillingRow {
+  const {
+    processId, amount, currency, source, date, paymentDate, eventKind, enteredAt, exitedAt,
+    plate, brand, model, yardId, yardName, branchId, branchName, description,
+    serviceCatalogId, chargeType, quantity, unitAmount, days, selected, adjusted, publicDfeReference,
+  } = row;
+  return Object.fromEntries(Object.entries({
+    processId, amount, currency, source, date, paymentDate, eventKind, enteredAt, exitedAt,
+    plate, brand, model, yardId, yardName, branchId, branchName, description,
+    serviceCatalogId, chargeType, quantity, unitAmount, days, selected, adjusted, publicDfeReference,
+  }).filter(([, value]) => value !== undefined)) as unknown as BillingRow;
+}
+
+function groupKey(row: BillingRow, group: GroupBy): string {
+  switch (group) {
+    case "vehicle": return row.processId;
+    case "item": return row.serviceCatalogId ?? JSON.stringify([row.chargeType ?? null, row.description ?? null]);
+    case "yard": return row.yardId ?? "";
+    case "branch": return row.branchId ?? "";
+  }
+}
+
+function buildGroups(rows: readonly BillingRow[], group: GroupBy): BillingItem[] {
+  const groups = new Map<string, BillingRow[]>();
+  for (const row of rows) {
+    const key = groupKey(row, group);
+    const existing = groups.get(key);
+    if (existing) existing.push(row);
+    else groups.set(key, [row]);
+  }
+  return [...groups].map(([key, lines]) => {
+    const totals = sumCanonicalMoney(lines);
+    const first = lines[0];
+    const dimensions = group === "vehicle" ? {
+      processId: first.processId, plate: first.plate, brand: first.brand, model: first.model,
+      yardId: first.yardId, yardName: first.yardName, branchId: first.branchId, branchName: first.branchName,
+      enteredAt: first.enteredAt, exitedAt: first.exitedAt, source: first.source,
+      date: first.date, paymentDate: first.paymentDate,
+    } : group === "item" ? { description: first.description, serviceCatalogId: first.serviceCatalogId }
+      : group === "yard" ? { yardId: first.yardId, yardName: first.yardName }
+      : { branchId: first.branchId, branchName: first.branchName };
+    const publicDfeReference = [...new Set(lines.flatMap((row) => row.publicDfeReference ?? []))];
+    const days = lines.some((row) => row.days !== undefined)
+      ? lines.reduce((total, row) => total + (row.days ?? 0), 0)
+      : undefined;
+    return {
+      ...dimensions,
+      processId: group === "vehicle" ? first.processId : key,
+      amount: totals.total, currency: totals.currency!,
+      groupKey: key, processCount: totals.processCount, lines,
+      ...(publicDfeReference.length ? { publicDfeReference } : {}),
+      ...(days !== undefined ? { days } : {}),
+      adjusted: lines.some((row) => row.adjusted),
+    };
+  });
+}
+
+export function buildBillingReport(
+  rows: readonly BillingRow[],
+  pagination?: { limit: number; offset: number },
+  options?: { groupBy?: GroupBy; pendingReviewCount?: number },
+) {
+  if (pagination && (!Number.isSafeInteger(pagination.limit) || pagination.limit < 1 || !Number.isSafeInteger(pagination.offset) || pagination.offset < 0)) throw new Error("INVALID_BILLING_QUERY");
+  const totals = sumCanonicalMoney(rows);
+  const publicRows = rows.map(publicBillingRow);
+  const items: BillingItem[] = options?.groupBy ? buildGroups(publicRows, options.groupBy) : publicRows;
+  const pendingReviewCount = options?.pendingReviewCount ?? 0;
+  return {
+    ...pagination,
+    notice: pendingReviewCount ? BILLING_HISTORY_NOTICE : null,
+    pendingReviewCount,
+    currency: totals.currency,
+    items: pagination ? items.slice(pagination.offset, pagination.offset + pagination.limit) : items,
+    total: items.length,
+    totals: {
+      ...totals,
+      days: publicRows.reduce((count, row) => count + (row.days ?? 0), 0),
+      yardCount: new Set(publicRows.flatMap((row) => row.yardId ? [row.yardId] : [])).size,
+      adjustedProcessCount: new Set(publicRows.filter((row) => row.adjusted).map((row) => row.processId)).size,
+    },
+  };
+}
+
+type BillingReport = ReturnType<typeof buildBillingReport>;
+const columns = [
+  "Processo", "Origem", "Data", "Placa", "Pátio", "Filial", "Item", "DF-e",
+  "Diárias", "Movimentos", "Itens do legado", "Moeda", "Valor",
+];
+
+function exportRows(report: BillingReport): string[][] {
+  if (report.items.length !== report.total) throw new Error("INCOMPLETE_BILLING_EXPORT");
+  const rows = report.items.map((item) => {
+    const lines = item.lines ?? [item];
+    const events = lines.flatMap((row) => row.eventKind
+      ? [`${row.date ?? ""} ${row.eventKind === "receipt" ? "Recebimento" : "Estorno"} ${row.amount}`]
+      : []);
+    const historical = lines.flatMap((row) => row.source === "historical"
+      ? [`${row.description ?? ""}: ${row.selected ? "Selecionado" : "Não selecionado"}`]
+      : []);
+    return [
+      item.processId, item.source === "historical" ? "Histórico" : (item.source === "erp" ? "ERP" : ""),
+      item.date ?? "", item.plate ?? "", item.yardName ?? item.yardId ?? "", item.branchName ?? item.branchId ?? "",
+      item.description ?? "", item.publicDfeReference?.join(", ") ?? "", item.days?.toString() ?? "",
+      events.join("\n"), historical.join("\n"), item.currency, item.amount,
+    ];
+  });
+  const summary = (label: string, currency = "", amount = "") => [label, ...Array<string>(10).fill(""), currency, amount];
+  if (report.notice) rows.push(summary(`${report.notice} Registros: ${report.pendingReviewCount}`));
+  rows.push(summary("Total", report.totals.currency ?? "", report.totals.total));
+  return rows;
+}
+
+export function exportBillingCsv(report: BillingReport): string {
+  const cell = (value: string) => `"${(/^[=+@\-\t\r]/.test(value) && !/^-\d+\.\d{2}$/.test(value) ? "'" + value : value).replace(/"/g, '""')}"`;
+  return [columns, ...exportRows(report)].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
+}
+
+export function exportBillingXlsx(report: BillingReport) {
+  return { body: buildXlsx(columns, exportRows(report)), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName: "faturamento.xlsx", rowCount: report.items.length };
+}

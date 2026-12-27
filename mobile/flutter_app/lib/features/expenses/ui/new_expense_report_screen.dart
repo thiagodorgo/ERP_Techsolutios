@@ -18,11 +18,15 @@ class _NewExpenseReportScreenState extends State<NewExpenseReportScreen> {
   );
   // B-GUI-01a (PH-08): o adiantamento abre vazio, sem valor de exemplo.
   final _advanceController = TextEditingController();
+  final _costCenterController = TextEditingController();
+  bool _costCenterNotApplicable = false;
+  bool _showCostCenterError = false;
 
   @override
   void dispose() {
     _titleController.dispose();
     _advanceController.dispose();
+    _costCenterController.dispose();
     super.dispose();
   }
 
@@ -45,6 +49,26 @@ class _NewExpenseReportScreenState extends State<NewExpenseReportScreen> {
             decoration: const InputDecoration(labelText: 'Adiantamento'),
             keyboardType: TextInputType.number,
           ),
+          const SizedBox(height: 12),
+          if (!_costCenterNotApplicable)
+            TextField(
+              controller: _costCenterController,
+              maxLength: 120,
+              decoration: InputDecoration(
+                labelText: 'Centro de custo',
+                errorText: _showCostCenterError
+                    ? 'Informe o centro de custo'
+                    : null,
+              ),
+            ),
+          CheckboxListTile(
+            title: const Text('Centro de custo não se aplica'),
+            value: _costCenterNotApplicable,
+            onChanged: (value) => setState(() {
+              _costCenterNotApplicable = value ?? false;
+              _showCostCenterError = false;
+            }),
+          ),
           const SizedBox(height: 24),
           const Card(
             child: ListTile(
@@ -60,6 +84,13 @@ class _NewExpenseReportScreenState extends State<NewExpenseReportScreen> {
             builder: (context, ref, child) {
               return FilledButton(
                 onPressed: () async {
+                  final costCenter = _costCenterNotApplicable
+                      ? 'Não se aplica'
+                      : _costCenterController.text.trim();
+                  if (costCenter.isEmpty) {
+                    setState(() => _showCostCenterError = true);
+                    return;
+                  }
                   final advance =
                       double.tryParse(_advanceController.text.trim()) ?? 0;
                   final result = await ref
@@ -67,6 +98,7 @@ class _NewExpenseReportScreenState extends State<NewExpenseReportScreen> {
                       .createReport(
                         title: _titleController.text,
                         advanceAmount: advance,
+                        costCenter: costCenter,
                       );
                   if (context.mounted) {
                     context.go('/expenses/${result.report.localId}');

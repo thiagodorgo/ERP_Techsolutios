@@ -18,14 +18,16 @@ import {
   transporterNotFoundError,
   yardNotFoundError,
 } from "./provider-vehicle.types.js";
+import type { ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 
 export interface ProviderVehicleRepository {
   create(input: CreateProviderVehicleInput): Promise<ProviderVehicle>;
   list(input: ListProviderVehicleInput): Promise<ListProviderVehicleResult>;
   findById(tenantId: string, vehicleId: string): Promise<ProviderVehicle | undefined>;
-  // B-LEG-M09-03a-v: detalhe por ator, com a visibilidade do prestador pai (462 §3).
-  findVisibleById(actor: ChildActor, vehicleId: string): Promise<ProviderVehicle | undefined>;
+  // B-LEG-M09-03a-v: detalhe por ator, com a visibilidade do prestador pai (462 §3), e o recorte de filial
+  // (B-SEG-RECORTE-PATIO F10a) já resolvido no serviço (reach/readable).
+  findVisibleById(actor: ChildActor, vehicleId: string, reach: EffectiveUserAccessScope, readable: ReadableBranchResourceScope): Promise<ProviderVehicle | undefined>;
   findByPlateInTenant(tenantId: string, plate: string): Promise<ProviderVehicle[]>;
   update(input: UpdateProviderVehicleInput): Promise<ProviderVehicle | undefined>;
   reset?(): void;
@@ -69,7 +71,7 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     if (duplicates.length > 0) throw inactiveDuplicatePlateError();
 
     const now = new Date();
-    const { actorUserId: _actor, transporterPartyId, ...data } = input;
+    const { actorUserId: _actor, transporterPartyId, actorReach: _reach, readable: _readable, ...data } = input;
     const vehicle: ProviderVehicle = {
       ...data,
       transporterPartyId: transporterPartyId ?? undefined,
@@ -106,7 +108,7 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
     };
   }
 
-  async findVisibleById(actor: ChildActor, vehicleId: string): Promise<ProviderVehicle | undefined> {
+  async findVisibleById(actor: ChildActor, vehicleId: string, _reach: EffectiveUserAccessScope, _readable: ReadableBranchResourceScope): Promise<ProviderVehicle | undefined> {
     const row = await this.findById(actor.tenantId, vehicleId);
     if (!row) return undefined;
     const parentVisible = await this.parentFilter(actor);
@@ -172,7 +174,7 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
       return undefined;
     }
 
-    const { authorizedUntil, transporterPartyId, expectedAuthorizedUntil: _expected, actorUserId: _actor, ...rest } = input;
+    const { authorizedUntil, transporterPartyId, expectedAuthorizedUntil: _expected, actorUserId: _actor, actorReach: _reach, readable: _readable, ...rest } = input;
     const updated: ProviderVehicle = {
       ...latest,
       ...definedFields(rest),

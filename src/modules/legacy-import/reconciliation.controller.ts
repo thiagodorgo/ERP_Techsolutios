@@ -1,4 +1,6 @@
 import type { Request } from "express";
+import type { PrismaClient } from "@prisma/client";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
@@ -19,7 +21,11 @@ export class LegacyReconciliationController {
   }
 }
 
+export function createLegacyReconciliationService(client: PrismaClient): LegacyReconciliationService {
+  return new LegacyReconciliationService(new PrismaLegacyReconciliationRepository(client), new RlsUserAccessScopeRepository(client));
+}
+
 async function createDefaultService(): Promise<LegacyReconciliationService> {
   const { prisma } = await import("../../database/prisma.js");
-  return new LegacyReconciliationService(new PrismaLegacyReconciliationRepository(prisma));
+  return createLegacyReconciliationService(prisma);
 }

@@ -44,11 +44,19 @@ export async function insertFilialSql(
 
 type YardCreator = { create(actor: { readonly tenantId: string }, body: Record<string, unknown>): Promise<{ readonly id: string }> };
 
-/** Cria o pátio pelo serviço em memória já com uma filial semeada da MESMA organização do ator. */
+/**
+ * F16 — grupo, conta, município, CEP e fuso que todo pátio novo exige (422 `yard_incomplete`), para os testes que tratam
+ * de outro assunto. Em camelCase de propósito: o que o corpo do teste trouxer, nas duas grafias, vence.
+ */
+export function exigenciasDoPatio() {
+  return { yardGroupId: randomUUID(), financialAccountId: randomUUID(), cityIbgeCode: "3550308", zipCode: "01001000", timezone: "America/Sao_Paulo" };
+}
+
+/** Cria o pátio pelo serviço em memória já completo e com uma filial semeada da MESMA organização do ator. */
 export function criarPatioComFilial<S extends YardCreator>(
   service: S,
   actor: Parameters<S["create"]>[0],
   body: Record<string, unknown>,
 ): ReturnType<S["create"]> {
-  return service.create(actor, { branch_id: seedMemoryFilial(actor.tenantId), ...body }) as ReturnType<S["create"]>;
+  return service.create(actor, { branch_id: seedMemoryFilial(actor.tenantId), ...exigenciasDoPatio(), ...body }) as ReturnType<S["create"]>;
 }

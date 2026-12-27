@@ -11,6 +11,7 @@ import test from "node:test";
 //   [mem · T25d]  a OS do caminho preparado é igual, campo a campo, à do create normal com o mesmo corpo;
 //   [mem · T22]   aprovar 2× → a 2ª → 409 quote_already_approved com `details.workOrderId`.
 
+import { exigenciasDoServico } from "./helpers/service-requirements.js";
 import {
   createMemoryServiceQuoteService,
   getMemoryServiceQuoteRepositoryForTests,
@@ -49,7 +50,7 @@ async function setup() {
   resetWorkOrderRuntimeForTests();
   const svc = createMemoryServiceQuoteService();
   const ctx = actor();
-  const catalog = await createMemoryServiceCatalogService().create(ctx, { name: `Serviço ${randomUUID()}` });
+  const catalog = await createMemoryServiceCatalogService().create(ctx, exigenciasDoServico({ name: `Serviço ${randomUUID()}` }));
   const quote = await svc.create(ctx, { service_catalog_id: catalog.id, price_source: "manual", unit_price: 80 });
   const contarOs = async () => (await createMemoryWorkOrderService().list(ctx, {})).items.length;
   return { svc, ctx, quote, catalogId: catalog.id, contarOs };

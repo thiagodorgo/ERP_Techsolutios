@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-patio-conta-guarda-db.test.ts",
+  "destination": "postgres",
+  "reason": "F16 verifica filtro de pátio antigo incompleto e recusa de caixa sem conta no PostgreSQL."
+}

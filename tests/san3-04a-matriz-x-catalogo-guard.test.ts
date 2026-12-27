@@ -688,7 +688,8 @@ const ORFAS_ESPERADAS = [
   "invoices:read",
   "payments:read",
   "expense_report:approve_manager",
-  "expense_report:approve_finance",
+  // B-CADASTROS-SEM-INCOMPLETO F24b: `expense_report:approve_finance` SAIU das órfãs — as rotas de escrita da política
+  // de despesas a comparam (expense-management.routes.ts).
   "expense_report:return",
   "expense_report:reject",
   "expense_report:pay",
@@ -718,7 +719,7 @@ function walkTs(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-test("[órfãs] as 25 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
+test("[órfãs] as 24 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
     .filter((f) =>

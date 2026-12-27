@@ -238,11 +238,14 @@ if (!connectionString) {
     linesForced: 1,
     settlementPolicies: 1,
     linePolicies: 1,
-    settlementIndexes: 5,
+    // 5 da migração do bloco + 1 do faturamento mensal (20261230150000_b_leg_m13_04_billing_report_indexes).
+    settlementIndexes: 6,
     lineIndexes: 4,
     triggers: 2,
     blockFunction: 1,
   };
+  /** O replay só do corpo do bloco não recria o índice do faturamento mensal, que é de migração posterior. */
+  const REPLAY = { ...FULL, settlementIndexes: 5 };
   const EMPTY: Catalog = {
     settlements: 0,
     settlementsRls: 0,
@@ -760,7 +763,7 @@ if (!connectionString) {
     )) as Array<{ n: number }>;
     assert.equal(sentinel[0]!.n, 4, "as tabelas anteriores ao bloco permanecem — a volta é compensação, não DROP de dado");
     await db!.$transaction(bodyStatements().map((sql: string) => db!.$executeRawUnsafe(sql)));
-    assert.deepEqual(await catalog(), FULL, "o replay do corpo converge para o mesmo estado do deploy");
+    assert.deepEqual(await catalog(), REPLAY, "o replay do corpo converge para o mesmo estado do deploy");
   });
 
   test("T-09 (f): todo prefixo quebrado é atômico — nenhuma sentença fica aplicada pela metade", async () => {
@@ -778,6 +781,6 @@ if (!connectionString) {
       assert.deepEqual(await catalog(), EMPTY, `prefixo k=${k} não deixa resíduo — BEGIN/COMMIT fecha tudo`);
     }
     await db!.$transaction(statements.map((sql: string) => db!.$executeRawUnsafe(sql)));
-    assert.deepEqual(await catalog(), FULL, "o corpo inteiro reaplica depois do drill de prefixo");
+    assert.deepEqual(await catalog(), REPLAY, "o corpo inteiro reaplica depois do drill de prefixo");
   });
 }

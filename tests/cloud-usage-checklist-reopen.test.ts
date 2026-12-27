@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 // A base local (.env) aponta para prisma; esta bateria é 100% em memória e não abre conexão com o Postgres.
 // As linhas abaixo têm de rodar ANTES de qualquer módulo de src ser carregado (o `env` é congelado no import),
@@ -49,7 +50,7 @@ test("[cadeia real] concluir a vistoria REABERTA registra quantidade ZERO — a 
       },
     ],
   });
-  await service.publishTemplate(actor, template.id);
+  await service.publishTemplate(actor, template.id, undefined, regraSemEfeito());
 
   const original = await service.createRun(actor, { checklistId: template.id, answers: [] });
   await service.completeRun(actor, original.id, { hasDivergence: false });
@@ -280,7 +281,7 @@ async function publicarModelo(
     ],
   });
 
-  return service.publishTemplate(actor, template.id);
+  return service.publishTemplate(actor, template.id, undefined, regraSemEfeito());
 }
 
 function linhaDeCustoDeChecklist(unblendedCost: number, dia: Date) {

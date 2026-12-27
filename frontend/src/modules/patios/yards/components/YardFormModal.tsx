@@ -7,9 +7,10 @@ import {
   accountChangeNotice,
   buildYardUpdatePatch,
   describeYardSaveError,
-  isYardAccountRefusal,
   sharedAccountQuestion,
   validateYard,
+  validateYardRegistration,
+  yardRefusalField,
 } from "../yards.adapter";
 import { createYard, updateYard } from "../yards.service";
 import type { YardCreatePayload, YardField, YardFormDraft, YardGroup, YardItem, YardsApiContext } from "../yards.types";
@@ -55,7 +56,7 @@ const FIELD_ID: Record<string, string> = {
   financialAccountId: "yard-field-financial-account",
 };
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "var(--space-12)" };
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const sectionStyle: CSSProperties = { gridColumn: "1 / -1", marginTop: "var(--space-8)", fontSize: "var(--text-sm)", fontWeight: 700, color: "#334155" };
 const helperStyle: CSSProperties = { display: "block", marginTop: 4, color: "var(--text-secondary)", fontSize: "var(--text-xs)" };
@@ -190,10 +191,14 @@ export function YardFormModal({
     const payload = buildPayload();
     // B-CADASTROS-COMPLETOS (F4) — pátio novo precisa de grupo; editar um pátio legado SEM grupo não trava
     // (mesma régua da filial). A âncora `grupoObrigatorio` desliga a exigência na mutação M-08.
-    const errors = validateYard(payload, {
-      legacyWithoutBranch: isEdit && !yard?.branchId,
-      requireGroup: grupoObrigatorio && !(isEdit && !yard?.yardGroupId),
-    });
+    const errors = [
+      ...validateYard(payload, {
+        legacyWithoutBranch: isEdit && !yard?.branchId,
+        requireGroup: grupoObrigatorio && !(isEdit && !yard?.yardGroupId),
+      }),
+      // B-CADSEM (F16) — conta, município, CEP e fuso: obrigatórios ao criar; ao editar, não se apagam.
+      ...validateYardRegistration({ financialAccountId, cityIbgeCode, zipCode, timezone }, yard),
+    ];
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<YardField, string>>);
       focusField(errors[0].field);
@@ -256,9 +261,10 @@ export function YardFormModal({
       const translated = error instanceof ApiError ? describeYardSaveError(error.status, error.reason) : undefined;
       if (translated) {
         setServerError(translated);
-        if (error instanceof ApiError && isYardAccountRefusal(error.reason)) {
-          setFieldErrors({ financialAccountId: translated });
-          focusField("financialAccountId");
+        const field = error instanceof ApiError ? yardRefusalField(error.reason, error.field) : undefined;
+        if (field) {
+          setFieldErrors({ [field]: translated });
+          focusField(field);
         }
       } else {
         setServerError(error instanceof Error ? error.message : "Não foi possível salvar o pátio.");
@@ -275,6 +281,12 @@ export function YardFormModal({
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
             {serverError}
+          </Alert>
+        ) : null}
+
+        {yard && (!yard.financialAccountId || !yard.cityIbgeCode || !yard.zipCode || !yard.timezone) ? (
+          <Alert title="Cadastro incompleto" tone="info">
+            Falta conta financeira, município, CEP ou fuso. Complete quando puder; o restante pode ser salvo.
           </Alert>
         ) : null}
 
@@ -304,9 +316,22 @@ export function YardFormModal({
           <div style={fullWidth}>
             <Field id={FIELD_ID.address} label="Endereço" required value={address} onChange={setAddress} error={fieldErrors.address} maxLength={240} autoComplete="off" helper="Ex.: Av. das Indústrias, 1000" />
           </div>
+          <div style={sectionStyle}>Obrigatório para o pátio funcionar</div>
+          <AccountSelect
+            id={FIELD_ID.financialAccountId}
+            value={financialAccountId}
+            onChange={changeFinancialAccount}
+            options={links.financialAccounts}
+            status={links.financialAccountsStatus}
+            onRetry={links.reloadFinancialAccounts}
+            error={fieldErrors.financialAccountId}
+          />
+          <Field id={FIELD_ID.cityIbgeCode} label="Código IBGE do município" required={!isEdit} value={cityIbgeCode} onChange={setCityIbgeCode} error={fieldErrors.cityIbgeCode} maxLength={7} inputMode="numeric" autoComplete="off" helper="7 dígitos; é o município da nota fiscal." />
+          {/* A busca de endereço pelo CEP (outro ramo) entra neste campo. */}
+          <Field id={FIELD_ID.zipCode} label="CEP" required={!isEdit} value={zipCode} onChange={setZipCode} error={fieldErrors.zipCode} maxLength={9} inputMode="numeric" autoComplete="off" helper="Somente números (8 dígitos)." />
           <div>
             {/* V2 — o fuso aparece pelo nome (ex.: "Brasília (UTC−3)"); o identificador técnico fica só no valor. */}
-            <Select id={FIELD_ID.timezone} label="Fuso horário" value={timezone} onChange={(event) => setTimezone(event.target.value)}>
+            <Select id={FIELD_ID.timezone} label={isEdit ? "Fuso horário" : "Fuso horário *"} value={timezone} aria-invalid={fieldErrors.timezone ? true : undefined} onChange={(event) => setTimezone(event.target.value)}>
               {TIMEZONE_OPTIONS.some((option) => option.value === timezone) ? null : <option value={timezone}>{timezone}</option>}
               {TIMEZONE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -323,9 +348,15 @@ export function YardFormModal({
           </div>
           <Field id={FIELD_ID.capacityHint} label="Capacidade prevista" value={capacityHint} onChange={setCapacityHint} error={fieldErrors.capacityHint} maxLength={7} inputMode="numeric" helper="Referência (a capacidade real é a soma das vagas)." />
 
+          {accountNotice ? (
+            <div style={fullWidth} role="status">
+              <Alert title="Atenção ao recebimento" tone="warning">
+                {accountNotice}
+              </Alert>
+            </div>
+          ) : null}
           <div style={sectionStyle}>Dados fiscais</div>
           <Field id={FIELD_ID.document} label="CPF/CNPJ" value={document} onChange={setDocument} error={fieldErrors.document} maxLength={18} autoComplete="off" helper="Somente números; CPF (11) ou CNPJ (14)." />
-          <Field id={FIELD_ID.cityIbgeCode} label="Código IBGE do município" value={cityIbgeCode} onChange={setCityIbgeCode} error={fieldErrors.cityIbgeCode} maxLength={7} inputMode="numeric" autoComplete="off" />
           <Field id={FIELD_ID.legalName} label="Razão social" value={legalName} onChange={setLegalName} error={fieldErrors.legalName} maxLength={240} autoComplete="off" />
           <Field id={FIELD_ID.tradeName} label="Nome fantasia" value={tradeName} onChange={setTradeName} error={fieldErrors.tradeName} maxLength={160} autoComplete="off" />
 
@@ -336,7 +367,6 @@ export function YardFormModal({
           <Field id={FIELD_ID.addressNeighborhood} label="Bairro" value={addressNeighborhood} onChange={setAddressNeighborhood} error={fieldErrors.addressNeighborhood} maxLength={240} autoComplete="off" />
           <Field id={FIELD_ID.addressCity} label="Cidade" value={addressCity} onChange={setAddressCity} error={fieldErrors.addressCity} maxLength={240} autoComplete="off" />
           <Field id={FIELD_ID.addressState} label="UF" value={addressState} onChange={setAddressState} error={fieldErrors.addressState} maxLength={2} autoComplete="off" helper="Ex.: SP" />
-          <Field id={FIELD_ID.zipCode} label="CEP" value={zipCode} onChange={setZipCode} error={fieldErrors.zipCode} maxLength={9} inputMode="numeric" autoComplete="off" helper="Somente números (8 dígitos)." />
 
           <div style={sectionStyle}>Contato e responsável</div>
           <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={16} inputMode="tel" autoComplete="off" helper="Com DDD; somente números." />
@@ -378,24 +408,6 @@ export function YardFormModal({
             options={links.policeStations}
             loading={links.loading}
           />
-          <LinkSelect
-            id={FIELD_ID.financialAccountId}
-            label="Caixa (conta financeira)"
-            helper="Conta que recebe os valores do pátio."
-            value={financialAccountId}
-            onChange={changeFinancialAccount}
-            options={links.financialAccounts}
-            loading={links.loading}
-            error={fieldErrors.financialAccountId}
-          />
-          {accountNotice ? (
-            <div style={fullWidth} role="status">
-              <Alert title="Atenção ao recebimento" tone="warning">
-                {accountNotice}
-              </Alert>
-            </div>
-          ) : null}
-
           <div style={sectionStyle}>Coordenadas</div>
           <Field id={FIELD_ID.latitude} label="Latitude" value={latitude} onChange={setLatitude} error={fieldErrors.latitude} maxLength={12} inputMode="decimal" autoComplete="off" helper="Entre -90 e 90." />
           <Field id={FIELD_ID.longitude} label="Longitude" value={longitude} onChange={setLongitude} error={fieldErrors.longitude} maxLength={13} inputMode="decimal" autoComplete="off" helper="Entre -180 e 180." />
@@ -426,7 +438,7 @@ export function YardFormModal({
             <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
               Cancelar
             </Button>
-            <Button type="submit" disabled={saving || (!isEdit && branchesBlockCreate(links.branchesStatus, links.branches.length))}>
+            <Button type="submit" disabled={saving || (!isEdit && (branchesBlockCreate(links.branchesStatus, links.branches.length) || branchesBlockCreate(links.financialAccountsStatus, links.financialAccounts.filter((account) => account.active !== false).length)))}>
               {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar pátio"}
             </Button>
           </footer>
@@ -608,6 +620,72 @@ function GroupSelect({
         <small className="form-error" role="alert">
           {loadError}
         </small>
+      ) : null}
+      {error ? (
+        <small className="form-error" id={`${id}-error`}>
+          {error}
+        </small>
+      ) : null}
+    </div>
+  );
+}
+
+// B-CADSEM (F16) — só contas ativas para escolher; a conta atual aparece mesmo inativa, para não sumir o vínculo.
+function AccountSelect({
+  id,
+  value,
+  onChange,
+  options,
+  status,
+  onRetry,
+  error,
+}: {
+  readonly id: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly options: readonly YardLinkOption[];
+  readonly status: YardBranchOptionsStatus;
+  readonly onRetry: () => void;
+  readonly error?: string;
+}) {
+  const selectable = options.filter((option) => option.active !== false);
+  const current = options.find((option) => option.id === value);
+  const state =
+    status === "loading"
+      ? "Carregando contas…"
+      : status === "forbidden"
+        ? "Sem acesso às contas. Peça a quem cuida do financeiro."
+        : status === "error"
+          ? "Não foi possível carregar as contas."
+          : selectable.length === 0
+            ? "Nenhuma conta ativa. Cadastre uma conta no Financeiro."
+            : "Conta que recebe os valores do pátio.";
+  return (
+    <div>
+      <Select
+        id={id}
+        label="Caixa (conta financeira) *"
+        value={value}
+        aria-required
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-error` : undefined}
+        disabled={status === "loading"}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">Selecione a conta…</option>
+        {value && !selectable.some((option) => option.id === value) ? <option value={value}>{current ? `${current.label} (inativa)` : "Vínculo atual"}</option> : null}
+        {selectable.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+      <small style={helperStyle}>{state}</small>
+      <small style={helperStyle}>Sem conta ativa o pátio não abre caixa</small>
+      {status === "error" ? (
+        <Button type="button" variant="ghost" onClick={onRetry}>
+          Tentar de novo
+        </Button>
       ) : null}
       {error ? (
         <small className="form-error" id={`${id}-error`}>

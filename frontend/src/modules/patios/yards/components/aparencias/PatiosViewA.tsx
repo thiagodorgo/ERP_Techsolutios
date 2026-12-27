@@ -44,8 +44,8 @@ const SORT_COLUMNS: readonly DenseColumn<YardItem>[] = [
   { key: "active", header: "Situação", sortable: true, sortValue: (yard) => getYardActiveLabel(yard.active), render: () => null },
 ];
 
-export function PatiosViewA({ items, missingFiscalItems, missingFiscalTotal, missingFiscalError = false, onRetryMissingFiscal, missingOnly, onToggleMissingOnly, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit }: PatiosViewProps) {
-  const visibleItems = useMemo(() => (missingOnly ? missingFiscalItems : items), [items, missingFiscalItems, missingOnly]);
+export function PatiosViewA({ items, missingFiscalItems, missingFiscalTotal, missingFiscalError = false, onRetryMissingFiscal, missingOnly, onToggleMissingOnly, completing = null, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit }: PatiosViewProps) {
+  const visibleItems = useMemo(() => completing?.items ?? (missingOnly ? missingFiscalItems : items), [completing, items, missingFiscalItems, missingOnly]);
   const dense = useDenseList<YardItem>({ items: visibleItems, columns: SORT_COLUMNS, filter: filterYards, defaultSort: { key: "name", dir: "asc" } });
 
   // Ocupação REAL indexada por pátio (uma requisição). Ausente/negada → a coluna mostra a capacidade prevista.
@@ -230,7 +230,7 @@ export function PatiosViewA({ items, missingFiscalItems, missingFiscalTotal, mis
           </span>
         </div>
         {/* Filtro do bloco "Sem dado fiscal": visível acima da lista e removível com um clique (padrão das B e C). */}
-        <ActiveFilterChip label={missingOnly ? "Pátios sem dado fiscal" : null} onClear={onToggleMissingOnly} />
+        <ActiveFilterChip label={completing ? "Falta completar" : missingOnly ? "Pátios sem dado fiscal" : null} onClear={completing ? completing.onClear : onToggleMissingOnly} />
 
         <div className="pat-table__head pat-patios-grid">
           {SORT_COLUMNS.map((column) => {

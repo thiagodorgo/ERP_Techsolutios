@@ -16,7 +16,7 @@ import {
   YardService,
 } from "../src/modules/yard/yard.service.js";
 import { YardError, type YardActorContext } from "../src/modules/yard/yard.types.js";
-import { seedMemoryFilial } from "./helpers/yard-branch-seed.js";
+import { exigenciasDoPatio, seedMemoryFilial } from "./helpers/yard-branch-seed.js";
 
 // B-PATIO-FILIAL-OBRIGATORIA · F1 (API) — todo pátio tem filial (D-DONO-1812 PATIO-SEMPRE-COM-FILIAL).
 // T-01, T-02, T-04 e T-05 do plano; o T-03 (organização alheia, sob papel sem bypass) é o -db.
@@ -76,7 +76,7 @@ test("T-01b · CA-01 · F1: criar pátio com filial válida grava a filial", asy
   const service = setup();
   const a = actor();
   const filial = seedMemoryFilial(a.tenantId);
-  const yard = await service.create(a, { name: "Pátio com filial", address: "Rua X, 5", branch_id: filial });
+  const yard = await service.create(a, { ...exigenciasDoPatio(), name: "Pátio com filial", address: "Rua X, 5", branch_id: filial });
   assert.equal(yard.branchId, filial);
 });
 
@@ -85,7 +85,7 @@ test("T-02 · CA-02 · F1: editar com filial nula responde 422 e mantém; sem o 
   const a = actor();
   const f1 = seedMemoryFilial(a.tenantId);
   const f2 = seedMemoryFilial(a.tenantId);
-  const yard = await service.create(a, { name: "Pátio", address: "Rua X, 6", branch_id: f1 });
+  const yard = await service.create(a, { ...exigenciasDoPatio(), name: "Pátio", address: "Rua X, 6", branch_id: f1 });
 
   await assert.rejects(() => service.update(a, yard.id, { branch_id: null }), isYardError(422, "branch_required"));
   assert.equal((await service.get(a, yard.id)).branchId, f1, "filial nula não tira a filial");
@@ -109,20 +109,20 @@ test("T-04 · CA-04 · F1: setor, UOP e filial inativa são recusados; repetir a
 
   const before = await countYards(service, a);
   await assert.rejects(
-    () => service.create(a, { name: "P setor", address: "Rua", branch_id: setor }),
+    () => service.create(a, { ...exigenciasDoPatio(), name: "P setor", address: "Rua", branch_id: setor }),
     isYardError(422, "branch_not_filial"),
   );
   await assert.rejects(
-    () => service.create(a, { name: "P uop", address: "Rua", branch_id: uop }),
+    () => service.create(a, { ...exigenciasDoPatio(), name: "P uop", address: "Rua", branch_id: uop }),
     isYardError(422, "branch_not_filial"),
   );
   await assert.rejects(
-    () => service.create(a, { name: "P inativa", address: "Rua", branch_id: inativa }),
+    () => service.create(a, { ...exigenciasDoPatio(), name: "P inativa", address: "Rua", branch_id: inativa }),
     isYardError(422, "branch_inactive"),
   );
   assert.equal(await countYards(service, a), before, "nenhum pátio gravado");
 
-  const yard = await service.create(a, { name: "P ok", address: "Rua", branch_id: filial });
+  const yard = await service.create(a, { ...exigenciasDoPatio(), name: "P ok", address: "Rua", branch_id: filial });
   await assert.rejects(() => service.update(a, yard.id, { branch_id: setor }), isYardError(422, "branch_not_filial"));
   await assert.rejects(() => service.update(a, yard.id, { branch_id: inativa }), isYardError(422, "branch_inactive"));
   assert.equal((await service.get(a, yard.id)).branchId, filial);
@@ -140,7 +140,7 @@ test("T-05 · CA-05 · F1: ator restrito recebe 404 uniforme ao criar ou mover p
   const f1 = seedMemoryFilial(a.tenantId);
   const f2 = seedMemoryFilial(a.tenantId);
   const wide = createMemoryYardService();
-  const yard = await wide.create(a, { name: "Pátio da F1", address: "Rua", branch_id: f1 });
+  const yard = await wide.create(a, { ...exigenciasDoPatio(), name: "Pátio da F1", address: "Rua", branch_id: f1 });
 
   const restricted = restrictedService([{ scope_type: "BRANCH", branch_id: f1 }]);
 
@@ -163,7 +163,7 @@ test("T-05 · CA-05 · F1: ator restrito recebe 404 uniforme ao criar ou mover p
   };
 
   const before = await countYards(wide, a);
-  await assert.rejects(() => restricted.create(a, { name: "P na F2", address: "Rua", branch_id: f2 }), sameAsMissing);
+  await assert.rejects(() => restricted.create(a, { ...exigenciasDoPatio(), name: "P na F2", address: "Rua", branch_id: f2 }), sameAsMissing);
   assert.equal(await countYards(wide, a), before, "nada criado");
 
   await assert.rejects(() => restricted.update(a, yard.id, { branch_id: f2 }), sameAsMissing);
@@ -173,6 +173,6 @@ test("T-05 · CA-05 · F1: ator restrito recebe 404 uniforme ao criar ou mover p
   await assert.rejects(() => restricted.update(a, yard.id, { branch_id: randomUUID() }), sameAsMissing);
 
   // Dentro do escopo, segue funcionando.
-  const ok = await restricted.create(a, { name: "P na F1", address: "Rua", branch_id: f1 });
+  const ok = await restricted.create(a, { ...exigenciasDoPatio(), name: "P na F1", address: "Rua", branch_id: f1 });
   assert.equal(ok.branchId, f1);
 });

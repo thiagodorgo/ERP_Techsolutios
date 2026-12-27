@@ -45,6 +45,7 @@ import { episodesFromEvents, pickLegacyCustodyEpisodeAt, readLegacyCustodyEvents
 import {
   planLegacyM02Media,
   type LegacyM02MediaCounterInput,
+  type LegacyM02MediaCounterObservation,
   type LegacyM02MediaCounters,
   type LegacyM02MediaPieceInput,
   type LegacyM02MediaPrivateCopy,
@@ -100,6 +101,125 @@ export function legacyM02PlacementDiverges(
   return placementDiverges || ownerDiverges;
 }
 
+async function resolveCounterOwner(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  observation: LegacyM02MediaCounterObservation,
+): Promise<{ readonly process_id: string | null; readonly historical_record_id: string | null } | null> {
+  if (observation.custody === null) {
+    return { process_id: null, historical_record_id: null };
+  }
+  if (observation.custody.kind === "open") {
+    const process = await tx.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: observation.custody.processId }, select: { id: true } });
+    return process === null ? null : { process_id: process.id, historical_record_id: null };
+  }
+  const record = await tx.historicalRecord.findFirst({ where: { tenant_id: tenantId, id: observation.custody.historicalRecordId }, select: { id: true } });
+  return record === null ? null : { process_id: null, historical_record_id: record.id };
+}
+
+async function upsertLegacyM02MediaCounters(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: ApplyLegacyM02MediaInput,
+  observations: readonly LegacyM02MediaCounterObservation[],
+): Promise<void> {
+  for (const observation of observations) {
+    const owner = await resolveCounterOwner(tx, tenantId, observation);
+    if (owner === null) {
+      await tx.legacyImportIssue.upsert({
+        where: {
+          tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+            tenant_id: tenantId,
+            import_batch_id: input.importBatchId,
+            source_table: observation.sourceTable,
+            source_key_ref: legacyIssueKeyRef(input.sourceSystem, observation.sourceTable, observation.sourceKey),
+            issue_code: "ORPHAN_PARENT",
+          },
+        },
+        create: {
+          tenant_id: tenantId,
+          import_batch_id: input.importBatchId,
+          source_table: observation.sourceTable,
+          source_key_ref: legacyIssueKeyRef(input.sourceSystem, observation.sourceTable, observation.sourceKey),
+          issue_code: "ORPHAN_PARENT",
+          severity: "review",
+          reason: `${observation.column}:no_unique_destination`,
+          created_by: input.actorUserId ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+        update: {},
+      });
+      continue;
+    }
+
+    const existing = await tx.legacyM02MediaCounter.findFirst({
+      where: {
+        tenant_id: tenantId,
+        source_system: input.sourceSystem,
+        source_table: observation.sourceTable,
+        source_key: observation.sourceKey,
+        counter_column: observation.column,
+      },
+    });
+    if (existing !== null && (existing.process_id !== owner.process_id || existing.historical_record_id !== owner.historical_record_id)) {
+      await tx.legacyImportIssue.upsert({
+        where: {
+          tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+            tenant_id: tenantId,
+            import_batch_id: input.importBatchId,
+            source_table: observation.sourceTable,
+            source_key_ref: legacyIssueKeyRef(input.sourceSystem, observation.sourceTable, observation.sourceKey),
+            issue_code: "MISSING_MEDIA",
+          },
+        },
+        create: {
+          tenant_id: tenantId,
+          import_batch_id: input.importBatchId,
+          source_table: observation.sourceTable,
+          source_key_ref: legacyIssueKeyRef(input.sourceSystem, observation.sourceTable, observation.sourceKey),
+          issue_code: "MISSING_MEDIA",
+          severity: "review",
+          reason: `${observation.column}:placement_divergence`,
+          created_by: input.actorUserId ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+        update: {},
+      });
+      continue;
+    }
+
+    if (existing !== null) {
+      await tx.legacyM02MediaCounter.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: existing.id } },
+        data: {
+          declared_count: observation.declared,
+          found_count: observation.found,
+          import_batch_id: input.importBatchId,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+      continue;
+    }
+
+    await tx.legacyM02MediaCounter.create({
+      data: {
+        tenant_id: tenantId,
+        source_system: input.sourceSystem,
+        source_table: observation.sourceTable,
+        source_key: observation.sourceKey,
+        counter_column: observation.column,
+        declared_count: observation.declared,
+        found_count: observation.found,
+        process_id: owner.process_id,
+        historical_record_id: owner.historical_record_id,
+        import_batch_id: input.importBatchId,
+        created_by: input.actorUserId ?? null,
+        updated_by: input.actorUserId ?? null,
+      },
+    });
+  }
+}
+
 export type ApplyLegacyM02MediaInput = {
   readonly sourceSystem: string;
   readonly importBatchId: string;
@@ -135,6 +255,7 @@ export async function applyLegacyM02Media(
     absent += counters.absent;
     held += counters.held;
   }
+  await withTenantRls(client, tenantId, (tx) => upsertLegacyM02MediaCounters(tx, tenantId, input, plan.counterObservations));
   return { total, stored, absent, held };
 }
 

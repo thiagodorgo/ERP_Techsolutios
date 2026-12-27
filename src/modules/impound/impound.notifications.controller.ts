@@ -203,6 +203,13 @@ export class NotificationController {
   }
   async letter(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    if (request.query.seal_attachment_id !== undefined) {
+      const file = await this.dispatches(service).letterSealImage(
+        actor, readRouteParam(request.params.processId), readRouteParam(request.params.notificationId),
+        request.query,
+      );
+      return { file, headers: { "Cache-Control": "private, no-store" } };
+    }
     const canReadPersonal = actor.permissions.includes("parties:read_personal");
     const result = await this.dispatches(service).letter(
       actor,

@@ -18,6 +18,7 @@ import {
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
 import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/impound.types.js";
+import { memoryVehicleTypeId, withVehicleType } from "./helpers/tipo-de-veiculo.js";
 
 // B-LEG-M12-12b — modal de entrada manual com setor e UOP (Tela 4 do lote Cadastros, aprovada pelo dono em 03/12).
 // O servidor entrega, aditivo: o campo do erro, lacre/motor/dados da remoção, nomes e filtro de setor/UOP e as listas
@@ -90,7 +91,7 @@ test("B-LEG-M12-12b: a entrada grava lacre, motor e os dados da remoção, e o d
   getMemoryBranchRepositoryForTests().registerYardForTests(a.tenantId, yardId, setor);
   const service = scopedService([{ scope_type: "BRANCH", branch_id: setor }, { scope_type: "YARD", yard_id: yardId }]);
 
-  const created = await service.create(a, minimumEntry({
+  const created = await service.create(a, withVehicleType(a, minimumEntry({
     yard_id: yardId,
     branch_id: setor,
     uop_id: uop,
@@ -101,7 +102,7 @@ test("B-LEG-M12-12b: a entrada grava lacre, motor e os dados da remoção, e o d
     removal_distance_km: "18,75",
     removal_origin_city: "Cidade Origem/UF",
     removal_destination_city: "Cidade Destino/UF",
-  }));
+  })));
   assert.equal(created.sealNumber, "LAC-001");
   assert.equal(created.engineNumber, "MOT-001");
   assert.equal(created.removalCalledTime, "09:55");
@@ -121,10 +122,10 @@ test("B-LEG-M12-12b: a entrada grava lacre, motor e os dados da remoção, e o d
 test("B-LEG-M12-12b: hora fora de HH:mm e km negativo ou não numérico são recusados no servidor com o campo", async () => {
   const service = freshService();
   const a = actor();
-  await assert.rejects(() => service.create(a, minimumEntry({ removal_called_time: "25:00" })), isInvalid("invalid_time", "removalCalledTime"));
-  await assert.rejects(() => service.create(a, minimumEntry({ removal_arrival_time: "9h40" })), isInvalid("invalid_time", "removalArrivalTime"));
-  await assert.rejects(() => service.create(a, minimumEntry({ removal_distance_km: "-3" })), isInvalid("invalid_distance", "removalDistanceKm"));
-  await assert.rejects(() => service.create(a, minimumEntry({ removal_distance_km: "dez" })), isInvalid("invalid_distance", "removalDistanceKm"));
+  await assert.rejects(() => service.create(a, withVehicleType(a, minimumEntry({ removal_called_time: "25:00" }))), isInvalid("invalid_time", "removalCalledTime"));
+  await assert.rejects(() => service.create(a, withVehicleType(a, minimumEntry({ removal_arrival_time: "9h40" }))), isInvalid("invalid_time", "removalArrivalTime"));
+  await assert.rejects(() => service.create(a, withVehicleType(a, minimumEntry({ removal_distance_km: "-3" }))), isInvalid("invalid_distance", "removalDistanceKm"));
+  await assert.rejects(() => service.create(a, withVehicleType(a, minimumEntry({ removal_distance_km: "dez" }))), isInvalid("invalid_distance", "removalDistanceKm"));
   assert.equal((await service.list(a, {})).total, 0, "nada é gravado na entrada recusada");
 });
 
@@ -138,9 +139,9 @@ test("B-LEG-M12-12b: a lista nomeia setor e UOP e filtra por setor e por UOP, de
   const uopA = await seedBranch(a.tenantId, "UOP", "UOP A", { yardId });
   const service = scopedService([{ scope_type: "ORGANIZATION", resource_id: null }]);
 
-  const noA = await service.create(a, minimumEntry({ yard_id: yardId, branch_id: setorA, uop_id: uopA }));
+  const noA = await service.create(a, withVehicleType(a, minimumEntry({ yard_id: yardId, branch_id: setorA, uop_id: uopA })));
   // Outro pátio, sem UOP: o pátio de `noA` tem uma UOP só e o servidor a herdaria.
-  const noB = await service.create(a, minimumEntry({ yard_id: randomUUID(), branch_id: setorB, vehicle_plate: "XYZ9K87" }));
+  const noB = await service.create(a, withVehicleType(a, minimumEntry({ yard_id: randomUUID(), branch_id: setorB, vehicle_plate: "XYZ9K87" })));
 
   const porSetor = await service.list(a, { branch_id: setorA });
   assert.deepEqual(porSetor.items.map((item) => item.id), [noA.id]);
@@ -182,7 +183,7 @@ test("B-LEG-M12-12b: as listas do modal trazem só os setores do recorte e só a
   assert.equal(opcoes.defaultUopId, uop1, "pátio com uma UOP só: ela vem preenchida");
   assert.equal(opcoes.defaultBranchId, setorMeu, "o padrão é o setor que o servidor herdaria (filial do pátio)");
   await assert.rejects(
-    () => recortado.create(a, minimumEntry({ yard_id: yardId, branch_id: setorAlheio })),
+    () => recortado.create(a, withVehicleType(a, minimumEntry({ yard_id: yardId, branch_id: setorAlheio }))),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 404,
     "o que a lista não oferece, o servidor também não aceita",
   );
@@ -256,7 +257,7 @@ test("B-LEG-M12-12b: HTTP — o modal e a lista leem as opções com impound:rea
     const criado = await fetch(`${base}/impound-processes`, {
       method: "POST",
       headers: headers("manager"),
-      body: JSON.stringify(minimumEntry({ yard_id: yardId, branch_id: setor, seal_number: "LAC-9", removal_distance_km: 12 })),
+      body: JSON.stringify(minimumEntry({ vehicle_type_id: memoryVehicleTypeId(tenantId), yard_id: yardId, branch_id: setor, seal_number: "LAC-9", removal_distance_km: 12 })),
     });
     assert.equal(criado.status, 201);
     const dto = (await criado.json()) as { data: { id: string; sealNumber: string; removalDistanceKm: string; branchName: string; uopName: string } };
@@ -272,7 +273,7 @@ test("B-LEG-M12-12b: HTTP — o modal e a lista leem as opções com impound:rea
     const semHora = await fetch(`${base}/impound-processes`, {
       method: "POST",
       headers: headers("manager"),
-      body: JSON.stringify(minimumEntry({ yard_id: yardId, removal_called_time: "99:99" })),
+      body: JSON.stringify(minimumEntry({ vehicle_type_id: memoryVehicleTypeId(tenantId), yard_id: yardId, removal_called_time: "99:99" })),
     });
     assert.equal(semHora.status, 400);
     const erro = (await semHora.json()) as { error: { reason: string; field: string } };

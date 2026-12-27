@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -157,7 +158,7 @@ if (!connectionString) {
       const before = await snapshot(ctx, b.tenantId, b.template.id);
       assert.equal(await ctx.repo.updateTemplate({ tenantId: a.tenantId, checklistId: b.template.id,
         actorUserId: a.userId, expectedUpdatedAt: b.template.updatedAt, name: "intruso" }), null);
-      assert.equal(await ctx.repo.publishTemplate(a.tenantId, b.template.id, a.userId, b.template.updatedAt), null);
+      assert.equal(await ctx.repo.publishTemplate(a.tenantId, b.template.id, a.userId, b.template.updatedAt, regraSemEfeito()), null);
       assert.equal(await ctx.repo.archiveTemplate(a.tenantId, b.template.id, a.userId, b.template.updatedAt), null);
       assert.deepEqual(await snapshot(ctx, b.tenantId, b.template.id), before);
       // E4-05 (C1-01): token ERRADO — o único caminho em que o predicado do lock decide sozinho. Contexto de A,
@@ -167,7 +168,7 @@ if (!connectionString) {
       const ports = {
         update: () => ctx.repo.updateTemplate({ tenantId: a.tenantId, checklistId: b.template.id,
           actorUserId: a.userId, expectedUpdatedAt: wrongToken, name: "intruso" }),
-        publish: () => ctx.repo.publishTemplate(a.tenantId, b.template.id, a.userId, wrongToken),
+        publish: () => ctx.repo.publishTemplate(a.tenantId, b.template.id, a.userId, wrongToken, regraSemEfeito()),
         archive: () => ctx.repo.archiveTemplate(a.tenantId, b.template.id, a.userId, wrongToken),
       };
       for (const [port, call] of Object.entries(ports)) {
@@ -189,7 +190,7 @@ if (!connectionString) {
       const draft = await ctx.repo.createTemplate({ tenantId: seed.tenantId, actorUserId: seed.userId, name: "Rascunho CE-5",
         type: "custom", schema: {}, components: [component("obs", "Observação")] });
       const holder = await holdForUpdate(ctx, seed.tenantId, draft.id, "arnes-publish");
-      const publishing = ctx.repo.publishTemplate(seed.tenantId, draft.id, seed.userId, draft.updatedAt);
+      const publishing = ctx.repo.publishTemplate(seed.tenantId, draft.id, seed.userId, draft.updatedAt, regraSemEfeito());
       await assertPending(publishing);
       await holder.commit();
       await assert.rejects(publishing, ChecklistTemplateStaleError);
@@ -318,10 +319,10 @@ if (!connectionString) {
       const changed = await ctx.repo.updateTemplate({ tenantId: seed.tenantId, checklistId: seed.template.id,
         actorUserId: seed.userId, expectedUpdatedAt: oldToken, name: "Texto novo" });
       const before = await snapshot(ctx, seed.tenantId, seed.template.id);
-      await assert.rejects(ctx.repo.publishTemplate(seed.tenantId, seed.template.id, seed.userId, oldToken), ChecklistTemplateStaleError);
+      await assert.rejects(ctx.repo.publishTemplate(seed.tenantId, seed.template.id, seed.userId, oldToken, regraSemEfeito()), ChecklistTemplateStaleError);
       await assert.rejects(ctx.repo.archiveTemplate(seed.tenantId, seed.template.id, seed.userId, oldToken), ChecklistTemplateStaleError);
       assert.deepEqual(await snapshot(ctx, seed.tenantId, seed.template.id), before);
-      assert.ok(await ctx.repo.publishTemplate(seed.tenantId, seed.template.id, seed.userId));
+      assert.ok(await ctx.repo.publishTemplate(seed.tenantId, seed.template.id, seed.userId, undefined, regraSemEfeito()));
       assert.ok(await ctx.repo.archiveTemplate(seed.tenantId, seed.template.id, seed.userId));
       assert.notEqual(changed?.template.updatedAt.getTime(), oldToken.getTime());
     } finally { await teardown(ctx, seed.tenantId); }
@@ -351,7 +352,7 @@ async function seedScenario(ctx: Context) {
   const user = await withTenantRls(ctx.client, tenant.id, (tx) => tx.user.create({ data: { tenant_id: tenant.id, name: "SAN322 Actor", email: `san322-${suffix}@example.com` } }));
   const draft = await ctx.repo.createTemplate({ tenantId: tenant.id, actorUserId: user.id, name: "Vistoria SAN322", type: "custom", schema: {},
     components: [component("obs", "Observação"), { ...component("foto", "Foto"), type: "photo_upload" as const, orderIndex: 1 }] });
-  const published = await ctx.repo.publishTemplate(tenant.id, draft.id, user.id, draft.updatedAt);
+  const published = await ctx.repo.publishTemplate(tenant.id, draft.id, user.id, draft.updatedAt, regraSemEfeito());
   return { tenantId: tenant.id, userId: user.id, template: published!.template,
     observationId: published!.template.components.find((item) => item.componentKey === "obs")!.id,
     photoId: published!.template.components.find((item) => item.componentKey === "foto")!.id };
@@ -410,7 +411,7 @@ async function teardown(ctx: Context, tenantId: string, keepConnection = false) 
   try {
     await ctx.client.$transaction(async (tx) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-      for (const table of ["checklist_attachments", "checklist_run_answers", "checklist_runs", "cloud_usage_events", "checklist_template_components", "checklist_templates", "audit_logs", "users"]) {
+      for (const table of ["checklist_attachments", "checklist_run_answers", "checklist_runs", "cloud_usage_events", "checklist_template_components", "checklist_applicability_rules", "checklist_templates", "audit_logs", "users"]) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
       }
       await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, tenantId);

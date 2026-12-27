@@ -1,9 +1,24 @@
+import type { PrismaClient } from "@prisma/client";
+
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
+import {
+  resolveReadableBranchResourceScope,
+  RlsYardBranchReader,
+  type ReadableBranchResourceScope,
+  type YardBranchReader,
+} from "../core-saas/access-scope/branch-resource-scope.js";
+import {
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import {
   InMemoryProviderVehicleRepository,
   type ProviderVehicleRepository,
 } from "./provider-vehicle.repository.js";
+import { RlsPrismaProviderVehicleRepository } from "./provider-vehicle-prisma.repository.js";
 import type {
   ProviderVehicle,
   ProviderVehicleActorContext,
@@ -39,12 +54,27 @@ type RawRecord = Record<string, unknown>;
 // "Renovar por 7 dias": a validade passa a ser o fim do dia de negócio de hoje + 7 dias de calendário.
 const AUTHORIZATION_RENEWAL_DAYS = 7;
 
+// B-SEG-RECORTE-PATIO F10a — o leitor de alcance efetivo (pessoa → filiais/pátios), injetado no serviço; sem ele a
+// operação falha fechada (503) antes de delegar ao repositório. O recorte legível soma a filial real dos pátios.
+export type ProviderVehicleScopeReader = UserAccessScopeReader & {
+  readEffectiveReachForTenant?(userId: string, tenantId: string): Promise<EffectiveUserAccessScope>;
+};
+
+type ProviderVehicleReach = { readonly scope: EffectiveUserAccessScope; readonly readable: ReadableBranchResourceScope };
+
 export class ProviderVehicleService {
-  // `now` é injetável: a situação da validade e a renovação medem o dia de negócio com ele.
+  // `now` é injetável: a situação da validade e a renovação medem o dia de negócio com ele. `scopeReader`/`yardBranches`
+  // também: o modo memória nasce com a organização inteira (não há concessão persistida), o Prisma com o leitor RLS.
   constructor(
     private readonly repository: ProviderVehicleRepository,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+    scopeReader?: ProviderVehicleScopeReader,
+    private readonly yardBranches?: YardBranchReader,
+  ) {
+    this.scopeReader = scopeReader ?? (repository instanceof InMemoryProviderVehicleRepository ? memoryOrganizationScopeReader : undefined);
+  }
+
+  private readonly scopeReader: ProviderVehicleScopeReader | undefined;
 
   /** O instante com que este serviço mede a validade (para os DTOs calcularem a situação no mesmo relógio). */
   currentTime(): Date {
@@ -52,6 +82,7 @@ export class ProviderVehicleService {
   }
 
   async list(actor: ProviderVehicleActorContext, query: RawRecord): Promise<ListProviderVehicleResult> {
+    const { scope, readable } = await this.resolveReach(actor);
     const input: ListProviderVehicleInput = {
       tenantId: actor.tenantId,
       actorUserId: actor.userId,
@@ -63,11 +94,14 @@ export class ProviderVehicleService {
       now: this.now(),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
+      actorReach: scope,
+      readable,
     };
     return this.repository.list(input);
   }
 
   async create(actor: ProviderVehicleActorContext, body: RawRecord): Promise<ProviderVehicle> {
+    const { scope, readable } = await this.resolveReach(actor);
     const plate = parsePlate(body.plate);
     const kind = parseKind(body.kind);
     const supplierId = parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId");
@@ -101,18 +135,17 @@ export class ProviderVehicleService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
       actorUserId: actor.userId,
+      actorReach: scope,
+      readable,
     });
   }
 
   async get(actor: ProviderVehicleActorContext, vehicleId: string): Promise<ProviderVehicle> {
-    const vehicle = await this.repository.findVisibleById({ tenantId: actor.tenantId, userId: actor.userId }, parseRequiredUuid(vehicleId, "vehicleId"));
-    if (!vehicle) {
-      throw new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "not_found", "Provider vehicle was not found.");
-    }
-    return vehicle;
+    return (await this.findReadable(actor, vehicleId)).vehicle;
   }
 
   async update(actor: ProviderVehicleActorContext, vehicleId: string, body: RawRecord): Promise<ProviderVehicle> {
+    const { scope, readable, vehicle: existing } = await this.findReadable(actor, vehicleId);
     const renew = parseRenewAuthorization(body);
     if (renew && hasAuthorizedUntilField(body)) {
       throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "renewal_conflicting_fields", "renewAuthorization cannot be combined with authorizedUntil.");
@@ -122,7 +155,6 @@ export class ProviderVehicleService {
     if (renew && presentExpectedUntil) {
       throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "renewal_conflicting_fields", "renewAuthorization cannot be combined with expectedAuthorizedUntil.");
     }
-    const existing = await this.get(actor, parseRequiredUuid(vehicleId, "vehicleId"));
     // Fornecedor e pátio já informados não podem ser retirados (nulo/vazio era ignorado com 200). O antigo que nunca
     // teve segue editável.
     const missing: string[] = [];
@@ -191,6 +223,8 @@ export class ProviderVehicleService {
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
       actorUserId: actor.userId,
+      actorReach: scope,
+      readable,
     };
 
     const updated = await this.repository.update(input);
@@ -204,8 +238,37 @@ export class ProviderVehicleService {
     }
     return updated;
   }
-}
 
+  // Detalhe por ator: o repositório confere a visibilidade do prestador E o recorte de filial, na mesma transação.
+  private async findReadable(
+    actor: ProviderVehicleActorContext,
+    vehicleId: string,
+  ): Promise<ProviderVehicleReach & { readonly vehicle: ProviderVehicle }> {
+    const reach = await this.resolveReach(actor);
+    const vehicle = await this.repository.findVisibleById(
+      { tenantId: actor.tenantId, userId: actor.userId },
+      parseRequiredUuid(vehicleId, "vehicleId"),
+      reach.scope,
+      reach.readable,
+    );
+    if (!vehicle) {
+      throw new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "not_found", "Provider vehicle was not found.");
+    }
+    return { ...reach, vehicle };
+  }
+
+  private async resolveReach(actor: ProviderVehicleActorContext): Promise<ProviderVehicleReach> {
+    if (!this.scopeReader) throw scopeReaderUnavailable();
+    const scope = this.scopeReader.readEffectiveReachForTenant
+      ? await this.scopeReader.readEffectiveReachForTenant(actor.userId, actor.tenantId)
+      : await resolveActorAccessScope(this.scopeReader, actor);
+    if (scope.organizationWide) {
+      return { scope, readable: { organizationWide: true, branchIds: new Set(), includesGlobal: true } };
+    }
+    if (!this.yardBranches) throw scopeReaderUnavailable();
+    return { scope, readable: await resolveReadableBranchResourceScope(scope, this.yardBranches, actor.tenantId) };
+  }
+}
 
 function isCleared(body: RawRecord, snake: string, camel: string): boolean {
   if (body[snake] === undefined && body[camel] === undefined) return false;
@@ -219,8 +282,29 @@ function parseTransporterChange(body: RawRecord): string | null | undefined {
   return parseRequiredUuid(value, "transporterPartyId");
 }
 
+function scopeReaderUnavailable(): ProviderVehicleError {
+  return new ProviderVehicleError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+}
+
+// Em memória não há concessão persistida: o leitor devolve ORGANIZATION de forma EXPLÍCITA (nunca por ausência).
+const memoryOrganizationScopeReader: ProviderVehicleScopeReader = {
+  listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+  readEffectiveReachForTenant: async () => ({
+    organizationWide: true,
+    branchIds: new Set<string>(),
+    yardIds: new Set<string>(),
+    teamIds: new Set<string>(),
+    authorityIds: new Set<string>(),
+  }),
+};
+
+export function buildPrismaProviderVehicleService(client: PrismaClient): ProviderVehicleService {
+  const scopeReader: ProviderVehicleScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F10a wire
+  return new ProviderVehicleService(new RlsPrismaProviderVehicleRepository(client), () => new Date(), scopeReader, new RlsYardBranchReader(client));
+}
+
 export function createMemoryProviderVehicleService(now?: () => Date): ProviderVehicleService {
-  return new ProviderVehicleService(new InMemoryProviderVehicleRepository(), now);
+  return new ProviderVehicleService(new InMemoryProviderVehicleRepository(), now, memoryOrganizationScopeReader);
 }
 let defaultServicePromise: Promise<ProviderVehicleService> | undefined = undefined;
 
@@ -229,7 +313,7 @@ export function createDefaultProviderVehicleService(): Promise<ProviderVehicleSe
     if (env.CORE_SAAS_PERSISTENCE === "prisma") {
       defaultServicePromise = createPrismaProviderVehicleService();
     } else {
-      defaultServicePromise = Promise.resolve(new ProviderVehicleService(new InMemoryProviderVehicleRepository()));
+      defaultServicePromise = Promise.resolve(createMemoryProviderVehicleService());
     }
   }
   return defaultServicePromise;
@@ -240,7 +324,6 @@ export function resetDefaultProviderVehicleService(): void {
 }
 
 async function createPrismaProviderVehicleService(): Promise<ProviderVehicleService> {
-  const { createPrismaProviderVehicleRepository } = await import("./provider-vehicle-prisma.repository.js");
-  const repository = await createPrismaProviderVehicleRepository();
-  return new ProviderVehicleService(repository);
+  const { prisma } = await import("../../database/prisma.js");
+  return buildPrismaProviderVehicleService(prisma);
 }

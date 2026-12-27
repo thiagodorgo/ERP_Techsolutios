@@ -73,7 +73,7 @@ test("[CA-06] fingerprint inclui viatura, litros, odômetro e descrição do dan
   const [report] = await sync([{
     clientActionId: "77777777-7777-4777-8777-000000000001",
     type: "expense_report.create",
-    payload: { periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "field", advanceAmount: 0 },
+    payload: { periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "field", cost_center: "Operacao", advanceAmount: 0 },
   }]);
   assert.equal(report?.status, "processed", JSON.stringify(report));
   const reportId = (report as unknown as { resultRef: string }).resultRef;

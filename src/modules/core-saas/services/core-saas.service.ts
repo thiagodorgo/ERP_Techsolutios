@@ -17,6 +17,7 @@ import {
   FINANCIAL_ADJUSTMENT_ACTIONS,
   financialAuditActorLabel,
   isFinancialCancellation,
+  type FinancialAuditFilters,
   type FinancialAuditQuery,
   type FinancialAuditPage,
   type AuditEvent,
@@ -766,16 +767,26 @@ export class CoreSaasRegistry {
     return this.store.listAuditEventsByTenant(tenantId);
   }
 
-  getFinancialAuditEvents(tenantId: string, query: FinancialAuditQuery): FinancialAuditPage {
+  listFinancialAuditActorIds(tenantId: string, filters: FinancialAuditFilters): readonly string[] {
+    return [...new Set(this.filterFinancialAuditEvents(tenantId, filters).map((event) => event.actor_user_id))];
+  }
+
+  private filterFinancialAuditEvents(tenantId: string, filters: FinancialAuditFilters): AuditEvent[] {
     assertTenantId(tenantId);
-    const rows = this.store.listAuditEventsByTenant(tenantId).filter((event) =>
+    return this.store.listAuditEventsByTenant(tenantId).filter((event) =>
       (FINANCIAL_ADJUSTMENT_ACTIONS.some((action) => action === event.action) || isFinancialCancellation(event)) &&
-      query.visibleActorIds.includes(event.actor_user_id) &&
-      (!query.action || event.action === query.action) &&
-      (!query.actorId || event.actor_user_id === query.actorId) &&
-      (!query.from || event.timestamp >= query.from) &&
-      (!query.to || event.timestamp <= query.to),
-    ).sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime() || b.id.localeCompare(a.id));
+      (!filters.action || event.action === filters.action) &&
+      (!filters.actorId || event.actor_user_id === filters.actorId) &&
+      (!filters.from || event.timestamp >= filters.from) &&
+      (!filters.to || event.timestamp <= filters.to),
+    );
+  }
+
+  getFinancialAuditEvents(tenantId: string, query: FinancialAuditQuery): FinancialAuditPage {
+    const visibleActors = new Set(query.visibleActorIds);
+    const rows = this.filterFinancialAuditEvents(tenantId, query)
+      .filter((event) => visibleActors.has(event.actor_user_id))
+      .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime() || b.id.localeCompare(a.id));
     return {
       total: rows.length,
       events: rows.slice(query.offset, query.offset + query.limit).map((event) => {

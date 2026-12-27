@@ -17,6 +17,8 @@ export type Tariff = {
   readonly tenantId: string;
   readonly priceTableId: string;
   readonly serviceCatalogId?: string;
+  readonly appliesToAllServices?: boolean;
+  readonly legacyAllServices?: boolean;
   readonly customerId?: string;
   readonly name?: string;
   readonly unitPrice: number;
@@ -36,6 +38,7 @@ export type Tariff = {
 
 export type ListTariffInput = {
   readonly tenantId: string;
+  readonly incomplete?: boolean;
   readonly priceTableId?: string;
   readonly isActive?: boolean;
   readonly search?: string;
@@ -75,6 +78,9 @@ export type UpdateTariffInput = Partial<
 > & {
   readonly tenantId: string;
   readonly tariffId: string;
+  readonly serviceCatalogId?: string | null;
+  readonly appliesToAllServices?: boolean;
+  readonly legacyAllServices?: boolean;
 };
 
 export class TariffError extends Error {

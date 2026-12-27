@@ -48,6 +48,9 @@
   "GET /api/v1/authority-removals/:callId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/authority-removals/:callId/handoff": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/authority-removals/:callId/options": {
     "classe": "NAO-ALCANCADA"
   },
@@ -561,6 +564,9 @@
   "GET /api/v1/legacy-archive/export": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/legacy-archive/media-counters": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/legacy-archive/records": {
     "classe": "NAO-ALCANCADA"
   },
@@ -940,6 +946,15 @@
   "GET /api/v1/reference-documents/:documentId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/reports/billing": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/billing/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/billing/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/reports/cash-flow-projection": {
     "classe": "NAO-ALCANCADA"
   },
@@ -954,6 +969,9 @@
   },
   "GET /api/v1/reports/notification-edicts": {
     "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/notification-edicts/monthly": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/reports/notification-edicts/print": {
     "classe": "NAO-ALCANCADA"
@@ -1070,6 +1088,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/tenant/checklists/:checklistId": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/tenant/checklists/applicability": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/tenant/checklists/templates": {

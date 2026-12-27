@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cadsem-aplicabilidade-rotas-db.test.ts",
+  "destination": "postgres",
+  "reason": "Prova em PostgreSQL com sessão real: publicação e aplicabilidade na mesma transação, rotas da regra e recorte por pátio."
+}

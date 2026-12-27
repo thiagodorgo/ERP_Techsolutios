@@ -11,6 +11,7 @@ import test from "node:test";
 // hoje (snake_case, `service-quotes.service.ts:111-121`), [P1] e [P1-pino] recebem `422 destination_required`.
 
 import { buildServiceQuoteApproveBody } from "../frontend/src/modules/registry/service-quotes/service-quote-approve.model.js";
+import { exigenciasDoServico } from "./helpers/service-requirements.js";
 import {
   createMemoryServiceQuoteService,
   resetServiceQuoteRuntimeForTests,
@@ -56,10 +57,10 @@ function setup() {
 
 // Serviço de reboque: o catálogo marca `requires_destination: true` (a OS só nasce com destino real).
 async function seedTowService(ctx: ServiceQuoteActorContext): Promise<string> {
-  const created = await createMemoryServiceCatalogService().create(ctx, {
+  const created = await createMemoryServiceCatalogService().create(ctx, exigenciasDoServico({
     name: `Reboque ${randomUUID()}`,
     requires_destination: true,
-  });
+  }));
   assert.equal(created.requiresDestination, true, "o serviço semeado exige destino");
   return created.id;
 }

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M02-15b-fix-legacy-m02-media-counters",
+  "reason": "Inclui no rateio de uso a tabela tenant-scoped com FORCE RLS criada pelo B-LEG-M02-15b-fix (PR-2): contadores declarado × achado do legado M02.",
+  "decisionRef": "prisma/migrations/20261230000000_legacy_m02_media_counters/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "legacy_m02_media_counters" }
+  ]
+}

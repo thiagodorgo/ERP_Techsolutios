@@ -95,9 +95,11 @@ test("tariffs valida obrigatórios (tabela/valor/origem), 2 casas decimais, vig�
   assert.ok(validateTariff({ priceTableId: "pt-1", unitPrice: 1.239, origin: "X" }).some((e) => e.field === "unitPrice"));
 
   // Payload mínimo válido (tabela + valor 0 permitido + origem).
-  assert.equal(validateTariff({ priceTableId: "pt-1", unitPrice: 0, origin: "Cortesia" }).length, 0);
+  const complete = { billingMode: "UNIT", validFrom: "2026-01-01", appliesToAllServices: true } as const;
+  assert.equal(validateTariff({ ...complete, priceTableId: "pt-1", unitPrice: 0, origin: "Cortesia" }).length, 0);
+  assert.equal(validateTariff({ priceTableId: "pt-1", unitPrice: 0, origin: "Cortesia" }).length, 3);
   // Moeda de 3 letras válida; opcionais preenchidos.
-  assert.equal(validateTariff({ priceTableId: "pt-1", unitPrice: 99.9, origin: "Contrato", currency: "usd", rule: "Fim de semana" }).length, 0);
+  assert.equal(validateTariff({ ...complete, priceTableId: "pt-1", unitPrice: 99.9, origin: "Contrato", currency: "usd", rule: "Fim de semana" }).length, 0);
 
   const base = {
     priceTableId: "pt-1",

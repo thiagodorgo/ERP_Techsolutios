@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowRight, Ban, ChevronDown, Gauge, MapPin, Pencil, PowerOff, Truck, Unlock } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../../components/patterns";
@@ -78,9 +78,9 @@ function applyTarget(rows: readonly YardRow[], target: Target | null): YardRow[]
   return [...rows];
 }
 
-export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, missingFiscalError = false, onRetryMissingFiscal, missingOnly, onToggleMissingOnly, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
+export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, missingFiscalError = false, onRetryMissingFiscal, missingOnly, onToggleMissingOnly, completing = null, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
   const navigate = useNavigate();
-  const rows = useMemo(() => buildYardRows(missingOnly ? missingFiscalItems : items, summary), [items, missingFiscalItems, missingOnly, summary]);
+  const rows = useMemo(() => buildYardRows(completing?.items ?? (missingOnly ? missingFiscalItems : items), summary), [completing, items, missingFiscalItems, missingOnly, summary]);
   const totals = useMemo(() => networkTotals(summary), [summary]);
   const kpis = useMemo(() => computeYardKpis(items, missingFiscalTotal), [items, missingFiscalTotal]);
   const hasOccupancy = totals.total > 0;
@@ -89,6 +89,11 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
 
   const [tab, setTab] = useState<BandTab>("todos");
   const [target, setTarget] = useState<Target | null>(null);
+  // Ligar "Falta completar" solta o bloco escolhido: um filtro por vez, e o chip mostra o que vale.
+  const completingOn = completing !== null;
+  useEffect(() => {
+    if (completingOn) setTarget(null);
+  }, [completingOn]);
   const tabs = hasOccupancy ? BAND_TABS : SITUATION_TABS;
   const effectiveTab = tabs.some((item) => item.value === tab) ? tab : "todos";
 
@@ -103,6 +108,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
       list.setOpenId(null);
       return;
     }
+    completing?.onClear();
     // V8/achado 6 — trocar de bloco limpa o filtro fiscal: um bloco filtra por vez, e o chip mostra o que vale.
     if (missingOnly) onToggleMissingOnly();
     setTarget((current) => (current === next ? null : next));
@@ -256,7 +262,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
             )}
           </span>
         </div>
-        <ActiveFilterChip label={target ? TARGET_LABEL[target] : missingOnly ? TARGET_LABEL["sem-dado-fiscal"] : null} onClear={() => (target ? setTarget(null) : onToggleMissingOnly())} />
+        <ActiveFilterChip label={completing ? "Falta completar" : target ? TARGET_LABEL[target] : missingOnly ? TARGET_LABEL["sem-dado-fiscal"] : null} onClear={completing ? completing.onClear : () => (target ? setTarget(null) : onToggleMissingOnly())} />
 
         <table className="pat-ab-table">
           <colgroup>

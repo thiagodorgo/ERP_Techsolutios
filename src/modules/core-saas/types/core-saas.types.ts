@@ -61,13 +61,16 @@ export type AuditEvent = {
   readonly metadata?: Readonly<Record<string, unknown>>;
 };
 
-export type FinancialAuditQuery = {
-  /** Autores que quem lê enxerga; obrigatório para ninguém chamar sem recorte. */
-  readonly visibleActorIds: readonly string[];
+export type FinancialAuditFilters = {
   readonly action?: string;
   readonly actorId?: string;
   readonly from?: Date;
   readonly to?: Date;
+};
+
+export type FinancialAuditQuery = FinancialAuditFilters & {
+  /** Autores que quem lê enxerga; obrigatório para ninguém chamar sem recorte. */
+  readonly visibleActorIds: readonly string[];
   readonly limit: number;
   readonly offset: number;
 };

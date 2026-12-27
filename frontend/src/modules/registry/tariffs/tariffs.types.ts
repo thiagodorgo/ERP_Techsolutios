@@ -4,11 +4,17 @@
 
 // Situação de cadastro da tarifa (isActive) — FEMININO ("Ativa"/"Inativa"), mesmo vocabulário
 // da dense-list ("all"/"active"/"inactive"). O backend também expõe um `status` textual opaco.
+export type TariffBillingMode = "DAILY" | "UNIT" | "DISTANCE" | "HOURLY" | "AMOUNT";
+
 export type TariffItem = {
   readonly id: string;
   readonly name: string | null;
   readonly priceTableId: string;
   readonly serviceCatalogId: string | null;
+  // Escopo explícito. legacyAllServices = tarifa antiga sem serviço, ainda sem escolha.
+  readonly appliesToAllServices?: boolean;
+  readonly legacyAllServices?: boolean;
+  readonly billingMode?: TariffBillingMode | null;
   readonly customerId: string | null;
   readonly unitPrice: number;
   readonly currency: string;
@@ -56,13 +62,15 @@ export type TariffsApiContext = {
   readonly permissions?: string[];
 };
 
-// Criação — priceTableId, unitPrice e origin são obrigatórios; demais opcionais.
+// Criação — tabela, valor, origem, modalidade, início da vigência e escopo (um serviço ou todos) são obrigatórios.
 export type TariffCreatePayload = {
   readonly priceTableId: string;
   readonly unitPrice: number;
   readonly origin: string;
   readonly name?: string;
   readonly serviceCatalogId?: string;
+  readonly appliesToAllServices?: boolean;
+  readonly billingMode?: TariffBillingMode;
   readonly customerId?: string;
   readonly currency?: string;
   readonly rule?: string;

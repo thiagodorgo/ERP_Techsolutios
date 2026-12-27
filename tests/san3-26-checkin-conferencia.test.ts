@@ -119,10 +119,18 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     async catalogo(serviceType) {
       const existente = catalogos.get(serviceType);
       if (existente) return existente;
+      // F15 — a rota só cria serviço completo; o sem tipo é cadastro antigo e nasce direto no repositório.
+      if (!serviceType) {
+        const antigo = await serviceCatalog.getMemoryServiceCatalogRepositoryForTests().create({
+          tenantId: tenantA.id, name: `Serviço sem tipo ${randomUUID().slice(0, 4)}`, requiresDestination: false, status: "active", isActive: true,
+        });
+        catalogos.set(serviceType, antigo.id);
+        return antigo.id;
+      }
       const criado = await req("/api/v1/service-catalog", {
         method: "POST",
         headers: hAdmin,
-        body: { name: `Serviço ${serviceType || "sem tipo"} ${randomUUID().slice(0, 4)}`, service_type: serviceType, requires_destination: false },
+        body: { name: `Serviço ${serviceType} ${randomUUID().slice(0, 4)}`, service_type: serviceType, requires_destination: false, category: "assistance", pricing_mode: "on_estimate", is_vehicle_service: false },
       });
       assert.equal(criado.status, 201, JSON.stringify(criado.body));
       const id = criado.body.data.id as string;

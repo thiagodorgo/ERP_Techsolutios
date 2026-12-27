@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
-import { listFinancialAccounts } from "../../finance/accounts/financial-accounts.service";
+import { adaptFinancialAccountsResponse } from "../../finance/accounts/financial-accounts.adapter";
 import { adaptBranchesResponse } from "../../registry/branches/branches.adapter";
 import { listPoisFromApi } from "../../registry/pois/pois.service";
 import type { YardsApiContext } from "./yards.types";
@@ -11,7 +11,7 @@ import type { YardsApiContext } from "./yards.types";
 // pontos de interesse) e o caixa é uma conta financeira. Reusa os serviços que já existem nos módulos donos; sem
 // permissão ou com falha, a lista vem vazia (os serviços devolvem `fallback`) e a tela mostra só o que sabe.
 
-export type YardLinkOption = { readonly id: string; readonly label: string };
+export type YardLinkOption = { readonly id: string; readonly label: string; readonly active?: boolean };
 
 // B-PATIO-FILIAL-OBRIGATORIA — a filial do pátio: só filiais ATIVAS do tipo Filial (nem setor, nem UOP). O serviço de
 // filiais da tela de cadastro não filtra por tipo, então a consulta é montada aqui, com o mesmo adaptador dele.
@@ -27,11 +27,25 @@ export type YardLinkOptions = {
   readonly branches: readonly YardLinkOption[];
   readonly branchesStatus: YardBranchOptionsStatus;
   readonly reloadBranches: () => void;
+  readonly financialAccountsStatus: YardBranchOptionsStatus;
+  readonly reloadFinancialAccounts: () => void;
 };
 
-type LinkState = Omit<YardLinkOptions, "reloadBranches">;
+type LinkState = Omit<YardLinkOptions, "reloadBranches" | "reloadFinancialAccounts">;
 
-const EMPTY: LinkState = { policeStations: [], financialAccounts: [], loading: false, branches: [], branchesStatus: "ready" };
+const EMPTY: LinkState = { policeStations: [], financialAccounts: [], loading: false, branches: [], branchesStatus: "ready", financialAccountsStatus: "ready" };
+
+// B-CADSEM (F16) — a conta virou obrigatória: falha e falta de acesso precisam ser ditas, não viram lista vazia.
+async function loadAccountOptions(context: YardsApiContext): Promise<{ items: YardLinkOption[]; status: YardBranchOptionsStatus }> {
+  if (isMockMode()) return { items: [], status: "ready" };
+  try {
+    const data = adaptFinancialAccountsResponse(await apiRequest<unknown>("/financial-accounts?limit=100", context), "api");
+    const items = data.items.map((account) => ({ id: account.id, label: account.bankName ? `${account.name} · ${account.bankName}` : account.name, active: account.active }));
+    return { items, status: "ready" };
+  } catch (error) {
+    return { items: [], status: error instanceof ApiError && error.status === 403 ? "forbidden" : "error" };
+  }
+}
 
 async function loadBranchOptions(context: YardsApiContext): Promise<{ items: YardLinkOption[]; status: YardBranchOptionsStatus }> {
   // D-007: modo mock não fabrica filial (lista vazia honesta).
@@ -46,7 +60,9 @@ async function loadBranchOptions(context: YardsApiContext): Promise<{ items: Yar
 }
 
 export function useYardLinkOptions(context: YardsApiContext, enabled: boolean): YardLinkOptions {
-  const [state, setState] = useState<LinkState>({ ...EMPTY, loading: enabled, branchesStatus: enabled ? "loading" : "ready" });
+  const [state, setState] = useState<LinkState>({ ...EMPTY, loading: enabled, branchesStatus: enabled ? "loading" : "ready", financialAccountsStatus: enabled ? "loading" : "ready" });
+  const [accountsAttempt, setAccountsAttempt] = useState(0);
+  const reloadFinancialAccounts = useCallback(() => setAccountsAttempt((attempt) => attempt + 1), []);
   const [branchesAttempt, setBranchesAttempt] = useState(0);
   const reloadBranches = useCallback(() => setBranchesAttempt((attempt) => attempt + 1), []);
 
@@ -57,17 +73,12 @@ export function useYardLinkOptions(context: YardsApiContext, enabled: boolean): 
     }
     let alive = true;
     setState((current) => ({ ...current, loading: true }));
-    void Promise.all([listPoisFromApi(context, { isActive: "all", limit: 100 }).catch(() => null), listFinancialAccounts(context).catch(() => null)]).then(
-      ([pois, accounts]) => {
+    void listPoisFromApi(context, { isActive: "all", limit: 100 })
+      .catch(() => null)
+      .then((pois) => {
         if (!alive) return;
-        setState((current) => ({
-          ...current,
-          policeStations: (pois?.items ?? []).map((poi) => ({ id: poi.id, label: poi.name })),
-          financialAccounts: (accounts?.items ?? []).map((account) => ({ id: account.id, label: account.bankName ? `${account.name} · ${account.bankName}` : account.name })),
-          loading: false,
-        }));
-      },
-    );
+        setState((current) => ({ ...current, policeStations: (pois?.items ?? []).map((poi) => ({ id: poi.id, label: poi.name })), loading: false }));
+      });
     return () => {
       alive = false;
     };
@@ -86,7 +97,20 @@ export function useYardLinkOptions(context: YardsApiContext, enabled: boolean): 
     };
   }, [context, enabled, branchesAttempt]);
 
-  return { ...state, reloadBranches };
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    setState((current) => ({ ...current, financialAccountsStatus: "loading" }));
+    void loadAccountOptions(context).then(({ items, status }) => {
+      if (!alive) return;
+      setState((current) => ({ ...current, financialAccounts: items, financialAccountsStatus: status }));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [context, enabled, accountsAttempt]);
+
+  return { ...state, reloadBranches, reloadFinancialAccounts };
 }
 
 /** Nome legível de um vínculo; sem a opção carregada (sem acesso ao cadastro dono), diz só que há vínculo. */
