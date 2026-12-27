@@ -86,7 +86,7 @@ function readAside(key: string): readonly SentSettlement[] {
   return Array.isArray(list) ? list.map(parseSent).filter((sent): sent is SentSettlement => sent !== null) : [];
 }
 
-function withDeadline<T>(work: Promise<T>): Promise<T> {
+export function withDeadline<T>(work: Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = globalThis.setTimeout(() => reject(new Error("sem resposta no prazo")), SEND_TIMEOUT_MS);
     work.then(resolve, reject).finally(() => globalThis.clearTimeout(timer));

@@ -9,6 +9,7 @@ import {
   adaptSettlementPreview,
   adaptSettlementReceipt,
   adaptSettlementReceiptList,
+  adaptSettlementReversal,
   adaptSettleResult,
   ReceiptContractError,
   releaseActionErrorMessage,
@@ -29,6 +30,7 @@ import type {
   SettlementPreview,
   SettlementReceipt,
   SettlementReceiptListItem,
+  SettlementReversal,
   SettleResult,
   TransportInput,
   UndoApprovalInput,
@@ -335,6 +337,18 @@ export async function getSettlementReceipt(context: ReleaseApiContext, processId
     // Recibo de outro ato é documento errado com cara de certo.
     if (receipt.id !== receiptId) throw new ReceiptContractError();
     return receipt;
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// B-LEG-M03-08c — POST …/reverse (`charging:reverse_settlement` + `screen:impound_settlement`). Repetir o mesmo corpo é
+// seguro: o servidor devolve o estorno já gravado.
+export async function reverseSettlement(context: ReleaseApiContext, processId: string, receiptId: string, body: { readonly client_action_id: string; readonly reason: string }): Promise<SettlementReversal> {
+  try {
+    const reversal = adaptSettlementReversal(await apiRequest<unknown>(`${receiptPath(processId, receiptId)}/reverse`, { ...context, method: "POST", body }));
+    if (reversal.settlementId !== receiptId) throw new ReceiptContractError();
+    return reversal;
   } catch (error) {
     rethrow(error);
   }

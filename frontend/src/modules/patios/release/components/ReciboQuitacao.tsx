@@ -1,4 +1,4 @@
-import { Printer } from "lucide-react";
+import { Printer, Undo2 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -8,8 +8,9 @@ import { formatDocumentBr, formatPhoneBr } from "../../../../lib/mascaras-br";
 import { formatMoney, formatRefDate } from "../../charges/charges.adapter";
 import { formatReceiptInstant, receiptMethodLabel } from "../release.adapter";
 import { fetchSettlementReceiptLogoUrl, getSettlementReceipt, ReleaseActionError } from "../release.service";
-import type { ReleaseApiContext, SettlementReceipt, SettlementReceiptLine } from "../release.types";
+import type { ReleaseApiContext, SettlementReceipt, SettlementReceiptLine, SettlementReversalPlace } from "../release.types";
 import { valorPorExtenso } from "../valor-por-extenso";
+import { EstornarQuitacaoDialog } from "./EstornarQuitacaoDialog";
 
 // B-LEG-M03-04c — o recibo de quitação: a folha no molde do sistema antigo (`imprReciboPagto`, D-DONO-1612-RECIBO-QUITACAO-
 // APROVADO; referência em docs/claude-code-handoff/screen-refs/recibo-quitacao.reference.html) e a janela que a abre, imprime
@@ -26,6 +27,7 @@ const RECEIPT_CSS = `
 .recibo-lado dt { font-size: var(--text-xs); font-weight: 700; color: var(--text-secondary); }
 .recibo-lado dd { margin: 0; font-size: var(--text-sm); color: var(--text-primary); overflow-wrap: anywhere; }
 .recibo-lado dd.recibo-lado__valor { font-size: 1.5rem; font-weight: 800; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.recibo-lado__nota { margin: 0; padding-top: var(--space-8); border-top: 1px solid var(--border-subtle); font-size: var(--text-sm); color: var(--text-secondary); }
 .recibo-folha { box-sizing: border-box; width: 210mm; min-height: 297mm; margin: 0 auto; padding: 15pt 20pt 22pt; background: var(--impresso-fundo); color: var(--impresso-texto); font-family: Arial, Helvetica, sans-serif; font-size: 8pt; line-height: 1.2; box-shadow: var(--shadow-overlay); -webkit-box-decoration-break: clone; box-decoration-break: clone; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .recibo-folha * { box-sizing: border-box; }
 :where(.recibo-folha) p { margin: 0; }
@@ -279,22 +281,38 @@ async function loadReceiptLogo({ context, processId }: LogoRequest, receiptId: s
   }
 }
 
+/** Quem abre o recibo diz se esta pessoa pode estornar (as duas chaves) e onde o veículo está. Sem isto, nada aparece. */
+export type ReceiptReversal = {
+  readonly place: SettlementReversalPlace;
+  /** Relê o que depende do recibo. `reversed` falso: o envio ficou sem resposta e não se sabe se valeu. */
+  readonly onChanged: (reversed: boolean) => void;
+};
+
+/** O que aconteceu com o estorno nesta janela. `rereadFailed` nunca quer dizer que o estorno falhou. */
+type ReversalOutcome = { readonly kind: "done"; readonly rereadFailed: boolean } | { readonly kind: "already" };
+
 /** Janela do recibo: abre por id, de qualquer tela. A releitura só acontece quando muda o recibo ou a pessoa pede. */
 export function ReciboQuitacao({
   processId,
   receiptId,
   context,
+  reversal,
   onClose,
 }: {
   readonly processId: string;
   readonly receiptId: string;
   readonly context: ReleaseApiContext;
+  readonly reversal?: ReceiptReversal;
   readonly onClose: () => void;
 }) {
   // O contexto da tela pode nascer de novo a cada desenho; a leitura usa o do momento em que a janela abriu.
   const [request] = useState<LogoRequest>(() => ({ context, processId }));
   const [load, setLoad] = useState<ReceiptLoad>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [reversing, setReversing] = useState(false);
+  const [outcome, setOutcome] = useState<ReversalOutcome | null>(null);
+  const reversingRef = useRef(reversing);
+  reversingRef.current = reversing;
   const rootRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -320,7 +338,7 @@ export function ReciboQuitacao({
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const onKey = (event: Event) => {
-      if ((event as KeyboardEvent).key === "Escape") closeRef.current();
+      if ((event as KeyboardEvent).key === "Escape" && !reversingRef.current) closeRef.current(); // a janela de cima trata o Esc dela
     };
     window.addEventListener("keydown", onKey);
     rootRef.current?.querySelector<HTMLElement>("button")?.focus();
@@ -330,15 +348,72 @@ export function ReciboQuitacao({
     };
   }, []);
 
+  // De volta da janela do estorno, o foco vai para a janela do recibo, que nasceu de novo.
+  const wasReversing = useRef(false);
+  useEffect(() => {
+    if (wasReversing.current && !reversing) rootRef.current?.querySelector<HTMLElement>("button")?.focus();
+    wasReversing.current = reversing;
+  }, [reversing]);
+
+  // O estorno já valeu: a marca vem da resposta dele, e reler só confirma. Falhar a releitura não desfaz nada.
+  function rereadReversed(reversedAt: string): void {
+    getSettlementReceipt(request.context, request.processId, receiptId).then(
+      (fresh) => {
+        setLoad({ status: "ready", receipt: { ...fresh, reversedAt: fresh.reversedAt ?? reversedAt } });
+        setOutcome({ kind: "done", rereadFailed: false });
+      },
+      () => setOutcome({ kind: "done", rereadFailed: true }), // REREAD_IS_NOT_THE_ACT
+    );
+  }
+  function handleReversed(reversedAt: string): void {
+    setReversing(false);
+    setOutcome({ kind: "done", rereadFailed: false });
+    setLoad((current) => (current.status === "ready" ? { status: "ready", receipt: { ...current.receipt, reversedAt } } : current));
+    rereadReversed(reversedAt);
+    reversal?.onChanged(true);
+  }
+  // Já estornada por outra pessoa, ou envio sem resposta: o recibo sai da tela até ser lido de novo, para não valer sem prova.
+  function rereadFromScratch(alreadyReversed: boolean): void {
+    setReversing(false);
+    if (alreadyReversed) setOutcome({ kind: "already" });
+    setLoad({ status: "loading" });
+    setAttempt((current) => current + 1);
+    reversal?.onChanged(alreadyReversed);
+  }
+
   const receipt = load.status === "ready" ? load.receipt : null;
   const logo = useDecodedLogo(request, receipt?.letterhead?.logoAvailable ? receiptId : null, loadReceiptLogo);
   // Imprimir antes de o logotipo chegar faria o papel sair sem ele.
   const printReady = receipt !== null && logo.status !== "loading";
 
+  if (reversing && receipt) {
+    return createPortal(
+      <EstornarQuitacaoDialog
+        key={receipt.id}
+        processId={processId}
+        receipt={receipt}
+        context={context}
+        onReversed={handleReversed}
+        onAlreadyReversed={() => rereadFromScratch(true)}
+        onUnconfirmedClose={() => rereadFromScratch(false)}
+        onPlaceChanged={() => reversal?.onChanged(false)}
+        onClose={() => setReversing(false)}
+      />,
+      document.body,
+    );
+  }
+
   return createPortal(
     <div data-recibo-janela="" ref={rootRef}>
       <style>{RECEIPT_CSS}</style>
       <Modal title="Recibo de quitação" open size="lg" onClose={onClose}>
+        {outcome?.kind === "already" ? (
+          <div role="status" className="recibo-fora">
+            <Alert title="Esta quitação já foi estornada" tone="info">
+              O estorno foi registrado antes do seu envio.
+            </Alert>
+          </div>
+        ) : null}
         {load.status === "loading" ? (
           <div role="status" aria-label="Carregando o recibo">
             <Skeleton lines={8} />
@@ -370,6 +445,21 @@ export function ReciboQuitacao({
               <ReciboFolha receipt={receipt} logoUrl={logo.status === "ready" ? logo.logoUrl : null} />
             </div>
             <aside className="recibo-lado">
+              {outcome?.kind === "done" ? (
+                <div role="status">
+                  <Alert title="Quitação estornada" tone="info">
+                    As cobranças voltaram a ficar em aberto.
+                  </Alert>
+                </div>
+              ) : null}
+              {outcome?.kind === "done" && outcome.rereadFailed && receipt.reversedAt ? (
+                <Alert title="Releitura pendente" tone="warning">
+                  A quitação foi estornada. Só não foi possível reler o recibo.{" "}
+                  <Button type="button" size="sm" variant="secondary" onClick={() => rereadReversed(receipt.reversedAt ?? "")}>
+                    Tentar de novo
+                  </Button>
+                </Alert>
+              ) : null}
               {receipt.reversedAt ? (
                 <Alert title="Recibo estornado" tone="warning">
                   Não vale mais como comprovante de pagamento.
@@ -389,12 +479,25 @@ export function ReciboQuitacao({
                   O recibo sai sem ele.
                 </Alert>
               ) : null}
+              {reversal && !receipt.reversedAt ? <ReversalAction place={reversal.place} paidOnline={receipt.paidOnline} onStart={() => setReversing(true)} /> : null}
             </aside>
           </div>
         ) : null}
       </Modal>
     </div>,
     document.body,
+  );
+}
+
+/** O botão do estorno, ou por que ele não está ali. */
+function ReversalAction({ place, paidOnline, onStart }: { readonly place: SettlementReversalPlace; readonly paidOnline: boolean; readonly onStart: () => void }) {
+  if (paidOnline) return <p className="recibo-lado__nota">Este valor foi pago pela internet. A devolução é feita pela cobrança on-line, não por aqui.</p>;
+  if (place === "left") return <p className="recibo-lado__nota">Este veículo já saiu do pátio. Por aqui, ainda não é possível estornar a quitação depois da saída.</p>;
+  if (place === "blocked") return <p className="recibo-lado__nota">Na situação atual deste processo, a quitação não pode ser estornada por aqui.</p>;
+  return (
+    <Button type="button" variant="secondary" onClick={onStart} aria-haspopup="dialog">
+      <Undo2 size={16} aria-hidden /> Estornar quitação
+    </Button>
   );
 }
 
