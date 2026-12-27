@@ -183,6 +183,7 @@ export type ProjectLegacyM09FoundationInput = {
 export type LegacyM09FoundationCounters = {
   readonly archived: number;
   readonly held: number;
+  readonly callsHeldWithoutYard: number;
   readonly units: number;
   readonly providerVehicles: number;
   readonly authorizations: number;

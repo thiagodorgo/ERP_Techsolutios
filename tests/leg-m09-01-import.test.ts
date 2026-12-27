@@ -225,6 +225,7 @@ test("E1 caminho feliz: contadores fecham e nada vai à espera", async () => {
   assert.deepEqual(result, {
     archived: 8,
     held: 0,
+    callsHeldWithoutYard: 0,
     units: 3,
     providerVehicles: 2,
     authorizations: 1,
@@ -494,4 +495,55 @@ test("E14 credencial de unidade SEM pátio ativo fica em espera; com pátio ativ
   const result2 = await applyLegacyM09Foundation(input2);
   assert.equal(result2.credentials, 1);
   assert.equal(target2.credentials.values().next().value?.status, "SUSPENDED");
+});
+test("contador distingue duas esperas por pátio de uma por motorista", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  const row = input.atendimentoRows[0]!;
+  input.atendimentoRows = [
+    { ...row, at_id: 101, at_autoridade: 0 },
+    { ...row, at_id: 102, at_autoridade: 0 },
+    { ...row, at_id: 103, at_autoridade: 0, at_motorista: 999 },
+  ];
+  const result = await applyLegacyM09Foundation(input);
+  assert.equal(result.held, 3);
+  assert.equal(result.callsHeldWithoutYard, 2);
+});
+
+test("pátio inativo retém aberta, admite encerrada e preserva OS mapeada", async () => {
+  const target = new MemoryTarget();
+  const input = baseInput(target);
+  input.autoridadeRows = [];
+  target.seedMap("autoridades", "8", "AuthorityCredential", "credential-8");
+  target.seedMap("autoridades", "8", "AuthorityUnit", "unit-delegacias-7");
+  target.unitYards.set("unit-delegacias-7", { id: "yard-4", active: false });
+  target.seedMap("atendimento", "203", "WorkOrder", "existing-203");
+  const row = input.atendimentoRows[0]!;
+  input.atendimentoRows = [
+    { ...row, at_id: 201 },
+    { ...row, at_id: 202, at_aberto: "N", at_em_atendimento: "N" },
+    { ...row, at_id: 203 },
+  ];
+  const result = await applyLegacyM09Foundation(input);
+  assert.equal(result.held, 1);
+  assert.equal(result.callsHeldWithoutYard, 1);
+  assert.equal(result.removalCalls, 2);
+  assert.equal(await target.resolveMap("atendimento", "203", "WorkOrder"), "existing-203");
+});
+
+test("esperas por autoridade, motorista, data e filial não contam como falta de pátio", async () => {
+  const cases = [
+    { at_autoridade: 999 },
+    { at_motorista: 999 },
+    { at_data: "2026-02-31" },
+    { at_empresa: 999 },
+  ];
+  for (const fields of cases) {
+    const target = new MemoryTarget();
+    const input = baseInput(target);
+    input.atendimentoRows = [{ ...input.atendimentoRows[0]!, ...fields }];
+    const result = await applyLegacyM09Foundation(input);
+    assert.equal(result.held, fields.at_data ? 2 : 1, JSON.stringify(fields));
+    assert.equal(result.callsHeldWithoutYard, 0, JSON.stringify(fields));
+  }
 });
