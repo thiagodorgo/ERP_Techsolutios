@@ -9890,7 +9890,10 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .cx-veiculo__nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-veiculo .pat-pill { flex-shrink: 0; }
 .cx-negativo { color: var(--color-status-danger); }
-.cx-acoes__porque { flex-basis: 100%; font-size: 12px; text-align: right; color: var(--text-secondary); }
+.cx-pagina .pat-page-header__actions { max-width: 100%; }
+@media (max-width: 1000px) { .cx-pagina .pat-page-header__actions { gap: var(--space-6); } }
+/* Linha propria, sem alargar a fileira de botoes. */
+.cx-acoes__porque { flex: none; width: 0; min-width: 100%; font-size: 12px; text-align: right; color: var(--text-secondary); }
 .cx-espera__titulo { margin: 0; }
 .cx-limite { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-10); font-size: 12px; color: var(--text-secondary); }
 .cx-limite b { color: var(--text-strong); font-variant-numeric: tabular-nums; }
