@@ -166,7 +166,7 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
       </div>
 
       {open?.kind === "recipient" ? <PayoutRecipientModal {...windowProps} /> : null}
-      {open?.kind === "account" ? <PayoutAccountModal {...windowProps} recipient={open.recipient} /> : null}
+      {open?.kind === "account" ? <PayoutAccountModal key={open.recipient.id} {...windowProps} recipient={open.recipient} /> : null}
       {open?.kind === "rule" ? <PayoutRuleModal {...windowProps} recipients={eligible} everyone={recipients} onStale={() => void reload()} /> : null}
     </Card>
   );
