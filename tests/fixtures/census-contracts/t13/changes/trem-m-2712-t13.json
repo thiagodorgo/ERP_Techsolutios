@@ -38,6 +38,161 @@
       "kind": "add",
       "key": "L2\tsrc/modules/fiscal/fiscal-document-prisma.repository.ts\tnew PrismaProcessPartyRoleRepository(tx)\tPARAMETRO(tx)\t×1",
       "reason": "FISCUNIAO: confere pátio e organização na leitura ou reserva da emissão fiscal por cobrança. Autorização de 09:47."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.document-prisma.repository.ts\t-.assertEntryScope\texecutor\tRAW-SQL($queryRawUnsafe)\timpound_processes\tPARAMETRO(executor)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.document-prisma.repository.ts\t-.prismaTransactionForwarders\texecutor\tRAW-SQL($queryRawUnsafe)\timpound_processes\tPARAMETRO(executor)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.document-prisma.repository.ts\t-.prismaTransactionForwarders\texecutor.intakeInspectionVersion\tintakeInspectionVersion.create\timpound_intake_inspection_versions\tPARAMETRO(executor)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.document-prisma.repository.ts\t-.prismaTransactionForwarders\texecutor.user\tuser.findFirstOrThrow\tusers\tPARAMETRO(executor)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/checklists/checklist-prisma.repository.ts\tnew PrismaChecklistApplicabilityRepository(this.clientasunknownasPrismaTypes.Transa)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "M02-12: construtor existente rastreado pelo executor do termo na mesma transação; mudança de atribuição autorizada às 09:51."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "M02-12: construtor existente rastreado pelo executor do termo na mesma transação; mudança de atribuição autorizada às 09:51."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×2",
+      "reason": "M02-12: construtor existente rastreado pelo executor do termo na mesma transação; mudança de atribuição autorizada às 09:51."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound.presentation-prisma.repository.ts:new PrismaImpoundRepository(this.client) INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx)))\t×1",
+      "reason": "M02-12: construtor existente rastreado pelo executor do termo na mesma transação; mudança de atribuição autorizada às 09:51."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaAttachmentRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaBranchRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaChecklistRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaImpoundRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaYardRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.presentation-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×3",
+      "reason": "M02-12: construtor existente rastreado pelo executor do termo na mesma transação; mudança de atribuição autorizada às 09:51."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/parties/process-document.service.ts\tnew PrismaBranchRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/parties/process-document.service.ts\tnew PrismaImpoundRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/parties/process-document.service.ts\tnew PrismaPartyRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/parties/process-document.service.ts\tnew PrismaProcessDocumentPrintRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/parties/process-document.service.ts\tnew PrismaReleaseRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/parties/process-document.service.ts\tnew PrismaVehicleTypeRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/parties/process-document.service.ts\tnew PrismaYardRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "M02-12: acesso pelo executor da organização na versão de vistoria ou no registro da impressão, autorizado às 07:55."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaChecklistRepository(this.clientasunknownasConstructorParamet)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "M02-12: construtor existente rastreado pelo executor do termo na mesma transação; mudança de atribuição autorizada às 09:51."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaImpoundRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "M02-12: construtor existente rastreado pelo executor do termo na mesma transação; mudança de atribuição autorizada às 09:51."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaPresentationRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "M02-12: construtor existente rastreado pelo executor do termo na mesma transação; mudança de atribuição autorizada às 09:51."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaProcessPartyRoleRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "M02-12: construtor existente rastreado pelo executor do termo na mesma transação; mudança de atribuição autorizada às 09:51."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "M02-12: construtor existente rastreado pelo executor do termo na mesma transação; mudança de atribuição autorizada às 09:51."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/release/release-prisma.repository.ts\tnew YardTransferReader(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/parties/process-document.service.ts:new PrismaReleaseRepository(tx) PARAMETRO(tx))\t×3",
+      "reason": "M02-12: construtor existente rastreado pelo executor do termo na mesma transação; mudança de atribuição autorizada às 09:51."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "M02-12: baixa da atribuição anterior do construtor, autorizada às 09:51."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "M02-12: baixa da atribuição anterior do construtor, autorizada às 09:51."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "M02-12: baixa da atribuição anterior do construtor, autorizada às 09:51."
     }
   ]
 }
