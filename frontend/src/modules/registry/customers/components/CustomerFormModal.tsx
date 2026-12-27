@@ -4,6 +4,7 @@ import { useState } from "react";
 import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
 import { normalizeDigits } from "../../../../lib/mascaras-br";
+import { changedFields } from "../../../../services/api/changedFields";
 import { validateCustomer } from "../customers.adapter";
 import { createCustomer, updateCustomer } from "../customers.service";
 import type { Customer, CustomerCreatePayload, CustomerField, CustomersApiContext } from "../customers.types";
@@ -90,7 +91,21 @@ export function CustomerFormModal({
       if (isEdit && customer) {
         // Documento que não mudou não vai no pedido: o servidor confere todo documento que recebe.
         const unchanged = normalizeDigits(payload.document) === normalizeDigits(customer.document);
-        const updated = await updateCustomer(context, customer.id, { ...payload, document: unchanged ? undefined : payload.document, isActive });
+        const before = {
+          name: customer.name,
+          phone: customer.phone ?? undefined,
+          email: customer.email ?? undefined,
+          address: customer.address ?? undefined,
+          city: customer.city ?? undefined,
+          state: customer.state ?? undefined,
+          zipCode: customer.zipCode ?? undefined,
+          notes: customer.notes ?? undefined,
+          isActive: customer.isActive,
+        };
+        const { document: typedDocument, ...fields } = payload;
+        const patch = changedFields<Record<string, unknown>>(before, { ...fields, isActive });
+        if (!unchanged) patch.document = typedDocument;
+        const updated = await updateCustomer(context, customer.id, patch);
         onSaved(updated ?? undefined);
       } else {
         const created = await createCustomer(context, payload);
