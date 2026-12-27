@@ -13,6 +13,7 @@ import { useScreenAppearance } from "../../../appearance/useScreenAppearance";
 import { describeChecklistReopen, reopenChecklistRun } from "../../../checklists/checklist-runtime.service";
 import type { ChecklistApiContext } from "../../../checklists/types";
 import { isIssuingLogoSettled, useIssuingLogo, type IssuingLogoState } from "../../../registry/branches/useIssuingBranch";
+import { ManualNotesPanel } from "../../../finance/fiscal-documents/components/ManualNotesPanel";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
@@ -238,6 +239,8 @@ export type VehicleDossieViewProps = {
   readonly onPrint: () => void;
   readonly printReady: boolean;
   readonly notificationsSection?: ReactNode;
+  /** B-LEG-M07-05 (05c) — as notas lançadas à mão, na aba Liberação (o mesmo lugar delas na página do processo). */
+  readonly manualNotesSection?: ReactNode;
   /** B-LEG-M02-10 fatia 10d — sem ele, as abas de vistoria ficam como antes (somente leitura). */
   readonly correction?: DossieCorrectionProps;
   /** B-FECHA-RECEPCAO-TELA — abre a janela da recepção (que vive fora desta vista). Sem ele, o painel não aparece. */
@@ -311,6 +314,7 @@ function DossieContent({
   onPrint,
   printReady,
   notificationsSection,
+  manualNotesSection,
   correction,
   canInspect = false,
   inspectionReading,
@@ -557,7 +561,12 @@ function DossieContent({
           />
         ) : null}
 
-        {effectiveTab === "release" ? <LiberacaoPanel process={process} statement={statement} context={context} onDone={onReloadAll} returnProcessId={deriveReturnProcess(events, process.id)} /> : null}
+        {effectiveTab === "release" ? (
+          <>
+            <LiberacaoPanel process={process} statement={statement} context={context} onDone={onReloadAll} returnProcessId={deriveReturnProcess(events, process.id)} />
+            {manualNotesSection}
+          </>
+        ) : null}
 
         {effectiveTab === "auction" ? (
           <>
@@ -599,6 +608,7 @@ export function VehicleDossieModal({
 
   const [tab, setTab] = useState<DossieTabId>("overview");
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
+  const [manualNoteWindowOpen, setManualNoteWindowOpen] = useState(false);
 
   const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
   const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
@@ -688,6 +698,7 @@ export function VehicleDossieModal({
   const windowOpen =
     reception !== null ||
     (chargeModalOpen && process !== null) ||
+    manualNoteWindowOpen ||
     (dialog?.kind === "reopen" && canReopenChecklist) ||
     (dialog?.kind === "correct" && canCorrectInspection && currentInspectionVersion !== null);
   const noticeOpen = notice !== null;
@@ -786,6 +797,7 @@ export function VehicleDossieModal({
         onPrint={handlePrint}
         printReady={printReady}
         notificationsSection={process ? <NotificationsDossierSection processId={process.id} vehiclePlate={process.vehiclePlate} context={context} /> : null}
+        manualNotesSection={process ? <ManualNotesPanel key={process.id} processId={process.id} onWindowChange={setManualNoteWindowOpen} /> : null}
         canInspect={canCorrectInspection}
         inspectionReading={inspectionReading}
         onOpenReception={(target) => {

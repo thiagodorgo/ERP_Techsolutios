@@ -17,6 +17,7 @@ import { useChargeComments } from "../../charges/useChargeComments";
 import { useEntryComposition } from "../../charges/useEntryComposition";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { ExitDocumentsPanel } from "../components/ExitDocumentsPanel";
+import { ManualNotesPanel } from "../../../finance/fiscal-documents/components/ManualNotesPanel";
 import { NfseProcessPanel, NfseReleaseTrigger } from "../../../finance/fiscal-documents/components/NfseProcessPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
@@ -426,6 +427,7 @@ export function ProcessoDossiePage() {
           {/* B-NFSE-TELA (F3) — as notas fiscais de serviço do processo, logo depois da Liberação (referência
               `nfse-3opcoes.reference.html`); o painel segue a aparência da ficha. */}
           <NfseProcessPanel processId={process.id} yardId={process.yardId} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance={appearance} />
+          <ManualNotesPanel key={process.id} processId={process.id} />
           <ExitDocumentsPanel processId={process.id} context={context} />
         </>
       ),
