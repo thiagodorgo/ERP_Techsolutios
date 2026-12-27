@@ -15,7 +15,7 @@ export type CashAttempt = {
   readonly body: CashOutBody;
 };
 
-export const attemptsKey = (tenantId: string | undefined, userId: string | undefined): string => `erp-techsolutions.caixa-envios:${tenantId ?? ""}:${userId ?? ""}`;
+export const attemptsKey = (tenantId: string | undefined, userId: string | undefined): string => `caixa-envios:${tenantId ?? ""}:${userId ?? ""}`;
 
 const TEXTS = ["kind", "cashSessionId", "yardId", "yardName", "openedBy", "openedAt"] as const;
 function isAttempt(value: unknown): value is CashAttempt {
