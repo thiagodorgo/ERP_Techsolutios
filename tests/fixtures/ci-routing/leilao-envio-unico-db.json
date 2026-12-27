@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-envio-unico-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita a migração, o índice único parcial e a atomicidade do preparo e do reenvio em transações PostgreSQL concorrentes."
+}

@@ -67,25 +67,16 @@ export class AuctionLotDispatchService {
     if (!auctioneer) throw new AuctionError(404, "AUCTIONEER_NOT_FOUND", "auctioneer_not_found", "Official auctioneer was not found.");
     if (!auctioneer.email) throw new AuctionError(422, "AUCTIONEER_EMAIL_MISSING", "auctioneer_email_missing", "The official auctioneer has no contact email.");
 
-    try {
-      return await this.repository.createDispatch({
-        tenantId: actor.tenantId,
-        branchId: event.branchId,
-        eventId: id,
-        auctioneerId,
-        recipientEmail: auctioneer.email,
-        actorId: actor.userId,
-      });
-    } catch (error) {
-      const code = (error as { code?: string }).code;
-      const message = String((error as { message?: string }).message ?? error);
-      const details = JSON.stringify(error);
-      if (code === "P2002" || (code === "P2010" && /23505|unique|duplicate/i.test(`${message}${details}`)) || /unique|duplicate/i.test(message)) {
-        throw new AuctionError(409, "AUCTION_LOT_DISPATCH_EXISTS", "lot_dispatch_already_exists", "A dispatch already exists for this event and auctioneer.");
-      }
-      throw error;
-    }
+    return this.repository.createDispatch({
+      tenantId: actor.tenantId,
+      branchId: event.branchId,
+      eventId: id,
+      auctioneerId,
+      recipientEmail: auctioneer.email,
+      actorId: actor.userId,
+    });
   }
+
 
   async list(actor: DispatchActor, eventId: string) {
     const id = parseRequiredUuid(eventId, "eventId");

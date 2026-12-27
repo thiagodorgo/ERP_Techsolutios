@@ -197,21 +197,25 @@ if (!connectionString) {
         ),
       ) as Record<string, string>;
 
-      // Domínio da organização A: evento com um lote; um leiloeiro novo por envio (o par evento+leiloeiro é único).
+      // Domínio da organização A: cada cenário tem seu evento e seu processo.
       const profileId = (await admin.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES ($1::uuid, 'Perfil bperm', 'PUBLIC_AGREEMENT') RETURNING id", tenantA))[0]!.id;
       const seedUser = await makeUser(tenantA, "seed", []);
-      const eventA = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
-        "INSERT INTO auction_events (tenant_id, branch_id, name, auction_on, status, version, client_action_id, created_by, updated_by) VALUES ($1::uuid, NULL, 'Leilão bperm', now() + interval '10 day', 'DRAFT', 1, gen_random_uuid(), $2::uuid, $2::uuid) RETURNING id",
-        tenantA, seedUser.userId,
-      ))[0]!.id;
-      const processId = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
-        "INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head) VALUES ($1::uuid, $2::uuid, 'Autoridade', true, 'Sem id', 'ACTIVE_CUSTODY', now(), 0, NULL) RETURNING id",
-        tenantA, profileId,
-      ))[0]!.id;
-      await admin.$executeRawUnsafe(
-        "INSERT INTO auction_lots (tenant_id, event_id, process_id, status, lot_number, created_by, updated_by) VALUES ($1::uuid, $2::uuid, $3::uuid, 'PLANNED', '0001', $4::uuid, $4::uuid)",
-        tenantA, eventA, processId, seedUser.userId,
-      );
+      const newEvent = async (): Promise<string> => {
+        const eventId = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+          "INSERT INTO auction_events (tenant_id, branch_id, name, auction_on, status, version, client_action_id, created_by, updated_by) VALUES ($1::uuid, NULL, 'Leilão bperm', now() + interval '10 day', 'DRAFT', 1, gen_random_uuid(), $2::uuid, $2::uuid) RETURNING id",
+          tenantA, seedUser.userId,
+        ))[0]!.id;
+        const processId = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+          "INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head) VALUES ($1::uuid, $2::uuid, 'Autoridade', true, 'Sem id', 'ACTIVE_CUSTODY', now(), 0, NULL) RETURNING id",
+          tenantA, profileId,
+        ))[0]!.id;
+        await admin.$executeRawUnsafe(
+          "INSERT INTO auction_lots (tenant_id, event_id, process_id, status, lot_number, created_by, updated_by) VALUES ($1::uuid, $2::uuid, $3::uuid, 'PLANNED', '0001', $4::uuid, $4::uuid)",
+          tenantA, eventId, processId, seedUser.userId,
+        );
+        return eventId;
+      };
+      const eventA = await newEvent();
       const newAuctioneer = async (tenantId: string): Promise<string> =>
         (await admin.$queryRawUnsafe<Array<{ id: string }>>(
           "INSERT INTO official_auctioneers (tenant_id, name, email, created_by, updated_by) VALUES ($1::uuid, $2, $3, $4::uuid, $4::uuid) RETURNING id",
@@ -244,13 +248,13 @@ if (!connectionString) {
       const failures: string[] = [];
       const expectSent = async (label: string, actor: { tenantId: string; userId: string }) => {
         const before = await dispatches(tenantA);
-        const result = await send(actor);
+        const result = await send(actor, await newEvent());
         const delta = (await dispatches(tenantA)) - before;
         if (result.status !== 201 || delta !== 1) failures.push(`${label}: esperado 201 e +1 linha; veio ${result.status} e +${delta} ${result.body}`);
       };
       const expectDenied = async (label: string, actor: { tenantId: string; userId: string }) => {
         const before = await dispatches(tenantA);
-        const result = await send(actor);
+        const result = await send(actor, await newEvent());
         const delta = (await dispatches(tenantA)) - before;
         if (result.status !== 403 || !/permission_required/.test(result.body) || delta !== 0) {
           failures.push(`${label}: esperado 403 permission_required e +0 linha; veio ${result.status} e +${delta} ${result.body}`);

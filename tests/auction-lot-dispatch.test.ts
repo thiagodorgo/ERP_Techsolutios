@@ -70,14 +70,43 @@ test("e-mail do lote sai sem anexo nem dado de proprietário", async () => {
   assert.doesNotMatch(mail.text, /cpf|renavam|propriet[aá]rio|owner/i);
 });
 
-test("segundo dispatch do mesmo par responde 409 sem escrita", async () => {
-  const { AuctionLotDispatchService } = await import("../src/modules/auction/auction-lot-dispatch.service.js");
-  const repository = completeRepository({ createDispatch: async () => { throw Object.assign(new Error("duplicate key"), { code: "P2002" }); } });
-  const service = new AuctionLotDispatchService(repository, SCOPE_READER);
-  await assert.rejects(
-    () => service.create(ACTOR, randomUUID(), { auctioneer_id: randomUUID() }),
-    (error: unknown) => (error as { reason?: string; statusCode?: number }).reason === "lot_dispatch_already_exists" && (error as { statusCode?: number }).statusCode === 409,
-  );
+test("violação do índice de envio ativo vira 409 e outro erro de escrita é propagado", async () => {
+  const { PrismaAuctionLotDispatchRepository } = await import("../src/modules/auction/auction-lot-dispatch-prisma.repository.js");
+  const failure = (constraint: string) => Object.assign(new Error("duplicate key"), {
+    code: "P2010",
+    meta: { driverAdapterError: { cause: { originalCode: "23505", originalMessage: `duplicate key value violates unique constraint "${constraint}"` } } },
+  });
+  let injected = failure("auction_lot_dispatches_active_event_key");
+  const repository = new PrismaAuctionLotDispatchRepository({
+    $transaction: (work: (tx: unknown) => Promise<unknown>) => work({
+      $executeRaw: async () => 0,
+      $queryRaw: async () => { throw injected; },
+    }),
+  } as never);
+  const create = () => repository.createDispatch({
+    tenantId: ACTOR.tenantId, eventId: randomUUID(), auctioneerId: randomUUID(), branchId: BRANCH_ID,
+    actorId: ACTOR.userId, recipientEmail: "leilao@test.invalid",
+  });
+  await assert.rejects(create, { statusCode: 409, reason: "lot_dispatch_already_exists" });
+  injected = failure("another_index");
+  await assert.rejects(create, (error) => error === injected);
+});
+
+test("criação sem lotes ativos devolve 409 sem enfileirar preparo", async () => {
+  const { PrismaAuctionLotDispatchRepository } = await import("../src/modules/auction/auction-lot-dispatch-prisma.repository.js");
+  const writes: string[] = [];
+  const repository = new PrismaAuctionLotDispatchRepository({
+    $transaction: (work: (tx: unknown) => Promise<unknown>) => work({
+      $executeRaw: async (sql: TemplateStringsArray) => { writes.push(sql.join("?")); return 0; },
+      $queryRaw: async () => [{ id: randomUUID() }],
+    }),
+  } as never);
+  await assert.rejects(() => repository.createDispatch({
+    tenantId: ACTOR.tenantId, eventId: randomUUID(), auctioneerId: randomUUID(), branchId: BRANCH_ID,
+    actorId: ACTOR.userId, recipientEmail: "leilao@test.invalid",
+  }), { statusCode: 409, reason: "lot_without_vehicles" });
+  assert.equal(writes.length, 2);
+  assert.match(writes[1], /INSERT INTO auction_lot_dispatch_items/);
 });
 
 const ACTOR = { tenantId: randomUUID(), userId: randomUUID() };
