@@ -65,7 +65,7 @@ if (!connectionString) {
     assert.equal(first.state, "done");
     assert.equal(first.rows_read, 21n);
     assert.equal(first.rows_written, 21n);
-    assert.deepEqual(first.checkpoint, { nextTableIndex: 27, complete: true });
+    assert.deepEqual(first.checkpoint, { nextTableIndex: 27, lastTable: "webhook", complete: true });
 
     const replay = await runner.run({ ...input, existingBatchId: first.id });
     assert.equal(replay.rows_written, 21n);

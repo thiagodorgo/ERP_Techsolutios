@@ -66,7 +66,7 @@ async function fixture(opening = 100) {
     const user = await novoUsuario(h, tenant, "caixa", roleKey);
     const role = await h.admin.role.findFirstOrThrow({ where: { tenant_id: tenant, key: roleKey } });
     // O portão legado verifica também a tela vinculada à operação na navegação.
-    await grant(role.id, [...cashier, "screen:patios.releases"]);
+    await grant(role.id, [...cashier, "screen:patios.releases", "screen:patios.cash"]);
     await h.admin.userAccessScope.createMany({ data: yards.map((yardId) => ({
       tenant_id: tenant, user_id: user.userId, yard_id: yardId, scope_type: "YARD",
       created_by: org.userId, updated_by: org.userId,
