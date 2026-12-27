@@ -1,7 +1,7 @@
+import { responsibleAccess, type ResponsibleReferences } from "../operator-profiles/responsible-access.js";
 import { env } from "../../config/env.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { createDefaultFinancialTitleService } from "../financial-titles/financial-title.service.js";
-import { createDefaultOperatorProfileService } from "../operator-profiles/operator-profile.service.js";
 import { createDefaultProfessionalStatementService } from "../professional-statements/professional-statement.service.js";
 import { createDefaultVehicleService } from "../vehicles/vehicle.service.js";
 import { InMemoryFineRepository, type FineRepository } from "./fine.repository.js";
@@ -63,11 +63,9 @@ export type FineResponsibleStatementInput = {
  * - `resolveDriver` validates the OPTIONAL `driver_id` (a User). There is no hard
  *   FK for the driver: it is verified here as an in-tenant user.
  */
-export type FineReferenceResolvers = {
+export type FineReferenceResolvers = ResponsibleReferences & {
   readonly resolveVehicle?: (actor: FineActorContext, id: string) => Promise<boolean>;
   readonly resolveDriver?: (actor: FineActorContext, id: string) => Promise<boolean>;
-  // Ω4C PR-07 — `responsible_operator_profile_id` valida um operator_profile do tenant (404/400 cross-tenant).
-  readonly resolveResponsible?: (actor: FineActorContext, id: string) => Promise<boolean>;
   // Efeito de domínio: cria o débito da multa no extrato do profissional (RN-MUL-01). Idempotente por origem.
   readonly createResponsibleStatementDebit?: (actor: FineActorContext, input: FineResponsibleStatementInput) => Promise<void>;
   // Efeito inverso: retira o débito do extrato (soft-delete do grupo). Respeita RN-EXT-01 (settled → 409).
@@ -203,9 +201,11 @@ export class FineService {
 
     const isSetOrChange = nextResponsible != null && nextResponsible !== current.responsibleOperatorProfileId;
     const isClear = nextResponsible === null && current.responsibleOperatorProfileId !== undefined;
-    // PRE-efeitos (antes de gravar a coluna): valida referência + either/or + retira débito anterior sob a trava.
+    // PRE-efeitos (antes de gravar a coluna): valida alcance dos dois condutores + either/or + retira débito anterior sob a trava.
+    if (isSetOrChange || isClear) {
+      await this.assertResponsibleReference(actor, nextResponsible ?? null, current.responsibleOperatorProfileId);
+    }
     if (isSetOrChange) {
-      await this.assertResponsibleReference(actor, nextResponsible as string);
       await this.assertNoActivePayable(actor, current.id);
       if (current.responsibleOperatorProfileId !== undefined) {
         await this.removeResponsibleStatementEffect(actor, current.id);
@@ -296,11 +296,16 @@ export class FineService {
 
   // MUL-03 — o condutor responsável (operator_profile) deve existir no tenant (a FK composta RESTRICT é o
   // backstop do banco; aqui é o pré-check → 400 cross-tenant, espelhando driver/vehicle).
-  private async assertResponsibleReference(actor: FineActorContext, operatorProfileId: string): Promise<void> {
-    const resolver = this.references.resolveResponsible;
-    const exists = resolver ? await resolver(actor, operatorProfileId) : false;
-
-    if (!exists) {
+  private async assertResponsibleReference(
+    actor: FineActorContext,
+    next: string | null,
+    current?: string,
+  ): Promise<void> {
+    const access = await responsibleAccess(actor, this.references, next, current); // usuario-alvo=multa-responsavel
+    if (access === "visivel") {
+      throw new FineError(403, "FINE_FORBIDDEN", "target_not_manageable", "Esta pessoa está fora do seu alcance.");
+    }
+    if (access === "ausente") {
       throw new FineError(
         400,
         "FINE_INVALID",
@@ -429,18 +434,6 @@ function createDefaultReferenceResolvers(coreService: ICoreSaasService): FineRef
     resolveDriver: async (actor, id) => {
       try {
         await coreService.getUserForTenant(id, actor.tenantId);
-
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    // Ω4C PR-07 — o condutor responsável é um operator_profile: valida via o service de Profissionais (404
-    // cross-tenant nativo → false → 400 invalid_operator_profile_reference).
-    resolveResponsible: async (actor, id) => {
-      try {
-        const service = await createDefaultOperatorProfileService();
-        await service.get(actor, id);
 
         return true;
       } catch {

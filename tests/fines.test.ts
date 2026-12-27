@@ -301,7 +301,7 @@ async function buildResponsibleHarness(): Promise<ResponsibleHarness> {
   const references: FineReferenceResolvers = {
     resolveVehicle: async (_actor, id) => id === VEHICLE_V || id === VEHICLE_W,
     resolveDriver: async (_actor, id) => id === DRIVER_OK,
-    resolveResponsible: async (_actor, id) => id === profile.id,
+    responsibleOwners: async (_, ids) => ids.includes(profile.id) ? [profile] : [],
     createResponsibleStatementDebit: async (actorCtx, input) => {
       await statementService.createForSource(actorCtx, {
         operatorProfileId: input.operatorProfileId,

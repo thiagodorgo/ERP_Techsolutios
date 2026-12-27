@@ -13,6 +13,7 @@ import type { Damage, DamageActorContext } from "../src/modules/damages/damage.t
 import { parseResponsibleAmount, parseTipo } from "../src/modules/damages/damage.validators.js";
 import {
   createMemoryOperatorProfileService,
+  getMemoryOperatorProfileRepositoryForTests,
   resetOperatorProfileRuntimeForTests,
 } from "../src/modules/operator-profiles/operator-profile.service.js";
 import {
@@ -78,14 +79,7 @@ async function buildResponsibleHarness(): Promise<ResponsibleHarness> {
     resolveWorkOrder: async (_actor, id) => id === WORK_ORDER_OK,
     // Resolve via o service de Profissionais memory (mesmo singleton) → qualquer perfil criado é resolvível;
     // cross-tenant/inexistente → 404 → false → 400 invalid_operator_profile_reference.
-    resolveResponsible: async (actorCtx, id) => {
-      try {
-        await createMemoryOperatorProfileService().get(actorCtx, id);
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    responsibleOwners: (tenantId, ids) => getMemoryOperatorProfileRepositoryForTests().findByIds(tenantId, ids),
     createResponsibleStatementDebit: async (actorCtx, input) => {
       await statementService.createForSource(actorCtx, {
         operatorProfileId: input.operatorProfileId,

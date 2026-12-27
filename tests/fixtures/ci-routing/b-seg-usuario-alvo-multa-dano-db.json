@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-usuario-alvo-multa-dano-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-USR-63 e 64 validam alcance real por pátio e efeitos no extrato de multas e danos."
+}

@@ -21,6 +21,7 @@ import {
 } from "../src/modules/core-saas/permissions/catalog.js";
 import {
   createMemoryOperatorProfileService,
+  getMemoryOperatorProfileRepositoryForTests,
   resetOperatorProfileRuntimeForTests,
 } from "../src/modules/operator-profiles/operator-profile.service.js";
 import {
@@ -76,14 +77,7 @@ async function buildHarness(): Promise<Harness> {
   const statementService = createMemoryProfessionalStatementService();
   const references: DamageReferenceResolvers = {
     resolveVehicle: async (_actor, id) => id === VEHICLE_V,
-    resolveResponsible: async (actorCtx, id) => {
-      try {
-        await createMemoryOperatorProfileService().get(actorCtx, id);
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    responsibleOwners: (tenantId, ids) => getMemoryOperatorProfileRepositoryForTests().findByIds(tenantId, ids),
     resolveResponsibleUser: async (actorCtx, id) => {
       try {
         const resolved = await createMemoryOperatorProfileService().get(actorCtx, id);
