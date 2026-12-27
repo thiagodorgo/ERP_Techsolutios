@@ -1,9 +1,5 @@
-import { env } from "../src/config/env.js";
+import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../src/database/rls.js";
-import { prisma } from "../src/database/prisma.js";
-import { createPrismaAuctionRepository } from "../src/modules/auction/auction-prisma.repository.js";
-import { createDefaultChargeService } from "../src/modules/charging/charge.service.js";
-import { createPrismaReleaseRepository } from "../src/modules/release/release-prisma.repository.js";
 
 type FrozenRow = {
   id: string;
@@ -26,7 +22,7 @@ function money(value: number): string {
   return value.toFixed(2);
 }
 
-async function listFrozen(tenantId: string): Promise<FrozenRow[]> {
+async function listFrozen(prisma: PrismaClient, tenantId: string): Promise<FrozenRow[]> {
   return withTenantRls(prisma, tenantId, (tx) => tx.$queryRaw<FrozenRow[]>`
     SELECT
       ip.id,
@@ -46,7 +42,7 @@ async function listFrozen(tenantId: string): Promise<FrozenRow[]> {
   `);
 }
 
-async function resolveDailyUnit(tenantId: string, processId: string): Promise<number> {
+async function resolveDailyUnit(prisma: PrismaClient, tenantId: string, processId: string): Promise<number> {
   const rows = await withTenantRls(prisma, tenantId, (tx) => tx.$queryRaw<Array<{ unit_price: string | null }>>`
     SELECT t.unit_price::text AS unit_price
       FROM impound_processes ip
@@ -76,80 +72,7 @@ async function resolveDailyUnit(tenantId: string, processId: string): Promise<nu
 
 const DAILY_CAP_DAYS = 180;
 
-async function runAbrirPeriodoLeilao(tenantId: string, apply: boolean): Promise<number> {
-  const rows = await withTenantRls(prisma, tenantId, (tx) => tx.$queryRaw<Array<{ id: string; status: string }>>`
-    SELECT ip.id, ip.status
-    FROM impound_processes ip
-    WHERE ip.tenant_id = ${tenantId}::uuid
-      AND ip.status IN ('AUCTION_PREP', 'LOTTED', 'AUCTIONED')
-      AND NOT EXISTS (
-        SELECT 1
-          FROM impound_daily_suspensions ids
-         WHERE ids.tenant_id = ip.tenant_id
-           AND ids.process_id = ip.id
-           AND ids.ended_at IS NULL
-      )
-    ORDER BY ip.created_at ASC
-  `);
-
-  const emLeilaoSemPeriodo: Array<{ id: string; status: string; preparadoEm?: Date; diariasPagasNoPeriodo: number; pagas: Array<{ periodSeq: number; total: string }> }> = [];
-  for (const row of rows) {
-    const preparacao = await withTenantRls(prisma, tenantId, (tx) => tx.$queryRaw<Array<{ occurred_at: Date }>>`
-      SELECT occurred_at
-      FROM custody_events
-      WHERE tenant_id = ${tenantId}::uuid
-        AND process_id = ${row.id}::uuid
-        AND type = 'AUCTION_PREP'
-      ORDER BY occurred_at DESC, seq DESC
-      LIMIT 1
-    `);
-    const preparadoEm = preparacao[0]?.occurred_at;
-    const pagas = await withTenantRls(prisma, tenantId, (tx) => tx.$queryRaw<Array<{ period_seq: number; total: string }>>`
-      SELECT pc.period_seq, pc.total_amount::text AS total
-      FROM process_charges pc
-      WHERE pc.tenant_id = ${tenantId}::uuid
-        AND pc.process_id = ${row.id}::uuid
-        AND pc.kind = 'DAILY'
-        AND pc.settled_at IS NOT NULL
-        AND pc.ref_date >= ${preparadoEm}::date
-        AND pc.ref_date <= now()::date
-      ORDER BY pc.period_seq ASC
-    `);
-    emLeilaoSemPeriodo.push({
-      id: row.id,
-      status: row.status,
-      preparadoEm,
-      diariasPagasNoPeriodo: pagas.length,
-      pagas: pagas.map((linha) => ({ periodSeq: linha.period_seq, total: linha.total })),
-    });
-  }
-
-  const periodoAbrivel = emLeilaoSemPeriodo.filter((processo) => processo.diariasPagasNoPeriodo === 0 && processo.preparadoEm !== undefined);
-
-  for (const processo of periodoAbrivel) {
-    if (apply && processo.preparadoEm !== undefined) {
-      await withTenantRls(prisma, tenantId, (tx) => tx.$executeRaw`
-        INSERT INTO impound_daily_suspensions (tenant_id, process_id, started_at, reason)
-        VALUES (${tenantId}::uuid, ${processo.id}::uuid, ${processo.preparadoEm}, 'AUCTION')
-      `);
-    }
-  }
-
-  console.log(`organização: ${tenantId}`);
-  console.log("em leilão sem período:");
-  for (const processo of emLeilaoSemPeriodo) {
-    const pagas = processo.pagas.map((linha) => `#${linha.periodSeq} ${linha.total}`).join(", ");
-    console.log(`- ${processo.id} (${processo.status}) preparadoEm=${processo.preparadoEm?.toISOString() ?? "sem evento"} pagasNoPeriodo=${processo.diariasPagasNoPeriodo}${pagas ? ` [${pagas}]` : ""}`);
-  }
-  console.log(`total em leilão sem período: ${emLeilaoSemPeriodo.length}`);
-  console.log("períodos abertos:");
-  for (const processo of periodoAbrivel) console.log(`- ${processo.id} (${processo.status})`);
-  console.log(`total de períodos abertos: ${periodoAbrivel.length}`);
-
-  return periodoAbrivel.length === emLeilaoSemPeriodo.length ? 0 : 1;
-}
-
-async function runListarPagasAcimaDoTeto(tenantId: string): Promise<number> {
+async function runListarPagasAcimaDoTeto(prisma: PrismaClient, tenantId: string): Promise<number> {
   const diariasPagas = await withTenantRls(prisma, tenantId, (tx) => tx.$queryRaw<Array<{ processId: string; periodSeq: number; total: string }>>`
     SELECT pc.process_id AS "processId", pc.period_seq AS "periodSeq", pc.total_amount::text AS total
     FROM process_charges pc
@@ -182,6 +105,12 @@ async function runListarPagasAcimaDoTeto(tenantId: string): Promise<number> {
 }
 
 async function main(): Promise<number> {
+  if (hasFlag("--abrir-periodo-leilao")) {
+    console.error("opção aposentada: --abrir-periodo-leilao. A manutenção não reabre períodos de leilão.");
+    return 2;
+  }
+
+  const { env } = await import("../src/config/env.js");
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     console.error("ERROR: execute com CORE_SAAS_PERSISTENCE=prisma");
     return 2;
@@ -195,16 +124,19 @@ async function main(): Promise<number> {
 
   const apply = hasFlag("--aplicar");
   const thawMode = hasFlag("--descongelar-legado");
-  const openMode = hasFlag("--abrir-periodo-leilao");
   const listOverMode = hasFlag("--listar-pagas-acima-do-teto");
 
-  if (openMode) return runAbrirPeriodoLeilao(tenantId, apply);
-  if (listOverMode) return runListarPagasAcimaDoTeto(tenantId);
+  const { prisma } = await import("../src/database/prisma.js");
+  if (listOverMode) return runListarPagasAcimaDoTeto(prisma, tenantId);
 
+  const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+  const { createPrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
   const charge = await createDefaultChargeService();
   const release = await createPrismaReleaseRepository();
-  const auction = thawMode ? await createPrismaAuctionRepository() : undefined;
-  const rows = await listFrozen(tenantId);
+  const auction = thawMode
+    ? await (await import("../src/modules/auction/auction-prisma.repository.js")).createPrismaAuctionRepository()
+    : undefined;
+  const rows = await listFrozen(prisma, tenantId);
 
   const curaveis: string[] = [];
   const naoLancaveis: string[] = [];
@@ -240,7 +172,7 @@ async function main(): Promise<number> {
       }
 
       if (row.temLiquidacao) {
-        const valorFaltante = shortfall * (await resolveDailyUnit(tenantId, row.id));
+        const valorFaltante = shortfall * (await resolveDailyUnit(prisma, tenantId, row.id));
         liquidados.push(`${row.id} (${money(valorFaltante)})`);
         exitCode = 1;
         continue;
