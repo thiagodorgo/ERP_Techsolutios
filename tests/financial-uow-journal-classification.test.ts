@@ -517,6 +517,7 @@ const CHEQUE_CALLS: Record<string, Invoke> = {
   attachBounceEntry: (ctx, s) => ctx.cheques.attachBounceEntry(TENANT, s.chequeId, s.entryId, ATOR),
   list: (ctx) => ctx.cheques.list({ tenantId: TENANT, includeDeleted: true, limit: 100, offset: 0 }),
   findById: (ctx, s) => ctx.cheques.findById(TENANT, s.chequeId),
+  findByIdForUpdate: (ctx, s) => ctx.cheques.findByIdForUpdate(TENANT, s.chequeId),
   findActiveByLinkedEntry: (ctx, s) => ctx.cheques.findActiveByLinkedEntry(TENANT, s.entryId),
   // B-SAN3-12a (E1.F2) — leitura do conjunto pendente do título (o re-check da baixa lê por aqui, dentro da unidade).
   findPendingByTitle: (ctx, s) => ctx.cheques.findPendingByTitle(TENANT, s.titleId),
@@ -589,6 +590,7 @@ const READ_RETURN_NONEMPTY: Record<string, (result: unknown) => boolean> = {
   "abatements.findActiveByTitle": isFound,
   "cheques.list": hasItems,
   "cheques.findById": isFound,
+  "cheques.findByIdForUpdate": isFound,
   "cheques.findActiveByLinkedEntry": isFound,
   "cheques.findPendingByTitle": hasRows,
   "workOrderItems.listByWorkOrder": hasRows,
@@ -705,7 +707,7 @@ for (const repositorio of REPOSITORIES) {
   }
 }
 
-test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 52 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 7 test_reset", () => {
+test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 53 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 7 test_reset", () => {
   // B-SAN3-02 (D4) — o 4º repositório (itens de OS) somou 10 membros write/read + 1 test_reset.
   // B-SAN3-12a (E1.F2) — o `findPendingByTitle` (read) somou 1 ao contrato dos cheques: 11+9+10+10 = 40.
   // B-LEG-M04-02b — as 3 leituras novas de título somam 3 (14) e o 5º repositório (lançamentos: 1 write
@@ -714,7 +716,7 @@ test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 52 fixture
   // soma 2: 14+9+10+10+3+2 = 48, e o `reset` do histórico é o 6º test_reset.
   // B-LEG-M04-03d — abatimentos acrescentam 1 escrita, 2 leituras e 1 test_reset.
   // B-GRV-ESTORNO-QUITACAO — `entries.hasYardSettlement` (read) soma 1: 51+1 = 52.
-  assert.equal(exercidos, 52, `o harness exerceu ${exercidos} membros write/read (48 existentes + 3 de abatimentos + 1 da quitação do pátio)`);
+  assert.equal(exercidos, 53, `o harness exerceu ${exercidos} membros write/read (48 existentes + 3 de abatimentos + 1 da quitação do pátio + 1 da leitura de cheque com trava)`);
   assert.equal(testReset, 7, `o harness asseverou ${testReset} membros test_reset ausentes do contexto (esperado 7)`);
 });
 
