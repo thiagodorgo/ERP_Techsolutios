@@ -117,8 +117,8 @@ export type CutoverOrigins = {
     readonly kind: "technical_provisional" | "acceptance";
     readonly started_at_utc: string;
     readonly evaluated_at_utc: string;
-    readonly first_rehearsal: unknown;
-    readonly second_rehearsal: unknown;
+    readonly first_rehearsal: { readonly execution_ref: string; readonly [key: string]: unknown };
+    readonly second_rehearsal: { readonly execution_ref: string; readonly [key: string]: unknown };
     readonly receipts: readonly unknown[];
   }>;
   readonly flowInventory?: BoundCutoverOrigin<readonly string[]>;

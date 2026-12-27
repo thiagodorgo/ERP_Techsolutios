@@ -195,16 +195,23 @@ test("T-10A-01: pendências e versões são verificadas pelos registros da etapa
 
 test("T-10A-02/03/04/14: gate de aceite confronta a série, os recibos e o prazo na origem", async () => {
   const aggregates = { snapshot_sha256: sourceIdentity.snapshot_sha256, contract_version: "1", transformer_version: "v1", counts: { source: "1" }, totals: { cents: "0" }, rejections: {} };
-  const acceptance = { kind: "acceptance" as const, started_at_utc: "2026-12-22T03:00:00.000Z", evaluated_at_utc: "2026-12-22T04:00:00.000Z", first_rehearsal: aggregates, second_rehearsal: aggregates, receipts: fullReceipts };
+  const acceptance = { kind: "acceptance" as const, started_at_utc: "2026-12-22T03:00:00.000Z", evaluated_at_utc: "2026-12-22T04:00:00.000Z", first_rehearsal: { ...aggregates, execution_ref: "run-1" }, second_rehearsal: { ...aggregates, execution_ref: "run-2" }, receipts: fullReceipts };
   const verify = (overrides: Partial<Omit<typeof acceptance, "kind">> & { kind?: "acceptance" | "technical_provisional" } = {}) => createCutoverReadinessVerifier(async () => ({
     identity: sourceIdentity, acceptanceRehearsal: fromOrigin({ ...acceptance, ...overrides }),
   }))({ stage: "T-7", receipts: fullReceipts, acceptance_rehearsal: true });
-  assert.equal((await verify()).gates.gate_13.passed, true);
+  const accepted = await verify();
+  assert.equal(accepted.gates.gate_13.passed, true);
+  assert.doesNotMatch(JSON.stringify(accepted.summary), /run-1|run-2|execution_ref/);
   for (const change of [
     { kind: "technical_provisional" as const },
     { receipts: fullReceipts.slice(0, 1) },
     { started_at_utc: "2026-12-22T02:59:59.000Z" },
-    { second_rehearsal: { ...aggregates, counts: { source: "2" } } },
+    { second_rehearsal: { ...aggregates, execution_ref: "run-2", counts: { source: "2" } } },
+    { second_rehearsal: { ...aggregates, execution_ref: "run-1" } },
+    { first_rehearsal: { ...aggregates, execution_ref: "" } },
+    { second_rehearsal: { ...aggregates, execution_ref: "   " } },
+    { first_rehearsal: aggregates as typeof acceptance.first_rehearsal },
+    { second_rehearsal: aggregates as typeof acceptance.second_rehearsal },
   ]) assert.equal((await verify(change)).gates.gate_13.passed, false);
 });
 

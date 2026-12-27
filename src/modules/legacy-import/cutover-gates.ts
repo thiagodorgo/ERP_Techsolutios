@@ -150,6 +150,12 @@ function collectRehearsalEvidence(origins: CutoverOrigins): Partial<Record<Cutov
   const evidence = collectIntakeEvidence(origins);
   if (origins.acceptanceRehearsal) evidence.gate_13 = checkOrigin(identity, origins.acceptanceRehearsal, (rehearsal) => {
     if (rehearsal.kind !== "acceptance" || !acceptanceDateValid(rehearsal.started_at_utc, rehearsal.evaluated_at_utc)
+      || !isRecord(rehearsal.first_rehearsal) || !isRecord(rehearsal.second_rehearsal)
+      || typeof rehearsal.first_rehearsal.execution_ref !== "string" || !rehearsal.first_rehearsal.execution_ref.trim()
+      || rehearsal.first_rehearsal.execution_ref !== rehearsal.first_rehearsal.execution_ref.trim()
+      || typeof rehearsal.second_rehearsal.execution_ref !== "string" || !rehearsal.second_rehearsal.execution_ref.trim()
+      || rehearsal.second_rehearsal.execution_ref !== rehearsal.second_rehearsal.execution_ref.trim()
+      || rehearsal.first_rehearsal.execution_ref === rehearsal.second_rehearsal.execution_ref
       || !compareIntegralRehearsals(rehearsal.first_rehearsal, rehearsal.second_rehearsal).consistent
       || !isRecord(rehearsal.second_rehearsal) || !matchesRehearsalSnapshot(rehearsal.second_rehearsal, identity)
       || inspectCapabilityReceipts({ ...identity, receipts: rehearsal.receipts }).length !== 0) return;
