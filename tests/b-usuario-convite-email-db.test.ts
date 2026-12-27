@@ -170,6 +170,7 @@ if (!url) {
     try {
       if (inviteServer) await closeServer(inviteServer);
     } finally {
+      await h.admin.economicGroupManager.deleteMany({ where: { origin_tenant_id: { in: h.tenantIds } } });
       await desmontarSessaoReal(h);
     }
   });
@@ -203,6 +204,11 @@ if (!url) {
   });
 
   test("T-04 · CA-04: admin da organizacao nova recebe convite na propria organizacao", async () => {
+    await h.admin.tenant.upsert({
+      where: { slug: "platform" },
+      create: { slug: "platform", name: "Plataforma" },
+      update: {},
+    });
     const platformActor = await novaOrganizacao(h, "convite-plataforma");
     const headers = { "x-user-id": platformActor.userId, "x-role": "platform_admin" };
     const email = `convite-admin-${suffix}@example.com`;

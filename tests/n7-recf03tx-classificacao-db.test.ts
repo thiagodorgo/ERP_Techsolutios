@@ -29,7 +29,15 @@ test("T-F03TX-DB: concessão retirada após a verificação inicial impede a gra
     } });
     const service = buildPrismaFiscalService(role.client);
     const actor = { tenantId, userId: user.id, roles: [], permissions: ["fiscal_config:manage"] };
-    await assert.rejects(service.createServiceClassification(actor, { branch_id: branch.id, service_code: "F03TX", description: "Teste" }), (error: any) => error.statusCode === 403 && error.reason === "branch_scope_forbidden");
+    await assert.rejects(
+      service.createServiceClassification(actor, {
+        branch_id: branch.id,
+        service_code: "F03TX",
+        description: "Teste",
+        effective_from: "2026-01-01",
+      }),
+      (error: any) => error.statusCode === 403 && error.reason === "branch_scope_forbidden",
+    );
     assert.equal(called, true);
     assert.equal(await admin.fiscalServiceClassification.count({ where: { tenant_id: tenantId, service_code: "F03TX" } }), 0);
   } finally {
