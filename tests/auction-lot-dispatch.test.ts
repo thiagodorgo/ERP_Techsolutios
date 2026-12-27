@@ -82,11 +82,15 @@ test("violação do índice de envio ativo vira 409 e outro erro de escrita é p
   const repository = new PrismaAuctionLotDispatchRepository({
     $transaction: (work: (tx: unknown) => Promise<unknown>) => work({
       $executeRaw: async () => 0,
-      $queryRaw: async () => { throw injected; },
+      $queryRaw: async (sql: TemplateStringsArray) => {
+        if (sql.join("?").includes("FROM official_auctioneers")) return [{ id: randomUUID() }];
+        throw injected;
+      },
     }),
   } as never);
   const create = () => repository.createDispatch({
     tenantId: ACTOR.tenantId, eventId: randomUUID(), auctioneerId: randomUUID(), branchId: BRANCH_ID,
+    auctioneerSnapshot: { branchId: BRANCH_ID, status: "ACTIVE" },
     actorId: ACTOR.userId, recipientEmail: "leilao@test.invalid",
   });
   await assert.rejects(create, { statusCode: 409, reason: "lot_dispatch_already_exists" });
@@ -105,6 +109,7 @@ test("criação sem lotes ativos devolve 409 sem enfileirar preparo", async () =
   } as never);
   await assert.rejects(() => repository.createDispatch({
     tenantId: ACTOR.tenantId, eventId: randomUUID(), auctioneerId: randomUUID(), branchId: BRANCH_ID,
+    auctioneerSnapshot: { branchId: BRANCH_ID, status: "ACTIVE" },
     actorId: ACTOR.userId, recipientEmail: "leilao@test.invalid",
   }), { statusCode: 409, reason: "lot_without_vehicles" });
   assert.equal(writes.length, 2);

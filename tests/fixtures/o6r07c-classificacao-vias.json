@@ -867,6 +867,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/manual-fiscal-documents": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/notifications": {
   "classe": "LEITURA",
   "n": 1
@@ -1628,6 +1632,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/service-quotes/:serviceQuoteId/items": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/service-quotes/options/work-order-yard": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2823,6 +2831,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/manual-fiscal-documents": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/manual-fiscal-documents/:documentId/void": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3388,6 +3404,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/service-quotes/:serviceQuoteId/items": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/service-quotes/:serviceQuoteId/reject": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

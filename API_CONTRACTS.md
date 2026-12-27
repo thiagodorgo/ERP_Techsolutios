@@ -2934,3 +2934,11 @@ A organização vem da sessão autenticada. O cadastro é da organização. As a
 - POST /api/v1/external-consultation-credentials { partnerName, partnerCnpj } → 201 com o mesmo DTO em data e accessKey somente nesta resposta, com Cache-Control: no-store. CNPJ com ou sem máscara. Duplicidade ativa → 409 external_credential_already_active.
 - POST /api/v1/external-consultation-credentials/:credentialId/revoke { reason } → 200 com o DTO atualizado. Já cancelada → 409 external_credential_already_revoked. Inexistente ou de outra organização → 404 external_credential_not_found.
 - Corpos inválidos ou com campo desconhecido → 400. A sessão precisa ter papel tenant_admin, authority_credentials:manage, módulo patios e alcance efetivo da organização inteira. Alcance não integral → 403 org_wide_required. Falha da leitura → 503 scope_reader_unavailable.
+
+## Contas, cheques e gestão de usuários
+
+Cheque: POST aceita is_sight true sem due_date, ou due_date válida com is_sight false/omitido; ausência retorna 422 cheque_settlement_required; número ativo duplicado na mesma conta retorna 409 cheque_number_exists. Valores legados podem ter ambos nulos; edição preserva modalidade válida. Aplicável também ao cheque criado em lote.
+
+Nas seis escritas em /users/:userId (PATCH, PUT access-scope, POST permission-grants, DELETE permission-grants/:grantId, PUT e DELETE organization-view): diante de alvo visível com marca vigente de gestor do grupo econômico ao qual a organização está atualmente vinculada, outro administrador recebe 403 FORBIDDEN target_not_manageable antes da escrita. O próprio alvo e a plataforma seguem sujeitos às guardas existentes. Alvo invisível conserva o 404. Alcance idêntico conserva as linhas. Marca revogada, grupo removido, vínculo encerrado ou marca de outro grupo não acionam esta proteção.
+
+PATCH e DELETE de /financial-accounts/:id reavaliam o alcance dos pátios depois de travar a conta na transação de escrita. Se deixou de alcançar a conta, o ator recebe 404 account_not_found. Se passou a vê-la parcialmente, recebe 403 account_scope_forbidden. Para conta ainda integralmente acessível, a inativação mantém 409 account_in_use_by_yard quando há pátio ativo vinculado, e a edição mantém a guarda de saldo de abertura e moeda. As permissões da rota permanecem as mesmas.

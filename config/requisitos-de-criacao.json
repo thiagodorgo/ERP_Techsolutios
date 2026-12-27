@@ -1084,25 +1084,17 @@
     },
     "insurancePolicy": {
       "classe": "CADASTRO",
-      "exige": [
-        "coverage"
-      ],
+      "exige": ["coverage"],
       "conferidoEm": {
         "arquivo": "src/modules/insurance-policies/insurance-policy.service.ts",
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cadsem-seguro-cobertura.test.ts",
       "rotas": [
         "POST /api/v1/insurance-policies"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "cobertura + ≥1 bem (linha 35); ainda não cobrados pelo servidor: coverage"
-      },
-      "naoCobrados": [
-        "coverage"
-      ]
+      "falta": null
     },
     "tenantFiscalSetting": {
       "classe": "CADASTRO",

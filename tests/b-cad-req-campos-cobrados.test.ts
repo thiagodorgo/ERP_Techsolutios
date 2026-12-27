@@ -6,6 +6,7 @@
 //
 // Limite declarado: persistência em memória (rota, validação e serviço reais; sem as restrições do banco).
 import assert from "node:assert/strict";
+import { completeQuoteFields } from "./helpers/service-quote-complete.js";
 import { recipientForStart } from "./helpers/f22-contract.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -324,6 +325,16 @@ const CASOS: Record<string, Caso> = {
   jurisdictionProfile: {
     monta: async () => ({ rota: "/jurisdiction-profiles", corpo: { scope: "PRIVATE_CONTRACT", name: `Perfil ${n()}` } }),
     campos: { yard_id: [] },
+  },
+  serviceQuote: {
+    monta: async () => ({
+      rota: "/service-quotes",
+      corpo: { ...completeQuoteFields(await patio()), service_catalog_id: await servico(), price_source: "manual", unit_price: 50 },
+    }),
+    campos: {
+      vehicle_plate: ["vehicle_plate"], vehicle_model: ["vehicle_model"], vehicle_color: ["vehicle_color"],
+      owner_name: ["owner_name"], yard_id: ["yard_id"], origin: ["service_address"], destination: ["destination_address"],
+    },
   },
   insurancePolicy: {
     monta: async () => ({ rota: "/insurance-policies", corpo: { seguradora: "Seguradora", valor: 10, numero_apolice: `P-${n()}`, cobertura: "Total", vigencia_inicio: "2027-01-01", vigencia_fim: "2027-12-31", vehicle_id: await veiculo() } }),

@@ -453,6 +453,9 @@
   "GET /api/v1/impound-processes/:processId/legal-restrictions": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/manual-fiscal-documents": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/notifications": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -1035,6 +1038,9 @@
   "GET /api/v1/service-quotes/:serviceQuoteId/items": {
     "classe": "SEM-DADO-DE-OS",
     "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+  },
+  "GET /api/v1/service-quotes/options/work-order-yard": {
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/sessions": {
     "classe": "NAO-ALCANCADA"

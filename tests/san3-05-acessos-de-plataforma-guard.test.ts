@@ -1724,6 +1724,18 @@ const NOVAS_B_FROTA_TRACCAR_KM: ReadonlyMap<string, string> = new Map([
 ]);
 
 const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
+  [k("L2", "src/modules/work-orders/work-order-scope.ts", "new PrismaWorkOrderRepository(tx)", "PARAMETRO(tx)", "×2"), "N8-ORCSERV: confirmação do pátio na transação do orçamento, por organização."],
+  [k("L1", "src/modules/financial-entries/financial-entry-prisma.repository.ts", "-.readAccountReachInTx", "tx.financialAccount", "financialAccount.findMany", "financial_accounts", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto clcontacorr-2712, limitado ao escopo da operação."],
+  [k("L1", "src/modules/financial-entries/financial-entry-prisma.repository.ts", "-.readAccountReachInTx", "tx", "RAW-SQL($queryRaw)", "financial_account_yards", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto clcontacorr-2712, limitado ao escopo da operação."],
+  [k("L1", "src/modules/financial-entries/financial-entry-prisma.repository.ts", "-.readAccountReachInTx", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto clcontacorr-2712, limitado ao escopo da operação."],
+  [k("L1", "src/modules/financial-entries/financial-entry-prisma.repository.ts", "-.readAccountReachInTx", "tx.financialEntry", "financialEntry.groupBy", "financial_entries", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto clcontacorr-2712, limitado ao escopo da operação."],
+  [k("L1", "src/modules/core-saas/services/group-manager-guard.ts", "-.assertNotLiveGroupManager", "tx", "RAW-SQL($queryRaw)", "economic_group_members", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto jgestorprot-2712, limitado ao escopo da operação."],
+  [k("L1", "src/modules/core-saas/services/group-manager-guard.ts", "-.assertNotLiveGroupManager", "tx", "RAW-SQL($queryRaw)", "economic_group_managers", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto jgestorprot-2712, limitado ao escopo da operação."],
+  [k("L1", "src/modules/fiscal/fiscal.service.ts", "-.lockFiscalActorScope", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto n9jnotamao2-2612, limitado ao escopo da operação."],
+  [k("L1", "src/modules/fiscal/fiscal.service.ts", "-.lockFiscalActorScope", "tx", "RAW-SQL($queryRaw)", "users", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto n9jnotamao2-2612, limitado ao escopo da operação."],
+  [k("L1", "src/modules/fiscal/fiscal.service.ts", "PrismaFiscalYardAuthorizer.readGroupReach", "client.yard", "yard.findMany", "yards", "PARAMETRO(client)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto n9jnotamao2-2612, limitado ao escopo da operação."],
+  [k("L1", "src/modules/fiscal/fiscal.service.ts", "PrismaFiscalYardAuthorizer.readGroupReach", "client.economicGroupMember", "economicGroupMember.findFirst", "economic_group_members", "PARAMETRO(client)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto n9jnotamao2-2612, limitado ao escopo da operação."],
+  [k("L1", "src/modules/group-panel/group-panel.prisma.ts", "PrismaGroupManagerMarksReader.readMarks", "tx.economicGroupManager", "economicGroupManager.findMany", "economic_group_managers", "PARAMETRO(tx)", "×1"), "Acesso autorizado em acessos-autorizados-2712, voto n9jnotamao2-2612, limitado ao escopo da operação."],
   [
     k("L1", "src/modules/authority/authority-removal-queue.service.ts", "-.resolveCallYardCandidatesInTx", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
     "B-LEG-M09-04b-1: resolve o pátio do processo na mesma transação withTenantRls do recebimento, com tenant_id explícito e FOR SHARE; T-41/T-42/T-45 exercitam o recorte sob papel NOBYPASSRLS.",
@@ -2034,6 +2046,17 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     congelado.sort();
     assert.deepEqual(T13_APROVADO, congelado, "a conversão inicial preserva integralmente o ratchet legado");
     congelado.push(...NOVAS_B_FROTA_TRACCAR_KM.keys());
+    // A marca vigente passou para o helper readMarks no vagão fiscal.
+    const leituraAnterior = k("L1", "src/modules/group-panel/group-panel.prisma.ts", "PrismaGroupManagerMarksReader.listMarksForActor", "tx.economicGroupManager", "economicGroupManager.findMany", "economic_group_managers", "$TRANSACTION-SEM-SETTER-PROVADO", "×1");
+    assert.ok(NOVAS.has(leituraAnterior));
+    const indiceAnterior = congelado.indexOf(leituraAnterior);
+    assert.notEqual(indiceAnterior, -1);
+    congelado.splice(indiceAnterior, 1);
+    const escopoAnterior = k("L2", "src/modules/work-orders/work-order-scope.ts", "new PrismaWorkOrderRepository(tx)", "PARAMETRO(tx)", "×1");
+    assert.ok(NOVAS.has(escopoAnterior));
+    const indiceEscopo = congelado.indexOf(escopoAnterior);
+    assert.notEqual(indiceEscopo, -1);
+    congelado.splice(indiceEscopo, 1);
     congelado.push(...NOVAS_APOS_CONVERSAO.keys());
     congelado.sort();
     const semMotivoNovas = setDiff(headKeys, congelado);
