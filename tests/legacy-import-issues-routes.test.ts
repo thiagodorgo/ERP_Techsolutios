@@ -39,13 +39,13 @@ test("B-LEG-M14-06 HTTP: lista exige as duas chaves e não expõe payload nem ch
     const response = await fetch(`${base}/api/v1/legacy-import/issues`, { headers });
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.deepEqual(body.summary, { total: 1, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 1 }], unidentifiedVehicles: 0 });
+    assert.deepEqual(body.summary, { total: 1, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 1 }], unidentifiedVehicles: 0, lastLoad: null });
     assert.equal(body.data.length, 1);
     const filtered = await fetch(`${base}/api/v1/legacy-import/issues?issue_code=TEST_ROW`, { headers });
     assert.equal(filtered.status, 200);
     const filteredBody = await filtered.json();
     assert.deepEqual(filteredBody.data, []);
-    assert.deepEqual(filteredBody.summary, { total: 0, byCode: [], unidentifiedVehicles: 0 });
+    assert.deepEqual(filteredBody.summary, { total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null });
     const serialized = JSON.stringify(body);
     assert.doesNotMatch(serialized, /opaque-reference|sourceKeyRef/);
     for (const forbidden of ["payload", "source_key\"", "tenant_id", "base64", "storage_key"]) {
@@ -208,7 +208,7 @@ class RouteIssueRepository implements LegacyImportIssueRepository {
       (!filters.batchId || issue.import_batch_id === filters.batchId) &&
       (!filters.issueCode || issue.issue_code === filters.issueCode) &&
       (!filters.state || issue.state === filters.state));
-    return { total: selected.length, byCode: selected.length ? [{ issueCode: this.issueCode, count: selected.length }] : [], unidentifiedVehicles: 0 };
+    return { total: selected.length, byCode: selected.length ? [{ issueCode: this.issueCode, count: selected.length }] : [], unidentifiedVehicles: 0, lastLoad: null };
   }
   async listWithSummary(tenantId: string, filters: import("../src/modules/legacy-import/legacy-import-issues.repository.js").LegacyImportIssueListFilters) {
     return { data: await this.list(tenantId, filters), summary: await this.summary(tenantId, filters) };

@@ -34,6 +34,10 @@ function matches(row: Record<string, unknown>, where: Record<string, unknown>) {
 function memoryPrisma() {
   const tx = {
     $executeRaw: async () => 1,
+    $queryRaw: async () => [],
+    legacyImportBatch: { findFirst: async ({ where }: { where: { tenant_id: string; id?: string } }) =>
+      where.tenant_id === "a" && (!where.id || where.id === "b1")
+        ? { id: "b1", checkpoint: { m01: { projected: 2, alreadyLoaded: 5, held: 3, excluded: 1 } } } : null },
     legacyImportIssue: {
       findMany: async ({ where }: { where: Record<string, unknown> }) => issues.filter((issue) => matches(issue, where)),
       groupBy: async ({ where }: { where: Record<string, unknown> }) => {
@@ -64,18 +68,19 @@ test("F5 Prisma: mesma seleção da lista, agrupamento e processos únicos por c
   assert.deepEqual(await repo.summary("a", {}), {
     total: 4,
     byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 2 }, { issueCode: "TEST_ROW", count: 2 }],
-    unidentifiedVehicles: 2,
+    unidentifiedVehicles: 1,
+    lastLoad: { batchId: "b1", processes: 7, waiting: 3, excluded: 1 },
   });
   for (const [filters, ids, expected] of [
-    [{ batchId: "b1" }, ["1", "2", "3"], { total: 3, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 2 }, { issueCode: "TEST_ROW", count: 1 }], unidentifiedVehicles: 1 }],
-    [{ batchId: "b1", issueCode: "DATE_IMPOSSIBLE", state: "open" }, ["1", "2"], { total: 2, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 2 }], unidentifiedVehicles: 1 }],
-    [{ state: "resolved" }, ["3"], { total: 1, byCode: [{ issueCode: "TEST_ROW", count: 1 }], unidentifiedVehicles: 2 }],
-    [{ batchId: "b3" }, [], { total: 0, byCode: [], unidentifiedVehicles: 0 }],
+    [{ batchId: "b1" }, ["1", "2", "3"], { total: 3, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 2 }, { issueCode: "TEST_ROW", count: 1 }], unidentifiedVehicles: 1, lastLoad: { batchId: "b1", processes: 7, waiting: 3, excluded: 1 } }],
+    [{ batchId: "b1", issueCode: "DATE_IMPOSSIBLE", state: "open" }, ["1", "2"], { total: 2, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 2 }], unidentifiedVehicles: 1, lastLoad: { batchId: "b1", processes: 7, waiting: 3, excluded: 1 } }],
+    [{ state: "resolved" }, ["3"], { total: 1, byCode: [{ issueCode: "TEST_ROW", count: 1 }], unidentifiedVehicles: 1, lastLoad: { batchId: "b1", processes: 7, waiting: 3, excluded: 1 } }],
+    [{ batchId: "b3" }, [], { total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null }],
   ] as const) {
     assert.deepEqual((await repo.list("a", filters)).map((row) => row.id), ids);
     assert.deepEqual(await repo.summary("a", filters), expected);
   }
-  assert.deepEqual(await repo.summary("c", {}), { total: 0, byCode: [], unidentifiedVehicles: 0 });
+  assert.deepEqual(await repo.summary("c", {}), { total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null });
 });
 
 test("F5 serviço: leitura e resumo recusam as mesmas permissões ausentes", async () => {
@@ -108,6 +113,7 @@ test("F5 contagem pagina IDs distintos e limita cada consulta", async () => {
   const sizes: number[] = [];
   const tx = {
     $executeRaw: async () => 1,
+    legacyImportBatch: { findFirst: async () => ({ id: "b1", checkpoint: { m01: { projected: 1, held: 0, excluded: 0 } } }) },
     legacyImportIssue: { groupBy: async () => [] },
     legacyRecordMap: {
       findMany: async () => ids.map((target_id) => ({ target_id })),
@@ -123,4 +129,14 @@ test("F5 contagem pagina IDs distintos e limita cada consulta", async () => {
   const repo = new PrismaLegacyImportIssueRepository({ $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) } as never);
   assert.equal((await repo.summary("a", {})).unidentifiedVehicles, 10001);
   assert.deepEqual(sizes, [5000, 5000, 1]);
+});
+
+test("CA-13: lista restrita omite o resumo da organização", async () => {
+  const repo = { listWithSummary: async () => ({ data: [], summary: { total: 42 } }), list: async () => [] };
+  const scopes = { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: "yard-1" }] };
+  const yards = { listYardBranches: async () => [{ yardId: "yard-1", branchId: "branch-1" }] };
+  const service = new LegacyImportIssuesService(repo as never, scopes, yards);
+  const actor = { tenantId: "a", userId: "u", permissions: ["legacy_import:read", "legacy_import:read_holds"] } as never;
+  const result = await service.listWithSummary(actor, {});
+  assert.equal(Object.hasOwn(result, "summary"), false);
 });

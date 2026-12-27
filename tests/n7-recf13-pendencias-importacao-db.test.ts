@@ -76,11 +76,15 @@ test("T-F13-DB: recorte do acervo importado", { skip: !connectionString && "Exec
       { tenant_id: tenantId, user_id: operator.id, scope_type: "YARD", yard_id: yardA.id, created_by: org.id, updated_by: org.id },
       { tenant_id: tenantId, user_id: org.id, scope_type: "ORGANIZATION", created_by: org.id, updated_by: org.id },
     ] });
-    const makeBatch = (tag: string) => tx.legacyImportBatch.create({ data: {
+    const makeBatch = (tag: string, extra: object = {}) => tx.legacyImportBatch.create({ data: {
       tenant_id: tenantId, source_snapshot: tag, extractor_version: "v1",
-      transformer_version: "v1", dictionary_version: "v1", scope: "archive",
+      transformer_version: "v1", dictionary_version: "v1", scope: "archive", ...extra,
     } });
-    const batch = await makeBatch("principal");
+    // CA-14/F5: a última carga concluída alimenta summary.lastLoad; processos = projected + alreadyLoaded.
+    const batch = await makeBatch("principal", {
+      state: "completed", finished_at: new Date(),
+      checkpoint: { m01: { projected: 2, alreadyLoaded: 1, held: 1, excluded: 0 } },
+    });
     const second = await makeBatch("secundário");
     const sourceSystem = "pátio_sintético";
     const sourceTable = "veiculos";
@@ -150,14 +154,17 @@ test("T-F13-DB: recorte do acervo importado", { skip: !connectionString && "Exec
   await t.test("list: encontra a pendência da carga pelo hash UTF-8 e restringe os dois totais", async () => {
     const result = await service.listWithSummary(operator, {});
     assert.deepEqual(ids(result.data), ids([seeded.own, seeded.branchOnly, seeded.alternate]));
-    assert.deepEqual(result.summary, {
+    // CA-13: ator com recorte de pátio não recebe o resumo na lista.
+    assert.equal(Object.hasOwn(result, "summary"), false);
+    assert.deepEqual(await service.summary(operator, {}), {
       total: 3, byCode: [{ issueCode: "DATE_IMPOSSIBLE", count: 2 }, { issueCode: "TEST_ROW", count: 1 }],
-      unidentifiedVehicles: 1,
+      unidentifiedVehicles: 1, lastLoad: null,
     });
-    assert.deepEqual(await service.summary(operator, {}), result.summary);
     assert.equal(JSON.stringify(result).includes(seeded.own.source_key_ref), false);
     assert.equal(JSON.stringify(result).includes("veículo-á"), false);
-    assert.equal((await service.summary(org, {})).unidentifiedVehicles, 2);
+    const orgSummary = await service.summary(org, {});
+    assert.equal(orgSummary.unidentifiedVehicles, 2);
+    assert.deepEqual(orgSummary.lastLoad, { batchId: seeded.batch.id, processes: 3, waiting: 1, excluded: 0 });
   });
 
   for (const [name, filters, expected] of [
@@ -168,7 +175,8 @@ test("T-F13-DB: recorte do acervo importado", { skip: !connectionString && "Exec
     await t.test(`filter-${name}`, async () => {
       const result = await service.listWithSummary(operator, filters);
       assert.deepEqual(ids(result.data), ids(expected));
-      assert.equal(result.summary.total, expected.length);
+      assert.equal(Object.hasOwn(result, "summary"), false);
+      assert.equal((await service.summary(operator, filters)).total, expected.length);
     });
   }
 
@@ -204,9 +212,7 @@ test("T-F13-DB: recorte do acervo importado", { skip: !connectionString && "Exec
 
   await t.test("no-grant", async () => {
     const unscoped = actor(seeded.noGrant.id);
-    assert.deepEqual(await service.listWithSummary(unscoped, {}), {
-      data: [], summary: { total: 0, byCode: [], unidentifiedVehicles: 0 },
-    });
+    assert.deepEqual(await service.listWithSummary(unscoped, {}), { data: [] });
     await assert.rejects(service.resolve(unscoped, seeded.own.id, resolveInput), notFound);
   });
 
@@ -278,7 +284,8 @@ test("T-F13-DB: recorte do acervo importado", { skip: !connectionString && "Exec
     }
     const yardBResult = await service.listWithSummary(yardBOperator, filters);
     assert.deepEqual(ids(yardBResult.data), [unique.id]);
-    assert.equal(yardBResult.summary.total, 1);
+    assert.equal(Object.hasOwn(yardBResult, "summary"), false);
+    assert.equal((await service.summary(yardBOperator, filters)).total, 1);
     assert.deepEqual(ids(await service.list(org, filters)), ids(issues));
 
     const split = { batchId: seeded.second.id, issueCode: "M05_E03" } as const;
@@ -338,10 +345,12 @@ test("T-F13-DB: recorte do acervo importado", { skip: !connectionString && "Exec
 
     const result = await service.listWithSummary(operator, filters);
     assert.deepEqual(ids(result.data), [onlyParent.id]);
-    assert.equal(result.summary.total, 1);
+    assert.equal(Object.hasOwn(result, "summary"), false);
+    assert.equal((await service.summary(operator, filters)).total, 1);
     const otherResult = await service.listWithSummary(otherOperator, filters);
     assert.deepEqual(otherResult.data, []);
-    assert.equal(otherResult.summary.total, 0);
+    assert.equal(Object.hasOwn(otherResult, "summary"), false);
+    assert.equal((await service.summary(otherOperator, filters)).total, 0);
     for (const id of [onlyParent.id, disputed.id]) {
       await assert.rejects(service.resolve(otherOperator, id, resolveInput), notFound);
     }
@@ -428,7 +437,7 @@ test("T-F13-DB: recorte do acervo importado", { skip: !connectionString && "Exec
       const summary = await service.summary(operator, filters);
       assert.equal(summary.total, 1);
       assert.deepEqual(summary.byCode, [{ issueCode, count: 1 }]);
-      assert.deepEqual((await service.listWithSummary(operator, filters)).summary, summary);
+      assert.equal(Object.hasOwn(await service.listWithSummary(operator, filters), "summary"), false);
       assert.equal((await service.summary(org, filters)).total, cases.length);
     });
     for (const { key, id, branchOnly } of cases) {

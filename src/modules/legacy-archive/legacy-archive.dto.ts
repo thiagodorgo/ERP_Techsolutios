@@ -16,6 +16,7 @@ export const LEGACY_CREDENTIAL_REMOVED = "credencial removida" as const;
 
 export type LegacyArchiveRecordDto = {
   readonly id: string;
+  readonly deletedInSource: boolean;
   readonly sourceTable: LegacyArchiveSourceTable;
   readonly recordClass: string;
   readonly periodState: string;
@@ -68,6 +69,7 @@ export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): 
 
   return {
     id,
+    deletedInSource: sourceTable === "veiculos" && typeof source.payload.ve_apagado === "string" && source.payload.ve_apagado.trim().toUpperCase() === "S",
     sourceTable,
     recordClass,
     periodState,

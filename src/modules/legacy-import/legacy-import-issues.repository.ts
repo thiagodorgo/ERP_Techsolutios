@@ -19,6 +19,7 @@ export type LegacyImportIssueSummary = {
   readonly total: number;
   readonly byCode: readonly { readonly issueCode: string; readonly count: number }[];
   readonly unidentifiedVehicles: number;
+  readonly lastLoad: { readonly batchId: string; readonly processes: number; readonly waiting: number; readonly excluded: number } | null;
 };
 
 export type ResolveLegacyImportIssueInput = {

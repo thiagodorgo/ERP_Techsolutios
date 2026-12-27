@@ -55,6 +55,9 @@ export class LegacyImportIssuesService {
     requirePermission(actor, "legacy_import:read");
     requirePermission(actor, "legacy_import:read_holds");
     const scope = await this.resolveScope(actor);
+    if (!scope.access.organizationWide) {
+      return { data: (await this.repository.list(actor.tenantId, filters, scope)).map(toLegacyImportIssueDto) };
+    }
     const result = await this.repository.listWithSummary(actor.tenantId, filters, scope);
     return { data: result.data.map(toLegacyImportIssueDto), summary: result.summary };
   }
@@ -298,6 +301,7 @@ function requirePermission(actor: AuthenticatedActor, permission: string): void 
 function toLegacyImportIssueDto(issueRecord: LegacyImportIssue): LegacyImportIssueDto {
   return {
     id: issueRecord.id,
+    archiveRecordId: (issueRecord as LegacyImportIssue & { archiveRecordId?: string | null }).archiveRecordId ?? null,
     importBatchId: issueRecord.import_batch_id,
     sourceTable: issueRecord.source_table,
     issueCode: issueRecord.issue_code as LegacyImportIssueDto["issueCode"],
