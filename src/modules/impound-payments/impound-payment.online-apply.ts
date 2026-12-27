@@ -76,12 +76,25 @@ export type OnlinePaymentReceipt = OnlinePaymentReceiptContribution & Readonly<{
   providerAdjustmentPending?: boolean;
 }>;
 
+export type StripeActLookup = {
+  intentId: string;
+  receiptId: string;
+  provider: "stripe";
+  method: string;
+  ledgerReference?: string;
+};
+
 type Ledger = Readonly<{
   id: string;
   yardId: string;
   currency: string;
   amountCents: number;
   serviceDueCents: number;
+  providerChargeId?: string | null;
+  externalReference?: string;
+  providerFeeCents?: number;
+  platformMarginCents?: number;
+  parts?: readonly import("./impound-payment-ledger.service.js").LedgerPart[];
 }>;
 
 export type OnlinePaymentReading = Readonly<{
@@ -102,8 +115,9 @@ export type OnlinePaymentTrail = Readonly<{
 }>;
 
 export interface OnlinePaymentUnitStore {
+  projectStripeFee?(input: import("../subscription-billing/providers/provider-reconciliation.repository.js").FeeProjection, now: Date): Promise<void>;
   isPeriodOpen(month: string): Promise<boolean>;
-  read(input: OnlinePaymentIdentity, lock: boolean): Promise<OnlinePaymentReading | undefined>;
+  read(input: OnlinePaymentIdentity | StripeActLookup, lock: boolean): Promise<OnlinePaymentReading | undefined>;
   saveReceipt(receipt: OnlinePaymentReceipt, isNew: boolean): Promise<void>;
   readActNumber(receiptId: string): Promise<number>;
   incrementAct(receiptId: string, actNumber: number): Promise<void>;
@@ -124,7 +138,7 @@ export class OnlineChargeBindingConflict extends Error {}
 const unavailableDate: OnlinePostingResolution = { kind: "no_open_day" };
 const zeroBalances: OnlineServiceBalances = { paidCents: 0, appliedCents: 0, heldCents: 0, refundedCents: 0 };
 
-function sameAccount(left: IntentAccount, right: IntentAccount): boolean {
+export function sameAccount(left: IntentAccount, right: IntentAccount): boolean {
   return left.scope === "organization"
     ? right.scope === "organization" && left.connectionId === right.connectionId
     : right.scope === "group" && left.groupId === right.groupId && left.groupConnectionId === right.groupConnectionId;

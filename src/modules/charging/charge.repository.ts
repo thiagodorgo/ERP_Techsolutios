@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
+import { ledgerMethod } from "../impound-payments/impound-payment.types.js";
 import type { OnlinePaymentReceipt, OnlinePaymentTrail, OnlinePaymentUnitStore } from "../impound-payments/impound-payment.online-apply.js";
 import type { InMemoryImpoundPaymentRepository } from "../impound-payments/impound-payment.repository.js";
 import { InMemoryOnlineIngressStore } from "../impound-payments/impound-payment.online-money.js";
@@ -1492,15 +1493,17 @@ export function createMemorySettlementUnitRunner(
             const repo = await paymentRepo();
             const intent = await repo.findById(tenantId, input.intentId);
             if (!intent) return;
+            const method = ledgerMethod(input.method, intent.methods);
+            if (!method) return;
             const ref = repo.readOnlineReference(tenantId, input.intentId) ?? null;
             const receipts = [...paymentReceipts.values()]
               .filter(row => row.tenantId === tenantId && row.intentId === intent.id)
               .sort((left, right) => left.id.localeCompare(right.id));
-            const receipt = receipts.find(row => row.provider === input.provider && row.chargeId === input.chargeId);
+            const receipt = receipts.find(row => row.provider === input.provider && ("receiptId" in input ? row.id === input.receiptId : row.chargeId === input.chargeId));
             const events = receipt ? onlineMoney.listReceiptEvents(tenantId, receipt.id) : [];
             return {
               intent, ref, receipts, events: [...events].sort((left, right) => left.id.localeCompare(right.id)),
-              ledger: repo.readOnlineLedger(tenantId, intent.id, "charge:" + input.method, input.ledgerReference),
+              ledger: repo.readOnlineLedger(tenantId, intent.id, "charge:" + method, input.ledgerReference),
             };
           },
           async saveReceipt(receipt, isNew) {

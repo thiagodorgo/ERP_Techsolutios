@@ -5,18 +5,24 @@ import { centsToMoney } from "../charging/charge.validators.js";
 import { mapAccount, mapIntent } from "./impound-payment-prisma.repository.js";
 import { mapMoneyEvent } from "./impound-payment.online-money.prisma.js";
 import {
-  OnlineChargeBindingConflict, type OnlinePaymentIdentity, type OnlinePaymentReading, type OnlinePaymentReceipt, type OnlinePaymentTrail, type OnlinePaymentUnitStore,
+  OnlineChargeBindingConflict, type StripeActLookup, type OnlinePaymentIdentity, type OnlinePaymentReading, type OnlinePaymentReceipt, type OnlinePaymentTrail, type OnlinePaymentUnitStore,
 } from "./impound-payment.online-apply.js";
-import type { HeldReason, ImpoundPaymentIntent } from "./impound-payment.types.js";
+import { ledgerMethod, type HeldReason, type ImpoundPaymentIntent } from "./impound-payment.types.js";
 
 export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
   constructor(private readonly tx: Prisma.TransactionClient, private readonly tenantId: string) {}
+
+  async projectStripeFee(input: import("../subscription-billing/providers/provider-reconciliation.repository.js").FeeProjection, now: Date) {
+    if (input.tenantId !== this.tenantId) throw new Error("Fee projection outside settlement unit.");
+    const { projectFeeInTx } = await import("../subscription-billing/providers/provider-reconciliation.prisma.js");
+    await projectFeeInTx(this.tx, input, now);
+  }
 
   async isPeriodOpen(month: string): Promise<boolean> {
     return !await new PrismaFinancialPeriodCloseRepository(this.tx).isPeriodClosed(this.tenantId, month);
   }
 
-  async read(input: OnlinePaymentIdentity, lock: boolean): Promise<OnlinePaymentReading | undefined> {
+  async read(input: OnlinePaymentIdentity | StripeActLookup, lock: boolean): Promise<OnlinePaymentReading | undefined> {
     const tx = this.tx;
     const tenantId = this.tenantId;
     const where = { tenant_id: tenantId, id: input.intentId };
@@ -33,7 +39,9 @@ export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
       await tx.$queryRaw`
         SELECT id FROM impound_payment_receipts
         WHERE tenant_id = ${tenantId}::uuid AND intent_id = ${input.intentId}::uuid
-          AND provider = ${input.provider} AND external_charge_id = ${input.chargeId} FOR UPDATE
+          AND provider = ${input.provider}
+          AND (${"receiptId" in input ? input.receiptId : null}::uuid = id
+            OR ${"chargeId" in input ? input.chargeId : null} = external_charge_id) FOR UPDATE
       `;
     }
     const row = await tx.impoundPaymentIntent.findFirst({ where });
@@ -43,24 +51,40 @@ export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
       where: { tenant_id: tenantId, intent_id: input.intentId },
       orderBy: { id: "asc" },
     });
-    const receipt = receipts.find(item => item.provider === input.provider && item.external_charge_id === input.chargeId);
+    const receipt = receipts.find(item => item.provider === input.provider && ("receiptId" in input ? item.id === input.receiptId : item.external_charge_id === input.chargeId));
     const events = receipt ? await tx.impoundPaymentMoneyEvent.findMany({
       where: { tenant_id: tenantId, receipt_id: receipt.id },
       orderBy: { id: "asc" },
     }) : [];
+    const method = ledgerMethod(input.method, row.methods);
+    if (!method) return;
     const ledgers = await tx.impoundPaymentLedger.findMany({
       where: {
-        tenant_id: tenantId, intent_id: input.intentId, operation: "charge:" + input.method,
+        tenant_id: tenantId, intent_id: input.intentId, operation: "charge:" + method,
         provider: input.provider, ...(input.ledgerReference ? { external_reference: input.ledgerReference } : {}),
       },
       take: 2,
-      select: { id: true, amount_cents: true, service_due_cents: true, yard_id: true, currency: true },
+      select: {
+        id: true, amount_cents: true, service_due_cents: true, yard_id: true, currency: true,
+        provider_fee_cents: true, platform_margin_cents: true,
+        provider_charge_id: true, external_reference: true,
+        parts: { where: { tenant_id: tenantId }, orderBy: { kind: "asc" } },
+      },
     });
     const ledger = ledgers.length === 1 ? ledgers[0] : null;
     return {
       intent: mapIntent(row),
       ref: refRow && { provider: refRow.provider, account: mapAccount(refRow), externalChargeId: refRow.external_charge_id },
-      ledger: ledger && { id: ledger.id, amountCents: ledger.amount_cents, serviceDueCents: ledger.service_due_cents, yardId: ledger.yard_id, currency: ledger.currency },
+      ledger: ledger && {
+        id: ledger.id, amountCents: ledger.amount_cents, serviceDueCents: ledger.service_due_cents,
+        yardId: ledger.yard_id, currency: ledger.currency,
+        providerFeeCents: ledger.provider_fee_cents, platformMarginCents: ledger.platform_margin_cents,
+        providerChargeId: ledger.provider_charge_id, externalReference: ledger.external_reference,
+        parts: ledger.parts.map(part => ({
+          kind: part.kind as import("./impound-payment-ledger.service.js").LedgerPart["kind"],
+          amountCents: part.amount_cents, recipientRef: part.recipient_ref,
+        })),
+      },
       receipts: receipts.map(mapReceipt),
       events: events.map(mapMoneyEvent),
     };

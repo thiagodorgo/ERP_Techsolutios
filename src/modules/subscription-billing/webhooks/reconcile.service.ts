@@ -204,6 +204,10 @@ async function reconcileImpoundEvent(deps: ReconcileDeps, event: BillingWebhookE
     lookup.disputed === true || (lookup.refundedCents !== undefined && lookup.refundedCents > 0) ||
     lookup.status === "refunded" || lookup.status === "partially_refunded" ||
     lookup.status === "chargeback_disputed" || lookup.status === "charged_back");
+  // Uma tarifa comprovada pode ser reparada no ato já gravado enquanto o ajuste segue pendente.
+  if (adjustment && fee !== undefined && trusted.stripeCharge?.feeMovementId) {
+    await deps.impoundPayments.reprojectTrustedImpoundPayment?.(trusted);
+  }
   if (replay && !adjustment) {
     await deps.impoundPayments.reprojectTrustedImpoundPayment?.(trusted);
     return "no_op";

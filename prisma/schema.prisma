@@ -8442,6 +8442,8 @@ model BillingProviderReconciliation {
   tenant_id                   String                                 @db.Uuid
   yard_id                     String                                 @db.Uuid
   intent_id                   String                                 @db.Uuid
+  fee_basis                   Json?                                  @db.JsonB
+  fee_conflicts               Json                                   @default("[]") @db.JsonB
   expected_provider_fee_cents Int
   actual_provider_fee_cents   Int?
   difference_cents            Int?

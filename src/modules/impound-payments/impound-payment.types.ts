@@ -69,6 +69,12 @@ export const PAYMENT_METHODS = ["pix", "credit_card", "debit_card"] as const;
 export const ACCEPTED_PAYMENT_METHODS = [...PAYMENT_METHODS, "boleto"] as const;
 export type PaymentMethod = (typeof ACCEPTED_PAYMENT_METHODS)[number];
 
+export function ledgerMethod(method: string, methods: readonly string[]) {
+  if (method !== "card") return method;
+  const cards = methods.filter(value => value === "credit_card" || value === "debit_card");
+  return cards.length === 1 ? cards[0] : undefined;
+}
+
 // P-REC-3 — só a TAXA DE PÁTIO é cobrável on-line: os encargos exigíveis do ledger do charging (remoção, diária e
 // avulso). Multa e taxa do órgão "por lá" (REGISTRO-PENDENTE.md:86): nenhuma linha nem intenção as representa. O
 // ADJUSTMENT não é encargo, é correção (entra no líquido da linha que aponta).

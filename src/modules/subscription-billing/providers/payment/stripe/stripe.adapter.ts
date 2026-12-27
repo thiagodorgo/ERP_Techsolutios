@@ -401,9 +401,19 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     if (!adjustmentPending && (!capture || intent.status !== "succeeded")) return pending;
 
     const fullCapture = capture?.capturedCents === charge.amount_captured && capture.previousCapturedCents === undefined;
-    const transaction = fullCapture || adjustmentEvent ? await this.lookupCaptureMovement(charge, headers) : undefined;
+    // Para um incremento, a associação precisa vir da fotografia do evento, não do acumulado atual.
+    const eventMovement = !adjustmentEvent && capture && event.type !== "payment_intent.succeeded"
+      ? event.data?.object?.balance_transaction : undefined;
+    const eventMovementId = typeof eventMovement === "string" ? eventMovement : eventMovement?.id;
+    const specific = isResourceId(eventMovementId, "txn_") && capture && !fullCapture;
+    const transaction = specific
+      ? await this.lookupCaptureMovement({ ...charge, balance_transaction: eventMovementId }, headers)
+      : fullCapture || adjustmentEvent ? await this.lookupCaptureMovement(charge, headers) : undefined;
+    const increment = capture && capture.capturedCents - (capture.previousCapturedCents ?? 0);
     const feeMovementId = isResourceId(transaction?.id, "txn_") && transaction.source === charge.id &&
-      transaction.currency === "brl" && (fullCapture || transaction.amount === charge.amount_captured)
+      transaction.currency === "brl" && (specific ? transaction.amount === increment :
+        fullCapture ? transaction.amount === undefined || transaction.amount === charge.amount_captured :
+          transaction.amount === charge.amount_captured)
       ? transaction.id : undefined;
     const providerFeeCents = feeMovementId && transaction ? feeCentsOf(transaction) : undefined;
     const paidAt = capture?.paidAt ?? (adjustmentEvent && feeMovementId ? timestampOf(transaction?.created) : undefined);

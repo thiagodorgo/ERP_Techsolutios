@@ -32,6 +32,7 @@ import { PATIO_CHARGE_PROVIDER } from "../../impound-payments/patio-charge.dispa
 import { createImpoundSettlementAdapter } from "../../impound-payments/impound-payment.provider-event.js";
 import { runImpoundPaymentExpiry } from "../../impound-payments/impound-payment.expiry.js";
 import { createPrismaImpoundPaymentRepository } from "../../impound-payments/impound-payment-prisma.repository.js";
+import { projectConfirmedStripe05bFee } from "../providers/provider-reconciliation.service.js";
 import { applyOnlinePayment, bindingMatches, type OnlinePaymentInput } from "../../impound-payments/impound-payment.online-apply.js";
 import type { ImpoundPaymentIntent, ResolvedImpoundPayment, TrustedImpoundPayment } from "../../impound-payments/impound-payment.types.js";
 import type { SettlementUnitRunner } from "../../charging/charge.types.js";
@@ -227,6 +228,8 @@ export type ConfirmedStripePatioSettlement = {
   readonly settlementId: string;
   readonly providerIntentId: string;
   readonly providerChargeId: string;
+  readonly expectedProviderFeeCents?: number;
+  readonly platformMarginCents?: number;
   readonly facts: readonly {
     readonly moneyEventId: string;
     readonly factKey: string;
@@ -245,6 +248,7 @@ export function composePatioSettlement(deps: {
   readonly findIntent: (tenantId: string, intentId: string) => Promise<ImpoundPaymentIntent | undefined>;
   readonly now?: () => Date;
   readonly projectConfirmedStripe05bFee?: ProjectConfirmedStripe05bFee;
+  readonly persistStripeFee?: boolean;
 }) {
   async function boundInput(notice: TrustedImpoundPayment): Promise<OnlinePaymentInput | undefined> {
     const stripe = notice.stripeCharge;
@@ -277,62 +281,25 @@ export function composePatioSettlement(deps: {
     notice: TrustedImpoundPayment,
     committed?: { readonly settlementId: string; readonly ledgerId: string },
   ) {
-    if (!deps.projectConfirmedStripe05bFee || input.providerAdjustmentPending) return;
-    const confirmed = await deps.runner.run(input.tenantId, async unit => {
-      const candidate = await unit.onlinePayments.read(input, false);
-      if (!candidate) return;
-      const processId = candidate.intent.processId;
-      const process = await unit.findProcessForUpdate(input.tenantId, processId);
-      if (!process) return;
-      await unit.lockProcessYard(process);
-      const read = await unit.onlinePayments.read(input, true);
-      if (!read || !bindingMatches(read, input) || read.intent.processId !== processId) return;
-      const { intent, ledger } = read;
-      const receipt = read.receipts.find(row => row.chargeId === input.chargeId && row.provider === input.provider);
-      if (!ledger || (committed && ledger.id !== committed.ledgerId) || ledger.currency !== intent.currency || !intent.createdBy ||
-          intent.status !== "settled" || !receipt || receipt.providerIntentId !== input.providerIntentId ||
-          receipt.isDuplicate || receipt.pendingCode || receipt.providerAdjustmentPending || receipt.heldCents !== 0 ||
-          receipt.refundedCents !== 0 || receipt.grossCents !== ledger.amountCents || receipt.grossCents !== input.grossCents ||
-          receipt.appliedCents !== ledger.serviceDueCents || receipt.nextActNumber < 2) return;
-      const actNumber = receipt.nextActNumber - 1;
-      const act = await unit.settlements.findByAction(input.tenantId, intent.createdBy, `online:${receipt.id}:${actNumber}`);
-      if (!act || act.onlineUnlinked || (committed && act.id !== committed.settlementId) || act.origin !== "online" ||
-          act.paymentIntentId !== intent.id || act.receiptId !== receipt.id || act.processId !== processId ||
-          act.actNumber !== actNumber || act.accountId !== receipt.originAccountId || !act.allocations?.length) return;
-      if (await unit.reversals.findBySettlement(input.tenantId, act.id)) return;
-      const allocations = new Map(act.allocations.map(row => [row.moneyEventId, row]));
-      const captures = read.events.filter(event => event.kind === "capture" && event.state !== "observed")
-        .sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || a.providerFactKey.localeCompare(b.providerFactKey));
-      if (captures.reduce((sum, fact) => sum + fact.grossCents, 0) !== ledger.amountCents) return;
-
-      const facts: ConfirmedStripePatioSettlement["facts"][number][] = [];
-      for (const fact of captures) {
-        if (fact.accountId !== act.accountId) return;
-        const allocation = allocations.get(fact.id);
-        if (fact.state === "posted") {
-          if (!allocation || allocation.entryId !== fact.entryId || allocation.postingDate !== fact.postingDate ||
-              allocation.serviceCents !== fact.serviceCents) return;
-          const entry = await unit.fin.entries.findById(input.tenantId, fact.entryId);
-          if (!entry || entry.deletedAt || entry.yardId !== ledger.yardId || entry.accountId !== act.accountId ||
-              entry.currency !== ledger.currency || entry.direction !== "in" ||
-              Math.round(entry.amount * 100) !== fact.serviceCents) return;
-        }
-        if (allocation) allocations.delete(fact.id);
-        const movementId = notice.stripeCharge?.feeMovementId;
-        facts.push({
-          moneyEventId: fact.id, factKey: fact.providerFactKey, grossCents: fact.grossCents,
-          occurredAt: fact.occurredAt, allocatedCents: allocation?.serviceCents ?? 0,
-          ...(movementId && notice.providerFeeCents !== undefined && fact.providerFactKey === input.chargeId &&
-            fact.grossCents === input.grossCents ? { fee: { movementId, cents: notice.providerFeeCents } } : {}),
-        });
+    if (!deps.projectConfirmedStripe05bFee && !deps.persistStripeFee) return;
+    await deps.runner.run(input.tenantId, async unit => {
+      let settlementId = committed?.settlementId;
+      let ledgerId = committed?.ledgerId;
+      if (!settlementId) {
+        const read = await unit.onlinePayments.read(input, false);
+        if (!read || !bindingMatches(read, input) || !read.ledger || !read.intent.createdBy) return;
+        const receipt = read.receipts.find(row => row.chargeId === input.chargeId && row.provider === input.provider);
+        if (!receipt || receipt.isDuplicate || receipt.providerIntentId !== input.providerIntentId || receipt.nextActNumber < 2) return;
+        const act = await unit.settlements.findByAction(input.tenantId, read.intent.createdBy,
+          `online:${receipt.id}:${receipt.nextActNumber - 1}`);
+        if (!act) return;
+        settlementId = act.id;
+        ledgerId = read.ledger.id;
       }
-      if (allocations.size || facts.reduce((sum, fact) => sum + fact.allocatedCents, 0) !== ledger.serviceDueCents) return;
-      return {
-        tenantId: input.tenantId, intentId: intent.id, yardId: ledger.yardId, ledgerId: ledger.id, settlementId: act.id,
-        providerIntentId: receipt.providerIntentId, providerChargeId: receipt.chargeId, facts,
-      };
+      await projectConfirmedStripe05bFee({
+        tenantId: input.tenantId, unit, notice, ledgerId, now: deps.now?.(), project: deps.projectConfirmedStripe05bFee,
+      }, settlementId);
     });
-    if (confirmed) await deps.projectConfirmedStripe05bFee(confirmed);
   }
 
   return createImpoundSettlementAdapter({
@@ -342,14 +309,14 @@ export function composePatioSettlement(deps: {
       if (!input) return "pending_reconciliation";
       const result = await applyOnlinePayment(deps.runner, input);
       if (result.outcome === "applied") {
-        if (result.kind === "settled" && result.integral) {
+        if (result.kind === "settled") {
           await reproject(input, notice, { settlementId: result.receipt.settlementId, ledgerId: result.ledgerId });
         }
         if (result.kind === "replay") await reproject(input, notice);
       }
       return result.outcome;
     },
-    ...(deps.projectConfirmedStripe05bFee ? {
+    ...(deps.projectConfirmedStripe05bFee || deps.persistStripeFee ? {
       async reproject(notice) {
         const input = await boundInput(notice);
         if (input) await reproject(input, notice);
@@ -373,6 +340,7 @@ export async function createChannelRuntime(options: {
         findIntent: (tenantId, intentId) => impoundRepository.findById(tenantId, intentId),
         runner: await (await import("../../charging/charge-prisma.repository.js")).createPrismaSettlementUnitRunner(),
         projectConfirmedStripe05bFee: options.projectConfirmedStripe05bFee,
+        persistStripeFee: true,
       })
     : undefined;
   // (D)/(B): a intenção de nota nasce na transação do settlement — SEMPRE configurada na composição de produção. B-ASS-08c2
