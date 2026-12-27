@@ -142,6 +142,7 @@ test("1016-T07 serviço: rota escolhida traz toll da forma real; candidato não 
     },
   });
   const service = new GeoRoutingService({
+    yards: { async listYards(input) { return { items: [], total: 1, limit: input.limit, offset: input.offset }; } },
     client,
     redis: new FakeRedis(),
     loadEndpoints: async () => ({ start: [-46.6, -23.5], destination: [-47.0, -23.0], assignedFieldLocationUserId: USER }),

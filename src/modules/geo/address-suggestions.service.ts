@@ -2,6 +2,7 @@ import { env } from "../../config/env.js";
 import { getRedisClient } from "../../infra/redis/redis.client.js";
 import { AmazonLocationClient } from "../../integrations/amazon-location/index.js";
 import { consumeDailyCap, type RedisCommands } from "../geo-routing/geo-routing.service.js";
+import { capForActiveYards } from "../geo-routing/active-yard-cap.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 
 export const AUTOCOMPLETE_MIN_CHARS = 4;
@@ -31,9 +32,8 @@ export class AddressSuggestionsService {
 }
 export function buildAutocompleteCapConsumer(redis: RedisCommands, perYardCap: number, globalCap: number, now: () => Date, yards: Pick<YardRepository, "listYards">) {
   return async (tenantId: string): Promise<boolean> => {
-    const { total } = await yards.listYards({ tenantId, active: true, limit: 1, offset: 0 });
-    const tenantCap = perYardCap * total;
-    if (!Number.isSafeInteger(tenantCap) || tenantCap <= 0) return false;
+    const tenantCap = await capForActiveYards(yards, tenantId, perYardCap);
+    if (tenantCap <= 0) return false;
     const date = now();
     return await consumeDailyCap(redis, tenantId, "autocomplete", tenantCap, date)
       && await consumeDailyCap(redis, "global", "autocomplete", globalCap, date);
