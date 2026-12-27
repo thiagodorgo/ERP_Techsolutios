@@ -398,9 +398,9 @@ Fontes: `src/modules/platform/platform.routes.ts` (montado em `/api/v1/platform`
 | DELETE | `/platform/billing/economic-groups/:groupId` | `platform:billing:manage` | Exclusão lógica; recusada com membro vigente ou agendado (B-ASS-09). |
 | PUT | `/platform/billing/economic-groups/:groupId/members` | `platform:billing:manage` | Define o conjunto de organizações do grupo a partir de `validFrom` (B-ASS-09). |
 | GET | `/platform/billing/economic-groups/:groupId/history` | `platform:billing:read` | Todas as linhas do grupo, inclusive as fechadas e as agendadas (B-ASS-09). |
-| GET | `/platform/billing/economic-groups/:groupId/managers` | `platform:billing:read` | Lista as marcas ativas e as contas vigentes da pessoa nos pátios do grupo. |
-| POST | `/platform/billing/economic-groups/:groupId/managers` | `platform:users:create_admin` | Concede gestão ao par `organizationId` + `userId` com `reason`; `userId` é o id local retornado no detalhe da organização. Par inelegível ou fora do grupo retorna 409 `group_manager_origin_invalid`. |
-| DELETE | `/platform/billing/economic-groups/:groupId/managers/:managerId` | `platform:users:create_admin` | Revoga logicamente a marca e preserva o histórico. Exige usuário autenticado de plataforma. |
+| GET | `/api/v1/platform/billing/economic-groups/:groupId/managers` | `platform:billing:read` | Lista as marcas ativas e as contas vigentes da pessoa nos pátios do grupo. |
+| POST | `/api/v1/platform/billing/economic-groups/:groupId/managers` | `platform:users:create_admin` | Concede gestão ao par `organizationId` + `userId` com `reason`; `userId` é o id local retornado no detalhe da organização. Par inelegível ou fora do grupo retorna 409 `group_manager_origin_invalid`. |
+| DELETE | `/api/v1/platform/billing/economic-groups/:groupId/managers/:managerId` | `platform:users:create_admin` | Revoga logicamente a marca e preserva o histórico. Exige usuário autenticado de plataforma. |
 
 **Gestores do grupo — `platform_group_managers@2026-11.b-grupo-gestor`.** A marca pertence à identidade autenticável,
 fica sob RLS FORCE na organização de sistema `platform` e não concede permissão de plataforma. A resposta pública da
