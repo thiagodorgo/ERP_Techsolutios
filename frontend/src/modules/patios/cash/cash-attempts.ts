@@ -1,12 +1,12 @@
 import type { CashOutBody } from "./cash-page.service";
-import type { CashOutKind } from "./cash-page.types";
+import type { DrawerKind } from "./cash-page.types";
 
 // Envios que saíram para o servidor e ainda não têm resposta. Cada um guarda o caixa em que nasceu e a chave dele: trocar
-// de caixa, recarregar ou fechar o navegador não pode esconder um pagamento em dúvida nem deixar repeti-lo com outra
+// de caixa, recarregar ou fechar o navegador não pode esconder um lançamento em dúvida nem deixar repeti-lo com outra
 // chave. Fica neste navegador, por organização e pessoa, e só sai quando o servidor decide.
 
 export type CashAttempt = {
-  readonly kind: CashOutKind;
+  readonly kind: DrawerKind;
   readonly cashSessionId: string;
   readonly yardId: string;
   readonly yardName: string;

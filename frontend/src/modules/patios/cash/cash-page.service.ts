@@ -2,7 +2,7 @@ import { apiRequest } from "../../../services/api/client";
 import type { ReleaseApiContext } from "../release/release.types";
 import { normalizePlate } from "../../stock-custody/stock-custody.service";
 import { adaptCashDay, adaptCashOutAnswer, adaptCashOutLimit, adaptCashToReview, adaptPendingCashOuts } from "./cash-page.adapter";
-import { CASH_METHODS, type CashDayReport, type CashFilters, type CashOutAnswer, type CashOutKind, type CashToReview, type PendingCashOuts } from "./cash-page.types";
+import { CASH_METHODS, type CashDayReport, type CashFilters, type CashOutAnswer, type CashToReview, type DrawerKind, type PendingCashOuts } from "./cash-page.types";
 
 export const CASH_PAGE_SIZES = [20, 50, 100] as const;
 
@@ -53,8 +53,9 @@ export async function saveCashOutLimit(context: ReleaseApiContext, limitCents: n
   return adaptCashOutLimit(await apiRequest<unknown>(`${BASE}/cash-out-limit`, { ...context, method: "PATCH", body: { limit_cents: limitCents } }));
 }
 
+/** Na entrada avulsa, `destination` é o motivo e `responsible_name` é quem trouxe, como o servidor guarda. */
 export type CashOutBody = {
-  readonly kind: CashOutKind;
+  readonly kind: DrawerKind;
   readonly amount: string;
   readonly destination: string;
   readonly description?: string;
@@ -63,7 +64,12 @@ export type CashOutBody = {
   readonly client_action_id: string;
 };
 export async function registerCashOut(context: ReleaseApiContext, cashSessionId: string, body: CashOutBody): Promise<CashOutAnswer> {
-  return adaptCashOutAnswer(await apiRequest<unknown>(`${BASE}/${encodeURIComponent(cashSessionId)}/cash-outs`, { ...context, method: "POST", body }));
+  const session = `${BASE}/${encodeURIComponent(cashSessionId)}`;
+  if (body.kind === "supply") {
+    const entry = { amount: body.amount, reason: body.destination, brought_by: body.responsible_name, client_action_id: body.client_action_id };
+    return adaptCashOutAnswer(await apiRequest<unknown>(`${session}/cash-ins`, { ...context, method: "POST", body: entry }));
+  }
+  return adaptCashOutAnswer(await apiRequest<unknown>(`${session}/cash-outs`, { ...context, method: "POST", body }));
 }
 async function decide(context: ReleaseApiContext, requestId: string, act: "approve" | "reject" | "reverse", body: Record<string, unknown>): Promise<CashOutAnswer> {
   return adaptCashOutAnswer(await apiRequest<unknown>(`${BASE}/cash-outs/${encodeURIComponent(requestId)}/${act}`, { ...context, method: "POST", body }));
@@ -71,6 +77,9 @@ async function decide(context: ReleaseApiContext, requestId: string, act: "appro
 export const approveCashOut = (context: ReleaseApiContext, requestId: string) => decide(context, requestId, "approve", {});
 export const rejectCashOut = (context: ReleaseApiContext, requestId: string, reason: string) => decide(context, requestId, "reject", { reason });
 export const reverseCashOut = (context: ReleaseApiContext, requestId: string, reason: string) => decide(context, requestId, "reverse", { reason });
+export async function reverseCashIn(context: ReleaseApiContext, cashInId: string, reason: string): Promise<CashOutAnswer> {
+  return adaptCashOutAnswer(await apiRequest<unknown>(`${BASE}/cash-ins/${encodeURIComponent(cashInId)}/reverse`, { ...context, method: "POST", body: { reason } }));
+}
 
 /** Os filtros ficam no endereço: voltar da ficha do veículo traz a mesma lista. */
 export function cashFiltersFromSearch(params: URLSearchParams): CashFilters {

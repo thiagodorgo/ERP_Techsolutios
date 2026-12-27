@@ -1,7 +1,7 @@
-import { ArrowUpFromLine, HandCoins, ReceiptText, type LucideIcon } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, HandCoins, ReceiptText, type LucideIcon } from "lucide-react";
 
 import type { YardCashLine } from "../../release/cash/yard-cash-session.types";
-import type { CashOutKind } from "../cash-page.types";
+import type { DrawerKind } from "../cash-page.types";
 
 // Os botões que movimentam o caixa, no cabeçalho da página. Mais um botão é mais um item em `actions`.
 
@@ -15,19 +15,23 @@ export type CaixaAcoesProps = {
   readonly offline: boolean;
   readonly canReceive: boolean;
   readonly canPayOut: boolean;
+  readonly canCashIn: boolean;
   readonly onReceive: () => void;
-  readonly onPayOut: (kind: CashOutKind, line: YardCashLine) => void;
+  /** Abre a janela de entrada avulsa, despesa ou retirada. */
+  readonly onDrawer: (kind: DrawerKind, line: YardCashLine) => void;
 };
 
-export function CaixaAcoes({ line, offline, canReceive, canPayOut, onReceive, onPayOut }: CaixaAcoesProps) {
+export function CaixaAcoes({ line, offline, canReceive, canPayOut, canCashIn, onReceive, onDrawer }: CaixaAcoesProps) {
   const closed = line !== null && line.current === null;
-  const noDrawer = offline ? OFFLINE : line === null ? "Escolha um pátio para pagar despesa ou fazer retirada." : closed ? "Abra o caixa para pagar despesa ou fazer retirada." : null;
-  const payOut = (kind: CashOutKind) => () => { if (line && noDrawer === null) onPayOut(kind, line); };
+  const what = canCashIn ? "entrada, despesa ou retirada" : "despesa ou retirada";
+  const noDrawer = offline ? OFFLINE : line === null ? `Escolha um pátio para ${what}.` : closed ? `Abra o caixa para ${what}.` : null;
+  const open = (kind: DrawerKind) => () => { if (line && noDrawer === null) onDrawer(kind, line); };
   const actions: readonly Action[] = [
     ...(canReceive ? [{ key: "receber", label: "Receber", icon: HandCoins, primary: !closed, why: offline ? OFFLINE : null, title: closed ? "Com o caixa fechado, só Pix, cartão, transferência e boleto." : undefined, onClick: onReceive }] : []),
+    ...(canCashIn ? [{ key: "entrada", label: "Entrada", icon: ArrowDownToLine, why: noDrawer, onClick: open("supply") }] : []), // CASH_IN_BUTTON
     ...(canPayOut ? [ // CASH_OUT_BUTTONS
-      { key: "despesa", label: "Pagar despesa", icon: ReceiptText, why: noDrawer, onClick: payOut("expense") },
-      { key: "retirada", label: "Retirada", icon: ArrowUpFromLine, why: noDrawer, onClick: payOut("withdrawal") },
+      { key: "despesa", label: "Pagar despesa", icon: ReceiptText, why: noDrawer, onClick: open("expense") },
+      { key: "retirada", label: "Retirada", icon: ArrowUpFromLine, why: noDrawer, onClick: open("withdrawal") },
     ] : []),
   ];
   return (

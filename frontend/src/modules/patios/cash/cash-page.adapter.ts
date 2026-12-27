@@ -1,5 +1,5 @@
 import { YardCashContractError } from "../release/cash/yard-cash-session.adapter";
-import { CASH_METHODS, type CashDayReport, type CashMethod, type CashMovement, type CashMovementKind, type CashOutAnswer, type CashOutKind, type CashOutStatus, type CashToReview, type PendingCashOuts } from "./cash-page.types";
+import { CASH_METHODS, type CashDayReport, type CashInDetail, type CashMethod, type CashMovement, type CashMovementKind, type CashOutAnswer, type CashOutKind, type CashOutStatus, type CashToReview, type PendingCashOuts } from "./cash-page.types";
 
 // Resposta fora do contrato nunca vira zero nem lista vazia: a tela diz que não sabe.
 
@@ -69,6 +69,20 @@ export function adaptCashDay(payload: unknown): CashDayReport {
   };
 }
 
+function adaptCashIn(value: unknown): CashInDetail {
+  const item = record(value);
+  return {
+    id: text(item.id),
+    reason: text(item.reason),
+    broughtBy: text(item.broughtBy),
+    registeredBy: text(item.registeredBy),
+    reversed: item.reversed === true,
+    reversal: item.reversal === true,
+    canReverse: item.canReverse === true,
+    reverseUnavailableReason: item.reverseUnavailableReason == null ? null : text(item.reverseUnavailableReason),
+  };
+}
+
 function adaptMovement(value: unknown): CashMovement {
   const item = record(value);
   const kind = oneOf(item.kind, KINDS);
@@ -96,6 +110,7 @@ function adaptMovement(value: unknown): CashMovement {
       return { plate: text(vehicle.plate), model: nullable(vehicle.model, text) };
     }),
     cashOut,
+    cashIn: item.cashIn == null ? null : adaptCashIn(item.cashIn),
   };
 }
 

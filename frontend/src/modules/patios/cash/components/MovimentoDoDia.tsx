@@ -10,7 +10,7 @@ import { formatMoney } from "../../charges/charges.adapter";
 import { cashDay, cashTime } from "../../release/cash/yard-cash-session.adapter";
 import { pastCashDay } from "../cash-page.adapter";
 import { CASH_PAGE_SIZES } from "../cash-page.service";
-import type { CashDayReport, CashFilters, CashMovement } from "../cash-page.types";
+import type { CashDayReport, CashFilters, CashInDetail, CashMovement } from "../cash-page.types";
 import { CASH_METHOD_ICONS, CASH_METHOD_LABELS, OUTSIDE_DRAWER } from "./CaixaBlocos";
 import { CASH_OUT_LABELS } from "./PendenciasAutorizacao";
 
@@ -35,7 +35,7 @@ export type MovimentoDoDiaProps = {
   readonly onExpand: (id: string) => void;
   readonly onRetry: () => void;
   readonly onReceipt: (movement: CashMovement) => void;
-  /** Estornar a despesa ou a retirada desta linha; null = o caixa dela já fechou. Ausente = a pessoa não movimenta saídas. */
+  /** Estornar a despesa, a retirada ou a entrada avulsa desta linha; null = o caixa dela já fechou. Ausente = a pessoa não movimenta saídas. */
   readonly reverseOf?: (movement: CashMovement) => (() => void) | null | "not-yours";
 };
 
@@ -115,7 +115,7 @@ function columnsFor({ showYard, compact, yardNames }: MovimentoDoDiaProps): read
     { key: "vehicle", header: "Veículo", render: (row) => <Veiculo row={row} /> },
     showYard ? { key: "yard", header: "Pátio", width: compact ? 110 : 140, render: (row) => yardNames.get(row.yardId) ?? "—" } : null,
     { key: "method", header: "Forma", width: compact ? 118 : 130, render: (row) => <Forma row={row} /> },
-    compact ? null : { key: "who", header: "Quem recebeu", width: 170, render: (row) => row.receivedBy ?? row.cashOut?.registeredBy ?? "—" },
+    compact ? null : { key: "who", header: "Quem recebeu", width: 170, render: (row) => whoOf(row) ?? "—" },
     { key: "amount", header: "Valor", width: 124, align: "right", tabular: true, render: (row) => <b className={row.amount.startsWith("-") ? "cx-negativo" : undefined}>{formatMoney(row.amount)}</b> },
   ];
   return columns.filter((column) => column !== null);
@@ -126,10 +126,13 @@ function Forma({ row }: { readonly row: CashMovement }) {
   return <span className="cx-icone-texto"><Icon size={13} aria-hidden="true" /> {CASH_METHOD_LABELS[row.method]}</span>;
 }
 
+const whoOf = (row: CashMovement): string | null => row.receivedBy ?? row.cashOut?.registeredBy ?? row.cashIn?.registeredBy ?? null;
+
 /** O que a linha é, em uma frase, quando não há placa para mostrar. */
 function rowName(row: CashMovement): string {
   if (row.vehicle) return [row.vehicle.plate, row.vehicle.model].filter(Boolean).join(" ");
   if (row.cashOut) return `${CASH_OUT_LABELS[row.cashOut.kind]}: ${row.cashOut.destination}`;
+  if (row.cashIn) return `${row.cashIn.reversal ? "Estorno de entrada" : "Entrada avulsa"}: ${row.cashIn.reason}`;
   if (row.kind === "other_out") return "Outra saída";
   if (row.kind === "other_in") return "Outra entrada";
   if (row.kind === "reversal") return "Quitação estornada";
@@ -152,7 +155,7 @@ function cellText(row: CashMovement, key: string, yardNames: ReadonlyMap<string,
     case "vehicle": return rowName(row);
     case "yard": return yardNames.get(row.yardId);
     case "method": return row.method === "cash" ? CASH_METHOD_LABELS.cash : `${CASH_METHOD_LABELS[row.method]}: ${OUTSIDE_DRAWER.toLowerCase()}`;
-    case "who": return row.receivedBy ?? row.cashOut?.registeredBy ?? undefined;
+    case "who": return whoOf(row) ?? undefined;
     default: return undefined;
   }
 }
@@ -190,6 +193,7 @@ function Detalhe({ row, yardNames, canSeeReceipt, canOpenProcess, onReceipt, rev
       </div>
     );
   }
+  if (row.cashIn) return <DetalheEntrada row={row} entry={row.cashIn} yard={yardNames.get(row.yardId) ?? "—"} registered={registered} reverse={reverseOf?.(row)} />;
   if (row.kind === "other_out") {
     return (
       <div className="pat-ab-detail-content">
@@ -226,6 +230,35 @@ function Detalhe({ row, yardNames, canSeeReceipt, canOpenProcess, onReceipt, rev
           {process ? <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(row.processId!)}`}>Abrir a ficha do veículo</Link> : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** `reverse`: função = o servidor aceita agora; null = não aceita; ausente = a pessoa não movimenta a gaveta. */
+function DetalheEntrada({ row, entry, yard, registered, reverse }: { readonly row: CashMovement; readonly entry: CashInDetail; readonly yard: string; readonly registered: string; readonly reverse: ReturnType<NonNullable<MovimentoDoDiaProps["reverseOf"]>> | undefined }) {
+  const why = entry.reversal ? null
+    : entry.reversed ? "Esta entrada já foi estornada."
+    : reverse === null ? (entry.reverseUnavailableReason ?? "Só quem registrou, ou o gestor, estorna, com o caixa ainda aberto.") : null;
+  return (
+    <div className="pat-ab-detail-content">
+      <div className="pat-ab-detail-grid">
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Tipo">{entry.reversal ? "Estorno de entrada avulsa" : "Entrada avulsa"}</DetailProp>
+          <DetailProp label="Motivo da entrada">{entry.reason}</DetailProp>
+          <DetailProp label="De quem veio">{entry.broughtBy}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Registrado">{registered}</DetailProp>
+          <DetailProp label={entry.reversal ? "Quem estornou" : "Quem registrou"}>{entry.registeredBy}</DetailProp>
+          <DetailProp label="Pátio">{yard}</DetailProp>
+        </div>
+        <div className="pat-ab-detail-col">
+          <DetailProp label="Valor">{formatMoney(row.amount)}</DetailProp>
+          <DetailProp label="Gaveta">{drawerText(row)}</DetailProp>
+        </div>
+      </div>
+      {typeof reverse === "function" ? <div className="pat-ab-detail-actions"><button type="button" className="pat-btn" onClick={reverse}><Undo2 size={14} aria-hidden="true" /> Estornar entrada</button></div> : null}
+      {why ? <p className="cx-falha">{why}</p> : null}
     </div>
   );
 }

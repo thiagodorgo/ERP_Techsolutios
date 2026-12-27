@@ -5,6 +5,8 @@ export type CashMethod = (typeof CASH_METHODS)[number];
 
 /** Despesa do pátio ou retirada da gaveta. */
 export type CashOutKind = "expense" | "withdrawal";
+/** Tudo o que entra ou sai da gaveta por esta página sem ser de veículo: as duas saídas e a entrada avulsa. */
+export type DrawerKind = CashOutKind | "supply";
 export type CashOutStatus = "paid" | "pending" | "rejected" | "cancelled";
 /** O que o servidor decidiu. `entryId` é a linha do movimento, quando o dinheiro saiu. */
 export type CashOutAnswer = { readonly status: CashOutStatus; readonly entryId: string | null };
@@ -44,6 +46,21 @@ export type CashMovement = {
   readonly vehicle: { readonly plate: string; readonly model: string | null } | null;
   /** Despesa ou retirada paga por esta página; null em qualquer outra linha. */
   readonly cashOut: { readonly requestId: string; readonly kind: CashOutKind; readonly destination: string; readonly registeredBy: string | null } | null;
+  /** Entrada avulsa (dinheiro que não vem de veículo) ou o estorno dela; null em qualquer outra linha. */
+  readonly cashIn: CashInDetail | null;
+};
+
+export type CashInDetail = {
+  readonly id: string;
+  readonly reason: string;
+  readonly broughtBy: string;
+  readonly registeredBy: string;
+  readonly reversed: boolean;
+  /** Esta linha é o estorno, e não a entrada. */
+  readonly reversal: boolean;
+  /** Quem decide é o servidor: autor ou gestor, caixa aberto e lançamento não conferido com o banco. */
+  readonly canReverse: boolean;
+  readonly reverseUnavailableReason: string | null;
 };
 
 export type CashDayTotals = {

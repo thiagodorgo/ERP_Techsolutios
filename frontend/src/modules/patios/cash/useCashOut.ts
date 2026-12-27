@@ -8,8 +8,8 @@ import { attemptsKey, dropAttempt, keepAttempt, type CashAttempt } from "./cash-
 import { registerCashOut, type CashOutBody } from "./cash-page.service";
 import type { CashOutAnswer } from "./cash-page.types";
 
-// B-CAIXA-SAIDAS F3 — o envio de despesa e retirada. Regras que este arquivo garante:
-//   • a chave nasce com a janela e é a MESMA em todo envio dela: dois cliques ou um reenvio dão uma saída só;
+// B-CAIXA-SAIDAS F3 e B-CAIXA-ENTRADA-AVULSA — o envio de despesa, retirada e entrada avulsa. Regras que este arquivo garante:
+//   • a chave nasce com a janela e é a MESMA em todo envio dela: dois cliques ou um reenvio dão um lançamento só;
 //   • sem uma decisão do servidor, a tela não diz que pagou nem que falhou: o corpo fica preso e só se repete igual,
 //     inclusive depois de recarregar a página ou de o caixa trocar (`cash-attempts`), sempre no caixa em que nasceu;
 //   • nada é somado aqui.
@@ -28,8 +28,39 @@ function withDeadline<T>(work: Promise<T>, ms = SEND_TIMEOUT_MS): Promise<T> {
 
 const reasonOf = (error: unknown): string | null => (error instanceof ApiError && error.status < 500 ? (error.reason ?? null) : null);
 
+/** O ato que recebeu a recusa: uma saída, a entrada avulsa ou o estorno dela. */
+export type DrawerAct = "out" | "enter" | "undo-enter";
+
+/** O que a entrada avulsa diz com palavras próprias, ao registrar ou ao estornar. O resto é igual ao das saídas. */
+function cashInRefusal(error: unknown, act: DrawerAct): string | null {
+  switch (reasonOf(error)) {
+    case "cash_in_invalid":
+    case "invalid_body_field":
+      return "O servidor não aceitou os dados. Confira o valor, o motivo e o nome de quem entregou e envie de novo.";
+    case "cash_session_closed":
+      return act === "enter" ? "O caixa foi fechado. Nada entrou na gaveta." : null;
+    case "cash_in_not_found":
+      return "Esta entrada não está mais no seu alcance.";
+    case "cash_in_reverse_forbidden":
+      return "Só quem registrou esta entrada, ou o gestor, pode estornar.";
+    case "already_reversed":
+      return "Esta entrada já foi estornada.";
+    case "cash_drawer_insufficient":
+      return "A gaveta não tem esse valor para devolver. Nada saiu dela.";
+    case "entry_reconciled":
+      return "Esta entrada já foi conferida com o banco. Desfaça a conciliação no Financeiro antes de estornar.";
+    case "cash_in_not_paid":
+    case "cash_out_entry_mismatch":
+      return "Esta entrada não pode ser estornada por aqui. Peça ao Financeiro.";
+    default:
+      return null;
+  }
+}
+
 /** Decisão do servidor em frase de quem está no caixa. `null` = ele não disse sim nem não. */
-export function cashOutRefusal(error: unknown): string | null {
+export function cashOutRefusal(error: unknown, act: DrawerAct = "out"): string | null {
+  const own = act === "out" ? null : cashInRefusal(error, act);
+  if (own !== null) return own;
   switch (reasonOf(error)) {
     case "cash_out_invalid":
     case "invalid_body_field":
@@ -55,6 +86,7 @@ export function cashOutRefusal(error: unknown): string | null {
     case "cash_out_self_approval_forbidden":
       return "Quem pediu não pode autorizar a própria saída. Peça a outro gestor.";
     case "cash_out_reason_invalid":
+    case "cash_in_reason_invalid":
       return "Escreva o motivo com 3 a 500 letras.";
     case "cash_out_reverse_forbidden":
       return "Só quem registrou esta saída, ou o gestor, pode estornar.";
@@ -63,6 +95,14 @@ export function cashOutRefusal(error: unknown): string | null {
     case "cash_out_not_paid":
     case "cash_out_entry_mismatch":
       return "Esta saída não pode ser estornada por aqui. Peça ao Financeiro.";
+    case "cash_action_reused":
+      return "Este envio já foi usado em outra operação do caixa. Feche esta janela e comece de novo.";
+    case "period_closed":
+      return "O mês já foi fechado no Financeiro. Peça ao Financeiro para reabrir.";
+    case "account_inactive":
+      return "A conta deste caixa está desativada. Peça ao Financeiro.";
+    case "currency_mismatch":
+      return "A conta deste caixa não é em reais. Peça ao Financeiro.";
     case "cash_out_limit_invalid":
       return "O limite vai de R$ 1,00 a R$ 10.000,00.";
     default:
@@ -73,7 +113,7 @@ export function cashOutRefusal(error: unknown): string | null {
 }
 
 /** Depois de um envio sem resposta, só um motivo do próprio pagamento prova que ele não entrou (o servidor procura a chave antes). */
-const PROVES_NOT_PAID = new Set(["cash_out_invalid", "invalid_body_field", "cash_out_receipt_required", "cash_out_receipt_not_found", "cash_out_insufficient_drawer", "cash_session_closed", "cash_out_day_changed"]);
+const PROVES_NOT_PAID = new Set(["cash_out_invalid", "invalid_body_field", "cash_out_receipt_required", "cash_out_receipt_not_found", "cash_out_insufficient_drawer", "cash_session_closed", "cash_out_day_changed", "cash_in_invalid", "cash_action_reused", "period_closed", "account_inactive", "currency_mismatch"]);
 
 export type CashOutDraft = Omit<CashOutBody, "client_action_id" | "receipt">;
 
@@ -92,7 +132,8 @@ export function useCashOut({ context, userId, origin, stored, onChanged }: {
   /** Algo mudou no servidor: `answer` é a decisão, ou `null` quando só vale reler. */
   readonly onChanged: (answer: CashOutAnswer | null) => void;
 }) {
-  const { cashSessionId } = origin;
+  const { cashSessionId, kind } = origin;
+  const act: DrawerAct = kind === "supply" ? "enter" : "out";
   const storageKey = attemptsKey(context.tenantId, userId);
   const [actionId] = useState(() => stored?.client_action_id ?? newEntryClientActionId()); // ONE_KEY_PER_WINDOW
   const [phase, setPhase] = useState<CashOutPhase>(stored ? { name: "unknown", body: stored } : { name: "form" });
@@ -131,14 +172,14 @@ export function useCashOut({ context, userId, origin, stored, onChanged }: {
       setNotice(null);
       setPhase({ name: "done", body, answer, doubt: lost.current !== null && JSON.stringify(lost.current) !== JSON.stringify(body) });
     } catch (error) {
-      const text = cashOutRefusal(error);
+      const text = cashOutRefusal(error, act);
       const decided = text !== null && (lost.current === null || PROVES_NOT_PAID.has(reasonOf(error) ?? ""));
       if (!decided) lost.current = body;
       else dropAttempt(storageKey, body.client_action_id);
       onChanged(null);
       if (!alive.current) return;
       if (!decided) {
-        setNotice({ tone: "warning", title: "Ainda sem confirmação", text: `${text ?? "O servidor não respondeu."} Não dá para dizer se o dinheiro saiu. Envie de novo: a mesma saída não é registrada duas vezes.` });
+        setNotice({ tone: "warning", title: "Ainda sem confirmação", text: `${text ?? "O servidor não respondeu."} Não dá para dizer se o dinheiro ${act === "enter" ? "entrou" : "saiu"}. Envie de novo: a mesma ${act === "enter" ? "entrada" : "saída"} não é registrada duas vezes.` });
         return setPhase({ name: "unknown", body });
       }
       if (reasonOf(error) === "cash_out_receipt_not_found") uploaded.current = null;
@@ -184,7 +225,7 @@ export function useCashOut({ context, userId, origin, stored, onChanged }: {
 }
 
 /** Um ato de gestão (autorizar, recusar, estornar, mudar o limite): um por vez; sem resposta, relê antes de repetir. */
-export function useCashAct(onChanged: () => void) {
+export function useCashAct(onChanged: () => void, act: DrawerAct = "out") {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<CashOutNotice | null>(null);
   const inFlight = useRef(false);
@@ -196,7 +237,7 @@ export function useCashAct(onChanged: () => void) {
     try {
       return { data: await withDeadline(work()) };
     } catch (error) {
-      const text = cashOutRefusal(error);
+      const text = cashOutRefusal(error, act);
       setNotice(text !== null
         ? { tone: "danger", title: "Nada mudou", text }
         : { tone: "warning", title: "Ainda sem confirmação", text: "O servidor não respondeu. A página foi lida de novo: confira nela o que ficou registrado antes de repetir." });
@@ -206,6 +247,6 @@ export function useCashAct(onChanged: () => void) {
       inFlight.current = false;
       setBusy(false);
     }
-  }, [onChanged]);
+  }, [onChanged, act]);
   return { busy, notice, run };
 }

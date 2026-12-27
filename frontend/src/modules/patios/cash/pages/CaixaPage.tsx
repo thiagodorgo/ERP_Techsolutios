@@ -16,7 +16,7 @@ import type { ReleaseApiContext } from "../../release/release.types";
 import { attemptsKey, readAttempts, type CashAttempt } from "../cash-attempts";
 import { cashToday, isSamePerson } from "../cash-page.adapter";
 import { cashFiltersFromSearch, searchFromCashFilters } from "../cash-page.service";
-import type { CashDayReport, CashDayTotals, CashFilters, CashMovement, CashOutKind, CashSource, CashToReview, PendingCashOuts } from "../cash-page.types";
+import type { CashDayReport, CashDayTotals, CashFilters, CashMovement, CashSource, CashToReview, DrawerKind, PendingCashOuts } from "../cash-page.types";
 import { CaixaAcoes } from "../components/CaixaAcoes";
 import { CaixaBlocos, FaixaPorForma } from "../components/CaixaBlocos";
 import { EstornoSaidaModal } from "../components/EstornoSaidaModal";
@@ -49,7 +49,7 @@ export function CaixaPage() {
   return <CaixaViva key={activeContext.tenantId} context={context} />;
 }
 
-/** A linha que acabou de nascer no servidor e deve aparecer aberta: a do veículo recebido ou a da saída paga. */
+/** A linha que acabou de nascer no servidor e deve aparecer aberta: a do veículo recebido, a da saída paga ou a da entrada avulsa. */
 type Awaited = { readonly since: string; readonly processId?: string; readonly entryId?: string };
 
 function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
@@ -61,7 +61,7 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   const [opened, setOpened] = useState<YardCashLine | null>(null);
   const [receipt, setReceipt] = useState<{ readonly processId: string; readonly receiptId: string } | null>(null);
   const [receiving, setReceiving] = useState(false);
-  const [payingOut, setPayingOut] = useState<{ readonly kind: CashOutKind; readonly line: YardCashLine; readonly attempt: CashAttempt | null } | null>(null);
+  const [drawer, setDrawer] = useState<{ readonly kind: DrawerKind; readonly line: YardCashLine; readonly attempt: CashAttempt | null } | null>(null);
   const attemptsAt = attemptsKey(context.tenantId, session?.user.id);
   const [attempts, setAttempts] = useState(() => readAttempts(attemptsAt));
   useEffect(() => setAttempts(readAttempts(attemptsAt)), [attemptsAt]);
@@ -70,6 +70,7 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   const compact = useNarrowScreen();
   useDayTurn();
   const canPayOut = can("charging:cash_out"); // CASH_OUT_GATE
+  const canCashIn = canPayOut && can("charging:settle") && can("screen:impound_settlement"); // CASH_IN_GATE
   const canApprove = can("charging:cash_out_approve");
   const { board, day, review, pending, limit, totals, refresh } = useCashPage(context, filters, canApprove);
 
@@ -93,15 +94,17 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   }, [awaited, day.data, day.updatedAt]);
   const yardNames = useMemo(() => new Map((board.data ?? []).map((item) => [item.yardId, item.yardName])), [board.data]);
   /** Um envio sem resposta do mesmo tipo e pátio vem antes de qualquer envio novo, mesmo que o caixa já seja outro. */
-  const openPayOut = (kind: CashOutKind, line: YardCashLine) => {
+  const openDrawer = (kind: DrawerKind, line: YardCashLine) => {
     const attempt = readAttempts(attemptsAt).find((item) => item.kind === kind && item.yardId === line.yardId) ?? null; // UNRESOLVED_FIRST
-    setPayingOut({ kind, line: attempt ? lineOfAttempt(attempt) : line, attempt });
+    setDrawer({ kind, line: attempt ? lineOfAttempt(attempt) : line, attempt });
   };
-  const resolveAttempt = (attempt: CashAttempt) => setPayingOut({ kind: attempt.kind, line: lineOfAttempt(attempt), attempt });
+  const resolveAttempt = (attempt: CashAttempt) => setDrawer({ kind: attempt.kind, line: lineOfAttempt(attempt), attempt });
   const isLive = (line: YardCashLine) => board.data?.some((item) => item.yardId === line.yardId && item.current?.id === line.current?.id) ?? false;
   /** O pátio como o servidor diz agora, enquanto for o mesmo caixa: "deve ter na gaveta" acompanha. */
   const liveLine = (line: YardCashLine) => board.data?.find((item) => item.yardId === line.yardId && item.current?.id === line.current?.id) ?? line;
   const reverseOf = (row: CashMovement) => {
+    // Na entrada avulsa o servidor já diz se esta pessoa pode estornar agora.
+    if (row.cashIn) return !board.failed && row.cashIn.canReverse ? () => setReversing(row) : null;
     const current = board.data?.find((item) => item.yardId === row.yardId)?.current ?? null;
     // A saída é do caixa aberto agora se foi registrada depois da abertura dele.
     if (!canApprove && !isSamePerson(row.cashOut?.registeredBy ?? null, session?.user.name)) return "not-yours"; // REVERSE_OWN_OR_MANAGER
@@ -111,7 +114,7 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   return (
     <>
       <CaixaContent
-        canReceive={can("impound:read")} canPayOut={canPayOut} onReceive={() => setReceiving(true)} onPayOut={openPayOut} attempts={canPayOut ? attempts : []} onResolve={resolveAttempt} userName={session?.user.name} reverseOf={canPayOut ? reverseOf : undefined}
+        canReceive={can("impound:read")} canPayOut={canPayOut} canCashIn={canCashIn} onReceive={() => setReceiving(true)} onDrawer={openDrawer} attempts={canPayOut ? attempts : []} onResolve={resolveAttempt} userName={session?.user.name} reverseOf={canPayOut ? reverseOf : undefined}
         pending={canApprove ? pending : null} limit={canApprove ? limit : null} context={context} onDecided={(entryId) => (entryId ? showNewRow({ entryId }) : void refresh())}
         board={board} day={day} review={review} totals={totals} filters={filters} expandedId={expandedId} compact={compact} now={new Date()}
         canSeeReceipt={can("screen:financial_receipt_detail")} canOpenProcess={can("impound:read")}
@@ -121,10 +124,10 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
       />
       {opened ? <CaixaPatioModal key={`${opened.yardId}:${opened.current?.id ?? ""}`} context={context} line={opened} onChanged={() => void refresh()} onClose={() => setOpened(null)} /> : null}
       {receiving ? <ReceberPorPlaca context={context} yardId={filters.yardId} yardNames={yardNames} onRegistered={(processId, registered) => (registered ? showNewRow({ processId }) : void refresh())} onClose={() => setReceiving(false)} /> : null}
-      {payingOut ? (
+      {drawer ? (
         <SaidaCaixaModal
-          key={`${payingOut.kind}:${payingOut.line.current?.id ?? ""}:${payingOut.attempt?.body.client_action_id ?? ""}`} kind={payingOut.kind} line={liveLine(payingOut.line)} live={isLive(payingOut.line)} stored={payingOut.attempt?.body ?? null} context={context} userId={session?.user.id} limit={limit.data}
-          onChanged={(answer) => { setAttempts(readAttempts(attemptsAt)); if (answer?.entryId) showNewRow({ entryId: answer.entryId }); else void refresh(); }} onClose={() => setPayingOut(null)}
+          key={`${drawer.kind}:${drawer.line.current?.id ?? ""}:${drawer.attempt?.body.client_action_id ?? ""}`} kind={drawer.kind} line={liveLine(drawer.line)} live={isLive(drawer.line)} stored={drawer.attempt?.body ?? null} context={context} userId={session?.user.id} limit={limit.data}
+          onChanged={(answer) => { setAttempts(readAttempts(attemptsAt)); if (answer?.entryId) showNewRow({ entryId: answer.entryId }); else void refresh(); }} onClose={() => setDrawer(null)}
         />
       ) : null}
       {reversing ? <EstornoSaidaModal key={reversing.id} row={reversing} context={context} onChanged={() => void refresh()} onClose={() => setReversing(null)} /> : null}
@@ -178,8 +181,9 @@ export type CaixaContentProps = {
   readonly context: ReleaseApiContext;
   readonly canReceive: boolean;
   readonly canPayOut: boolean;
+  readonly canCashIn: boolean;
   readonly onReceive: () => void;
-  readonly onPayOut: (kind: CashOutKind, line: YardCashLine) => void;
+  readonly onDrawer: (kind: DrawerKind, line: YardCashLine) => void;
   readonly reverseOf?: MovimentoDoDiaProps["reverseOf"];
   /** Envios sem resposta desta pessoa: ficam à vista até o servidor decidir. */
   readonly attempts: readonly CashAttempt[];
@@ -219,7 +223,7 @@ export function CaixaContent(props: CaixaContentProps) {
         </label>
       )}
       {line && line.current === null ? <CashButton line={line} offline={offline} onOpen={openCash} /> : null}
-      <CaixaAcoes line={line} offline={offline} canReceive={props.canReceive} canPayOut={props.canPayOut} onReceive={props.onReceive} onPayOut={props.onPayOut} />
+      <CaixaAcoes line={line} offline={offline} canReceive={props.canReceive} canPayOut={props.canPayOut} canCashIn={props.canCashIn} onReceive={props.onReceive} onDrawer={props.onDrawer} />
       {line && line.current !== null ? <CashButton line={line} offline={offline} onOpen={openCash} /> : null}
     </>
   ) : undefined;
@@ -243,7 +247,7 @@ export function CaixaContent(props: CaixaContentProps) {
           ) : null}
           {props.attempts.map((attempt) => (
             <Warning key={attempt.body.client_action_id}>
-              {`${CASH_OUT_LABELS[attempt.kind]} de ${formatMoney(attempt.body.amount)} em ${attempt.yardName} ficou sem resposta. Confirme antes de enviar outra.`}{" "}
+              {`${attempt.kind === "supply" ? "Entrada" : CASH_OUT_LABELS[attempt.kind]} de ${formatMoney(attempt.body.amount)} em ${attempt.yardName} ficou sem resposta. Confirme antes de enviar outra.`}{" "}
               <button type="button" className="pat-link" onClick={() => props.onResolve(attempt)}>Resolver agora</button>
             </Warning>
           ))}

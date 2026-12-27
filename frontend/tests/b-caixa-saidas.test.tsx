@@ -53,7 +53,7 @@ test("a tela paga retira autoriza e estorna em cada estado: botões por perfil e
   const closed = await mountPage({ permissions: PAYER, routes: { "GET /yard-cash-sessions": () => ok([line({ current: null })]) } });
   assert.ok(isDisabled(button(closed.container, /^Pagar despesa$/)));
   assert.ok(isDisabled(button(closed.container, /^Retirada$/)));
-  assert.match(plain(closed.container), /Abra o caixa para pagar despesa ou fazer retirada/, "diz por que não abre");
+  assert.match(plain(closed.container), /Abra o caixa para entrada, despesa ou retirada/, "diz por que não abre");
   await closed.unmount();
 
   const all = await mountPage({ permissions: PAYER, routes: { "GET /yard-cash-sessions": () => ok([line(), line({ yardId: "outro", yardName: "Pátio Sul" })]) } });
