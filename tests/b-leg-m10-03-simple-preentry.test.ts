@@ -321,3 +321,29 @@ test("preentrada rejeita invisiveis, registra motivo e aceita reenvio idempotent
   const event = (await service.listEvents(actor, first.process.id))[0];
   assert.equal((event?.payload as { entryDate?: { reason?: string } }).entryDate?.reason, "Justificativa");
 });
+test("T-B-OPTIONS: lista somente OS vinculaveis antes de aplicar busca e limite", async () => {
+  const f = await fixtureVinculo();
+  const [process, usedProcess, valid, used, open, outside] = await Promise.all([f.process(), f.process(), f.order(), f.order(), f.order(f.yardId, "open"), f.order(randomUUID())]);
+  await f.service.linkServiceOrder(f.actor, usedProcess.id, { service_order_id: used.id });
+  const { app } = await import("../src/app.js");
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const address = server.address(); assert.ok(address && typeof address !== "string");
+    const base = `http://127.0.0.1:${address.port}/api/v1/impound-processes`;
+    const headers = { "x-tenant-id": f.tenantId, "x-user-id": f.actor.userId, "x-role": "manager", "content-type": "application/json" };
+    const get = (id: string, query = "") => fetch(`${base}/${id}/service-order-link/options${query}`, { headers });
+    const response = await get(process.id, `?search=${encodeURIComponent(valid.code)}&limit=1`);
+    assert.equal(response.status, 200);
+    const result = await response.json() as { data: Array<Record<string, unknown>> };
+    assert.equal(result.data.length, 1);
+    assert.deepEqual(Object.keys(result.data[0]!).sort(), ["code", "completedAt", "id", "vehicleLabel"]);
+    assert.equal(result.data[0]!.id, valid.id); assert.equal(result.data[0]!.code, valid.code);
+    const all = await (await get(process.id)).json() as { data: Array<{ id: string }> };
+    assert.deepEqual(all.data.map((item) => item.id), [valid.id]);
+    assert.ok(!all.data.some((item) => [used.id, open.id, outside.id].includes(item.id)));
+    assert.equal((await get(randomUUID())).status, 404);
+    const linked = await fetch(`${base}/${process.id}/service-order-link`, { method: "PUT", headers, body: JSON.stringify({ service_order_id: valid.id }) });
+    assert.equal(linked.status, 200);
+  } finally { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
+});

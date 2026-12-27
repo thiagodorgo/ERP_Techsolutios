@@ -350,6 +350,14 @@ export function createImpoundRouter(
       sendResult(response, await controller.update(request));
     }),
   );
+  // B-LEG-M10-03 (03a-B) — OS elegíveis para vincular: mesma guarda do PUT abaixo, projeção curta, search e limit 1..50.
+  router.get(
+    "/impound-processes/:processId/service-order-link/options",
+    requirePermission(IMPOUND_PERMISSIONS.update),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listServiceOrderLinkOptions(request));
+    }),
+  );
   router.put(
     "/impound-processes/:processId/service-order-link",
     requirePermission(IMPOUND_PERMISSIONS.update),

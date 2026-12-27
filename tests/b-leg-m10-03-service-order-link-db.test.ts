@@ -51,6 +51,25 @@ if (!databaseUrl) {
       process(yard1.id), process(yard1.id), process(yard1.id, "ACTIVE_CUSTODY"), process(yard2.id), process(null),
       os(yard1.id), os(yard1.id), os(yard2.id), os(null), os(null, b.tenantId),
     ]);
+    await t.test("T-B-OPTIONS: opcoes respeitam patio, vinculo e estado", async () => {
+      const [target, occupied, valid, used, wrongYard, incomplete] = await Promise.all([
+        process(yard1.id), process(yard1.id), os(yard1.id), os(yard1.id), os(yard2.id), os(yard1.id),
+      ]);
+      await admin.workOrder.update({ where: { id: incomplete.id }, data: { status: "open" } });
+      assert.equal((await put(tokenYard, occupied.id, used.id)).status, 200);
+      const get = (id: string, suffix = "") => requestJson(h!.baseUrl, `/api/v1/impound-processes/${id}/service-order-link/options${suffix}`, { headers: portador(tokenYard) });
+      const result = await get(target.id, `?search=${encodeURIComponent(valid.code)}&limit=1`);
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.deepEqual(result.body.data.map((row: { id: string }) => row.id), [valid.id]);
+      assert.deepEqual(Object.keys(result.body.data[0]).sort(), ["code", "completedAt", "id", "vehicleLabel"]);
+      for (const order of [used, wrongYard, incomplete]) {
+        const filtered = await get(target.id, `?search=${encodeURIComponent(order.code)}`);
+        assert.deepEqual(filtered.body.data, []);
+      }
+      assert.equal((await get(randomUUID())).status, 404);
+      assert.equal((await get(pOther.id)).status, 404);
+      assert.equal((await put(tokenYard, target.id, valid.id)).status, 200);
+    });
     await t.test("usuario com impound:update vincula no proprio patio e recebe 404 no outro patio", async () => {
       const [dentro, fora, ordemDentro, ordemFora] = await Promise.all([
         process(yard1.id), process(yard2.id), os(yard1.id), os(yard2.id),

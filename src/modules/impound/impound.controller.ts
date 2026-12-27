@@ -195,6 +195,21 @@ export class ImpoundController {
     return { data: { ...result, linkedAt: result.linkedAt.toISOString() } };
   }
 
+  // B-LEG-M10-03 (03a-B) — opções de OS elegível para o vínculo: DTO com a projeção curta do plano (EM-B.3.3),
+  // exatamente as 4 chaves {id, code, vehicleLabel, completedAt}; sem tenant, dinheiro ou PII.
+  async listServiceOrderLinkOptions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const options = await service.listServiceOrderLinkOptions(actor, readRouteParam(request.params.processId), request.query as Record<string, unknown>);
+    return {
+      data: options.map((option) => ({
+        id: option.id,
+        code: option.code,
+        vehicleLabel: option.vehicleLabel,
+        completedAt: option.completedAt?.toISOString() ?? null,
+      })),
+    };
+  }
+
   async getIssuingLetterhead(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const letterhead = await service.getIssuingLetterhead(actor, readRouteParam(request.params.processId));

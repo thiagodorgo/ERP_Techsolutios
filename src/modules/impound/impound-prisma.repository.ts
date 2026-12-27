@@ -105,8 +105,12 @@ import {
   type CompleteInspectionResult,
   serviceOrderLinkNotFound,
   serviceOrderLinkConflict,
+  serviceOrderLinkOptionLabel,
+  serviceOrderLinkOptionMatches,
   validateServiceOrderLink,
   type ServiceOrderLinkInput,
+  type ServiceOrderLinkOption,
+  type ServiceOrderLinkOptionsInput,
   type ServiceOrderLinkResult,
   type ImpoundRepository,
   type InspectionPhotoReplayFacts,
@@ -1262,6 +1266,67 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, { type: "ADJUSTMENT", payload: { kind: "service_order_linked", serviceOrderId: input.serviceOrderId }, occurredAt: now, actorId: input.actorId });
     return { processId: input.processId, serviceOrderId: input.serviceOrderId, linkedAt: now, linkedBy: input.actorId };
+  }
+
+  // B-LEG-M10-03 (03a-B) — opções de OS elegível para o vínculo. Leitura sem lock: a garantia de corrida continua
+  // no PUT (lock + validação transacional + índice único). A elegibilidade de cada candidata é decidida pela MESMA
+  // função validateServiceOrderLink do PUT (decisão do dono 27/12 15:29); o SQL só estreita o conjunto de
+  // candidatas com condições que a própria função imporia (status concluído, pátio do processo ou nulo).
+  async listServiceOrderLinkOptions(input: ServiceOrderLinkOptionsInput): Promise<readonly ServiceOrderLinkOption[]> {
+    const process = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: input.tenantId, id: input.processId },
+      select: { id: true, yard_id: true, profile_id: true, status: true, service_order_id: true },
+    });
+    if (!process) throw serviceOrderLinkNotFound();
+    const scope = await resolveActorAccessScope(
+      { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(this.client as Prisma.TransactionClient, userId, tenantId) },
+      { tenantId: input.tenantId, userId: input.actorId },
+    );
+    // O mesmo recorte do PUT: processo fora do alcance do ator é recurso inexistente.
+    if (!canAccessRequiredYard(scope, process.yard_id)) throw serviceOrderLinkNotFound();
+    // Processo já vinculado: o PUT só aceitaria replay da mesma OS; não há opção de vínculo novo.
+    if (process.service_order_id) return [];
+    const rows = await this.client.$queryRaw<Array<{ id: string; code: string; completed_at: Date | null; service_details: Record<string, unknown> | null; yard_id: string | null; status: string; custody_profile_id: string | null; used_by_other: boolean }>>`
+      SELECT wo.id, wo.code, wo.completed_at, wo.service_details, wo.yard_id, wo.status, sc.custody_profile_id,
+        EXISTS (
+          SELECT 1 FROM impound_processes ip
+          WHERE ip.tenant_id = wo.tenant_id AND ip.service_order_id = wo.id AND ip.id <> ${process.id}::uuid
+        ) AS used_by_other
+      FROM work_orders wo
+      LEFT JOIN service_catalog sc ON sc.tenant_id = wo.tenant_id AND sc.id = wo.service_catalog_id
+      WHERE wo.tenant_id = ${input.tenantId}::uuid
+        AND wo.status = 'completed'
+        AND (wo.yard_id IS NULL OR wo.yard_id = ${process.yard_id}::uuid)
+      ORDER BY wo.completed_at DESC NULLS LAST, wo.id ASC
+      LIMIT 500
+    `;
+    const options: ServiceOrderLinkOption[] = [];
+    for (const row of rows) {
+      // A MESMA função de validação do PUT decide; recusa vira ausência, nunca erro da lista.
+      let decision: "replay" | "link";
+      try {
+        decision = validateServiceOrderLink({
+          scope,
+          process: { yardId: process.yard_id, profileId: process.profile_id, status: process.status, serviceOrderId: process.service_order_id },
+          order: { yardId: row.yard_id, status: row.status, custodyProfileId: row.custody_profile_id },
+          usedByOther: row.used_by_other,
+        });
+      } catch {
+        continue;
+      }
+      if (decision !== "link") continue;
+      const option: ServiceOrderLinkOption = {
+        id: row.id,
+        code: row.code,
+        vehicleLabel: serviceOrderLinkOptionLabel(row.service_details),
+        completedAt: row.completed_at ?? null,
+      };
+      // Elegibilidade e busca antes do limite (mandato 03a-B); a ordem determinística vem do ORDER BY.
+      if (!serviceOrderLinkOptionMatches(option, input.search)) continue;
+      options.push(option);
+      if (options.length >= input.limit) break;
+    }
+    return options;
   }
 
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {
@@ -3142,6 +3207,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).linkServiceOrder(input));
+  }
+
+  listServiceOrderLinkOptions(input: ServiceOrderLinkOptionsInput): Promise<readonly ServiceOrderLinkOption[]> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).listServiceOrderLinkOptions(input));
   }
 
   appendEvent(input: AppendEventInput): Promise<AppendEventResult> {

@@ -547,6 +547,17 @@ function voidChargePermissionError(): ImpoundError {
   return new ImpoundError(403, "IMPOUND_FORBIDDEN", "void_charge_permission_required", "Este processo tem cobrança. Anulá-lo exige também a permissão de lançar ajuste de cobrança.");
 }
 
+// B-LEG-M10-03 (03a-B) — o limite das opções de vínculo é 1..50 (plano EM-B.3.3), não o 1..100 da lista geral;
+// ausente = o teto. Fora da faixa → o mesmo contrato de erro do parseLimit vigente (invalid_limit).
+function parseServiceOrderLinkOptionsLimit(value: unknown): number {
+  if (value === undefined || value === null || value === "") return 50;
+  const parsed = Number.parseInt(String(value), 10);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_limit", "limit must be between 1 and 50.");
+  }
+  return parsed;
+}
+
 export class ImpoundService {
   // occupancy é OPCIONAL: em PR-05 assignSpot é exercitado por teste com o OccupancyService de memória; o wire
   // HTTP (autoridade/impound dirige a alocação) é PR-06.
@@ -1395,6 +1406,14 @@ export class ImpoundService {
     return this.repository.linkServiceOrder({ tenantId: actor.tenantId, actorId: actor.userId,
       processId: parseRequiredUuid(processId, "processId"), serviceOrderId: parseRequiredUuid(body.service_order_id, "service_order_id"),
       scope: await this.resolveScope(actor) });
+  }
+
+  // B-LEG-M10-03 (03a-B) — opções de OS elegível: a mesma guarda (impound:update na rota) e o mesmo recorte do
+  // PUT; a projeção curta e a elegibilidade ficam no repositório (validateServiceOrderLink decide por candidata).
+  async listServiceOrderLinkOptions(actor: ImpoundActorContext, processId: string, query: RawRecord) {
+    return this.repository.listServiceOrderLinkOptions({ tenantId: actor.tenantId, actorId: actor.userId,
+      processId: parseRequiredUuid(processId, "processId"), search: parseSearch(query.search),
+      limit: parseServiceOrderLinkOptionsLimit(query.limit), scope: await this.resolveScope(actor) });
   }
 
   async get(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcess> {
