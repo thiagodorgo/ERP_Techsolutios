@@ -176,24 +176,26 @@ if (!url) {
     assert.equal(antes.status, 200, "na main a rota dá 404");
     assert.deepEqual(antes.json.data, {});
 
-    const gravou = await call(xC, "PATCH", "/me/preferences", { nickname: "Carlota", colorScheme: "azul", sidebarStart: "collapsed", startPage: "/work-orders", pageSize: 50, language: "es" });
+    const gravou = await call(xC, "PATCH", "/me/preferences", { nickname: "Carlota", colorScheme: "azul", sidebarStart: "collapsed", startPage: "/work-orders", pageSize: 50, language: "es", listDensity: "compact" });
     assert.equal(gravou.status, 200);
 
     // Outro computador: outro token da mesma pessoa, nenhum estado no navegador.
     const outra = await call(xC, "GET", "/me/preferences");
-    assert.deepEqual(outra.json.data, { nickname: "Carlota", colorScheme: "azul", sidebarStart: "collapsed", startPage: "/work-orders", pageSize: 50, language: "es" });
+    assert.deepEqual(outra.json.data, { nickname: "Carlota", colorScheme: "azul", sidebarStart: "collapsed", startPage: "/work-orders", pageSize: 50, language: "es", listDensity: "compact" });
     assert.deepEqual((await stored(xC.id))?.account, outra.json.data);
 
     // Chave fora da lista (sozinha ou junto de uma boa) e valor fora da lista: 422, e nada muda (M-01).
-    for (const corpo of [{ tema: "x" }, { colorScheme: "preta", tema: "x" }, { colorScheme: "roxa" }, { pageSize: 30 }, { language: "fr" }]) {
+    for (const corpo of [{ tema: "x" }, { colorScheme: "preta", tema: "x" }, { colorScheme: "roxa" }, { pageSize: 30 }, { language: "fr" }, { listDensity: "dense" }]) {
       const recusa = await call(xC, "PATCH", "/me/preferences", corpo);
       assert.equal(recusa.status, 422, JSON.stringify(corpo));
       assert.equal(recusa.json.error.reason, "invalid_preference");
     }
     assert.deepEqual((await call(xC, "GET", "/me/preferences")).json.data, outra.json.data, "nada mudou");
 
+    assert.equal((await call(xC, "PATCH", "/me/preferences", { listDensity: "comfortable" })).status, 200);
+    assert.equal((await call(xC, "GET", "/me/preferences")).json.data.listDensity, "comfortable");
     // `null` devolve só aquela chave ao padrão; as outras ficam.
-    const volta = await call(xC, "PATCH", "/me/preferences", { colorScheme: null, nickname: null });
+    const volta = await call(xC, "PATCH", "/me/preferences", { colorScheme: null, nickname: null, listDensity: null });
     assert.equal(volta.status, 200);
     assert.deepEqual(volta.json.data, { sidebarStart: "collapsed", startPage: "/work-orders", pageSize: 50, language: "es" });
 

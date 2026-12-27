@@ -249,3 +249,23 @@ test("B-CONFIG-USUARIO T-01a: chave desconhecida e valor fora da lista dão 422 
     server.close();
   }
 });
+
+test("B-CONFIG-USUARIO F6: densidade persiste, valida e volta ao padrão", async () => {
+  const { server, call, ana } = await montar();
+  try {
+    assert.equal((await call(ana, "PATCH", "/me/preferences", { language: "es", pageSize: 50, listDensity: "compact" })).status, 200);
+    assert.deepEqual((await call(ana, "GET", "/me/preferences")).json.data, { language: "es", pageSize: 50, listDensity: "compact" });
+    assert.equal((await call(ana, "PATCH", "/me/preferences", { listDensity: "comfortable" })).status, 200);
+    assert.deepEqual((await call(ana, "GET", "/me/preferences")).json.data, { language: "es", pageSize: 50, listDensity: "comfortable" });
+    for (const listDensity of ["dense", 1, true]) {
+      assert.equal((await call(ana, "PATCH", "/me/preferences", { listDensity, language: "en" })).status, 422);
+    }
+    assert.deepEqual((await call(ana, "GET", "/me/preferences")).json.data, { language: "es", pageSize: 50, listDensity: "comfortable" });
+    assert.equal((await call(ana, "PATCH", "/me/preferences", { listDensity: null })).status, 200);
+    assert.deepEqual((await call(ana, "GET", "/me/preferences")).json.data, { language: "es", pageSize: 50 });
+    ana.account.listDensity = "antiga";
+    assert.deepEqual((await call(ana, "GET", "/me/preferences")).json.data, { language: "es", pageSize: 50 });
+  } finally {
+    server.close();
+  }
+});
