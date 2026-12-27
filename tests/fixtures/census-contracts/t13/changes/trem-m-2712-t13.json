@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-m-2712-t13",
+  "reason": "Acessos autorizados dos vagões do trem M de 27/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-prisma.repository.ts\t-.transactionYardBranches\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "LEILPATIOUNIAO: lê filial do pátio pelo tenant_id na transação de inclusão. Autorização de 09:12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-document-prisma.repository.ts\tPrismaFiscalDocumentRepository.authorizeIssueProcess\ttx\tRAW-SQL($queryRaw)\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "FISCUNIAO: confere pátio e organização na leitura ou reserva da emissão fiscal por cobrança. Autorização de 09:47."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-document-prisma.repository.ts\tPrismaFiscalDocumentRepository.persistReservation\ttx\tRAW-SQL($queryRaw)\tfiscal_dps_sequences\tPARAMETRO(tx)\t×1",
+      "reason": "FISCUNIAO: confere pátio e organização na leitura ou reserva da emissão fiscal por cobrança. Autorização de 09:47."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-document-prisma.repository.ts\tPrismaFiscalDocumentRepository.persistReservation\ttx.fiscalDocument\tfiscalDocument.create\tfiscal_documents\tPARAMETRO(tx)\t×1",
+      "reason": "FISCUNIAO: confere pátio e organização na leitura ou reserva da emissão fiscal por cobrança. Autorização de 09:47."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-document-prisma.repository.ts\tPrismaFiscalDocumentRepository.readIssueAction\ttx.fiscalDocument\tfiscalDocument.findFirst\tfiscal_documents\tPARAMETRO(tx)\t×1",
+      "reason": "FISCUNIAO: confere pátio e organização na leitura ou reserva da emissão fiscal por cobrança. Autorização de 09:47."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-document-prisma.repository.ts\tPrismaFiscalDocumentRepository.readIssueCharge\ttx.processCharge\tprocessCharge.findFirst\tprocess_charges\tPARAMETRO(tx)\t×1",
+      "reason": "FISCUNIAO: confere pátio e organização na leitura ou reserva da emissão fiscal por cobrança. Autorização de 09:47."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/fiscal/fiscal-document-prisma.repository.ts\tnew PrismaProcessPartyRoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "FISCUNIAO: confere pátio e organização na leitura ou reserva da emissão fiscal por cobrança. Autorização de 09:47."
+    }
+  ]
+}
