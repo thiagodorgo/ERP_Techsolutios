@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/n9-onlguardalib-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-8 verifica a trava de linha compartilhada entre a reversão on-line e a liberação e confere o estado persistido após a recusa."
+}
