@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { activatedRuleId, assertExpectedActiveRule } from "./payout-activation.js";
 import { carryProfileEntries } from "./payout-shares.js";
 import { PayoutError } from "./payout.types.js";
 import type {
@@ -59,6 +60,8 @@ export type ActivatePayoutDraftRecord = {
   readonly draftRuleId: string;
   readonly reason: string;
   readonly actorId: string;
+  /** Regra vigente que a pessoa viu (`null` = nenhuma). Outra em vigor na hora da troca = 409, sem escrita. */
+  readonly expectedActiveRuleId?: string | null;
   /**
    * Relogio da troca. O repositorio le o instante DEPOIS de pegar a trava de escopo e a versao vigente,
    * dentro da transacao: lido antes, quem entra em segundo na trava pode arquivar a versao vigente com um
@@ -215,14 +218,20 @@ export class InMemoryPayoutRepository implements PayoutRepository {
   }
 
   async getActiveRule(scope: PayoutScope): Promise<PayoutRule | undefined> {
+    return this.activeRuleOf(scope);
+  }
+
+  private activeRuleOf(scope: PayoutScope): PayoutRule | undefined {
     const key = scopeKey(scope);
     return [...this.rules.values()].find((rule) => rule.status === "ACTIVE" && scopeKey(rule) === key);
   }
 
   async activateDraftRule(input: ActivatePayoutDraftRecord): Promise<PayoutRule | undefined> {
-    const draft = await this.findRule(input.tenantId, input.draftRuleId);
-    if (!draft || draft.status !== "DRAFT") return undefined;
-    const active = await this.getActiveRule(draft);
+    // Sem `await` até o fim: ler a vigente e trocar é um passo só, como sob a trava do banco.
+    const draft = this.rules.get(input.draftRuleId);
+    if (!draft || draft.tenantId !== input.tenantId || draft.status !== "DRAFT") return undefined;
+    const active = this.activeRuleOf(draft);
+    assertExpectedActiveRule(input.expectedActiveRuleId, active);
     const occurredAt = input.now();
     const archivedAt = occurredAt;
     if (active) {
@@ -242,7 +251,7 @@ export class InMemoryPayoutRepository implements PayoutRepository {
     });
     const activated: PayoutRule = {
       ...draft,
-      id: randomUUID(),
+      id: activatedRuleId(draft.id),
       status: "ACTIVE",
       version: (active?.version ?? 0) + 1,
       supersedesRuleId: active?.id,

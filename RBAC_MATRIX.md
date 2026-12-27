@@ -59,7 +59,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 | Commissions engine (rates, reconcile, settlement, overviews) | full | full | manage/read | read-own | full | none | read-own | audit-read | support-view |
 | Payout rules (yard) | none | full | read | none | full | none | none | read | none |
 
-Para regras de repasse, `super_admin` e `platform_admin` não recebem `payouts:read` nem `payouts:manage_rules`.
+Para regras de repasse, `super_admin` e `platform_admin` não recebem `payouts:read` nem `payouts:manage_rules`. A seção "Repasse do pátio" da ficha do pátio usa a chave própria `screen:patios.yardPayoutRules`, só de `tenant_admin` e `finance`: `manager` e `auditor` consultam o repasse sem ver a seção.
 
 Pedido de compra (B-FROTA-COMPRAS c1): `purchase_orders:update` → `operator`, `manager`; `purchase_orders:receive` → `inventory`, `manager`; `purchase_orders:approve` → `finance`, `tenant_admin`. `super_admin` e `platform_admin` não recebem essas três chaves. Fonte: `D-DONO-2012-FROTA-COMPRAS-PERMISSOES`.
 

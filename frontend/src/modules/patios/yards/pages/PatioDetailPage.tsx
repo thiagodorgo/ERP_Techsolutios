@@ -17,11 +17,13 @@ import { VehicleDossieModal } from "../../processes/components/VehicleDossieModa
 import { clearDossieParam, DOSSIE_PARAM, setDossieParam } from "../../processes/dossieDeepLink";
 import { listProcessesByYard } from "../../processes/processes.service";
 import type { ProcessListItem } from "../../processes/processes.types";
+import { PayoutRulePanel } from "../components/PayoutRulePanel";
 import { YardAreaFormModal } from "../components/YardAreaFormModal";
 import { YardFormModal } from "../components/YardFormModal";
 import { YardPriceSheetPanel } from "../components/YardPriceSheetPanel";
 import { YardSpotFormModal } from "../components/YardSpotFormModal";
 import { timezoneLabel } from "../components/aparencias/patiosAparencias.shared";
+import { payoutRuleAccess } from "../usePayoutRules";
 import { linkLabel, useYardLinkOptions } from "../useYardLinkOptions";
 import { formatDocumentBr, formatPhoneBr, formatZipCodeBr, getYardActiveLabel, getYardActiveTone } from "../yards.adapter";
 import { getYard, getYardOccupancy, listYardAreas, listYardSpots } from "../yards.service";
@@ -133,7 +135,7 @@ export function PatioDetailPage() {
   const { yardId } = useParams<{ yardId: string }>();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
 
   const canCreate = can("yard:create");
   const canUpdate = can("yard:update");
@@ -142,6 +144,7 @@ export function PatioDetailPage() {
   const canReadSheet = can("price_tables:read");
   const canCreateSheet = can("price_tables:create");
   const canUpdateSheet = can("price_tables:update");
+  const payoutAccess = payoutRuleAccess(permissions);
 
   const [yard, setYard] = useState<YardItem | null>(null);
   const [areas, setAreas] = useState<YardAreaItem[]>([]);
@@ -350,6 +353,10 @@ export function PatioDetailPage() {
           </Card>
 
           <YardPriceSheetPanel yardId={yard.id} context={context} canRead={canReadSheet} canCreate={canCreateSheet} canUpdate={canUpdateSheet} />
+
+          {payoutAccess.canReadRules ? (
+            <PayoutRulePanel key={yard.id} yardId={yard.id} timezone={yard.timezone} context={context} canReadRules canManageRules={payoutAccess.canManageRules} />
+          ) : null}
 
           <Card title="Ocupação">
             {occupancy ? (

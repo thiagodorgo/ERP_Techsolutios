@@ -1,3 +1,4 @@
+import { activatedRuleId } from "./payout-activation.js";
 import type { PayoutRepository } from "./payout.repository.js";
 import { assertCreationRequirements, creationRequirementMissing } from "../creation-requirements/creation-requirements.js";
 import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
@@ -59,6 +60,8 @@ type DraftRuleFromProfileInput = {
 type ActivateRuleInput = {
   readonly reason: string;
   readonly effectiveFrom?: string | Date;
+  /** Regra vigente que a pessoa viu; `null` = nenhuma; ausente = não declarada. */
+  readonly expectedActiveRuleId?: string | null;
 };
 
 export class PayoutService {
@@ -234,10 +237,12 @@ export class PayoutService {
   ): Promise<PayoutRule> {
     const id = requiredUuid(draftRuleId, "draftRuleId");
     const draft = await this.repository.findRule(actor.tenantId, id);
-    if (!draft || draft.status !== "DRAFT") throw notFound("draft_rule_not_found");
+    if (!draft) throw notFound("draft_rule_not_found");
     if (!canAccessScopedResource(await this.actorReach(actor), { yardId: draft.yardId })) {
       throw notFound("not_found");
     }
+    const expectedActiveRuleId = typeof input.expectedActiveRuleId === "string" ? requiredUuid(input.expectedActiveRuleId, "expectedActiveRuleId") : input.expectedActiveRuleId;
+    if (draft.status !== "DRAFT") return this.replayActivation(actor, id, input);
     const effectiveFrom = requireRuleVigency(draft.effectiveFrom ?? input.effectiveFrom);
     if (draft.profileId) {
       const profile = await this.repository.findActiveYardPayoutProfile(actor.tenantId, draft.yardId);
@@ -258,6 +263,7 @@ export class PayoutService {
       draftRuleId: id,
       reason: requiredText(input.reason, "reason", 500),
       actorId: actor.userId,
+      expectedActiveRuleId,
       now: () => {
         // A troca é contemporânea à confirmação e continua serializada pela trava existente.
         const now = this.clock();
@@ -267,8 +273,18 @@ export class PayoutService {
         return now;
       },
     });
-    if (!active) throw notFound("draft_rule_not_found");
-    return active;
+    // Outro envio da mesma ativação passou na frente enquanto este esperava a trava.
+    return active ?? this.replayActivation(actor, id, input);
+  }
+
+  /** Reenvio da mesma ativação (mesma pessoa, mesmo motivo): devolve a versão que ela já criou, sem gravar de novo. */
+  private async replayActivation(actor: PayoutActor, draftRuleId: string, input: ActivateRuleInput): Promise<PayoutRule> {
+    const reason = requiredText(input.reason, "reason", 500);
+    const activated = await this.repository.findRule(actor.tenantId, activatedRuleId(draftRuleId));
+    if (!activated || activated.confirmedBy !== actor.userId || activated.reason !== reason) throw notFound("draft_rule_not_found");
+    if (activated.status === "ACTIVE") return activated;
+    if (input.expectedActiveRuleId === undefined) throw notFound("draft_rule_not_found");
+    throw new PayoutError(409, "payout_rule_superseded", "A regra entrou em vigor e depois foi trocada por outra.");
   }
 
   private async assertRecipientEligible(tenantId: string, yardId: string, recipientId: string | undefined): Promise<void> {

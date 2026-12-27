@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
+import { activatedRuleId, assertExpectedActiveRule } from "./payout-activation.js";
 import { carryProfileEntries } from "./payout-shares.js";
 import type {
   ActivatePayoutDraftRecord,
@@ -198,6 +199,7 @@ export class PrismaPayoutRepository {
       FOR UPDATE
     `;
     const current = activeRows[0];
+    assertExpectedActiveRule(input.expectedActiveRuleId, current);
     // A-01: o instante da troca so e lido agora, com a trava de escopo e a versao vigente em maos.
     const occurredAt = input.now();
 
@@ -224,6 +226,7 @@ export class PrismaPayoutRepository {
 
     const created = await this.client.payoutRule.create({
       data: {
+        id: activatedRuleId(draft.id),
         tenant_id: draft.tenant_id,
         yard_id: draft.yard_id,
         scope: draft.scope,
