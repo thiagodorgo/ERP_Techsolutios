@@ -57,10 +57,11 @@ export class YardService {
     private readonly repository: YardRepository,
     private readonly accessScopes?: UserAccessScopeReader,
     private readonly resolveYardGroup?: YardGroupResolver,
+    private readonly readEffectiveReach?: (userId: string, tenantId: string) => Promise<EffectiveUserAccessScope>,
   ) {}
 
   async list(actor: YardActorContext, query: RawRecord): Promise<ListYardResult> {
-    const scope = await this.resolveScope(actor);
+    const scope = await this.resolveReadScope(actor);
     return this.repository.listYards({
       tenantId: actor.tenantId,
       branchId: parseOptionalUuid(query.branch_id ?? query.branchId, "branchId"),
@@ -141,14 +142,25 @@ export class YardService {
     });
   }
 
-  async get(actor: YardActorContext, yardId: string): Promise<Yard> {
+  // Edição, áreas, vagas e repasses continuam usando o alcance cadastral.
+  get(actor: YardActorContext, yardId: string): Promise<Yard> {
+    return this.getScopedYard(actor, yardId, () => this.resolveScope(actor));
+  }
+
+  getForRead(actor: YardActorContext, yardId: string): Promise<Yard> {
+    return this.getScopedYard(actor, yardId, () => this.resolveReadScope(actor));
+  }
+
+  private async getScopedYard(
+    actor: YardActorContext,
+    yardId: string,
+    resolveScope: () => Promise<EffectiveUserAccessScope>,
+  ): Promise<Yard> {
     const yard = await this.repository.findYardById(actor.tenantId, parseRequiredUuid(yardId, "yardId"));
-    if (!yard) {
-      throw new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
-    }
-    const scope = await this.resolveScope(actor);
+    if (!yard) throw yardNotFound();
+    const scope = await resolveScope();
     if (!canAccessScopedResource(scope, { branchId: yard.branchId, yardId: yard.id })) {
-      throw new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
+      throw yardNotFound();
     }
     return yard;
   }
@@ -399,6 +411,10 @@ export class YardService {
     return groupId;
   }
 
+  private resolveReadScope(actor: YardActorContext): Promise<EffectiveUserAccessScope> {
+    return this.readEffectiveReach?.(actor.userId, actor.tenantId) ?? this.resolveScope(actor);
+  }
+
   private async resolveScope(actor: YardActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) return resolveUserAccessScopeForLegacyRuntime();
     return resolveActorAccessScope(this.accessScopes, actor);
@@ -571,7 +587,13 @@ async function createPrismaYardService(): Promise<YardService> {
     import("../../database/prisma.js"),
     import("../core-saas/repositories/user-access-scope.repository.js"),
   ]);
-  return new YardService(await createPrismaYardRepository(), new RlsUserAccessScopeRepository(prisma), await createPrismaYardGroupResolver());
+  const accessScopes = new RlsUserAccessScopeRepository(prisma);
+  return new YardService(
+    await createPrismaYardRepository(),
+    accessScopes,
+    await createPrismaYardGroupResolver(),
+    (userId, tenantId) => accessScopes.readEffectiveReachForTenant(userId, tenantId),
+  );
 }
 
 async function createPrismaOccupancyService(): Promise<OccupancyService> {

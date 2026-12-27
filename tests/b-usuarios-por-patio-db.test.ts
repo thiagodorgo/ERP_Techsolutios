@@ -918,4 +918,46 @@ if (!connectionString) {
     const aceita = await chamar(autores.gestorA, "POST", `/users/${dentro.userId}/email-change`, { email });
     assert.equal(aceita.status, 202, aceita.texto);
   });
+
+  test("T-PATIO-ADMIN-GET: segundo administrador legado consulta pátio fora da filial cadastral", async () => {
+    const outraFilial = await admin.branch.create({
+      data: { tenant_id: org, name: `Outra filial ${tag}`, code: `G${tag}`, kind: "FILIAL" },
+    });
+    const fora = await admin.yard.create({
+      data: { tenant_id: org, branch_id: outraFilial.id, name: `Pátio de outra filial ${tag}`, address: "Rua Quatro" },
+    });
+    const legado = await conta("admin-legado-patios", ["tenant_admin"]);
+    await admin.user.update({ where: { id: legado.userId, tenant_id: org }, data: { branch_id: filial } });
+    assert.deepEqual(await linhas(legado.userId), []);
+    const sessaoLegada = await entrou(legado);
+
+    const listaLegada = await chamar(sessaoLegada, "GET", "/yards");
+    const detalheLegado = await chamar(sessaoLegada, "GET", `/yards/${fora.id}`);
+    assert.equal(listaLegada.status, 200, listaLegada.texto);
+    assert.deepEqual(
+      [(listaLegada.corpo.items as Json[]).some(({ id }) => id === fora.id), detalheLegado.status],
+      [true, 200],
+    );
+    assert.equal(detalheLegado.corpo.data.id, fora.id);
+
+    const escrita = await chamar(sessaoLegada, "PATCH", `/yards/${fora.id}`, { name: "Alteração fora da filial" });
+    assert.equal(escrita.status, 404, escrita.texto);
+    const apos = await chamar(sessaoLegada, "GET", `/yards/${fora.id}`);
+    assert.equal(apos.corpo.data.name, fora.name);
+
+    await gravarAlcance(admin, legado.userId, [{ tipo: "BRANCH", id: outraFilial.id }]);
+    for (const [restrito, permitido, excluido] of [[autores.adminA, patioA, fora.id], [sessaoLegada, fora.id, patioA]] as const) {
+      const lista = await chamar(restrito, "GET", "/yards");
+      assert.equal(lista.status, 200, lista.texto);
+      assert.deepEqual((lista.corpo.items as Json[]).map(({ id }) => id), [permitido]);
+      const detalhe = await chamar(restrito, "GET", `/yards/${permitido}`);
+      assert.equal(detalhe.status, 200, detalhe.texto);
+      assert.equal(detalhe.corpo.data.id, permitido);
+      const negado = await chamar(restrito, "GET", `/yards/${excluido}`);
+      const ausente = await chamar(restrito, "GET", `/yards/${randomUUID()}`);
+      assert.equal(negado.status, 404, negado.texto);
+      assert.equal(ausente.status, 404, ausente.texto);
+      assert.deepEqual(negado.corpo, ausente.corpo);
+    }
+  });
 }
