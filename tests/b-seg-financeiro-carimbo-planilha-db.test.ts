@@ -128,7 +128,7 @@ if (!connectionString) {
     await db.tenant.create({ data: { id: tenantId, name: "Conferência", slug: tenantId, modules: ["finance"] } });
     const branch = await db.branch.create({ data: { ...tenant, name: "Filial", code: "01" } });
     const yard = await db.yard.create({ data: { ...tenant, branch_id: branch.id, name: "Pátio", address: "Teste" } });
-    const role = await db.role.create({ data: { ...tenant, key: "auditor", name: "Conferente", scope: "tenant" } });
+    const role = await db.role.create({ data: { tenant_id: tenantId, key: "auditor", name: "Conferente", scope: "tenant" } });
     for (const key of ["financial_titles:update", "financial_entries:update"]) {
       const permission = await ensurePermission(db, key);
       await db.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
