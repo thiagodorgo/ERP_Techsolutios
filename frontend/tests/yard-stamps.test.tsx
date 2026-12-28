@@ -968,6 +968,13 @@ for (const { name, path, method = "GET", match, actOnPage = openApplyDialog, dia
       if (auxiliary) {
         assert.doesNotMatch(text(container), /Acesso não permitido/);
         assert.ok(button(container, "Simular lote") ?? button(container, "Simular de novo"));
+        // Depois da falha auxiliar, a ação do carimbo continua operável.
+        if (dialog(container)) await press(button(dialog(container)!, "Voltar") ?? button(dialog(container)!, "Cancelar"));
+        if (!button(container, "Conferir e aplicar")) await press(button(container, "Simular lote") ?? button(container, "Simular de novo"));
+        await press(button(container, "Conferir e aplicar"));
+        await submitApply(container);
+        assert.ok(calls.some((call) => call.method === "POST" && call.path.endsWith("/apply")));
+
       } else assert.deepEqual({
         acessoNegado: text(container).includes("Acesso não permitido"),
         janelaAberta: Boolean(dialog(container)),
