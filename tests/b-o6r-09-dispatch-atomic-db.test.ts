@@ -210,16 +210,17 @@ if (!baseConnection) {
     });
   });
 
-  test("[P4 · janela (c)] a mesma chave em voo com a 1ª recusada: a 2ª espera no índice, cria o seu e responde 201 com um id que existe no fim", async () => {
+  test("[P4 · janela (c)] a mesma chave para outra OS espera no índice e pode ser usada após o rollback", async () => {
     await comCenario(connection, async (c) => {
       const os = await c.criarOs();
+      const outraOs = await c.criarOs();
       const chave = `b-o6r-09-janela-c-${randomUUID()}`;
       const idempotencyKey = `b-o6r-09-${randomUUID()}`;
       const sequencia = `b_o6r_09_seq_${randomUUID().replace(/-/g, "")}`;
       await withRoleCatalogLock(c.admin, (tx) => tx.$executeRawUnsafe(`CREATE SEQUENCE ${sequencia}`));
       try {
         // A 1ª fica presa DENTRO da transação-mãe (no evento de criação, depois de a chave entrar no índice); a atribuição
-        // dela recusa só na 1ª vez (`nextval` = 1 não volta no rollback). A 2ª, com a mesma chave, espera no índice único.
+        // dela recusa só na 1ª vez (`nextval` = 1 não volta no rollback). A segunda usa outra OS para chegar ao índice único.
         await c.comGatilho(
           "work_order_assignments",
           "true",
@@ -228,20 +229,24 @@ if (!baseConnection) {
             await c.comTravaNoEventoDeCriacao(chave, async (soltar) => {
               const primeira = captureSettled(c.despachos.create(c.gestao, { workOrderId: os, operatorUserId: c.tecnicoA, idempotencyKey }));
               await waitForOwnAdvisoryWaiters(c.admin, { applicationName: APP, lockKey: chave, minWaiters: 1, label: "1ª presa no evento de criação" });
-              const segunda = captureSettled(c.despachos.create(c.gestao, { workOrderId: os, operatorUserId: c.tecnicoA, idempotencyKey }));
+              const segunda = captureSettled(c.despachos.create(c.gestao, { workOrderId: outraOs, operatorUserId: c.tecnicoA, idempotencyKey }));
               await waitForOwnBlockedStatement(c.admin, { applicationName: APP, fragment: INSERT_DESPACHO, label: "2ª esperando no índice da chave" });
               await soltar();
               injetado("B_O6R_09_INJ_1A")(expectRejected(await primeira, "1ª recusada"));
               const resultado = await segunda;
               assert.equal(resultado.status, "fulfilled", `a 2ª falhou: ${String((resultado as any).reason?.message ?? "")}`);
-              const despacho = (resultado as { value: { id: string } }).value;
-              assert.equal(await c.contarDespachos(os), 1);
+              const despacho = resultado.value;
+              assert.equal(despacho.workOrderId, outraOs);
+              assert.equal(await c.contarDespachos(os), 0);
+              assert.equal(await c.contarEventosDeDespachoDaOs(os), 0);
+              assert.equal(await c.contarDespachos(outraOs), 1);
               assert.equal((await c.despacho(despacho.id)).id, despacho.id, "a 2ª devolveu um despacho que não existe no fim");
             });
           },
           `IF nextval('${sequencia}') = 1 THEN RAISE EXCEPTION 'B_O6R_09_INJ_1A'; END IF; RETURN NEW;`,
         );
-        assert.equal((await c.atribuicoes(os)).length, 1);
+        await c.osIntacta(os);
+        assert.equal((await c.atribuicoes(outraOs)).length, 1);
       } finally {
         await withRoleCatalogLock(c.admin, (tx) => tx.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${sequencia}`));
       }
