@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
 
@@ -11,6 +12,7 @@ import {
   NATIONAL_ERROR_CODE_UNKNOWN,
   NATIONAL_MAX_REQUEST_BODY_BYTES,
 } from "../src/modules/fiscal/providers/national/national-nfse.contract.js";
+import { renderNationalDanfseFiscalForDrawing } from "../src/modules/fiscal/providers/national/national-danfse.renderer.js";
 import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
 import type { NationalQueryIssuer } from "../src/modules/fiscal/providers/national/national-nfse.query-envelope.js";
 import {
@@ -257,6 +259,44 @@ test("T-NAC-03 | consulta exige emitente e prestador da DPS iguais ao emissor or
   assert.equal((await query(reply(), consultaKey, cpf)).kind, "confirmed");
   assert.equal((await query(reply(), consultaKey, { ...cpf, documentKey: "00000000002" })).kind, "unknown");
 });
+
+for (const [scenario, xml, accepted] of [
+  ["XML íntegro", consultaXml, true],
+  ["vServ ausente", consultaXml.replace("<vServ>467.00</vServ>", ""), false],
+  ["vServ negativo", consultaXml.replace("<vServ>467.00</vServ>", "<vServ>-1.00</vServ>"), false],
+  ["vServ vazio", consultaXml.replace("<vServ>467.00</vServ>", "<vServ/>"), false],
+  ["serv ausente", consultaXml.replace(/<serv>[\s\S]*?<\/serv>/, ""), false],
+  ["vLiq vazio", consultaXml.replace("<vLiq>467.00</vLiq>", "<vLiq/>"), false],
+  ["emitente divergente", consultaXml.replace("<CNPJ>00000000000001</CNPJ>", "<CNPJ>00000000000002</CNPJ>"), false],
+  ["assinatura vazia", consultaXml.replace(/(<Signature xmlns="[^"]+">)[\s\S]*?(<\/Signature>)/, "$1$2"), false],
+  ["SignatureValue vazio", consultaXml.replace("<SignatureValue>c2ludGV0aWNv</SignatureValue>", "<SignatureValue/>"), false],
+  ["DigestValue vazio", consultaXml.replace("<DigestValue>c2ludGV0aWNv</DigestValue>", "<DigestValue/>"), false],
+  ["chave divergente", fiscalXml(outraNotaKey, "43"), false],
+] as const) {
+  test("T-NAC-03 | consulta e projeção fiscal · " + scenario, async () => {
+    const xmlBytes = Buffer.from(xml);
+    const input = {
+      xmlBytes,
+      persistedSha256: createHash("sha256").update(xmlBytes).digest("hex"),
+      status: "CONFIRMED",
+      expectedIdentity: { accessKey: consultaKey, originalIssuer },
+    };
+    let projection = "accepted";
+    try {
+      renderNationalDanfseFiscalForDrawing(input, (model) => model);
+    } catch (error) {
+      assert.equal((error as Error).message, "DANFSE_XML_INVALID");
+      projection = "refused";
+    }
+    const lookup = await query(Response.json(consultaEnvelope(consultaKey, xml)));
+    assert.deepEqual(
+      { lookup: lookup.kind, projection },
+      accepted ? { lookup: "confirmed", projection: "accepted" } : { lookup: "unknown", projection: "refused" },
+    );
+    if (accepted) assert.deepEqual(lookup, { kind: "confirmed", accessKey: consultaKey, number: "42", xml });
+    else assert.deepEqual(lookup, unknown);
+  });
+}
 
 test("T-NAC-03 | consulta mantém transporte, ausência e resposta desconhecida recuperáveis", async () => {
   for (const [cenario, reply] of [
