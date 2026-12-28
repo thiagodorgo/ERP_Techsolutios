@@ -13,7 +13,11 @@ import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../data/authority_codec.dart';
 import '../data/authority_removal_queue.dart';
-import '../data/authority_removal_store.dart';
+import '../data/authority_removal_store.dart' show AuthorityRemovalStore;
+import '../data/authority_removal_store.dart'
+    if (dart.library.io) '../data/drift_authority_removal_store.dart'
+    as removal_store
+    show createAuthorityRemovalStore;
 import '../data/authority_repository.dart';
 import '../data/authority_session_storage.dart';
 import '../domain/authority_pow.dart';
@@ -65,7 +69,7 @@ String authorityCredentialKey(String username) => sha256
     .toString();
 
 final authorityRemovalStoreProvider = Provider<AuthorityRemovalStore>(
-  (ref) => FileAuthorityRemovalStore(),
+  removal_store.createAuthorityRemovalStore,
 );
 
 /// Uma só no app inteiro: os envios ficam em série mesmo trocando a sessão.
