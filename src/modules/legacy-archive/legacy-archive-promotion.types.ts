@@ -48,6 +48,8 @@ export type LegacyPromotionTarget = {
 };
 
 export type LegacyPromotionRequest = {
+  /** Ausente ou `closed_record` explícito: o corpo anterior à F6 não muda (plano :456 item 1). */
+  readonly mode?: "closed_record";
   readonly motivo: string;
   readonly target: LegacyPromotionTarget;
 };
