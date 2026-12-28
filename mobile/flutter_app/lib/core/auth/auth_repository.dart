@@ -154,16 +154,20 @@ enum PasswordChangeFailure {
 String passwordChangeMessage(PasswordChangeFailure failure) {
   return switch (failure) {
     PasswordChangeFailure.incomplete => 'Preencha todos os campos.',
-    PasswordChangeFailure.invalidNewPassword => 'A nova senha precisa ter pelo menos 8 caracteres e ser diferente do seu e-mail e da senha provisória.',
+    PasswordChangeFailure.invalidNewPassword =>
+      'A nova senha precisa ter pelo menos 8 caracteres e ser diferente do seu e-mail e da senha provisória.',
     PasswordChangeFailure.wrongCurrentPassword =>
       'A senha provisória não confere.',
     PasswordChangeFailure.sessionExpired =>
       'Sua sessão expirou. Entre de novo com a senha provisória.',
-    PasswordChangeFailure.accessDisabled => 'Seu acesso está desativado. Fale com o administrador da sua organização.',
-    PasswordChangeFailure.credentialUnavailable => 'Não foi possível trocar a senha por aqui. Fale com o administrador da sua organização.',
+    PasswordChangeFailure.accessDisabled =>
+      'Seu acesso está desativado. Fale com o administrador da sua organização.',
+    PasswordChangeFailure.credentialUnavailable =>
+      'Não foi possível trocar a senha por aqui. Fale com o administrador da sua organização.',
     PasswordChangeFailure.temporaryExpired =>
       'Sua senha provisória venceu. Peça uma nova ao seu pátio.',
-    PasswordChangeFailure.accountLocked => 'Conta bloqueada por tentativas. Fale com o administrador da sua organização.',
+    PasswordChangeFailure.accountLocked =>
+      'Conta bloqueada por tentativas. Fale com o administrador da sua organização.',
     PasswordChangeFailure.unavailable =>
       'Não foi possível trocar a senha agora. Tente de novo.',
   };
@@ -484,14 +488,16 @@ ApiError mapLoginError(DioException e) {
   if (status == 403 && error is Map && error['reason'] == 'tenant_suspended') {
     return const ApiServerError(
       statusCode: 403,
-      safeMessage: 'O acesso da sua organização está suspenso. Fale com o administrador da sua organização.',
+      safeMessage:
+          'O acesso da sua organização está suspenso. Fale com o administrador da sua organização.',
     );
   }
 
   if (status == 403 && error is Map && error['reason'] == 'user_inactive') {
     return const ApiServerError(
       statusCode: 403,
-      safeMessage: 'Seu acesso está desativado. Fale com o administrador da sua organização.',
+      safeMessage:
+          'Seu acesso está desativado. Fale com o administrador da sua organização.',
     );
   }
   if (status == 409 && errorCode == 'TENANT_SELECTION_REQUIRED') {

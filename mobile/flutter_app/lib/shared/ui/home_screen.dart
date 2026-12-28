@@ -306,7 +306,9 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                                 woRepository.lastPullIncomplete) &&
                             !woRepository.isPulling) ...[
                           _WoPullErrorBanner(
-                            message: woRepository.lastPullError ?? 'Não foi possível baixar todas as suas OS agora.',
+                            message:
+                                woRepository.lastPullError ??
+                                'Não foi possível baixar todas as suas OS agora.',
                             onRetry: () => woRepository.refresh(),
                           ),
                           const SizedBox(height: 10),
@@ -332,7 +334,8 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                           PsEmptyState(
                             icon: Icons.check_circle_outline,
                             title: 'Nenhuma OS para você agora',
-                            message: 'Quando a central mandar uma, ela aparece aqui e o aparelho avisa.',
+                            message:
+                                'Quando a central mandar uma, ela aparece aqui e o aparelho avisa.',
                             action: PsSecondaryButton(
                               label: 'Atualizar',
                               icon: Icons.sync,

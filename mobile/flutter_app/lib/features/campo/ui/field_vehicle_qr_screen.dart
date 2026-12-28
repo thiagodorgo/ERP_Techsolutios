@@ -137,7 +137,8 @@ class _FieldVehicleQrScreenState extends ConsumerState<FieldVehicleQrScreen> {
           _Aviso(
             icone: Icons.cloud_off_outlined,
             titulo: 'Sem internet para consultar',
-            descricao: 'A ficha do veículo vem da central. Tente de novo quando a internet voltar.',
+            descricao:
+                'A ficha do veículo vem da central. Tente de novo quando a internet voltar.',
             botao: CampoBotaoTentar(onPressed: _tentarDeNovo),
           ),
         ],
@@ -194,7 +195,8 @@ class _FieldVehicleQrScreenState extends ConsumerState<FieldVehicleQrScreen> {
         _Aviso(
           icone: Icons.info_outline,
           titulo: 'Dados do veículo indisponíveis',
-          descricao: 'O veículo está em uma OS sua, mas sem placa, modelo e cor. Fale com a central.',
+          descricao:
+              'O veículo está em uma OS sua, mas sem placa, modelo e cor. Fale com a central.',
         ),
       ];
     }
