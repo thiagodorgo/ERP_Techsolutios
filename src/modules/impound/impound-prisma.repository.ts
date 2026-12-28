@@ -1,6 +1,17 @@
 import { Prisma, type PrismaClient, type ProcessLegalRestriction as DbLegalRestriction, type ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
 import { randomUUID } from "node:crypto";
+import {
+  assertReceptionDocumentScope,
+  nextReceptionDocumentConfirmation,
+  receptionDocumentsView,
+  type ConfirmReceptionDocuments,
+  type ReceptionDocumentConfirmation,
+  type ReceptionDocumentScope,
+  type ReceptionDocumentsView,
+} from "./reception-documents.rules.js";
+import { CUSTODY_DOCUMENT_ENTITY_TYPE } from "../attachments/attachment.types.js";
+import { RECEPTION_DOCUMENT_TYPES } from "./reception-documents.rules.js";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
@@ -895,6 +906,83 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       if (group.identity_id) result.set(group.identity_id, group._count._all);
     }
     return result;
+  }
+
+  async readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView> {
+    assertReceptionDocumentScope(await this.findProcessById(input.tenantId, input.processId), input);
+    const current = await this.findReceptionDocumentConfirmation(input);
+    return receptionDocumentsView(current, await this.listReceptionDocumentTypes(input));
+  }
+
+  async confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView> {
+    // Transições e remoções de anexos de custódia usam a mesma trava do processo.
+    const process = await this.findProcessByIdForUpdate(input.tenantId, input.processId);
+    assertReceptionDocumentScope(process, input);
+    const current = await this.findReceptionDocumentConfirmation(input);
+    const next = nextReceptionDocumentConfirmation(input, process, current, await this.listReceptionDocumentTypes(input));
+    if (next !== current) {
+      const key = { tenant_id: input.tenantId, process_id: input.processId };
+      const data = {
+        version: next.version,
+        checked_at: next.checkedAt,
+        checked_by: next.checkedById,
+        crlv_paper: next.paper.includes("crlv"),
+        trv_paper: next.paper.includes("trv"),
+        crlv_present: next.present.includes("crlv"),
+        trv_present: next.present.includes("trv"),
+      };
+      await this.client.receptionDocumentConfirmation.upsert({
+        where: { tenant_id_process_id: key },
+        create: { ...key, ...data },
+        update: data,
+      });
+      await this.recordReceptionDocumentAudit(input, next);
+    }
+    return receptionDocumentsView(next, next.present);
+  }
+
+  async recordReceptionDocumentAudit(input: ReceptionDocumentScope, confirmation: ReceptionDocumentConfirmation): Promise<void> {
+    await this.client.auditLog.create({
+      data: {
+        tenant_id: input.tenantId,
+        actor_user_id: confirmation.checkedById,
+        action: "impound.reception_documents_confirmed",
+        entity: "impound_process",
+        entity_id: input.processId,
+        metadata: {
+          version: confirmation.version,
+          checkedAt: confirmation.checkedAt.toISOString(),
+          crlvPresent: confirmation.present.includes("crlv"),
+          trvPresent: confirmation.present.includes("trv"),
+          paper: [...confirmation.paper],
+        },
+      },
+    });
+  }
+
+  private async findReceptionDocumentConfirmation(input: ReceptionDocumentScope): Promise<ReceptionDocumentConfirmation | undefined> {
+    const row = await this.client.receptionDocumentConfirmation.findUnique({
+      where: { tenant_id_process_id: { tenant_id: input.tenantId, process_id: input.processId } },
+    });
+    if (!row) return undefined;
+    return {
+      version: row.version,
+      checkedById: row.checked_by,
+      checkedAt: row.checked_at,
+      paper: RECEPTION_DOCUMENT_TYPES.filter((type) => type === "crlv" ? row.crlv_paper : row.trv_paper),
+      present: RECEPTION_DOCUMENT_TYPES.filter((type) => type === "crlv" ? row.crlv_present : row.trv_present),
+    };
+  }
+
+  private async listReceptionDocumentTypes(input: ReceptionDocumentScope): Promise<string[]> {
+    const rows = await this.client.$queryRaw<Array<{ type: string }>>`
+      SELECT DISTINCT metadata->>'documentType' AS type
+      FROM attachments
+      WHERE tenant_id = ${input.tenantId}::uuid AND entity_id = ${input.processId}::uuid
+        AND entity_type = ${CUSTODY_DOCUMENT_ENTITY_TYPE} AND status = 'stored' AND deleted_at IS NULL
+        AND metadata->>'documentType' IN (${Prisma.join(RECEPTION_DOCUMENT_TYPES)})
+    `;
+    return rows.map(({ type }) => type);
   }
 
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
@@ -3112,6 +3200,16 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 // rodam TODO o fluxo (FOR UPDATE + insert + head + cross-anchor) numa só tx.
 export class RlsPrismaImpoundRepository implements ImpoundRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView> {
+    return withTenantRls(this.prismaClient, input.tenantId,
+      (tx) => new PrismaImpoundRepository(tx).readReceptionDocuments(input), { isolationLevel: "RepeatableRead" });
+  }
+
+  confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView> {
+    return withTenantRls(this.prismaClient, input.tenantId,
+      (tx) => new PrismaImpoundRepository(tx).confirmReceptionDocuments(input));
+  }
   private get client(): PrismaClient { return this.prismaClient; }
 
   findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined> {
