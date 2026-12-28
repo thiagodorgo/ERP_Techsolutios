@@ -121,20 +121,6 @@
       "vazio",
       "erro"
     ],
-    "/approvals": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/approvals/:approvalId": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/cadastros/pessoas": [
       "sem-acesso",
       "desatualizado",
@@ -289,22 +275,6 @@
       "vazio",
       "erro",
       "lista-sem-detalhe"
-    ],
-    "/inventory": [
-      "header-ausente",
-      "acoes-na-linha",
-      "kpi-popup",
-      "sem-acesso",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/inventory/:id": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
     ],
     "/users": [
       "sem-acesso",
