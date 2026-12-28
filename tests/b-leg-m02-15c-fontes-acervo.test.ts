@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import test from "node:test";
 
 import type { HistoricalRecord, PrismaClient } from "@prisma/client";
+import express from "express";
 import type { PersistedUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
 import { LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
@@ -97,6 +99,7 @@ async function scopedFixture() {
   const tx = {
     $executeRaw: async () => 0,
     yard: { findMany: async () => [{ branch_id: branch }] },
+    historicalAttachment: { findMany: async () => [], findFirst: async () => null },
     historicalRecord: {
       findMany: async ({ where, take }: { where: Row; take?: number }) => read(where).slice(0, take),
       count: async ({ where }: { where: Row }) => read(where).length,
@@ -114,6 +117,49 @@ async function scopedFixture() {
     listByUserForTenant: async () => [row],
   });
 }
+
+test("T-15c-P1 M02 archive attachments and files require the media key in yard", async (t) => {
+  const { createLegacyArchiveRouter } = await import("../src/modules/legacy-archive/legacy-archive.routes.js");
+  const serviceFor = await scopedFixture();
+  const service = serviceFor({ scope_type: "YARD", yard_id: yard });
+  let resolutions = 0;
+  const app = express();
+  app.use("/api/v1", createLegacyArchiveRouter(async () => {
+    resolutions += 1;
+    return service;
+  }));
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+
+  const attachmentsPath = "/attachments";
+  const filePath = `${attachmentsPath}/${recordId("99")}/file`;
+  const readYard = "legacy_archive:read,legacy_archive:read_yard";
+  const readMedia = `${readYard},legacy_archive:read_media`;
+  const read = async (id: string, path: string, permissions: string) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/legacy-archive/records/${recordId(id)}${path}?screen=yard&source_table=vistoria1`, {
+      headers: { "x-tenant-id": TENANT_A, "x-user-id": USER_ADMIN, "x-role": "manager", "x-permissions": permissions },
+    });
+    return { status: response.status, body: await response.json() };
+  };
+
+  const attachments = await read("07", attachmentsPath, readYard);
+  const file = await read("07", filePath, readYard);
+  assert.deepEqual({ attachments: attachments.status, file: file.status }, { attachments: 403, file: 403 });
+  assert.equal(attachments.body.error.reason, "permission_required");
+  assert.equal(file.body.error.reason, "permission_required");
+  assert.equal(resolutions, 0);
+
+  assert.deepEqual(await read("07", attachmentsPath, readMedia), { status: 200, body: { data: [] } });
+  assert.equal((await read("07", filePath, readMedia)).status, 404);
+  for (const path of [attachmentsPath, filePath]) {
+    const outsideYard = await read("06", path, readMedia);
+    assert.equal(outsideYard.status, 404);
+    assert.equal(outsideYard.body.error.code, notFound.code);
+  }
+});
 
 test("T-15c-S1 m02 archive list total cursor and detail follow the record scope", async () => {
   const serviceFor = await scopedFixture();
