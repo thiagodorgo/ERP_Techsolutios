@@ -84,7 +84,8 @@ async function createFixture(modules: readonly string[]) {
     import("../src/modules/vehicles/vehicle.service.js"),
   ]);
 
-  const registry = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const store = new InMemoryCoreSaasStore();
+  const registry = new CoreSaasRegistry(store);
   const core = new MemoryCoreSaasAdapter(registry);
   const tenant: Tenant = {
     id: randomUUID(),
@@ -95,8 +96,9 @@ async function createFixture(modules: readonly string[]) {
   };
   registry.registerProvisionedTenant(tenant);
   assert.deepEqual((await core.getTenantForActor(tenant.id, tenant.id)).modules, modules);
-  const user = registry.createUser({
-    tenantId: tenant.id, name: "Operador de teste", email: "operador-frota@example.invalid", roles: ["operator"],
+  const user = store.saveUser({
+    id: randomUUID(), tenantId: tenant.id, name: "Operador de teste", email: "operador-frota@example.invalid",
+    roles: ["operator"], branchIds: [], teams: [], status: "active", createdAt: new Date(),
   });
   const vehicle = await getMemoryVehicleRepositoryForTests().create({
     tenantId: tenant.id, plate: "ABC1D23", model: "Viatura de teste", status: "active",
@@ -116,6 +118,7 @@ async function createFixture(modules: readonly string[]) {
   const url = `http://127.0.0.1:${address.port}/api/v1/fuel-logs`;
   const body = JSON.stringify({
     vehicle_id: vehicle.id,
+    operator_id: user.id,
     station_type: "external",
     supplier_id: supplier.id,
     fueled_at: fueledAt,
@@ -159,6 +162,7 @@ async function createFixture(modules: readonly string[]) {
       const fuelLogId = first.data.id;
       assert.ok(fuelLogId);
       assert.equal(first.data.stationType, "external");
+      assert.equal(first.data.operatorId, user.id);
       assert.equal(first.data.paymentMode, "on_account");
       assert.equal(first.data.paymentDueDate, dueDate);
 

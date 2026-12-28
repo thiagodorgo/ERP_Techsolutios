@@ -40,6 +40,14 @@ const undecided = {
 
 async function draftFamilies(assembled: readonly StampFamily[]) {
   const tx = {
+    $queryRaw: async (
+      _sql: TemplateStringsArray,
+      _titleTenant: string, titleIds: string[],
+      _entryTenant: string, entryIds: string[],
+    ) => [
+      ...titleIds.map((record_id) => ({ type: "title", record_id, amount_cents: 100n })),
+      ...entryIds.map((record_id) => ({ type: "entry", record_id, amount_cents: 125n })),
+    ],
     userAccessScope: {
       findMany: async () => [{ id: "org", scope_type: "ORGANIZATION" }],
     },
@@ -56,8 +64,15 @@ async function draftFamilies(assembled: readonly StampFamily[]) {
   // A montagem já classifica e fecha as famílias. Exercita a seleção e sua gravação pelo serviço real.
   Object.defineProperty(service, "assembleFamilies", { value: async () => assembled });
   const draft = await service.createBatch(actor, { mode: "certain" });
-  assert.deepEqual(saved, draft.families);
-  return draft.families;
+  const withoutProjection = draft.families.map((family) => ({
+    ...family,
+    items: family.items.map(({ amountCents, ...item }) => {
+      assert.equal(amountCents, item.type === "title" ? 100 : 125);
+      return item;
+    }),
+  }));
+  assert.deepEqual(saved, withoutProjection);
+  return withoutProjection;
 }
 
 const certain = Array.from({ length: 101 }, (_, index) => certainFamily(index + 1));
