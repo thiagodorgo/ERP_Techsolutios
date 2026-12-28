@@ -209,14 +209,16 @@ export class ChargeController {
     const processId = readRouteParam(request.params.processId);
     const settlementId = readRouteParam(request.params.id);
     const result = await service.reverseSettlement(actor, processId, settlementId, request.body);
-    await recordRequestAuditBestEffort(request, {
-      action: "charging.settlement_reversed",
-      resourceType: "process_charge_settlement",
-      resourceId: settlementId,
-      outcome: "success",
-      severity: "warning",
-      metadata: { reopenedCount: result.reversal.reopenedChargeCount, replayed: result.replayed },
-    });
+    if (!result.replayed) {
+      await recordRequestAuditBestEffort(request, {
+        action: "charging.settlement_reversed",
+        resourceType: "process_charge_settlement",
+        resourceId: settlementId,
+        outcome: "success",
+        severity: "warning",
+        metadata: { reopenedCount: result.reversal.reopenedChargeCount, replayed: result.replayed },
+      });
+    }
     const names = await resolveUserNames(this.resolveUserName, actor.tenantId, [result.reversal.actorUserId]);
     return {
       status: result.replayed ? 200 : 201,
