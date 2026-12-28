@@ -993,3 +993,89 @@ test("B-LEG-M06-06 T-BDB05-COMPROMISSO: falha da trilha não libera conteúdo ne
   assert.equal(repository.countDataAccessLogsForTests(), 0, "transação abortada não grava trilha parcial");
 });
 
+// ── B-LEG-M06-06 (G4, conserto 20:04 · dinheiro) — a venda efetiva muda ENTRE a prévia e a leitura da transação:
+// as três portas (emissão, reemissão, issue-and-print) recusam com conflito e nada é gravado. Sem o conserto, a
+// emissão gravava rodada/arrematante/valor da primeira leitura junto do assinante da segunda (papel misto).
+// A troca é agendada na PRIMEIRA leitura da venda (a prévia que o serviço faz fora da transação).
+
+const VENDA_TROCADA: AuctionDocumentSubject = effectiveSale({
+  winnerRef: "ARR-002", soldAmount: "2000.00", roundNumber: 2, saleNoteReference: "NOTA-LEILAO-2",
+});
+
+function trocarVendaAposPrevia(repository: InMemoryImpoundDocumentRepository): void {
+  // Remove parches de instância vazados de testes anteriores (o runInTransaction da falha fechada e a leitura
+  // de venda deste próprio agendamento): cada teste G4 parte do método de protótipo limpo.
+  Reflect.deleteProperty(repository, "runInTransaction");
+  Reflect.deleteProperty(repository, "findEffectiveSaleSubject");
+  const original = repository.findEffectiveSaleSubject.bind(repository);
+  let leituras = 0;
+  Object.assign(repository, {
+    findEffectiveSaleSubject: async (tenantId: string, processId: string) => {
+      const venda = await original(tenantId, processId);
+      leituras += 1;
+      if (leituras === 1) repository.registerEffectiveSaleForTests(tenantId, processId, VENDA_TROCADA);
+      return venda;
+    },
+  });
+}
+
+const is409VendaTrocada = (error: unknown) =>
+  error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "sale_changed";
+
+test("B-LEG-M06-06 G4: emissão do compromisso recusa com conflito quando a venda muda entre as leituras", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const processId = seedAuctionProcess(repository, base.tenantId);
+  repository.registerAuctionTermDayDataForTests(base.tenantId, processId, { commitment: RETRATO_DIA_COMPROMISSO });
+  trocarVendaAposPrevia(repository);
+
+  await assert.rejects(
+    service.createDocument(authorized, processId, { documentType: "AUCTION_COMMITMENT_TERM", title: "Termo de compromisso do arrematante" }),
+    is409VendaTrocada,
+  );
+  assert.equal(repository.countDocumentVersionsForTests(), 0, "recusa não cria documento");
+  assert.equal(repository.countPrintsForTests(), 0, "recusa não imprime");
+  assert.equal(repository.countActAuditLogsForTests(), 0, "recusa não grava trilha");
+  assert.equal(repository.countDataAccessLogsForTests(), 0, "recusa não grava log de PII");
+  assert.deepEqual(repository.readAuctionTermSnapshotContextsForTests(), ["tx"],
+    "a leitura única (venda + assinante) aconteceu DENTRO da transação antes da recusa");
+});
+
+test("B-LEG-M06-06 G4: reemissão do compromisso recusa com conflito quando a venda muda entre as leituras", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const { processId, documentId } = await seedCommitmentProcess(repository, base.tenantId);
+  repository.registerAuctionTermDayDataForTests(base.tenantId, processId, { commitment: RETRATO_DIA_COMPROMISSO });
+  trocarVendaAposPrevia(repository);
+
+  await assert.rejects(
+    service.createDocumentVersion(authorized, processId, documentId, { reason: "Retificação do arrematante" }),
+    is409VendaTrocada,
+  );
+  const versoes = await repository.listVersionsByDocumentId(base.tenantId, processId, documentId);
+  assert.equal(versoes.length, 1, "recusa não cria versão nova");
+  assert.equal(versoes[0].version, 1, "V1 intacta");
+  assert.equal(repository.countActAuditLogsForTests(), 0, "recusa não grava trilha");
+});
+
+test("B-LEG-M06-06 G4: issue-and-print do compromisso recusa com conflito quando a venda muda entre as leituras", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const processId = seedAuctionProcess(repository, base.tenantId);
+  repository.registerAuctionTermDayDataForTests(base.tenantId, processId, { commitment: RETRATO_DIA_COMPROMISSO });
+  trocarVendaAposPrevia(repository);
+
+  await assert.rejects(
+    service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_COMMITMENT_TERM", {}),
+    is409VendaTrocada,
+  );
+  assert.equal(repository.countDocumentVersionsForTests(), 0, "recusa não cria documento");
+  assert.equal(repository.countPrintsForTests(), 0, "recusa não imprime");
+  assert.equal(repository.countActAuditLogsForTests(), 0, "recusa não grava trilha");
+  assert.deepEqual(repository.readAuctionTermSnapshotContextsForTests(), ["tx"],
+    "leitura única resolvida na transação antes da recusa");
+});
+

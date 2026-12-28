@@ -12,6 +12,7 @@ import {
 
 import type {
   AuctionCommitmentDayData,
+  AuctionCommitmentIssuance,
   AuctionDocumentSubject,
   AuctionReleaseAct,
   AuctionReleaseDayData,
@@ -266,6 +267,23 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return buildAuctionCommitmentSnapshot(seeded?.commitment ?? MEMORY_DEFAULT_COMMITMENT_DAY, issuedAt);
   }
 
+  // G4 (dinheiro) — leitura ÚNICA do compromisso: venda efetiva (rodada, arrematante, valor) e retrato saem
+  // juntos da mesma resolução; venda ausente recusa como no Prisma. O serviço compara com a prévia e recusa
+  // com conflito (409 sale_changed) se a venda mudou entre as leituras — nunca papel misto.
+  async resolveAuctionCommitmentIssuance(tenantId: string, processId: string, issuedAt: Date): Promise<AuctionCommitmentIssuance> {
+    // Chamada FORA da transação (caminho de repositório): registrada como "repo" para a prova de atomicidade.
+    this.auctionTermSnapshotContexts.push("repo");
+    return this.resolveAuctionCommitmentIssuanceCore(tenantId, processId, issuedAt);
+  }
+
+  private async resolveAuctionCommitmentIssuanceCore(tenantId: string, processId: string, issuedAt: Date): Promise<AuctionCommitmentIssuance> {
+    const sale = await this.findEffectiveSaleSubject(tenantId, processId);
+    if (!sale) {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "auction_not_sold", "Auction commitment term requires an effective sold round for this custody process.");
+    }
+    return { sale, snapshot: await this.resolveAuctionTermSnapshotCore(tenantId, processId, issuedAt) };
+  }
+
   // Contexto de cada resolução de retrato ("tx" = dentro da transação; "repo" = fora). Prova do CA1/CA2:
   // a emissão resolve SEMPRE "tx"; a mutação MU1 (resolver fora) inverte o registro e o teste morre.
   readAuctionTermSnapshotContextsForTests(): readonly string[] {
@@ -394,6 +412,10 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
         this.auctionTermSnapshotContexts.push("tx");
         return this.resolveAuctionTermSnapshotCore(tenantId, processId, issuedAt);
       },
+      resolveAuctionCommitmentIssuance: (tenantId, processId, issuedAt) => {
+        this.auctionTermSnapshotContexts.push("tx");
+        return this.resolveAuctionCommitmentIssuanceCore(tenantId, processId, issuedAt);
+      },
     });
     if (commitLogo && !commitLogo()) {
       const { ImpoundDocumentError } = await import("./impound.document.types.js");
@@ -456,6 +478,34 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     });
     await this.createDocument({ tenantId, processId, documentType: "AUCTION_RELEASE_TERM", title: AUCTION_RELEASE_TERM_TITLE, payload });
     this.registerAuctionReleaseActForTests(tenantId, processId, act);
+  }
+
+  // B-LEG-M06-06 (G1) — espelho em memória do createAuctionReleaseTermAtPickup do Prisma: o registro da
+  // retirada cria a V1 do termo de liberação com o retrato do dia (issuedAt = instante do ato), ancora o ato
+  // para a impressão e grava a trilha de ato com ids opacos. O modo memória é o padrão de desenvolvimento:
+  // sem este passo a retirada devolve created=true e a impressão morre em pickup_not_recorded.
+  async createAuctionReleaseTermAtPickup(tenantId: string, processId: string, actorId: string, act: AuctionReleaseAct): Promise<void> {
+    const day = this.auctionTermDayData.get(`${tenantId}:${processId}`)?.release ?? MEMORY_DEFAULT_RELEASE_DAY;
+    const payload = assertSafeDocumentPayload({
+      roundNumber: act.roundNumber,
+      sourceAct: { kind: "AUCTION_PICKUP", id: act.pickupId },
+      snapshot: buildAuctionReleaseSnapshot(day, act.pickedUpAt),
+    });
+    const row: ImpoundProcessDocument = {
+      id: randomUUID(), tenantId, documentId: randomUUID(), processId,
+      documentType: "AUCTION_RELEASE_TERM", title: AUCTION_RELEASE_TERM_TITLE, version: 1, reason: undefined,
+      payload, issuedBy: actorId, issuedAt: act.pickedUpAt,
+    };
+    this.rows.push(row);
+    this.registerAuctionReleaseActForTests(tenantId, processId, act);
+    this.actAuditLogs.push({
+      tenantId,
+      actorUserId: actorId,
+      action: "impound.document.auction_release_term.created",
+      entity: "impound_process_document",
+      entityId: row.documentId,
+      metadata: { processId, pickupId: act.pickupId },
+    });
   }
 
   registerProcessForTests(

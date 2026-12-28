@@ -15,6 +15,7 @@ import {
   ImpoundDocumentError,
   assertSafeDocumentPayload,
   isImpoundDocumentType,
+  type AuctionCommitmentIssuance,
   type DocumentPayload,
   type DocumentSourceSelectors,
   type ImpoundDocumentTransaction,
@@ -210,10 +211,11 @@ export class ImpoundDocumentService {
     };
     if (!commitment) return this.repository.createDocument(input);
     // Compromisso: documento + retrato + trilha auditada na MESMA transação; falha de trilha não cria nem entrega.
-    // O retrato é resolvido DENTRO da transação (dados do dia sob o mesmo lock/RLS), nunca fora dela.
+    // G4 (dinheiro) — leitura ÚNICA DENTRO da transação (dados do dia sob o mesmo lock/RLS): rodada,
+    // arrematante, valor e assinante saem juntos; venda mudou desde a prévia → 409, nada é gravado.
     return this.repository.runInTransaction(actor.tenantId, async (tx) => {
-      const snapshot = await tx.resolveAuctionTermSnapshot(actor.tenantId, validProcessId, new Date());
-      const fullPayload = assertSafeDocumentPayload({ ...payload, snapshot });
+      const fullPayload = this.commitmentPayloadFromIssuance(payload,
+        await tx.resolveAuctionCommitmentIssuance(actor.tenantId, validProcessId, new Date()));
       const document = await tx.createVersionedDocument({ ...input, payload: fullPayload });
       await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, fullPayload, "create");
       return document;
@@ -249,12 +251,11 @@ export class ImpoundDocumentService {
       issuedBy: actor.userId,
     };
     if (!commitment && !release) return this.repository.createDocumentVersion(input, head.version + 1);
-    // A reemissão da liberação mantém o retrato do ato. Para o compromisso, a nova assinatura tem seu próprio retrato.
+    // A reemissão da liberação mantém o retrato do ato. Para o compromisso, a nova assinatura tem seu próprio
+    // retrato — G4: leitura ÚNICA na transação; venda mudou desde a prévia → 409, nenhuma versão nova.
     return this.repository.runInTransaction(actor.tenantId, async (tx) => {
-      const fullPayload = release ? payload : assertSafeDocumentPayload({
-        ...payload,
-        snapshot: await tx.resolveAuctionTermSnapshot(actor.tenantId, validProcessId, new Date()),
-      });
+      const fullPayload = release ? payload : this.commitmentPayloadFromIssuance(payload,
+        await tx.resolveAuctionCommitmentIssuance(actor.tenantId, validProcessId, new Date()));
       const document = await tx.createDocumentVersion({ ...input, payload: fullPayload }, head.version + 1);
       await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, document.documentId, fullPayload, "version");
       return document;
@@ -387,8 +388,9 @@ export class ImpoundDocumentService {
         payload = legacyPayload;
       }
       if (commitment) {
-        const snapshot = await tx.resolveAuctionTermSnapshot(actor.tenantId, validProcessId, new Date());
-        payload = assertSafeDocumentPayload({ ...payload, snapshot });
+        // G4 (dinheiro) — leitura ÚNICA na transação; venda mudou desde a prévia → 409, zero documento/impressão.
+        payload = this.commitmentPayloadFromIssuance(payload,
+          await tx.resolveAuctionCommitmentIssuance(actor.tenantId, validProcessId, new Date()));
       }
       const document = await tx.createVersionedDocument({
         tenantId: actor.tenantId,
@@ -486,6 +488,28 @@ export class ImpoundDocumentService {
         return assertSafeDocumentPayload(buildJudicialReleaseTermPayload(judicial));
       }
     }
+  }
+
+  // G4 (dinheiro, achado da junta 28/12) — o termo de compromisso não pode misturar leituras: rodada,
+  // arrematante, valor e assinante vêm de UMA leitura única DENTRO da transação que grava o documento (Prisma:
+  // sob a trava do lote/processo). A prévia (leitura fora da transação) é só a expectativa de quem emite; se a
+  // venda efetiva mudou no meio, recusa com conflito (409) e nada é gravado — nunca papel com a rodada/valor de
+  // uma venda e o assinante de outra. O payload gravado sai da leitura da transação, não da prévia.
+  private commitmentPayloadFromIssuance(preview: DocumentPayload, issued: AuctionCommitmentIssuance): DocumentPayload {
+    const sale = issued.sale;
+    if (preview.winnerRef !== sale.winnerRef || preview.soldAmount !== sale.soldAmount ||
+        preview.roundNumber !== sale.roundNumber || (preview.saleNoteReference ?? null) !== (sale.saleNoteReference ?? null)) {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "sale_changed",
+        "A venda efetiva mudou durante a emissão do termo do leilão; nada foi gravado. Confira a rodada vigente e emita novamente.");
+    }
+    return assertSafeDocumentPayload({
+      ...preview,
+      winnerRef: sale.winnerRef,
+      soldAmount: sale.soldAmount,
+      roundNumber: sale.roundNumber,
+      ...(sale.saleNoteReference !== undefined ? { saleNoteReference: sale.saleNoteReference } : {}),
+      snapshot: issued.snapshot,
+    });
   }
 
   // Fonte da pessoa no recibo legado; o transportador é resolvido na transação, junto com seu retrato.

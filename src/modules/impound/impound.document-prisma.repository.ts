@@ -14,6 +14,7 @@ import { snapshotExitInspection, type ImpoundDocumentRepository } from "./impoun
 import { buildAuctionCommitmentSnapshot, buildAuctionReleaseSnapshot } from "./impound.document-auction-term.js";
 import { AUCTION_RELEASE_TERM_TITLE, ImpoundDocumentError, assertSafeDocumentPayload } from "./impound.document.types.js";
 import type {
+  AuctionCommitmentIssuance,
   AuctionDocumentSubject,
   AuctionReleaseAct,
   AuctionTermIssuerDayData,
@@ -344,19 +345,33 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
   }
 
   async resolveAuctionTermSnapshot(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload> {
+    return (await this.resolveAuctionCommitmentIssuance(tenantId, processId, issuedAt)).snapshot;
+  }
+
+  // B-LEG-M06-06 (G4 · dinheiro) — leitura ÚNICA do retrato do compromisso dentro da transação que grava o
+  // documento: primeiro a trava do processo (FOR UPDATE, a MESMA que os atos de venda/retirada usam — o
+  // recordAttemptAtomic só muda a venda sob ela), depois rodada, arrematante, valor E assinante da mesma
+  // rodada saem de uma só leitura consistente. Nunca duas leituras separadas da venda: papel que mistura
+  // rodada/valor de uma com assinante de outra é dinheiro errado (achado G4 da junta).
+  async resolveAuctionCommitmentIssuance(tenantId: string, processId: string, issuedAt: Date): Promise<AuctionCommitmentIssuance> {
+    await this.client.$queryRawUnsafe<Array<{ id: string }>>(
+      'SELECT id FROM impound_processes WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE',
+      tenantId, processId,
+    );
     const { process, yard, issuer } = await this.readAuctionTermDayContext(tenantId, processId);
     const sale = await this.findEffectiveSaleSubject(tenantId, processId);
     if (!sale) {
       throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "auction_not_sold", "Auction commitment term requires an effective sold round for this custody process.");
     }
     const signer = await this.resolveCommitmentSigner(tenantId, processId, sale.roundNumber);
-    return buildAuctionCommitmentSnapshot({
+    const snapshot = buildAuctionCommitmentSnapshot({
       issuer,
       byProxy: false,
       signer,
       vehicle: { brand: process.vehicle_brand, model: process.vehicle_model, plate: process.vehicle_plate },
       yard: { city: yard?.address_city ?? null, state: yard?.address_state ?? null },
     }, issuedAt);
+    return { sale, snapshot };
   }
 
   // O chamador já gravou a retirada e mantém o lock do processo na transação.
@@ -767,6 +782,8 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
     // B-LEG-M06-06 (06b · retrato) — o retrato é resolvido DENTRO da transação de emissão: as leituras do dia
     // rodam no mesmo executor (RLS fixado, mesmo lock); fora daqui o retrato não vale (mutação MU1).
     resolveAuctionTermSnapshot: (tenantId, processId, issuedAt) => repo.resolveAuctionTermSnapshot(tenantId, processId, issuedAt),
+    // G4 (dinheiro) — leitura única (venda + assinante) na transação, sob a trava do processo (FOR UPDATE).
+    resolveAuctionCommitmentIssuance: (tenantId, processId, issuedAt) => repo.resolveAuctionCommitmentIssuance(tenantId, processId, issuedAt),
   };
 }
 

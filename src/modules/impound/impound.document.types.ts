@@ -62,6 +62,15 @@ export type AuctionDocumentSubject = {
   readonly saleNoteReference?: string;
 };
 
+// B-LEG-M06-06 (G4 · dinheiro) — leitura ÚNICA do retrato do compromisso dentro da transação de emissão: a
+// venda efetiva (rodada, arrematante, valor) e o assinante da MESMA rodada saem de uma só leitura sob a trava
+// do lote/processo. O serviço compara com a prévia e recusa com conflito (409) se a venda mudou no meio:
+// nunca papel misturando rodada/valor de uma leitura com assinante de outra.
+export type AuctionCommitmentIssuance = {
+  readonly sale: AuctionDocumentSubject;
+  readonly snapshot: DocumentPayload;
+};
+
 // B-LEG-M06-06 (06b · retrato) — dados do DIA do ato dos dois termos do leilão, resolvidos DENTRO da transação de
 // emissão (nunca do corpo do cliente). `null` = ausência legítima gravada como null (a folha deixa a célula vazia);
 // campo OBRIGATÓRIO do molde antigo ausente → o builder recusa com a lista do que falta, nunca branco.
@@ -257,6 +266,10 @@ export interface ImpoundDocumentTransaction {
   createActAuditLog(input: CreateDocumentActAuditInput): Promise<void>;
   // O compromisso registra o retrato na transação de emissão. A liberação o registra na transação da retirada.
   resolveAuctionTermSnapshot(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload>;
+  // G4 (dinheiro) — a emissão/reemissão/issue-and-print do compromisso lê rodada, arrematante, valor E
+  // assinante numa leitura ÚNICA nesta transação (Prisma: sob FOR UPDATE do processo, a mesma trava dos atos
+  // de venda/retirada). O serviço compara com a prévia e recusa com conflito se a venda efetiva mudou.
+  resolveAuctionCommitmentIssuance(tenantId: string, processId: string, issuedAt: Date): Promise<AuctionCommitmentIssuance>;
 }
 
 export class ImpoundDocumentError extends Error {
