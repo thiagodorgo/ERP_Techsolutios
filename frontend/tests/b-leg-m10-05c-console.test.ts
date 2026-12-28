@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
 
 import { propsOf, text } from "./helpers/mini-dom";
-import { all, assertSemErroNoConsole, calls, dom, h, montar, recusa, servidor, settle, type Call, type Reply } from "./helpers/pagina-viva";
+import { act, all, assertSemErroNoConsole, calls, dom, event, h, montar, recusa, servidor, settle, type Call, type Reply } from "./helpers/pagina-viva";
 
 // B-LEG-M10-05 (05c) — Processos, Ficha do processo e Notificações no padrão do console, com as páginas REAIS:
 //   T-05C-01 aparências registradas, a A de partida, mesmos dados e ações;
@@ -365,3 +365,100 @@ test("T-05C-06 etiqueta QR: a folha tem o QR e, abaixo, a placa; nada mais", asy
   await tela.unmount();
 });
 
+// Termo técnico na linha do tempo: o bloqueio saía como "Action: HOLD". Campo e código que ninguém traduziu ficam de fora.
+test("T-05C-07 Linha do tempo: bloqueio, levantamento, troca de pátio e código novo saem em português ou não saem", async () => {
+  const evento = (seq: number, typeLabel: string, payload: Record<string, unknown>) => ({ ...bloqueio, id: `ev-${seq}`, seq, typeLabel, payload });
+  const base = ficha(() => ({ body: { data: detalhe() } }));
+  servidor((call) => call.path !== `/impound-processes/${ID}/events` ? base(call) : { body: { items: [
+    evento(1, "Mudança de estado", { action: "HOLD", holdId: "h-1", from: "ACTIVE_CUSTODY", to: "JUDICIAL_HOLD" }),
+    evento(2, "Mudança de estado", { action: "HOLD_RELEASE", holdId: "h-1", from: "JUDICIAL_HOLD", to: "ACTIVE_CUSTODY", documentReference: "Ofício 12/2026" }),
+    evento(3, "Transferência de pátio", { phase: "received", fromYardId: "yard-1" }),
+    evento(4, "Acúmulo de diária", { chargeId: "c-1", kind: "DAILY", periodSeq: 3, refDate: "2026-10-05", totalAmount: "1234.50", currency: "BRL" }),
+    evento(5, "Ajuste", { reason: "motivo_que_ninguem_traduziu", campoNovo: "VALOR_NOVO", source_system: "origem-x" }),
+    evento(6, "Notificação", { event: "issued", kind: "OWNER_INITIAL", channel: "IN_PERSON", status: "ISSUED" }),
+  ] } });
+  const tela = await montar(OPERADOR);
+  const texto = tela.text();
+  for (const esperado of [/Ato: Bloqueio registrado/, /De: Custódia ativa/, /Para: Bloqueio judicial/, /Ato: Bloqueio levantado/, /Documento: Ofício 12\/2026/, /Etapa: Chegada confirmada/, /Registro: Diária/, /Referência: 05\/10\/2026/, /Valor total: R\$\s1\.234,50/, /Ocorrência: Notificação emitida/, /Canal: Pessoalmente/]) assert.match(texto, esperado);
+  assert.doesNotMatch(texto, /\bAction\b|\bHOLD|holdId|Hold Id|Phase|received|Yard Id|chargeId|Charge Id|\bBRL\b|Total Amount|ninguem|Campo Novo|VALOR_NOVO|origem-x|Source|issued|IN_PERSON|\bhash\b/);
+  await tela.unmount();
+});
+
+test("T-05C-08 Ficha: vaga que não se leu agora aparece como a última conhecida, com mover e liberar travados até ler de novo", async () => {
+  let ocupacao: Reply = vagas("A-01");
+  const base = ficha(() => ({ body: { data: detalhe({ yardId: "yard-1" }) } }));
+  servidor((call) => (/^\/yards\/[^/]+\/occupancy$/.test(call.path) ? ocupacao : call.path === "/yards" ? YARDS : base(call)));
+  const tela = await montar(OPERADOR);
+  const travado = (label: string) => propsOf(tela.button(label)!).disabled === true;
+  assert.deepEqual([travado("Mover vaga"), travado("Liberar vaga")], [false, false]);
+  await tela.press(tela.button("Liberar vaga"), "Liberar vaga");
+  assert.equal(tela.dialogs().length, 1);
+  ocupacao = recusa(500);
+  await tela.background();
+  assert.match(tela.text(), /Vaga A-01 na última leitura; não foi possível conferir agora/);
+  assert.deepEqual([travado("Mover vaga"), travado("Liberar vaga")], [true, true]);
+  assert.equal(tela.dialogs().length, 0, "a janela aberta também não grava sobre uma vaga não conferida");
+  ocupacao = vagas("A-02");
+  await tela.background();
+  assert.deepEqual([travado("Mover vaga"), travado("Liberar vaga")], [false, false]);
+  assert.match(tela.text(), /Vaga A-02/);
+  assert.doesNotMatch(tela.text(), /na última leitura/);
+  await tela.unmount();
+});
+
+test("T-05C-08 Ficha: sem o histórico, transição, bloqueio e saída ficam travados, e o digitado não se perde", async () => {
+  let quebrado = false;
+  const base = ficha(() => ({ body: { data: detalhe({ status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa" }) } }));
+  servidor((call) => call.path !== `/impound-processes/${ID}/events` ? base(call) : quebrado ? recusa(500) : { body: { items: [] } });
+  const tela = await montar({ ...OPERADOR, permissions: [...OPERADOR.permissions, "impound:transition", "impound:void"] });
+  const painel = () => all(tela.main(), (el) => el.getAttribute("data-painel") === "atos-do-processo")[0]!;
+  await tela.change(porId(tela, "ato-bloqueio-fundamento"), { value: "Ordem da 1ª Vara" });
+  await tela.change(porId(tela, "ato-anular-motivo"), { value: "Aberto por engano" });
+  await tela.change(porId(tela, "fsm-reason-JUDICIAL_HOLD"), { value: "Ofício 12" });
+  const travados = () => ["Bloquear processo", "Anular processo"].map((label) => propsOf(all(painel(), (el) => el.localName === "button" && el.getAttribute("aria-label") === label)[0]!).disabled);
+  const fsm = () => all(all(tela.main(), (el) => el.getAttribute("id") === "receber-veiculo")[0]!, (el) => el.localName === "button" && el.getAttribute("aria-label") !== null).map((el) => propsOf(el).disabled);
+  assert.deepEqual(travados(), [false, false]);
+  const antes = fsm();
+  assert.ok(antes.length > 0 && antes.includes(false), "há transição habilitada antes da falha");
+  quebrado = true;
+  await tela.background();
+  assert.deepEqual(travados(), [true, true]);
+  assert.ok(fsm().length === antes.length && fsm().every((value) => value === true), "nenhuma transição passa sem o histórico");
+  assert.match(tela.text(), /Ações travadas/);
+  assert.equal(propsOf(porId(tela, "ato-bloqueio-fundamento")!).value, "Ordem da 1ª Vara");
+  quebrado = false;
+  await tela.press(tela.button("Ler de novo para liberar as ações"), "Ler de novo");
+  assert.deepEqual(travados(), [false, false]);
+  assert.deepEqual(fsm(), antes);
+  assert.doesNotMatch(tela.text(), /Ações travadas/);
+  await tela.unmount();
+});
+
+test("T-05C-08 Ficha: a janela de saída já aberta trava o envio quando o histórico não se lê, sem perder o digitado", async () => {
+  let quebrado = false;
+  const base = ficha(() => ({ body: { data: detalhe({ status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa" }) } }));
+  servidor((call) => call.path !== `/impound-processes/${ID}/events` ? base(call) : quebrado ? recusa(500) : { body: { items: [] } });
+  const tela = await montar({ ...OPERADOR, permissions: [...OPERADOR.permissions, "impound:transition", "release:process", "release:approve"] });
+  await tela.press(tela.button("Registrar saída"), "Registrar saída");
+  const janela = () => tela.dialogs()[0]!;
+  const enviar = () => all(janela(), (el) => el.getAttribute("data-acao") === "registrar-saida")[0]!;
+  const motivo = () => all(janela(), (el) => el.localName === "textarea")[0]!;
+  await tela.change(motivo(), { value: "Leva para a oficina" });
+  assert.equal(propsOf(enviar()).disabled, false);
+  quebrado = true;
+  await tela.background();
+  assert.equal(propsOf(enviar()).disabled, true);
+  assert.match(text(janela()), /Ações travadas/);
+  assert.equal(propsOf(motivo()).value, "Leva para a oficina");
+  const antes = text(janela());
+  const form = all(janela(), (el) => el.localName === "form")[0]!;
+  await act(async () => (propsOf(form).onSubmit as (ev: unknown) => void)(event(form)));
+  await settle();
+  assert.equal(text(janela()), antes, "Enter no formulário também não envia nem confere");
+  assert.equal(calls.filter((call) => call.method === "POST").length, 0);
+  quebrado = false;
+  await tela.press(tela.button("Ler de novo para liberar as ações", janela()), "Ler de novo");
+  assert.equal(propsOf(enviar()).disabled, false);
+  assert.equal(propsOf(motivo()).value, "Leva para a oficina");
+  await tela.unmount();
+});

@@ -23,8 +23,12 @@ export const STATE_TONES: Record<PresentationState, { readonly bg: string; reado
   VOIDED: { bg: "var(--surface-panel-muted)", fg: "var(--color-status-pending)" },
 };
 
-export function presentationStateTone(item: PresentationItem) {
-  return STATE_TONES[item.overdue ? "OVERDUE" : item.state];
+/** A situação na hora da resposta do servidor: o prazo que virou o dia depois do cálculo dele já está vencido. */
+export function presentationState(item: PresentationItem, serverNow: Date | string | null | undefined): PresentationState {
+  return item.state === "OPEN" && serverNow && daysUntil(item.dueAt, new Date(serverNow)) < 0 ? "OVERDUE" : item.state;
+}
+export function presentationStateTone(item: PresentationItem, serverNow: Date | string | null | undefined) {
+  return STATE_TONES[item.overdue ? "OVERDUE" : presentationState(item, serverNow)];
 }
 
 const asRecord = (value: unknown): Raw | null => value && typeof value === "object" && !Array.isArray(value) ? value as Raw : null;
@@ -107,7 +111,7 @@ export function presentationDueLabel(item: PresentationItem, serverNow: Date | s
   if (!serverNow) return item.overdue ? "vencida" : "no prazo";
   const days = daysUntil(item.dueAt, new Date(serverNow));
   if (item.overdue && days >= 0) return "vencida";
-  if (days < 0) return item.overdue === false ? "no prazo" : `vencida há ${plural(Math.abs(days), "dia")}`;
+  if (days < 0) return `vencida há ${plural(Math.abs(days), "dia")}`;
   if (days === 0) return "vence hoje";
   return `vence em ${plural(days, "dia")}`;
 }

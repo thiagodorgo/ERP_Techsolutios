@@ -114,6 +114,89 @@ test("T-05D-03 Liberações pede cada situação ao servidor: a fila não some a
   await tela.unmount();
 });
 
+// 640 liberações em andamento, 500 lidas (todas do Pátio Central); as outras 140 são do Pátio Sul, com restrição.
+const DOIS_PATIOS = { body: { items: [{ id: "yard-1", name: "Pátio Central", active: true }, { id: "yard-2", name: "Pátio Sul", active: true }], pagination: { limit: 100, offset: 0, total: 2 } } };
+const FILA = [
+  ...Array.from({ length: 500 }, (_, i) => process(`c${String(i).padStart(3, "0")}`, "RELEASE_IN_PROGRESS")),
+  ...Array.from({ length: 140 }, (_, i) => process(`s${String(i).padStart(3, "0")}`, "RELEASE_IN_PROGRESS", { yardId: "yard-2", originAuthority: "Polícia Militar", restrictionAlerts: [{ type: "JUDICIAL", typeLabel: "Restrição judicial", reason: "Processo 1" }] })),
+];
+const totaisDaFila = (total = 640) => [{ status: "RELEASE_IN_PROGRESS", total, withRestriction: total - 500, byYard: [{ yardId: "yard-1", count: 500 }, { yardId: "yard-2", count: total - 500 }], byAuthority: [{ originAuthority: "Departamento de Trânsito", count: 500 }, { originAuthority: "Polícia Militar", count: total - 500 }] }];
+const filaGrande = (extra: (call: Call) => ReturnType<typeof page> | null | { body: unknown; status?: number }) => (call: Call) => {
+  const answer = extra(call);
+  if (answer) return answer;
+  if (call.path === "/yards") return DOIS_PATIOS;
+  if (call.path !== "/impound-processes") return null;
+  const status = call.query.get("status");
+  const all = (status === "RELEASE_IN_PROGRESS" ? FILA : status === "RELEASED_FOR_REPAIR" ? REPAIR_ROWS : []).filter((row) =>
+    (!call.query.get("yard_id") || row.yardId === call.query.get("yard_id"))
+    && (!call.query.get("authority") || row.originAuthority.includes(call.query.get("authority")!))
+    && (!call.query.get("restriction_type") || row.restrictionAlerts.length > 0));
+  const offset = Number(call.query.get("offset") ?? 0);
+  return page(all.slice(offset, offset + Number(call.query.get("limit"))), all.length, call);
+};
+const comTotais = (total?: number) => (call: Call) => call.query.get("queue_totals") === "true" ? { body: { items: [], pagination: { limit: 1, offset: 0, total: total ?? 640 }, queueTotals: totaisDaFila(total) } } : null;
+const LIBERACOES = { page: LiberacoesPage, route: "/patios/liberacoes", permissions: ["impound:read"] };
+
+test("T-05D-03 Liberações: fila maior que a leitura conta no servidor por pátio, autoridade e restrição, e o filtro acha o que não foi lido", async () => {
+  servidor(filaGrande(comTotais()));
+  const tela = await montar(LIBERACOES);
+  assert.equal(tela.kpiValue("Na fila"), "641");
+  assert.equal(tela.kpiValue("Com restrição ativa"), "140", "nenhuma das 500 lidas tem restrição");
+  assert.match(text(tela.bar("yard-1")!), /Pátio Central501$/, "500 em andamento e 1 em reparo");
+  assert.match(text(tela.bar("yard-2")!), /Pátio Sul140$/);
+  assert.match(text(tela.bar("Polícia Militar")!), /140$/);
+  assert.doesNotMatch(tela.text(), /contam só o que o seu acesso/);
+  assert.equal(calls.filter((call) => call.query.get("queue_totals")).length, 1, "só a situação cortada pede totais");
+  for (const [nome, alvo] of [["pátio", () => tela.bar("yard-2")], ["autoridade", () => tela.bar("Polícia Militar")], ["restrição", () => tela.kpi("Com restrição ativa")]] as const) {
+    await tela.press(alvo(), nome);
+    assert.match(tela.text(), /140 registro\(s\)/, nome);
+    assert.ok(tela.rowKeys().length > 0 && tela.rowKeys().every((key) => key.startsWith("s")), nome);
+    await tela.press(tela.byLabel("Limpar filtro"), "Limpar filtro");
+  }
+  await tela.press(tela.kpi("Liberação em andamento"), "em andamento");
+  assert.match(tela.text(), /os primeiros 500 de 640/);
+  await tela.unmount();
+});
+
+test("T-05D-03 Liberações: filtro cujos processos não chegam não vira \"nenhum processo\", e a nova tentativa os traz", async () => {
+  let falha = true;
+  servidor(filaGrande((call) => falha && call.query.get("yard_id") ? recusa(500) : comTotais()(call)));
+  const tela = await montar(LIBERACOES);
+  await tela.press(tela.bar("yard-2"), "pátio");
+  assert.match(tela.text(), /Os processos deste filtro não chegaram.*Há 140 processo/);
+  assert.doesNotMatch(tela.text(), /Nenhum processo neste filtro/);
+  falha = false;
+  await tela.press(tela.button("Tentar de novo"), "Tentar de novo");
+  assert.match(tela.text(), /140 registro\(s\)/);
+  await tela.unmount();
+});
+
+test("T-05D-03 Liberações: total recortado pela permissão é dito na tela", async () => {
+  // A lista alcança 640 por setor ou delegacia; o servidor só conta os pátios liberados.
+  servidor(filaGrande(comTotais(600)));
+  let tela = await montar(LIBERACOES);
+  assert.match(tela.text(), /contam só o que o seu acesso alcança.*contam só os pátios liberados para você/);
+  await tela.unmount();
+  servidor(filaGrande((call) => call.path === "/me" ? { body: { data: { accessScope: { organizationWide: false } } } } : comTotais()(call)));
+  tela = await montar(LIBERACOES);
+  assert.match(tela.text(), /contam só o que o seu acesso alcança/);
+  await tela.unmount();
+  servidor(filaGrande((call) => call.path === "/me" ? { body: { data: { accessScope: { organizationWide: true } } } } : comTotais()(call)));
+  tela = await montar(LIBERACOES);
+  assert.doesNotMatch(tela.text(), /contam só o que o seu acesso/);
+  await tela.unmount();
+});
+
+test("T-05D-03 Liberações: sem os totais do servidor, os números das linhas lidas dizem que são parciais", async () => {
+  servidor(filaGrande((call) => call.query.get("queue_totals") ? recusa(500) : null));
+  const tela = await montar(LIBERACOES);
+  assert.match(text(tela.kpi("Com restrição ativa")!), /nos primeiros 501/);
+  assert.match(tela.text(), /Processos por pátio · nos primeiros 501/);
+  await tela.press(tela.bar("yard-1"), "pátio");
+  assert.match(tela.text(), /nos primeiros 501 de 641/);
+  await tela.unmount();
+});
+
 test("T-05D-03 Liberações: a segunda página do servidor entra, e a caixa dos elegíveis pede a custódia", async () => {
   const cem = Array.from({ length: 100 }, (_, index) => process(`p${String(index).padStart(3, "0")}`, "RELEASE_IN_PROGRESS"));
   servidor((call) => {

@@ -432,6 +432,8 @@ function DossieContent({
               status={process.status}
               inspectionComplete={inspection?.complete ?? false}
               canTransition={canTransition}
+              eventsUnread={eventsUnread}
+              onRetry={onReloadAll}
               context={context}
               onDone={onReloadAll}
             />

@@ -33,7 +33,8 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
     sendExport(response, await billingController.export(request));
   }));
   router.get("/reports/billing/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await billingController.getExport(request))));
-  router.get("/reports/scopes", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.listScopes(request))));
+  // B-LEG-M10-05 (05f) — quem lê as remoções pela chave do sistema antigo recebe só os filtros delas (o serviço recorta).
+  router.get("/reports/scopes", requireAnyPermission([REPORT_PERMISSIONS.read, "reports:yard_removals"]), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.listScopes(request))));
   router.get("/reports/cash-flow-projection", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.cashFlowProjection(request))));
   // B-LEG-M04-06 (06a, corte dos itens) — detalhe paginado que explica a série: as DUAS chaves da série.
   router.get("/reports/cash-flow-projection/items", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.cashFlowProjectionItems(request))));

@@ -70,6 +70,7 @@ import type {
   ReceptionDocumentType,
 } from "./processes.types";
 import { getVehicleClassLabel } from "../yards/yards.adapter";
+import type { EventPayloadEntry } from "./custody-event-payload";
 
 type ChipTone = "default" | "success" | "warning" | "danger" | "info" | "pending" | "audit";
 
@@ -199,80 +200,8 @@ export function truncateHash(hash: string | null | undefined): string {
   return `${value.slice(0, 10)}…${value.slice(-6)}`;
 }
 
-// Rótulo PT-BR das chaves de payload de evento (nunca expõe tenant_id — §allowlist). Chaves desconhecidas caem
-// no próprio nome legível.
-const PAYLOAD_KEY_LABELS: Record<string, string> = {
-  from: "De",
-  to: "Para",
-  reason: "Fundamento",
-  spotId: "Vaga",
-  fromSpotId: "Vaga de origem",
-  toSpotId: "Vaga de destino",
-  fromYardId: "Pátio de origem",
-  toYardId: "Pátio de destino",
-  set: "Conjunto",
-  periodSeq: "Diária",
-  refDate: "Referência",
-  amount: "Valor",
-  channel: "Canal",
-  kind: "Registro",
-  source: "Origem",
-};
-
-export type EventPayloadEntry = { readonly label: string; readonly value: string };
-
-// §allowlist/§2.8 — formato UUID (vaga/anexo/vistoria): NUNCA renderizar cru no DOM. Detecção por FORMATO (não
-// por nome de chave), para pegar qualquer valor cru (from/to de SPOT_MOVED/YARD_TRANSFER, spotId, etc.).
-const UUID_VALUE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// Códigos-motivo INTERNOS conhecidos → PT-BR (o `reason` de TEXTO LIVRE — ex.: fundamento de JUDICIAL_HOLD que o
-// operador digita — é preservado; só os códigos técnicos do sistema são traduzidos/omitidos).
-const REASON_CODE_LABELS: Record<string, string> = {
-  process_opened: "Processo aberto",
-  simple_preentry_created: "Pré-entrada registrada",
-  service_order_linked: "OS vinculada",
-  RECEPTION_WEB: "Recepção",
-  removal_reconciled: "Remoção reconciliada",
-  reentry: "Retorno do veículo",
-  ERROR_CORRECTION: "Correção de erro",
-  CUSTODY_EXTENSION: "Prorrogação da custódia",
-  NEW_REMOVAL: "Nova remoção",
-};
-
-const STATUS_VALUE_SET = new Set<string>(STATUSES);
-
-// Traduz/filtra UM valor de payload para exibição PT-BR e segura. Retorna null quando o par deve ser SUPRIMIDO.
-function describeEventValue(raw: unknown): string | null {
-  if (typeof raw === "number" || typeof raw === "boolean") return String(raw);
-  if (typeof raw !== "string") return null; // §2.8: não serializa objeto cru (poderia vazar UUID/tenant aninhado)
-  const value = raw.trim();
-  if (!value) return null;
-  if (UUID_VALUE_RE.test(value)) return null; // §allowlist: nunca UUID cru (o typeLabel já carrega o sentido)
-  if (STATUS_VALUE_SET.has(value)) return getStatusLabel(value as ImpoundStatus); // enum de estado → PT-BR (§11.3)
-  if (REASON_CODE_LABELS[value]) return REASON_CODE_LABELS[value]; // código-motivo interno → PT-BR
-  return value; // texto livre preservado (ex.: fundamento do bloqueio judicial)
-}
-
-// Descreve o payload de forma amigável (pares rótulo→valor), traduzindo enums/códigos internos para PT-BR e
-// SUPRIMINDO valores técnicos crus (UUID de vaga/anexo, tenant_id). Determinístico e sem PII nesta fatia.
-export function describeEventPayload(payload: Record<string, unknown> | null | undefined): EventPayloadEntry[] {
-  if (!payload || typeof payload !== "object") return [];
-  const entries: EventPayloadEntry[] = [];
-  for (const [key, raw] of Object.entries(payload)) {
-    if (/tenant/i.test(key)) continue; // §allowlist: nunca tenant_id
-    const value = describeEventValue(raw);
-    if (value === null || !value.trim()) continue;
-    entries.push({ label: PAYLOAD_KEY_LABELS[key] ?? humanizeKey(key), value });
-  }
-  return entries;
-}
-
-function humanizeKey(key: string): string {
-  return key
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/_/g, " ")
-    .replace(/^\w/, (c) => c.toUpperCase());
-}
+export { describeEventPayload } from "./custody-event-payload";
+export type { EventPayloadEntry } from "./custody-event-payload";
 
 export function adaptProcessesResponse(response: unknown, source: ProcessesData["source"] = "api", fallbackReason?: string): ProcessesData {
   const payload = readRecord(response);

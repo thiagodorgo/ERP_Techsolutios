@@ -84,6 +84,7 @@ export type ProcessMovementQuery = ProcessReportBase & ProcessMovementFilters & 
 export type RemovalsQuery = ProcessReportBase & RemovalsFilters & {
   readonly limit: number;
   readonly offset: number;
+  readonly includeAuthorityTotals?: boolean;
 };
 
 export type ProcessMovementRow = {
@@ -140,9 +141,16 @@ export type ProcessMovementRepositoryResult = {
   readonly total: number;
 };
 
+export type RemovalsAuthorityTotal = {
+  readonly id: string | null;
+  readonly label: string;
+  readonly total: number;
+};
+
 export type RemovalsRepositoryResult = {
   readonly items: readonly RemovalRow[];
   readonly total: number;
+  readonly byAuthority?: readonly RemovalsAuthorityTotal[];
 };
 
 export type ProcessMovementDto = {
@@ -157,6 +165,7 @@ export type RemovalsDto = {
   readonly items: readonly RemovalRow[];
   readonly pagination: { readonly limit: number; readonly offset: number; readonly total: number };
   readonly totalVehicles: number;
+  readonly byAuthority: readonly RemovalsAuthorityTotal[];
 };
 
 export type ProcessExportKind = "process_movements" | "removals";

@@ -68,8 +68,8 @@ export function ProcessTimeline({ events, unread = false, onRetry }: {
                 ))}
               </div>
             ) : null}
-            <div style={hashStyle} title="Prova de integridade (cadeia de hash)">
-              hash {truncateHash(event.hash)} · anterior {truncateHash(event.prevHash)}
+            <div style={hashStyle} title="Código que denuncia qualquer alteração neste registro ou no anterior">
+              Prova de integridade {truncateHash(event.hash)} · do registro anterior {truncateHash(event.prevHash)}
             </div>
           </li>
         );

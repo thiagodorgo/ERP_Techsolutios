@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Alert, Button, Card, EmptyState } from "../../../../components/ui";
 import { actionsFrom, isTransitionSubmitEnabled, transitionProcess, TransitionError, type FsmAction } from "../fsm";
 import type { ImpoundStatus, ProcessesApiContext } from "../processes.types";
+import { ActionsLockedNotice } from "./ActionsLockedNotice";
 
 // (6) Painel de transições da FSM — exibe botão SÓ para as arestas HABILITADAS a partir do estado atual (descritor
 // estático `FSM_ACTIONS`, espelho de ENABLED_EDGES). A UI molda/valida (I3, reason); o backend é a AUTORIDADE
@@ -19,6 +20,8 @@ export function TransicaoFsmPanel({
   inspectionComplete,
   canTransition,
   holdActive,
+  eventsUnread = false,
+  onRetry,
   context,
   onDone,
 }: {
@@ -29,6 +32,9 @@ export function TransicaoFsmPanel({
   // B-LEG-M01-05 (05c, D5) — com bloqueio ativo da 05a, a transição genérica a partir do bloqueio é recusada pelo servidor
   // (409 impound_exit_held): a FSM não oferece ação e aponta o cartão "Levantar bloqueio".
   readonly holdActive?: boolean;
+  /** O histórico não foi lido: não se sabe se há bloqueio. A ação aparece travada até ler de novo. */
+  readonly eventsUnread?: boolean;
+  readonly onRetry?: () => void;
   readonly context: ProcessesApiContext;
   readonly onDone: () => void;
 }) {
@@ -39,7 +45,7 @@ export function TransicaoFsmPanel({
   const actions = holdActive ? [] : actionsFrom(status);
 
   async function submit(action: FsmAction) {
-    if (busy !== null) return; // B1 — guarda de reentrância (belt-and-suspenders sobre o disabled): duplo-clique.
+    if (busy !== null || eventsUnread) return; // B1 — guarda de reentrância (belt-and-suspenders sobre o disabled): duplo-clique.
     setError(null);
     setBusy(action.to);
     try {
@@ -77,6 +83,8 @@ export function TransicaoFsmPanel({
             </Alert>
           ) : null}
 
+          {eventsUnread ? <ActionsLockedNotice onRetry={onRetry} /> : null}
+
           {actions.map((action) => {
             const Icon = action.icon;
             const inspectionBlocked = action.requiresInspection && !inspectionComplete;
@@ -112,7 +120,7 @@ export function TransicaoFsmPanel({
                     type="button"
                     variant={action.tone === "danger" ? "danger" : "primary"}
                     onClick={() => void submit(action)}
-                    disabled={!enabled || busy !== null}
+                    disabled={!enabled || busy !== null || eventsUnread}
                     aria-label={action.label}
                   >
                     {busy === action.to ? "Registrando…" : action.label}

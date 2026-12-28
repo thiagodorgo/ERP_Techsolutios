@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, PageHeader, StatePanel, StatePanelAction, StaleDataBanner, StatusPill, TablePager } from "../../../../components/patterns";
-import { formatInstantDate, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, presentationStateTone, STATE_LABELS, TARGET_LABELS } from "../presentations.adapter";
+import { formatInstantDate, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, presentationState, presentationStateTone, STATE_LABELS, TARGET_LABELS } from "../presentations.adapter";
 import type { LoadStatus, PresentationCounts, PresentationItem, PresentationList, PresentationTarget } from "../presentations.types";
 
 export type ApresentacoesViewModel = {
@@ -26,8 +26,8 @@ const columns = (serverNow: string | null | undefined): readonly DenseColumn<Pre
   { key: "veiculo", header: "VEÍCULO", width: "20%", render: (item) => presentationVehicleLabel(item.vehicle) },
   { key: "prazo", header: "PRAZO", width: "24%", tabular: true, render: (item) => `${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, serverNow)}` },
   { key: "situacao", header: "SITUAÇÃO", width: "16%", render: (item) => {
-    const tone = presentationStateTone(item);
-    return <StatusPill sm label={STATE_LABELS[item.state]} bg={tone.bg} fg={tone.fg} dot={tone.fg} />;
+    const tone = presentationStateTone(item, serverNow);
+    return <StatusPill sm label={STATE_LABELS[presentationState(item, serverNow)]} bg={tone.bg} fg={tone.fg} dot={tone.fg} />;
   } },
   { key: "notificacao", header: "NOTIFICAÇÃO", width: "18%", render: (item) => presentationNotificationLabel(item.notification) },
 ];
