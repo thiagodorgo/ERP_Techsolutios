@@ -26,11 +26,15 @@ import {
   planLegacyProviderVehicles,
   planLegacyTowDrivers,
 } from "../src/modules/legacy-import/importers/m09.js";
+import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { LEGACY_USER_COLUMNS, reconcileLegacyUser, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
 import type { LegacyHistoricalRecordInput } from "../src/modules/legacy-import/legacy-import.types.js";
 import { InMemoryNotificationEdictRepository } from "../src/modules/reports/notification-edict.repository.js";
 import { mapLegacyVehicleType } from "../src/modules/vehicle-types/legacy-vehicle-type-map.js";
 
+import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
+
+const USER_PROFILE_MAP = syntheticLegacyProfileMap([{ legacyProfileKey: "perfil-sintetico", categories: "CONS" }]);
 const MARK_COLUMN = /_apagad?o$/i;
 const IMPORTERS_DIR = "src/modules/legacy-import/importers";
 /** Palavra igual ao nome da tabela, com outro sentido no arquivo. */
@@ -190,14 +194,17 @@ function geography(rows: Partial<Parameters<typeof planLegacyGeography>[0]>): bo
 }
 
 function user(mark: string | null): boolean {
-  const row = Object.fromEntries(LEGACY_USER_COLUMNS.map((column) => [column, ""])) as Record<string, unknown>;
-  Object.assign(row, { us_id: "1", us_nome: "Pessoa Ficticia", us_email: "pessoa@example.invalid", us_status: "S", us_apagado: mark });
+  const empty = Object.fromEntries(LEGACY_USER_COLUMNS.map((column) => [column, ""])) as LegacyUserRow;
+  const row: LegacyUserRow = {
+    ...empty, us_id: "1", us_nome: "Pessoa Ficticia", us_email: "pessoa@example.invalid",
+    us_status: "S", us_apagado: mark, us_nivel: "perfil-sintetico",
+  };
   const cutoverAt = new Date("2026-11-18T03:00:00.000Z");
-  return reconcileLegacyUser(row as LegacyUserRow, {
+  return reconcileLegacyUser(row, {
     cutoverAt, businessTimeZone: "America/Sao_Paulo",
     activityEvidence: { occurredAt: new Date("2026-11-01T03:00:00.000Z"), sourceRef: "log:1", unambiguous: true },
     organizationMapping: { version: "v1", approvedByRole: "group_admin", bothCompaniesResolved: true },
-    permissionMappingResolved: true, operationalScopeResolved: true,
+    permissionMapping: resolveLegacyPermissionMapping(row, USER_PROFILE_MAP), operationalScopeResolved: true,
   }).status === "awaiting_invitation";
 }
 
