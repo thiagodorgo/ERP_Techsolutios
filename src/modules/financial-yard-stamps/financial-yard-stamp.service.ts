@@ -18,6 +18,7 @@ import {
   propagationByTitle,
   reversalFamilies,
   closedFamilies,
+  stampAmountProjection,
   withRecordStates,
   workOrderTitleFamilies,
   yardsOfAccount,
@@ -35,14 +36,17 @@ import {
   organizationScopeRequired,
   stampError,
   stampRecordKey,
+  summarizeStampAmounts,
   tooManyFamilies,
   undoReasonRequired,
   type ApplyBatchResult,
   type CreateBatchResult,
   type StampActor,
+  type StampBatchDetail,
   type StampFamily,
   type StampItemType,
   type StampRecordRef,
+  type StampReviewFamily,
   type StampUsedReason,
   type StoredStampBatch,
   type StoredStampItem,
@@ -127,17 +131,17 @@ export class FinancialYardStampService {
     };
 
     return this.repository.withBudget(actor.tenantId, async (tx) => {
+      const ctx = { tx, tenantId: actor.tenantId };
       if (replay) {
         const previous = await this.repository.readDraftReplay(tx, actor, replay);
-        if (previous) return previous;
+        if (previous) return { ...previous, ...await draftAmounts(ctx, previous.families) };
       }
-      const ctx = { tx, tenantId: actor.tenantId };
       const families = mode === "manual"
         ? await this.buildManualFamilies(ctx, raw)
         : selectCertainDraftFamilies(await this.assembleFamilies(ctx));
       if (mode === "manual" && families.length > MAX_FAMILIES) throw tooManyFamilies();
       const batchId = await this.repository.saveDraft(tx, actor, mode, families, manualReason, replay);
-      return { batchId, mode, families };
+      return { batchId, mode, ...await draftAmounts(ctx, families) };
     });
   }
 
@@ -154,7 +158,7 @@ export class FinancialYardStampService {
   // -------------------------------------------------------------------------
   // GET /batches/:batchId
   // -------------------------------------------------------------------------
-  async getBatch(actor: StampActor, batchId: string): Promise<StoredStampBatch> {
+  async getBatch(actor: StampActor, batchId: string): Promise<StampBatchDetail> {
     await this.assertOrganization(actor);
     const batch = await this.repository.getBatch(actor.tenantId, batchId);
     if (!batch) throw batchNotFound();
@@ -676,6 +680,18 @@ function groupByFamily(items: readonly StoredStampItem[]): StampFamily[] {
     accountId: null,
     occurredAt: null,
   }));
+}
+
+async function draftAmounts(ctx: YardStampEvidenceContext, families: readonly StampFamily[]) {
+  const project = await stampAmountProjection(ctx, families.flatMap((family) => family.items));
+  const reviewedFamilies: StampReviewFamily[] = families.map((family) => {
+    const items = family.items.map(project);
+    return { ...family, items, amountCents: items.find((item) => item.recordId === family.familyId)?.amountCents ?? null };
+  });
+  return {
+    families: reviewedFamilies,
+    amountsByType: summarizeStampAmounts(reviewedFamilies.flatMap((family) => family.items)),
+  };
 }
 
 function readManualReason(value: unknown): string {
