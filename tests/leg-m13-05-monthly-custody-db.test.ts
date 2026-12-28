@@ -100,7 +100,7 @@ async function seedProcess(tx: Prisma.TransactionClient, org: Organization, samp
     hash = appended.event.hash;
     if (event.type === "RELEASE") {
       await tx.impoundRelease.create({ data: {
-        tenant_id, process_id: process.id, status: "COMPLETED", released_at: event.occurredAt,
+        tenant_id, process_id: process.id, status: "COMPLETED", released_at: event.occurredAt, settled_total: 0,
       } });
     }
   }
