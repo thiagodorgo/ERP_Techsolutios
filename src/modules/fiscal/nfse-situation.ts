@@ -58,3 +58,15 @@ export function classifyNfseLine(input: NfseLineInput, now: Date): NfseSituation
 
   return { situation: classifyDocument(input.document, now), notEligibleReason: null };
 }
+
+export function redactPersonalData(text: string): string {
+  return text
+    .replace(/(?<![\p{L}\p{M}\p{N}.!#$%&'*+/=?^_`{|}~-])(?:[\p{L}\p{M}\p{N}.!#$%&'*+/=?^_`{|}~-]+|"(?:[^"\\\r\n]|\\[^\r\n])*")@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)*/gu, "[redigido]")
+    .replace(/(?<!\d)(?:\d{14}|\d{11}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{3}\.\d{3}\.\d{3}-\d{2})(?!\d)/g, "[redigido]")
+    .replace(/(?<!\d)\d{5}-?\d{3}(?!\d)/g, "[redigido]");
+}
+
+export function publicRejectionReason(text: string | null): string | null {
+  if (text === null) return null;
+  return redactPersonalData(text).slice(0, 200);
+}
