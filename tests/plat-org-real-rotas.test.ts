@@ -241,6 +241,13 @@ test("C5 — detalhe mantém o grupo quando outro grupo é excluído após a lis
   const detail = await service.getTenant(organization.id);
   assert.equal((await groupRepository.getGroup(unrelated.id))?.deletedAt instanceof Date, true);
   assert.deepEqual(detail.group, organization.group);
+
+  // A lista tem a mesma corrida: um grupo excluído depois da listagem não derruba as demais organizações.
+  const vanishing = await groupRepository.createGroup({ name: "Grupo B temporário", notes: null, createdBy: actorId });
+  groupToDelete = vanishing.id;
+  const list = await service.listTenants();
+  assert.equal((await groupRepository.getGroup(vanishing.id))?.deletedAt instanceof Date, true);
+  assert.deepEqual(list.find((row) => row.id === organization.id)?.group, organization.group);
 });
 
 test("C16 — addMember recusa organização que já está em outro grupo com 422 tenant_in_another_group", async () => {
