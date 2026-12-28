@@ -186,7 +186,7 @@ export function AuditTenantPage() {
               aria-label="Escolher a visão"
             >
               <option value="all">Todos os eventos</option>
-              <option value="financial">Exclusões, estornos e cancelamentos</option>
+              {canPrint ? <option value="financial">Exclusões, estornos e cancelamentos</option> : null}
             </select>
             <select
               className="pat-select"

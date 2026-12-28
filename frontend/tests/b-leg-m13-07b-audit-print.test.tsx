@@ -4,6 +4,12 @@ import test from "node:test";
 
 import React from "react";
 import { renderToString } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+
+import { AuthProvider } from "../src/providers/AuthProvider";
+import { TenantProvider } from "../src/providers/TenantProvider";
+import { PermissionProvider } from "../src/providers/PermissionProvider";
+import { AuditTenantPage } from "../src/modules/audit/pages/AuditTenantPage";
 
 import { FinancialAdjustmentsPrint } from "../src/modules/audit/components/FinancialAdjustmentsPrint";
 import { FinancialAdjustmentsView, type FinancialAdjustmentsViewProps } from "../src/modules/audit/components/FinancialAdjustmentsPanel";
@@ -31,6 +37,21 @@ const ROWS = [
 ];
 
 const html = (node: React.ReactElement) => renderToString(node).replace(/<!-- -->/g, "");
+
+test("visão financeira exige audit.read na página de auditoria", () => {
+  const previousWindow = globalThis.window;
+  try {
+    function renderPage(permissions: string[]) {
+      const session = JSON.stringify({ user: { permissions, roles: [] } });
+      globalThis.window = { localStorage: { getItem: (key: string) => key === "erp-techsolutions.auth-session" ? session : null } } as unknown as Window & typeof globalThis;
+      return html(<MemoryRouter><AuthProvider><TenantProvider><PermissionProvider><AuditTenantPage /></PermissionProvider></TenantProvider></AuthProvider></MemoryRouter>);
+    }
+    assert.doesNotMatch(renderPage(["audit:read"]), /Exclusões, estornos e cancelamentos/);
+    assert.match(renderPage(["audit.read"]), /Exclusões, estornos e cancelamentos/);
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
 
 function pages(list: ReadonlyArray<{ rows: readonly FinancialAdjustment[]; total: number | null; nextOffset: number | null }>): { fetch: FetchFinancialPage; offsets: number[] } {
   const offsets: number[] = [];
