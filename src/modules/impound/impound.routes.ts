@@ -126,6 +126,7 @@ export function createImpoundRouter(
   );
   const checklistLinkController = new ImpoundChecklistLinkController(
     resolveChecklistLinkService,
+    resolveUserName,
   );
   const custodyHistoryController = new ImpoundCustodyHistoryController(
     resolveCustodyHistoryService,
@@ -498,6 +499,13 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.getInspection(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/inspection/suggestion",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await checklistLinkController.entryInspectionSuggestion(request));
     }),
   );
   router.put(

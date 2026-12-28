@@ -410,6 +410,7 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/b-fecha-recepcao-ponta-a-ponta.test.ts",
   }, [
     "GET /impound-processes/:processId/inspection",
+    "GET /impound-processes/:processId/inspection/suggestion",
     "PUT /impound-processes/:processId/inspection",
     "GET /impound-processes/:processId/inspection/versions",
     "POST /impound-processes/:processId/inspection/versions",
