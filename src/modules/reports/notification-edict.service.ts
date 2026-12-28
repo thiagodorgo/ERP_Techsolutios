@@ -23,8 +23,8 @@ import { civilMonthRangeUtc } from "./report.validators.js";
 // B-LEG-M13-05a — serviço do edital mensal (leitura PURA). O repositório entrega o conjunto FUNDIDO
 // completo (vivo + histórico) JÁ ordenado; aqui acontece o allowlist e a paginação (slice), SEM repetir
 // a máquina de exportação da guia financeira (o documento é síncrono — conjunto pequeno por contrato).
-// O braço ERP resolve escopo+janela (mês civil no fuso da organização) aqui; o PORTAL (step 6) constrói
-// a query no service da autoridade (unitIds + mesma janela) e reusa listFromQuery/documentFromQuery.
+// No ERP, a janela da organização é usada pelo histórico e serve de fallback para notificações vivas
+// sem fuso de entrada. O portal constrói a própria janela e reutiliza listFromQuery/documentFromQuery.
 
 export type NotificationEdictTimezoneResolver = (tenantId: string) => Promise<string>;
 
@@ -69,6 +69,7 @@ export class NotificationEdictService {
       kind: NOTIFICATION_EDICT_KIND,
       from,
       toExclusive,
+      useProcessTimezone: true,
       ...(filters.status ? { status: filters.status } : {}),
       ...applyEdictFilter(scope, filters),
       limit: pagination.limit,

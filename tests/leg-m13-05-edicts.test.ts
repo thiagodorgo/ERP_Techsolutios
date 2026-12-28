@@ -250,10 +250,14 @@ test("T-ED-02 mês civil usa intervalo semiaberto [from, toExclusive)", async ()
     vivo({ plate: "EDGE-OUT", dueAt: new Date("2026-12-01T03:00:00.000Z") }),
     vivo({ plate: "EDGE-IN", dueAt: new Date("2026-12-01T02:59:59.999Z") }),
     vivo({ plate: "EARLY-IN", dueAt: new Date("2026-11-01T03:00:00.000Z") }),
+    vivo({ plate: "MANAUS-START-OUT", timeZone: "America/Manaus", dueAt: new Date("2026-11-01T03:59:59.999Z") }),
+    vivo({ plate: "MANAUS-START-IN", timeZone: "America/Manaus", dueAt: new Date("2026-11-01T04:00:00.000Z") }),
+    vivo({ plate: "MANAUS-END-IN", timeZone: "America/Manaus", dueAt: new Date("2026-12-01T03:59:59.999Z") }),
+    vivo({ plate: "MANAUS-END-OUT", timeZone: "America/Manaus", dueAt: new Date("2026-12-01T04:00:00.000Z") }),
   ]);
   const result = await createMemoryNotificationEdictService().list(actor(), { month: "2026-11" }, { limit: 50, offset: 0 });
-  assert.deepEqual(new Set(result.items.map((item) => item.plate)), new Set(["EDGE-IN", "EARLY-IN"]));
-  assert.equal(result.total, 2);
+  assert.deepEqual(new Set(result.items.map((item) => item.plate)), new Set(["EDGE-IN", "EARLY-IN", "MANAUS-START-IN", "MANAUS-END-IN"]));
+  assert.equal(result.total, 4);
 });
 
 test("T-ED-03 somente edital complementar compõe relatório (tipo fixo) e quatro estados filtram", async (t) => {
@@ -308,6 +312,12 @@ test("T-ED-04 documento e lista têm mesmas linhas (default DUE) e credor presen
   const html = await printRes.text();
   for (const item of listPayload.data.items) assert.ok(html.includes(item.plate!), `documento deve conter placa ${item.plate}`);
   assert.ok(html.includes("Credor Alpha"));
+
+  const pageRes = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&status=DUE&limit=1&offset=2`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  assert.equal(pageRes.status, 200);
+  const page = (await pageRes.json()) as EdictListPayload;
+  assert.equal(page.data.total, listPayload.data.total);
+  assert.deepEqual(page.data.items.map((item) => item.plate), ["H-OLD-1"]);
   assert.ok(!html.includes("P-ISS"));
   assert.match(html, /\(3 registros\)/);
 });
@@ -329,6 +339,11 @@ test("T-ED-05 documento é inerte e escapado (CSP sandbox + no-store + nosniff)"
   assert.ok(!html.includes("<script>alert"));
   assert.ok(html.includes("&lt;script&gt;alert(&quot;owned&quot;)&lt;/script&gt;"));
   assert.ok(html.includes("A&amp;B &quot;quoted&quot;"));
+
+  const list = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  assert.equal(list.status, 200);
+  assert.equal(list.headers.get("cache-control"), "private, no-store");
+  assert.equal(list.headers.get("x-content-type-options"), "nosniff");
 });
 
 test("T-ED-06 allowlist omite tenant documento endereço conta storage", async (t) => {

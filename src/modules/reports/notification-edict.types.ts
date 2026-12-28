@@ -31,6 +31,8 @@ export type NotificationEdictQuery = {
   readonly kind: typeof NOTIFICATION_EDICT_KIND;
   readonly from: Date;
   readonly toExclusive: Date;
+  // ERP: para notificações vivas, o fuso do pátio de entrada tem precedência sobre a janela da organização.
+  readonly useProcessTimezone?: true;
   readonly status?: NotificationEdictStatus;
   // Escopo fail-closed: AUSENTE = org-wide; presente e VAZIO = conjunto vazio.
   readonly allowedBranchIds?: readonly string[];
