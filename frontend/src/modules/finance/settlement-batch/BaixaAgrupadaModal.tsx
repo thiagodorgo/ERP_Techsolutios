@@ -281,7 +281,7 @@ export function BaixaAgrupadaModal({
       <>
         <div className="ui-alert" role="status">
           <CheckCircle2 size={16} aria-hidden="true" /> {result.replayed ? "Esta baixa já estava registrada. Nada foi lançado em dobro." : `Baixa registrada em ${done.attempt.yardName}.`}
-          {cheques > 0 ? ` ${plural(cheques, "cheque", "cheques")} aguardando compensação: ${cheques === 1 ? "a parcela dele" : "as parcelas deles"} só baixa${cheques === 1 ? "" : "m"} quando compensar.` : ""}
+          {cheques > 0 ? ` ${plural(cheques, "cheque", "cheques")} aguardando compensação: ${cheques === 1 ? "a parcela dele" : "as parcelas deles"} só baixa${cheques === 1 ? " quando compensar" : "m quando compensarem"}.` : ""}
         </div>
         {done.failed ? (
           <p className="ui-alert ui-alert--warning" role="alert">
@@ -401,6 +401,7 @@ export function BaixaAgrupadaModal({
         ) : null}
         <fieldset disabled={locked} aria-label={`${yardName(yardId)} · ${direction === "receivable" ? "a receber" : "a pagar"}`} style={{ display: "contents" }}>
           <BaixaAgrupadaDistribuir
+            key={fresh.map((title) => title.id).join("|")}
             titles={fresh}
             lines={lines}
             common={common}
@@ -565,7 +566,7 @@ export function BaixaAgrupadaModal({
       ) : (
         <PagedRows rows={visible} resetKey={`${direction}|${yardId}|${filter}|${search}`} onPageChange={() => setOpenId(null)} rangeLabel={(start, end, total) => `${start}–${end} de ${plural(total, "parcela", "parcelas")}`}>
           {(rows) => (
-            <div className="baixa-agrupada__lista">
+            <div className="baixa-agrupada__lista baixa-agrupada__lista--marcar">
               <DenseTable
                 columns={columns}
                 rows={rows}
@@ -621,6 +622,8 @@ export function BaixaAgrupadaModal({
 
 function ParcelaDetalhe({ title }: { readonly title: FinancialTitle }) {
   const fields: readonly (readonly [string, string])[] = [
+    ["Parcela", titleLabel(title)],
+    ["Vencimento", formatDueDate(title.dueDate)],
     ["Valor", formatBRL(title.amount)],
     ["Já pago", formatBRL(title.paidAmount)],
     ["Abatimento", formatBRL(title.abatementAmount ?? 0)],

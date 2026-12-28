@@ -46,7 +46,7 @@ export function BaixaAgrupadaLancamentos({ entries, reversedIds, labelOf, accoun
     },
   ];
   return (
-    <div className="baixa-agrupada__lista">
+    <div className="baixa-agrupada__lista baixa-agrupada__lista--lancamentos">
       <DenseTable
         columns={columns}
         rows={entries}
@@ -57,14 +57,14 @@ export function BaixaAgrupadaLancamentos({ entries, reversedIds, labelOf, accoun
         expandedKey={openId}
         cellTitle={(entry, key) => (key === "parcela" ? labelOf(entry.titleId) : key === "conta" ? accountName(entry.accountId) : undefined)}
         renderDetail={(entry) => (
-          <LancamentoDetalhe key={entry.id} entry={entry} reversed={reversedIds.has(entry.id)} reverseEntry={reverseEntry} onReversed={() => onReversed(entry.id)} />
+          <LancamentoDetalhe key={entry.id} entry={entry} label={labelOf(entry.titleId)} accountName={accountName(entry.accountId)} reversed={reversedIds.has(entry.id)} reverseEntry={reverseEntry} onReversed={() => onReversed(entry.id)} />
         )}
       />
     </div>
   );
 }
 
-function LancamentoDetalhe({ entry, reversed, reverseEntry, onReversed }: { readonly entry: FinancialEntry; readonly reversed: boolean; readonly reverseEntry?: ReverseEntry; readonly onReversed: () => void }) {
+function LancamentoDetalhe({ entry, label, accountName, reversed, reverseEntry, onReversed }: { readonly entry: FinancialEntry; readonly label: string; readonly accountName: string; readonly reversed: boolean; readonly reverseEntry?: ReverseEntry; readonly onReversed: () => void }) {
   const [stage, setStage] = useState<"idle" | "confirm" | "sending">("idle");
   const [needsReason, setNeedsReason] = useState(false);
   const [reason, setReason] = useState("");
@@ -90,8 +90,20 @@ function LancamentoDetalhe({ entry, reversed, reverseEntry, onReversed }: { read
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-actions">
         <span className="pat-ab-detail-field">
+          <span className="pat-ab-detail-label">Parcela</span>
+          <span className="pat-ab-detail-val">{label}</span>
+        </span>
+        <span className="pat-ab-detail-field">
           <span className="pat-ab-detail-label">Data</span>
           <span className="pat-ab-detail-val">{formatDueDate(entry.occurredAt)}</span>
+        </span>
+        <span className="pat-ab-detail-field">
+          <span className="pat-ab-detail-label">Meio</span>
+          <span className="pat-ab-detail-val">{paymentMethodLabel(entry.paymentMethod)}</span>
+        </span>
+        <span className="pat-ab-detail-field">
+          <span className="pat-ab-detail-label">Conta</span>
+          <span className="pat-ab-detail-val">{accountName}</span>
         </span>
         <span className="pat-ab-detail-field">
           <span className="pat-ab-detail-label">Conciliação</span>
@@ -190,7 +202,7 @@ export function BaixasAgrupadasFeitas({
   ];
   return (
     <>
-      <div className="baixa-agrupada__lista">
+      <div className="baixa-agrupada__lista baixa-agrupada__lista--feitas">
         <DenseTable
           columns={columns}
           rows={batches}

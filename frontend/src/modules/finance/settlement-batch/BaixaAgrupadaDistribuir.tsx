@@ -117,7 +117,7 @@ export function BaixaAgrupadaDistribuir({
       </div>
       <p className="baixa-agrupada__nota">Vale para todas as parcelas. Para pagar uma delas de outro jeito, clique na linha.</p>
       {accounts.length === 0 ? <p className="ui-alert ui-alert--warning">Nenhuma conta ativa. Cadastre uma conta antes de registrar a baixa.</p> : null}
-      <div className="baixa-agrupada__lista">
+      <div className="baixa-agrupada__lista baixa-agrupada__lista--dividir">
         <DenseTable
           columns={columns}
           rows={titles}
@@ -155,6 +155,7 @@ function LinhaForm({
   readonly canCheque: boolean;
   readonly onChange: (next: LineDraft) => void;
 }) {
+  const parts = partsFor(title, line, common);
   const rest = line.mode === "dividir" ? splitRest(titleBalance(title), line) : null;
   const changeMode = (mode: LineMode) => onChange({ ...line, mode, accountId: line.accountId || common.accountId, secondAccountId: line.secondAccountId || common.accountId });
   return (
@@ -221,6 +222,7 @@ function LinhaForm({
           <p className="baixa-agrupada__nota baixa-agrupada__inteira">O cheque cobre a parcela inteira. A parcela só é baixada quando ele compensar.</p>
         </>
       ) : null}
+      {typeof parts === "string" ? <p className="baixa-agrupada__nota baixa-agrupada__inteira">{`${parts}.`}</p> : null}
     </div>
   );
 }
