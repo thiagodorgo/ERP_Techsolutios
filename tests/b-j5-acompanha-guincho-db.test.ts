@@ -153,7 +153,7 @@ if (!connectionString) {
           {
             dispatch: {
               tenantId: seeded.tenantA,
-              workOrderId: seeded.workOrderA,
+              workOrderId: seeded.workOrderRollbackA,
               operatorUserId: seeded.operatorA,
               towVehicleId: seeded.towVehicleA,
               status: "assigned",
@@ -266,6 +266,11 @@ async function seed(admin: Db, suffix: string) {
      VALUES ($1::uuid, $2, 'OS J5 A2', $3::uuid) RETURNING id::text`,
     tenantA, `WO-A2-${suffix}`, unitA,
   );
+  const workOrderRollbackA = await one(
+    `INSERT INTO work_orders (tenant_id, code, title, authority_unit_id)
+     VALUES ($1::uuid, $2, 'OS J5 rollback', $3::uuid) RETURNING id::text`,
+    tenantA, `WO-ROLLBACK-${suffix}`, unitA,
+  );
   const workOrderB = await one(
     `INSERT INTO work_orders (tenant_id, code, title, authority_unit_id)
      VALUES ($1::uuid, $2, 'OS J5 B', $3::uuid) RETURNING id::text`,
@@ -280,8 +285,8 @@ async function seed(admin: Db, suffix: string) {
   const requestOtherCredential = await request(tenantA, credentialOtherA, workOrderOtherA, `Q${suffix.slice(0, 6)}`);
   const requestB = await request(tenantB, credentialB, workOrderB, `R${suffix.slice(0, 6)}`);
   const legacyDispatchA = await one(
-    `INSERT INTO field_dispatches (tenant_id, work_order_id, operator_user_id, status, metadata)
-     VALUES ($1::uuid, $2::uuid, $3::uuid, 'assigned', '{}'::jsonb) RETURNING id::text`,
+    `INSERT INTO field_dispatches (tenant_id, work_order_id, operator_user_id, status, completed_at, metadata)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, 'completed', now(), '{}'::jsonb) RETURNING id::text`,
     tenantA, workOrderA, operatorA,
   );
   await one(
@@ -293,7 +298,7 @@ async function seed(admin: Db, suffix: string) {
   void operatorB;
   return {
     tenantA, tenantB, managerA, operatorA, towVehicleA, towVehicleB, untrackedVehicleA: attendedVehicleA, workOrderA,
-    credentialA, requestA, requestOtherCredential, requestB, legacyDispatchA,
+    credentialA, requestA, requestOtherCredential, requestB, legacyDispatchA, workOrderRollbackA,
   };
 }
 
