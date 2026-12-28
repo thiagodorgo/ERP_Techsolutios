@@ -11,6 +11,7 @@ import { useAuctionEvents } from "../useAuctionEvents";
 import { NO_PICKUP_FILTERS, readPickupQuery, samePickupFilters, writePickupQuery } from "../auction-pickups.adapter";
 import { AUCTION_PICKUPS_PAGE_SIZE } from "../auction-pickups.service";
 import type { AuctionPickupQuery } from "../auction-pickups.types";
+import { IncluirVeiculosModal } from "../components/IncluirVeiculosModal";
 import { RetiradosFilterCard } from "../components/RetiradosPanel";
 import { useAuctionPickups } from "../useAuctionPickups";
 import { useAuctionReleased } from "../useAuctionReleased";
@@ -47,6 +48,7 @@ type ModalState =
   | { readonly kind: "novo"; readonly seq: number }
   | { readonly kind: "corrigir" | "cancelar"; readonly event: AuctionEventListItem; readonly seq: number }
   | { readonly kind: "envio"; readonly request: EnvioRequest; readonly seq: number }
+  | { readonly kind: "incluir"; readonly event: AuctionEventListItem; readonly seq: number }
   | null;
 
 function readTab(raw: string | null): LeiloesTab {
@@ -70,6 +72,8 @@ export function LeiloesPage() {
   const [modal, setModal] = useState<ModalState>(null);
   const [modalBusy, setModalBusy] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  // Sobe quando o lote muda pela janela de inclusão: o detalhe aberto é lido de novo.
+  const [lotsVersion, setLotsVersion] = useState(0);
 
   const apiFilters = useMemo<AuctionEventFilters>(() => {
     const base: Record<string, unknown> = {};
@@ -131,7 +135,7 @@ export function LeiloesPage() {
     return () => {
       cancelled = true;
     };
-  }, [openId, tab, context]);
+  }, [openId, tab, context, lotsVersion]);
 
   const writeParams = useCallback(
     (mutate: (params: URLSearchParams) => void) => {
@@ -381,6 +385,7 @@ export function LeiloesPage() {
     onCorrigir: (event) => setModal({ kind: "corrigir", event, seq: Date.now() }),
     onCancelar: (event) => setModal({ kind: "cancelar", event, seq: Date.now() }),
     onEnvio,
+    onIncluir: (event) => setModal({ kind: "incluir", event, seq: Date.now() }),
     onRetry: () => void refresh(),
   };
 
@@ -413,6 +418,20 @@ export function LeiloesPage() {
           error={modalError}
           onClose={closeModal}
           onSubmit={(input: UpdateAuctionEventInput) => void runAction(() => updateAuctionEvent(context, modal.event.id, input))}
+        />
+      ) : null}
+
+      {modal?.kind === "incluir" ? (
+        <IncluirVeiculosModal
+          key={modal.seq}
+          context={context}
+          eventId={modal.event.id}
+          eventName={modal.event.name}
+          onClose={closeModal}
+          onIncluded={() => {
+            setLotsVersion((version) => version + 1);
+            void refresh(true);
+          }}
         />
       ) : null}
 

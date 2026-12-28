@@ -131,5 +131,6 @@ export type LeiloesViewModel = {
   readonly onCorrigir: (event: AuctionEventListItem) => void;
   readonly onCancelar: (event: AuctionEventListItem) => void;
   readonly onEnvio: (request: EnvioRequest) => void;
+  readonly onIncluir: (event: AuctionEventListItem) => void;
   readonly onRetry: () => void;
 };

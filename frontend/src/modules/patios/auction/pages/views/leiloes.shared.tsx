@@ -393,7 +393,7 @@ function EventLotTable({ detail, empty }: { readonly detail: LeiloesViewModel["d
     return (
       <div className="leiloes-lote">
         <div className="leiloes-lote__top">Veículos do leilão <span>nenhum ainda</span></div>
-        <p className="rnota">Os veículos aptos na data do leilão entram no próximo bloco deste módulo.</p>
+        <p className="rnota">Nenhum veículo foi incluído neste leilão.</p>
       </div>
     );
   }
@@ -479,6 +479,12 @@ function EventActions({ model, item, situation }: { readonly model: LeiloesViewM
   }
   return (
     <div className="pat-ab-detail-actions">
+      {/* O servidor só aceita incluir em leilão em preparação e com a data por vir. */}
+      {item.status === "DRAFT" && item.auctionOn >= model.today ? (
+        <button type="button" className="pat-btn pat-btn--primary" onClick={() => model.onIncluir(item)}>
+          <Plus size={14} aria-hidden="true" /> Incluir veículos
+        </button>
+      ) : null}
       <button type="button" className="pat-btn" onClick={() => model.onCorrigir(item)}>
         <PencilLine size={14} aria-hidden="true" /> {item.status === "PUBLISHED" ? "Corrigir dados (pede motivo)" : "Corrigir dados"}
       </button>

@@ -9,9 +9,11 @@ import {
   adaptAuctionReleasedList,
   adaptAuctionLotList,
   adaptAuctionView,
+  adaptEligibleList,
   auctionActionErrorMessage,
 } from "./auction.adapter";
 import type {
+  AddLotsSummary,
   AppraisalInput,
   AuctionApiContext,
   AuctionEventDetail,
@@ -30,6 +32,8 @@ import type {
   DesertedAfterLotInput,
   DesertedAttemptInput,
   EdictInput,
+  EligibleVehicle,
+  EligibleVehicles,
   PublishAuctionEventInput,
   SaleInput,
   UnrecoverableInput,
@@ -455,4 +459,48 @@ export async function listAuctionReleasedProcesses(
   query.set("sort_dir", "desc");
   const response = await apiRequest<unknown>(`/impound-processes?${query.toString()}`, context);
   return adaptAuctionReleasedList(response, Date.now());
+}
+
+// Teto do servidor por inclusão (POST /auction-events/:id/lots).
+export const AUCTION_LOTS_PER_REQUEST = 500;
+
+async function listEligiblePages(context: AuctionApiContext, eventId: string, situation?: "pending"): Promise<EligibleVehicle[]> {
+  const items: EligibleVehicle[] = [];
+  for (;;) {
+    const query = new URLSearchParams({ limit: "200", offset: String(items.length) });
+    if (situation) query.set("situation", situation);
+    const page = adaptEligibleList(await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/eligible?${query.toString()}`, context));
+    items.push(...page.items);
+    if (page.items.length === 0 || items.length >= page.total) return items;
+  }
+}
+
+async function listEventLots(context: AuctionApiContext, eventId: string): Promise<AuctionLotRow[]> {
+  const items: AuctionLotRow[] = [];
+  for (let page = 1; ; page += 1) {
+    const lots = adaptAuctionLotList(await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/lots?page=${page}&limit=100`, context));
+    items.push(...lots.items);
+    if (lots.items.length === 0 || items.length >= lots.total) return items;
+  }
+}
+
+// GET .../eligible (os que podem e os que não podem) + o lote atual, para não oferecer quem já está nele.
+export async function listEligibleVehicles(context: AuctionApiContext, eventId: string): Promise<EligibleVehicles> {
+  if (isMockMode()) return { eligible: [], pending: [], inEvent: [], withdrawn: [] };
+  const eligible = await listEligiblePages(context, eventId);
+  const pending = await listEligiblePages(context, eventId, "pending");
+  const lots = await listEventLots(context, eventId);
+  const inEvent = lots.filter((lot) => !lot.withdrawnAt).map((lot) => lot.processId);
+  const withdrawn = lots.filter((lot) => lot.withdrawnAt && !inEvent.includes(lot.processId)).map((lot) => lot.processId);
+  return { eligible, pending, inEvent, withdrawn };
+}
+
+// POST /auction-events/:id/lots (auction:manage) — tudo ou nada.
+export async function addAuctionLots(context: AuctionApiContext, eventId: string, processIds: readonly string[]): Promise<AddLotsSummary> {
+  try {
+    const response = (await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/lots`, { ...context, method: "POST", body: { process_ids: processIds } })) as { created_count?: unknown; skipped_count?: unknown } | null;
+    return { created: Number(response?.created_count ?? 0), skipped: Number(response?.skipped_count ?? 0) };
+  } catch (error) {
+    rethrow(error);
+  }
 }
