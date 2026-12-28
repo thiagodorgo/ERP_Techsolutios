@@ -35,7 +35,7 @@ test("T-05B-D1/D2: dashboard, pagina e SELECT independente por fila e escopo", a
     return row!.id;
   };
   let sequence = 0;
-  const process = async (owner: { tenant: string; profile: string }, unitId: string | null, status: string) => {
+  const createProcess = async (owner: { tenant: string; profile: string }, unitId: string | null, status: string) => {
     const code = `T-${suffix}-${sequence++}`;
     const [wo] = await db.$queryRaw<Array<{ id: string }>>`
       INSERT INTO work_orders (tenant_id, code, title, authority_unit_id)
@@ -56,10 +56,10 @@ test("T-05B-D1/D2: dashboard, pagina e SELECT independente por fila e escopo", a
     const outside: string[] = [];
     for (const [id, statuses] of Object.entries(queues) as Array<[PortalQueueId, readonly string[]]>) {
       const ids: string[] = [];
-      for (const status of statuses) ids.push(await process(a, ids.length % 2 ? child : root, status));
-      ids.push(await process(a, child, statuses[0]!));
+      for (const status of statuses) ids.push(await createProcess(a, ids.length % 2 ? child : root, status));
+      ids.push(await createProcess(a, child, statuses[0]!));
       expected.set(id, ids);
-      outside.push(await process(a, sibling, statuses[0]!), await process(a, null, statuses[0]!), await process(b, foreign, statuses[0]!));
+      outside.push(await createProcess(a, sibling, statuses[0]!), await createProcess(a, null, statuses[0]!), await createProcess(b, foreign, statuses[0]!));
     }
     const credentialId = randomUUID();
     const emptyId = randomUUID();
