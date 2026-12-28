@@ -17,6 +17,7 @@ export type CutoverStateObservation = {
  * M14-10 lê a organização sob a trava compartilhada com os escritores, no
  * executor do chamador. A trava deve permanecer válida até o fim dessa unidade.
  * A porta não abre nem finaliza transação própria. T0 vem da fonte congelada.
+ * A ausência de trava compartilhada mantém writeLock ausente mesmo quando a evidência foi lida.
  */
 export type CutoverStatePort<UnitOfWork> = {
   readUnderLock(unitOfWork: UnitOfWork, tenantId: string): Promise<CutoverStateObservation | undefined>;
