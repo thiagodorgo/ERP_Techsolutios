@@ -16,7 +16,8 @@ export class FinancialYardStampController {
 
   async pending(request: Request) {
     const service = await this.resolveService();
-    return { status: 200, data: await service.listPending(await this.actor(request), request.query.type) };
+    const { type, account_id: accountId } = request.query;
+    return { status: 200, data: await service.listPending(await this.actor(request), type, accountId) };
   }
 
   async create(request: Request) {

@@ -6,6 +6,7 @@
 import { Prisma } from "@prisma/client";
 
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import {
   chequeSettlementFamilies,
   manualSettlementFamilies,
@@ -58,11 +59,16 @@ export class FinancialYardStampService {
   async listPending(
     actor: StampActor,
     type?: unknown,
+    accountId?: unknown,
   ): Promise<ReadonlyArray<{ readonly origin: string; readonly count: number; readonly amountCents: number }>> {
     await this.assertOrganization(actor);
     if (type !== undefined && type !== "title" && type !== "cheque" && type !== "entry") {
       throw stampError(400, "invalid_pending_type", "Informe um único tipo: title, cheque ou entry.");
     }
+    if (accountId !== undefined && (typeof accountId !== "string" || !UUID_RE.test(accountId))) {
+      throw stampError(400, "invalid_pending_account_id", "Informe um único UUID para account_id.");
+    }
+    const accountFilter = accountId === undefined ? Prisma.empty : Prisma.sql`AND account_id = ${accountId}::uuid`;
     const tables = {
       title: Prisma.sql`financial_titles`,
       entry: Prisma.sql`financial_entries`,
@@ -74,6 +80,7 @@ export class FinancialYardStampService {
              COALESCE(SUM((amount::numeric * 100)::bigint), 0)::bigint AS amount_cents
       FROM ${tables[recordType]}
       WHERE tenant_id = ${actor.tenantId}::uuid AND deleted_at IS NULL AND yard_id IS NULL
+      ${accountFilter}
     `);
     const rows = await this.repository.withBudget(actor.tenantId, (tx) =>
       tx.$queryRaw<Array<{ origin: string; count: string; amount_cents: string }>>(
