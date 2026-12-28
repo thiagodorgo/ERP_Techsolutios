@@ -42,9 +42,6 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
       ...(checkpoint ? { scan: checkpoint } : {}),
     });
   };
-  let pending = false;
-  let confirmed = false;
-  let sawEvents = false;
   let readingProvider = false;
 
   if (outOfTime()) return release();
@@ -59,7 +56,10 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
   }
 
   try {
-    for (let pageNumber = 1; pageNumber <= RECOVERY_PAGES_PER_CLAIM; pageNumber++) {
+    // LER. Só o prefixo vazio pode ser descartado. O restante precisa ser
+    // relido em caso de queda, pois o checkpoint não armazena os eventos.
+    const events: PatioEventPage["events"][number][] = [];
+    for (let pageNumber = 1; ; pageNumber++) {
       if (outOfTime()) return release();
       readingProvider = true;
       const page = await deps.listEvents({
@@ -70,65 +70,62 @@ async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, d
         ...(after && after !== RECOVERY_SCAN_START ? { cursor: after } : {}),
       });
       readingProvider = false;
-      sawEvents ||= page.events.length > 0;
-      const ingested: string[] = [];
-      const ordered = [...page.events].sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
-      for (const event of ordered) {
-        if (outOfTime()) return release();
-        const result = await deps.ingest({ externalReference: claim.externalReference, externalEventId: event.eventId });
-        if ("externalEventId" in result) ingested.push(result.externalEventId);
+      events.push(...page.events);
+      if (!page.nextCursor) break;
+      if (page.nextCursor === after) return retry("provider_unavailable");
+      if (!events.length) {
+        const scan = { cursor: page.nextCursor, from, through };
+        if (!await deps.repo.checkpointPage(claim, scan, after)) return false;
+        checkpoint = scan;
+        if (pageNumber >= RECOVERY_PAGES_PER_CLAIM) return deps.repo.finish(claim, { kind: "page", scan });
       }
-      if (ingested.length !== ordered.length) return retry();
-      if (ingested.length && !checkpoint) {
-        // Grava de onde reler antes de aplicar o primeiro efeito. O cursor que
-        // avança para outra página só é gravado após a reconciliação.
-        const start = { cursor: RECOVERY_SCAN_START, from, through };
-        if (!await deps.repo.checkpointPage(claim, start, null)) return false;
-        checkpoint = start;
-        after = start.cursor;
-      }
-      for (const externalEventId of ingested) {
-        if (outOfTime()) return release();
-        const result = await deps.reconcile({ provider: "stripe", externalEventId });
-        confirmed ||= result === "settled" || result === "no_op";
-        pending ||= result !== "settled" && result !== "no_op";
-      }
-      if (outOfTime()) return release();
-      const intent = await deps.readIntent(claim);
-      if (outOfTime()) return release();
-      // A página com evento não comprovado deve poder ser relida integralmente.
-      if (!intent || (finalRead && pending)) return retry();
-
-      if (!page.nextCursor) {
-        const resumed = claim.scan && claim.scan.cursor !== RECOVERY_SCAN_START;
-        if ((confirmed || resumed) && !pending && intent.status === "settled") {
-          if (intent.feeConfirmed) return deps.repo.finish(claim, { kind: "close" });
-          // O próprio F1a volta a selecionar pela prova do ato se faltar a tarifa.
-          return deps.repo.finish(claim, { kind: "handoff", completed: { from, through } });
-        }
-        if (!finalRead) {
-          if (deps.now() >= claim.watchUntil) return rescan();
-          return deps.repo.finish(claim, { kind: "retry", scanPhase: "watch" });
-        }
-        if (sawEvents) return retry();
-        const outsideRetention = Math.max(+from, +deps.now() - RECOVERY_WINDOW_MS) > +claim.createdAt;
-        return deps.repo.finish(claim, {
-          kind: "review", reason: outsideRetention ? "event_outside_retention" : "event_unproven",
-        });
-      }
-
-      const scan = { cursor: page.nextCursor, from, through };
-      if (!await deps.repo.checkpointPage(claim, scan, after)) return false;
-      checkpoint = scan;
-      after = scan.cursor;
-      if (pageNumber === RECOVERY_PAGES_PER_CLAIM) return deps.repo.finish(claim, { kind: "page", scan });
+      after = page.nextCursor;
     }
+
+    // DECIDIR. A ordem do provedor pode trazer a captura antes do incremento.
+    if (outOfTime()) return release();
+    if (events.length && !checkpoint) {
+      const start = { cursor: RECOVERY_SCAN_START, from, through };
+      if (!await deps.repo.checkpointPage(claim, start, null)) return false;
+      checkpoint = start;
+    }
+    events.sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
+    const ingested: string[] = [];
+    for (const event of events) {
+      if (outOfTime()) return release();
+      const result = await deps.ingest({ externalReference: claim.externalReference, externalEventId: event.eventId });
+      if ("externalEventId" in result) ingested.push(result.externalEventId);
+    }
+    if (ingested.length !== events.length) return retry();
+    let pending = false;
+    for (const externalEventId of ingested) {
+      if (outOfTime()) return release();
+      const result = await deps.reconcile({ provider: "stripe", externalEventId });
+      pending ||= result !== "settled" && result !== "no_op";
+    }
+    if (outOfTime()) return release();
+    const intent = await deps.readIntent(claim);
+    if (outOfTime()) return release();
+    if (!intent || pending) return retry();
+    const resumed = claim.scan && claim.scan.cursor !== RECOVERY_SCAN_START;
+    if ((events.length || resumed) && intent.status === "settled") {
+      if (intent.feeConfirmed) return deps.repo.finish(claim, { kind: "close" });
+      return deps.repo.finish(claim, { kind: "handoff", completed: { from, through } });
+    }
+    if (!finalRead) {
+      if (deps.now() >= claim.watchUntil) return rescan();
+      return deps.repo.finish(claim, { kind: "retry", scanPhase: "watch" });
+    }
+    if (events.length) return retry();
+    const outsideRetention = Math.max(+from, +deps.now() - RECOVERY_WINDOW_MS) > +claim.createdAt;
+    return deps.repo.finish(claim, {
+      kind: "review", reason: outsideRetention ? "event_outside_retention" : "event_unproven",
+    });
   } catch (error) {
     if (error instanceof ProviderRateLimitedError) return retry("provider_unavailable", error.retryAfterMs);
     await retry(readingProvider || error instanceof BillingHttpError ? "provider_unavailable" : "event_unproven");
     throw error;
   }
-  return release();
 }
 
 export async function runPatioRecoveryTick(deps: PatioRecoveryTickDeps, tenantIds: readonly string[], tenantCursor?: string) {

@@ -121,9 +121,9 @@ test("T-REC-TICK-MEM · página interrompida volta inteira e a segunda página a
   assert.equal(applied.length, 0);
   f.setTime(new Date(+start + 2 * minute));
   await runPatioRecoveryTick(deps, ["org-a"]);
-  assert.deepEqual(applied, [first.eventId, last.eventId, old.eventId], "M-REC-TICK: o cursor antecipado perde os eventos da primeira página");
-  assert.deepEqual(requests.map(request => request.cursor), [undefined, undefined, last.eventId]);
-  assert.deepEqual(requests[1]?.through, requests[2]?.through);
+  assert.deepEqual(applied, [old.eventId, first.eventId, last.eventId], "M-REC-TICK: o cursor antecipado perde os eventos da primeira página");
+  assert.deepEqual(requests.map(request => request.cursor), [undefined, last.eventId, undefined, last.eventId]);
+  assert.deepEqual(requests[2]?.through, requests[3]?.through);
   assert.deepEqual(f.finishes, [["a", { kind: "release" }], ["a", { kind: "close" }]]);
 });
 
@@ -245,7 +245,8 @@ for (const failedPage of [1, 2, 3]) {
       test(`G1 · página ${failedPage}, ${point}, tarifa ${feeConfirmed ? "completa" : "incompleta"}`, async () => {
         const a = candidate("org-a", "a");
         const f = fixture([a]);
-        const ids = ["evt_one", "evt_two", "evt_three"];
+        // O checkpoint durável agora fecha a leitura inteira. Exercite o fechamento após 1, 2 e 3 páginas.
+        const ids = ["evt_one", "evt_two", "evt_three"].slice(0, point.endsWith("Checkpoint") ? failedPage : 3);
         const fetched = new Set<number>();
         const ingested = new Set<string>();
         const effects: string[] = [];
@@ -277,13 +278,6 @@ for (const failedPage of [1, 2, 3]) {
               }, f.deps.now());
               return eligible?.kind === "A" ? f.deps.repo.claimNext(tenantId) : null;
             },
-            async checkpointPage(claim, scan, after) {
-              const advancing = scan.cursor === ids[page - 1];
-              if (advancing) failAt("beforeCheckpoint");
-              const saved = await f.deps.repo.checkpointPage(claim, scan, after);
-              if (advancing) failAt("afterCheckpoint");
-              return saved;
-            },
             async finish(claim, outcome) {
               const finalPage = outcome.kind === "close" || outcome.kind === "handoff";
               if (completed || ("scan" in outcome && outcome.scan &&
@@ -302,7 +296,7 @@ for (const failedPage of [1, 2, 3]) {
             const id = ids[page - 1];
             assert.ok(id, "a porta deve receber apenas cursores Stripe");
             fetched.add(page);
-            return { events: [event(a, id, -page)], ...(page < ids.length ? { nextCursor: id } : {}) };
+            return { events: [event(a, id, page - 4)], ...(page < ids.length ? { nextCursor: id } : {}) };
           },
           async ingest({ externalEventId }) {
             ingested.add(externalEventId);
@@ -310,7 +304,8 @@ for (const failedPage of [1, 2, 3]) {
           },
           async reconcile({ externalEventId }) {
             assert.ok(ingested.has(externalEventId));
-            const replayCursor = page === 1 ? RECOVERY_SCAN_START : ids[page - 2];
+            page = ids.indexOf(externalEventId) + 1;
+            const replayCursor = RECOVERY_SCAN_START;
             assert.equal(f.rows[0]?.scan?.cursor, replayCursor, "checkpoint da página corrente antes do efeito");
             failAt("beforeEffect");
             const replay = effects.includes(externalEventId);
@@ -328,7 +323,7 @@ for (const failedPage of [1, 2, 3]) {
         f.setTime(new Date(+start + 31 * minute));
         const resumed = await runPatioRecoveryTick(deps, ["org-a"]);
         assert.deepEqual(resumed.failures, []);
-        assert.deepEqual([...fetched], [1, 2, 3], "M-G1: a baixa parcial não pode suprimir páginas");
+        assert.deepEqual([...fetched], ids.map((_, index) => index + 1), "M-G1: a baixa parcial não pode suprimir páginas");
         assert.deepEqual(effects, ids, "reentrega não repete o efeito");
         assert.ok(completed);
         assert.equal(f.finishes.filter(([, outcome]) => outcome.kind === (feeConfirmed ? "close" : "handoff")).length, 1);
@@ -451,3 +446,54 @@ test("G2 · Retry-After da leitura final preserva a janela e permite confirmar",
   assert.deepEqual(requests, [start, start]);
   assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
 });
+
+for (const capturePage of [1, 2]) {
+  for (const needsIncrement of [false, true]) {
+    for (const offset of [-1, 0, 1]) {
+      for (const outage of [false, true]) {
+        test(`G3 · captura p${capturePage}, incremento ${needsIncrement}, prazo ${offset}, queda ${outage}`, async () => {
+          const a = { ...candidate("org-a", "a"), watchUntil: start };
+          const f = fixture([a]);
+          const capture = event(a, "evt_capture", -minute);
+          const increment = event(a, "evt_increment", -2 * minute);
+          const model = needsIncrement ? [increment.eventId, capture.eventId] : [capture.eventId];
+          const applied: string[] = [];
+          let offline = outage;
+          let complete = false;
+          const deps: PatioRecoveryTickDeps = {
+            ...f.deps,
+            async listEvents({ cursor }) {
+              if (cursor && offline) throw new ProviderTimeoutError("listPatioEvents");
+              complete = !!cursor;
+              const events = capturePage === (cursor ? 2 : 1) ? [capture] : needsIncrement ? [increment] : [];
+              return cursor ? { events } : { events, nextCursor: "evt_page" };
+            },
+            async reconcile({ externalEventId }) {
+              if (externalEventId === capture.eventId && needsIncrement && !applied.includes(increment.eventId)) {
+                return "pending_reconciliation";
+              }
+              applied.push(externalEventId);
+              return "settled";
+            },
+            async readIntent() {
+              return { status: applied.includes(capture.eventId) ? "settled" : "pending", feeConfirmed: true };
+            },
+          };
+          f.rows[0]!.due = new Date(+start + offset);
+          f.setTime(f.rows[0]!.due!);
+          await runPatioRecoveryTick(deps, ["org-a"]);
+          if (outage) {
+            assert.deepEqual(applied, [], "leitura interrompida não aplica efeitos");
+            assert.equal(f.finishes.at(-1)?.[1].kind, "retry");
+            offline = false;
+            f.setTime(f.rows[0]!.due!);
+            await runPatioRecoveryTick(deps, ["org-a"]);
+          }
+          assert.equal(complete, true, 'G3: a leitura deve alcançar a segunda página');
+          assert.deepEqual(applied, model);
+          assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
+        });
+      }
+    }
+  }
+}
