@@ -1,5 +1,5 @@
 import { CheckCircle2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { DenseTable } from "../../../components/dense-list";
 import type { DenseColumn } from "../../../components/dense-list/types";
@@ -20,7 +20,11 @@ import type { FinancialTitle, FinancialTitleDirection } from "../titles/financia
 import { BaixaAgrupadaDistribuir, type HistoryOptions } from "./BaixaAgrupadaDistribuir";
 import { BaixaAgrupadaLancamentos, BaixasAgrupadasFeitas, type ReverseEntry } from "./BaixaAgrupadaLancamentos";
 import type { FinanceCashBoard } from "./FinanceiroAtalhos";
-import { MAX_BATCH_PAYMENTS, attemptKey, canSettle, EMPTY_LINE, keepAttempt, partsFor, readAttempt, titleBalance, titleLabel } from "./settlement-batch.logic";
+import {
+  BATCH_SIDES, MAX_BATCH_PAYMENTS, attemptKey, batchTitleDirection, canConsultBatchTitles, canOpenBatch,
+  canResendBatch, canReverseBatchEntry, canSendBatch, canSettle, canViewCompletedBatches, EMPTY_LINE,
+  keepAttempt, partsFor, readAttempt, titleBalance, titleLabel, type BatchAccess,
+} from "./settlement-batch.logic";
 import { batchErrorMessage, createSettlementBatch, isUncertain, readBatchEntries, rereadTitles } from "./settlement-batch.service";
 import type { BatchAttempt, CommonDraft, LineDraft, SettlementBatchPart, SettlementBatchResult } from "./settlement-batch.types";
 
@@ -50,7 +54,7 @@ export function BaixaAgrupadaModal({
   accounts,
   history,
   lists,
-  allowedDirections,
+  access,
   listsFiltered,
   cashBoard,
   onCash,
@@ -62,7 +66,7 @@ export function BaixaAgrupadaModal({
   readonly accounts: readonly FinancialAccount[];
   readonly history: HistoryOptions;
   readonly lists: Readonly<Record<FinancialTitleDirection, TitleList>>;
-  readonly allowedDirections: Readonly<Record<FinancialTitleDirection, boolean>>;
+  readonly access: BatchAccess;
   /** A lista do Financeiro está com filtro de classificação: a janela mostra só o que passou por ele. */
   readonly listsFiltered: boolean;
   readonly cashBoard: FinanceCashBoard;
@@ -73,8 +77,6 @@ export function BaixaAgrupadaModal({
 }) {
   const { session } = useAuth();
   const { can } = usePermissions();
-  const canCheque = can("cheques:create");
-  const canReadEntries = can("financial_entries:read");
   const canReadYards = can("yard:read");
   const storageKey = attemptKey(context.tenantId, session?.user.id);
 
@@ -82,7 +84,7 @@ export function BaixaAgrupadaModal({
   const [phase, setPhase] = useState<Phase>(attempt ? "uncertain" : "idle");
   const [view, setView] = useState<"nova" | "feitas">("nova");
   const [step, setStep] = useState<"marcar" | "pagar">("marcar");
-  const [direction, setDirection] = useState<FinancialTitleDirection>(allowedDirections.receivable ? "receivable" : "payable");
+  const [direction, setDirection] = useState<FinancialTitleDirection>(() => BATCH_SIDES.find((side) => canOpenBatch(access, side)) ?? "receivable");
   const [pickedYardId, setPickedYardId] = useState("");
   const [filter, setFilter] = useState<Filter>("todas");
   const [search, setSearch] = useState("");
@@ -100,6 +102,10 @@ export function BaixaAgrupadaModal({
   const actionId = useRef(newClientActionId());
   // Trava síncrona: dois cliques no mesmo instante não viram dois envios.
   const busy = useRef(false);
+  const latestAccess = useRef(access);
+  useLayoutEffect(() => {
+    latestAccess.current = access;
+  }, [access]);
 
   useEffect(() => {
     if (!canReadYards) return;
@@ -113,6 +119,8 @@ export function BaixaAgrupadaModal({
   }, [context, canReadYards]);
 
   const list = lists[direction];
+  const canStart = canOpenBatch(access, direction);
+  const canCheque = canSendBatch(access, direction, true);
   const open = useMemo(() => list.items.filter(canSettle), [list.items]);
   const yardIds = useMemo(() => [...new Set(open.flatMap((title) => (title.yardId ? [title.yardId] : [])))], [open]);
   const yardName = (yardId: string | null): string => {
@@ -136,13 +144,17 @@ export function BaixaAgrupadaModal({
 
   const activeAccounts = accounts.filter((account) => account.active);
   const accountName = (accountId: string) => accounts.find((account) => account.id === accountId)?.name ?? "Conta não listada";
-  const labels = useMemo(() => Object.fromEntries([...lists.receivable.items, ...lists.payable.items].map((title) => [title.id, titleLabel(title)])), [lists.receivable.items, lists.payable.items]);
+  const labels = Object.fromEntries(BATCH_SIDES.flatMap((side) =>
+    canConsultBatchTitles(access, side) ? lists[side].items.map((title) => [title.id, titleLabel(title)] as const) : [],
+  ));
 
   const prepared = fresh.map((title) => ({ title, parts: partsFor(title, lines[title.id] ?? EMPTY_LINE, common) }));
   const payments = prepared.flatMap((item) => (typeof item.parts === "string" ? [] : item.parts));
   const incomplete = prepared.some((item) => typeof item.parts === "string");
   const tooMany = payments.length > MAX_BATCH_PAYMENTS;
   const usesCash = payments.some((part) => part.payment_method === "cash");
+  const hasCheque = fresh.some((title) => lines[title.id]?.mode === "cheque");
+  const canConfirm = canSendBatch(access, direction, hasCheque);
   const yardCash = cashBoard.status === "ready" ? cashBoard.lines.find((line) => line.yardId === yardId) : undefined;
   const cashWarning = cashClosed || (direction === "receivable" && usesCash && yardCash !== undefined && yardCash.current === null);
 
@@ -168,9 +180,14 @@ export function BaixaAgrupadaModal({
 
   /** Relê as parcelas marcadas; só com a resposta a distribuição volta a valer. */
   async function reread(before: readonly FinancialTitle[]): Promise<boolean> {
+    if (!canConsultBatchTitles(latestAccess.current, direction)) return false;
     setPhase("reading");
     try {
       const titles = (await rereadTitles(context, marked)).filter((title) => canSettle(title) && title.yardId === yardId && title.direction === direction);
+      if (!canConsultBatchTitles(latestAccess.current, direction)) {
+        setPhase("idle");
+        return false;
+      }
       const changed = titles.filter((title) => before.some((old) => old.id === title.id && titleBalance(old) !== titleBalance(title)));
       const gone = marked.length - titles.length;
       setFresh(titles);
@@ -191,7 +208,7 @@ export function BaixaAgrupadaModal({
   }
 
   async function goToPay() {
-    if (busy.current || marked.length === 0) return;
+    if (busy.current || marked.length === 0 || !canOpenBatch(latestAccess.current, direction)) return;
     busy.current = true;
     setMessage(null);
     const read = await reread([]);
@@ -203,7 +220,7 @@ export function BaixaAgrupadaModal({
   }
 
   async function showResult(result: SettlementBatchResult, sent: BatchAttempt) {
-    if (!canReadEntries) {
+    if (!canViewCompletedBatches(latestAccess.current, batchTitleDirection(sent.body.direction))) {
       setDone({ result, attempt: sent, entries: [], failed: false });
       return;
     }
@@ -217,7 +234,9 @@ export function BaixaAgrupadaModal({
   }
 
   async function send(sent: BatchAttempt, resending: boolean) {
-    if (busy.current) return;
+    const side = batchTitleDirection(sent.body.direction);
+    const allowed = resending ? canResendBatch(latestAccess.current, side, sent.body) : canSendBatch(latestAccess.current, side, hasCheque);
+    if (busy.current || !allowed) return;
     busy.current = true;
     keepAttempt(storageKey, sent);
     setAttempt(sent);
@@ -236,7 +255,10 @@ export function BaixaAgrupadaModal({
     } catch (error) {
       if (isUncertain(error, resending)) {
         setPhase("uncertain");
-        if (error instanceof ApiError && error.status < 500) setMessage(batchErrorMessage(error));
+        if (error instanceof ApiError && error.status < 500) {
+          setMessage(batchErrorMessage(error));
+          if (error.reason === "direction_forbidden") onChanged();
+        }
       } else {
         const reason = error instanceof ApiError ? error.reason : undefined;
         keepAttempt(storageKey, null);
@@ -246,7 +268,7 @@ export function BaixaAgrupadaModal({
         // Só a identificação já usada por OUTRO envio é trocada; nas outras recusas ela se repete.
         if (reason === "client_action_collision") actionId.current = newClientActionId();
         else actionId.current = sent.body.client_action_id;
-        if (fresh.length > 0) await reread(fresh);
+        if (fresh.length > 0 && canConsultBatchTitles(latestAccess.current, side)) await reread(fresh);
         else {
           setPhase("idle");
           onChanged();
@@ -258,7 +280,7 @@ export function BaixaAgrupadaModal({
   }
 
   function confirm() {
-    if (phase !== "idle" || incomplete || tooMany || prepared.length === 0 || !common.date) return;
+    if (!canSendBatch(latestAccess.current, direction, hasCheque) || phase !== "idle" || incomplete || tooMany || prepared.length === 0 || !common.date) return;
     void send(
       {
         body: {
@@ -281,16 +303,31 @@ export function BaixaAgrupadaModal({
     </Modal>
   );
 
+  const reverseFor = (entry: FinancialEntry): ReverseEntry | undefined => {
+    const side = batchTitleDirection(entry.direction);
+    const hasTitle = entry.titleId != null;
+    if (!reverseEntry || !canReverseBatchEntry(access, side, hasTitle)) return undefined;
+    return (entryId, reason) => {
+      if (!canReverseBatchEntry(latestAccess.current, side, hasTitle)) {
+        return Promise.reject(new Error("Seu perfil não tem mais acesso para estornar este lançamento."));
+      }
+      return reverseEntry(entryId, reason);
+    };
+  };
+
   if (done) {
     const { result, entries } = done;
     const cheques = result.chequeIds.length;
+    const side = batchTitleDirection(done.attempt.body.direction);
+    const canReadEntries = canViewCompletedBatches(access, side);
+    const canReadTitles = canConsultBatchTitles(access, side);
     return shell(
       <>
         <div className="ui-alert" role="status">
           <CheckCircle2 size={16} aria-hidden="true" /> {result.replayed ? "Esta baixa já estava registrada. Nada foi lançado em dobro." : `Baixa registrada em ${done.attempt.yardName}.`}
           {cheques > 0 ? ` ${plural(cheques, "cheque", "cheques")} aguardando compensação: ${cheques === 1 ? "a parcela dele" : "as parcelas deles"} só baixa${cheques === 1 ? " quando compensar" : "m quando compensarem"}.` : ""}
         </div>
-        {done.failed ? (
+        {canReadEntries && (done.failed ? (
           <p className="ui-alert ui-alert--warning" role="alert">
             A baixa está registrada, mas não foi possível mostrar os lançamentos agora.{" "}
             <button type="button" className="pat-link" onClick={() => void showResult(result, done.attempt)}>
@@ -303,18 +340,18 @@ export function BaixaAgrupadaModal({
           <BaixaAgrupadaLancamentos
             entries={entries}
             reversedIds={reversed}
-            labelOf={(id) => (id ? (done.attempt.labels[id] ?? labels[id]) : undefined) ?? "Parcela"}
+            labelOf={(id) => (id && canReadTitles ? (done.attempt.labels[id] ?? labels[id]) : undefined) ?? "Parcela"}
             accountName={accountName}
-            reverseEntry={reverseEntry}
+            reverseFor={reverseFor}
             onReversed={(entryId) => {
               setReversed((current) => new Set([...current, entryId]));
               onChanged();
             }}
           />
-        ) : null}
+        ) : null)}
         <div className="baixa-agrupada__pe">
           <div className="baixa-agrupada__acoes">
-            <button
+            {BATCH_SIDES.some((side) => canOpenBatch(access, side)) ? <button
               type="button"
               className="pat-btn"
               onClick={() => {
@@ -323,7 +360,7 @@ export function BaixaAgrupadaModal({
               }}
             >
               Fazer outra baixa
-            </button>
+            </button> : null}
             <button type="button" className="pat-btn pat-btn--primary" onClick={onClose}>
               Fechar
             </button>
@@ -334,6 +371,17 @@ export function BaixaAgrupadaModal({
   }
 
   if (attempt && (phase === "uncertain" || (phase === "sending" && fresh.length === 0))) {
+    const side = batchTitleDirection(attempt.body.direction);
+    if (!canResendBatch(access, side, attempt.body)) {
+      return shell(
+        <>
+          <p className="ui-alert ui-alert--warning" role="alert">Seu perfil não tem acesso para conferir esta baixa. O envio continua guardado.</p>
+          <div className="baixa-agrupada__acoes">
+            <button type="button" className="pat-btn" disabled={phase === "sending"} onClick={onClose}>Deixar para depois</button>
+          </div>
+        </>,
+      );
+    }
     const names = attempt.body.titles.map((item) => attempt.labels[item.financial_title_id] ?? "Parcela");
     return shell(
       <>
@@ -355,6 +403,7 @@ export function BaixaAgrupadaModal({
                 type="button"
                 className="pat-btn"
                 onClick={() => {
+                  if (!canResendBatch(latestAccess.current, side, attempt.body)) return;
                   keepAttempt(storageKey, null);
                   setAttempt(null);
                   actionId.current = newClientActionId();
@@ -378,9 +427,11 @@ export function BaixaAgrupadaModal({
     );
   }
 
+  const canReadEntries = canViewCompletedBatches(access, direction);
+  const availableSides = BATCH_SIDES.filter((side) => canOpenBatch(access, side));
   const tabs = (
     <div className="pat-os-tabs" role="group" aria-label="Baixa agrupada">
-      {(["nova", "feitas"] as const).filter((key) => key === "nova" || canReadEntries).map((key) => (
+      {(["nova", "feitas"] as const).filter((key) => key === "nova" ? availableSides.length > 0 : canReadEntries).map((key) => (
         <button key={key} type="button" aria-pressed={view === key} className={view === key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => setView(key)}>
           {key === "nova" ? "Nova baixa" : "Baixas feitas"}
         </button>
@@ -392,7 +443,38 @@ export function BaixaAgrupadaModal({
     return shell(
       <>
         {tabs}
-        <BaixasAgrupadasFeitas context={context} yardName={yardName} labelOf={(id) => (id ? labels[id] : undefined) ?? "Parcela fora da lista carregada"} accountName={accountName} reverseEntry={reverseEntry} onChanged={onChanged} />
+        <BaixasAgrupadasFeitas context={context} yardName={yardName} labelOf={(id) => (id ? labels[id] : undefined) ?? "Parcela fora da lista carregada"} accountName={accountName} reverseFor={reverseFor} onChanged={onChanged} />
+      </>,
+    );
+  }
+
+  const directionTabs = (
+    <div className="pat-os-tabs" role="group" aria-label="Tipo de parcela">
+      {availableSides.map((side) => (
+        <button
+          key={side}
+          type="button"
+          aria-pressed={direction === side}
+          className={direction === side ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+          onClick={() => {
+            if (direction === side || !canOpenBatch(latestAccess.current, side) || busy.current) return;
+            setDirection(side);
+            restart();
+            setPhase("idle");
+          }}
+        >
+          {side === "receivable" ? "A receber" : "A pagar"}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (!canStart) {
+    return shell(
+      <>
+        {tabs}
+        {directionTabs}
+        <p className="ui-alert ui-alert--warning" role="alert">Seu perfil não tem acesso para registrar baixa deste tipo.</p>
       </>,
     );
   }
@@ -464,11 +546,11 @@ export function BaixaAgrupadaModal({
               <button type="button" className="pat-btn pat-btn--primary" onClick={() => void reread(fresh)}>
                 Conferir de novo
               </button>
-            ) : (
+            ) : canConfirm ? (
               <button type="button" className="pat-btn pat-btn--primary" disabled={locked || incomplete || tooMany || !common.date} onClick={confirm}>
                 {phase === "sending" ? "Registrando…" : phase === "reading" ? "Conferindo…" : "Confirmar baixa"}
               </button>
-            )}
+            ) : <p className="ui-alert ui-alert--warning" role="alert">Seu perfil não tem acesso para registrar cheques. Escolha outro meio de pagamento.</p>}
           </div>
         </div>
       </>,
@@ -496,23 +578,7 @@ export function BaixaAgrupadaModal({
     <>
       {tabs}
       <div className="baixa-agrupada__barra">
-        <div className="pat-os-tabs" role="group" aria-label="Tipo de parcela">
-          {(["receivable", "payable"] as const).filter((key) => allowedDirections[key]).map((key) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={direction === key}
-              className={direction === key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
-              onClick={() => {
-                if (direction === key) return;
-                setDirection(key);
-                restart();
-              }}
-            >
-              {key === "receivable" ? "A receber" : "A pagar"}
-            </button>
-          ))}
-        </div>
+        {directionTabs}
         <label className="ui-field">
           <span>Pátio</span>
           <select
@@ -605,7 +671,9 @@ export function BaixaAgrupadaModal({
             {withoutYard > 0 ? `${plural(withoutYard, "parcela em aberto sem pátio não entra", "parcelas em aberto sem pátio não entram")} na baixa agrupada. ` : ""}
             {listsFiltered ? "A lista segue o filtro de classificação do Financeiro. " : ""}
             {list.hasMore ? (
-              <button type="button" className="pat-link" disabled={list.loadingMore} onClick={() => void list.loadMore()}>
+              <button type="button" className="pat-link" disabled={list.loadingMore} onClick={() => {
+                if (canConsultBatchTitles(latestAccess.current, direction)) void list.loadMore();
+              }}>
                 {list.loadingMore ? "Carregando…" : `Carregar mais (${list.items.length} de ${list.total} títulos lidos)`}
               </button>
             ) : null}

@@ -891,7 +891,7 @@ test("J1-02 · matriz de leitura e estorno protege o histórico e a releitura", 
 });
 
 test("âncora do plano (M-J4-07): o portão da baixa agrupada é financial_entries:create", () => {
-  assert.match(readFileSync(new URL("../src/modules/finance/pages/FinanceiroPage.tsx", import.meta.url), "utf8"), /settlementBatch: can\("financial_entries:create"\)/);
+  assert.match(readFileSync(new URL("../src/modules/finance/settlement-batch/settlement-batch.logic.ts", import.meta.url), "utf8"), /function canOpenBatch[\s\S]*?return access\.permissions\.includes\("financial_entries:create"\) && canConsultBatchTitles\(access, side\)/);
 });
 
 for (const [name, sides] of [
@@ -926,3 +926,138 @@ test("J1-02 · negativa individual prevalece sobre leitura geral", async () => {
     assert.equal(buttonByText(dialog(), "A pagar"), undefined);
   } finally { await page.unmount(); }
 });
+
+const sideReads = { in: "financial_receivables:read", out: "financial_payables:read" } as const;
+const withoutGeneralRead = FULL.filter((permission) => permission !== "financial_titles:read");
+const savedKey = `baixa-agrupada:${TENANT_ID}:${mockSession.user.id}`;
+
+function saveBatch(direction: keyof typeof sideReads, cheque: boolean) {
+  const saved = JSON.stringify({
+    body: {
+      direction,
+      yard_id: "patio-centro",
+      occurred_at: "2026-04-20",
+      client_action_id: "envio-salvo",
+      titles: [{
+        financial_title_id: direction === "in" ? "t-1" : "t-6",
+        parts: [{
+          account_id: "acc-banco",
+          payment_method: cheque ? "check" : "pix",
+          amount: direction === "in" ? 300 : 450,
+          ...(cheque ? { cheque: { bank: "Banco do Brasil", cheque_number: "123", is_sight: true } } : {}),
+        }],
+      }],
+    },
+    yardName: "Pátio Centro",
+    labels: {},
+  });
+  dom.storage.set(savedKey, saved);
+  return saved;
+}
+
+async function changeBatchPermissions(permissions: readonly string[]) {
+  await act(async () => {
+    setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Financeiro" as never], permissions: [...permissions] } });
+  });
+  await settle();
+}
+
+for (const [side, titleTab, label, titleId] of [
+  ["in", "A receber", "NF 101", "t-1"],
+  ["out", "A pagar", "BOL 9", "t-6"],
+] as const) {
+  const otherSide = side === "in" ? "out" : "in";
+  const bothSides = [...withoutGeneralRead, ...Object.values(sideReads)];
+
+  test(`J1-02 · ações e reenvio salvo no lado ${side} por permissão ausente`, async () => {
+    for (const missing of [undefined, sideReads[side], sideReads[otherSide], "financial_entries:create", "financial_entries:read", "financial_entries:reverse", "cheques:create"]) {
+      const permissions = bothSides.filter((permission) => permission !== missing);
+      const page = await mount({
+        permissions,
+        override: (call) => call.url.startsWith("/financial-entries?") && call.method === "GET"
+          ? json(200, {
+            items: [entry({ id: "e-matriz", titleId, direction: side, settlement_batch_id: "lote-matriz" })],
+            pagination: { limit: 100, offset: 0, total: 1 },
+          })
+          : undefined,
+      });
+      try {
+        const allowed = missing !== sideReads[side] && missing !== "financial_entries:create";
+        const shortcut = buttonHas(page.container, "Baixa agrupada");
+        assert.equal(Boolean(shortcut), missing !== "financial_entries:create", `${side}: abertura sem ${missing}`);
+        if (!shortcut) continue;
+        await press(shortcut);
+        assert.equal(Boolean(buttonByText(dialog(), titleTab)), allowed, `${side}: consulta sem ${missing}`);
+        const history = buttonByText(dialog(), "Baixas feitas");
+        assert.equal(Boolean(history), missing !== "financial_entries:read", `${side}: histórico sem ${missing}`);
+        if (history) {
+          await press(history);
+          await press(rowFor("Pátio Centro"));
+          await press(rowFor(missing === sideReads[side] ? "Parcela fora da lista carregada" : label));
+          assert.equal(Boolean(buttonByText(dialog(), "Estornar")), missing !== "financial_entries:reverse" && missing !== sideReads[side], `${side}: estorno sem ${missing}`);
+          await press(buttonByText(dialog(), "Nova baixa"));
+        }
+        if (allowed) {
+          await press(buttonByText(dialog(), titleTab));
+          if (side === "in") await pick("patio", "patio-centro");
+          await check(label);
+          await press(buttonByText(dialog(), "Continuar"));
+          assert.ok(calls.some((call) => call.url === `/financial-titles/${titleId}`));
+          await fillCommon();
+          await press(confirm());
+          assert.equal(posts().at(-1)?.body?.direction, side, `${side}: envio sem ${missing}`);
+        }
+        await press(buttonByText(dialog(), "Fechar") ?? buttonByText(dialog(), "Cancelar") ?? byLabel(dialog(), "Fechar"));
+        const saved = saveBatch(side, true);
+        await press(shortcut);
+        assert.equal(Boolean(buttonByText(dialog(), "Conferir e concluir")), allowed && missing !== "cheques:create", `${side}: reenvio sem ${missing}`);
+        assert.equal(dom.storage.get(savedKey), saved);
+      } finally {
+        await page.unmount();
+      }
+    }
+  });
+
+  test(`J1-02 · retira e devolve acesso ao pedido salvo com janela aberta (${side})`, async () => {
+    const page = await mount({ permissions: bothSides });
+    try {
+      const saved = saveBatch(side, false);
+      await press(buttonHas(page.container, "Baixa agrupada"));
+      assert.ok(buttonByText(dialog(), "Conferir e concluir"));
+      for (const permission of [sideReads[side], "financial_entries:create"]) {
+        const resend = propsOf(buttonByText(dialog(), "Conferir e concluir")).onClick as () => void;
+        await changeBatchPermissions(bothSides.filter((key) => key !== permission));
+        assert.equal(Boolean(buttonByText(dialog(), "Conferir e concluir")), false, `reenvio visível sem ${permission}`);
+        assert.match(text(dialog()), /envio continua guardado/i);
+        await act(async () => resend());
+        assert.equal(dom.storage.get(savedKey), saved);
+        assert.equal(posts().length, 0);
+        await changeBatchPermissions(bothSides);
+        assert.ok(buttonByText(dialog(), "Conferir e concluir"));
+      }
+      await press(buttonByText(dialog(), "Conferir e concluir"));
+      assert.deepEqual(posts().map((call) => call.body), [JSON.parse(saved).body]);
+    } finally {
+      await page.unmount();
+    }
+  });
+
+  test(`J1-02 · retira leitura do rascunho na confirmação (${side})`, async () => {
+    const page = await mount({ permissions: bothSides });
+    try {
+      await press(buttonHas(page.container, "Baixa agrupada"));
+      await press(buttonByText(dialog(), titleTab));
+      if (side === "in") await pick("patio", "patio-centro");
+      await check(label);
+      await press(buttonByText(dialog(), "Continuar"));
+      await fillCommon();
+      const submit = propsOf(confirm()).onClick as () => void;
+      await changeBatchPermissions(bothSides.filter((key) => key !== sideReads[side]));
+      assert.equal(confirm(), undefined);
+      await act(async () => submit());
+      assert.equal(posts().length, 0);
+    } finally {
+      await page.unmount();
+    }
+  });
+}

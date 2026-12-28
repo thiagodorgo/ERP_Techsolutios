@@ -1,9 +1,49 @@
 import { parseMoneyInput } from "../entries/useFinanceActions";
 import { isOpenTitle } from "../pages/financeiro.state";
-import type { FinancialTitle } from "../titles/financial-titles.types";
-import type { BatchAttempt, CommonDraft, LineDraft, SettlementBatchPart } from "./settlement-batch.types";
+import type { FinancialTitle, FinancialTitleDirection } from "../titles/financial-titles.types";
+import type { BatchAttempt, CommonDraft, LineDraft, SettlementBatchBody, SettlementBatchPart } from "./settlement-batch.types";
 
 export const MAX_BATCH_PAYMENTS = 100;
+
+export const BATCH_SIDES = ["receivable", "payable"] as const;
+
+export type BatchAccess = {
+  readonly permissions: readonly string[];
+  // A lista por lado informa a negativa individual aplicada pelo servidor.
+  readonly directionForbidden?: Readonly<Record<FinancialTitleDirection, boolean>>;
+};
+
+export function canConsultBatchTitles(access: BatchAccess, side: FinancialTitleDirection): boolean {
+  const sidePermission = side === "receivable" ? "financial_receivables:read" : "financial_payables:read";
+  return !access.directionForbidden?.[side] &&
+    (access.permissions.includes(sidePermission) || access.permissions.includes("financial_titles:read"));
+}
+
+export function canOpenBatch(access: BatchAccess, side: FinancialTitleDirection): boolean {
+  return access.permissions.includes("financial_entries:create") && canConsultBatchTitles(access, side);
+}
+
+export function canSendBatch(access: BatchAccess, side: FinancialTitleDirection, hasCheque: boolean): boolean {
+  return canOpenBatch(access, side) && (!hasCheque || access.permissions.includes("cheques:create"));
+}
+
+export function canResendBatch(access: BatchAccess, side: FinancialTitleDirection, body: SettlementBatchBody): boolean {
+  return canSendBatch(access, side, body.titles.some((title) => title.parts.some((part) => part.payment_method === "check")));
+}
+
+// GET de lançamentos não exige leitura do título vinculado, em nenhum dos lados.
+export function canViewCompletedBatches(access: BatchAccess, _side: FinancialTitleDirection): boolean {
+  return access.permissions.includes("financial_entries:read");
+}
+
+export function canReverseBatchEntry(access: BatchAccess, side: FinancialTitleDirection, hasTitle: boolean): boolean {
+  return canViewCompletedBatches(access, side) && access.permissions.includes("financial_entries:reverse") &&
+    (!hasTitle || canConsultBatchTitles(access, side));
+}
+
+export function batchTitleDirection(direction: SettlementBatchBody["direction"]): FinancialTitleDirection {
+  return direction === "in" ? "receivable" : "payable";
+}
 
 const cents = (value: number): number => Math.round(value * 100) / 100;
 

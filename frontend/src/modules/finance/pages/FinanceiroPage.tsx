@@ -25,6 +25,7 @@ import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
 import { BaixaAgrupadaModal } from "../settlement-batch/BaixaAgrupadaModal";
 import { FinanceiroAtalhos, useFinanceCashBoard } from "../settlement-batch/FinanceiroAtalhos";
+import { BATCH_SIDES, canOpenBatch } from "../settlement-batch/settlement-batch.logic";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 import { useFinancialTitles, useTitleClassificationOptions } from "../titles/useFinancialTitles";
 import { classificationKind, entriesFiltersFor, financeStateSearch, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
@@ -88,8 +89,6 @@ export function FinanceiroPage() {
     deleteEntry: can("financial_entries:update"),
     updateTitle: can("financial_titles:update"),
     deleteTitle: can("financial_titles:delete"),
-    // B-J4 (F4): a rota da baixa agrupada exige esta chave; a leitura de títulos é o que dá o que marcar.
-    settlementBatch: can("financial_entries:create") && (readReceivables || readPayables),
   };
 
   const summary = useFinancialSummary();
@@ -112,7 +111,14 @@ export function FinanceiroPage() {
   access.readReceivables = readReceivables;
   access.readPayables = readPayables;
   access.readTitles = readReceivables || readPayables;
-  access.settlementBatch = can("financial_entries:create") && access.readTitles;
+  const batchAccess = {
+    permissions,
+    directionForbidden: {
+      receivable: receivables.loading || receivables.directionForbidden,
+      payable: payables.loading || payables.directionForbidden,
+    },
+  };
+  const canOpenSettlementBatch = BATCH_SIDES.some((side) => canOpenBatch(batchAccess, side));
   // A escrita segue a chave geral ou a do lado do título (a mesma regra da rota); quem decide é o servidor.
   const canClassify = (direction: FinancialTitle["direction"]) =>
     can("financial_titles:update") || can(direction === "receivable" ? "financial_receivables:update" : "financial_payables:update");
@@ -395,7 +401,7 @@ export function FinanceiroPage() {
 
   const openCash = (yardId?: string) => navigate(yardId ? `${YARD_CASH_PATH}?patio=${encodeURIComponent(yardId)}` : YARD_CASH_PATH);
   const model: FinanceiroViewModel = {
-    shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} onBatch={access.settlementBatch ? () => setBatchOpen(true) : undefined} />,
+    shortcuts: <FinanceiroAtalhos board={cashBoard} onCash={openCash} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />,
     classificationChips,
     classificationNotice,
     titleFilterActive,
@@ -459,18 +465,18 @@ export function FinanceiroPage() {
     <>
       {appearance === "B" ? <FinanceiroViewB {...model} /> : appearance === "C" ? <FinanceiroViewC {...model} /> : <FinanceiroViewA {...model} />}
 
-      {batchOpen && access.settlementBatch ? (
+      {batchOpen ? (
         <BaixaAgrupadaModal
           key={accounts.context.tenantId}
           context={accounts.context}
           accounts={accounts.items}
           history={historyCategories}
-          allowedDirections={{ receivable: readReceivables, payable: readPayables }}
+          access={batchAccess}
           lists={{ receivable: receivables, payable: payables }}
           listsFiltered={titleFilterActive}
           cashBoard={cashBoard}
           onCash={openCash}
-          reverseEntry={access.reverse ? actions.reverseEntry : undefined}
+          reverseEntry={actions.reverseEntry}
           onChanged={() => void refreshAll(true)}
           onClose={() => setBatchOpen(false)}
         />

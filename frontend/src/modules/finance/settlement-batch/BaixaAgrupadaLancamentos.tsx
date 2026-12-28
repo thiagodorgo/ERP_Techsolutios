@@ -20,13 +20,13 @@ type LancamentosProps = {
   readonly reversedIds: ReadonlySet<string>;
   readonly labelOf: (titleId: string | null) => string;
   readonly accountName: (accountId: string) => string;
-  /** Ausente = a pessoa não pode estornar, e a ação não aparece. */
-  readonly reverseEntry?: ReverseEntry;
+  /** Sem ação para o lançamento quando a pessoa não pode estorná-lo. */
+  readonly reverseFor: (entry: FinancialEntry) => ReverseEntry | undefined;
   readonly onReversed: (entryId: string) => void;
 };
 
 /** Os lançamentos de uma baixa agrupada: um por linha; o detalhe abre abaixo, com o estorno de quem pode. */
-export function BaixaAgrupadaLancamentos({ entries, reversedIds, labelOf, accountName, reverseEntry, onReversed }: LancamentosProps) {
+export function BaixaAgrupadaLancamentos({ entries, reversedIds, labelOf, accountName, reverseFor, onReversed }: LancamentosProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   const columns: readonly DenseColumn<FinancialEntry>[] = [
     { key: "parcela", header: "PARCELA", width: "38%", render: (entry) => labelOf(entry.titleId) },
@@ -57,7 +57,7 @@ export function BaixaAgrupadaLancamentos({ entries, reversedIds, labelOf, accoun
         expandedKey={openId}
         cellTitle={(entry, key) => (key === "parcela" ? labelOf(entry.titleId) : key === "conta" ? accountName(entry.accountId) : undefined)}
         renderDetail={(entry) => (
-          <LancamentoDetalhe key={entry.id} entry={entry} label={labelOf(entry.titleId)} accountName={accountName(entry.accountId)} reversed={reversedIds.has(entry.id)} reverseEntry={reverseEntry} onReversed={() => onReversed(entry.id)} />
+          <LancamentoDetalhe key={entry.id} entry={entry} label={labelOf(entry.titleId)} accountName={accountName(entry.accountId)} reversed={reversedIds.has(entry.id)} reverseEntry={reverseFor(entry)} onReversed={() => onReversed(entry.id)} />
         )}
       />
     </div>
