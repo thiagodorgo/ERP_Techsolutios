@@ -8,14 +8,55 @@ import type { SettlementBatchBody, SettlementBatchResult } from "./settlement-ba
 
 const PATH = "/financial-title-settlement-batches";
 
-const ids = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+type BatchSubmission =
+  | { readonly outcome: "recorded"; readonly result: SettlementBatchResult }
+  | { readonly outcome: "refused"; readonly error: ApiError }
+  | { readonly outcome: "uncertain"; readonly error?: ApiError };
 
-/** A baixa agrupada. O erro sobe inteiro; resposta sem a forma do contrato também sobe, como resultado incerto. */
-export async function createSettlementBatch(context: FinanceApiContext, body: SettlementBatchBody): Promise<SettlementBatchResult> {
-  const response = await apiRequest<{ data?: Record<string, unknown> }>(PATH, { ...context, method: "POST", body });
-  const data = response?.data;
-  if (typeof data?.id !== "string") throw new Error("invalid_settlement_batch_response");
-  return { id: data.id, entryIds: ids(data.entryIds), chequeIds: ids(data.chequeIds), replayed: data.replayed === true };
+// Estas recusas dependem do corpo imutável ou ocorrem após a procura pelo pedido salvo.
+const DEFINITIVE_REFUSALS: Readonly<Record<string, number>> = {
+  account_inactive: 422,
+  account_not_linked_to_yard: 422,
+  cash_drawer_insufficient: 409,
+  cash_session_required: 422,
+  check_must_cover_title_alone: 422,
+  check_shared_across_titles: 422,
+  cheque_number_exists: 409,
+  client_action_collision: 409,
+  currency_mismatch: 422,
+  direction_mismatch: 422,
+  period_closed: 422,
+  settlement_amount_mismatch: 422,
+  settlement_batch_too_large: 422,
+  title_already_paid: 422,
+  title_cancelled: 422,
+  title_has_pending_cheque: 422,
+};
+
+const isId = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+const isIdList = (value: unknown): value is string[] => Array.isArray(value) && value.every(isId);
+
+/**
+ * Gravado e identificado → libera a chave guardada e mostra o lote.
+ * Recusa definitiva → libera o rascunho após reler; colisão exige nova chave.
+ * Demais respostas (inclusive 401/403, 5xx, timeout e resposta ilegível) → mantém chave e aviso.
+ */
+export async function submitSettlementBatch(context: FinanceApiContext, body: SettlementBatchBody, resending: boolean): Promise<BatchSubmission> {
+  try {
+    const response = await apiRequest<{ data?: Record<string, unknown> }>(PATH, { ...context, method: "POST", body });
+    const data = response?.data;
+    if (!isId(data?.id) || data.clientActionId !== body.client_action_id || data.yardId !== body.yard_id
+      || !isIdList(data.entryIds) || !isIdList(data.chequeIds) || typeof data.replayed !== "boolean") {
+      return { outcome: "uncertain" };
+    }
+    return { outcome: "recorded", result: { id: data.id, entryIds: data.entryIds, chequeIds: data.chequeIds, replayed: data.replayed } };
+  } catch (error) {
+    if (!(error instanceof ApiError)) return { outcome: "uncertain" };
+    const definitive = error.reason && DEFINITIVE_REFUSALS[error.reason] === error.status;
+    // O conflito de transação confirma apenas a recusa da tentativa atual.
+    const firstAttemptConflict = !resending && error.status === 409 && error.reason === "ledger_conflict_retry";
+    return { outcome: definitive || firstAttemptConflict ? "refused" : "uncertain", error };
+  }
 }
 
 /** Leituras pontuais em blocos de 10, para não abrir cem pedidos de uma vez. */
@@ -42,15 +83,14 @@ export const readBatchEntries = (context: FinanceApiContext, entryIds: readonly 
 const MESSAGES: Readonly<Record<string, string>> = {
   cash_session_required: "O caixa deste pátio está fechado. Abra o caixa para receber em dinheiro, ou escolha outro meio.",
   account_not_linked_to_yard: "Uma das contas escolhidas não atende este pátio. Escolha uma conta ligada ao pátio.",
-  settlement_amount_mismatch: "O valor informado não fecha com o saldo de uma das parcelas. Os saldos foram lidos de novo; confira a distribuição.",
-  client_action_collision: "Este envio já tinha sido registrado com outros dados. As parcelas foram lidas de novo; confira antes de registrar.",
+  settlement_amount_mismatch: "O valor informado não fecha com o saldo de uma das parcelas. Confira a distribuição.",
+  client_action_collision: "Este envio já tinha sido registrado com outros dados. Confira as parcelas antes de registrar.",
   cheque_number_exists: "Já existe um cheque com este número nesta conta. Confira o número.",
   check_shared_across_titles: "O mesmo cheque foi usado em mais de uma parcela. Cada cheque quita uma parcela só.",
   check_must_cover_title_alone: "A parcela paga em cheque não pode ter outro meio de pagamento.",
   cheque_create_forbidden: "Seu perfil não registra cheques. Escolha outro meio de pagamento.",
   title_has_pending_cheque: "Uma das parcelas já tem um cheque aguardando compensação. Volte e desmarque essa parcela.",
   settlement_batch_too_large: "São mais de 100 pagamentos de uma vez. Divida em baixas menores.",
-  settlement_batch_timeout: "O servidor demorou demais e nada foi gravado. Tente de novo ou marque menos parcelas.",
   cash_drawer_insufficient: "O dinheiro em caixa não cobre este pagamento.",
   already_reversed: "Este lançamento já foi estornado.",
 };
@@ -58,34 +98,4 @@ const MESSAGES: Readonly<Record<string, string>> = {
 export function batchErrorMessage(error: unknown): string {
   const reason = error instanceof ApiError ? error.reason : undefined;
   return (reason && MESSAGES[reason]) || financeErrorMessage(error);
-}
-
-// Num reenvio, estas recusas provam que o primeiro não gravou: ou o servidor só as dá DEPOIS de procurar o envio repetido,
-// ou dependem apenas do corpo, que é o mesmo. As outras (acesso, sessão, cadastro) vêm antes e não provam nada.
-const NOTHING_RECORDED = new Set([
-  "account_inactive",
-  "account_not_linked_to_yard",
-  "cash_drawer_insufficient",
-  "cash_session_required",
-  "check_must_cover_title_alone",
-  "check_shared_across_titles",
-  "cheque_number_exists",
-  "client_action_collision",
-  "currency_mismatch",
-  "direction_mismatch",
-  "ledger_conflict_retry",
-  "period_closed",
-  "settlement_amount_mismatch",
-  "settlement_batch_timeout",
-  "settlement_batch_too_large",
-  "title_already_paid",
-  "title_cancelled",
-  "title_has_pending_cheque",
-]);
-
-/** true quando não dá para saber se o lote foi gravado: sem resposta, 5xx, ou reenvio barrado antes da conferência. */
-export function isUncertain(error: unknown, resending: boolean): boolean {
-  if (!(error instanceof ApiError)) return true;
-  if (error.reason && NOTHING_RECORDED.has(error.reason)) return false;
-  return resending || error.status >= 500 || error.status === 408;
 }

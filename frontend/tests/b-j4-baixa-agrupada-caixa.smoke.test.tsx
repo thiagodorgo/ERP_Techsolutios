@@ -704,21 +704,91 @@ test("resposta incerta: guarda o envio, reabre nele e repete o MESMO corpo com a
   }
 });
 
-test("reenvio em dúvida recusado por acesso continua em dúvida e não libera outro envio", async () => {
+test("J1-01 · recusa da consulta conserva a chave de cheque com resposta perdida", async () => {
   let attempt = 0;
-  const { unmount } = await mount({ override: (call) => (call.url === BATCH_PATH ? ((attempt += 1), attempt === 1 ? apiError(502, "bad_gateway") : apiError(403, "forbidden")) : undefined) });
+  const { unmount } = await mount({
+    override: (call) => {
+      if (call.url !== BATCH_PATH) return undefined;
+      attempt += 1;
+      if (attempt === 1) return Promise.reject(new TypeError("fetch failed"));
+      return attempt === 2 ? apiError(403, "cheque_create_forbidden") : batchResponse(call.body!, true);
+    },
+  });
   try {
     await openWith(["NF 101"]);
-    await fillCommon();
+    await press(rowFor("NF 101"));
+    await pick("modo", "cheque");
+    await pick("cheque-numero", "000123");
+    await pick("cheque-banco", "Banco Exemplo");
+    await pick("cheque-conta", "acc-banco");
+    await pick("cheque-liquidacao", "sight");
     await press(confirm());
+    const saved = dom.storage.get(savedKey);
+    assert.ok(saved);
     await press(buttonByText(dialog(), "Conferir e concluir"));
     assert.match(text(dialog()), /Não deu para confirmar/);
-    assert.ok([...dom.storage.keys()].some((key) => key.startsWith("baixa-agrupada:")), "o envio segue guardado");
-    await press(buttonByText(dialog(), "Desistir deste envio"));
-    assert.equal([...dom.storage.keys()].some((key) => key.startsWith("baixa-agrupada:")), false, "desistir libera a janela");
-    assert.match(text(dialog()), /Nenhuma parcela marcada/, "e volta a marcar do começo");
+    assert.equal(dom.storage.get(savedKey), saved);
+    assert.equal(Boolean(buttonByText(dialog(), "Desistir deste envio")), false, "403 não autoriza descartar o pedido");
+    assert.equal(confirm(), undefined);
+    await press(buttonByText(dialog(), "Deixar para depois"));
+    await press(buttonHas(dom.doc.body, "Baixa agrupada"));
+    await press(buttonByText(dialog(), "Conferir e concluir"));
+    assert.deepEqual(posts().map(({ body }) => body), Array.from({ length: 3 }, () => JSON.parse(saved).body));
+    assert.match(text(dialog()), /já estava registrada/);
+    assert.equal(dom.storage.has(savedKey), false);
   } finally {
     await unmount();
+  }
+});
+
+test("J1-01 · tabela de resultados da consulta do mesmo pedido", async () => {
+  const outcomes: readonly (readonly [string, Override, "guardar" | "reauth" | "recusado" | "gravado"])[] = [
+    ["401", () => apiError(401, "unauthorized"), "reauth"],
+    ["403", () => apiError(403, "direction_forbidden"), "guardar"],
+    ["408", () => apiError(408, "request_timeout"), "guardar"],
+    ["503 com motivo conhecido", () => apiError(503, "settlement_batch_timeout"), "guardar"],
+    ["queda", () => Promise.reject(new TypeError("fetch failed")), "guardar"],
+    ["tempo esgotado", () => Promise.reject(new DOMException("Timeout", "TimeoutError")), "guardar"],
+    ["JSON ilegível", () => new Response("{", { status: 200 }), "guardar"],
+    ["erro ilegível", () => new Response("{", { status: 422 }), "guardar"],
+    ["sucesso incompleto", (call) => json(200, { data: { id: "lote-1", clientActionId: call.body!.client_action_id } }), "guardar"],
+    ["outra chave", () => batchResponse({ client_action_id: "outro-envio", titles: [] }, true), "guardar"],
+    ["409 concorrente na repetição", () => apiError(409, "ledger_conflict_retry"), "guardar"],
+    ["409 desconhecido", () => apiError(409, "unknown_conflict"), "guardar"],
+    ["recusa definitiva", () => apiError(422, "settlement_amount_mismatch"), "recusado"],
+    ["colisão definitiva", () => apiError(409, "client_action_collision"), "recusado"],
+    ["gravado", (call) => batchResponse(call.body!), "gravado"],
+    ["já gravado", (call) => batchResponse(call.body!, true), "gravado"],
+  ];
+  for (const [label, response, action] of outcomes) {
+    const page = await mount({ override: (call) => call.url === BATCH_PATH ? response(call) : undefined });
+    let saved: string;
+    try {
+      saved = saveBatch("in", true);
+      await press(buttonHas(dom.doc.body, "Baixa agrupada"));
+      await press(buttonByText(dialog(), "Conferir e concluir"));
+      assert.deepEqual(posts().map(({ body }) => body), [JSON.parse(saved).body], label);
+      assert.equal(dom.storage.get(savedKey), action === "guardar" || action === "reauth" ? saved : undefined, label);
+      if (action !== "reauth") {
+        assert.equal(Boolean(buttonByText(dialog(), "Desistir deste envio")), false, label);
+        assert.equal(/Não deu para confirmar/.test(text(dialog())), action === "guardar", label);
+        assert.equal(/Baixa registrada|já estava registrada/.test(text(dialog())), action === "gravado", label);
+        if (action === "recusado") assert.match(text(dialog()), /Confira|confira/, label);
+      }
+    } finally {
+      await page.unmount();
+    }
+    if (action === "reauth") {
+      const signedIn = await mount({ keepStorage: true });
+      try {
+        await press(buttonHas(dom.doc.body, "Baixa agrupada"));
+        assert.match(text(dialog()), /Não deu para confirmar/, label);
+        assert.equal(dom.storage.get(savedKey), saved, label);
+        assert.ok(buttonByText(dialog(), "Conferir e concluir"), label);
+      } finally {
+        await signedIn.unmount();
+      }
+    }
   }
 });
 
@@ -799,7 +869,7 @@ test("baixas feitas: agrupa os lançamentos do lote e estorna um a um só com a 
       await press(buttonByText(dialog(), "Baixas feitas"));
       const row = rowFor("Pátio Centro");
       assert.ok(row, "linha da baixa");
-      assert.match(text(row), /2 lançamentos/);
+      assert.match(text(row), /2 lançamentos.*Registrada/);
       assert.doesNotMatch(text(dialog()), /Avulso/);
       await press(row);
       await press(rowFor("NF 101"));
@@ -813,6 +883,36 @@ test("baixas feitas: agrupa os lançamentos do lote e estorna um a um só com a 
     } finally {
       await unmount();
     }
+  }
+});
+
+test("J1-01 · extrato parcial não declara quantidade nem situação do lote", async () => {
+  const firstPage = [
+    BATCH_ENTRIES[0],
+    entry({ id: "e-rev", reversalOf: "e-1", direction: "out" }),
+    ...Array.from({ length: 98 }, (_, index) => entry({ id: "e-avulso-" + index })),
+  ];
+  const allEntries = [...firstPage, BATCH_ENTRIES[1]];
+  const page = await mount({
+    override: (call) => {
+      const url = new URL(call.url, "http://localhost");
+      if (call.method !== "GET" || url.pathname !== "/financial-entries") return undefined;
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      return json(200, { items: allEntries.slice(offset, offset + 100), pagination: { limit: 100, offset, total: allEntries.length } });
+    },
+  });
+  try {
+    await press(buttonHas(dom.doc.body, "Baixa agrupada"));
+    await press(buttonByText(dialog(), "Baixas feitas"));
+    const row = rowFor("Pátio Centro");
+    assert.ok(row);
+    assert.doesNotMatch(text(row), /1 lançamento|Estornada|Registrada/);
+    assert.match(text(dialog()), /Parcial: 100 de 101 carregados/);
+    await press(row);
+    assert.match(text(rowFor("NF 101")), /Estornado/);
+    assert.equal(rowFor("NF 102"), undefined, "R$ 150 ainda ativos ficaram fora da página");
+  } finally {
+    await page.unmount();
   }
 });
 

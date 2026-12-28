@@ -18,6 +18,7 @@ export type ReverseEntry = (entryId: string, reason?: string) => Promise<Financi
 type LancamentosProps = {
   readonly entries: readonly FinancialEntry[];
   readonly reversedIds: ReadonlySet<string>;
+  readonly partialStatement?: boolean;
   readonly labelOf: (titleId: string | null) => string;
   readonly accountName: (accountId: string) => string;
   /** Sem ação para o lançamento quando a pessoa não pode estorná-lo. */
@@ -26,7 +27,7 @@ type LancamentosProps = {
 };
 
 /** Os lançamentos de uma baixa agrupada: um por linha; o detalhe abre abaixo, com o estorno de quem pode. */
-export function BaixaAgrupadaLancamentos({ entries, reversedIds, labelOf, accountName, reverseFor, onReversed }: LancamentosProps) {
+export function BaixaAgrupadaLancamentos({ entries, reversedIds, partialStatement, labelOf, accountName, reverseFor, onReversed }: LancamentosProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   const columns: readonly DenseColumn<FinancialEntry>[] = [
     { key: "parcela", header: "PARCELA", width: "38%", render: (entry) => labelOf(entry.titleId) },
@@ -40,6 +41,8 @@ export function BaixaAgrupadaLancamentos({ entries, reversedIds, labelOf, accoun
       render: (entry) =>
         reversedIds.has(entry.id) ? (
           <StatusPill sm label="Estornado" bg="var(--surface-panel-muted)" fg="var(--text-secondary)" />
+        ) : partialStatement ? (
+          <StatusPill sm label="A conferir" bg="var(--surface-panel-muted)" fg="var(--text-secondary)" />
         ) : (
           <StatusPill sm label="Lançado" bg="color-mix(in srgb, var(--color-status-success) 12%, transparent)" fg="var(--color-status-success)" />
         ),
@@ -128,7 +131,7 @@ function LancamentoDetalhe({ entry, label, accountName, reversed, reverseEntry, 
         </div>
       ) : (
         <>
-          <p className="baixa-agrupada__nota">O estorno devolve só este lançamento: a parcela volta a ficar em aberto e as outras continuam baixadas.</p>
+          <p className="baixa-agrupada__nota">O estorno devolve só este lançamento e reabre o valor correspondente na parcela.</p>
           {needsReason ? (
             <label className="ui-field">
               <span>Motivo (obrigatório)</span>
@@ -157,14 +160,14 @@ export function BaixasAgrupadasFeitas({
   yardName,
   onChanged,
   ...shared
-}: Omit<LancamentosProps, "entries" | "reversedIds" | "onReversed"> & { readonly context: FinanceApiContext; readonly yardName: (yardId: string | null) => string; readonly onChanged: () => void }) {
-  const [state, setState] = useState<{ readonly status: "loading" | "ready" | "failed"; readonly items: readonly FinancialEntry[] }>({ status: "loading", items: [] });
+}: Omit<LancamentosProps, "entries" | "reversedIds" | "partialStatement" | "onReversed"> & { readonly context: FinanceApiContext; readonly yardName: (yardId: string | null) => string; readonly onChanged: () => void }) {
+  const [state, setState] = useState<{ readonly status: "loading" | "ready" | "failed"; readonly items: readonly FinancialEntry[]; readonly total: number }>({ status: "loading", items: [], total: 0 });
   const [openId, setOpenId] = useState<string | null>(null);
   const [reversedHere, setReversedHere] = useState<ReadonlySet<string>>(new Set());
 
   const load = useCallback(async () => {
     const data = await listFinancialEntries(context, {});
-    setState({ status: data.source === "fallback" ? "failed" : "ready", items: data.items });
+    setState({ status: data.source === "fallback" ? "failed" : "ready", items: data.items, total: data.pagination.total });
   }, [context]);
   useEffect(() => {
     void load();
@@ -175,6 +178,8 @@ export function BaixasAgrupadasFeitas({
     return <StatePanel tone="error" title="Não foi possível carregar as baixas feitas" detail="A consulta falhou. Nada foi alterado." actions={<StatePanelAction label="Tentar novamente" onClick={() => void load()} />} />;
   }
 
+  const partialStatement = state.items.length < state.total;
+  const partialNotice = partialStatement ? <p className="baixa-agrupada__nota" role="status">Parcial: {state.items.length} de {state.total} carregados do extrato.</p> : null;
   const reversedIds = new Set([...reversedHere, ...state.items.flatMap((entry) => (entry.reversalOf ? [entry.reversalOf] : []))]);
   const groups = new Map<string, FinancialEntry[]>();
   for (const entry of state.items) {
@@ -182,18 +187,30 @@ export function BaixasAgrupadasFeitas({
     groups.set(entry.settlementBatchId, [...(groups.get(entry.settlementBatchId) ?? []), entry]);
   }
   const batches: readonly Batch[] = [...groups].map(([id, entries]) => ({ id, entries }));
-  if (batches.length === 0) return <StatePanel tone="empty" title="Nenhuma baixa agrupada recente" detail="As baixas em grupo registradas neste extrato aparecem aqui." />;
+  if (batches.length === 0) {
+    return (
+      <>
+        {partialNotice}
+        {partialStatement ? (
+          <StatePanel tone="empty" title="Nenhuma baixa agrupada nesta página" detail="Pode haver baixas nos lançamentos que faltam carregar." />
+        ) : (
+          <StatePanel tone="empty" title="Nenhuma baixa agrupada recente" detail="As baixas em grupo registradas neste extrato aparecem aqui." />
+        )}
+      </>
+    );
+  }
 
   const columns: readonly DenseColumn<Batch>[] = [
-    { key: "data", header: "DATA", width: "12%", tabular: true, render: (batch) => formatDueDate(batch.entries[0].occurredAt) },
+    { key: "data", header: "DATA", width: "12%", tabular: true, render: (batch) => partialStatement ? "—" : formatDueDate(batch.entries[0].occurredAt) },
     { key: "patio", header: "PÁTIO", width: "36%", render: (batch) => yardName(batch.entries[0].yardId ?? null) },
     { key: "tipo", header: "TIPO", width: "16%", render: (batch) => (batch.entries[0].direction === "in" ? "Recebimento" : "Pagamento") },
-    { key: "quantos", header: "LANÇAMENTOS", width: "18%", render: (batch) => (batch.entries.length === 1 ? "1 lançamento" : `${batch.entries.length} lançamentos`) },
+    { key: "quantos", header: "LANÇAMENTOS", width: "18%", render: (batch) => partialStatement ? "—" : (batch.entries.length === 1 ? "1 lançamento" : `${batch.entries.length} lançamentos`) },
     {
       key: "situacao",
       header: "SITUAÇÃO",
       width: "18%",
       render: (batch) => {
+        if (partialStatement) return <StatusPill sm label="A conferir" bg="var(--surface-panel-muted)" fg="var(--text-secondary)" />;
         const reversed = batch.entries.filter((entry) => reversedIds.has(entry.id)).length;
         const label = reversed === 0 ? "Registrada" : reversed === batch.entries.length ? "Estornada" : "Estornada em parte";
         return <StatusPill sm label={label} bg={reversed === 0 ? "color-mix(in srgb, var(--color-status-success) 12%, transparent)" : "var(--surface-panel-muted)"} fg={reversed === 0 ? "var(--color-status-success)" : "var(--text-secondary)"} />;
@@ -202,6 +219,7 @@ export function BaixasAgrupadasFeitas({
   ];
   return (
     <>
+      {partialNotice}
       <div className="baixa-agrupada__lista baixa-agrupada__lista--feitas">
         <DenseTable
           columns={columns}
@@ -216,6 +234,7 @@ export function BaixasAgrupadasFeitas({
               {...shared}
               entries={batch.entries}
               reversedIds={reversedIds}
+              partialStatement={partialStatement}
               onReversed={(entryId) => {
                 setReversedHere((current) => new Set([...current, entryId]));
                 onChanged();
@@ -224,7 +243,7 @@ export function BaixasAgrupadasFeitas({
           )}
         />
       </div>
-      <p className="baixa-agrupada__nota">São as baixas encontradas nos 100 lançamentos mais recentes. Cheques ainda não compensados não entram aqui.</p>
+      <p className="baixa-agrupada__nota">Cheques ainda não compensados não entram aqui.</p>
     </>
   );
 }

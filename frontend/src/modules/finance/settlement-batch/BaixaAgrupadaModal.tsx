@@ -7,7 +7,6 @@ import { StatePanel } from "../../../components/patterns/StatePanel";
 import { Modal } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { ApiError } from "../../../services/api/client";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
 import type { FinancialAccount } from "../accounts/financial-accounts.types";
 import type { FinanceApiContext, FinancialEntry } from "../entries/financial-entries.types";
@@ -25,7 +24,7 @@ import {
   canResendBatch, canReverseBatchEntry, canSendBatch, canSettle, canViewCompletedBatches, EMPTY_LINE,
   keepAttempt, partsFor, readAttempt, titleBalance, titleLabel, type BatchAccess,
 } from "./settlement-batch.logic";
-import { batchErrorMessage, createSettlementBatch, isUncertain, readBatchEntries, rereadTitles } from "./settlement-batch.service";
+import { batchErrorMessage, readBatchEntries, rereadTitles, submitSettlementBatch } from "./settlement-batch.service";
 import type { BatchAttempt, CommonDraft, LineDraft, SettlementBatchPart, SettlementBatchResult } from "./settlement-batch.types";
 
 // B-J4-BAIXA-AGRUPADA-CAIXA (F4) — a janela da baixa agrupada: marcar parcelas do mesmo pátio e tipo → dizer como cada
@@ -245,34 +244,31 @@ export function BaixaAgrupadaModal({
     setCashClosed(false);
     setPhase("sending");
     try {
-      const result = await createSettlementBatch(context, sent.body);
+      const submission = await submitSettlementBatch(context, sent.body, resending);
+      if (submission.outcome === "uncertain") {
+        setPhase("uncertain");
+        if (submission.error?.reason === "direction_forbidden") onChanged();
+        return;
+      }
+
       keepAttempt(storageKey, null);
       setAttempt(null);
-      setPhase("idle");
-      actionId.current = newClientActionId();
-      onChanged();
-      await showResult(result, sent);
-    } catch (error) {
-      if (isUncertain(error, resending)) {
-        setPhase("uncertain");
-        if (error instanceof ApiError && error.status < 500) {
-          setMessage(batchErrorMessage(error));
-          if (error.reason === "direction_forbidden") onChanged();
-        }
-      } else {
-        const reason = error instanceof ApiError ? error.reason : undefined;
-        keepAttempt(storageKey, null);
-        setAttempt(null);
-        setMessage(batchErrorMessage(error));
-        setCashClosed(reason === "cash_session_required");
-        // Só a identificação já usada por OUTRO envio é trocada; nas outras recusas ela se repete.
-        if (reason === "client_action_collision") actionId.current = newClientActionId();
-        else actionId.current = sent.body.client_action_id;
-        if (fresh.length > 0 && canConsultBatchTitles(latestAccess.current, side)) await reread(fresh);
-        else {
-          setPhase("idle");
-          onChanged();
-        }
+      if (submission.outcome === "recorded") {
+        setPhase("idle");
+        actionId.current = newClientActionId();
+        onChanged();
+        await showResult(submission.result, sent);
+        return;
+      }
+
+      const reason = submission.error.reason;
+      setMessage(batchErrorMessage(submission.error));
+      setCashClosed(reason === "cash_session_required");
+      actionId.current = reason === "client_action_collision" ? newClientActionId() : sent.body.client_action_id;
+      if (fresh.length > 0 && canConsultBatchTitles(latestAccess.current, side)) await reread(fresh);
+      else {
+        setPhase("idle");
+        onChanged();
       }
     } finally {
       busy.current = false;
@@ -391,30 +387,7 @@ export function BaixaAgrupadaModal({
         </div>
         <p className="baixa-agrupada__nota">{`${attempt.yardName} · ${attempt.body.direction === "in" ? "recebimento" : "pagamento"} de ${formatDueDate(attempt.body.occurred_at)} · ${plural(names.length, "parcela", "parcelas")}: ${names.join(", ")}`}</p>
         <div className="baixa-agrupada__pe">
-          {message ? (
-            <div className="ui-alert ui-alert--danger" role="alert">
-              {message}
-            </div>
-          ) : null}
           <div className="baixa-agrupada__acoes">
-            {/* Só depois de um reenvio recusado. Se o primeiro gravou, as parcelas já não estão em aberto e o servidor as recusa. */}
-            {message ? (
-              <button
-                type="button"
-                className="pat-btn"
-                onClick={() => {
-                  if (!canResendBatch(latestAccess.current, side, attempt.body)) return;
-                  keepAttempt(storageKey, null);
-                  setAttempt(null);
-                  actionId.current = newClientActionId();
-                  restart();
-                  setPhase("idle");
-                  onChanged();
-                }}
-              >
-                Desistir deste envio
-              </button>
-            ) : null}
             <button type="button" className="pat-btn" disabled={phase === "sending"} onClick={onClose}>
               Deixar para depois
             </button>
