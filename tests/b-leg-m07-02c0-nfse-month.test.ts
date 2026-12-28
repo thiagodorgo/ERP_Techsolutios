@@ -52,3 +52,10 @@ test("paridade com os totais da referência", () => {
     rejectedShareOfMonthPct: 1, monthConfirmedPct: 84, confirmedVsPreviousMonthPct: 12,
   });
 });
+
+test("variação negativa menor que meio por cento arredonda para zero positivo", () => {
+  const documents: NfseMonthDocument[] = [];
+  for (let i = 0; i < 201; i++) documents.push(doc("2026-02-01T03:00:00Z", "confirmed", "2026-02-01T12:00:00Z"));
+  for (let i = 0; i < 200; i++) documents.push(doc("2026-03-01T03:00:00Z", "confirmed", "2026-03-01T12:00:00Z"));
+  assert.equal(buildNfseMonthMetrics(documents, new Date("2026-03-10T12:00:00Z")).confirmedVsPreviousMonthPct, 0);
+});

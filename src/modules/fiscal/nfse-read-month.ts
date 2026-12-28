@@ -20,7 +20,7 @@ function civilDate(date: Date): { year: number; month: number; day: number } {
 function percent(numerator: number, denominator: number): number | null {
   if (denominator === 0) return null;
   const magnitude = Math.floor((Math.abs(numerator) * 100 * 2 + denominator) / (2 * denominator));
-  return numerator < 0 ? -magnitude : magnitude;
+  return numerator < 0 && magnitude !== 0 ? -magnitude : magnitude;
 }
 
 export function buildNfseMonthMetrics(documents: readonly NfseMonthDocument[], now: Date) {
