@@ -19,6 +19,8 @@ export interface PayoutHoldLegacyGateFacts {
   receipt?: PayoutObligationReceipt;
   /** Posição da cobrança antiga resolvida pelo escritor. Ausência de prova retém. */
   legacyChargePosition?: LegacyChargePosition;
+  /** Recibo persistido do pagamento antigo vinculado ao extrato da posição. */
+  legacyReceipt?: PayoutObligationReceipt;
 }
 
 /**
@@ -75,11 +77,29 @@ export function decidePayoutHoldLegacyGate(
     legacyChargePosition.obligationKey === hold.obligationKey &&
     hasReference(legacyChargePosition.evidenceRef)
   ) {
+    const { legacyReceipt } = facts;
+    if (
+      legacyReceipt?.channel !== "LEGACY" ||
+      legacyReceipt.tenantId !== hold.tenantId ||
+      legacyReceipt.yardId !== hold.yardId ||
+      legacyReceipt.obligationKey !== hold.obligationKey ||
+      legacyReceipt.evidenceRef !== legacyChargePosition.evidenceRef ||
+      !hasReference(legacyReceipt.paymentRef) ||
+      !legacyReceipt.recipientCredits.length ||
+      !legacyReceipt.recipientCredits.every((credit) =>
+        hasReference(credit.recipientRef) &&
+        hasReference(credit.creditRef) &&
+        Number.isSafeInteger(credit.creditedCents) &&
+        credit.creditedCents > 0
+      )
+    ) {
+      return { status: "HELD_BY_LEGACY_CHARGE", reason: "UNPROVEN_POSITION" };
+    }
     return {
       status: "HELD_FOR_CONFERENCE",
       reason: "FINAL_WITH_PARTNER_CREDIT",
-      evidenceRef: legacyChargePosition.evidenceRef,
-      recipientCredits: receipt.recipientCredits.map((credit) => ({ ...credit })),
+      evidenceRef: legacyReceipt.evidenceRef,
+      recipientCredits: legacyReceipt.recipientCredits.map((credit) => ({ ...credit })),
     };
   }
   // Uma regra só: a classificação da posição é a mesma que a F1 persistiu no recibo.

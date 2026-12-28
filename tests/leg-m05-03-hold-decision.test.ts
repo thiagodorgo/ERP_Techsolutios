@@ -21,8 +21,8 @@ const facts = {
   confirmedAt: "2026-12-28T12:00:00Z",
 } as const;
 const legacyCredit = {
-  recipientRef: "partner-fixture",
-  creditRef: "old-credit-1",
+  recipientRef: "old-partner",
+  creditRef: "old-credit",
   creditedCents: 6_000,
   creditedAt: "2026-12-28T11:59:00Z",
 };
@@ -33,7 +33,7 @@ const primaryReceipt: PayoutObligationReceipt = {
   paymentRef: "new-payment-7",
   expectedCents: 10_000,
   evidenceRef: "fixture-requery-7",
-  recipientCredits: [],
+  recipientCredits: [{ ...legacyCredit, recipientRef: "new-platform", creditRef: "new-credit", creditedCents: 10_000 }],
   kind: "PRIMARY",
 };
 const duplicateReceipt: PayoutObligationReceipt = {
@@ -102,13 +102,16 @@ test("T-HOLD-POSICAO caso retido por duplicidade nunca libera, mesmo com posiç�
 });
 
 test("T-HOLD-POSICAO FINAL_WITH_PARTNER_CREDIT retém e vai para conferência, preservando posição e recebedor esperado", () => {
-  const receiptWithCredits: PayoutObligationReceipt = {
-    ...primaryReceipt,
-    recipientCredits: [legacyCredit],
+  const legacyReceipt: PayoutObligationReceipt = {
+    ...duplicateReceipt,
+    evidenceRef: partnerCreditPosition.evidenceRef,
+    kind: "PRIMARY",
   };
+  const receiptWithCredits = primaryReceipt;
   const before = structuredClone(receiptWithCredits);
   const decision = gate({
     receipt: receiptWithCredits,
+    legacyReceipt,
     legacyChargePosition: partnerCreditPosition,
   });
   assert.notStrictEqual(decision.status, "LEGACY_CHARGE_NO_LONGER_HOLDS");
@@ -170,4 +173,19 @@ test("T-HOLD-POSICAO ausência de fato persistido retém mesmo com posição fin
     status: "HELD_BY_LEGACY_CHARGE",
     reason: "ABSENT_FACT",
   });
+});
+
+test("J1-01 recusa conferência sem origem legada comprovada", () => {
+  for (const legacyReceipt of [
+    undefined,
+    { ...primaryReceipt, evidenceRef: partnerCreditPosition.evidenceRef },
+    duplicateReceipt,
+    { ...duplicateReceipt, evidenceRef: partnerCreditPosition.evidenceRef, recipientCredits: [] },
+    { ...duplicateReceipt, evidenceRef: partnerCreditPosition.evidenceRef, yardId: "other" },
+  ]) {
+    assert.deepEqual(gate({ legacyChargePosition: partnerCreditPosition, legacyReceipt }), {
+      status: "HELD_BY_LEGACY_CHARGE",
+      reason: "UNPROVEN_POSITION",
+    });
+  }
 });
