@@ -7,6 +7,8 @@ import { StaleDataBanner } from "../../../../components/patterns";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useScreenAppearance } from "../../../appearance";
+import { canOpenFinanceStatement, financeReadAccess } from "../../../finance/pages/financeiro.access";
 import { OnlinePaymentPanel } from "../../payments/OnlinePaymentPanel";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
@@ -119,6 +121,7 @@ function ProcessReleasePanel({
   returnProcessId = null,
 }: LiberacaoPanelProps) {
   const { can, permissions } = usePermissions();
+  const { appearance: financeAppearance } = useScreenAppearance("financeiro");
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { release, checks, loading, error, denied, deniedDetail, stale, lastUpdatedAt, loaded, reload, applyCheck, applyRelease } = useRelease(process.id);
@@ -634,7 +637,7 @@ function ProcessReleasePanel({
           <div style={twoColumns}>
             {/* Dinheiro: o pop-up de quitação (B-FECHA-BALCAO-QUITACAO-TELA) abre deste cartão, sem mudar o lugar dele. */}
             <div data-liberacao-secao="quitacao" className="page-stack" style={fitColumn}>
-              <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} canReadFinancialEntries={can("financial_entries:read")} canSeeAmounts={canSeeAmounts && can("screen:impound_charges")} unanswered={settleUnanswered} busy={busy} onSettle={() => setSettleOpen(true)} />
+              <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} canOpenStatement={canOpenFinanceStatement(financeAppearance, financeReadAccess(can))} canSeeAmounts={canSeeAmounts && can("screen:impound_charges")} unanswered={settleUnanswered} busy={busy} onSettle={() => setSettleOpen(true)} />
               {canSeeOnlinePayment ? <OnlinePaymentPanel processId={process.id} /> : null}
             </div>
             <div data-liberacao-secao="autoridade" className="page-stack" style={fitColumn}>

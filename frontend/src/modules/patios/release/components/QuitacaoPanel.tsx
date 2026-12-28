@@ -21,7 +21,7 @@ export function QuitacaoPanel({
   settleResult,
   canSettle,
   canViewReceipt = false,
-  canReadFinancialEntries = false,
+  canOpenStatement = false,
   canSeeAmounts = true,
   unanswered = false,
   busy,
@@ -32,8 +32,8 @@ export function QuitacaoPanel({
   readonly canSettle: boolean;
   /** B-LEG-M04-10 — a sessão pode abrir o destino (`/finance`, aba A receber). Sem isso, nenhuma ação de abrir o recebimento. */
   readonly canViewReceipt?: boolean;
-  /** B-LEG-M04-05 — a sessão lê o livro (`financial_entries:read`, a porta do extrato no servidor). Quitar não basta. */
-  readonly canReadFinancialEntries?: boolean;
+  /** B-LEG-M04-05 — a sessão pode abrir o extrato na aparência atual do Financeiro. */
+  readonly canOpenStatement?: boolean;
   /** Sem `charging:read` o servidor não manda valor: a tela diz isso, nunca R$ 0,00. */
   readonly canSeeAmounts?: boolean;
   /** Há um envio desta pessoa ainda sem resposta: abrir a janela confere no servidor antes de qualquer outro. */
@@ -46,7 +46,7 @@ export function QuitacaoPanel({
   // B-LEG-M04-10 — o recebimento que a quitação criou, aberto no Financeiro já reduzido a ele. Só existe com o id do
   // recebimento (a conciliação não cria) E com a leitura do destino; o predicado é o mesmo da rota e da aba.
   const receiptHref = settleResult && canViewReceipt ? titleFocusHref(settleResult.titleId) : null;
-  const statementHref = settleResult && canReadFinancialEntries ? accountDayHref(settleResult.accountId, settleResult.paidOn) : null;
+  const statementHref = settleResult && canOpenStatement ? accountDayHref(settleResult.accountId, settleResult.paidOn) : null;
 
   return (
     <Card title="Quitação">

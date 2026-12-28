@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ColumnBars, DayBars, type ColumnBarTone, type DayBar } from "../../../../components/charts";
 import { KpiStatCard, PageHeader } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { canOpenFinanceStatement } from "../financeiro.access";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { TitleDetail } from "../../entries/components/TitleDetail";
 import type { FinancialEntry } from "../../entries/financial-entries.types";
@@ -213,7 +214,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       </div>
     );
   }
-  if (!model.access.readEntries || !model.access.readTitles) {
+  if (!canOpenFinanceStatement("C", model.access)) {
     return (
       <div data-aparencia="C" className="financeiro-c" ref={rootRef}>
         {header}

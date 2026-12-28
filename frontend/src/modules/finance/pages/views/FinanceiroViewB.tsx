@@ -9,6 +9,7 @@ import { TitleDetail } from "../../entries/components/TitleDetail";
 import { getAccountKindLabel } from "../../accounts/financial-accounts.adapter";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapter";
+import { canOpenFinanceStatement } from "../financeiro.access";
 import { isOpenTitle, isTitleFocusTarget, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
@@ -53,7 +54,10 @@ function BFrame({ header, children }: { readonly header: ReactNode; readonly chi
 export function FinanceiroViewB(model: FinanceiroViewModel) {
   const [openKey, setOpenKey] = useState<string | null>(() => model.payPanel?.titleId ?? null);
   const [search, setSearch] = useState("");
-  const selected = model.accounts.items.find((account) => account.id === model.state.accountId) ?? model.accounts.items.find((account) => account.active) ?? null;
+  const requestedAccountId = model.state.accountId;
+  const selected = requestedAccountId
+    ? model.accounts.items.find((account) => account.id === requestedAccountId)
+    : model.accounts.items.find((account) => account.active);
   const go = (next: Partial<FinanceiroViewModel["state"]>) => {
     setOpenKey(null);
     model.onCloseReconcile?.();
@@ -71,7 +75,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
       </BFrame>
     );
   }
-  if (!model.access.readAccounts || !model.access.readEntries) {
+  if (!canOpenFinanceStatement("B", model.access)) {
     return (
       <BFrame header={header}>
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não inclui as contas e os lançamentos desta organização." />
@@ -91,6 +95,18 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
             <span className="pat-skel" style={{ display: "block", height: 180, margin: 18 }} />
           </div>
         </div>
+      </BFrame>
+    );
+  }
+  if (!selected && requestedAccountId) {
+    return (
+      <BFrame header={header}>
+        <StatePanel
+          tone="error"
+          title="Conta não encontrada"
+          detail="Não foi possível localizar a conta indicada no endereço."
+          actions={<StatePanelAction label="Tentar novamente" onClick={model.onRetry} />}
+        />
       </BFrame>
     );
   }

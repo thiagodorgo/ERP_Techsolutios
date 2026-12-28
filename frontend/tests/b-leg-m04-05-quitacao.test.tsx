@@ -51,6 +51,9 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionGuard } = await import("../src/guards/PermissionGuard");
+const { emptyFinancialSummary } = await import("../src/modules/finance/dashboard/financial-summary.types");
+const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
@@ -89,6 +92,9 @@ let settles: Reply[] = [];
 let sent: Record<string, unknown>[] = [];
 let reads = 0;
 let calls: string[] = [];
+let entryQueries: URLSearchParams[] = [];
+let accountLocation: "first-page" | "later-page" | "missing" = "first-page";
+
 
 const RECEIPT = {
   version: 1, id: "s-1", processId: PID, titleId: "t-1", entryId: "e-1", originalAmount: "300.00", paidAmount: "300.00", paidAt: "2026-12-22T13:05:00.000Z",
@@ -99,7 +105,8 @@ const RECEIPT = {
 const RELEASE = { id: "rel-1", processId: PID, kind: "STANDARD", status: "IN_PROGRESS", createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z" };
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
+  const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
+  const path = url.pathname;
   calls.push(`${init?.method ?? "GET"} ${path}`);
   let queue: Reply[] = [];
   if (path.endsWith("/charges/settlement-preview")) {
@@ -111,6 +118,20 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   } else if (path.endsWith("/release")) queue = [ok({ data: RELEASE, checks: [] })];
   else if (path.endsWith("/settlement-receipts")) queue = [ok({ data: [] })];
   else if (path.endsWith("/settlement-receipt/s-1")) queue = [ok({ data: RECEIPT })];
+  else if (path === "/financial-summary") queue = [ok({ data: emptyFinancialSummary() })];
+  else if (path === "/financial-accounts") {
+    const items = accountLocation === "first-page" ? [PAYMENT_ACCOUNT] : [OTHER_ACCOUNT];
+    queue = [ok({ items, pagination: { limit: 100, offset: 0, total: accountLocation === "later-page" ? 101 : 1 } })];
+  } else if (path === "/financial-accounts/" + ACCOUNT && accountLocation === "later-page") {
+    queue = [ok({ data: PAYMENT_ACCOUNT })];
+  } else if (path === "/financial-entries") {
+    entryQueries.push(url.searchParams);
+    const items = url.searchParams.get("account_id") === ACCOUNT ? [{
+      id: "e-1", accountId: ACCOUNT, direction: "in", amount: 300, currency: "BRL", paymentMethod: "pix",
+      occurredAt: "2026-12-22T13:05:00.000Z", competencia: "2026-12", description: "Pagamento do pátio", reconciled: false, active: true,
+    }] : [];
+    queue = [ok({ items, pagination: { limit: 100, offset: 0, total: items.length } })];
+  } else if (path === "/financial-titles" || path === "/financial-entries/aggregate") queue = [ok({ items: [] })];
   else queue = [{ status: 404, body: { error: { code: "NOT_FOUND", reason: "not_found" } } }];
   const reply = await (queue.length > 1 ? queue.shift() : queue[0]);
   if (!reply) throw new Error(`sem resposta prevista: ${path}`);
@@ -133,19 +154,22 @@ const Panel = () => h(LiberacaoPanel, {
   statement: null, context: {}, onDone: () => undefined,
 });
 
-async function mount(options: { previews: Reply[]; settles?: Reply[]; permissions?: readonly string[]; panel?: boolean }) {
+async function mount(options: { previews: Reply[]; settles?: Reply[]; permissions?: readonly string[]; panel?: boolean; appearance?: "A" | "B" | "C"; accountLocation?: typeof accountLocation }) {
   const permissions = options.permissions ?? PERMISSIONS;
   previews = options.previews;
   settles = options.settles ?? [];
   sent = [];
   reads = 0;
   calls = [];
+  entryQueries = [];
+  accountLocation = options.accountLocation ?? "first-page";
   tab.clear();
   dom.storage.clear();
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["patios"], scope: "tenant",
   }));
+  dom.storage.set("techsol.aparencia.org-1.user-1", JSON.stringify({ financeiro: options.appearance ?? "A" }));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(options.panel ? Panel : Page)))))));
@@ -379,12 +403,17 @@ const links = (root: MiniDomNode, label: RegExp) => elements(root, (el) => el.lo
 const settleButton = (root: MiniDomNode) => elements(root, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Registrar quitação")[0];
 const TITLE = "0f9b2c1d-1111-4222-8333-444455556666";
 const ACCOUNT = "7d5b1f0e-0000-4000-8000-000000000001";
+const PAYMENT_ACCOUNT = { id: ACCOUNT, name: "Conta do pátio", kind: "bank", isActive: true, currency: "BRL" };
+const OTHER_ACCOUNT = { ...PAYMENT_ACCOUNT, id: "acc-banco", name: "Outra conta" };
+const READ_ENTRIES = "financial_entries:read";
+const READ_ACCOUNTS = "financial_accounts:read";
+const READ_TITLES = "financial_titles:read";
 const settledWith = (over: Record<string, unknown>) => ok({ data: { ...SETTLED.data, settlement: { ...SETTLED.data.settlement, titleId: TITLE, accountId: ACCOUNT, ...over } } });
 const EXTRATO = `/finance?aba=ext&conta=${ACCOUNT}&filtro=dia%3A2026-12-22`;
 
 /** Do cartão Quitação até a etapa final, pelo painel. */
-async function settleFromPanel(permissions: readonly string[], reply: Reply = settledWith({}), first: Reply = preview({ account: { id: ACCOUNT, name: "Conta do pátio" } })) {
-  const view = await mount({ previews: [first, preview({ kind: "nothing_due", amount: "0.00", chargeCount: 0 })], settles: [reply], permissions, panel: true });
+async function settleFromPanel(permissions: readonly string[], reply: Reply = settledWith({}), first: Reply = preview({ account: { id: ACCOUNT, name: "Conta do pátio" } }), options: { appearance?: "A" | "B" | "C"; accountLocation?: typeof accountLocation } = {}) {
+  const view = await mount({ previews: [first, preview({ kind: "nothing_due", amount: "0.00", chargeCount: 0 })], settles: [reply], permissions, panel: true, ...options });
   await press(settleButton(view.container));
   if (field(view.container, "meio")[0]) await choosePix(view.container);
   await submit(view.container);
@@ -392,7 +421,7 @@ async function settleFromPanel(permissions: readonly string[], reply: Reply = se
   return view;
 }
 
-test("T-B-03: gate exige as portas do servidor e conta legível; link exige leitura do livro", async (t) => {
+test("T-B-03: gate exige as portas do servidor e conta legível; atalhos exigem leitura do destino", async (t) => {
   // O plano pedia uma terceira porta (financial_entries:create). A decisão D-DONO-2612-BALCAO-QUITA a tirou do servidor:
   // quem atende também quita. A tela segue o servidor.
   assert.deepEqual(settleGates, ["CHARGING_PERMISSIONS.settle", "M03_SCREEN_PERMISSIONS.settlement"], "se a rota mudar, a tela muda junto");
@@ -428,22 +457,26 @@ test("T-B-03: gate exige as portas do servidor e conta legível; link exige leit
       ["escreve e não lê", ["financial_entries:create"], 0, 0],
       ["lê títulos, não lê o livro", ["financial_titles:read"], 0, 0],
       ["só a leitura antiga da página", ["finance:read"], 0, 0],
-      ["lê o livro", ["financial_entries:read"], 0, 1],
-      ["lê os dois", ["financial_entries:read", "financial_titles:read"], 1, 1],
+      ["lê o livro sem contas", [READ_ENTRIES], 0, 0],
+      ["lê títulos e o livro sem contas", [READ_ENTRIES, READ_TITLES], 1, 0],
+      ["lê contas e o livro", [READ_ENTRIES, READ_ACCOUNTS], 0, 1],
     ];
     for (const [name, extra, receivable, statement] of cases) {
       const view = await settleFromPanel([...PERMISSIONS, ...extra]);
       const count = (root: MiniDomNode) => [links(root, /Ver recebimento/).length, links(root, /Ver no extrato/).length];
-      assert.deepEqual(count(dialog(view.container)!), [receivable, statement], `${name}: na janela`);
-      await press(button(view.container, /^Fechar$/));
-      assert.deepEqual(count(view.container), [receivable, statement], `${name}: no cartão`);
-      await view.unmount();
+      try {
+        assert.deepEqual(count(dialog(view.container)!), [receivable, statement], `${name}: na janela`);
+        await press(button(view.container, /^Fechar$/));
+        assert.deepEqual(count(view.container), [receivable, statement], `${name}: no cartão`);
+      } finally {
+        await view.unmount();
+      }
     }
   });
 });
 
 test("T-B-07: sucesso usa settlement.id no GET detalhado e só oferece extrato da conta/data com leitura financeira", async (t) => {
-  const ALL = [...PERMISSIONS, "screen:financial_receipt_detail", "financial_entries:read"];
+  const ALL = [...PERMISSIONS, "screen:financial_receipt_detail", READ_ENTRIES, READ_ACCOUNTS];
   const receiptReads = () => calls.filter((call) => call.includes("/settlement-receipt/"));
 
   await t.test("o recibo é o do ato, com pagador e item; o extrato abre na conta e no dia do pagamento", async () => {
@@ -491,4 +524,80 @@ test("T-B-07: sucesso usa settlement.id no GET detalhado e só oferece extrato d
       await view.unmount();
     }
   });
+});
+
+/** Abre a URL no Financeiro real com o login e a preferência deixados pela quitação. */
+async function openFinance(href: string, inspect: (container: MiniDomElement) => void) {
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  const page = h(PermissionGuard, { permissions: [READ_ENTRIES, "finance:read"] }, h(FinanceiroPage));
+  try {
+    await act(async () => root.render(h(MemoryRouter, { initialEntries: [href] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, page))))));
+    await idle();
+    inspect(container);
+  } finally {
+    await act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  }
+}
+
+test("G-01: o extrato da janela e do cartão respeita a aparência do Financeiro", async (t) => {
+  const keys = [READ_ENTRIES, READ_ACCOUNTS, READ_TITLES];
+  for (const appearance of ["A", "B", "C"] as const) {
+    for (let mask = 0; mask < 8; mask++) {
+      const granted = keys.filter((_, index) => (mask & (1 << index)) !== 0);
+      const allowed = granted.includes(READ_ENTRIES) && granted.includes(appearance === "C" ? READ_TITLES : READ_ACCOUNTS);
+      await t.test(appearance + " · " + (granted.join(", ") || "sem leitura financeira"), async () => {
+        const view = await settleFromPanel([...PERMISSIONS, ...granted], undefined, undefined, { appearance });
+        let hrefs: readonly (string | null)[];
+        try {
+          const statementLinks = (root: MiniDomNode) => links(root, /Ver no extrato/).map((link) => link.getAttribute("href"));
+          const modalLinks = statementLinks(dialog(view.container)!);
+          await press(button(view.container, /^Fechar$/));
+          assert.match(text(view.container), /Quitação registrada/);
+          const cardLinks = statementLinks(view.container);
+          hrefs = [...modalLinks, ...cardLinks];
+          for (const href of hrefs.length ? hrefs : [EXTRATO]) {
+            assert.ok(href);
+            entryQueries = [];
+            await openFinance(href, (finance) => {
+              const content = text(finance);
+              assert.equal(!/Acesso não (permitido|autorizado)/.test(content), allowed, "acesso pelo endereço do extrato");
+              if (allowed) {
+                assert.ok(elements(finance, (el) => el.getAttribute("data-aparencia") === appearance).length);
+                assert.ok(entryQueries.some((query) => query.get("account_id") === ACCOUNT));
+              }
+            });
+          }
+          assert.deepEqual({ janela: modalLinks, cartão: cardLinks }, allowed ? { janela: [EXTRATO], cartão: [EXTRATO] } : { janela: [], cartão: [] });
+        } finally {
+          await view.unmount();
+        }
+      });
+    }
+  }
+});
+
+test("Nota 1: B abre a conta do pagamento fora da primeira página e avisa se ela não existir", async (t) => {
+  for (const location of ["later-page", "missing"] as const) {
+    await t.test(location, async () => {
+      const view = await settleFromPanel([...PERMISSIONS, READ_ENTRIES, READ_ACCOUNTS], undefined, undefined, { appearance: "B", accountLocation: location });
+      try {
+        const href = links(dialog(view.container)!, /Ver no extrato/)[0]?.getAttribute("href");
+        assert.equal(href, EXTRATO);
+        await openFinance(href!, (finance) => {
+          const queried = entryQueries.map((query) => query.get("account_id"));
+          assert.deepEqual([...new Set(queried)], location === "later-page" ? [ACCOUNT] : [], "contas consultadas no extrato");
+          assert.ok(calls.includes("GET /financial-accounts/" + ACCOUNT), "consulta pontual da conta pedida");
+          if (location === "missing") assert.match(text(finance), /Conta não encontrada/);
+          else {
+            assert.match(text(finance), /Conta do pátio/);
+            assert.match(text(finance), /Pagamento do pátio/);
+          }
+        });
+      } finally {
+        await view.unmount();
+      }
+    });
+  }
 });

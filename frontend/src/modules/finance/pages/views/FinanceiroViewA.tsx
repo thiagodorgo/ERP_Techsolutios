@@ -6,6 +6,7 @@ import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { canOpenFinanceStatement } from "../financeiro.access";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { AccountCard } from "../../accounts/components/AccountCard";
 import type { FinancialAccount, FinancialAccountBalance } from "../../accounts/financial-accounts.types";
@@ -671,14 +672,16 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       );
     }
     counter = plural(model.entries.items.length, "lançamento", "lançamentos");
-    if (state.tab === "ext" && !access.readAccounts) {
+    if (state.tab === "ext" && !canOpenFinanceStatement("A", access)) {
       // E2/R10: sem `financial_accounts:read` a aba das contas é ACESSO NÃO PERMITIDO, nunca um vazio de cadastro.
       body = (
         <StatePanel
           tone="forbidden"
           embedded
           title="Acesso não permitido"
-          detail="Seu perfil não inclui as contas desta organização. Para mais acesso, fale com o administrador da organização."
+          detail={access.readAccounts
+            ? "Seu perfil não inclui os lançamentos desta organização. Para mais acesso, fale com o administrador da organização."
+            : "Seu perfil não inclui as contas desta organização. Para mais acesso, fale com o administrador da organização."}
         />
       );
       counter = "";

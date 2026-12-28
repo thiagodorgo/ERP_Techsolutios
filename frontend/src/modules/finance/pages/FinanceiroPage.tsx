@@ -24,6 +24,7 @@ import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 import { useFinancialTitles, useTitleClassificationOptions } from "../titles/useFinancialTitles";
+import { canOpenFinanceStatement, financeReadAccess } from "./financeiro.access";
 import { classificationKind, entriesFiltersFor, financeStateSearch, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
 import { AGGREGATE_KEYS, FinanceiroViewA, type FinanceiroEntryMessage, type FinanceiroViewModel } from "./views/FinanceiroViewA";
 import { FinanceiroViewB } from "./views/FinanceiroViewB";
@@ -63,9 +64,7 @@ export function FinanceiroPage() {
   const state = readFinanceState(location.search);
 
   const access = {
-    readEntries: can("financial_entries:read"),
-    readTitles: can("financial_titles:read"),
-    readAccounts: can("financial_accounts:read"),
+    ...financeReadAccess(can),
     pay: can("financial_entries:create"),
     createEntry: can("financial_entries:create"),
     reconcile: can("financial_entries:update"),
@@ -82,7 +81,11 @@ export function FinanceiroPage() {
   };
 
   const summary = useFinancialSummary();
-  const accounts = useFinancialAccounts({ enabled: access.readAccounts });
+  const canOpenStatement = canOpenFinanceStatement(appearance, access);
+  const accounts = useFinancialAccounts({
+    enabled: access.readAccounts,
+    focusAccountId: appearance === "B" && canOpenStatement ? state.accountId : null,
+  });
   // B-LEG-M04-10 — `?filtro=titulo:<UUID>` (o recebimento da quitação do pátio): a lista da aba lê também esse título.
   const focusTitleId = focusedTitleId(state);
   // B-LEG-M12-08bc — o filtro de classificação vai ao servidor; histórico bancário e endereço inválido não filtram nada.
@@ -106,8 +109,7 @@ export function FinanceiroPage() {
   const historyCategories = useFinancialCategories({ enabled: can("financial_entries:create") });
   const effectiveAccountId = useMemo(() => {
     if (appearance !== "B") return state.accountId;
-    const requested = accounts.items.find((account) => account.id === state.accountId);
-    return requested?.id ?? accounts.items.find((account) => account.active)?.id ?? null;
+    return state.accountId ?? accounts.items.find((account) => account.active)?.id ?? null;
   }, [appearance, state.accountId, accounts.items]);
   // Na B, a tela abre no extrato da conta (referência `novoEstado`); uma aba pedida na URL continua valendo.
   // O link do cadastro não traz aba: com filtro de classificação, abre nos títulos, onde ele vale.
@@ -116,13 +118,15 @@ export function FinanceiroPage() {
     () => (appearance === "B" ? { ...state, accountId: effectiveAccountId, tab: hasRequestedTab ? state.tab : ("ext" as const) } : state),
     [appearance, state, effectiveAccountId, hasRequestedTab],
   );
-  const accountScopedReady = appearance !== "B" || Boolean(effectiveAccountId) || (!accounts.loading && accounts.items.length === 0);
+  const accountScopedReady = appearance !== "B" || (effectiveAccountId
+    ? accounts.items.some((account) => account.id === effectiveAccountId)
+    : !accounts.loading && accounts.items.length === 0);
   const filters = useMemo(() => entriesFiltersFor(viewState), [viewState]);
-  const entries = useFinancialEntries(filters, { enabled: access.readEntries && accountScopedReady });
+  const entries = useFinancialEntries(filters, { enabled: access.readEntries && accountScopedReady && (viewState.tab !== "ext" || canOpenStatement) });
   const { policy, refresh: refreshPolicy } = useReconciliationPolicy({ enabled: access.readEntries });
 
   useEffect(() => {
-    if (appearance !== "B" || accounts.loading || !effectiveAccountId || state.accountId === effectiveAccountId) return;
+    if (appearance !== "B" || accounts.loading || !effectiveAccountId || state.accountId) return;
     navigate({ search: financeStateSearch(viewState) }, { replace: true });
   }, [appearance, accounts.loading, effectiveAccountId, navigate, state.accountId, viewState]);
 
