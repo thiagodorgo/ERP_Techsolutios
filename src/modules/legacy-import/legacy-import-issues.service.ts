@@ -5,6 +5,7 @@ import type { LegacyImportIssue, Prisma } from "@prisma/client";
 import { resolveReadableBranchResourceScope, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import { resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { isPayoutPlatformIdentity } from "../payouts/payout-platform-identity.js";
 import type {
   LegacyImportIssueListFilters,
   LegacyImportIssueRepository,
@@ -19,7 +20,7 @@ import type {
 } from "./legacy-import-issues.types.js";
 import type { LegacyImportCounters } from "./legacy-import.types.js";
 
-// B-LEG-M05-05 F2a (EM-1130): a chave entra no catálogo na F3; até lá nenhum ator a tem e o portão fica fechado.
+// B-LEG-M05-05 F3: a autorização acompanha o ator. O repositório decide pelo código da pendência na transação.
 const PAYOUTS_RECONCILE_PERMISSION = "payouts:reconcile";
 
 export type LegacyRowClassificationInput = {
@@ -86,7 +87,8 @@ export class LegacyImportIssuesService {
         ...input,
         resolutionNote: input.resolutionNote.trim(),
         actorUserId: actor.userId,
-        canReconcilePayouts: actor.permissions.includes(PAYOUTS_RECONCILE_PERMISSION as never),
+        canReconcilePayouts: actor.permissions.includes(PAYOUTS_RECONCILE_PERMISSION)
+          && !isPayoutPlatformIdentity(actor.roles),
       }, scope);
       return toLegacyImportIssueDto(resolved);
     } catch (error) {
