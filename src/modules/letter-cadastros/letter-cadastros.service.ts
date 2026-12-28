@@ -41,8 +41,8 @@ export class LetterCadastrosService {
     return { ...reach, includesGlobal: true };
   }
 
-  private async filter(actor: LetterActor) {
-    const reach = await this.readable(actor, await this.scope(actor));
+  private async filter(actor: LetterActor, scope?: EffectiveUserAccessScope) {
+    const reach = await this.readable(actor, scope ?? await this.scope(actor));
     return reach.organizationWide ? undefined : { branchIds: [...reach.branchIds], includesGlobal: reach.includesGlobal };
   }
 
@@ -50,9 +50,24 @@ export class LetterCadastrosService {
     if (!canWriteBranchResource(scope, branchId)) throw this.notFound(); // segrecorte:n7:global predicate
   }
 
+  private async scopedAuctioneerList(actor: LetterActor) {
+    const scope = await this.scope(actor);
+    const filter = await this.filter(actor, scope);
+    const auctioneers = await this.repository.listAuctioneers(actor.tenantId, filter); // segrecorte:n7:listAuctioneers predicate
+    return { auctioneers, scope };
+  }
+
   async listAuctioneers(actor: LetterActor) {
-    const filter = await this.filter(actor);
-    return this.repository.listAuctioneers(actor.tenantId, filter); // segrecorte:n7:listAuctioneers predicate
+    const { auctioneers } = await this.scopedAuctioneerList(actor);
+    return auctioneers;
+  }
+
+  async listAuctioneersWithEditAccess(actor: LetterActor) {
+    const { auctioneers, scope } = await this.scopedAuctioneerList(actor);
+    return auctioneers.map((auctioneer) => ({
+      auctioneer,
+      canWrite: canWriteBranchResource(scope, auctioneer.branchId),
+    }));
   }
 
   async createAuctioneer(actor: LetterActor, b: Raw) {
