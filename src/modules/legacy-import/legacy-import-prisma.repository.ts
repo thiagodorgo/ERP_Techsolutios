@@ -3,7 +3,7 @@ import { isLegacyCardRedaction, sanitizeLegacyCardRow } from "./card-sanitizer.j
 import { M03_KEY_COLUMNS, type M03SourceTable } from "./importers/m03.js";
 import { assertM03RecordImage, completeM03Record } from "./importers/m03-physical-record.js";
 import {
-  m03Cursor, resolveM03Tariff, type M03ArchiveCheckpoint, type M03ArchiveInput, type M03WorkCheckpoint, type M03WorkInput,
+  assertM03TariffSnapshot, m03Cursor, resolveM03Tariff, type M03ArchiveCheckpoint, type M03ArchiveInput, type M03WorkCheckpoint, type M03WorkInput,
 } from "./importers/m03.import.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
 import { parsePriceTableCreation } from "../price-tables/price-table.validators.js";
@@ -249,13 +249,13 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     });
   }
 
-  acquireLeaseForBatch(tenantId: string, batchId: string): Promise<LegacyImportLeaseIdentity> {
+  acquireLeaseForBatch(tenantId: string, batchId: string, tariffIdentity?: string | null): Promise<LegacyImportLeaseIdentity> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
       const lease = await acquireLeaseOnTx(tx, tenantId, batchId);
       // D2 — marca `running` NESTA transação de retomada (M-01 mira esta atualização, não a do commitTable).
-      await tx.legacyImportBatch.update({
+      const resumed = await tx.legacyImportBatch.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },
         data: {
           state: "running",
@@ -263,6 +263,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           finished_at: null,
         },
       });
+      // Se o checkpoint avançou após a leitura do runner, reverta também a aquisição da lease.
+      if (tariffIdentity !== undefined) assertM03TariffSnapshot(resumed.checkpoint, tariffIdentity);
       return lease;
     });
   }

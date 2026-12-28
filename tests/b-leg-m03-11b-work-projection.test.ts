@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import type { LegacyImportBatch } from "@prisma/client";
 
 import { composeM03Archive, composeM03CatalogWork, type M03ArchiveSource } from "../src/modules/legacy-import/importers/m03.import.js";
 import * as tariffWork from "../src/modules/legacy-import/importers/m03.import.js";
 import * as m03 from "../src/modules/legacy-import/importers/m03.js";
+import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
+import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
+import type { LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 
 const open = { periodState: "open", issues: [] } as const;
 const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m03.csv", import.meta.url), "utf8")
@@ -215,4 +219,178 @@ test("T-11B-02B J1-11B-TAR-2 exige preço vigente de todos os tipos mapeados em 
   const differentPeriod = new Map<string, { scope: "PUBLIC_AGREEMENT"; validFrom: string; approvalRef: string }>(evidence);
   differentPeriod.set('["1","4"]', { ...approvedPeriod, validFrom: "2026-05-01" });
   assert.deepEqual(holdFields(planSectorPrices(complete, yards, differentPeriod, sameCategory)), Array(4).fill("branchId"));
+});
+
+function tariffResumeInput() {
+  const columns = compileLegacyColumnPlan(readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m14.csv", import.meta.url), "utf8")
+    .trim().split(/\r?\n/).slice(1).map((line) => {
+      const fields = line.split(";");
+      return { itemId: fields[0]!, description: fields[3]!, usage: fields[5]! };
+    }));
+  const tables = [...new Set(columns.map(({ table }) => table))].map((name) => ({ name, keyColumns: [], rows: [] }));
+  const patios = [tariffYard("50", "5"), tariffYard("60", "6")];
+  return {
+    tenantId: "285a9076-88bf-48c5-9716-a41fd4767797", sourceSystem: "patio_legacy", sourceSnapshot: "tariff-resume",
+    extractorVersion: "test", transformerVersion: "test", dictionaryVersion: "test", scope: "archive",
+    columns, tables, manifest: Object.fromEntries(tables.map(({ name }) => [name, 0])),
+    sourceOrganizationMapVersion: "test", sourceOrganizationMap: { "1": tariffBranch },
+    branchProjection: { sectorRows: [], uopRows: [] },
+    m03Projection: {
+      inventory, rows: {
+        itens_planilha: [{ it_id: "007", it_descricao: "Apoio", it_apagado: "N" }],
+        itens_planilha_setor: [sectorPrice("1", "5"), sectorPrice("2", "6")],
+      },
+      catalogCriteria: new Map<string, tariffWork.M03CatalogCriteria>([["007", {
+        category: "Apoio", serviceType: "outro", pricingMode: "on_estimate", isVehicleService: false,
+      }]]),
+      manifest: Object.fromEntries(m03.M03_ARCHIVE_FINANCIAL_SOURCES.map((table) => [
+        table, table === "itens_planilha_setor" ? 2 : Number(table === "itens_planilha"),
+      ])) as M03ArchiveSource["manifest"],
+      tariffCriteria: {
+        vehicleCategories: new Map<string, string>(categories),
+        evidence: new Map<string, tariffWork.M03TariffEvidence>(evidenceFor("1", "2")),
+        yardSnapshot: { declaredRows: patios.length, rows: patios },
+      },
+    },
+  } satisfies RunLegacyImportInput;
+}
+
+function tariffResumeHarness(input: ReturnType<typeof tariffResumeInput>, stopAfterFirstTariff = false) {
+  const writes: string[] = [];
+  const results: [string, ReturnType<typeof tariffWork.resolveM03Tariff>][] = [];
+  const interruption = new Error("interrupção sintética após a primeira tarifa");
+  let batch: LegacyImportBatch = {
+    id: "tariff-resume", tenant_id: input.tenantId, source_snapshot: input.sourceSnapshot,
+    extractor_version: input.extractorVersion, transformer_version: input.transformerVersion,
+    dictionary_version: input.dictionaryVersion, scope: input.scope, dry_run: false, state: "planned",
+    source_organization_map_version: input.sourceOrganizationMapVersion, target_yard_legacy_id: null,
+    checkpoint: { nextTableIndex: input.tables.length }, rows_read: 0n, rows_written: 0n, rows_held: 0n,
+    rows_skipped_structure_only: 0n, started_at: null, finished_at: null, operator_id: null,
+    created_by: null, updated_by: null, created_at: new Date(0), updated_at: new Date(0),
+  };
+  const yardBranches = new Map(input.m03Projection.tariffCriteria.yardSnapshot.rows.map(({ pa_id }) => [pa_id, tariffBranch]));
+  const save = (operation: string, checkpoint: LegacyImportBatch["checkpoint"]) => {
+    writes.push(operation);
+    batch = { ...batch, checkpoint };
+    return batch;
+  };
+  const repository: LegacyImportRepository = {
+    createBatch: async () => save("createBatch", batch.checkpoint),
+    findBatch: async () => batch,
+    acquireLeaseForBatch: async () => {
+      writes.push("acquireLeaseForBatch");
+      return { batchId: batch.id, ownerToken: "test", generation: 1n };
+    },
+    listTenantBranches: async (_tenantId, ids) => ids.map((id) => ({ id, kind: "FILIAL", status: "active" })),
+    readLegacyImportBranchBinding: async () => null,
+    countOpenBlockingIssues: async () => 0,
+    listRecordMapsBySource: async () => [],
+    listRecordMapsByNormalizedSource: async () => [],
+    putRecordMap: async () => { throw new Error("unexpected putRecordMap"); },
+    persistDictionaryEntry: async () => { throw new Error("unexpected persistDictionaryEntry"); },
+    commitTable: async () => { throw new Error("unexpected commitTable"); },
+    projectBranches: async () => { writes.push("projectBranches"); },
+    projectM03Archive: async (_tenantId, { identity, page, complete }) => {
+      const totals = { read: page.length, written: page.length, held: 0, structureOnly: 0, work: page.length };
+      const last = page.at(-1)!.record;
+      return save("projectM03Archive", { nextTableIndex: input.tables.length, m03: {
+        identity, table: last.sourceTable, lastKey: last.sourceKey, complete, totals, byTable: { [last.sourceTable]: totals },
+      } });
+    },
+    projectM03Work: async (_tenantId, request) => {
+      if (request.phase !== "tariff") {
+        return save("projectM03Work", { ...batch.checkpoint as object, m03Work: {
+          identity: request.identity, lastKey: request.row.record.sourceKey, complete: request.complete,
+          created: 1, reused: 0, held: 0,
+        } });
+      }
+      if (stopAfterFirstTariff && results.length === 1) {
+        stopAfterFirstTariff = false;
+        throw interruption;
+      }
+      const result = tariffWork.resolveM03Tariff(request.row, yardBranches);
+      results.push([request.row.sourceKey, result]);
+      const prior = request.expected ?? { identity: request.catalogIdentity, lastKey: "", created: 0, reused: 0, held: 0, complete: true };
+      const apt = results.filter(([, decision]) => !("field" in decision)).length;
+      return save("projectM03Work", { ...batch.checkpoint as object, m03Work: {
+        ...prior, tariff: {
+          identity: request.identity, lastKey: request.row.record.sourceKey, complete: request.complete,
+          created: Math.min(apt, 1), reused: Math.max(apt - 1, 0), held: results.length - apt,
+        },
+      } });
+    },
+    resumeBatch: async (_tenantId, _batchId, { checkpoint }) => save("resumeBatch", {
+      ...batch.checkpoint as object, ...checkpoint as object,
+    }),
+  };
+  const runner = new LegacyImportBatchRunner(repository);
+  return { runner, results, writes, interruption, checkpoint: () => batch.checkpoint, batchId: batch.id };
+}
+
+test("J1-11B-TAR-2 retomada recusa cada mudança no snapshot antes de gravar", async (t) => {
+  const input = tariffResumeInput();
+  const projection = input.m03Projection;
+  const criteria = projection.tariffCriteria;
+  const withCriteria = (change: Partial<typeof criteria>) => ({ ...projection, tariffCriteria: { ...criteria, ...change } });
+  const withPriceRow = (change: Partial<ReturnType<typeof sectorPrice>>) => ({ ...projection, rows: {
+    ...projection.rows,
+    itens_planilha_setor: [projection.rows.itens_planilha_setor[0]!, { ...projection.rows.itens_planilha_setor[1]!, ...change }],
+  } });
+  const withEvidence = (change: Partial<tariffWork.M03TariffEvidence>) => withCriteria({
+    evidence: new Map(criteria.evidence).set('["1","2"]', { ...approvedPeriod, ...change }),
+  });
+  const changes = {
+    "de-para tipo → categoria": withCriteria({ vehicleCategories: new Map(criteria.vehicleCategories).set('["1","8"]', "TRUCK") }),
+    "lista de tipos exigidos": withCriteria({ vehicleCategories: new Map(criteria.vehicleCategories).set('["1","9"]', "CAR") }),
+    "setores dos pátios": withCriteria({ yardSnapshot: { ...criteria.yardSnapshot, rows: [tariffYard("50", "5"), tariffYard("60", "7")] } }),
+    "setor da linha": withPriceRow({ its_setor: "7" }),
+    "preço": withPriceRow({ its_valor: "20.37" }),
+    "modo": withPriceRow({ its_tipo_cobranca: "Diária" }),
+    "início da vigência": withEvidence({ validFrom: "2026-05-01" }),
+    "fim da vigência": withEvidence({ validTo: "2026-12-31" }),
+    "escopo da vigência": withEvidence({ scope: "PRIVATE_CONTRACT" }),
+    "recibo de vigência": withEvidence({ approvalRef: "synthetic-other-receipt" }),
+    "critérios do catálogo": { ...projection, catalogCriteria: new Map([["007", {
+      ...projection.catalogCriteria.get("007")!, isVehicleService: true,
+    }]]) },
+  };
+  for (const [field, m03Projection] of Object.entries(changes)) {
+    await t.test(field, async () => {
+      const h = tariffResumeHarness(input, true);
+      await assert.rejects(h.runner.run(input), h.interruption);
+      assert.equal(h.results.length, 1);
+      assert.ok("unitPrice" in h.results[0]![1]);
+      const before = structuredClone(h.checkpoint());
+      h.writes.length = 0;
+      await assert.rejects(h.runner.run({ ...input, m03Projection, existingBatchId: h.batchId }), {
+        message: "legacy_m03_tariff_snapshot_mismatch",
+      });
+      assert.deepEqual(h.writes, []);
+      assert.deepEqual(h.checkpoint(), before);
+      assert.equal(h.results.length, 1);
+    });
+  }
+});
+
+test("J1-11B-TAR-2 retomada com snapshot idêntico equivale à carga única em qualquer ordem", async () => {
+  const input = tariffResumeInput();
+  const unique = tariffResumeHarness(input);
+  await unique.runner.run(input);
+  const resumed = tariffResumeHarness(input, true);
+  await assert.rejects(resumed.runner.run(input), resumed.interruption);
+  const { m03Projection: projection } = input;
+  const criteria = projection.tariffCriteria;
+  await resumed.runner.run({ ...input, existingBatchId: resumed.batchId, m03Projection: {
+    ...projection, rows: { ...projection.rows, itens_planilha_setor: [...projection.rows.itens_planilha_setor].reverse() },
+    tariffCriteria: {
+      vehicleCategories: new Map([...criteria.vehicleCategories].reverse()),
+      evidence: new Map([...criteria.evidence].reverse().map(([key, value]) => [key, {
+        approvalRef: value.approvalRef, validFrom: value.validFrom, scope: value.scope,
+      }])),
+      yardSnapshot: { ...criteria.yardSnapshot, rows: [...criteria.yardSnapshot.rows].reverse() },
+    },
+  } });
+  assert.deepEqual(unique.results.map(([key, result]) => [key, "unitPrice" in result && result.unitPrice]), [["1", "19.37"], ["2", "19.37"]]);
+  assert.deepEqual(resumed.results, unique.results);
+  assert.deepEqual(resumed.checkpoint(), unique.checkpoint());
 });

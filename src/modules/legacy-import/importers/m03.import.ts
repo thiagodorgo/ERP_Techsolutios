@@ -81,6 +81,16 @@ export type M03WorkPhaseCheckpoint = {
   readonly complete: boolean;
 };
 
+export function m03WorkCheckpointOf(checkpoint: unknown): M03WorkCheckpoint | null {
+  if (!checkpoint || typeof checkpoint !== "object" || !("m03Work" in checkpoint)) return null;
+  return (checkpoint.m03Work ?? null) as M03WorkCheckpoint | null;
+}
+
+export function assertM03TariffSnapshot(checkpoint: unknown, identity: string | null): void {
+  const saved = m03WorkCheckpointOf(checkpoint)?.tariff;
+  if (saved && saved.identity !== identity) throw new Error("legacy_m03_tariff_snapshot_mismatch");
+}
+
 export type M03WorkInput = Omit<M03ArchiveInput, "page" | "expected"> & {
   readonly archiveIdentity: string;
   readonly expected: M03WorkCheckpoint | null;
@@ -414,14 +424,20 @@ export function composeM03TariffWork(
 ) {
   const branchOf = (company: string | null) =>
     company && Object.hasOwn(companyBranches, company) ? companyBranches[company] ?? null : null;
-  const yards: readonly M03TariffYard[] = patios.flatMap((patio) => {
+  const ordered = <T>(entries: Iterable<readonly [string, T]>) => [...entries]
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  const yards = ordered(patios.flatMap((patio) => {
     if (patio.pa_apagado !== "N") return [];
     const company = m03PositiveId(patio.pa_empresa);
-    return [{ sourceKey: m03PositiveId(patio.pa_id), company, sector: m03PositiveId(patio.pa_setor), branchId: branchOf(company) }];
-  });
+    const yard: M03TariffYard = {
+      sourceKey: m03PositiveId(patio.pa_id), company, sector: m03PositiveId(patio.pa_setor), branchId: branchOf(company),
+    };
+    return [[JSON.stringify([yard.company, yard.sector, yard.sourceKey]), yard] as const];
+  })).map(([, yard]) => yard);
 
+  const vehicleCategories = ordered(criteria?.vehicleCategories ?? []);
   const vehicleTypesByCompanyCategory = new Map<string, Set<string>>();
-  for (const [sourceKey, category] of criteria?.vehicleCategories ?? []) {
+  for (const [sourceKey, category] of vehicleCategories) {
     const [, company, vehicleType] = /^\["([1-9]\d*)","([1-9]\d*)"\]$/.exec(sourceKey) ?? [];
     if (!company || !vehicleType || !isVehicleCategory(category)) continue;
     const key = JSON.stringify([company, category]);
@@ -458,7 +474,18 @@ export function composeM03TariffWork(
   const rows: readonly M03TariffWorkRow[] = candidates.map((row) => ({
     ...row, yards, peers: peersByItem.get(row.itemKey) ?? [], vehicleTypesByCompanyCategory,
   }));
-  return { rows, yards, candidates };
+  const snapshot = {
+    vehicleCategories,
+    vehicleTypesByCompanyCategory: ordered(vehicleTypesByCompanyCategory).map(([key, types]) => [key, [...types].sort()]),
+    yards,
+    prices: [...peersByItem.values()].flat().map(({ sourceKey, company, sector, vehicleType, itemKey, category, branchId, price }) => [
+      sourceKey, company, sector, vehicleType, itemKey, category, branchId, price,
+    ]),
+    evidence: ordered(criteria?.evidence ?? []).map(([key, { scope, validFrom, validTo, approvalRef }]) => [
+      key, scope, validFrom, validTo, approvalRef,
+    ]),
+  };
+  return { rows, snapshot };
 }
 
 export function resolveM03Tariff(

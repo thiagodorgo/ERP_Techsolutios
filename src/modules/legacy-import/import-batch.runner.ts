@@ -5,8 +5,8 @@ import { compileLegacyM08ColumnPlan, LEGACY_M08_TABLES } from "./importers/m08.j
 import { partitionRowsByOrganization } from "./importers/m08.import.js";
 import { createHash } from "node:crypto";
 import {
-  composeM03Archive, composeM03CatalogWork, composeM03TariffWork, m03Cursor, m03SourceKey,
-  type M03ArchiveCheckpoint, type M03ArchiveSource, type M03CatalogCriteria, type M03TariffCriteria, type M03WorkCheckpoint,
+  assertM03TariffSnapshot, composeM03Archive, composeM03CatalogWork, composeM03TariffWork, m03Cursor, m03SourceKey,
+  m03WorkCheckpointOf, type M03ArchiveCheckpoint, type M03ArchiveSource, type M03CatalogCriteria, type M03TariffCriteria,
 } from "./importers/m03.import.js";
 import { M03_ARCHIVE_FINANCIAL_SOURCES } from "./importers/m03.js";
 import { assertM04Manifest } from "./importers/m04.import.js";
@@ -185,6 +185,8 @@ export class LegacyImportBatchRunner {
     assertGeographicProjectionChannel(safeInput);
     if (safeInput.m03Projection && !this.repository.projectM03Archive) throw new Error("legacy_m03_archive_target_missing");
     const m03 = prepareM03(safeInput);
+    const tariffIdentity = m03?.tariffIdentity ?? null;
+    assertM03TariffSnapshot(existing?.checkpoint, tariffIdentity);
     if (m03 && (m03.workRows.length || m03.tariff.rows.length) && !this.repository.projectM03Work) {
       throw new Error("legacy_m03_work_target_missing");
     }
@@ -208,7 +210,7 @@ export class LegacyImportBatchRunner {
     let batch: LegacyImportBatch;
     let lease: LegacyImportLeaseIdentity | undefined;
     if (safeInput.existingBatchId) {
-      lease = await this.acquireLeaseForBatch(safeInput.tenantId, safeInput.existingBatchId);
+      lease = await this.acquireLeaseForBatch(safeInput.tenantId, safeInput.existingBatchId, tariffIdentity);
       // Releia o checkpoint após a lease: outra execução pode ter avançado desde a conferência da identidade.
       batch = await this.requireBatch(safeInput.tenantId, safeInput.existingBatchId);
     } else if (this.repository.createBatchAndAcquireLease) {
@@ -229,6 +231,7 @@ export class LegacyImportBatchRunner {
 
     let finished: LegacyImportBatch;
     try {
+      assertM03TariffSnapshot(batch.checkpoint, tariffIdentity);
       const checkpoint = checkpointIndex(batch.checkpoint);
       const presentations = safeInput.tables.findIndex(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
       const saved = checkpointFields(batch.checkpoint).m05PresentationDigest;
@@ -361,7 +364,6 @@ export class LegacyImportBatchRunner {
       if (m03) {
         let work = m03WorkCheckpointOf(batch.checkpoint);
         const tariff = work?.tariff;
-        if (tariff && tariff.identity !== m03.tariffIdentity) throw new Error("legacy_m03_tariff_snapshot_mismatch");
         const lastTariff = tariff ? m03.tariff.rows.findIndex(({ record }) => record.sourceKey === tariff.lastKey) : -1;
         if (tariff && lastTariff < 0) throw new Error("legacy_m03_tariff_cursor_missing");
         for (let index = lastTariff + 1; index < m03.tariff.rows.length && !work?.tariff?.complete; index++) {
@@ -822,11 +824,12 @@ export class LegacyImportBatchRunner {
   private async acquireLeaseForBatch(
     tenantId: string,
     batchId: string,
+    tariffIdentity?: string | null,
   ): Promise<LegacyImportLeaseIdentity | undefined> {
     // Sem suporte a lease no repositório, a carga segue o caminho legado (sem fence). Isso preserva
     // os testes unitários com repositórios-mock e os cenários de replay idempotente pré-existentes.
     if (!this.repository.acquireLeaseForBatch) return undefined;
-    return this.repository.acquireLeaseForBatch(tenantId, batchId);
+    return this.repository.acquireLeaseForBatch(tenantId, batchId, tariffIdentity);
   }
 
   private async heartbeatLease(tenantId: string, lease: LegacyImportLeaseIdentity): Promise<void> {
@@ -1064,10 +1067,6 @@ function m03CheckpointOf(checkpoint: unknown): M03ArchiveCheckpoint | null {
   return checkpoint.m03 as M03ArchiveCheckpoint;
 }
 
-function m03WorkCheckpointOf(checkpoint: unknown): M03WorkCheckpoint | null {
-  return (checkpointFields(checkpoint).m03Work ?? null) as M03WorkCheckpoint | null;
-}
-
 function prepareM03(input: RunLegacyImportInput) {
   const projection = input.m03Projection;
   if (!projection) return null;
@@ -1117,12 +1116,8 @@ function prepareM03(input: RunLegacyImportInput) {
     ?? (yardSnapshot && yardSnapshot.declaredRows === yardSnapshot.rows.length ? yardSnapshot.rows : []);
   const tariff = composeM03TariffWork(rows, patios, input.sourceOrganizationMap ?? {}, projection.tariffCriteria);
   const tariffIdentity = createHash("sha256").update(JSON.stringify({
-    archive: identity,
-    yards: tariff.yards,
-    candidates: tariff.candidates.map(({ sourceKey, category, branchId, price }) => [
-      sourceKey, category, branchId, price,
-    ]),
-    evidence: [...(projection.tariffCriteria?.evidence ?? [])].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+    catalog: workIdentity,
+    ...tariff.snapshot,
   }), "utf8").digest("hex");
   return { rows, identity, includesCoreRow, workRows, workIdentity, tariff, tariffIdentity };
 }
