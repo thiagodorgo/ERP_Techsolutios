@@ -28,6 +28,7 @@ class WorkOrderApiEndpoints {
   const WorkOrderApiEndpoints._();
 
   static const workOrders = '/api/v1/work-orders';
+  static const fieldVehicleResolveQr = '$workOrders/field-vehicle/resolve-qr';
   static const mobileFieldAssignments = '/api/v1/mobile/field-assignments';
   static const mobileWorkOrderSync = '/api/v1/mobile/sync/work-order-actions';
 
