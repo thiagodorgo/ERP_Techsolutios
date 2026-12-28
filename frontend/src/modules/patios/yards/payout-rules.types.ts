@@ -1,4 +1,4 @@
-// B-LEG-M05-10 (F3, parte 1) — repasse do pátio: o que a tela conhece de `src/modules/payouts/payout.dto.ts`.
+// B-LEG-M05-10 (F3) — repasse do pátio: o que a tela conhece de `src/modules/payouts/payout.dto.ts`.
 // A conta de repasse nunca vem do servidor; só se ela já foi conferida.
 
 export type PayoutRecipientStatus = "PENDING_ACCOUNT" | "ACTIVE" | "INACTIVE";
@@ -21,6 +21,14 @@ export type PayoutRule = {
   readonly share: PayoutRuleShare;
   readonly version: number | null;
   readonly effectiveFrom: string | null;
+};
+
+/** Regra trazida do sistema antigo, sem vigência: só vale depois de confirmada. */
+export type PendingPayoutRule = PayoutRule & {
+  /** Vale para um item da tabela de preço, e não para o pátio inteiro. */
+  readonly forItem: boolean;
+  /** Já há regra em vigor no mesmo alcance: esta ficou para trás e nunca mais entra em vigor. */
+  readonly obsolete: boolean;
 };
 
 export type PayoutRecipientCreatePayload = {
