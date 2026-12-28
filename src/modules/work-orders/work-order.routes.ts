@@ -1,21 +1,26 @@
 import type { Readable } from "node:stream";
 
 import { Router, type Response } from "express";
+import { env } from "../../config/env.js";
+import { AUTHORITY_PHOTO_UUID } from "../authority/authority-mobile-removal-photo.js";
+import { sendAuthorityRemovalPhotos } from "../authority/authority-removal-photo-read.js";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
 import { ApprovalController } from "./approval.controller.js";
 import { WorkOrderController, type WorkOrderServiceResolver } from "./work-order.controller.js";
-import { createFieldVehicleQrHandler } from "./work-order-field-qr.js";
+import { canReadAssignedFieldOrder, createFieldVehicleQrHandler } from "./work-order-field-qr.js";
 import { createDefaultWorkOrderService } from "./work-order.service.js";
 import type { UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import { WorkOrderAttachmentController } from "./work-order-attachment.controller.js";
 import { createDefaultWorkOrderAttachmentService } from "./work-order-attachment.service.js";
 import { WorkOrderEvidenceController } from "./work-order-evidence.controller.js";
 import { createDefaultWorkOrderEvidenceService } from "./work-order-evidence.service.js";
+import { WorkOrderError } from "./work-order.types.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -125,6 +130,42 @@ export function createWorkOrderRouter(
     "/work-orders/field-vehicle/resolve-qr",
     createFieldVehicleQrHandler(resolveService, WORK_ORDER_PERMISSIONS.read),
   );
+
+  const readFieldPhotos = handleAsyncRoute(async (request, response) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    if (!request.actor) {
+      throw new CoreSaasError(401, "UNAUTHORIZED", "authentication_required", "Authentication required.");
+    }
+
+    const actor = request.tenantContext;
+    const { workOrderId, photoRef } = request.params;
+    if (!canReadAssignedFieldOrder(actor, WORK_ORDER_PERMISSIONS.read)
+      || typeof workOrderId !== "string" || !AUTHORITY_PHOTO_UUID.test(workOrderId)
+      || (photoRef !== undefined && (typeof photoRef !== "string" || !AUTHORITY_PHOTO_UUID.test(photoRef)))) {
+      await sendAuthorityRemovalPhotos(response, request.actor.tenantId, undefined);
+      return;
+    }
+
+    if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+      response.status(503).json({ error: { code: "SERVICE_UNAVAILABLE" } });
+      return;
+    }
+
+    const normalizedPhotoRef = photoRef?.toLowerCase();
+    try {
+      const service = await resolveService();
+      const photos = await service.readAssignedAuthorityRemovalPhotos(actor, workOrderId.toLowerCase(), normalizedPhotoRef);
+      await sendAuthorityRemovalPhotos(response, actor.tenantId, photos, normalizedPhotoRef);
+    } catch (error) {
+      if (error instanceof WorkOrderError && error.code === "WORK_ORDER_NOT_FOUND") {
+        await sendAuthorityRemovalPhotos(response, actor.tenantId, undefined);
+        return;
+      }
+      throw error;
+    }
+  });
+  router.get("/work-orders/:workOrderId/authority-removal-photos", readFieldPhotos);
+  router.get("/work-orders/:workOrderId/authority-removal-photos/:photoRef", readFieldPhotos);
 
   // B-REQUISITOS-DE-CRIACAO — quem cria a OS e quem aprova o orçamento (que também a cria) escolhem o pátio.
   router.get(
