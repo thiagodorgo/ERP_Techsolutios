@@ -342,7 +342,7 @@ void main() {
       destinos,
       containsAll([
         '/authority/request-removal',
-        '/authority/my-requests',
+        '/authority',
         '/authority/profile',
       ]),
     );

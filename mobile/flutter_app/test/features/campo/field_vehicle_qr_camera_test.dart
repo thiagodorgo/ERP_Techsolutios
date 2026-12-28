@@ -176,7 +176,7 @@ BootstrapSession _sessao({
   Set<String> chaves = const {
     'work_orders:read',
     'mobile:tow:access',
-    'expense_report:create',
+    'expense_report:read_own',
   },
 }) => BootstrapSession(
   activeTenant: const TenantContext(
@@ -386,10 +386,10 @@ void main() {
   final semAcesso = <String, BootstrapSession>{
     'papel de escritório': _sessao(papel: 'manager'),
     'sem ler OS': _sessao(
-      chaves: const {'mobile:tow:access', 'expense_report:create'},
+      chaves: const {'mobile:tow:access', 'expense_report:read_own'},
     ),
     'sem acesso ao guincho': _sessao(
-      chaves: const {'work_orders:read', 'expense_report:create'},
+      chaves: const {'work_orders:read', 'expense_report:read_own'},
     ),
   };
   semAcesso.forEach((caso, sessao) {
