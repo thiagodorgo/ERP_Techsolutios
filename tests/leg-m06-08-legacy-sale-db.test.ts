@@ -2,6 +2,7 @@ import "./fixtures/legacy-m01/prisma-mode.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { seedAuctionReleaseTermData } from "./helpers/auction-release-term-fixture.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test, { after, before, type TestContext } from "node:test";
@@ -58,7 +59,9 @@ async function fixture(t: TestContext, rows: Record<string, unknown>[] = [{}]) {
   t.after(async () => {
     await db.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+      await tx.tenant.update({ where: { id: tenantId }, data: { legal_party_id: null } });
       for (const table of [
+        "impound_process_documents", "auction_edict_official_auctioneers", "official_auctioneers", "auction_edicts",
         "auction_pickups", "auction_pickup_authorizations", "process_exits", "process_party_roles",
         "parties", "legacy_billed_period_checks", "daily_accrual_runs", "legacy_import_issues",
         "legacy_record_maps", "historical_records", "legacy_import_tenant_leases", "legacy_import_batches",
@@ -275,6 +278,7 @@ test("leiloado: so o arrematante retira", async (t) => {
   await assert.rejects(auctions.authorizePickup(actor(fx.userId), process.id, body), { statusCode: 403, reason: "self_pickup_forbidden" });
   await auctions.authorizePickup(await operator(), process.id, body);
   await assert.rejects(auctions.recordPickup(actor(fx.userId), process.id), { statusCode: 403, reason: "self_pickup_forbidden" });
+  await seedAuctionReleaseTermData(db, fx.tenantId, process.id, fx.userId);
   assert.equal((await auctions.recordPickup(await operator(), process.id)).created, true);
   const exit = await db.processExit.findFirstOrThrow({ where: fx.where });
   assert.deepEqual([exit.kind, exit.destination_type], ["AUCTION_PICKUP", "AUCTION_WINNER"]);

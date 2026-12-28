@@ -12,11 +12,10 @@ import { toPresentationActs } from "./impound.presentation.dto.js";
 import { entryCorrectedNotice } from "./impound-billing-entry.js";
 import { snapshotExitInspection, type ImpoundDocumentRepository } from "./impound.document.repository.js";
 import { buildAuctionCommitmentSnapshot, buildAuctionReleaseSnapshot } from "./impound.document-auction-term.js";
-import { ImpoundDocumentError } from "./impound.document.types.js";
+import { AUCTION_RELEASE_TERM_TITLE, ImpoundDocumentError, assertSafeDocumentPayload } from "./impound.document.types.js";
 import type {
   AuctionDocumentSubject,
   AuctionReleaseAct,
-  AuctionTermDocumentType,
   AuctionTermIssuerDayData,
   CreateDocumentActAuditInput,
   CreateDocumentPrintInput,
@@ -215,7 +214,7 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     return rows.map(mapDocument);
   }
 
-  async createDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument> {
+  async createDocument(input: CreateImpoundDocumentInput, issuedAt = new Date()): Promise<ImpoundProcessDocument> {
     const created = await this.client.impoundProcessDocument.create({
       data: {
         tenant_id: input.tenantId,
@@ -227,7 +226,7 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
         reason: null,
         payload: input.payload as Prisma.InputJsonValue,
         issued_by: input.issuedBy ?? null,
-        issued_at: new Date(),
+        issued_at: issuedAt,
       },
     });
     return mapDocument(created);
@@ -322,7 +321,7 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
   // CNPJ da pessoa jurídica da organização (matriz, decisão do dono decisoes-dono.md:594-597), endereço/telefone/
   // e-mail/logo da filial do pátio (ausente → o próprio pátio), fuso do PÁTIO (Yard.timezone — a data/hora do
   // papel são as do lugar do ato; o motor de diárias lê do mesmo campo).
-  async resolveAuctionTermSnapshot(tenantId: string, processId: string, documentType: AuctionTermDocumentType, issuedAt: Date): Promise<DocumentPayload> {
+  private async readAuctionTermDayContext(tenantId: string, processId: string) {
     const process = await this.client.impoundProcess.findFirst({
       where: { tenant_id: tenantId, id: processId },
       select: {
@@ -340,26 +339,53 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
           select: { branch_id: true, timezone: true, street: true, address_number: true, address_complement: true, address_neighborhood: true, address_city: true, address_state: true },
         })
       : null;
-    const issuer = await this.resolveAuctionTermIssuer(tenantId, yard, process.yard_id);
-    if (documentType === "AUCTION_COMMITMENT_TERM") {
-      const sale = await this.findEffectiveSaleSubject(tenantId, processId);
-      if (!sale) {
-        throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "auction_not_sold", "Auction commitment term requires an effective sold round for this custody process.");
-      }
-      const signer = await this.resolveCommitmentSigner(tenantId, processId, sale.roundNumber);
-      return buildAuctionCommitmentSnapshot({
-        issuer,
-        // O compromisso é assinado pelo próprio arrematante; não há fonte de procurador no ato de venda.
-        byProxy: false,
-        signer,
-        vehicle: { brand: process.vehicle_brand, model: process.vehicle_model, plate: process.vehicle_plate },
-        yard: { city: yard?.address_city ?? null, state: yard?.address_state ?? null },
-      }, issuedAt);
+    const issuer = await this.resolveAuctionTermIssuer(tenantId, yard);
+    return { process, yard, issuer };
+  }
+
+  async resolveAuctionTermSnapshot(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload> {
+    const { process, yard, issuer } = await this.readAuctionTermDayContext(tenantId, processId);
+    const sale = await this.findEffectiveSaleSubject(tenantId, processId);
+    if (!sale) {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "auction_not_sold", "Auction commitment term requires an effective sold round for this custody process.");
     }
-    const act = await this.findAuctionReleaseAct(tenantId, processId);
-    if (!act) {
-      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "pickup_not_recorded", "Auction release term requires the recorded physical pickup act for this custody process.");
-    }
+    const signer = await this.resolveCommitmentSigner(tenantId, processId, sale.roundNumber);
+    return buildAuctionCommitmentSnapshot({
+      issuer,
+      byProxy: false,
+      signer,
+      vehicle: { brand: process.vehicle_brand, model: process.vehicle_model, plate: process.vehicle_plate },
+      yard: { city: yard?.address_city ?? null, state: yard?.address_state ?? null },
+    }, issuedAt);
+  }
+
+  // O chamador já gravou a retirada e mantém o lock do processo na transação.
+  async createAuctionReleaseTermAtPickup(tenantId: string, processId: string, actorId: string, act: AuctionReleaseAct): Promise<void> {
+    const snapshot = await this.buildReleaseSnapshotAtPickup(tenantId, processId, act);
+    const document = await this.createDocument({
+      tenantId,
+      processId,
+      documentType: "AUCTION_RELEASE_TERM",
+      title: AUCTION_RELEASE_TERM_TITLE,
+      payload: assertSafeDocumentPayload({
+        roundNumber: act.roundNumber,
+        sourceAct: { kind: "AUCTION_PICKUP", id: act.pickupId },
+        snapshot,
+      }),
+      issuedBy: actorId,
+    }, act.pickedUpAt);
+    await this.createActAuditLog({
+      tenantId,
+      actorUserId: actorId,
+      action: "impound.document.auction_release_term.created",
+      entity: "impound_process_document",
+      entityId: document.documentId,
+      metadata: { processId, pickupId: act.pickupId },
+    });
+  }
+
+  private async buildReleaseSnapshotAtPickup(tenantId: string, processId: string, act: AuctionReleaseAct): Promise<DocumentPayload> {
+    const { process, yard, issuer } = await this.readAuctionTermDayContext(tenantId, processId);
     const authorization = await this.client.auctionPickupAuthorization.findFirst({
       where: { tenant_id: tenantId, process_id: processId, id: act.authorizationId },
       select: { transport_snapshot: true, party_snapshot: true },
@@ -411,9 +437,7 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
   private async resolveAuctionTermIssuer(
     tenantId: string,
     yard: { branch_id: string | null; timezone: string; street: string | null; address_number: string | null; address_neighborhood: string | null; address_city: string | null; address_state: string | null } | null,
-    yardId: string | null,
   ): Promise<AuctionTermIssuerDayData> {
-    void yardId;
     const tenant = await this.client.tenant.findFirst({
       where: { id: tenantId },
       select: { legal_party: { select: { display_name: true, document_key: true } } },
@@ -442,14 +466,24 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     };
   }
 
-  // Assinante do compromisso: o arrematante vinculado por autorização de retirada da MESMA rodada (pessoa viva
-  // do dia da emissão + contato vigente). Sem vínculo, resta o arrematante registrado na rodada (nome/documento);
-  // o endereço ausente entra na lista de recusa do builder — nunca branco.
+  // Assinante do compromisso: arrematante da mesma rodada, com o contato vigente no dia da emissão.
   private async resolveCommitmentSigner(tenantId: string, processId: string, roundNumber: number) {
     const winnerPartyId = await this.findCommitmentWinnerParty(tenantId, processId, roundNumber);
-    if (winnerPartyId) {
+    const sold = winnerPartyId ? undefined : await this.client.auctionAttempt.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, outcome: "SOLD", round_number: roundNumber },
+      select: { sale_winner: { select: { name: true, document_type: true, document_number: true } } },
+    });
+    const soldWinner = sold?.sale_winner;
+    const documentType = soldWinner?.document_type;
+    // O compromisso pode anteceder a autorização. Nesse caso, só um documento nacional da venda
+    // identifica o cadastro para o endereço; a identificação estrangeira exigiria também o país.
+    const identity = winnerPartyId ? { id: winnerPartyId }
+      : soldWinner && (documentType === "CPF" || documentType === "CNPJ")
+        ? { document_type: documentType, document_key: soldWinner.document_number.replace(/\D/g, ""), canonical_party_id: null, identity_confidence: "CONFIRMED" }
+        : undefined;
+    if (identity) {
       const party = await this.client.party.findFirst({
-        where: { tenant_id: tenantId, id: winnerPartyId },
+        where: { tenant_id: tenantId, ...identity },
         select: {
           display_name: true, document_key: true,
           contacts: { where: { is_current: true }, select: { street: true, number: true, complement: true, neighborhood: true, city: true, state: true } },
@@ -469,13 +503,9 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
         };
       }
     }
-    const sold = await this.client.auctionAttempt.findFirst({
-      where: { tenant_id: tenantId, process_id: processId, outcome: "SOLD", round_number: roundNumber },
-      select: { sale_winner: { select: { name: true, document_number: true } } },
-    });
     return {
-      name: sold?.sale_winner?.name ?? null,
-      document: sold?.sale_winner?.document_number ?? null,
+      name: soldWinner?.name ?? null,
+      document: soldWinner?.document_number ?? null,
       street: null, number: null, complement: null, district: null, city: null, state: null,
     };
   }
@@ -589,8 +619,8 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findAuctionReleaseAct(tenantId, processId));
   }
 
-  resolveAuctionTermSnapshot(tenantId: string, processId: string, documentType: AuctionTermDocumentType, issuedAt: Date): Promise<DocumentPayload> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).resolveAuctionTermSnapshot(tenantId, processId, documentType, issuedAt));
+  resolveAuctionTermSnapshot(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).resolveAuctionTermSnapshot(tenantId, processId, issuedAt));
   }
 }
 
@@ -736,7 +766,7 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
     createActAuditLog: (input) => repo.createActAuditLog(input),
     // B-LEG-M06-06 (06b · retrato) — o retrato é resolvido DENTRO da transação de emissão: as leituras do dia
     // rodam no mesmo executor (RLS fixado, mesmo lock); fora daqui o retrato não vale (mutação MU1).
-    resolveAuctionTermSnapshot: (tenantId, processId, documentType, issuedAt) => repo.resolveAuctionTermSnapshot(tenantId, processId, documentType, issuedAt),
+    resolveAuctionTermSnapshot: (tenantId, processId, issuedAt) => repo.resolveAuctionTermSnapshot(tenantId, processId, issuedAt),
   };
 }
 

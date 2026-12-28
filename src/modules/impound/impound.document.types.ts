@@ -255,11 +255,8 @@ export interface ImpoundDocumentTransaction {
   // vínculo a pessoa (fonte (b)). Falha de qualquer gravação aborta a transação: o conteúdo não sai.
   findCommitmentWinnerParty(tenantId: string, processId: string, soldRound: number): Promise<string | undefined>;
   createActAuditLog(input: CreateDocumentActAuditInput): Promise<void>;
-  // B-LEG-M06-06 (06b · retrato) — o retrato do termo do leilão é resolvido e gravado NA MESMA TRANSAÇÃO do
-  // documento (leitura sob o mesmo lock/RLS; falha de trilha ou de gravação reverte tudo). `issuedAt` ancora o
-  // signedAt do compromisso; o releasedAt da liberação é o instante do ato de retirada, lido pelo resolvedor.
-  // Dado obrigatório do molde ausente → ImpoundDocumentError 409 term_snapshot_incomplete com a lista do que falta.
-  resolveAuctionTermSnapshot(tenantId: string, processId: string, documentType: AuctionTermDocumentType, issuedAt: Date): Promise<DocumentPayload>;
+  // O compromisso registra o retrato na transação de emissão. A liberação o registra na transação da retirada.
+  resolveAuctionTermSnapshot(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload>;
 }
 
 export class ImpoundDocumentError extends Error {

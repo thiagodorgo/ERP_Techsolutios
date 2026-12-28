@@ -5,8 +5,8 @@
 //     payload.snapshot + impressão + trilha juntos (molde medido: b-leg-m08-06-print-atomicity-db.test.ts).
 // (2) ORGANIZAÇÃO E PÁTIO ALHEIOS: processo de outra organização e processo de pátio fora do alcance do ator
 //     recebem o mesmo 404 process_not_found, sem nenhum efeito (D-DONO-2712-TERMOS-LEILAO + recorte F06/06-0).
-// (3) REEMISSÃO: alterar o cadastro depois da emissão NÃO muda o papel — reimpressão serve o retrato congelado;
-//     a nova versão resolve o dia da reemissão e a versão antiga fica intacta (CA4/CA5). O retirante do termo de
+// (3) REEMISSÃO: a liberação usa o retrato congelado da retirada mesmo na primeira impressão e na nova versão.
+//     O compromisso ganha novo retrato na reemissão e preserva a versão antiga (CA4/CA5). O retirante do termo de
 //     liberação sai do retrato CONGELADO da autorização (party_snapshot), nunca do cadastro vivo.
 // A impressão do termo de liberação também exercita a migração 20270110077000_allow_auction_release_term_print
 // (CHECK process_document_prints_type_chk): sem ela, o INSERT da impressão falha 23514.
@@ -33,9 +33,8 @@ type Person = { readonly tenantId: string; readonly userId: string; readonly ema
 // Instantes FIXOS semeados: o retrato gravado é comparado campo a campo contra estes literais.
 const ENTRADA_VEICULO = "2026-09-01T10:00:00.000Z";
 const AUTORIZADO_EM = "2026-12-19T12:00:00.000Z";
-const RETIRADA_EM = "2026-12-20T14:30:00.000Z";
 
-const ESPERADO_LIBERACAO = {
+const esperadoLiberacao = (releasedAt: string) => ({
   legalName: "Matriz Teste Guarda de Veículos Ltda.",
   matrixDocument: "11222333000181",
   address: "Rua da Filial, 100 - Bairro Filial - Cidade Filial - PR",
@@ -43,7 +42,7 @@ const ESPERADO_LIBERACAO = {
   email: "contato@filial.invalid",
   logo: null,
   timeZone: "America/Sao_Paulo",
-  releasedAt: RETIRADA_EM,
+  releasedAt,
   auctioneerName: "Leiloeiro Oficial Teste",
   retriever: { name: "Retirante Congelado", document: "98765432100", foreign: false, phone: "41988887777" },
   transport: { modality: "TOWED", plate: "REB1234", carrierName: null },
@@ -53,7 +52,7 @@ const ESPERADO_LIBERACAO = {
     renavam: "0000111122223", ownerName: "Proprietário Original", ownerDocument: null,
   },
   yard: { street: "Rodovia do Pátio", number: "500", complement: null, district: "Distrito Pátio", city: "Cidade do Pátio", state: "PR" },
-};
+});
 
 const ESPERADO_COMPROMISSO_SEM_SIGNED_AT = {
   legalName: "Matriz Teste Guarda de Veículos Ltda.",
@@ -89,6 +88,8 @@ if (!connectionString) {
   let yard1 = "";
   let yard2 = "";
   let chefe: Person;
+  let operador: Person;
+  let retratoRetirada: ReturnType<typeof esperadoLiberacao>;
   let patio1: Person;
   let semPessoal: Person;
   let procFull = "";   // rodada SOLD + autorização + ato de retirada gravado (os dois termos nascem dele)
@@ -178,11 +179,12 @@ if (!connectionString) {
        VALUES ($1::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', '[]'::jsonb) RETURNING id`, tenantId);
 
     chefe = await person("Chefe Patio", ["tenant_admin"]);
+    operador = await person("Operador Retirada", ["tenant_admin"]);
     patio1 = await person("Chefe Patio Um", ["tenant_admin"], { scopeType: "YARD", yardId: () => yard1 });
     semPessoal = await person("Sem Pessoal", ["tenant_admin"]);
     await deny(semPessoal, "parties:read_personal");
 
-    procFull = await seedRetiredProcess(profile, yard1, chefe);
+    procFull = await seedAuthorizedProcess(profile, yard1, chefe);
     procYard2 = await seedBareProcess(profile, yard2);
 
     // Organização alheia com o próprio processo.
@@ -247,8 +249,8 @@ if (!connectionString) {
     assert.equal(inserted, 1, `deny de ${key} requer a chave no catálogo provisionado`);
   }
 
-  /** Processo arrematado (rodada 1 SOLD), com autorização de retirada, edital/leiloeiro e o ATO de retirada gravado. */
-  async function seedRetiredProcess(profile: string, yardId: string, recordedBy: Person): Promise<string> {
+  /** Processo pronto para a retirada pela rota, com venda, autorização e leiloeiro da rodada. */
+  async function seedAuthorizedProcess(profile: string, yardId: string, recordedBy: Person): Promise<string> {
     const processId = await one(
       `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified,
                                       vehicle_plate, vehicle_brand, vehicle_model, vehicle_color, vehicle_chassis,
@@ -282,14 +284,14 @@ if (!connectionString) {
       `INSERT INTO process_party_roles (tenant_id, process_id, party_id, role, snapshot, source)
        VALUES ($1::uuid, $2::uuid, $3::uuid, 'RECIPIENT', '{}'::jsonb, 'AUCTION_PICKUP') RETURNING id`, tenantId, processId, collectorPartyId);
 
-    const authorizationId = await one(
+    await run(
       `INSERT INTO auction_pickup_authorizations (tenant_id, process_id, sold_round, winner_party_id, winner_role_id,
                                                   collector_party_id, collector_role_id, transport_snapshot, party_snapshot,
                                                   restriction_alerts_snapshot, authorized_at, authorized_by, term_template_version)
        VALUES ($1::uuid, $2::uuid, 1, $3::uuid, $4::uuid, $5::uuid, $6::uuid,
                '{"modality":"TOWED","plate":"REB1234"}'::jsonb,
                '{"version":1,"collector":{"displayName":"Retirante Congelado","documentType":"CPF","documentKey":"98765432100","contacts":[{"kind":"PHONE","phone":"41988887777"}]}}'::jsonb,
-               '[]'::jsonb, $7, $8::uuid, 'auction-pickup-v1') RETURNING id`,
+               '[]'::jsonb, $7, $8::uuid, 'auction-pickup-v1')`,
       tenantId, processId, winnerPartyId, winnerRoleId, collectorPartyId, collectorRoleId, AUTORIZADO_EM, recordedBy.userId);
 
     const auctioneerId = await one(
@@ -299,18 +301,8 @@ if (!connectionString) {
       `INSERT INTO auction_edicts (tenant_id, process_id, round_number)
        VALUES ($1::uuid, $2::uuid, 1) RETURNING id`, tenantId, processId);
     await run(
-      `INSERT INTO auction_edict_official_auctioneers (tenant_id, auction_edict_id, official_auctioneer_id)
-       VALUES ($1::uuid, $2::uuid, $3::uuid)`, tenantId, edictId, auctioneerId);
-
-    const exitId = await one(
-      `INSERT INTO process_exits (tenant_id, process_id, kind, destination_type, destination_label, exit_at, recorded_at, created_by)
-       VALUES ($1::uuid, $2::uuid, 'AUCTION_PICKUP', 'AUCTION_WINNER', 'Arrematante', $3, $3, $4::uuid) RETURNING id`,
-      tenantId, processId, RETIRADA_EM, recordedBy.userId);
-    await run(
-      `INSERT INTO auction_pickups (tenant_id, process_id, authorization_id, process_exit_id, picked_up_by_party_id,
-                                    picked_up_at, recorded_by, term_template_version)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7::uuid, 'auction-pickup-v1')`,
-      tenantId, processId, authorizationId, exitId, collectorPartyId, RETIRADA_EM, recordedBy.userId);
+      `INSERT INTO auction_edict_official_auctioneers (tenant_id, auction_edict_id, official_auctioneer_id, created_by)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid)`, tenantId, edictId, auctioneerId, recordedBy.userId);
     return processId;
   }
 
@@ -343,34 +335,84 @@ if (!connectionString) {
   const docs = (processId: string) => `/impound-processes/${processId}/documents`;
   const versions = (processId: string, documentId: string) => `/impound-processes/${processId}/documents/${documentId}/versions`;
 
-  test("B-LEG-M06-06 T-RDB-RETRATO-01: transação única — trilha negada não deixa documento, impressão nem retrato; GRANT de volta grava tudo junto", async () => {
-    // ── falha injetada: sem INSERT na trilha, a emissão do termo de liberação não deixa NENHUM efeito ──────
+  test("B-LEG-M06-06 G1-db: retirada e termo gravam juntos; primeira impressão usa o retrato do ato", async () => {
+    const pickup = `/impound-processes/${procFull}/auction/pickup`;
+    const state = async () => (await query(
+      `SELECT p.status, p.custody_seq_head, p.custody_hash_head,
+              (SELECT count(*)::int FROM auction_pickups WHERE tenant_id = p.tenant_id AND process_id = p.id) AS pickups,
+              (SELECT count(*)::int FROM process_exits WHERE tenant_id = p.tenant_id AND process_id = p.id) AS exits,
+              (SELECT count(*)::int FROM custody_events WHERE tenant_id = p.tenant_id AND process_id = p.id) AS events
+       FROM impound_processes p WHERE p.tenant_id = $1::uuid AND p.id = $2::uuid`, tenantId, procFull))[0];
+    const before = await state();
+    await run(`UPDATE yards SET address_city = NULL WHERE tenant_id = $1::uuid AND id = $2::uuid`, tenantId, yard1);
+    try {
+      const denied = await call(operador, "POST", pickup, {});
+      assert.equal(denied.status, 409, JSON.stringify(denied.body));
+      assert.equal(denied.body.error.reason, "term_snapshot_incomplete");
+      assert.match(denied.body.error.message, /yard\.city/);
+      assert.deepEqual(await state(), before, "a recusa do retrato reverte retirada, saída e cadeia");
+      assert.equal(await docsCount(tenantId, procFull), 0);
+      assert.equal(await printsCount(tenantId, procFull), 0);
+    } finally {
+      await run(`UPDATE yards SET address_city = 'Cidade do Pátio' WHERE tenant_id = $1::uuid AND id = $2::uuid`, tenantId, yard1);
+    }
+
+    const recorded = await call(operador, "POST", pickup, {});
+    assert.equal(recorded.status, 201, JSON.stringify(recorded.body));
+    assert.equal((await state()).status, "TRANSFERRED_OUT");
+    const [act] = await query<{ id: string; picked_up_at: Date }>(
+      `SELECT id, picked_up_at FROM auction_pickups WHERE tenant_id = $1::uuid AND process_id = $2::uuid`, tenantId, procFull);
+    assert.ok(act);
+    retratoRetirada = esperadoLiberacao(act.picked_up_at.toISOString());
+    const [row] = await query<{ document_id: string; payload: any; issued_at: Date }>(
+      `SELECT document_id, payload, issued_at FROM impound_process_documents
+       WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND document_type = 'AUCTION_RELEASE_TERM' AND version = 1`, tenantId, procFull);
+    assert.ok(row, "o retrato existe no banco antes de qualquer impressão");
+    releaseDocumentId = row.document_id;
+    assert.deepEqual(row.payload, {
+      roundNumber: 1, sourceAct: { kind: "AUCTION_PICKUP", id: act.id }, snapshot: retratoRetirada,
+    });
+    assert.equal(row.issued_at.toISOString(), retratoRetirada.releasedAt);
+    const issuanceAudit = await query(
+      `SELECT actor_user_id, metadata FROM audit_logs WHERE tenant_id = $1::uuid AND entity_id = $2
+       AND action = 'impound.document.auction_release_term.created'`, tenantId, releaseDocumentId);
+    assert.deepEqual(issuanceAudit, [{ actor_user_id: operador.userId, metadata: { processId: procFull, pickupId: act.id } }]);
+    assert.equal(await printsCount(tenantId, procFull), 0);
+    const replay = await call(operador, "POST", pickup, {});
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.equal(await docsCount(tenantId, procFull), 1);
+  });
+
+  test("B-LEG-M06-06 T-RDB-RETRATO-01: falha de trilha reverte a impressão e preserva o termo emitido na retirada", async () => {
     await withRoleCatalogLock(admin as any, async (tx) => {
       await tx.$executeRawUnsafe(`REVOKE INSERT ON party_data_access_logs FROM "${role!.roleName}"`);
     });
-    const negado = await call(chefe, "POST", issue(procFull, "AUCTION_RELEASE_TERM"), {});
-    assert.equal(negado.status, 400, `INSERT negado derruba a emissão (veio ${negado.status}: ${JSON.stringify(negado.body)})`);
-    assert.deepEqual(negado.body, { error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Invalid request." } },
-      "42501 do driver é erro opaco do tratador comum (contrato medido em b-leg-m08-06-print-atomicity-db)");
-    assert.equal(await docsCount(tenantId, procFull), 0, "transação abortada: zero documento");
-    assert.equal(await printsCount(tenantId, procFull), 0, "transação abortada: zero impressão");
-    assert.equal(await partyLogs(chefe.userId), 0, "transação abortada: zero trilha");
-
-    // ── GRANT de volta: a MESMA rota grava documento + retrato + impressão + trilha na mesma transação ─────
-    await withRoleCatalogLock(admin as any, async (tx) => {
-      await tx.$executeRawUnsafe(`GRANT INSERT ON party_data_access_logs TO "${role!.roleName}"`);
-    });
+    try {
+      const negado = await call(chefe, "POST", issue(procFull, "AUCTION_RELEASE_TERM"), {});
+      assert.equal(negado.status, 400, `trilha negada derruba a impressão (veio ${negado.status}: ${JSON.stringify(negado.body)})`);
+      assert.deepEqual(negado.body, { error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Invalid request." } },
+        "42501 do driver é erro opaco do tratador comum (contrato medido em b-leg-m08-06-print-atomicity-db)");
+      assert.equal(await docsCount(tenantId, procFull), 1, "falha de impressão mantém a versão criada pela retirada");
+      assert.equal(await printsCount(tenantId, procFull), 0, "transação abortada: zero impressão");
+      assert.equal(await partyLogs(chefe.userId), 0, "transação abortada: zero trilha");
+    } finally {
+      await withRoleCatalogLock(admin as any, async (tx) => {
+        await tx.$executeRawUnsafe(`GRANT INSERT ON party_data_access_logs TO "${role!.roleName}"`);
+      });
+    }
     const baseLogs = await partyLogs(chefe.userId);
-    const emitido = await call(chefe, "POST", issue(procFull, "AUCTION_RELEASE_TERM"), {});
+    await run(`UPDATE yards SET address_city = 'Cidade após a retirada' WHERE tenant_id = $1::uuid AND id = $2::uuid`, tenantId, yard1);
+    const emitido = await call(chefe, "POST", issue(procFull, "AUCTION_RELEASE_TERM"), {}).finally(() =>
+      run(`UPDATE yards SET address_city = 'Cidade do Pátio' WHERE tenant_id = $1::uuid AND id = $2::uuid`, tenantId, yard1));
     assert.equal(emitido.status, 201, JSON.stringify(emitido.body));
     const documento = emitido.body.data.document;
     assert.equal(documento.documentType, "AUCTION_RELEASE_TERM");
     assert.equal(documento.version, 1);
     assert.equal(documento.title, "Termo de liberação de veículo leiloado");
-    assert.deepEqual(documento.payload.snapshot, ESPERADO_LIBERACAO, "retrato gravado no formato exato lido pela tela");
+    assert.deepEqual(documento.payload.snapshot, retratoRetirada, "primeira impressão usa o retrato anterior à mudança no cadastro");
     assert.deepEqual(documento.payload.sourceAct, { kind: "AUCTION_PICKUP", id: documento.payload.sourceAct.id });
     assert.equal(documento.payload.roundNumber, 1);
-    releaseDocumentId = documento.documentId as string;
+    assert.equal(documento.documentId, releaseDocumentId, "impressão usa o documento já gravado pela retirada");
 
     // CA3: a impressão deixa linha em process_document_prints (o CHECK aceita o tipo novo — migração 20270110077000).
     assert.equal(await printsCount(tenantId, procFull), 1);
@@ -389,7 +431,7 @@ if (!connectionString) {
 
     // O que está GRAVADO no banco (não só na resposta): retrato inteiro na linha da versão 1.
     const gravado = await storedPayload(procFull, releaseDocumentId, 1);
-    assert.deepEqual(gravado.snapshot, ESPERADO_LIBERACAO);
+    assert.deepEqual(gravado.snapshot, retratoRetirada);
     assert.equal(gravado.snapshot.retriever.name, "Retirante Congelado", "retirante sai do retrato congelado da autorização, nunca do cadastro vivo");
 
     // ── compromisso: mesma transação, retrato montado dos dados do dia ─────────────────────────────────────
@@ -457,19 +499,15 @@ if (!connectionString) {
     // ── reimpressão: serve o retrato CONGELADO da versão presa ao ato; nenhuma relida do cadastro ──────────
     const reimpresso = await call(chefe, "POST", issue(procFull, "AUCTION_RELEASE_TERM"), { documentId: releaseDocumentId });
     assert.equal(reimpresso.status, 201, JSON.stringify(reimpresso.body));
-    assert.deepEqual(reimpresso.body.data.document.payload.snapshot, ESPERADO_LIBERACAO, "papel continua o retrato do dia do ato");
+    assert.deepEqual(reimpresso.body.data.document.payload.snapshot, retratoRetirada, "papel continua o retrato do dia do ato");
     assert.equal(reimpresso.body.data.document.version, 1, "reimpressão não cria versão");
     assert.equal(await printsCount(tenantId, procFull), 3, "reimpressão deixa nova linha de impressão");
 
-    // ── reemissão: V2 resolve o dia da reemissão; o retirante segue CONGELADO no ato; V1 não muda ──────────
-    const v2 = await call(chefe, "POST", versions(procFull, releaseDocumentId), { reason: "Retificação do leiloeiro" });
+    const v2 = await call(chefe, "POST", versions(procFull, releaseDocumentId), { reason: "Reemissão do termo de liberação" });
     assert.equal(v2.status, 201, JSON.stringify(v2.body));
     assert.equal(v2.body.data.version, 2);
     const snapshotV2 = v2.body.data.payload.snapshot;
-    assert.equal(snapshotV2.auctioneerName, "Leiloeiro Retificado", "versão nova lê o dia da reemissão");
-    assert.equal(snapshotV2.yard.city, "Pátio Retificado");
-    assert.equal(snapshotV2.releasedAt, RETIRADA_EM, "releasedAt continua o instante do ATO, nunca o da reemissão");
-    assert.deepEqual(snapshotV2.retriever, ESPERADO_LIBERACAO.retriever, "retirante permanece o do retrato congelado da autorização");
+    assert.deepEqual(snapshotV2, retratoRetirada, "a nova versão usa o retrato da retirada");
     assert.equal(JSON.stringify(await storedPayload(procFull, releaseDocumentId, 1)), v1Antes, "V1 intacta no banco");
 
     // ── compromisso: o assinante da V2 é a pessoa viva do dia da reemissão; a V1 fica congelada ────────────

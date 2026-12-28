@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ChecklistRepository, RepositoryRunDetails } from "../checklists/checklist.repository.js";
 import { parseChecklistSignatureAnswer } from "../checklists/checklist.signature.js";
 import { evaluateYardExitProof, latestAcknowledgementOf, proofInputFromRunDetails, type YardExitProofRelease } from "../checklists/yard-exit-proof.js";
-import { ImpoundDocumentError, type ExitInspectionSnapshot } from "./impound.document.types.js";
+import { AUCTION_RELEASE_TERM_TITLE, ImpoundDocumentError, assertSafeDocumentPayload, type ExitInspectionSnapshot } from "./impound.document.types.js";
 
 import {
   ENTRY_INSPECTION_LOGO_RETENTION,
@@ -15,7 +15,6 @@ import type {
   AuctionDocumentSubject,
   AuctionReleaseAct,
   AuctionReleaseDayData,
-  AuctionTermDocumentType,
   CreateDocumentActAuditInput,
   CreateDocumentPrintInput,
   CreateImpoundDocumentInput,
@@ -58,7 +57,7 @@ export interface ImpoundDocumentRepository {
   // SEMPRE pela transação (tx.resolveAuctionTermSnapshot); o método de repositório existe para simetria e para
   // a prova de atomicidade: o teste em memória registra o CONTEXTO de cada resolução ("tx" ou "repo") e a
   // mutação MU1 (gravar o retrato fora da transação) morre nesse registro.
-  resolveAuctionTermSnapshot(tenantId: string, processId: string, documentType: AuctionTermDocumentType, issuedAt: Date): Promise<DocumentPayload>;
+  resolveAuctionTermSnapshot(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload>;
   // B-LEG-M02-12 (12a) — transação única snapshot + impressão + log de PII. O repositório é quem abre a
   // unidade (em memória: objeto delegando aos mesmos arrays; em Prisma: withTenantRls sobre um único $transaction).
   runInTransaction<T>(tenantId: string, work: (tx: ImpoundDocumentTransaction) => Promise<T>): Promise<T>;
@@ -256,23 +255,15 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   // B-LEG-M06-06 (06b · retrato) — o retrato dos termos do leilão. Em memória, os dados do dia vêm da semente do
   // teste (ausente → sujeito padrão do duplo de teste); no caminho real quem resolve é o Prisma, das tabelas.
   // A recusa por dado obrigatório ausente vem do builder PURO: mesma regra nos dois caminhos.
-  async resolveAuctionTermSnapshot(tenantId: string, processId: string, documentType: AuctionTermDocumentType, issuedAt: Date): Promise<DocumentPayload> {
+  async resolveAuctionTermSnapshot(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload> {
     // Chamada FORA da transação (caminho de repositório): registrada como "repo" para a prova de atomicidade.
     this.auctionTermSnapshotContexts.push("repo");
-    return this.resolveAuctionTermSnapshotCore(tenantId, processId, documentType, issuedAt);
+    return this.resolveAuctionTermSnapshotCore(tenantId, processId, issuedAt);
   }
 
-  private async resolveAuctionTermSnapshotCore(tenantId: string, processId: string, documentType: AuctionTermDocumentType, issuedAt: Date): Promise<DocumentPayload> {
-    const key = `${tenantId}:${processId}`;
-    const seeded = this.auctionTermDayData.get(key);
-    if (documentType === "AUCTION_COMMITMENT_TERM") {
-      return buildAuctionCommitmentSnapshot(seeded?.commitment ?? MEMORY_DEFAULT_COMMITMENT_DAY, issuedAt);
-    }
-    const act = this.auctionReleaseActs.get(key);
-    if (!act) {
-      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "pickup_not_recorded", "Auction release term requires the recorded physical pickup act for this custody process.");
-    }
-    return buildAuctionReleaseSnapshot(seeded?.release ?? MEMORY_DEFAULT_RELEASE_DAY, act.pickedUpAt);
+  private async resolveAuctionTermSnapshotCore(tenantId: string, processId: string, issuedAt: Date): Promise<DocumentPayload> {
+    const seeded = this.auctionTermDayData.get(`${tenantId}:${processId}`);
+    return buildAuctionCommitmentSnapshot(seeded?.commitment ?? MEMORY_DEFAULT_COMMITMENT_DAY, issuedAt);
   }
 
   // Contexto de cada resolução de retrato ("tx" = dentro da transação; "repo" = fora). Prova do CA1/CA2:
@@ -399,9 +390,9 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
       createPersonalDataAccessLog: async (input) => { logs.push(input); },
       findCommitmentWinnerParty: (tenantId, processId, soldRound) => this.findCommitmentWinnerParty(tenantId, processId, soldRound),
       createActAuditLog: async (input) => { actLogs.push(input); },
-      resolveAuctionTermSnapshot: (tenantId, processId, documentType, issuedAt) => {
+      resolveAuctionTermSnapshot: (tenantId, processId, issuedAt) => {
         this.auctionTermSnapshotContexts.push("tx");
-        return this.resolveAuctionTermSnapshotCore(tenantId, processId, documentType, issuedAt);
+        return this.resolveAuctionTermSnapshotCore(tenantId, processId, issuedAt);
       },
     });
     if (commitLogo && !commitLogo()) {
@@ -454,6 +445,17 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   // O ato de retirada gravado (fatia 05): ancora o termo de liberação (releasedAt e sourceAct saem dele).
   registerAuctionReleaseActForTests(tenantId: string, processId: string, act: AuctionReleaseAct): void {
     this.auctionReleaseActs.set(`${tenantId}:${processId}`, act);
+  }
+
+  async recordAuctionReleaseTermForTests(tenantId: string, processId: string, act: AuctionReleaseAct): Promise<void> {
+    const day = this.auctionTermDayData.get(`${tenantId}:${processId}`)?.release ?? MEMORY_DEFAULT_RELEASE_DAY;
+    const payload = assertSafeDocumentPayload({
+      roundNumber: act.roundNumber,
+      sourceAct: { kind: "AUCTION_PICKUP", id: act.pickupId },
+      snapshot: buildAuctionReleaseSnapshot(day, act.pickedUpAt),
+    });
+    await this.createDocument({ tenantId, processId, documentType: "AUCTION_RELEASE_TERM", title: AUCTION_RELEASE_TERM_TITLE, payload });
+    this.registerAuctionReleaseActForTests(tenantId, processId, act);
   }
 
   registerProcessForTests(

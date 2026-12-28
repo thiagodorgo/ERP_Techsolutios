@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { seedAuctionReleaseTermData } from "./helpers/auction-release-term-fixture.js";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
 
@@ -152,6 +153,7 @@ if (!connectionString) {
       await tx.$executeRaw`
         INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at)
         VALUES (${tenantId}::uuid, ${process.id}::uuid, 'REMOVAL', 1, 150.00, 150.00, now())`;
+      if (options.sold !== false) await seedAuctionReleaseTermData(tx, tenantId, process.id, userId);
       return { processId: process.id, yardId: yard.id, spotId: spot.id, frozenAt };
     });
   }

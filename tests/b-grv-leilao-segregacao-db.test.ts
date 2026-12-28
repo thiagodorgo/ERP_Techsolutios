@@ -2,6 +2,7 @@ import { localDateStr } from "../src/modules/charging/charge.accrual.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { seedAuctionReleaseTermData } from "./helpers/auction-release-term-fixture.js";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
 
@@ -618,6 +619,7 @@ if (!connectionString) {
     assert.equal(replacement.created, true);
 
     // 6. A segunda pessoa entrega.
+    await seedAuctionReleaseTermData(client, ctx.tenantId, ctx.processId, second);
     const pickup = await auction.recordPickup(pickupActor(second), ctx.processId);
     assert.equal(pickup.created, true);
     assert.deepEqual(await pickupState(ctx, spotId), { status: "TRANSFERRED_OUT", authorizations: 2, pickups: 1, spot: "FREE" });

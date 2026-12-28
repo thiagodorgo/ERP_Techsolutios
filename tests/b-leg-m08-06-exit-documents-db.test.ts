@@ -28,7 +28,7 @@ const TABLE = "process_document_prints";
 // `some(regex)` — regra do dono.
 const EXPECTED_CONSTRAINTS: Record<string, string> = {
   process_document_prints_type_chk:
-    "CHECK ((document_type = ANY (ARRAY['TRANSPORT_AUTHORIZATION'::text, 'DRIVER_TERM'::text, 'REPAIR_SHOP_TERM'::text, 'RELEASE_RECEIPT'::text, 'AUCTION_COMMITMENT_TERM'::text, 'REPAIR_PRESENTATION_TERM'::text, 'JUDICIAL_RELEASE_TERM'::text, 'ENTRY_INSPECTION_TERM'::text, 'EXIT_INSPECTION_TERM'::text])))",
+    "CHECK ((document_type = ANY (ARRAY['TRANSPORT_AUTHORIZATION'::text, 'DRIVER_TERM'::text, 'REPAIR_SHOP_TERM'::text, 'RELEASE_RECEIPT'::text, 'AUCTION_COMMITMENT_TERM'::text, 'REPAIR_PRESENTATION_TERM'::text, 'JUDICIAL_RELEASE_TERM'::text, 'ENTRY_INSPECTION_TERM'::text, 'EXIT_INSPECTION_TERM'::text, 'AUCTION_RELEASE_TERM'::text])))",
   process_document_prints_role_chk:
     "CHECK (((party_role IS NULL) OR (party_role = ANY (ARRAY['DRIVER'::text, 'REPAIR_SHOP_CONTACT'::text, 'TRANSPORTER'::text]))))",
   process_document_prints_role_pair_chk: "CHECK (((party_role IS NULL) = (party_role_id IS NULL)))",

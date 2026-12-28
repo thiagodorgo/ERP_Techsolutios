@@ -14,6 +14,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { seedAuctionReleaseTermData } from "./helpers/auction-release-term-fixture.js";
 import { randomUUID } from "node:crypto";
 import test, { after, afterEach } from "node:test";
 
@@ -198,6 +199,7 @@ if (!connectionString) {
       winner_party_id: ctx.winnerId, collector_party_id: ctx.winnerId,
       transport: { modality: "TOWED", plate: "ABC1D23", carrier_name: "Transportadora Teste" },
     });
+    await seedAuctionReleaseTermData(admin, ctx.tenantId, ctx.processId, ctx.userId);
     const result = await auction.recordPickup(actor, ctx.processId);
     assert.equal(result.created, true);
   }

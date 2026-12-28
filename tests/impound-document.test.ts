@@ -806,6 +806,9 @@ test("B-LEG-M06-06 T-R02: termo de liberação nasce preso ao ato de retirada, c
   assert.equal(repository.countPrintsForTests(), 0, "403 não imprime");
   assert.equal(repository.countDataAccessLogsForTests(), 0, "403 não grava trilha");
 
+  await repository.recordAuctionReleaseTermForTests(base.tenantId, processId, act);
+  assert.equal(repository.countDocumentVersionsForTests(), 1, "a retirada já deixa a primeira versão");
+  assert.equal(repository.countPrintsForTests(), 0, "registrar retirada não imprime");
   const issued = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", {});
   assert.equal(issued.document.documentType, "AUCTION_RELEASE_TERM", "CA2: tipo novo emitido no ato de entrega");
   assert.equal(issued.document.version, 1, "numeração própria, versão 1");
@@ -820,14 +823,83 @@ test("B-LEG-M06-06 T-R02: termo de liberação nasce preso ao ato de retirada, c
   // Trilha: log de PII da impressão + trilha de ato do termo (rodada sem vínculo a pessoa → fonte (b)).
   assert.equal(repository.countDataAccessLogsForTests(), 1, "log de PII da impressão");
   assert.equal(repository.countActAuditLogsForTests(), 1, "trilha de ato da emissão do termo");
-  assert.deepEqual(repository.readAuctionTermSnapshotContextsForTests(), ["tx"], "retrato resolvido dentro da transação");
+  assert.deepEqual(repository.readAuctionTermSnapshotContextsForTests(), [], "impressão não resolve retrato do dia");
 
-  // UM termo de liberação por processo: segundo documento solto é recusado; reimpressão é o caminho.
+  const secondPrint = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", {});
+  assert.equal(secondPrint.document.id, issued.document.id, "duas impressões apontam para a mesma versão");
+  assert.equal(repository.countPrintsForTests(), 2);
+  assert.equal(repository.countDocumentVersionsForTests(), 1, "segundo termo não nasce");
+});
+
+test("B-LEG-M06-06 G1: retirada antiga sem retrato recusa impressão mesmo com o cadastro completo", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const processId = seedAuctionProcess(repository, base.tenantId);
+  repository.registerAuctionReleaseActForTests(base.tenantId, processId, atoRetirada());
+  repository.registerAuctionTermDayDataForTests(base.tenantId, processId, { release: RETRATO_DIA_LIBERACAO });
+
   await assert.rejects(
     service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", {}),
-    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "release_term_exists",
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "pickup_term_snapshot_missing",
   );
-  assert.equal(repository.countDocumentVersionsForTests(), 1, "segundo termo não nasce");
+  assert.equal(repository.countDocumentVersionsForTests(), 0);
+  const legacy = await repository.createDocument({
+    tenantId: base.tenantId, processId, documentType: "AUCTION_RELEASE_TERM", title: "Termo antigo", payload: {},
+  });
+  const missingSnapshot = (error: unknown) =>
+    error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "pickup_term_snapshot_missing";
+  await assert.rejects(
+    service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", { documentId: legacy.documentId }),
+    missingSnapshot,
+  );
+  await assert.rejects(
+    service.createDocumentVersion(authorized, processId, legacy.documentId, { reason: "Reemissão" }),
+    missingSnapshot,
+  );
+  assert.equal(repository.countDocumentVersionsForTests(), 1);
+  assert.equal(repository.countPrintsForTests(), 0);
+});
+
+test("B-LEG-M06-06 G3: alcance só de autoridade não abre termos do leilão", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const reader = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const yardId = randomUUID();
+  const authorityId = randomUUID();
+  const processId = seedAuctionProcess(repository, base.tenantId);
+  repository.registerProcessForTests(base.tenantId, processId, { yardId, authorityId });
+  const receipt = await repository.createDocument({
+    tenantId: base.tenantId, processId, documentType: "RELEASE_RECEIPT", title: "Recibo", payload: {},
+  });
+  const terms = await Promise.all((["AUCTION_RELEASE_TERM", "AUCTION_COMMITMENT_TERM"] as const).map((documentType) =>
+    repository.createDocument({
+      tenantId: base.tenantId, processId, documentType, title: "Termo", payload: { snapshot: ESPERADO_LIBERACAO },
+    })));
+  const scopes = getMemoryUserAccessScopeStoreForTests();
+  const replace = (scopeType: "AUTHORITY" | "YARD", resourceId: string) => scopes.replace({
+    tenantId: reader.tenantId, userId: reader.userId, actorUserId: reader.userId, scopes: [{ scopeType, resourceId }],
+  });
+
+  await replace("AUTHORITY", authorityId);
+  const is404 = (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 404 && error.reason === "process_not_found";
+  const list = await service.listDocuments(reader, processId);
+  assert.deepEqual(list.map(({ id }) => id), [receipt.id]);
+  for (const { documentId, documentType } of terms) {
+    await assert.rejects(service.getDocument(reader, processId, documentId), is404);
+    await assert.rejects(service.getDocumentVersion(reader, processId, documentId, "1"), is404);
+    await assert.rejects(service.listDocumentVersions(reader, processId, documentId), is404);
+    await assert.rejects(service.createDocumentVersion(reader, processId, documentId, { reason: "Reemissão" }), is404);
+    await assert.rejects(service.issueAndRegisterDocumentPrint(reader, processId, documentType, { documentId }), is404);
+  }
+  assert.equal(repository.countActAuditLogsForTests(), 0);
+  assert.equal(repository.countPrintsForTests(), 0);
+  assert.equal(repository.countDocumentVersionsForTests(), 3);
+
+  await replace("YARD", yardId);
+  for (const { documentId } of terms) {
+    assert.deepEqual((await service.getDocumentVersion(reader, processId, documentId, "1")).payload.snapshot, ESPERADO_LIBERACAO);
+  }
 });
 
 test("B-LEG-M06-06 T-R03: documento antigo sem retrato continua como está; reemissão gera versão nova e não muda a antiga (CA4)", async () => {
@@ -858,7 +930,7 @@ test("B-LEG-M06-06 T-R03: documento antigo sem retrato continua como está; reem
     "V1 continua sem retrato — nada foi completado com o cadastro atual");
 });
 
-test("B-LEG-M06-06 T-R04: alterar o cadastro depois da emissão não muda o papel; reemissão lê o dia da reemissão (CA5, âncora da MU3)", async () => {
+test("B-LEG-M06-06 T-R04: alterar o cadastro após a retirada não muda a primeira impressão nem a reemissão (CA5)", async () => {
   const { service, repository } = setup();
   const base = await actor();
   const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
@@ -867,10 +939,9 @@ test("B-LEG-M06-06 T-R04: alterar o cadastro depois da emissão não muda o pape
   repository.registerAuctionReleaseActForTests(base.tenantId, processId, act);
   repository.registerAuctionTermDayDataForTests(base.tenantId, processId, { release: RETRATO_DIA_LIBERACAO });
 
-  const issued = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", {});
-  assert.deepEqual(issued.document.payload.snapshot, ESPERADO_LIBERACAO);
+  await repository.recordAuctionReleaseTermForTests(base.tenantId, processId, act);
 
-  // O cadastro muda DEPOIS da emissão (leiloeiro, retirante e timbre retificados no dia seguinte).
+  // O cadastro muda depois da retirada, antes da primeira impressão.
   repository.registerAuctionTermDayDataForTests(base.tenantId, processId, {
     release: {
       ...RETRATO_DIA_LIBERACAO,
@@ -879,20 +950,16 @@ test("B-LEG-M06-06 T-R04: alterar o cadastro depois da emissão não muda o pape
     },
   });
 
-  // O papel impresso continua o retrato do dia do ato (âncora da MU3: reler o cadastro atual mata este teste).
+  const issued = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", {});
+  assert.deepEqual(issued.document.payload.snapshot, ESPERADO_LIBERACAO);
   const reimpresso = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", { documentId: issued.document.documentId });
   assert.deepEqual(reimpresso.document.payload.snapshot, ESPERADO_LIBERACAO, "reimpressão serve o retrato CONGELADO");
   const head = await service.getDocument(authorized, processId, issued.document.documentId);
   assert.deepEqual(head.payload.snapshot, ESPERADO_LIBERACAO, "leitura serve o retrato CONGELADO");
 
-  // Reemissão (nova versão) resolve o cadastro do dia DA REEMISSÃO; a V1 fica intacta.
-  const v2 = await service.createDocumentVersion(authorized, processId, issued.document.documentId, { reason: "Retificação do termo de liberação" });
+  const v2 = await service.createDocumentVersion(authorized, processId, issued.document.documentId, { reason: "Reemissão do termo de liberação" });
   assert.equal(v2.version, 2);
-  const snapshotV2 = v2.payload.snapshot as { auctioneerName?: string; retriever?: { name?: string }; releasedAt?: string };
-  assert.equal(snapshotV2.auctioneerName, "Leiloeiro Retificado", "versão nova lê o dia da reemissão");
-  assert.equal(snapshotV2.retriever?.name, "Retirante Retificado");
-  assert.equal(snapshotV2.releasedAt, "2026-12-20T14:30:00.000Z",
-    "releasedAt continua o instante do ATO, nunca o da reemissão");
+  assert.deepEqual(v2.payload, issued.document.payload, "a nova versão usa o retrato da retirada");
   const versoes = await service.listDocumentVersions(authorized, processId, issued.document.documentId);
   assert.deepEqual(versoes.find((versao) => versao.version === 1)?.payload.snapshot, ESPERADO_LIBERACAO, "V1 intacta");
 });
