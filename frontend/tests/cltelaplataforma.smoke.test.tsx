@@ -174,6 +174,20 @@ test("detalhe: cartões da biblioteca e toda ação visível com a permissão e 
   await system.unmount();
 });
 
+test("detalhe: aviso de cadastro incompleto com uma linha por item, e nada quando não falta nada", async () => {
+  const page = await detailPage(ALL);
+  const [notice] = byClass(page.container, "platform-organizations__setup-missing");
+  assert.ok(notice && hasClass(notice, "pat-banner--warning"));
+  const rows = elements(notice, (el) => el.localName === "li");
+  assert.equal(rows.length, 3);
+  assert.ok(rows.every((row) => row.style.justifyContent === "space-between" && buttons(row).length === 1));
+  await page.unmount();
+
+  const complete = await detailPage(ALL, { ...ORGANIZATION_A, setup: { complete: true, missing: [] } });
+  assert.doesNotMatch(text(complete.container), /Cadastro incompleto/);
+  await complete.unmount();
+});
+
 test("detalhe: erro com nova tentativa, desatualizado com aviso e recusa da organização tira tudo", async () => {
   let fail = true;
   const failed = await detailPage(ALL, ORGANIZATION_A, (url) => (fail && url.endsWith("/detail") ? jsonResponse(null, 500) : null));

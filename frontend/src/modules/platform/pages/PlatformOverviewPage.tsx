@@ -20,7 +20,7 @@ import {
 // alimenta o link de rota, nunca é exibido. §3: "Organização", nunca "Tenant". Estados §7 tratados antes
 // da composição rica.
 
-const SUBTITLE = "governança e saúde das organizações da plataforma";
+const SUBTITLE = "Governança e saúde das organizações da plataforma";
 
 const NUMBER_FORMAT = new Intl.NumberFormat("pt-BR");
 const DATE_FORMAT = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "America/Sao_Paulo" });

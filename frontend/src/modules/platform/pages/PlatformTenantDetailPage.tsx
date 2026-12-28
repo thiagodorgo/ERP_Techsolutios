@@ -160,7 +160,7 @@ export function PlatformTenantDetailView({ detail, usage = null, organization, p
           ) : (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
               {detail.modules.map((module) => (
-                <span key={module.key} title={module.enabled ? "Habilitado" : "Não habilitado"}>
+                <span key={module.key} title={module.enabled ? "Habilitado" : "Não habilitado"} style={{ display: "inline-flex" }}>
                   {module.enabled ? (
                     <StatusPill label={module.label} bg={tint("--color-status-success")} fg="var(--color-status-success)" />
                   ) : (
