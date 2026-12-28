@@ -71,3 +71,21 @@ test("T-L5-X1-MEM: só o recibo definitivo e persistido chama a passagem", async
     });
   }
 });
+
+test("J1-L5 · o espião registra a queda do segundo veículo na promessa retornada", async (t) => {
+  const repository = {
+    async handOverToAuctioneerAtomic({ processId }: { processId: string }) {
+      return processId;
+    },
+  };
+  const interrupted = t.mock.method(repository, "handOverToAuctioneerAtomic", async ({ processId }) => {
+    if (processId === "second") throw Object.assign(new Error("queda após as escritas do segundo veículo"), { code: "TEST_HANDOVER_CRASH" });
+    return processId;
+  });
+
+  assert.equal(await repository.handOverToAuctioneerAtomic({ processId: "first" }), "first");
+  await repository.handOverToAuctioneerAtomic({ processId: "second" }).catch(() => undefined);
+  const call = interrupted.mock.calls.find(({ arguments: [input] }) => input.processId === "second");
+  assert.ok(call);
+  await assert.rejects(call.result, { code: "TEST_HANDOVER_CRASH", message: "queda após as escritas do segundo veículo" });
+});

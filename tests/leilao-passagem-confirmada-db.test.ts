@@ -138,7 +138,7 @@ test("T-L5-X1-DB · falha no segundo veículo reverte o ato dele e retoma sem no
         const result = await original.call(this, input);
         if (input.processId === second.processId) {
           assert.equal(result, "lotted");
-          throw new Error("queda após as escritas do segundo veículo");
+          throw Object.assign(new Error("queda após as escritas do segundo veículo"), { code: "TEST_HANDOVER_CRASH" });
         }
         return result;
       });
@@ -176,7 +176,9 @@ test("T-L5-X1-DB · falha no segundo veículo reverte o ato dele e retoma sem no
       assert.equal(pending.status, "PENDING");
       assert.equal(pending.processed_at, null);
       assert.equal(pending.last_error_code, "lot_handover_pending");
-      assert.ok(interrupted.mock.calls.some(({ error }) => error instanceof Error && error.message.includes("queda após")));
+      const call = interrupted.mock.calls.find(({ arguments: [input] }) => input.processId === second.processId);
+      assert.ok(call);
+      await assert.rejects(call.result, { code: "TEST_HANDOVER_CRASH", message: "queda após as escritas do segundo veículo" });
       const committed = await pkg.state(first.processId);
       assert.deepEqual(committed.rounds.at(-1), { round_number: 7, conduct: "AUCTIONEER", status: "LOTTED", event_id: eventId });
       assert.equal(committed.process.status, "LOTTED");
