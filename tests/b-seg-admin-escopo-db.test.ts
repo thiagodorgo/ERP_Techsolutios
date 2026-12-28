@@ -46,24 +46,32 @@ if (!connectionString) {
 
   const sufixo = () => randomUUID().slice(0, 12);
 
-  async function criarOrganizacao(h: PlatOrgRealHarness, tag: string, comAdmin: boolean): Promise<string> {
+  async function criarOrganizacao(h: PlatOrgRealHarness, tag: string): Promise<string> {
     const s = sufixo();
-    const name = `Grupo ${tag} ${s}`;
-    const legacy = comAdmin ? null : await h.admin.economicGroup.create({ data: { name } });
     const response = await requestJson(h.baseUrl, "/api/v1/platform/tenants", {
       method: "POST",
       headers: h.platformHeaders,
       body: {
         name: `Filial ${tag} ${s}`,
-        group: legacy ? { id: legacy.id } : { name },
-        ...(comAdmin ? { admin: { name: `Admin ${tag}`, email: `adm-${tag}-${s}@example.com`.toLowerCase() } } : {}),
+        group: { name: `Grupo ${tag} ${s}` },
+        admin: { name: `Admin ${tag}`, email: `adm-${tag}-${s}@example.com`.toLowerCase() },
       },
     });
     assert.equal(response.status, 201, JSON.stringify(response.body));
     const data = response.body.data as { organization: { id: string }; provisioning: { admin: { status: string } } };
     h.tenantIds.push(data.organization.id);
-    assert.equal(data.provisioning.admin.status, comAdmin ? "done" : "skipped", JSON.stringify(data.provisioning));
+    assert.equal(data.provisioning.admin.status, "done", JSON.stringify(data.provisioning));
     return data.organization.id;
+  }
+
+  // Fixtures legadas para exercitar o primeiro admin avulso em uma organização já cadastrada.
+  async function semearOrganizacaoSemAdmin(h: PlatOrgRealHarness, tag: string): Promise<string> {
+    const s = sufixo();
+    const { id } = await h.admin.tenant.create({
+      data: { slug: `admin-escopo-${tag.toLowerCase()}-${s}`, name: `Filial ${tag} ${s}` },
+    });
+    h.tenantIds.push(id);
+    return id;
   }
 
   async function criarAdminPeloConsole(h: PlatOrgRealHarness, tenantId: string, escolha = true): Promise<string> {
@@ -132,9 +140,9 @@ if (!connectionString) {
   test("B-SEG-ADMIN-ESCOPO T-01: o primeiro administrador nasce com a organização inteira, nos dois caminhos", async () => {
     const h = await harness();
 
-    const orgCriada = await criarOrganizacao(h, "T01A", true);
+    const orgCriada = await criarOrganizacao(h, "T01A");
     const { id: adminCriado } = await h.admin.user.findFirstOrThrow({ where: { tenant_id: orgCriada } });
-    const orgSemAdmin = await criarOrganizacao(h, "T01B", false);
+    const orgSemAdmin = await semearOrganizacaoSemAdmin(h, "T01B");
     const adminAvulso = await criarAdminPeloConsole(h, orgSemAdmin);
 
     for (const [tenantId, adminId] of [[orgCriada, adminCriado], [orgSemAdmin, adminAvulso]] as const) {
@@ -159,7 +167,7 @@ if (!connectionString) {
     }
 
     // A gravação do escopo falha: não sobra usuário, papel nem credencial.
-    const orgFalha = await criarOrganizacao(h, "T01C", false);
+    const orgFalha = await semearOrganizacaoSemAdmin(h, "T01C");
     let tentativas = 0;
     const store = await novoStore(comEscopoQuebrado(h.client, () => { tentativas += 1; }));
     await assert.rejects(
@@ -187,7 +195,7 @@ if (!connectionString) {
 
   test("B-SEG-ADMIN-ESCOPO T-02: só o primeiro, só pelo console, também em corrida", async () => {
     const h = await harness();
-    const tenantId = await criarOrganizacao(h, "T02A", true);
+    const tenantId = await criarOrganizacao(h, "T02A");
     const { id: primeiro } = await h.admin.user.findFirstOrThrow({ where: { tenant_id: tenantId } });
 
     const antes = await Promise.all([
@@ -261,7 +269,7 @@ if (!connectionString) {
     assert.equal(await h.admin.user.count({ where: { tenant_id: tenantId } }), usuarios);
 
     // O único com alcance total está inativo: o novo administrador recebe.
-    const orgInativo = await criarOrganizacao(h, "T02B", true);
+    const orgInativo = await criarOrganizacao(h, "T02B");
     const { id: inativo } = await h.admin.user.findFirstOrThrow({ where: { tenant_id: orgInativo } });
     await h.admin.user.update({ where: { id: inativo }, data: { status: "inactive" } });
     const substituto = await criarAdminPeloConsole(h, orgInativo);
@@ -271,7 +279,7 @@ if (!connectionString) {
     );
 
     // Corrida: as duas criações chegam juntas à trava da organização (barreira por pg_stat_activity, sem espera por tempo).
-    const orgCorrida = await criarOrganizacao(h, "T02C", false);
+    const orgCorrida = await semearOrganizacaoSemAdmin(h, "T02C");
     let soltar: () => void = () => undefined;
     const segurar = new Promise<void>((resolve) => { soltar = resolve; });
     let travou: () => void = () => undefined;
@@ -315,9 +323,9 @@ if (!connectionString) {
     `;
     assert.deepEqual(papel, { rolbypassrls: false, rolsuper: false });
 
-    const orgA = await criarOrganizacao(h, "T03A", true);
+    const orgA = await criarOrganizacao(h, "T03A");
     const { id: adminA } = await h.admin.user.findFirstOrThrow({ where: { tenant_id: orgA } });
-    const orgB = await criarOrganizacao(h, "T03B", false);
+    const orgB = await semearOrganizacaoSemAdmin(h, "T03B");
     const adminB = await criarAdminPeloConsole(h, orgB);
     assert.deepEqual(await linhas(h, orgA), [organizacaoInteira(adminA)]);
     assert.deepEqual(await linhas(h, orgB), [organizacaoInteira(adminB)], "A já ter alguém não tira o alcance de B");
