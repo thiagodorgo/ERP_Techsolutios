@@ -47,8 +47,7 @@ class _FieldVehicleQrFlowState extends ConsumerState<FieldVehicleQrFlow> {
           onVoltar: widget.onVoltar,
         ),
         rotuloCarregando: 'Abrindo a leitura da etiqueta',
-        textoSemAcesso:
-            'Seu perfil não pode ler a etiqueta do veículo. Fale com a central.',
+        textoSemAcesso: 'Seu perfil não pode ler a etiqueta do veículo. Fale com a central.',
         rotuloVoltarSemAcesso: 'Voltar',
         onVoltarSemAcesso: widget.onVoltar,
         corpo: const [],
@@ -218,8 +217,7 @@ class _FieldVehicleQrCameraState extends ConsumerState<FieldVehicleQrCamera>
       _Fase.semPermissao => _aviso(
         icone: Icons.no_photography_outlined,
         titulo: 'A câmera não está liberada',
-        descricao:
-            'Para ler a etiqueta, permita o uso da câmera nas configurações do aparelho. Nenhuma foto é guardada.',
+        descricao: 'Para ler a etiqueta, permita o uso da câmera nas configurações do aparelho. Nenhuma foto é guardada.',
         rodape: CampoRodape(
           botao: CampoBotaoPrincipal(
             rotulo: 'Abrir configurações',
@@ -231,8 +229,7 @@ class _FieldVehicleQrCameraState extends ConsumerState<FieldVehicleQrCamera>
       _Fase.indisponivel => _aviso(
         icone: Icons.videocam_off_outlined,
         titulo: 'Câmera indisponível',
-        descricao:
-            'Não foi possível abrir a câmera. Feche outros aplicativos que usam a câmera e tente de novo.',
+        descricao: 'Não foi possível abrir a câmera. Feche outros aplicativos que usam a câmera e tente de novo.',
       ),
       _ => null,
     };
@@ -309,9 +306,7 @@ class _FieldVehicleQrCameraState extends ConsumerState<FieldVehicleQrCamera>
                       icone: lendo
                           ? Icons.qr_code_scanner
                           : Icons.photo_camera_outlined,
-                      texto: lendo
-                          ? 'Aponte para o código da etiqueta.'
-                          : 'O app usa a câmera para ler a etiqueta do veículo. Nenhuma foto é guardada.',
+                      texto: lendo ? 'Aponte para o código da etiqueta.' : 'O app usa a câmera para ler a etiqueta do veículo. Nenhuma foto é guardada.',
                     ),
                   ),
                 ),

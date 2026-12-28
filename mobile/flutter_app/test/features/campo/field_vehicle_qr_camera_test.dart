@@ -719,10 +719,11 @@ void main() {
   });
 
   group('biblioteca da câmera', () {
-    Iterable<File> fontes() => Directory('lib')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.dart'));
+    Iterable<File> fontes() =>
+        Directory('lib')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart'));
 
     test('só o leitor do aparelho a importa, e o navegador não', () {
       final quemImporta = [
@@ -740,9 +741,9 @@ void main() {
       ];
       expect(quemCita, ['field_vehicle_qr_reader.dart']);
       expect(
-        File(
-          'lib/features/campo/data/field_vehicle_qr_reader.dart',
-        ).readAsStringSync().replaceAll('\r\n', '\n'),
+        File('lib/features/campo/data/field_vehicle_qr_reader.dart')
+            .readAsStringSync()
+            .replaceAll('\r\n', '\n'),
         contains(
           "import 'field_vehicle_qr_reader_none.dart'\n"
           "    if (dart.library.io) 'field_vehicle_qr_reader_device.dart';",

@@ -36,6 +36,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/location_gate_test_support.dart';
+
 import 'package:go_router/go_router.dart';
 
 // ── Dados fictícios ──────────────────────────────────────────────────────────
@@ -305,10 +306,10 @@ bool _botaoSalvarAtivo(WidgetTester tester) => tester
 // ── Testes ────────────────────────────────────────────────────────────────────
 
 void main() {
-  group('Repositório: a regra do campo vale só na resposta do login (RQ-2(b))', () {
-    test(
-      'F2 — login restrito: o armazenamento fica VAZIO e o restoreSession devolve nulo',
-      () async {
+  group(
+    'Repositório: a regra do campo vale só na resposta do login (RQ-2(b))',
+    () {
+      test('F2 — login restrito: o armazenamento fica VAZIO e o restoreSession devolve nulo', () async {
         final h = _harness({
           _loginPath: _Reply(200, _loginJson(mustChange: true)),
         });
@@ -342,12 +343,9 @@ void main() {
         expect(await h.repo.restoreSession(), isNull);
         // Fica só em memória, para a troca.
         expect(h.repo.currentSession()?.mustChangePassword, isTrue);
-      },
-    );
+      });
 
-    test(
-      'F7 — login sem o campo dá sessão INTEIRA e gravada; o refresh dela continua inteiro e gravado',
-      () async {
+      test('F7 — login sem o campo dá sessão INTEIRA e gravada; o refresh dela continua inteiro e gravado', () async {
         final h = _harness({
           _loginPath: _Reply(200, _loginJson()),
           _refreshPath: _Reply(200, _refreshJson()),
@@ -369,24 +367,24 @@ void main() {
         final guardadaDepois = await h.storage.loadSession();
         expect(guardadaDepois?.tokens.accessToken, 'acc-renovado');
         expect(guardadaDepois?.mustChangePassword, isFalse);
-      },
-    );
-
-    test('F7 — login com o campo false dá sessão inteira e gravada', () async {
-      final h = _harness({
-        _loginPath: _Reply(200, _loginJson(mustChange: false)),
       });
-      addTearDown(h.container.dispose);
 
-      final session = await h.repo.login(email: _email, password: 'x');
+      test(
+        'F7 — login com o campo false dá sessão inteira e gravada',
+        () async {
+          final h = _harness({
+            _loginPath: _Reply(200, _loginJson(mustChange: false)),
+          });
+          addTearDown(h.container.dispose);
 
-      expect(session.mustChangePassword, isFalse);
-      expect(await h.storage.loadSession(), isNotNull);
-    });
+          final session = await h.repo.login(email: _email, password: 'x');
 
-    test(
-      'RQ-6 no app — 401 invalid_credentials: UMA requisição à troca e nenhuma ao refresh',
-      () async {
+          expect(session.mustChangePassword, isFalse);
+          expect(await h.storage.loadSession(), isNotNull);
+        },
+      );
+
+      test('RQ-6 no app — 401 invalid_credentials: UMA requisição à troca e nenhuma ao refresh', () async {
         final h = _harness({
           _loginPath: _Reply(200, _loginJson(mustChange: true)),
           _passwordPath: _Reply(
@@ -412,41 +410,45 @@ void main() {
         expect(h.adapter.count(_refreshPath), 0);
         // A senha errada não derruba a sessão em memória: a tela fica.
         expect(h.repo.currentSession()?.mustChangePassword, isTrue);
-      },
-    );
+      });
 
-    test(
-      'a troca vai com o token da sessão em memória e o corpo do contrato',
-      () async {
-        final h = _harness({
-          _loginPath: _Reply(
-            200,
-            _loginJson(mustChange: true, access: 'acc-restrito'),
-          ),
-          _passwordPath: const _Reply(200, {
-            'data': {'changed': true, 'revoked_sessions': 1, 'unlinked': false},
-          }),
-        });
-        addTearDown(h.container.dispose);
-        await h.repo.login(email: _email, password: _provisoria);
+      test(
+        'a troca vai com o token da sessão em memória e o corpo do contrato',
+        () async {
+          final h = _harness({
+            _loginPath: _Reply(
+              200,
+              _loginJson(mustChange: true, access: 'acc-restrito'),
+            ),
+            _passwordPath: const _Reply(200, {
+              'data': {
+                'changed': true,
+                'revoked_sessions': 1,
+                'unlinked': false,
+              },
+            }),
+          });
+          addTearDown(h.container.dispose);
+          await h.repo.login(email: _email, password: _provisoria);
 
-        await h.repo.changePassword(
-          currentPassword: _provisoria,
-          newPassword: _nova,
-        );
+          await h.repo.changePassword(
+            currentPassword: _provisoria,
+            newPassword: _nova,
+          );
 
-        final req = h.adapter.requests.singleWhere(
-          (r) => r.path == _passwordPath,
-        );
-        expect(req.method, 'POST');
-        expect(req.headers['Authorization'], 'Bearer acc-restrito');
-        expect(req.data, {
-          'currentPassword': _provisoria,
-          'newPassword': _nova,
-        });
-      },
-    );
-  });
+          final req = h.adapter.requests.singleWhere(
+            (r) => r.path == _passwordPath,
+          );
+          expect(req.method, 'POST');
+          expect(req.headers['Authorization'], 'Bearer acc-restrito');
+          expect(req.data, {
+            'currentPassword': _provisoria,
+            'newPassword': _nova,
+          });
+        },
+      );
+    },
+  );
 
   group('F5 — mapa fixo de erros: nenhum texto ecoa o servidor', () {
     DioException resposta(int status, Map<String, dynamic> body) {
@@ -567,38 +569,35 @@ void main() {
     );
   });
   group('Notificador: a sessão restrita não aciona o resto do app', () {
-    test(
-      'login restrito: sem APP_CONNECT, sem token para o resto do app, sem usuário de fila; "Sair" sem APP_DISCONNECT',
-      () async {
-        final h = _harness({
-          _loginPath: _Reply(200, _loginJson(mustChange: true)),
-        });
-        addTearDown(h.container.dispose);
-        await h.container.read(authStateProvider.future);
+    test('login restrito: sem APP_CONNECT, sem token para o resto do app, sem usuário de fila; "Sair" sem APP_DISCONNECT', () async {
+      final h = _harness({
+        _loginPath: _Reply(200, _loginJson(mustChange: true)),
+      });
+      addTearDown(h.container.dispose);
+      await h.container.read(authStateProvider.future);
 
-        await h.container
-            .read(authStateProvider.notifier)
-            .login(email: _email, password: _provisoria);
+      await h.container
+          .read(authStateProvider.notifier)
+          .login(email: _email, password: _provisoria);
 
-        final state = h.container.read(authStateProvider).value!;
-        expect(state.status, AuthStatus.passwordChangeRequired);
-        expect(state.isAuthenticated, isFalse);
-        expect(h.telemetry.connects, 0);
-        expect(
-          h.container.read(authenticatedApiConfigProvider).accessToken,
-          isNull,
-        );
-        expect(h.container.read(currentSyncUserIdProvider), isNull);
+      final state = h.container.read(authStateProvider).value!;
+      expect(state.status, AuthStatus.passwordChangeRequired);
+      expect(state.isAuthenticated, isFalse);
+      expect(h.telemetry.connects, 0);
+      expect(
+        h.container.read(authenticatedApiConfigProvider).accessToken,
+        isNull,
+      );
+      expect(h.container.read(currentSyncUserIdProvider), isNull);
 
-        await h.container.read(authStateProvider.notifier).logout();
-        expect(h.telemetry.disconnects, 0);
-        expect(h.repo.currentSession(), isNull);
-        expect(
-          h.container.read(authStateProvider).value!.status,
-          AuthStatus.unauthenticated,
-        );
-      },
-    );
+      await h.container.read(authStateProvider.notifier).logout();
+      expect(h.telemetry.disconnects, 0);
+      expect(h.repo.currentSession(), isNull);
+      expect(
+        h.container.read(authStateProvider).value!.status,
+        AuthStatus.unauthenticated,
+      );
+    });
 
     test(
       'controle: login inteiro registra APP_CONNECT e entrega o token',

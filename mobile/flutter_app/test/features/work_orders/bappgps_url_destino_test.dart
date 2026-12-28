@@ -316,9 +316,8 @@ void main() {
   // -------------------------------------------------------------------------
   test('T-08 · CA-08 manifesto com VIEW+geo e VIEW+https, PROCESS_TEXT '
       'intacto e sem permissão nova', () {
-    final xml = File(
-      'android/app/src/main/AndroidManifest.xml',
-    ).readAsStringSync();
+    final xml = File('android/app/src/main/AndroidManifest.xml')
+        .readAsStringSync();
     final queries = xml.substring(
       xml.indexOf('<queries>'),
       xml.indexOf('</queries>'),
@@ -331,9 +330,10 @@ void main() {
     expect(queries, contains('<data android:scheme="geo" />'));
     expect(queries, contains('<data android:scheme="https" />'));
 
-    final permissoes = RegExp(
-      r'<uses-permission android:name="([^"]+)" />',
-    ).allMatches(xml).map((m) => m.group(1)).toSet();
+    final permissoes = RegExp(r'<uses-permission android:name="([^"]+)" />')
+        .allMatches(xml)
+        .map((m) => m.group(1))
+        .toSet();
     expect(permissoes, {
       'android.permission.INTERNET',
       'android.permission.ACCESS_FINE_LOCATION',
