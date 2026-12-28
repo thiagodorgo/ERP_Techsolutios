@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
+import { env } from "../src/config/env.js";
 
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import { seedEligibleProcess } from "./helpers/auction-eligible-memory.js";
@@ -460,7 +461,12 @@ test("registro × rota: todo cadastro e todo campo exigido foi medido ou está e
 });
 
 for (const [cadastro, caso] of Object.entries(CASOS)) {
-  test(`registro × rota: ${cadastro}`, async () => {
+  test(`registro × rota: ${cadastro}`, async (t) => {
+    if (cadastro === "auctionRoundEdict") {
+      const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+      t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+      env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+    }
     const entrada = REGISTRO.cadastros[cadastro];
     assert.ok(entrada, `${cadastro} não está no registro`);
     const naoCobrados = new Set<string>(entrada.naoCobrados ?? []);

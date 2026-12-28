@@ -264,7 +264,11 @@ if (!connectionString) {
         semRastroDeB(trocaDeOrg, "X-Tenant-Id de B");
       });
 
-      await t.test("escrita: A com IDs de B (criar PHONE_MESSAGE, retorno, anulação, carta, emissão, gate) → 404 igual ao inexistente", async () => {
+      await t.test("escrita: A com IDs de B (criar PHONE_MESSAGE, retorno, anulação, carta, emissão, gate) → 404 igual ao inexistente", async (t) => {
+        const { env } = await import("../src/config/env.js");
+        const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+        t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+        env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
         const X = { process: randomUUID(), notification: randomUUID(), dispatch: randomUUID(), role: randomUUID() };
         const ret = { returnedAt: new Date().toISOString(), result: "DELIVERED" };
         const casos: Array<[string, string, string, unknown]> = [
