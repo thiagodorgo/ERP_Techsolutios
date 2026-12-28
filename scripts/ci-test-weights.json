@@ -1,8 +1,17 @@
 {
-  "description": "Tempo (ms) por arquivo de teste: base do job 159007428567 (backend-postgres, concurrency 4, desconvolução t[i]-t[i-4]); dois censos de backend atualizados pelos tempos TAP do job 159725553665. Suítes novas dos trens T, U, V e W usam explicitamente a reserva de banco. Arquivo sem peso usa reserve_db_ms (suíte -db) ou reserve_non_db_ms (memória).",
+  "description": "Tempo (ms) por arquivo de teste: base do job 159007428567 (backend-postgres, concurrency 4, desconvolução t[i]-t[i-4]); dois censos de backend atualizados pelos tempos TAP do job 159725553665. Suítes novas dos trens T, U, V, W e X usam explicitamente a reserva de banco. Arquivo sem peso usa reserve_db_ms (suíte -db) ou reserve_non_db_ms (memória).",
   "reserve_db_ms": 12000,
   "reserve_non_db_ms": 2000,
   "files": {
+    "tests/authority-removal-queue-alarm-db.test.ts": 12000,
+    "tests/b-cad-virada-patio-complete-route-db.test.ts": 12000,
+    "tests/b-cad-virada-recorte-runner-db.test.ts": 12000,
+    "tests/b-leg-m03-07-owner-payment-audit-db.test.ts": 12000,
+    "tests/b-leg-m03-11b-work-projection-db.test.ts": 12000,
+    "tests/leg-m05-02-margin-migration-db.test.ts": 12000,
+    "tests/leg-m05-02-margin-migration-drill-db.test.ts": 12000,
+    "tests/legacy-rollback-migration-drill-db.test.ts": 12000,
+    "tests/m03-07-owner-payment-actions-migration-drill-db.test.ts": 12000,
     "tests/b-app-ponta-f7-receber-travas-db.test.ts": 12000,
     "tests/b-cad-dano-os-criterio-db.test.ts": 12000,
     "tests/b-cad-dano-os-http-postgres-db.test.ts": 12000,
