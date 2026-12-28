@@ -78,17 +78,31 @@ import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate
 import { claimLegacyImportBranchForWrite, readLegacyImportBranchBindingInTx } from "./legacy-import-branch-binding.js";
 
 // B-CADASTROS-COMPLETOS (F12): o que não tem o mínimo ESPERA (`hold_missing_criteria`), nunca some calado.
-function holdMissingCriteria(
+export function holdMissingCriteria(
   tx: Prisma.TransactionClient,
   tenantId: string,
-  input: { readonly importBatchId: string; readonly sourceSystem: string; readonly actorUserId?: string | null },
+  input: {
+    readonly importBatchId: string;
+    readonly sourceSystem: string;
+    readonly actorUserId?: string | null;
+    readonly preserveReasons?: boolean;
+  },
 ) {
   return async (sourceTable: string, sourceKey: string, reason: string): Promise<void> => {
+    const sourceKeyRef = legacyIssueKeyRef(input.sourceSystem, sourceTable, sourceKey);
+    if (input.preserveReasons) {
+      return upsertLegacyImportIssuePreservingReasons(tx, {
+        tenantId,
+        importBatchId: input.importBatchId,
+        actorUserId: input.actorUserId,
+        issue: { sourceTable, sourceKeyRef, issueCode: "hold_missing_criteria", severity: "review", reason },
+      });
+    }
     const key = {
       tenant_id: tenantId,
       import_batch_id: input.importBatchId,
       source_table: sourceTable,
-      source_key_ref: legacyIssueKeyRef(input.sourceSystem, sourceTable, sourceKey),
+      source_key_ref: sourceKeyRef,
       issue_code: "hold_missing_criteria",
     };
     await tx.legacyImportIssue.upsert({
