@@ -1,3 +1,4 @@
+import { withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 // B-GRAVE-M11-2FA-RESET — suíte PostgreSQL da redefinição do 2º fator por administrador.
 //
 // Arnês no molde de `tests/users-acesso-seg-reset-db.test.ts`: o serviço de identidade roda ligado ao
@@ -980,14 +981,16 @@ if (!connectionString) {
       const org = await newOrg(h, "t05-plataforma", `t05d-${Date.now()}@example.test`, "SenhaPlataformaT05!");
       const admin = await actorOf(h, org, "tenant_admin", ["users.manage"]);
 
-      for (const platformRole of PLATFORM_ROLES) {
-        const target = await targetOf(h, org, "field_technician");
-        const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
+      await withPlatformAdminFixtureLock(h.admin, async () => {
+        for (const platformRole of PLATFORM_ROLES) {
+          const target = await targetOf(h, org, "field_technician");
+          const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
 
-        try {
-          await h.admin.userRoleAssignment.create({
-            data: { tenant_id: org.tenantId, user_id: target.userId, role_id: platform.id },
-          });
+          try {
+            await h.admin.userRoleAssignment.create({
+              data: { tenant_id: org.tenantId, user_id: target.userId, role_id: platform.id },
+            }
+      }););
 
           const { enrollmentId } = await seedEnrollment(h, org.tenantId, target.userId, "active");
           await seedSession(h, org.tenantId, target.userId);

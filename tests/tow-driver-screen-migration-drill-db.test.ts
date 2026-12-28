@@ -1,3 +1,4 @@
+import { withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -64,31 +65,36 @@ if (!process.env.DATABASE_URL) {
     // Tudo roda numa transação desfeita no fim: os outros arquivos de teste nunca veem a chave sumir.
     const body = (text: string): string => text.split("\n").filter((line) => !/^(BEGIN|COMMIT);$/.test(line.trim())).join("\n");
     try {
-      // Papel de sistema nasce só pelo helper (sob a trava do provisionamento), antes da transação do drill.
-      for (const role of ROLES) {
-        const ensured = await ensureSharedGlobalRole(admin, { key: role, name: role });
-        if (ensured.created) createdRoles.push(ensured.id);
-      }
-      await client.query("BEGIN");
-      await client.query(body(downSql(sql)));
-      assert.equal(await keys(), 0, "a volta tira a chave e as concessões");
+      await withPlatformAdminFixtureLock(admin, async () => {
+        try {
+          // Papel de sistema nasce só pelo helper (sob a trava do provisionamento), antes da transação do drill.
+          for (const role of ROLES) {
+            const ensured = await ensureSharedGlobalRole(admin, { key: role, name: role });
+            if (ensured.created) createdRoles.push(ensured.id);
+          }
+          await client.query("BEGIN");
+          await client.query(body(downSql(sql)));
+          assert.equal(await keys(), 0, "a volta tira a chave e as concessões");
 
-      // Falha depois do primeiro INSERT: o ponto de retorno desfaz o que o prefixo gravou.
-      await client.query("SAVEPOINT prefixo");
-      const broken = `${body(sql.slice(0, sql.indexOf("INSERT INTO role_permissions")))}\nSELECT 1/0;`;
-      await assert.rejects(client.query(broken), /division by zero/);
-      await client.query("ROLLBACK TO SAVEPOINT prefixo");
-      assert.equal(await keys(), 0, "prefixo que falhou não deixa a chave");
+          // Falha depois do primeiro INSERT: o ponto de retorno desfaz o que o prefixo gravou.
+          await client.query("SAVEPOINT prefixo");
+          const broken = `${body(sql.slice(0, sql.indexOf("INSERT INTO role_permissions")))}\nSELECT 1/0;`;
+          await assert.rejects(client.query(broken), /division by zero/);
+          await client.query("ROLLBACK TO SAVEPOINT prefixo");
+          assert.equal(await keys(), 0, "prefixo que falhou não deixa a chave");
 
-      await client.query(body(sql));
-      assert.deepEqual(await granted(), [...ROLES].sort());
-      await client.query(body(sql));
-      assert.deepEqual(await granted(), [...ROLES].sort(), "repetir não duplica");
+          await client.query(body(sql));
+          assert.deepEqual(await granted(), [...ROLES].sort());
+          await client.query(body(sql));
+          assert.deepEqual(await granted(), [...ROLES].sort(), "repetir não duplica");
+        } finally {
+          await client.query("ROLLBACK").catch(() => undefined);
+          await client.end();
+          // Só sai o descartável (`platform_admin`) que este teste criou; papel provisionado fica.
+          await dropDisposableGlobalRoles(admin, createdRoles);
+        }
+      });
     } finally {
-      await client.query("ROLLBACK").catch(() => undefined);
-      await client.end();
-      // Só sai o descartável (`platform_admin`) que este teste criou; papel provisionado fica.
-      await dropDisposableGlobalRoles(admin, createdRoles);
       await admin.$disconnect();
     }
   });

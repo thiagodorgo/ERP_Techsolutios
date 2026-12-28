@@ -1,3 +1,4 @@
+import { withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 // B-J4-FINANCEIRO-DIA (plano-B-J4-FINANCEIRO-DIA, EMENDA R2) — T-01 (camada -db, job backend-postgres).
 // Regra (decisoes-dono.md:1204-1206 "Só Admin da org mantém"): a permissão `financial_entries:reverse`
 // (Estornar) é REVOGADA de super_admin e platform_admin, mas MANTIDA para tenant_admin, finance e
@@ -51,11 +52,13 @@ if (!connectionString) {
         role.roleName,
       );
       assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
-      assert.equal(
-        Number((await admin.$queryRawUnsafe<Array<{ n: bigint }>>("SELECT count(*) AS n FROM roles WHERE key='platform_admin' AND tenant_id IS NULL"))[0]?.n),
-        0,
-        "platform_admin não é papel global semeado",
-      );
+      await withPlatformAdminFixtureLock(admin, async () => {
+        assert.equal(
+          Number((await admin.$queryRawUnsafe<Array<{ n: bigint }>>("SELECT count(*) AS n FROM roles WHERE key='platform_admin' AND tenant_id IS NULL"))[0]?.n),
+          0,
+          "platform_admin não é papel global semeado",
+        );
+      });
 
       const reversePerm = (await ensurePermission(admin, "financial_entries:reverse")).id;
       const updatePerm = (await ensurePermission(admin, "financial_entries:update")).id;
