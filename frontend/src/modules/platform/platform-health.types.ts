@@ -8,6 +8,8 @@ export type PlatformHealthData = {
   readonly checks: { readonly postgres: HealthCheck; readonly redis: HealthCheck; readonly worker: WorkerHealthCheck };
   readonly source: "api" | "mock" | "fallback";
   readonly stale: boolean;
+  /** O servidor recusou a consulta (401/403). */
+  readonly forbidden?: boolean;
 };
 
 export function emptyPlatformHealth(source: PlatformHealthData["source"]): PlatformHealthData {
