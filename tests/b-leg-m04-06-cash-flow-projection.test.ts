@@ -237,7 +237,7 @@ test("T-PROJ-ITENS-01 reconcilia o detalhe HTTP com a série em páginas curtas 
   assert.ok(address && typeof address !== "string");
   const baseUrl = `http://127.0.0.1:${address.port}/api/v1/reports/cash-flow-projection`;
   const query = `from=${today}&to=${today}&yard_id=${yardA}&tenant_id=22222222-2222-4222-8222-222222222222`;
-  const get = (path: string, pagination = "", permissions = "reports:read,reports:money:read") =>
+  const get = (path: string, pagination = "", permissions = "reports:read,reports:money:read,parties:read_personal") =>
     fetch(`${baseUrl}${path}?${query}${pagination}`, {
       headers: { "x-tenant-id": tenant, "x-user-id": actor.userId, "x-role": "manager", "x-permissions": permissions },
     });
@@ -254,6 +254,9 @@ test("T-PROJ-ITENS-01 reconcilia o detalhe HTTP com a série em páginas curtas 
     ],
     total: 3, totalAmount: "12.10", limit: 2, offset: 0,
   });
+  // Sem a permissão de dados pessoais, a rota devolve o nome mascarado; o resto do item não muda.
+  const masked = await (await get("/items", "&limit=2", "reports:read,reports:money:read")).json();
+  assert.deepEqual(masked.data, { ...first, items: [first.items[0], { ...first.items[1], partyName: "P." }] });
   const short = await request("/items", "&limit=2&offset=2");
   assert.deepEqual(short, {
     items: [{ source: "title", sourceId: "b", date: today, direction: "out", kind: "forecast", amount: "0.10", currency: "BRL", description: null, partyName: null }],
@@ -268,4 +271,14 @@ test("T-PROJ-ITENS-01 reconcilia o detalhe HTTP com a série em páginas curtas 
   for (const invalid of ["&limit=0", "&limit=201", "&offset=-1", "&offset=1000001"]) {
     assert.equal((await get("/items", invalid)).status, 400);
   }
+});
+
+test("o detalhe da projeção mascara o nome da pessoa no servidor, inclusive repetido na descrição", async () => {
+  const repo = new InMemoryReportRepository();
+  const title = (id: string, partyName: string | null, description: string | null) => ({ id, yardId: yardA, dueDate: "2026-12-26", direction: "receivable", amount: "7.00", paidAmount: "0.00", currency: "BRL", status: "open", partyName: partyName ?? undefined, description: description ?? undefined });
+  repo.setProjectionData(tenant, { yards: [{ id: yardA, branchId: branch }], accounts: [], entries: [], titles: [title("a", "Maria (Lia) Souza", "Diárias de maria (lia)  souza, placa ABC1D23"), title("b", "José Lima", null), title("c", null, "Aluguel")] });
+  const query = { from: "2026-12-26", to: "2026-12-26", currency: "BRL" };
+  const read = async (permissions: string[]) => (await new ReportService(repo).listCashFlowProjectionItems({ ...actor, permissions }, query, { limit: 20, offset: 0 }, now)).items.map((item) => [item.sourceId, item.partyName, item.description]);
+  assert.deepEqual(await read(actor.permissions as string[]), [["a", "M. (. S.", "Diárias de M. (. S., placa ABC1D23"], ["b", "J. L.", null], ["c", null, "Aluguel"]]);
+  assert.deepEqual(await read([...actor.permissions, "parties:read_personal"]), [["a", "Maria (Lia) Souza", "Diárias de maria (lia)  souza, placa ABC1D23"], ["b", "José Lima", null], ["c", null, "Aluguel"]]);
 });
