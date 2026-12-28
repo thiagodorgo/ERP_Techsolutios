@@ -3,6 +3,12 @@ import { randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { Client } from "pg";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { createPayoutPlatformMarginRouter } from "../src/modules/payouts/payout-platform-margin.routes.js";
+import { readPublishedPlatformMarginRules } from "../src/modules/payouts/payout-platform-margin-prisma.repository.js";
+import { createPayoutPlatformMarginReader } from "../src/modules/payouts/payout-platform-margin.service.js";
+import { createSchemaPrismaClient } from "./helpers/schema-prisma-client.js";
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
 const table = "payout_platform_margin_rules";
@@ -220,6 +226,63 @@ END;`;
   }]);
 }
 
+async function checkMarginRoute(client: Client, connectionString: string, schema: string) {
+  const tenant = randomUUID();
+  const actor = randomUUID();
+  await client.query("INSERT INTO tenants VALUES ($1)", [tenant]);
+  await client.query("SELECT set_config('app.current_tenant_id', $1, false)", [tenant]);
+  await client.query(
+    `INSERT INTO ${table} (tenant_id, version, percentage, status, effective_from, effective_to,
+       reason, contract_approved_at, contract_approved_by, created_by, updated_by)
+     VALUES ($1, 1, 2.123456, 'ACTIVE', '2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z',
+               'Contrato de teste', '2026-12-31T00:00:00Z', $2, $2, $2),
+            ($1, 2, 4, 'ACTIVE', '2027-02-01T00:00:00Z', NULL,
+               'Contrato de teste', '2026-12-31T00:00:00Z', $2, $2, $2)`,
+    [tenant, actor],
+  );
+
+  const prisma = createSchemaPrismaClient(connectionString, schema);
+  try {
+    const reader = createPayoutPlatformMarginReader(
+      (id) => readPublishedPlatformMarginRules(id, prisma),
+      () => new Date("2027-02-01T00:00:00Z"),
+    );
+    const writingOutsideFixture = async () => { throw new Error("unexpected margin write"); };
+    const app = express();
+    app.use("/api/v1/platform/billing", createPayoutPlatformMarginRouter({
+      createDraft: writingOutsideFixture,
+      activate: writingOutsideFixture,
+    }, reader));
+    const server = app.listen(0, "127.0.0.1");
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once("listening", resolve);
+        server.once("error", reject);
+      });
+      const { port } = server.address() as AddressInfo;
+      const response = await fetch(
+        `http://127.0.0.1:${port}/api/v1/platform/billing/organizations/${tenant}/payout-margin-rules`,
+        { headers: {
+          "x-tenant-id": "platform",
+          "x-user-id": actor,
+          "x-role": "platform_admin",
+          "x-permissions": "platform:billing:read",
+        } },
+      );
+      assert.equal(response.status, 200);
+      const { data } = await response.json();
+      assert.deepEqual(data.map(({ version, percentage }: { version: number; percentage: string }) =>
+        [version, percentage]), [[2, "4.000000"]]);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
 test("margem: aprovação, vigência, versões e catálogo integral", async () => {
   const connectionString = process.env.DATABASE_URL;
   assert.ok(connectionString, "DATABASE_URL obrigatória no backend-postgres");
@@ -238,6 +301,7 @@ test("margem: aprovação, vigência, versões e catálogo integral", async () =
 
       await client.query(sql);
       await checkRules(client, tenant);
+      await checkMarginRoute(client, connectionString, schema);
       await checkCatalog(client, schema);
     } finally {
       await client.query("ROLLBACK");
