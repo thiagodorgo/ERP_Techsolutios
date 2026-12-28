@@ -521,3 +521,28 @@ test("serviços: o que foi salvo não se desfaz pela recarga que falha nem pela 
   assert.match(tela.html(), /Não foi possível desativar o serviço Guincho revisado/);
   await tela.fechar();
 });
+
+test("serviços: o serviço que cobra a diária não se desativa; o aviso cita os perfis e leva até lá só quem pode ler", async () => {
+  for (const podeLer of [true, false]) {
+    const tela = await montar(SERVICOS, { permissions: [...SERVICOS.permissions, ...(podeLer ? ["jurisdiction:read"] : [])] });
+    const link = () => tela.all((el) => el.localName === "a" && el.getAttribute("href") === "/patios/perfis");
+    await tela.clicar(tela.row("s1"));
+    assert.equal(link().length, 0);
+    tela.server.write = () => json({ error: { code: "CONFLICT", reason: "service_used_as_daily", message: "technical message", details: { profiles: [{ id: "p1", name: "Convênio Um", active: true }, { id: "p2", name: "Convênio Dois", active: false }] } } }, 409);
+    await tela.clicar(tela.botao("Desativar"));
+    assert.match(tela.html(), /destes perfis: Convênio Um, Convênio Dois \(inativo\)\. Troque antes/);
+    assert.doesNotMatch(tela.html(), /Tente novamente|technical message/);
+    assert.deepEqual(link().map((el) => el.textContent), podeLer ? ["Abrir Perfis Normativos"] : []);
+    assert.doesNotMatch(tela.row("s1").textContent, /Inativo/);
+
+    // Outra falha depois não herda o caminho da diária; o que dá certo tira o aviso.
+    tela.server.write = () => json({ error: { message: "falhou" } }, 500);
+    await tela.clicar(tela.botao("Desativar"));
+    assert.match(tela.html(), /Não foi possível desativar o serviço Guincho leve/);
+    assert.equal(link().length, 0);
+    tela.server.write = null;
+    await tela.clicar(tela.botao("Desativar"));
+    assert.doesNotMatch(tela.html(), /Ação não concluída/);
+    await tela.fechar();
+  }
+});
