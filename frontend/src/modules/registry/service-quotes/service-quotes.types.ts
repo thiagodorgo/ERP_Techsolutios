@@ -67,6 +67,8 @@ export type ServiceQuotesData = {
   readonly pagination: ServiceQuotesPagination;
   readonly source: ServiceQuotesSource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a leitura (401/403): a tela tira o que mostrava. */
+  readonly refused?: boolean;
 };
 
 // Ω3F-4c — linha-de-item real do orçamento (espelho de WorkOrderFinancialItem). Dinheiro SEMPRE com
