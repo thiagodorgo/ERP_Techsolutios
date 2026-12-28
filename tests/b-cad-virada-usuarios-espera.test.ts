@@ -33,6 +33,9 @@ function cutoverAuditStore() {
     delegate: {
       findFirst: async ({ where }: Prisma.AuditLogFindFirstArgs) =>
         rows.find((row) => row.id === where?.id && row.tenant_id === where?.tenant_id && row.action === where?.action) ?? null,
+      findMany: async ({ where }: Prisma.AuditLogFindManyArgs) =>
+        rows.filter((row) => row.tenant_id === where?.tenant_id && row.action === where?.action &&
+          row.entity === where?.entity && row.entity_id === where?.entity_id),
       create: async ({ data }: { data: Prisma.AuditLogUncheckedCreateInput }) => {
         if (data.id !== undefined) assert.equal(rows.some(({ id }) => id === data.id), false);
         rows.push(data);
@@ -964,6 +967,30 @@ test("J1-2 08:11 · virada recupera revisão M11 legada sem fila", async () => {
     assert.equal(store.issues[0]?.state, "open");
     assert.deepEqual(store.users, []);
   }
+});
+
+test("J1-2 · revisão legada recupera a pendência genérica encerrada da mesma origem", async () => {
+  const store = reconciliationStore();
+  const origin = decision();
+  const authority = { ...origin, status: "authority_review" as const, reason: "authority_without_recent_proof" };
+  await store.persist("common", authority);
+  const issue = store.issues[0]!;
+  Object.assign(issue, {
+    reason: "permission_mapping_unresolved", state: "accepted", resolved_by: "reviewer",
+    resolved_at: new Date(), resolution_note: "Encerramento genérico",
+  });
+
+  for (const batch of ["yard-a", "common", "yard-a"]) {
+    assert.equal((await store.persist(batch, origin))?.status, "authority_review");
+    assert.equal(store.issues.length, 1);
+    assert.equal(store.issues[0]!.id, issue.id);
+    assert.equal(store.issues[0]!.state, "open");
+    assert.equal(store.issues[0]!.reason, "permission_mapping_unresolved;authority_without_recent_proof");
+    assert.deepEqual(store.users, []);
+    assert.deepEqual(store.maps, ["HistoricalRecord"]);
+  }
+  await store.resolveReview(issue.id, reviewMetadata(origin, new Date()));
+  assert.equal((await store.persist("yard-a", origin))?.status, "awaiting_invitation");
 });
 
 test("J1-2 08:25 · ficha aprovada atualiza a reconciliação M11 anterior", async () => {

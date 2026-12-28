@@ -4,10 +4,15 @@ import { z } from "zod";
 import { withTenantRls } from "../../database/rls.js";
 import { assertLegacyArchiveProjection, LEGACY_ARCHIVE_SOURCE_SYSTEM, payloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
 import { normalizeLegacySourceKey } from "./dictionaries/index.js";
-import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "./legacy-import-issues.service.js";
+import {
+  legacyIssueKeyRef,
+  mergeLegacyImportIssueReasons,
+  upsertLegacyImportIssuePreservingReasons,
+} from "./legacy-import-issues.service.js";
 import {
   decideCutoverUser,
   deterministicLegacyUserId,
+  isLegacyUserAuthorityReviewReason,
   legacyUserPermissionSheet,
   legacyUserReviewState,
   type LegacyUserDecision,
@@ -338,6 +343,26 @@ async function ensureAuthorityIssue(
   reason: string,
 ) {
   const key = cutoverHoldKey(tenantId, input);
+  const existing = await tx.legacyImportIssue.findFirst({
+    where: { ...key, import_batch_id: importBatchId },
+    select: { id: true, state: true, reason: true },
+  });
+  if (existing && existing.state !== "open" && !isLegacyUserAuthorityReviewReason(existing.reason)) {
+    // O registro histórico pode ter sido encerrado antes de identificar a revisão individual.
+    await tx.legacyImportIssue.updateMany({
+      where: { tenant_id: tenantId, id: existing.id, state: existing.state },
+      data: {
+        state: "open",
+        severity: "review",
+        reason: mergeLegacyImportIssueReasons(existing.reason, reason),
+        resolution_note: null,
+        resolved_by: null,
+        resolved_at: null,
+        updated_by: input.actorUserId ?? null,
+      },
+    });
+    return;
+  }
   await upsertLegacyImportIssuePreservingReasons(tx, {
     tenantId, importBatchId, actorUserId: input.actorUserId,
     issue: {

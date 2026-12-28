@@ -313,6 +313,42 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
     assert.equal(eligible?.status, "awaiting_invitation");
     assert.deepEqual(await persist(candidate, nextBatch.id), eligible);
     assert.deepEqual((await reviewEffects()).issues.find((issue) => issue.id === reviewIssue.id), approved);
+
+    const oldOrigin = planUser("153", { authority: true, hasActivity: false });
+    assert.equal((await persist(oldOrigin, commonBatch.id))?.status, "authority_review");
+    const oldIssue = await withTenantRls(client, tenant.id, async (tx) => {
+      const row = await tx.legacyImportIssue.findFirstOrThrow({
+        where: { ...where, import_batch_id: commonBatch.id, source_key_ref: ref("153") },
+      });
+      return tx.legacyImportIssue.update({
+        where: { tenant_id_id: { ...where, id: row.id } },
+        data: { reason: "permission_mapping_unresolved" },
+      });
+    });
+    await issueRepository.resolveIssue(tenant.id, oldIssue.id, { ...input, state: "accepted" });
+    const correctedOrigin = planUser("153");
+    const oldBefore = await reviewEffects();
+    for (const lot of [nextBatch.id, commonBatch.id, nextBatch.id]) {
+      assert.equal((await persist(correctedOrigin, lot))?.status, "authority_review");
+      const effects = await reviewEffects();
+      const sameOriginIssues = effects.issues.filter((issue) => issue.source_key_ref === ref("153"));
+      assert.equal(sameOriginIssues.length, 1);
+      assert.equal(sameOriginIssues[0]?.id, oldIssue.id);
+      assert.equal(sameOriginIssues[0]?.state, "open");
+      assert.equal(sameOriginIssues[0]?.reason, "permission_mapping_unresolved;authority_without_recent_proof");
+      assert.equal(effects.users, oldBefore.users);
+      assert.equal(effects.maps, oldBefore.maps);
+      assert.equal(effects.invitations, oldBefore.invitations);
+    }
+    const correctedSheet = legacyUserPermissionSheet(correctedOrigin);
+    await issueRepository.resolveIssue(tenant.id, oldIssue.id, {
+      ...input,
+      permissionReview: {
+        sheet_version: correctedSheet.version,
+        permissions: correctedSheet.permissions.map((key) => ({ key, decision: "approved" })),
+      },
+    });
+    assert.equal((await persist(correctedOrigin, commonBatch.id))?.status, "awaiting_invitation");
   } finally {
     await withTenantRls(client, tenant.id, async (tx) => {
       await tx.auditLog.deleteMany({ where });
