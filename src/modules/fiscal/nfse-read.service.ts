@@ -86,3 +86,5 @@ export function buildNfseLeadTime(
   }
   return buckets;
 }
+
+export { buildNfseHistory } from "./nfse-read-history.js";
