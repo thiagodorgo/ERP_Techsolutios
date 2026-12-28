@@ -227,10 +227,10 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           provider_contract_version: CONTRACT_VERSION,
           status: { in: [...PRINTABLE_FISCAL_DOCUMENT_STATUSES] },
         },
-        select: { provider_xml: true, provider_xml_sha256: true },
+        select: { status: true, provider_xml: true, provider_xml_sha256: true },
       });
       if (!row?.provider_xml?.byteLength || !row.provider_xml_sha256?.trim()) return undefined;
-      return { xmlBytes: row.provider_xml, persistedSha256: row.provider_xml_sha256 };
+      return { status: row.status as FiscalDocumentStatus, xmlBytes: row.provider_xml, persistedSha256: row.provider_xml_sha256 };
     });
   }
 

@@ -57,6 +57,7 @@ export type NationalFiscalDocumentConfirmation = {
 export type NationalDanfseDocumentScope = Pick<FiscalDocument, "id" | "tenantId" | "processId" | "yardId">;
 
 export type NationalDanfseSource = {
+  readonly status: FiscalDocumentStatus;
   readonly xmlBytes: Uint8Array;
   readonly persistedSha256: string;
 };

@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import express from "express";
 import { Prisma } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaFiscalDocumentRepository } from "../src/modules/fiscal/fiscal-document-prisma.repository.js";
+import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
+import { createFiscalRouter } from "../src/modules/fiscal/fiscal.routes.js";
+import { createMemoryFiscalService } from "../src/modules/fiscal/fiscal.service.js";
+import type { NfsePdfRequest } from "../src/modules/fiscal/nfse-issuer.port.js";
+import { getMemoryProcessPartyRoleRepositoryForTests } from "../src/modules/parties/process-party.service.js";
+import { fiscalAccessKey, fiscalXml } from "./fixtures/national-danfse-xml.js";
 import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
 import type { ReserveFiscalDocumentInput } from "../src/modules/fiscal/fiscal-document.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -297,9 +306,9 @@ test("T-NAC-02 PostgreSQL | confirmação nacional guarda XML e protege a transi
     const confirmation = {
       expectedGeneration: lease.dispatchGeneration,
       expectedDpsId: document.dpsId,
-      accessKey: "1".repeat(50),
+      accessKey: fiscalAccessKey,
       number: "42",
-      xml: '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02"><infNFSe>Confirmação</infNFSe></NFSe>',
+      xml: fiscalXml,
       at: new Date(now.getTime() + 1_000),
     };
 
@@ -330,10 +339,11 @@ test("T-NAC-02 PostgreSQL | confirmação nacional guarda XML e protege a transi
     assert.equal(confirmed.dispatchState, "DONE");
     assert.equal(Object.hasOwn(confirmed, "providerXml"), false);
     assert.equal(Object.hasOwn(confirmed, "provider_xml"), false);
-    assert.equal(JSON.stringify(confirmed).includes("Confirmação"), false);
+    assert.equal(JSON.stringify(confirmed).includes("metadata-ignorada"), false);
 
     const stored = await readConfirmation();
     const bytes = new TextEncoder().encode(confirmation.xml);
+    const digest = createHash("sha256").update(bytes).digest("hex");
     assert.deepEqual(stored, {
       status: "CONFIRMED",
       dispatch_state: "DONE",
@@ -343,7 +353,7 @@ test("T-NAC-02 PostgreSQL | confirmação nacional guarda XML e protege a transi
       access_key: confirmation.accessKey,
       number: confirmation.number,
       provider_xml: bytes,
-      provider_xml_sha256: createHash("sha256").update(bytes).digest("hex"),
+      provider_xml_sha256: digest,
       confirmed_at: confirmation.at,
       updated_at: confirmation.at,
       events: [{
@@ -357,27 +367,106 @@ test("T-NAC-02 PostgreSQL | confirmação nacional guarda XML e protege a transi
       ...confirmation,
       expectedGeneration: stored.dispatch_generation,
       number: "43",
-      xml: confirmation.xml.replace("Confirmação", "Repetição"),
+      xml: confirmation.xml.replace("metadata-ignorada", "repeticao"),
       at: new Date(confirmation.at.getTime() + 1_000),
     }), undefined);
     assert.deepEqual(await readConfirmation(), stored);
 
+    await t.test("[CA-04] T-NAC-04 | GET de PDF usa o XML autorizado persistido no Prisma", async () => {
+      assert.equal(confirmed.externalId, null, "a referência de emissor não é necessária para o DANFSe");
+      const issuerCalls: NfsePdfRequest[] = [];
+      const service = new FiscalDocumentService(
+        repository, createMemoryFiscalService(), getMemoryProcessPartyRoleRepositoryForTests(),
+        {
+          async assertAccess(actor, yardId) {
+            assert.equal(actor.tenantId, tenantId);
+            assert.equal(yardId, document.yardId);
+          },
+        },
+        {
+          async issue() { throw new Error("Impressão não emite NFS-e"); },
+          async lookup() { throw new Error("Impressão não consulta NFS-e"); },
+          async fetchPdf(request) {
+            issuerCalls.push(request);
+            return { bytes: Buffer.from("%PDF-1.7\n%%EOF\n") };
+          },
+        },
+      );
+      const app = express();
+      const permissions = ["fiscal_documents:read"];
+      app.use((request, _response, next) => {
+        request.actor = {
+          tenantId, userId: input.actorId, email: "fiscal@example.invalid", authType: "jwt",
+          roles: ["finance"], permissions,
+        };
+        next();
+      });
+      app.use("/api/v1", createFiscalRouter(undefined, async () => service, async () => ({
+        roles: ["finance"], permissions, source: "persistent_rbac",
+      })));
+      const server = app.listen(0, "127.0.0.1");
+      try {
+        await once(server, "listening");
+        const { port } = server.address() as AddressInfo;
+        const url = `http://127.0.0.1:${port}/api/v1/impound-processes/${input.processId}/charges/${input.chargeId}/nfse/pdf`;
+        const response = await fetch(url);
+        const pdf = Buffer.from(await response.arrayBuffer());
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("content-type"), "application/pdf");
+        assert.ok(response.headers.get("content-disposition")?.startsWith(`attachment; filename="nfse-${document.id}.pdf"`));
+        assert.equal(response.headers.get("cache-control"), "private, no-store");
+        assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+        assert.ok(response.headers.get("content-security-policy"));
+        assert.equal(Number(response.headers.get("content-length")), pdf.byteLength);
+        assert.ok(pdf.byteLength <= 10_485_760);
+        const rawPdf = pdf.toString("latin1");
+        assert.match(rawPdf, /^%PDF-/);
+        for (const text of [`Chave de acesso: ${fiscalAccessKey}`, "Número da NFS-e: 42", "Situação: Confirmada"]) {
+          assert.ok(rawPdf.includes(`<${Buffer.from(text, "latin1").toString("hex")}> Tj`), text);
+        }
+        assert.doesNotMatch(rawPdf, /<\?xml|<NFSe|metadata-ignorada/);
+        assert.ok(!rawPdf.includes(tenantId));
+        assert.ok(!rawPdf.includes(digest));
+
+        const setDigest = (provider_xml_sha256: string) => withTenantRls(db, tenantId, (tx) =>
+          tx.fiscalDocument.update({
+            where: { tenant_id_id: { tenant_id: tenantId, id: document.id } },
+            data: { provider_xml_sha256 },
+            select: { id: true },
+          }),
+        );
+        try {
+          await setDigest("0".repeat(64));
+          const refused = await fetch(url);
+          const body = await refused.json();
+          assert.equal(refused.status, 503);
+          assert.equal(refused.headers.get("content-disposition"), null);
+          assert.equal(body.error.reason, "issuer_unavailable");
+        } finally {
+          await setDigest(digest);
+        }
+        assert.deepEqual(issuerCalls, []);
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      }
+    });
+
     await t.test("T-NAC-04 | leitura privada do XML nacional v1.02 e projeção pública", async () => {
-      const digest = createHash("sha256").update(bytes).digest("hex");
       const inputForPrint = await repository.findById(tenantId, document.id);
       assert.ok(inputForPrint);
       const publicDocument = JSON.stringify(inputForPrint);
       for (const field of ["providerXml", "provider_xml", "xmlBytes", "providerXmlSha256", "provider_xml_sha256", "persistedSha256"]) {
         assert.equal(Object.hasOwn(inputForPrint, field), false, field);
       }
-      assert.equal(publicDocument.includes("Confirmação"), false);
+      assert.equal(publicDocument.includes("metadata-ignorada"), false);
       assert.equal(publicDocument.includes(digest), false);
 
       const readPrivate = () => repository.readNationalDanfseSource(inputForPrint);
-      const expectStoredSource = async () => {
+      const expectStoredSource = async (status: "CONFIRMED" | "CANCELLED") => {
         const source = await readPrivate();
         assert.ok(source !== undefined, "documento nacional imprimível deve ter fonte");
-        assert.deepEqual(Object.keys(source).sort(), ["persistedSha256", "xmlBytes"]);
+        assert.deepEqual(Object.keys(source).sort(), ["persistedSha256", "status", "xmlBytes"]);
+        assert.equal(source.status, status);
         assert.equal(Buffer.from(source.xmlBytes).equals(Buffer.from(bytes)), true);
         assert.equal(source.persistedSha256 === digest, true);
       };
@@ -389,7 +478,7 @@ test("T-NAC-02 PostgreSQL | confirmação nacional guarda XML e protege a transi
         }),
       );
 
-      await expectStoredSource();
+      await expectStoredSource("CONFIRMED");
 
       // O XML e o digest continuam completos enquanto o cancelamento está em curso.
       const cancelAt = new Date(confirmation.at.getTime() + 1_000);
@@ -397,7 +486,7 @@ test("T-NAC-02 PostgreSQL | confirmação nacional guarda XML e protege a transi
       assert.equal(await readPrivate() === undefined, true, "CANCELLING com XML e digest deve ficar indisponível");
 
       await updateDocument({ status: "CANCELLED", cancelled_at: cancelAt });
-      await expectStoredSource();
+      await expectStoredSource("CANCELLED");
 
       await updateDocument({ provider_xml_sha256: null });
       assert.equal(await readPrivate() === undefined, true, "XML sem digest deve ficar indisponível");
