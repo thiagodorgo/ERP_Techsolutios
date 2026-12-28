@@ -39,6 +39,7 @@ const LEGACY_INPUT_ROW_CARRIERS = {
   ...FISCAL_INPUT_ROW_CARRIERS,
   targetYardLegacyId: "metadata",
   columns: "metadata",
+  yardProjection: "metadata",
   departmentProjection: "rows",
   branchProjection: "rows",
   geographicProjection: "rows",
