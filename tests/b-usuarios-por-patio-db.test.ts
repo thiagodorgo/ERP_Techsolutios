@@ -579,6 +579,29 @@ if (!connectionString) {
     assert.deepEqual(await linhas(alvo.userId), chaves(emA()));
   });
 
+  test("T-ADMIN-ALCANCE-GRAVADO administrador ativo pode trocar o alcance, mas nao esvaziar", async () => {
+    const { amplo } = autores;
+    const alvo = await conta("admin-alcance-gravado", ["tenant_admin"], emA());
+    const caminho = `/users/${alvo.userId}/access-scope`;
+    assert.equal((await gravada(alvo.userId)).status, "active");
+
+    const esvaziar = await chamar(amplo, "PUT", caminho, corpoDe());
+    assert.deepEqual(
+      [esvaziar.status, motivo(esvaziar), await linhas(alvo.userId)],
+      [422, "access_scope_required", chaves(emA())],
+      esvaziar.texto,
+    );
+
+    const trocar = await chamar(amplo, "PUT", caminho, corpoDe(emB()));
+    assert.equal(trocar.status, 200, trocar.texto);
+    assert.deepEqual(await linhas(alvo.userId), chaves(emB()));
+
+    const comum = await conta("operador-esvazia-alcance", ["operator"], emA());
+    const esvaziarComum = await chamar(amplo, "PUT", `/users/${comum.userId}/access-scope`, corpoDe());
+    assert.equal(esvaziarComum.status, 200, esvaziarComum.texto);
+    assert.deepEqual(await linhas(comum.userId), []);
+  });
+
   test("T-10 leitura em lote igual a individual", async () => {
     const { RlsUserAccessScopeRepository } = await import("../src/modules/core-saas/repositories/user-access-scope.repository.js");
     const diaria = (await admin.serviceCatalog.create({ data: { tenant_id: org, name: `Diária ${tag}` } })).id;
