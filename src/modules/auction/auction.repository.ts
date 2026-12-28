@@ -847,6 +847,52 @@ export function saleDailiesUnpostable(): AuctionError {
   return new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_daily_charges_unpostable", "Daily charges could not be posted for this process.");
 }
 
+// O opt-in só vem do chamador de servidor. As portas atuais não o acionam antes da L6.
+export function allowsAuctioneerSale(
+  edict: AuctionEdict | undefined, allowExternalSale: boolean | undefined, eventId: string | undefined,
+): boolean {
+  if (edict?.conduct !== "AUCTIONEER") return false;
+  if (allowExternalSale !== true) {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_external_sale_disabled", "Auctioneer sales are disabled.");
+  }
+  if (eventId !== undefined && edict.eventId !== eventId) throw lotNotInEventError();
+  return true;
+}
+
+// Piso geral de venda nova (D-DONO-2312). A rodada externa é dispensada da reserva do edital.
+export function requireAuctioneerSaleAmount(soldAmount: string | undefined): string {
+  if (soldAmount === undefined || isBelowMinBid(soldAmount, "100.00")) {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_below_min_bid", "The sold amount must be at least BRL 100.00.");
+  }
+  return soldAmount;
+}
+
+export function requireLottedSaleAmount(
+  edict: AuctionEdict | undefined, input: RecordSaleInput, auctioneerSale: boolean,
+): string {
+  if (!auctioneerSale && !input.winnerRef) {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_winner_missing", "The sale requires the winning bidder reference (winner_ref).");
+  }
+  if (edict?.status !== "LOTTED") {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_round_not_lotted", "Only the currently lotted round can be sold.");
+  }
+  if (auctioneerSale) return requireAuctioneerSaleAmount(input.soldAmount);
+  if (edict.classification !== "CONSERVED") {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_round_not_conserved", "The sold round must be CONSERVED (art. §§16-18).");
+  }
+  if (!isEdictComplete(edict)) {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_round_edict_incomplete", "The sold round edict must be complete (reference + published_at + business_days >= 15).");
+  }
+  const soldAmount = input.soldAmount;
+  if (soldAmount === undefined || isBelowMinBid(soldAmount, edict.minBidAmount)) {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_below_min_bid", "The sold amount must be at least the minimum bid of the lotted round (art. 328).");
+  }
+  if (!input.saleNoteReference) {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_note_missing", "The sale requires the auction note reference (art. 34).");
+  }
+  return soldAmount;
+}
+
 export function assertSaleDailiesAccrued(result: AccrueProcessResult): void {
   if (result.errors > 0) throw saleDailiesUnpostable();
 }
@@ -1635,8 +1681,6 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     return { attempt: sale, created: false, status: process.status };
   }
 
-  // ARREMATE (LOTTED→AUCTIONED): idempotente por round_number (SOLD). Re-verifica sob o lock (winner + sold>=min_bid +
-  // nota) + GRAVA a linha SOLD (winner/soldAmount/noteRef) + AUCTION_SOLD na cadeia + setFrozenAt=TRUE (T_stop §5).
   async getSaleCalendar(tenantId: string, processId: string, eventId?: string): Promise<AuctionSaleCalendar> {
     const context = await this.saleCharges?.repository.loadAccrualContext(tenantId, processId);
     const process = await this.impound.findProcessById(tenantId, processId);
@@ -1652,6 +1696,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     };
   }
 
+  // Revalida a condução sob a trava do processo e grava um único arremate por rodada.
   async recordSaleAtomic(input: AuctionSaleWriteInput, accrue?: AuctionSaleAccrual, checkAccrual = assertSaleDailiesAccrued): Promise<RecordSaleResult> {
     const work = () => this.recordSaleInMemory(input, accrue, checkAccrual);
     return this.impound.runEntryCorrection
@@ -1668,12 +1713,14 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     if (input.eventId && !(await this.findActiveLotInEvent(input.tenantId, input.eventId, { processId: input.processId }))) throw lotNotInEventError();
+    const edict = this.edictFor(input.tenantId, input.processId, input.roundNumber);
+    const auctioneerSale = allowsAuctioneerSale(edict, input.allowExternalSale, input.eventId);
     const existing = this.attemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existing) {
       if (existing.outcome === "SOLD") {
         assertSameSale(existing, this.attemptsFor(input.tenantId, input.processId), input);
         if (input.auctionOn !== undefined && input.auctionOn !== existing.auctionedOn) {
-          const linkedEvent = input.eventId ?? this.edictFor(input.tenantId, input.processId, input.roundNumber)?.eventId;
+          const linkedEvent = input.eventId ?? edict?.eventId;
           const calendar = await this.getSaleCalendar(input.tenantId, input.processId, linkedEvent);
           assertSameRecordedAuctionDay(existing.auctionedOn, requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt));
         }
@@ -1689,30 +1736,9 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (process.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
-    if (!input.winnerRef) {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_winner_missing", "The sale requires the winning bidder reference (winner_ref).");
-    }
-    // CRÍTICO-1: a rodada vendida TEM de ser a LOTADA (edict.status===LOTTED) E CONSERVED E edital completo — o repo
-    // LÊ o edital DESSA rodada sob o lock (autoritativo; a reserva vem daqui, não do input).
-    const edict = this.edictFor(input.tenantId, input.processId, input.roundNumber);
-    if (edict?.status !== "LOTTED") {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_round_not_lotted", "Only the currently lotted round can be sold.");
-    }
-    if (edict.classification !== "CONSERVED") {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_round_not_conserved", "The sold round must be CONSERVED (art. §§16-18).");
-    }
-    if (!isEdictComplete(edict)) {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_round_edict_incomplete", "The sold round edict must be complete (reference + published_at + business_days >= 15).");
-    }
-    const soldAmount = input.soldAmount;
-    if (soldAmount === undefined || isBelowMinBid(soldAmount, edict.minBidAmount)) {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_below_min_bid", "The sold amount must be at least the minimum bid of the lotted round (art. 328).");
-    }
-    if (!input.saleNoteReference) {
-      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_note_missing", "The sale requires the auction note reference (art. 34).");
-    }
+    const soldAmount = requireLottedSaleAmount(edict, input, auctioneerSale);
     if (input.checkLegalRestrictions) await this.assertProcessAuctionRestrictions(input);
-    const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict.eventId);
+    const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict?.eventId);
     const auctionedOn = requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt);
     const saleStopAt = checkedSaleStop(input, auctionedOn, calendar.timezone);
     if (this.readChargeState && !await this.readChargeState(input.tenantId, input.processId, saleStopAt)) {

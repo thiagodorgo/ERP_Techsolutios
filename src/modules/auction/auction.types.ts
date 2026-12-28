@@ -170,6 +170,7 @@ export type AuctionEdict = {
   readonly processId: string;
   readonly eventId?: string;
   readonly roundNumber: number;
+  readonly conduct?: string;
   readonly classification?: AuctionClassification;
   readonly appraisalAmount?: string;
   readonly minBidAmount?: string;
@@ -380,9 +381,8 @@ export type LotAuctionInput = {
 };
 
 // recordSaleAtomic: LOTTED→AUCTIONED (setFrozenAt=TRUE — T_stop §5 arrematação). Guarda RE-VERIFICADA sob FOR UPDATE
-// (CRÍTICO-1): a rodada vendida TEM de ser a rodada LOTADA (edict.status===LOTTED) E CONSERVED E edital COMPLETO E
-// winner presente E sold_amount>=min_bid DESSA rodada E nota presente — o repo LÊ o edital da rodada sob o lock
-// (autoritativo; não confia no input). GRAVA a linha SOLD + AUCTION_SOLD na cadeia (§2.8 {event,round,soldAmount
+// A rodada tem de estar LOTADA. Na condução interna valem ainda classificação, edital, reserva, arrematante e nota.
+// O repositório lê a condução e o edital sob a trava. GRAVA SOLD e AUCTION_SOLD (§2.8 {event,round,soldAmount
 // (string),noteRef(masc),attemptId}). Idempotente por round_number.
 // B-LEG-M06-04: seta frozen_at e debt_snapshot no arremate (não no fechamento).
 export type RecordSaleInput = {
@@ -390,6 +390,7 @@ export type RecordSaleInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // LOTTED
+  readonly allowExternalSale?: boolean; // Opt-in de servidor, independente do corpo da requisição.
   // B-GRV-LEILAO-SEGREGACAO — presente quando o resultado vem do evento: o lote ativo é relido sob a trava. A venda pela
   // tela do processo não o informa e segue como antes.
   readonly eventId?: string;
