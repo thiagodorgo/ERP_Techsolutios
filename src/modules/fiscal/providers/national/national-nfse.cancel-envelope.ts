@@ -59,7 +59,7 @@ export function buildNationalCancellationRequest(
 export function encodeNationalCancellation(
   accessKey: string, issuer: NationalCancellationIssuer, reason: string, signedXml: string,
 ): string {
-  if (!CANCELLATION_ACCESS_KEY_PATTERN.test(accessKey)) throw new Error("national_cancellation_invalid");
+  if (!CANCELLATION_ACCESS_KEY_PATTERN.test(accessKey) || !isNationalCancellationReason(reason)) throw new Error("national_cancellation_invalid");
   assertNationalCancellationRequest(signedXml, accessKey, issuer, reason);
   const body = JSON.stringify({ pedidoRegistroEventoXmlGZipB64: gzipSync(signedXml).toString("base64") });
   assertPayloadWithinLimit(body);
