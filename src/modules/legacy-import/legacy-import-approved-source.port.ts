@@ -11,7 +11,7 @@ export type LegacyImportSourceBinding = {
 };
 
 export type LegacyImportSourceApproval = SnapshotIdentity & LegacyImportSourceBinding &
-  Pick<RunLegacyImportInput, "yardProjection"> & {
+  Pick<RunLegacyImportInput, "yardProjection" | "userProjection"> & {
     readonly sourceOrganizationMapVersion: string;
     readonly sourceOrganizationMap: NonNullable<RunLegacyImportInput["sourceOrganizationMap"]>;
   };

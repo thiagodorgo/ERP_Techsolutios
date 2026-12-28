@@ -2,19 +2,16 @@ import type { LegacyImportBatch } from "@prisma/client";
 
 import type { AuthenticatedActor as SessionActor } from "../auth/types/auth.types.js";
 import { CoreSaasError, type AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
-import { LEGACY_CARD_POLICY, screenLegacyImportInput } from "./card-sanitizer.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "./import-batch.runner.js";
-import { projectYardCreationPreview } from "./importers/yard-creation.js";
 import type { LegacyImportApprovedSource } from "./legacy-import-approved-source.port.js";
-import { assertLegacyImportBranch } from "./legacy-import-branch-binding.js";
-import { LegacyImportCountMismatchError, reconcileLegacyImportCountsByType } from "./legacy-import-issues.service.js";
+import { LegacyImportCountMismatchError } from "./legacy-import-issues.service.js";
 import { LegacyImportInProgressError, LegacyImportLeaseLostError } from "./legacy-import-lease.js";
 import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
 import type { LegacyImportRunOperation } from "./legacy-import-run.routes.js";
 import { LegacyImportService } from "./legacy-import.service.js";
 import { LegacyImportError, type LegacyImportRepository } from "./legacy-import.types.js";
-import { prepareLegacyImportYardWork, projectLegacyImportYardInput } from "./legacy-import-yard-input.js";
-import { transformLegacyRow } from "./legacy-row.transformer.js";
+import { projectLegacyImportYardInput } from "./legacy-import-yard-input.js";
+import { legacyImportYardRelation } from "./legacy-import-yard-selection.js";
 
 export type LegacyImportRunTarget = {
   readonly repository: LegacyImportRepository;
@@ -50,23 +47,16 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
       const existing = await target.findExistingBatch(snapshot);
       if (existing && existing.tenant_id !== actor.tenantId) throw sourceMismatch();
 
-      const { input } = prepareLegacyImportYardWork(snapshot, request.targetYardLegacyId, request.tables, existing);
-      const screened = screenLegacyImportInput(input, LEGACY_CARD_POLICY);
-      // Confere as origens do acervo antes do runner abrir lote ou lease.
-      const archivePreview = previewArchiveTables(screened);
+      const runner = new LegacyImportBatchRunner(target.repository);
+      const input = existing ? { ...snapshot, existingBatchId: existing.id } : snapshot;
       if (request.dryRun) {
-        await assertLegacyImportBranch(target.repository, snapshot.tenantId, snapshot.sourceOrganizationMap);
-        const tables = previewImport(screened, archivePreview);
+        const tables = await runner.preview(input, { tables: request.tables });
         response.json({ data: { dryRun: true, targetYardLegacyId: request.targetYardLegacyId, tables } });
         return;
       }
 
-      const service = new LegacyImportService(new LegacyImportBatchRunner(target.repository));
-      const batch = await service.run(
-        actor,
-        existing ? { ...snapshot, existingBatchId: existing.id } : snapshot,
-        { tables: request.tables },
-      );
+      const service = new LegacyImportService(runner);
+      const batch = await service.run(actor, input, { tables: request.tables });
       response.json({ data: {
         dryRun: false,
         targetYardLegacyId: request.targetYardLegacyId,
@@ -112,6 +102,7 @@ async function readApprovedInput(
       sourceOrganizationMapVersion: approval.sourceOrganizationMapVersion,
       sourceOrganizationMap: approval.sourceOrganizationMap,
       yardProjection: approval.yardProjection,
+      userProjection: approval.userProjection,
       actorUserId: actor.userId,
       targetYardLegacyId: request.targetYardLegacyId,
       tables: snapshot.tables,
@@ -133,46 +124,13 @@ async function readApprovedInput(
   }
 }
 
-function previewImport(input: RunLegacyImportInput, archivePreview: ReturnType<typeof previewArchiveTables>) {
-  const patios = input.tables.find(({ name }) => name === "patios");
-  const yardPreview = patios && input.yardProjection && projectYardCreationPreview({
-    patios: patios.rows,
-    validatedBranchByCompany: new Map(Object.entries(input.sourceOrganizationMap ?? {})),
-    criteriaByCompany: input.yardProjection.criteriaByCompany,
-  });
-  return input.tables.map(({ name }) => name === "patios" && yardPreview ? yardPreview : archivePreview.get(name)!);
-}
-
-function previewArchiveTables(input: RunLegacyImportInput) {
-  const archiveTables = input.tables.filter(({ name }) => name !== "patios" || !input.yardProjection);
-  return new Map(archiveTables.map((table) => {
-    const sourceTable = table.name;
-    const columns = input.columns.filter(({ table: name }) => name === sourceTable);
-    const rows = table.rows.map((row) => {
-      const { record, issues } = transformLegacyRow({
-        table: table.name, keyColumns: table.keyColumns, cleanup: table.cleanup,
-        businessDateColumn: table.businessDateColumn, columns, sourceSystem: input.sourceSystem,
-      }, row);
-      return { sourceKey: record.sourceKey, holds: issues.filter(({ severity }) => severity !== "info") };
-    });
-    const [counts] = reconcileLegacyImportCountsByType(
-      [{ sourceTable, sourceKeys: rows.map(({ sourceKey }) => sourceKey) }],
-      rows.map(({ sourceKey, holds }) => ({ sourceTable, sourceKey, disposition: holds.length ? "held" : "entered" })),
-    );
-    const holds = rows.flatMap(({ holds }) => holds.length ? [{
-      sourceKeyRef: holds[0].sourceKeyRef,
-      issueCodes: [...new Set(holds.map(({ issueCode }) => issueCode))],
-    }] : []);
-    return [sourceTable, {
-      sourceTable, sourceCount: counts.sourceCount, wouldArchiveCount: counts.wouldCreateCount, holdCount: counts.holdCount, holds,
-    }] as const;
-  }));
-}
-
 function publicRunError(error: unknown): CoreSaasError {
   if (error instanceof CoreSaasError) return error;
   if (error instanceof LegacyImportCountMismatchError) {
-    return conflict(error.reason, "A contagem das origens do lote diverge por tabela.");
+    const table = legacyImportYardRelation(error.sourceTable) ? error.sourceTable : null;
+    return conflict(error.reason, table
+      ? `A contagem das origens do lote diverge na tabela ${table}.`
+      : "A contagem das origens do lote diverge por tabela.");
   }
   if (error instanceof LegacyImportInProgressError || error instanceof LegacyImportLeaseLostError) {
     return conflict("legacy_import_in_progress", "A carga está em andamento. Tente novamente.");

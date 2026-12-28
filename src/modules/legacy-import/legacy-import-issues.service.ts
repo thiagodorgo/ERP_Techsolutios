@@ -270,12 +270,12 @@ export function reconcileLegacyImportCounters(counters: LegacyImportCounters): {
   return { rowsRead: counters.rowsRead, accounted };
 }
 
-type LegacyImportSelectionByType = {
+export type LegacyImportSelectionByType = {
   readonly sourceTable: string;
   readonly sourceKeys: readonly string[];
 };
 
-type LegacyImportRowOutcome = {
+export type LegacyImportRowOutcome = {
   readonly sourceTable: string;
   readonly sourceKey: string;
   readonly disposition: "entered" | "held";
