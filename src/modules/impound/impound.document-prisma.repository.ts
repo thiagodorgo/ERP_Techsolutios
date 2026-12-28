@@ -103,9 +103,14 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     };
   }
 
-  async findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined> {
+  async findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined> {
     const row = await this.client.impoundPresentation.findFirst({
-      where: { tenant_id: tenantId, process_id: processId, voided_at: null },
+      where: {
+        tenant_id: tenantId,
+        process_id: processId,
+        voided_at: null,
+        ...(presentationId !== undefined ? { id: presentationId } : {}),
+      },
       orderBy: { created_at: "desc" },
       select: { id: true, version: true, due_at: true, presented_at: true },
     });
@@ -323,8 +328,8 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findEffectiveSaleSubject(tenantId, processId));
   }
 
-  findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findRepairPresentationSubject(tenantId, processId));
+  findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findRepairPresentationSubject(tenantId, processId, presentationId));
   }
 
   findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined> {
@@ -384,7 +389,7 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
   return {
     assertEntryScope,
     findLatestByDocumentId: (tenantId, processId, documentId) => repo.findLatestByDocumentId(tenantId, processId, documentId),
-    findRepairPresentationSubject: (tenantId, processId) => repo.findRepairPresentationSubject(tenantId, processId),
+    findRepairPresentationSubject: (tenantId, processId, presentationId) => repo.findRepairPresentationSubject(tenantId, processId, presentationId),
     resolveExitInspection: async (actor, processId) => {
       await assertEntryScope(actor, processId);
       const [{ PrismaChecklistRepository }, { PrismaReleaseRepository }] = await Promise.all([

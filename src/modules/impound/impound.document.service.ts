@@ -255,10 +255,13 @@ export class ImpoundDocumentService {
       return this.repository.runInTransaction(actor.tenantId, async (tx) => {
         if (documentType === "ENTRY_INSPECTION_TERM") await tx.assertEntryScope(actor, validProcessId);
         if (expectedPresentationId !== undefined) {
-          const subject = await this.requireSamePresentation(tx, actor.tenantId, validProcessId, expectedPresentationId);
-          // O pedido certo não basta: o documento guardado também tem de ser desta obrigação, na versão atual dela.
-          const origin = frozen.payload.sourceAct as { readonly id?: unknown; readonly version?: unknown } | undefined;
-          if (origin?.id !== subject.id || origin?.version !== subject.version) throw presentationChanged();
+          const subject = await tx.findRepairPresentationSubject(actor.tenantId, validProcessId, expectedPresentationId);
+          // O retrato congelado tem de pertencer à obrigação pedida e à versão atual dela.
+          const origin = frozen.payload.sourceAct as { readonly kind?: unknown; readonly id?: unknown; readonly version?: unknown } | undefined;
+          if (!subject || origin?.kind !== "REPAIR_PRESENTATION" || origin.id !== subject.id ||
+              typeof origin.version !== "number" || origin.version !== subject.version) {
+            throw presentationChanged();
+          }
         }
         // Reimpressão: retrato CONGELADO (payload nunca recomputado) + leitura auditada na mesma transação.
         if (commitment) await this.writeCommitmentTermAccessTrail(tx, actor, validProcessId, frozen.documentId, frozen.payload, "reprint");
