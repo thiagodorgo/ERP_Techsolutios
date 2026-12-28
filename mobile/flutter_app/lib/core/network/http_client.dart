@@ -6,7 +6,7 @@ import 'api_error.dart';
 import 'auth_interceptor.dart';
 
 /// Base URL padrão — configurável em build/CI via
-/// `--dart-define=API_BASE_URL=https://api.exemplo.com.br/api/v1`.
+/// `--dart-define=API_BASE_URL=https://api.exemplo.com.br`.
 /// Sem o define, desenvolvimento usa o emulador; produção não tem padrão.
 const String kDefaultApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
