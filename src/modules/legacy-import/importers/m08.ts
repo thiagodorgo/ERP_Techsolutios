@@ -611,7 +611,7 @@ function emptyPlan(): { parties: PlannedParty[]; holds: PlannedHold[]; bankAccou
 }
 
 // §3.6 — veiculos: OWNER (ve_prop), DRIVER (ve_condutor, rótulo D4), ATTORNEY (ve_tem_procurador S + nome).
-// Procurador sem nome → PROCURADOR_SEM_DADOS; ve_obs_entrada com constante false → MEDICAO_MISTURADA.
+// Procurador sem nome → PROCURADOR_SEM_DADOS; observação permanece no acervo.
 export function planLegacyEntryParties(rows: readonly LegacyM08Row[]): LegacyEntryPartiesPlan {
   const plan = emptyPlan();
   const candidates: RoleCandidate[] = [];
@@ -638,9 +638,6 @@ export function planLegacyEntryParties(rows: readonly LegacyM08Row[]): LegacyEnt
       plan.holds.push(...attorney.holds);
     } else if (row.ve_tem_procurador === "S") {
       plan.holds.push({ code: "PROCURADOR_SEM_DADOS", severity: "blocking", reason: "procurador_sem_dados_no_legado", column: "ve_proc_nome", sourceTable: "veiculos", sourceKey });
-    }
-    if (!LEGACY_VE_PROC_CIDADE_REMEDIADA && hasText(row.ve_obs_entrada)) {
-      plan.holds.push({ code: "MEDICAO_MISTURADA", severity: "blocking", reason: "medicao_misturada_leitor_deslocado", column: "ve_obs_entrada", sourceTable: "veiculos", sourceKey });
     }
     if (!hasText(row.ve_prop_nome)) {
       plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "ve_prop_nome", sourceTable: "veiculos", sourceKey });

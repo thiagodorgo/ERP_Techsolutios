@@ -111,7 +111,7 @@ async function importEntryHolds(actions: string[], row: Record<string, unknown>,
 }
 
 test("T-48 M08 preserva duas revisoes da mesma ficha com as colunas", async () => {
-  const issues = await importEntryHolds([], {});
+  const issues = await importEntryHolds([], { ve_obs_entrada: "observacao" });
   assert.deepEqual(issues.map(({ issueCode, severity, reason }) => [issueCode, severity, reason]), [
     ["PROCURADOR_SEM_DADOS", "review", "procurador_sem_dados_no_legado (ve_proc_nome)"],
     ["PESSOA_SEM_NOME", "review", "pessoa_sem_nome_no_legado (ve_prop_nome)"],
@@ -121,7 +121,17 @@ test("T-48 M08 preserva duas revisoes da mesma ficha com as colunas", async () =
 
 test("T-48 M08 recusa motivo sem classe antes do primeiro hold", async () => {
   const actions: string[] = [];
-  await assert.rejects(importEntryHolds(actions, { ve_obs_entrada: "observacao" }), { message: "legacy_issue_unclassified" });
+  const { LEGACY_ISSUE_POLICY } = await import("../src/modules/legacy-import/contracts/legacy-issue-policy.js");
+  const reasons = LEGACY_ISSUE_POLICY.m08!;
+  const key = "pessoa_sem_nome_no_legado";
+  const descriptor = Object.getOwnPropertyDescriptor(reasons, key);
+  assert.ok(descriptor);
+  try {
+    assert.ok(Reflect.deleteProperty(reasons, key));
+    await assert.rejects(importEntryHolds(actions, {}), { message: "legacy_issue_unclassified" });
+  } finally {
+    Object.defineProperty(reasons, key, descriptor);
+  }
   assert.equal(actions.includes("hold"), false);
 });
 
