@@ -2,11 +2,14 @@ import { Ban, Building2, Pencil, Plus, RefreshCw, RotateCcw, UserMinus } from "l
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
+
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
-import { DetailProp, KpiStatCard } from "../../../../components/patterns";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -52,17 +55,22 @@ function EquipesContent() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const { items, pagination, loading, error, refresh } = useTeams(STABLE_FILTERS);
+  const { items: fetched, pagination, source, refused, loading, refresh } = useTeams(STABLE_FILTERS);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
+  // Se uma atualização falha, a tela mantém a última leitura boa (a falha devolve lista vazia).
+  const scope = `${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`;
+  const { rows: items, total, kept, unavailable } = useKeptList({ items: fetched, total: pagination.total, failed: source === "fallback", scope });
 
   const [editing, setEditing] = useState<Team | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const sending = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [users, setUsers] = useState<TenantUser[]>([]);
   const [showUsersWithoutTeam, setShowUsersWithoutTeam] = useState(false);
   const [showDepartments, setShowDepartments] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<string | null>(null);
   const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null);
   const [teamDetails, setTeamDetails] = useState<Record<string, Team>>({});
   const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
@@ -71,6 +79,7 @@ function EquipesContent() {
   const detailRequest = useRef(0);
   const [openingId, setOpeningId] = useState<string | null>(null);
 
+  const canRead = can("teams:read") && !refused;
   const canCreate = can("teams:create");
   const canUpdate = can("teams:update");
 
@@ -87,7 +96,7 @@ function EquipesContent() {
 
   // Carrega os usuários da organização uma vez para resolver líder e popular os seletores.
   useEffect(() => {
-    if (!activeContext) return;
+    if (!activeContext || refused) return;
     let active = true;
     void listTenantUsers(context).then((loaded) => {
       if (active) setUsers(loaded);
@@ -95,15 +104,35 @@ function EquipesContent() {
     return () => {
       active = false;
     };
-  }, [activeContext, context]);
+  }, [activeContext, context, refused]);
 
   const usersById = useMemo(() => new Map(users.map((user) => [user.id, user.name])), [users]);
   const usersWithoutTeam = useMemo(() => filterUsersWithoutTeam(users), [users]);
   // Departamento = equipe administrativa. Contagem sobre a janela carregada (nada fabricado, D-007).
   const departments = useMemo(() => items.filter(isAdministrativeTeam), [items]);
   const listed = showDepartments ? departments : items;
-  const departmentsUnknown = items.length === 0 && (loading || Boolean(error));
-  const windowPartial = pagination.total > items.length;
+  // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
+  const noData = unavailable || (loading && items.length === 0);
+  const windowPartial = total > items.length;
+  const windowNote = windowPartial ? `nos primeiros ${items.length} de ${total}` : null;
+  const byType = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const team of listed) counts.set(team.type, (counts.get(team.type) ?? 0) + 1);
+    return [...counts].map(([type, value]) => ({ type, label: getTeamTypeLabel(type as Team["type"]), value })).sort((a, b) => b.value - a.value);
+  }, [listed]);
+  const shownTeams = useMemo(() => (typeFilter ? listed.filter((team) => team.type === typeFilter) : listed), [listed, typeFilter]);
+
+  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  useEffect(() => {
+    if (!refused) return;
+    detailRequest.current += 1;
+    setExpandedTeamId(null);
+    setTeamDetails({});
+    setUsers([]);
+    setModalOpen(false);
+    setEditing(null);
+    setActionError(null);
+  }, [refused]);
 
   function openCreate() {
     setEditing(null);
@@ -131,6 +160,9 @@ function EquipesContent() {
   }
 
   async function toggleActive(team: Team) {
+    if (sending.current) return;
+    if (team.isActive && !window.confirm(`Desativar ${team.name}?`)) return;
+    sending.current = true;
     setBusyId(team.id);
     setActionError(null);
     try {
@@ -139,6 +171,7 @@ function EquipesContent() {
     } catch {
       setActionError(`Não foi possível ${team.isActive ? "desativar" : "reativar"} a equipe ${team.name}. Tente novamente.`);
     } finally {
+      sending.current = false;
       setBusyId(null);
     }
   }
@@ -192,8 +225,15 @@ function EquipesContent() {
     return { ...team, notes: detail?.notes ?? team.notes, members };
   }
 
+  function toggleType(type: string) {
+    setTypeFilter((current) => (current === type ? null : type));
+    setExpandedTeamId(null);
+    dense.setPage(1);
+  }
+
   function toggleDepartments() {
     setShowDepartments((value) => !value);
+    setTypeFilter(null);
     setExpandedTeamId(null);
     dense.setPage(1);
   }
@@ -242,7 +282,7 @@ function EquipesContent() {
   ];
 
   const dense = useDenseList<Team>({
-    items: listed,
+    items: shownTeams,
     columns,
     filter: (teams, base) => filterTeams(teams, { search: base.search, isActive: base.isActive }),
     defaultSort: { key: "name", dir: "asc" },
@@ -270,41 +310,58 @@ function EquipesContent() {
     );
   }
 
+  const header = (
+    <PageHeader
+      kicker="Cadastros"
+      title="Equipes"
+      subtitle="Equipes de campo e departamentos da organização, com líder, integrantes e situação."
+      actions={
+        canRead ? (
+          <>
+            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome da equipe…" />
+            {canCreate ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+                <Plus size={15} aria-hidden /> Nova equipe
+              </button>
+            ) : null}
+          </>
+        ) : undefined
+      }
+    />
+  );
+
+  if (!canRead) {
+    return (
+      <section className="page-stack work-orders-page">
+        {header}
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso às equipes. Peça ao administrador da organização." />
+      </section>
+    );
+  }
+
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Cadastros</span>
-          <h1>Equipes</h1>
-          <p>Equipes de campo e departamentos da organização, com líder, integrantes e situação.</p>
-        </div>
-        <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome da equipe…" />
-          {canCreate ? (
-            <Button type="button" onClick={openCreate}>
-              <Plus size={16} aria-hidden /> Nova equipe
-            </Button>
-          ) : null}
-        </div>
-      </header>
+      {header}
+
+      {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
         <KpiStatCard
           icon={Building2}
           iconColor="var(--color-status-info)"
-          iconBg="color-mix(in srgb, var(--color-status-info) 14%, white)"
-          value={departmentsUnknown ? "—" : departments.length}
+          iconBg="var(--surface-panel-muted)"
+          value={noData ? "—" : departments.length}
           label="Departamentos"
-          hint={windowPartial ? `entre as ${items.length} primeiras de ${pagination.total}` : "equipes administrativas"}
-          ariaLabel={`Departamentos: ${departmentsUnknown ? "total indisponível" : departments.length} — filtrar a lista`}
+          hint={noData ? "sem dado agora" : windowPartial ? `nos primeiros ${items.length}` : "equipes administrativas"}
+          ariaLabel={`Departamentos: ${noData ? "total indisponível" : departments.length} — filtrar a lista`}
           onClick={toggleDepartments}
           pressed={showDepartments}
         />
         <KpiStatCard
           icon={UserMinus}
-          iconColor="#B45309"
-          iconBg="#FFFBEB"
-          value={usersWithoutTeam.length}
+          iconColor="var(--ps-aviso)"
+          iconBg="var(--ps-aviso-fundo)"
+          value={users.length === 0 ? "—" : usersWithoutTeam.length}
           label="Usuários sem equipe"
           hint="sem equipe e sem departamento"
           ariaLabel="Usuários sem equipe"
@@ -313,10 +370,15 @@ function EquipesContent() {
         />
       </div>
 
-      {error ? (
-        <Alert title="Não foi possível carregar as equipes" tone="warning">
-          {error}
-        </Alert>
+      {byType.length > 0 ? (
+        <Card title={showDepartments ? "Departamentos por tipo" : "Equipes por tipo"} action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+          <ProportionBars
+            ariaLabel="Equipes por tipo"
+            pressedKey={typeFilter}
+            onSelect={toggleType}
+            items={byType.map((entry) => ({ key: entry.type, label: entry.label, value: entry.value, displayValue: String(entry.value), color: "var(--color-status-info)" }))}
+          />
+        </Card>
       ) : null}
 
       {actionError ? (
@@ -338,29 +400,16 @@ function EquipesContent() {
             {tab.label}
           </Button>
         ))}
-        {showDepartments ? (
-          <span className="pat-filtro-chip">
-            Filtro: departamentos
-            <button type="button" aria-label="Tirar o filtro de departamentos" onClick={toggleDepartments}>×</button>
-          </span>
-        ) : null}
-        {showUsersWithoutTeam ? (
-          <span className="pat-filtro-chip">
-            Filtro: usuários sem equipe
-            <button type="button" aria-label="Tirar o filtro de usuários sem equipe" onClick={() => setShowUsersWithoutTeam(false)}>×</button>
-          </span>
-        ) : null}
-        {error ? (
-          <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        ) : null}
       </div>
+
+      <FilterChip label={showDepartments ? "departamentos" : null} onClear={toggleDepartments} />
+      <FilterChip label={showUsersWithoutTeam ? "usuários sem equipe" : null} onClear={() => setShowUsersWithoutTeam(false)} />
+      <FilterChip label={typeFilter ? `tipo ${getTeamTypeLabel(typeFilter as Team["type"])}` : null} onClear={() => toggleType(typeFilter!)} />
 
       {showUsersWithoutTeam ? (
         <Card title="Usuários sem equipe">
           {usersWithoutTeam.length === 0 ? (
-            <EmptyState title="Todos os usuários estão vinculados" detail="Não há usuários sem equipe nesta organização." />
+            <StatePanel embedded tone="empty" title="Todos os usuários estão vinculados" detail="Não há usuários sem equipe nesta organização." />
           ) : (
             <div className="ui-table-wrap">
               <table className="ui-table dense-table">
@@ -380,15 +429,27 @@ function EquipesContent() {
         title={showDepartments ? "Departamentos" : "Equipes cadastradas"}
         action={
           <span style={countStyle}>
-            {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiras ${items.length} de ${pagination.total}` : ""}
+            {noData ? "—" : `${dense.total} registro(s)`}
+            {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
       >
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
+        {!loading && unavailable ? (
+          <StatePanel
+            embedded
+            tone="error"
+            title="Não foi possível carregar as equipes"
+            detail="Verifique a conexão e tente de novo."
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+          />
+        ) : null}
+
+        {!loading && !unavailable && dense.total === 0 ? (
+          <StatePanel
+            embedded
+            tone="empty"
             title={showDepartments ? "Nenhum departamento cadastrado" : "Nenhuma equipe cadastrada"}
             detail={
               dense.hasActiveFilters
@@ -400,7 +461,7 @@ function EquipesContent() {
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {!unavailable && dense.total > 0 ? (
           <>
             <DenseTable
               rows={dense.visibleItems}

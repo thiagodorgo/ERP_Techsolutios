@@ -52,7 +52,11 @@ export function useBranches(filters: BranchesFilters, options: { readonly enable
     setError(null);
     const nextData = await listBranchesFromApi(context, filters);
     if (requestId !== latestRequest.current) return;
-    setLoaded({ forKind: filters.kind, data: nextData });
+    // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista à tela.
+    setLoaded((previous) => ({
+      forKind: filters.kind,
+      data: nextData.source === "fallback" && previous.data.refused ? { ...nextData, refused: true } : nextData,
+    }));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
@@ -68,6 +72,7 @@ export function useBranches(filters: BranchesFilters, options: { readonly enable
     items: data.items,
     pagination: data.pagination,
     source: data.source,
+    refused: loaded.data.refused === true,
     loading,
     isRefreshing,
     error,

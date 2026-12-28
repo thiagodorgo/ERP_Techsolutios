@@ -76,6 +76,8 @@ export type BranchesPagination = {
 export type BranchesSource = "api" | "mock" | "fallback";
 
 export type BranchesData = {
+  /** O servidor recusou a leitura (401/403). */
+  readonly refused?: boolean;
   readonly items: BranchItem[];
   readonly pagination: BranchesPagination;
   readonly source: BranchesSource;

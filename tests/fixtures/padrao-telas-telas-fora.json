@@ -76,40 +76,6 @@
       "vazio",
       "erro"
     ],
-    "/cadastros/pessoas": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/cadastros/equipes": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/cadastros/filiais": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/cadastros/financeiras": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/cadastros/tipos-veiculo": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/patios/patios": [
       "sem-acesso",
       "desatualizado",

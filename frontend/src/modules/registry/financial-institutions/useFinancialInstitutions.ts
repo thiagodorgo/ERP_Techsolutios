@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { ApiError } from "../../../services/api/client";
 import { listFinancialInstitutions } from "./financial-institutions.service";
 import type { FinancialInstitutionItem } from "./financial-institutions.types";
 
@@ -12,6 +13,9 @@ export function useFinancialInstitutions(options: { readonly enabled?: boolean }
   const [items, setItems] = useState<FinancialInstitutionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // 401/403 é recusa do servidor, não queda: vale até uma leitura boa.
+  const [refused, setRefused] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
 
   const context = useMemo(() => ({
     token: session?.accessToken,
@@ -31,7 +35,14 @@ export function useFinancialInstitutions(options: { readonly enabled?: boolean }
     try {
       setItems(await listFinancialInstitutions(context));
       setError(null);
+      setRefused(false);
+      setLastUpdatedAt(new Date().toISOString());
     } catch (cause) {
+      if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
+        setRefused(true);
+        setItems([]);
+        setLastUpdatedAt(null);
+      }
       setError(cause instanceof Error ? cause.message : "Não foi possível carregar as financeiras.");
     } finally {
       setLoading(false);
@@ -39,5 +50,5 @@ export function useFinancialInstitutions(options: { readonly enabled?: boolean }
   }, [activeContext, context, enabled]);
 
   useEffect(() => { void refresh(); }, [refresh]);
-  return { items, loading, error, stale: Boolean(error && items.length), refresh, context };
+  return { items, refused, lastUpdatedAt, loading, error, stale: Boolean(error && items.length), refresh, context };
 }
