@@ -1,0 +1,381 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, before, test } from "node:test";
+
+import type { PrismaClient } from "@prisma/client";
+import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
+import { sweepTenant } from "./helpers/sweep-tenant.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+const fueledAt = new Date("2026-01-02T10:00:00Z");
+const FROTA = ["fuel_logs:create", "fuel_logs:read", "fuel_logs:update", "screen:fleet.fuel"] as const;
+const FINANCEIRO = ["financial_entries:read", "financial_payables:read"] as const;
+type Actor = { userId: string; token: string };
+
+if (!databaseUrl) {
+  test("B-FROTA-INTERLIGADA-F1 exige DATABASE_URL", { skip: "Defina DATABASE_URL para os testes -db." });
+} else {
+  let admin: PrismaClient;
+  let role: EphemeralRole | undefined;
+  let server: Server | undefined;
+  let baseUrl: string;
+  const tenants: string[] = [];
+
+  before(async () => {
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    admin = createPrismaClient(databaseUrl);
+    role = await createEphemeralRole(admin, databaseUrl);
+
+    (globalThis as { prisma?: unknown }).prisma = role.client;
+    process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    process.env.LOG_LEVEL = "silent";
+    process.env.JWT_SECRET ??= "dev-only-change-me";
+    process.env.JWT_EXPIRES_IN ??= "15m";
+    const { env } = await import("../src/config/env.js");
+    (env as { CORE_SAAS_PERSISTENCE: string }).CORE_SAAS_PERSISTENCE = "prisma";
+    const [{ createApp }, { createCoreSaasService }] = await Promise.all([
+      import("../src/app.js"),
+      import("../src/modules/core-saas/core-saas-runtime.js"),
+    ]);
+    server = createApp(await createCoreSaasService()).listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server!.once("listening", resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
+  });
+
+  after(async () => {
+    try {
+      if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+      if (!admin) return;
+      const { drainCloudUsageBestEffortForTests } = await import("../src/modules/cloud-usage/cloud-usage.service.js");
+      await drainCloudUsageBestEffortForTests();
+      for (const tenantId of tenants) {
+        await admin.$transaction(async (tx) => {
+          await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+          await sweepTenant(tx, tenantId, []);
+        }, { timeout: 60_000 });
+      }
+    } finally {
+      try {
+        await role?.drop();
+      } finally {
+        await admin?.$disconnect();
+        delete (globalThis as { prisma?: unknown }).prisma;
+      }
+    }
+  });
+
+  async function seedTenant(extraModules: readonly string[] = []) {
+    const slug = `frota-f1-${randomUUID()}`;
+    const tenant = await admin.tenant.create({
+      data: { name: slug, slug, modules: ["vehicles", "finance", ...extraModules] },
+    });
+    const tenantId = tenant.id;
+    tenants.push(tenantId);
+    const operatorRole = await admin.role.create({
+      data: { tenant_id: tenantId, key: "operator", name: "Operação", scope: "tenant" },
+    });
+    const vehicle = await admin.vehicle.create({
+      data: { tenant_id: tenantId, plate: "TST4F11", model: "Viatura de teste" },
+    });
+
+    async function seedActor(name: string, permissions: readonly Permission[]): Promise<Actor> {
+      const { signAccessToken } = await import("../src/modules/auth/index.js");
+      const email = `${randomUUID()}@example.invalid`;
+      const user = await admin.user.create({ data: { tenant_id: tenantId, name, email, status: "active" } });
+      await admin.userRoleAssignment.create({
+        data: { tenant_id: tenantId, user_id: user.id, role_id: operatorRole.id },
+      });
+      for (const key of permissions) {
+        const permission = await ensurePermission(admin, key);
+        await admin.userPermissionGrant.create({
+          data: {
+            tenant_id: tenantId, user_id: user.id, permission_id: permission.id, effect: "allow",
+            starts_at: new Date(Date.now() - 60_000), expires_at: new Date(Date.now() + 86_400_000),
+            reason: "Fixture F1", created_by: user.id, updated_by: user.id,
+          },
+        });
+      }
+      return {
+        userId: user.id,
+        token: await signAccessToken({ user_id: user.id, tenant_id: tenantId, email, roles: ["operator"] }),
+      };
+    }
+
+    return { tenantId, vehicle, seedActor };
+  }
+
+  function call(actor: Actor, path: string, method = "GET", body?: unknown) {
+    return fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { "content-type": "application/json", authorization: `Bearer ${actor.token}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
+  async function json(expectedStatus: number, pending: Promise<Response>) {
+    const response = await pending;
+    const text = await response.text();
+    assert.equal(response.status, expectedStatus, `${response.url}: ${text}`);
+    return JSON.parse(text);
+  }
+
+  function fuelInput(vehicleId: string, operatorId: string) {
+    return {
+      vehicle_id: vehicleId, operator_id: operatorId, fueled_at: fueledAt.toISOString(),
+      fuel_type: "diesel", liters: 10, total_value: 312.9, odometer: 50000,
+    };
+  }
+
+  function fuelTitles(tenantId: string) {
+    return { tenant_id: tenantId, source_type: "fuel_log" };
+  }
+
+  test("[FI-02-db] replay concorrente de posto externo grava um abastecimento e um título, sem movimento", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const author = await seedActor("Autor", FROTA);
+    const input = { ...fuelInput(vehicle.id, author.userId), client_action_id: randomUUID() };
+    const replies = await Promise.all([
+      call(author, "/fuel-logs", "POST", input),
+      call(author, "/fuel-logs", "POST", input),
+    ]);
+    const [created, replay] = await Promise.all(replies.sort((a, b) => b.status - a.status)
+      .map((reply, index) => json(index === 0 ? 201 : 200, Promise.resolve(reply))));
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.data.id, created.data.id);
+
+    const logs = await admin.fuelLog.findMany({ where: { tenant_id: tenantId }, select: { id: true } });
+    assert.deepEqual(logs, [{ id: created.data.id }]);
+    const titles = await admin.financialTitle.findMany({
+      where: fuelTitles(tenantId),
+      select: { source_id: true, amount: true, deleted_at: true },
+    });
+    assert.deepEqual(titles.map((row) => [row.source_id, row.amount.toFixed(2), row.deleted_at]),
+      [[created.data.id, "312.90", null]]);
+    assert.equal(await admin.stockMovement.count({ where: { tenant_id: tenantId } }), 0);
+  });
+
+  test("[FI-03-db] duas correções escrevem o histórico encadeado do mesmo título", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const author = await seedActor("Autor", FROTA);
+    const { data: fuel } = await json(201, call(author, "/fuel-logs", "POST", fuelInput(vehicle.id, author.userId)));
+    const original = await admin.financialTitle.findFirstOrThrow({ where: fuelTitles(tenantId) });
+    const path = `/fuel-logs/${fuel.id}`;
+
+    await Promise.all([300, 275].map((total_value) => json(200, call(author, path, "PATCH", { total_value }))));
+
+    const titles = await admin.financialTitle.findMany({ where: fuelTitles(tenantId) });
+    assert.equal(titles.length, 1);
+    const [title] = titles;
+    assert.equal(title!.id, original.id);
+    assert.equal(title!.deleted_at, null);
+    const stored = await admin.fuelLog.findUniqueOrThrow({ where: { id: fuel.id } });
+    assert.equal(title!.amount.toFixed(2), stored.total_value.toFixed(2));
+
+    const history = await admin.financialTitleChange.findMany({
+      where: { tenant_id: tenantId, title_id: original.id, kind: "updated" },
+      select: { actor_user_id: true, changes: true },
+    });
+    const finalAmount = Number(title!.amount);
+    assert.ok([300, 275].includes(finalAmount));
+    const intermediate = finalAmount === 300 ? 275 : 300;
+    assert.deepEqual(new Set(history), new Set([
+      { actor_user_id: author.userId, changes: { amount: { from: 312.9, to: intermediate } } },
+      { actor_user_id: author.userId, changes: { amount: { from: intermediate, to: finalAmount } } },
+    ]));
+  });
+
+  test("[FI-06-db] tanque próprio, RDV e registro antigo não criam conta", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant(["expense_management"]);
+    const author = await seedActor("Autor", [
+      ...FROTA, "expense_report:create", "expense_report:read_own", "expense_report:update",
+    ]);
+    const tank = await admin.inventoryItem.create({
+      data: { tenant_id: tenantId, sku: "DIESEL", name: "Diesel", unit: "L", is_fuel: true, avg_cost: 5.5 },
+    });
+    await admin.stockMovement.create({
+      data: { tenant_id: tenantId, item_id: tank.id, type: "entrada", quantidade_sinalizada: 1000, unit_cost: 5.5 },
+    });
+    const input = fuelInput(vehicle.id, author.userId);
+    const { data: internal } = await json(201, call(author, "/fuel-logs", "POST", {
+      ...input, station_type: "internal", stock_item_id: tank.id, payment_mode: "internal",
+    }));
+    const output = await admin.stockMovement.findFirstOrThrow({
+      where: { tenant_id: tenantId, item_id: tank.id, source_type: "fuel_log", source_id: internal.id },
+    });
+    assert.equal(output.quantidade_sinalizada.toString(), "-10");
+    assert.equal(await admin.financialTitle.count({ where: fuelTitles(tenantId) }), 0, "saída do tanque");
+    await json(400, call(author, "/fuel-logs", "POST", { ...input, payment_mode: "expense_report" }));
+
+    const { data: report } = await json(201, call(author, "/expense-reports", "POST", {
+      periodStart: "2026-01-01", periodEnd: "2026-01-31", origin: "field", cost_center: "Operação",
+    }));
+    const { data: item } = await json(201, call(author, `/expense-reports/${report.id}/items`, "POST", {
+      categoryKey: "fuel", spentAt: "2026-01-03T10:00:00Z", amount: 150,
+      vehicleId: vehicle.id, fuelLiters: "20.5", odometerKm: "50010",
+    }));
+    const rdv = await admin.expenseItem.findUniqueOrThrow({ where: { id: item.id } });
+    assert.equal(rdv.fleet_effect_kind, "fuel_log");
+    assert.ok(rdv.fleet_effect_id);
+    const rdvFuel = await admin.fuelLog.findUniqueOrThrow({ where: { id: rdv.fleet_effect_id } });
+    assert.equal(rdvFuel.payment_mode, "expense_report");
+    assert.equal(rdvFuel.total_value.toString(), "150");
+    assert.equal(await admin.financialTitle.count({ where: fuelTitles(tenantId) }), 0, "despesa do RDV");
+
+    const legacy = await admin.fuelLog.create({
+      data: {
+        tenant_id: tenantId, vehicle_id: vehicle.id, operator_id: author.userId,
+        fueled_at: new Date("2026-01-01T10:00:00Z"), liters: 10, total_value: 80, odometer: 49900,
+        created_by: author.userId, payment_mode: "not_informed",
+      },
+    });
+    await json(200, call(author, `/fuel-logs/${legacy.id}`, "PATCH", { notes: "Conferido", total_value: 95 }));
+    const changed = await admin.fuelLog.findUniqueOrThrow({ where: { id: legacy.id } });
+    assert.equal(changed.payment_mode, "not_informed");
+    assert.equal(changed.total_value.toString(), "95");
+    assert.equal(await admin.fuelLog.count({ where: { tenant_id: tenantId } }), 3);
+    assert.equal(await admin.financialTitle.count({ where: fuelTitles(tenantId) }), 0, "correção do legado");
+  });
+
+  test("[FI-09-db] cada organização vê no resumo apenas seus próprios abastecimentos e títulos", async () => {
+    const first = await seedTenant();
+    const second = await seedTenant();
+    const firstAuthor = await first.seedActor("Autor A", [...FROTA, ...FINANCEIRO]);
+    const secondAuthor = await second.seedActor("Autor B", [...FROTA, ...FINANCEIRO]);
+    await concederOrganizacao(admin, first.tenantId, firstAuthor.userId);
+    await concederOrganizacao(admin, second.tenantId, secondAuthor.userId);
+
+    const { data: firstFuel } = await json(201, call(firstAuthor, "/fuel-logs", "POST", {
+      ...fuelInput(first.vehicle.id, firstAuthor.userId), total_value: 125.1,
+    }));
+    const { data: secondFuel } = await json(201, call(secondAuthor, "/fuel-logs", "POST", {
+      ...fuelInput(second.vehicle.id, secondAuthor.userId), total_value: 83.27,
+    }));
+    await json(200, call(firstAuthor, `/fuel-logs/${firstFuel.id}`, "PATCH", { total_value: 92.15 }));
+
+    for (const [actor, fuelId, cents] of [[firstAuthor, firstFuel.id, 9215], [secondAuthor, secondFuel.id, 8327]] as const) {
+      const page = await json(200, call(actor, "/fuel-logs"));
+      assert.deepEqual(page.items.map(({ id }: { id: string }) => id), [fuelId]);
+      const { data: fuelSummary } = await json(200, call(actor, "/fuel-logs/summary"));
+      assert.equal(fuelSummary.totalValueCents, cents);
+      const { data: financialSummary } = await json(200, call(actor, "/financial-summary"));
+      assert.equal(financialSummary.fleet.openAmount, cents / 100);
+    }
+  });
+
+  test("[FI-10-db] o resumo financeiro soma os títulos do recorte e exclui o cancelado", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const reader = await seedActor("Leitor", [...FROTA, ...FINANCEIRO]);
+    await concederOrganizacao(admin, tenantId, reader.userId);
+    const logs = Array.from({ length: 120 }, (_, index) => ({
+      id: randomUUID(), tenant_id: tenantId, vehicle_id: vehicle.id, operator_id: reader.userId,
+      fueled_at: fueledAt, liters: 1, total_value: index === 0 ? "91.23" : "0.29", odometer: 1000 + index,
+      payment_mode: "paid_now", payment_due_date: fueledAt,
+    }));
+    await admin.fuelLog.createMany({ data: logs });
+    await admin.financialTitle.createMany({
+      data: logs.map((log, index) => ({
+        ...fuelTitles(tenantId), source_id: log.id, direction: "payable", party_type: "other",
+        party_name: "Abastecimento de teste", issue_date: fueledAt, due_date: fueledAt, competencia: "2026-01",
+        amount: log.total_value, status: index === 0 ? "cancelled" : "open",
+      })),
+    });
+
+    const page = await json(200, call(reader, "/fuel-logs?limit=20"));
+    assert.equal(page.items.length, 20);
+    assert.equal(page.pagination.total, 120);
+    const { data: fuelSummary } = await json(200, call(reader, "/fuel-logs/summary?limit=20&offset=120"));
+    const storedFuel = await admin.fuelLog.aggregate({
+      where: { tenant_id: tenantId }, _sum: { total_value: true, liters: true },
+    });
+    assert.equal(fuelSummary.totalValueCents, Number(storedFuel._sum.total_value!.mul(100).toFixed(0)));
+    assert.equal(fuelSummary.totalValueCents, 12_574);
+    assert.equal(fuelSummary.liters, Number(storedFuel._sum.liters));
+
+    const storedTitles = await admin.financialTitle.aggregate({
+      where: { ...fuelTitles(tenantId), status: "open" }, _sum: { amount: true }, _count: true,
+    });
+    assert.equal(storedTitles._count, 119);
+    assert.equal(storedTitles._sum.amount?.toFixed(2), "34.51");
+    const { RlsPrismaFinancialSummaryRepository } = await import("../src/modules/financial-summary/financial-summary-prisma.repository.js");
+    const finance = await new RlsPrismaFinancialSummaryRepository(role!.client).getSummary({ tenantId, now: fueledAt });
+    assert.equal(finance.fleet.monthAmount, Number(storedTitles._sum.amount));
+    assert.equal(finance.fleet.openAmount, Number(storedTitles._sum.amount));
+    assert.deepEqual(finance.fleet.bySource.find(({ sourceType }) => sourceType === "fuel_log"), {
+      sourceType: "fuel_log", monthAmount: 34.51, openAmount: 34.51,
+    });
+  });
+
+  test("[FI-11-db] Financeiro recebe a conta e o autor, com motorista separado das projeções", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant(["audit", "notifications"]);
+    const author = await seedActor("Autor do lançamento", [...FROTA, "users.read"]);
+    const driverName = "Motorista F1 de teste";
+    const driver = await seedActor(driverName, []);
+    // A chave de leitura isolada prova que a permissão da tela também é exigida no resumo.
+    const reader = await seedActor("Leitor financeiro", [
+      ...FINANCEIRO, "fuel_logs:read", "reports:read", "reports:money:read", "reports:export",
+      "audit.read", "notifications:read",
+    ]);
+    await concederOrganizacao(admin, tenantId, author.userId);
+    await concederOrganizacao(admin, tenantId, driver.userId);
+    await concederOrganizacao(admin, tenantId, reader.userId);
+    const notice = await admin.notification.create({
+      data: {
+        tenant_id: tenantId, recipient_user_id: reader.userId, type: "scheduled.notification",
+        title: "Aviso de teste", message: "Competência disponível", metadata: {},
+      },
+    });
+    const liters = 32.718291;
+    const odometer = 987654;
+    const { data: fuel } = await json(201, call(author, "/fuel-logs", "POST", {
+      ...fuelInput(vehicle.id, driver.userId), liters, odometer,
+    }));
+    const stored = await admin.fuelLog.findUniqueOrThrow({ where: { id: fuel.id } });
+    assert.equal(stored.operator_id, driver.userId);
+    assert.equal(stored.created_by, author.userId);
+    const title = await admin.financialTitle.findFirstOrThrow({
+      where: { ...fuelTitles(tenantId), source_id: fuel.id, deleted_at: null },
+    });
+    assert.equal(title.created_by, author.userId);
+
+    const detail = await json(200, call(reader, `/financial-titles/${title.id}`));
+    assert.equal(detail.data.description, "Abastecimento da frota");
+    assert.equal(detail.data.amount, 312.9);
+    assert.equal(detail.data.createdBy, author.userId);
+    const list = await json(200, call(reader, "/financial-titles?direction=payable"));
+    assert.deepEqual(list.items.map(({ id }: { id: string }) => id), [title.id]);
+    const history = await json(200, call(reader, `/financial-titles/${title.id}/history`));
+    assert.equal(history.items.length, 1);
+    assert.equal(history.items[0].kind, "launched");
+    assert.deepEqual(history.items[0].actor, { userId: author.userId, name: "Autor do lançamento" });
+    const summary = await json(200, call(reader, "/financial-summary"));
+    assert.equal(summary.data.fleet.openAmount, 312.9);
+    const report = await json(200, call(reader, "/reports/financial-titles?view=payable_open"));
+    assert.deepEqual(report.data.items.map(({ id }: { id: string }) => id), [title.id]);
+    const exported = await call(reader, "/reports/financial-titles/export?view=payable_open&format=csv");
+    const csv = await exported.text();
+    assert.equal(exported.status, 200, csv);
+    assert.match(exported.headers.get("content-type") ?? "", /text\/csv/);
+    assert.match(csv, /Abastecimento da frota/);
+    const audit = await json(200, call(reader, "/audit-events?action=fuel_log.created"));
+    assert.deepEqual(audit.data.map(({ actor_user_id }: { actor_user_id: string }) => actor_user_id), [author.userId]);
+    const notices = await json(200, call(reader, "/notifications"));
+    assert.ok(notices.data.some(({ id }: { id: string }) => id === notice.id));
+
+    for (const route of ["/fuel-logs/summary", `/fuel-logs/${fuel.id}`]) {
+      const denied = await json(403, call(reader, route));
+      assert.equal(denied.error.reason, "permission_required");
+    }
+    for (const [surface, body] of Object.entries({ detail, list, history, summary, report, audit, notices, csv })) {
+      const text = typeof body === "string" ? body : JSON.stringify(body);
+      for (const nonFinancialValue of [vehicle.plate, driverName, driver.userId, String(liters), "32,718291", String(odometer)]) {
+        assert.ok(!text.includes(nonFinancialValue), `Detalhe de abastecimento em ${surface}: ${nonFinancialValue}`);
+      }
+      assert.doesNotMatch(text, /"(?:operator_?id|driver_?id|driver_?name|motorista|plate|placa|liters|litros|odometer|odometer_?km|km)"\s*:/i, surface);
+    }
+  });
+}
