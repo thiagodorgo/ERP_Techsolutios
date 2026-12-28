@@ -7,6 +7,7 @@ import { Router } from "express";
 
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { requirePlatformPermission } from "../platform/platform-permissions.js";
+import { createDefaultAdditionalServiceService } from "./additional-services/additional-service.service.js";
 import { centsToMoney, storageGbToDecimal } from "./plans/plan-money.js";
 import { resolveVersionAt } from "./plans/plan-versioning.js";
 import type { SubscriptionPlan, SubscriptionPlanVersion } from "./plans/plan-types.js";
@@ -32,8 +33,38 @@ import { createEconomicGroupsPlatformRouter } from "./economic-groups/economic-g
 import { createEconomicGroupManagersPlatformRouter } from "./economic-groups/economic-group-managers.routes.js";
 import { createProviderReconciliationPlatformRouter } from "./providers/provider-reconciliation.platform.routes.js";
 
-export function createSubscriptionBillingPlatformRouter(): Router {
+export function createSubscriptionBillingPlatformRouter(
+  resolveAdditionalServices = createDefaultAdditionalServiceService,
+): Router {
   const router = Router();
+
+  router.get(
+    "/additional-services",
+    requirePlatformPermission("platform:billing:read"),
+    handleAsyncRoute(async (_request, response) => {
+      const service = await resolveAdditionalServices();
+      response.status(200).json({ data: await service.listForPlatform() });
+    }),
+  );
+
+  router.post(
+    "/additional-services",
+    requirePlatformPermission("platform:billing:manage"),
+    handleAsyncRoute(async (request, response) => {
+      const service = await resolveAdditionalServices();
+      response.status(201).json({ data: await service.create(request.body) });
+    }),
+  );
+
+  router.patch(
+    "/additional-services/:code",
+    requirePlatformPermission("platform:billing:manage"),
+    handleAsyncRoute(async (request, response) => {
+      const service = await resolveAdditionalServices();
+      const item = await service.update(readRouteParam(request.params.code), request.body);
+      response.status(200).json({ data: item });
+    }),
+  );
 
   router.get(
     "/plans",
