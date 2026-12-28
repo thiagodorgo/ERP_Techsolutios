@@ -5,7 +5,7 @@
 import type { PrismaClient } from "@prisma/client";
 
 import type { WebhookEventRepository } from "./webhook-events.repository.js";
-import type { BillingWebhookEvent, NewWebhookEvent, WebhookEventStatus } from "./webhook-events.types.js";
+import type { BillingWebhookEvent, NewWebhookEvent, WebhookEventProvenance, WebhookEventStatus } from "./webhook-events.types.js";
 
 type Row = {
   id: string;
@@ -13,6 +13,7 @@ type Row = {
   external_event_id: string;
   received_at: Date;
   body_digest: string;
+  provenance: WebhookEventProvenance;
   signature_ok: boolean;
   external_resource_id: string | null;
   external_reference: string | null;
@@ -30,6 +31,7 @@ function toDomain(row: Row): BillingWebhookEvent {
     externalEventId: row.external_event_id,
     receivedAt: row.received_at,
     bodyDigest: row.body_digest,
+    provenance: row.provenance,
     signatureOk: row.signature_ok,
     externalResourceId: row.external_resource_id,
     externalReference: row.external_reference,
@@ -52,6 +54,7 @@ export class PrismaWebhookEventRepository implements WebhookEventRepository {
           external_event_id: input.externalEventId,
           received_at: now,
           body_digest: input.bodyDigest,
+          provenance: input.provenance ?? "webhook",
           signature_ok: input.signatureOk,
           external_resource_id: input.externalResourceId,
           external_reference: input.externalReference,
