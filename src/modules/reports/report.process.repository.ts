@@ -15,6 +15,7 @@ import {
   type ProcessReportBase,
   type ProcessReportSortDir,
   type ProcessReportSortField,
+  type RemovalsAuthorityTotal,
   type RemovalsFilters,
   type RemovalsQuery,
   type RemovalsRepositoryResult,
@@ -412,6 +413,14 @@ function removalsConditions(input: ProcessReportBase & RemovalsSelection): Prism
   return [...conditionsFor(input), removalsSelectionSql(input)];
 }
 
+function orderAuthorityTotals(rows: RemovalsAuthorityTotal[]): RemovalsAuthorityTotal[] {
+  return rows.sort((a, b) => b.total - a.total || a.label.localeCompare(b.label, "pt-BR") || (a.id ?? "").localeCompare(b.id ?? ""));
+}
+
+function removalAuthorityLabel(id: string | null, name: string | null): string {
+  return name ?? id ?? "Sem delegacia informada";
+}
+
 function sortColumn(sortBy: ProcessReportSortField): string {
   if (sortBy === "released_at") return "released_at";
   if (sortBy === "vehicle_plate") return "ip.vehicle_plate";
@@ -572,6 +581,7 @@ export class PrismaProcessReportRepository implements ProcessReportRepository {
 
   listRemovals(input: RemovalsQuery): Promise<RemovalsRepositoryResult> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const where = Prisma.join(removalsConditions(input), " AND ");
       const rows = await tx.$queryRaw<RemovalDbRow[]>`
         SELECT ip.id, ip.vehicle_plate, ip.vehicle_unidentified, ip.vehicle_brand, ip.vehicle_model,
                ip.removal_document_number, ip.driver_name, ip.owner_name, ip.entered_at,
@@ -580,15 +590,27 @@ export class PrismaProcessReportRepository implements ProcessReportRepository {
         FROM impound_processes ip
         LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
         LEFT JOIN branches ub ON ub.tenant_id = ip.tenant_id AND ub.id = ip.uop_id
-        WHERE ${Prisma.join(removalsConditions(input), " AND ")}
+        WHERE ${where}
         ORDER BY ip.entered_at DESC, ip.id DESC
         LIMIT ${input.limit} OFFSET ${input.offset}
       `;
+      const items = rows.map(mapRemovalDbRow);
+      if (input.includeAuthorityTotals) {
+        const groups = await tx.$queryRaw<Array<{ id: string | null; name: string | null; total: number }>>`
+          SELECT ip.profile_id AS id, jp.name, COUNT(*)::int AS total
+          ${processFromSql()}
+          LEFT JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
+          WHERE ${where}
+          GROUP BY ip.profile_id, jp.name
+        `;
+        const byAuthority = orderAuthorityTotals(groups.map(({ id, name, total }) => ({ id, label: removalAuthorityLabel(id, name), total })));
+        return { items, total: byAuthority.reduce((sum, row) => sum + row.total, 0), byAuthority };
+      }
       const totalRows = await tx.$queryRaw<Array<{ count: number }>>`
-        SELECT COUNT(*)::int AS count ${processFromSql()} WHERE ${Prisma.join(removalsConditions(input), " AND ")}
+        SELECT COUNT(*)::int AS count ${processFromSql()} WHERE ${where}
       `;
-      return { items: rows.map((row) => mapRemovalDbRow(row)), total: totalRows[0]?.count ?? 0 };
-    });
+      return { items, total: totalRows[0]?.count ?? 0 };
+    }, input.includeAuthorityTotals ? { isolationLevel: "RepeatableRead" } : undefined);
   }
 
   countRemovals(input: Omit<RemovalsQuery, "limit" | "offset">): Promise<number> {
@@ -674,16 +696,26 @@ export class InMemoryProcessReportRepository implements ProcessReportRepository 
 
   async listRemovals(input: RemovalsQuery): Promise<RemovalsRepositoryResult> {
     this.lastRemovalsQuery = input;
-    const seeds = this.seedsFor(input);
-    const filtered = seeds.filter((seed) => seedInCommonScope(seed, input) && seedInActorScope(seed, input) && seedInRemovalsSelection(seed, input));
+    const filtered = this.filteredRemovals(input);
     const sorted = [...filtered].sort((left, right) => (right.enteredAt?.getTime() ?? 0) - (left.enteredAt?.getTime() ?? 0) || left.id.localeCompare(right.id));
-    const rows = sorted.map((seed): RemovalRow => ({ id: seed.id, plate: plateOf(seed), brand: seed.brand, model: seed.model, drv: seed.drv, ownerName: seed.ownerName, driverName: seed.driverName, uopName: seed.uopName, yardName: seed.yardName, enteredAt: seed.enteredAt, releasedAt: latestReleaseOf(seed) }));
-    return { items: rows.slice(input.offset, input.offset + input.limit), total: rows.length };
+    const items = sorted.slice(input.offset, input.offset + input.limit)
+      .map((seed): RemovalRow => ({ id: seed.id, plate: plateOf(seed), brand: seed.brand, model: seed.model, drv: seed.drv, ownerName: seed.ownerName, driverName: seed.driverName, uopName: seed.uopName, yardName: seed.yardName, enteredAt: seed.enteredAt, releasedAt: latestReleaseOf(seed) }));
+    if (!input.includeAuthorityTotals) return { items, total: filtered.length };
+    const groups = new Map<string | null, RemovalsAuthorityTotal>();
+    for (const { profileId: id, profileName } of filtered) {
+      const label = removalAuthorityLabel(id, profileName);
+      groups.set(id, { id, label, total: (groups.get(id)?.total ?? 0) + 1 });
+    }
+    return { items, total: filtered.length, byAuthority: orderAuthorityTotals([...groups.values()]) };
   }
 
   async countRemovals(input: Omit<RemovalsQuery, "limit" | "offset">): Promise<number> {
-    const seeds = this.seedsFor(input);
-    return seeds.filter((seed) => seedInCommonScope(seed, input) && seedInActorScope(seed, input) && seedInRemovalsSelection(seed, input)).length;
+    return this.filteredRemovals(input).length;
+  }
+
+  private filteredRemovals(input: Omit<RemovalsQuery, "limit" | "offset">): ProcessMovementSeed[] {
+    return this.seedsFor(input).filter((seed) =>
+      seedInCommonScope(seed, input) && seedInActorScope(seed, input) && seedInRemovalsSelection(seed, input));
   }
 
   async recordExport(tenantId: string, actorUserId: string, metadata: Prisma.InputJsonObject): Promise<void> {

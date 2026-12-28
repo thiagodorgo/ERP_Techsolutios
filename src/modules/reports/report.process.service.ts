@@ -65,12 +65,13 @@ export class ProcessReportService {
   async queryRemovals(actor: ReportActor, filters: RemovalsFilters, pagination: Pagination): Promise<RemovalsDto> {
     const scope = await this.scope(actor);
     const query = this.removalsQuery(actor, filters, pagination, scope);
-    const list = await this.repository.listRemovals(query);
+    const list = await this.repository.listRemovals({ ...query, includeAuthorityTotals: true });
     const personal = actor.permissions.includes("parties:read_personal");
     return {
       items: list.items.map((row) => this.removalItem(row, personal)),
       pagination: { limit: query.limit, offset: query.offset, total: list.total },
       totalVehicles: list.total,
+      byAuthority: list.byAuthority ?? [],
     };
   }
 
@@ -199,8 +200,15 @@ export class ProcessReportService {
   }
 
   private removalsQuery(actor: ReportActor, filters: RemovalsFilters, pagination: Pagination, scope: Scope): RemovalsQuery {
-    this.assertFiltersInScope(filters, scope);
-    return { tenantId: actor.tenantId, ...filters, ...pagination, ...this.scopeSuffix(scope) };
+    // UOP e delegacia são valores do filtro dentro dos pátios concedidos, inclusive quando
+    // a autorização de pátio veio sem uma concessão direta para cada UOP ou delegacia.
+    this.assertFiltersInScope({ branchId: filters.branchId, yardId: filters.yardId }, scope);
+    return {
+      tenantId: actor.tenantId,
+      ...filters,
+      ...pagination,
+      ...(scope.organizationWide ? {} : { allowedYardIds: [...scope.yardIds] }),
+    };
   }
 
   private baseWhere(actor: ReportActor, filters: ProcessMovementFilters | RemovalsFilters, scope: Scope): ProcessReportBase {

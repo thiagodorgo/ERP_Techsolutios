@@ -122,6 +122,17 @@ if (!url) {
     assert.equal(result.items[0]?.uopName, "UOP fictícia");
     assert.equal(result.items[0]?.yardName, "Pátio remoções");
 
+    const group = await service.queryRemovals(actor, {
+      dateType: "entry", from: new Date("2026-11-05"), toExclusive: new Date("2026-11-06"),
+      uopId: UOP_A, profileId: JOB_A, origin: "PRF",
+    }, { limit: 1, offset: 1 });
+    assert.deepEqual(group.items, []);
+    assert.equal(group.pagination.total, 1);
+    assert.deepEqual(group.byAuthority, [{ id: JOB_A, label: "Perfil remoções", total: 1 }]);
+    const filteredOut = await service.queryRemovals(actor, { ...filters, origin: "Outra origem" }, { limit: 1, offset: 0 });
+    assert.deepEqual(filteredOut.byAuthority, []);
+    assert.equal(filteredOut.totalVehicles, 0);
+
     const exported = await service.exportReport(actor, filters, "csv", "removals");
     assert.equal(exported.status, 200);
     const audit = await admin.auditLog.findFirst({ where: { tenant_id: TENANT_A, action: "reports.export.completed" } });
