@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
+import { PayoutService } from "../src/modules/payouts/payout.service.js";
+
+const actor = { tenantId: "tenant-1", userId: "user-1" };
+const createdAt = new Date("2026-12-27T12:00:00.000Z");
+const yardId = "9cf6f345-25ec-4bfb-8ff8-dc64fc0e87bc";
+const economicGroupId = "df246fc4-c185-4a9c-877b-ea38b07a3f17";
+const service = new PayoutService(new InMemoryPayoutRepository(), () => createdAt);
+const municipalRule = {
+  taxLevel: "MUNICIPAL",
+  taxCode: "ISS",
+  ratePercent: "0.100001",
+  regime: "NORMAL",
+  source: "Cadastro manual",
+} as const;
+
+test("T-14: prepara ISS no pátio com alíquota decimal exata e autoria do ator", () => {
+  const draft = service.prepareTaxProfileDraft(actor, { ...municipalRule, scopeType: "YARD", yardId });
+
+  assert.equal(draft.scopeType, "YARD");
+  assert.equal(draft.yardId, yardId);
+  assert.equal(draft.economicGroupId, undefined);
+  assert.equal(draft.taxLevel, "MUNICIPAL");
+  assert.equal(draft.ratePercent, "0.100001");
+  assert.equal(draft.tenantId, actor.tenantId);
+  assert.equal(draft.createdBy, actor.userId);
+  assert.deepEqual(draft.createdAt, createdAt);
+});
+
+test("T-14: prepara imposto municipal, estadual e federal no grupo", () => {
+  for (const [taxLevel, taxCode] of [["MUNICIPAL", "ISS"], ["STATE", "ICMS"], ["FEDERAL", "PIS"]] as const) {
+    const draft = service.prepareTaxProfileDraft(actor, {
+      ...municipalRule, taxLevel, taxCode, scopeType: "GROUP", economicGroupId,
+    });
+
+    assert.equal(draft.scopeType, "GROUP");
+    assert.equal(draft.economicGroupId, economicGroupId);
+    assert.equal(draft.yardId, undefined);
+    assert.equal(draft.taxLevel, taxLevel);
+    assert.equal(draft.taxCode, taxCode);
+    assert.equal(draft.status, "DRAFT");
+    assert.equal(draft.effectiveFrom, undefined);
+  }
+});
+
+test("T-14: recusa imposto estadual no pátio", () => {
+  assert.throws(() => service.prepareTaxProfileDraft(actor, {
+    ...municipalRule, taxLevel: "STATE", taxCode: "ICMS", scopeType: "YARD", yardId,
+  }), { statusCode: 422, reason: "state_and_federal_are_group_only" });
+});
+
+test("T-14: recusa imposto federal no pátio", () => {
+  assert.throws(() => service.prepareTaxProfileDraft(actor, {
+    ...municipalRule, taxLevel: "FEDERAL", taxCode: "PIS", scopeType: "YARD", yardId,
+  }), { statusCode: 422, reason: "state_and_federal_are_group_only" });
+});
+
+test("T-14: exige o identificador do escopo e recusa pátio em regra de grupo", () => {
+  assert.throws(() => service.prepareTaxProfileDraft(actor, { ...municipalRule, scopeType: "YARD", economicGroupId }), {
+    statusCode: 422, reason: "invalid_yardId",
+  });
+  assert.throws(() => service.prepareTaxProfileDraft(actor, { ...municipalRule, scopeType: "GROUP" }), {
+    statusCode: 422, reason: "invalid_economicGroupId",
+  });
+  assert.throws(() => service.prepareTaxProfileDraft(actor, { ...municipalRule, scopeType: "GROUP", economicGroupId, yardId }), {
+    statusCode: 422, reason: "group_scope_requires_only_group",
+  });
+});
+
+test("T-14: recusa alíquota que exigiria arredondar", () => {
+  assert.throws(() => service.prepareTaxProfileDraft(actor, {
+    ...municipalRule, scopeType: "YARD", yardId, ratePercent: "0.1000019",
+  }), { statusCode: 422, reason: "invalid_percentage" });
+});
+
+test("T-14: descarta ativação, vigência e autoria vindas da entrada", () => {
+  const input = {
+    ...municipalRule,
+    scopeType: "YARD",
+    yardId,
+    status: "ACTIVE",
+    effectiveFrom: "2026-12-27",
+    effectiveTo: "2027-01-01",
+    approvedBy: "user-2",
+    approvedAt: createdAt,
+    createdBy: "user-2",
+    createdAt: new Date("2026-12-26T12:00:00.000Z"),
+    tenantId: "tenant-2",
+  } as const;
+
+  const draft = service.prepareTaxProfileDraft(actor, input);
+
+  assert.equal(draft.status, "DRAFT");
+  assert.equal(draft.effectiveFrom, undefined);
+  assert.equal(draft.effectiveTo, undefined);
+  assert.equal(draft.approvedBy, undefined);
+  assert.equal(draft.approvedAt, undefined);
+  assert.equal(draft.tenantId, actor.tenantId);
+  assert.equal(draft.createdBy, actor.userId);
+  assert.deepEqual(draft.createdAt, createdAt);
+});

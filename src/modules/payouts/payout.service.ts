@@ -1,4 +1,5 @@
 import { activatedRuleId } from "./payout-activation.js";
+import type { FiscalTaxRule } from "../fiscal/fiscal.types.js";
 import type { PayoutRepository } from "./payout.repository.js";
 import { assertCreationRequirements, creationRequirementMissing } from "../creation-requirements/creation-requirements.js";
 import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
@@ -50,6 +51,15 @@ type PublishProfileInput = {
   readonly shares: readonly { readonly recipientId: string; readonly percentage: string }[];
 };
 
+type TaxProfileInput = Pick<FiscalTaxRule,
+  "scopeType" | "economicGroupId" | "yardId" | "taxLevel" | "taxCode" | "ratePercent" | "regime" | "incidenceMunicipalityCode"
+> & { readonly source: string };
+
+type TaxProfileDraft = Omit<FiscalTaxRule, "id"> & {
+  readonly status: "DRAFT";
+  readonly effectiveFrom?: never;
+};
+
 type DraftRuleFromProfileInput = {
   readonly yardId: string;
   readonly profileId: string;
@@ -70,6 +80,44 @@ export class PayoutService {
     private readonly clock: () => Date = () => new Date(),
     private readonly scopes?: UserAccessScopeReader,
   ) {}
+
+  prepareTaxProfileDraft(actor: PayoutActor, input: TaxProfileInput): TaxProfileDraft {
+    const { scopeType, taxLevel, incidenceMunicipalityCode } = input;
+    if (scopeType !== "YARD" && scopeType !== "GROUP") {
+      throw new PayoutError(422, "invalid_scopeType", "Choose a yard or group tax scope.");
+    }
+    if (taxLevel !== "MUNICIPAL" && taxLevel !== "STATE" && taxLevel !== "FEDERAL") {
+      throw new PayoutError(422, "invalid_taxLevel", "Choose a municipal, state or federal tax.");
+    }
+    if (scopeType === "YARD" && taxLevel !== "MUNICIPAL") {
+      throw new PayoutError(422, "state_and_federal_are_group_only", "State and federal taxes require group scope.");
+    }
+    if (scopeType === "GROUP" && input.yardId != null) {
+      throw new PayoutError(422, "group_scope_requires_only_group", "Group tax rules cannot identify a yard.");
+    }
+    if (incidenceMunicipalityCode !== undefined &&
+      (typeof incidenceMunicipalityCode !== "string" || !/^\d{7}$/.test(incidenceMunicipalityCode))) {
+      throw new PayoutError(422, "invalid_incidenceMunicipalityCode", "The municipality code must have seven digits.");
+    }
+
+    return {
+      tenantId: actor.tenantId,
+      createdBy: actor.userId,
+      createdAt: this.clock(),
+      scopeType,
+      yardId: scopeType === "YARD" ? requiredUuid(input.yardId ?? "", "yardId") : undefined,
+      economicGroupId: scopeType === "GROUP"
+        ? requiredUuid(input.economicGroupId ?? "", "economicGroupId")
+        : optionalUuid(input.economicGroupId, "economicGroupId"),
+      taxLevel,
+      taxCode: requiredText(input.taxCode, "taxCode", 40),
+      ratePercent: normalizePercentage(input.ratePercent),
+      regime: requiredText(input.regime, "regime", 40),
+      incidenceMunicipalityCode,
+      source: requiredText(input.source, "source", 240),
+      status: "DRAFT",
+    };
+  }
 
   private actorReach(actor: PayoutActor) {
     return this.scopes
