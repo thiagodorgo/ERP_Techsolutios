@@ -35,7 +35,7 @@ import {
   TYPE_LABELS,
 } from "./YardStampsParts";
 import { useYardStampsAccess } from "./YardStampsAccess";
-import { PeriodFields, PersonDialog, periodProblem } from "./YardStampsFilters";
+import { PeriodFields, PersonDialog, periodProblem, type PeopleAccess } from "./YardStampsFilters";
 import {
   applyBatch,
   excludeFamilies,
@@ -71,17 +71,21 @@ const validChoiceReason = (value: string) => validReason(value) && !/\p{Cc}/u.te
 
 /** Chave de repetição do pedido de simulação: a mesma enquanto o servidor não der resposta definitiva. */
 function useActionKey() {
-  const held = useRef<{ readonly signature: string; readonly id: string } | null>(null);
+  const held = useRef(new Map<string, string>());
   return useCallback(async <T,>(signature: string, send: (actionId: string) => Promise<T>): Promise<T> => {
-    if (held.current?.signature !== signature) held.current = { signature, id: crypto.randomUUID() };
+    const id = held.current.get(signature) ?? crypto.randomUUID();
+    held.current.set(signature, id);
+    const release = () => {
+      if (held.current.get(signature) === id) held.current.delete(signature);
+    };
     try {
-      const result = await send(held.current.id);
-      held.current = null;
+      const result = await send(id);
+      release();
       return result;
     } catch (error) {
       const status = (error as { status?: unknown } | null)?.status;
       // Recusa clara do servidor encerra o pedido; queda, demora ou erro interno não: repetir usa a mesma chave.
-      if (typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429) held.current = null;
+      if (typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429) release();
       throw error;
     }
   }, []);
@@ -176,7 +180,13 @@ function YardStampsContent() {
   const [filters, setFilters] = useState<PendingFilters>(NO_FILTERS);
   const [period, setPeriod] = useState<{ readonly from: string; readonly to: string }>({ from: "", to: "" });
   const [person, setPerson] = useState<PersonOption | null>(null);
-  const [choosingPerson, setChoosingPerson] = useState(false);
+  const [peopleAccessAtOpen, setPeopleAccessAtOpen] = useState<PeopleAccess | null>(null);
+  const canSearchPeople = { customers: can("customers:read"), suppliers: can("suppliers:read") };
+  const lostPeopleAccess = peopleAccessAtOpen !== null && (
+    (peopleAccessAtOpen.customers && !canSearchPeople.customers) ||
+    (peopleAccessAtOpen.suppliers && !canSearchPeople.suppliers)
+  );
+  const personAllowed = person === null || (person.kind === "Cliente" ? canSearchPeople.customers : canSearchPeople.suppliers);
   const [totals, setTotals] = useState<Totals>(NO_TOTALS);
   const [filteredTotals, setFilteredTotals] = useState<Totals>(NO_TOTALS);
   const actionKey = useActionKey();
@@ -194,6 +204,15 @@ function YardStampsContent() {
   const [confirming, setConfirming] = useState(false);
   const [deciding, setDeciding] = useState<readonly StampRecordRef[] | null>(null);
   const [undoing, setUndoing] = useState<StampBatch | null>(null);
+
+  useEffect(() => {
+    if (lostPeopleAccess) setPeopleAccessAtOpen(null);
+    if (!personAllowed) {
+      setPerson(null);
+      setSelected([]);
+      setFilters((current) => ({ ...current, partyId: null }));
+    }
+  }, [lostPeopleAccess, personAllowed]);
 
   // Qualquer 403 quer dizer que a permissão ou o alcance mudou: a tela inteira (e a janela aberta) sai.
   const noteForbidden = useCallback((error: unknown) => {
@@ -319,10 +338,13 @@ function YardStampsContent() {
   const needBatch = useCallback(
     (id: string) =>
       readSoon(`batch:${id}`, async () => {
-        const batch = await getStampBatch(context, id).catch(() => null);
+        const batch = await getStampBatch(context, id).catch((error: unknown) => {
+          noteForbidden(error);
+          return null;
+        });
         setDetails((current) => ({ ...current, [id]: batch }));
       }),
-    [context, readSoon],
+    [context, noteForbidden, readSoon],
   );
 
   // O que ficou marcado como geral da empresa sai dos lotes por inteiro: os desfeitos também, porque parte pode ter continuado.
@@ -368,7 +390,6 @@ function YardStampsContent() {
     // Período invertido não vai ao servidor: a tela avisa e mantém o último válido.
     if (!periodProblem(next)) applyFilters({ from: next.from || null, to: next.to || null });
   };
-  const canSearchPeople = { customers: can("customers:read"), suppliers: can("suppliers:read") };
   const choose = (next: View) => {
     setMessage(null);
     setView(next);
@@ -398,8 +419,7 @@ function YardStampsContent() {
     setBusy(true);
     const ids = families.map((family) => family.familyId);
     try {
-      await excludeFamilies(context, draft.batchId, ids);
-      setDraft({ ...draft, families: draft.families.filter((family) => !ids.includes(family.familyId)) });
+      setDraft(await excludeFamilies(context, draft, ids));
       setMessage({ tone: "info", text: `${recordsText(countRecords(families))} fora do lote. Nada foi gravado.` });
     } catch (error) {
       noteForbidden(error);
@@ -501,7 +521,7 @@ function YardStampsContent() {
   const filterText = [
     formerOnly ? "conta antiga" : null,
     filters.accountId === null ? null : `conta ${accountName(filters.accountId)}`,
-    filters.partyId === null ? null : `pessoa ${person?.name ?? ""}`,
+    filters.partyId === null || !personAllowed ? null : `pessoa ${person?.name ?? ""}`,
     periodText,
     type ? TYPE_LABELS[type].many.toLocaleLowerCase("pt-BR") : null,
   ].filter(Boolean).join(" · ");
@@ -602,9 +622,9 @@ function YardStampsContent() {
           ) : null}
           {view === "decide" ? <PeriodFields value={period} onChange={changePeriod} /> : null}
           {view === "decide" && (canSearchPeople.customers || canSearchPeople.suppliers) ? (
-            <button type="button" className="pat-btn" aria-haspopup="dialog" onClick={() => setChoosingPerson(true)}>
+            <button type="button" className="pat-btn" aria-haspopup="dialog" onClick={() => setPeopleAccessAtOpen(canSearchPeople)}>
               <UserRound size={15} aria-hidden="true" />
-              {person ? "Trocar pessoa" : "Filtrar por pessoa"}
+              {person && personAllowed ? "Trocar pessoa" : "Filtrar por pessoa"}
             </button>
           ) : null}
           {view === "decide" ? (
@@ -808,17 +828,17 @@ function YardStampsContent() {
           }}
         />
       ) : null}
-      {choosingPerson ? (
+      {peopleAccessAtOpen && !lostPeopleAccess ? (
         <PersonDialog
           context={context}
-          allowed={canSearchPeople}
-          current={person}
+          allowed={peopleAccessAtOpen}
+          current={personAllowed ? person : null}
           onChoose={(next) => {
             setPerson(next);
             applyFilters({ partyId: next?.id ?? null });
-            setChoosingPerson(false);
+            setPeopleAccessAtOpen(null);
           }}
-          onClose={() => setChoosingPerson(false)}
+          onClose={() => setPeopleAccessAtOpen(null)}
         />
       ) : null}
     </div>

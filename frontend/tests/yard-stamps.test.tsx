@@ -121,6 +121,7 @@ function respond(call: Call, whole: boolean): Response {
   if (one) return json(200, { data: one });
   if (path === `/impound-processes/${PROCESSO}`) return json(404, { error: { reason: "not_found" } });
   if (path === "/customers") return json(200, { items: call.query.get("search") === "Beta" ? [{ id: PESSOA, name: "Cliente Beta", document: "123", isActive: true, createdAt: "2024-01-01T00:00:00.000Z", updatedAt: "2024-01-01T00:00:00.000Z" }] : [], pagination: { limit: 20, offset: 0, total: 1 } });
+  if (path === "/suppliers") return json(200, { items: [], pagination: { limit: 20, offset: 0, total: 0 } });
   if (path === "/financial-yard-stamps/pending") {
     const { query } = call;
     if (query.get("view") !== "records") return json(200, { data: (query.get("type") ? [query.get("type")] : ["title", "entry", "cheque"]).map((kind) => { const found = queue(kind, query); return { origin: kind, count: found.length, amountCents: found.reduce((sum, item) => sum + item.amount * 100, 0) }; }) });
@@ -147,7 +148,14 @@ function respond(call: Call, whole: boolean): Response {
       ? closeFamilies(body.records)
       : [family(T_CERTO, "title", "work_order_title", false), family(E_ANTIGA, "entry", "manual_settlement", true)];
     batches.set(id, { id, mode: body.mode, status: "draft", appliedAt: null, manualReason: body.mode === "manual" ? body.manual_reason.trim() : null, actionId: body.client_action_id, items: families.flatMap((f: any) => f.items.map((item: any) => ({ ...item, familyId: f.familyId, proposedYardId: f.yardId, former: f.unlinkedAccountId !== null, status: "proposed" }))) });
-    return json(201, { data: { batchId: id, mode: body.mode, families, amountsByType: amountsOf(batches.get(id)!.items) } });
+    const reviewedFamilies = families.map((group) => ({
+      ...group,
+      items: group.items.map((item: { type: string; recordId: string }) => {
+        const record = [...TITLES, ...ENTRIES, ...CHEQUES].find(({ id: recordId }) => recordId === item.recordId);
+        return { ...item, amountCents: record ? Math.round(record.amount * 100) : null };
+      }),
+    }));
+    return json(201, { data: { batchId: id, mode: body.mode, families: reviewedFamilies, amountsByType: amountsOf(batches.get(id)!.items) } });
   }
   const match = /^\/financial-yard-stamps\/batches\/([^/]+)(?:\/(\w+))?$/.exec(path);
   const batch = match ? batches.get(match[1]) : undefined;
@@ -333,7 +341,7 @@ test("geral da empresa: sai de Para decidir, aparece no bloco próprio e pode se
   }
 });
 
-test("tirar do lote e recusa do servidor: a linha sai, o erro vem em português e nada é dado como gravado", async () => {
+test("J1-01 tirar do lote atualiza a soma; se o servidor recusar, nada é dado como gravado", async () => {
   const { container, unmount } = await mount({ override: (call) => (call.path.endsWith("/apply") ? refuse(409, "batch_outdated") : null) });
   try {
     await press(button(container, "Simular lote"));
@@ -342,6 +350,9 @@ test("tirar do lote e recusa do servidor: a linha sai, o erro vem em português 
     assert.deepEqual(writes().at(-1)?.body, { family_ids: [E_ANTIGA] });
     assert.deepEqual(rows(container), [T_CERTO]);
     await press(button(container, "Conferir e aplicar"));
+    const review = text(dialog(container)!);
+    assert.match(review, /1 registro para 1 pátio\..*Títulos.*R\$\s?300,00/);
+    assert.doesNotMatch(review, /R\$\s?120,00/);
     await press(button(dialog(container)!, "Aplicar lote"));
     assert.deepEqual(writes().at(-1)?.body, {}, "sem conta antiga, nenhuma confirmação é enviada");
     assert.match(text(container), /Os registros mudaram depois da simulação\. Nada foi gravado; simule de novo\./);
@@ -525,6 +536,79 @@ test("a chave de repetição fica até a resposta definitiva; o motivo segue a r
     assert.equal(sent.length, 2);
     assert.equal(sent[0].client_action_id, sent[1].client_action_id);
     assert.equal(sent[1].manual_reason, "Conferido no recibo", "a quebra de linha vira espaço, como o servidor exige");
+  } finally {
+    await unmount();
+  }
+});
+
+test("J1-02 revogar a leitura do cadastro fecha a busca e descarta seus dados", async () => {
+  const { container, unmount } = await mount({ permissions: [...FULL, "suppliers:read"] });
+  try {
+    await press(button(container, /^Para decidir/));
+    await press(button(container, "Filtrar por pessoa"));
+    const searchLabel = "Nome ou documento da pessoa";
+    await change(input(dialog(container)!, searchLabel), { value: "Beta" });
+    await act(async () => (propsOf(all(dialog(container)!, "form")[0]).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+    await settle();
+    assert.match(text(dialog(container)!), /Cliente Beta.*123/);
+
+    const changePermissions = async (permissions: string[]) => {
+      await act(async () => setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Financeiro" as never], permissions } }));
+      await settle();
+    };
+    const withoutCustomers = FULL.filter((permission) => permission !== "customers:read");
+    await changePermissions([...withoutCustomers, "suppliers:read"]);
+    assert.equal(dialog(container), undefined, "a busca com o cliente e seu documento deve fechar");
+    await press(button(container, "Filtrar por pessoa"));
+    assert.equal(propsOf(input(dialog(container)!, searchLabel)).value, "");
+    assert.doesNotMatch(text(dialog(container)!), /Cliente Beta|123/);
+
+    await changePermissions(withoutCustomers);
+    assert.equal(dialog(container), undefined);
+    assert.equal(button(container, "Filtrar por pessoa"), undefined);
+  } finally {
+    await unmount();
+  }
+});
+
+test("403 do detalhe do lote mostra acesso não permitido", async () => {
+  const { container, unmount } = await mount({
+    override: (call) => call.method === "GET" && call.path === `/financial-yard-stamps/batches/${uuid(900)}` ? refuse(403, "forbidden") : null,
+  });
+  try {
+    await press(button(container, "Simular lote"));
+    await press(row(container, E_ANTIGA));
+    await press(button(container, "Tirar do lote"));
+    await press(button(container, "Conferir e aplicar"));
+    await press(button(dialog(container)!, "Aplicar lote"));
+    await press(row(container, uuid(900)));
+    assert.match(text(container), /Acesso não permitido/);
+  } finally {
+    await unmount();
+  }
+});
+
+test("um pedido diferente não substitui a chave de uma simulação com resposta inconclusiva", async () => {
+  let failCertain = true;
+  const { container, unmount } = await mount({
+    override: (call) => failCertain && call.method === "POST" && call.path.endsWith("/batches") && call.body.mode === "certain" ? json(500, {}) : null,
+  });
+  try {
+    await press(button(container, "Simular lote"));
+    await press(button(container, /^Para decidir/));
+    await press(row(container, `cheque:${C_AVULSO}`));
+    await press(button(container, "Decidir este registro"));
+    await change(all(dialog(container)!, "select")[0], { value: SUL });
+    await change(all(dialog(container)!, "textarea")[0], { value: "Conferido no recibo" });
+    await press(button(dialog(container)!, "Conferir"));
+    await press(button(dialog(container)!, "Marcar"));
+
+    failCertain = false;
+    await press(button(container, "Simular lote"));
+    const sent = writes().filter((call) => call.path.endsWith("/batches")).map((call) => call.body);
+    assert.deepEqual(sent.map(({ mode }) => mode), ["certain", "manual", "certain"]);
+    assert.notEqual(sent[0].client_action_id, sent[1].client_action_id);
+    assert.equal(sent[0].client_action_id, sent[2].client_action_id);
   } finally {
     await unmount();
   }

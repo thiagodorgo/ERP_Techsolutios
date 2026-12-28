@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Modal } from "../../../components/ui";
 import { PERSON_SEARCH_LIMIT, searchPeople, type PersonOption } from "./yard-stamps.service";
@@ -26,6 +26,7 @@ export function PeriodFields({ value, onChange }: { readonly value: Period; read
 }
 
 type Found = { readonly people: readonly PersonOption[]; readonly more: boolean };
+export type PeopleAccess = { readonly customers: boolean; readonly suppliers: boolean };
 
 export function PersonDialog({
   context,
@@ -35,7 +36,7 @@ export function PersonDialog({
   onClose,
 }: {
   readonly context: YardStampsApiContext;
-  readonly allowed: { readonly customers: boolean; readonly suppliers: boolean };
+  readonly allowed: PeopleAccess;
   readonly current: PersonOption | null;
   readonly onChoose: (person: PersonOption | null) => void;
   readonly onClose: () => void;
@@ -43,6 +44,9 @@ export function PersonDialog({
   const [search, setSearch] = useState("");
   const [found, setFound] = useState<Found | "loading" | "failed" | null>(null);
   const ask = useRef(0);
+  useEffect(() => () => {
+    ask.current += 1;
+  }, []);
   const run = async () => {
     const term = search.trim();
     if (term.length < 2) return;

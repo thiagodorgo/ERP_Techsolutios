@@ -28,7 +28,7 @@ import type {
 } from "./yard-stamps.types";
 
 // B-SEG-FINANCEIRO-CARIMBO (F2) — serviço da tela "Sem pátio" (`/financial-yard-stamps`). Os erros propagam: a tela
-// decide o que dizer pelo `reason`. Nenhuma soma de dinheiro nasce aqui: a soma por tipo vem pronta do servidor.
+// decide o que dizer pelo `reason`. Os valores vêm do servidor, inclusive os centavos de cada item do rascunho.
 
 const BASE = "/financial-yard-stamps";
 const PENDING_PAGE = 100;
@@ -106,7 +106,11 @@ function toDraft(value: unknown): StampDraft {
   const families = list(data.families).flatMap((item): StampFamily[] => {
     const row = raw(item);
     const familyId = str(row.familyId);
-    const items = toRefs(row.items);
+    const items = list(row.items).flatMap((value) => {
+      const { type, recordId, amountCents } = raw(value);
+      const id = str(recordId);
+      return isType(type) && id ? [{ type, recordId: id, amountCents: typeof amountCents === "number" && Number.isSafeInteger(amountCents) ? amountCents : null }] : [];
+    });
     if (!familyId || items.length === 0) return [];
     return [
       {
@@ -142,8 +146,30 @@ export async function simulateManual(context: YardStampsApiContext, records: rea
   return toDraft(await apiData<unknown>(`${BASE}/batches`, { ...context, method: "POST", body }));
 }
 
-export async function excludeFamilies(context: YardStampsApiContext, batchId: string, familyIds: readonly string[]): Promise<void> {
-  await apiRequest<unknown>(`${BASE}/batches/${encodeURIComponent(batchId)}/exclude`, { ...context, method: "POST", body: { family_ids: familyIds } });
+export async function excludeFamilies(context: YardStampsApiContext, draft: StampDraft, familyIds: readonly string[]): Promise<StampDraft> {
+  await apiRequest<unknown>(`${BASE}/batches/${encodeURIComponent(draft.batchId)}/exclude`, { ...context, method: "POST", body: { family_ids: familyIds } });
+  const families = draft.families.filter((family) => !familyIds.includes(family.familyId));
+  const totals = {
+    title: { amountCents: 0, unavailable: 0, count: 0 },
+    entry: { amountCents: 0, unavailable: 0, count: 0 },
+    cheque: { amountCents: 0, unavailable: 0, count: 0 },
+  };
+  const seen = new Set<string>();
+  for (const item of families.flatMap((family) => family.items)) {
+    const key = recordKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const total = totals[item.type];
+    total.count += 1;
+    if (item.amountCents === null) total.unavailable += 1;
+    else total.amountCents += item.amountCents;
+  }
+  const amountOf = (type: StampRecordType) => ({
+    count: totals[type].count,
+    unavailable: totals[type].unavailable,
+    amount: totals[type].amountCents / 100,
+  });
+  return { ...draft, families, amounts: { title: amountOf("title"), entry: amountOf("entry"), cheque: amountOf("cheque") } };
 }
 
 export async function applyBatch(context: YardStampsApiContext, batchId: string, formerAccountReason: string | null): Promise<ApplyResult> {

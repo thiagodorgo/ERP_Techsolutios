@@ -30,7 +30,7 @@ export type StampFamily = {
   readonly formerAccount: boolean;
   readonly origin: StampOrigin;
   readonly processId: string | null;
-  readonly items: readonly StampRecordRef[];
+  readonly items: readonly (StampRecordRef & { readonly amountCents: number | null })[];
   /** `null` quando o servidor não tem o valor da família. */
   readonly amount: number | null;
   readonly accountId: string | null;
