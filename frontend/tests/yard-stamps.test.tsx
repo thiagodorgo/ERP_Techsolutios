@@ -825,6 +825,8 @@ const stampBatchPath = `/financial-yard-stamps/batches/${uuid(900)}`;
 const pendingPath = "/financial-yard-stamps/pending";
 const pendingRecords = (call: Call) => call.query.get("view") === "records";
 
+const auxiliaryPaths = ["/yards", "/financial-accounts", `/financial-accounts/${CONTA}/balance`, `/financial-titles/${T_CERTO}`, `/financial-entries/${E_ANTIGA}`, `/cheques/${C_AVULSO}`, `/impound-processes/${PROCESSO}`, "/customers", "/suppliers"] as const;
+
 const forbiddenCases: readonly {
   name: string;
   path: string;
@@ -853,6 +855,7 @@ const forbiddenCases: readonly {
     },
   },
   { name: "fila", path: pendingPath, match: pendingRecords },
+  { name: "pátios", path: "/yards" },
   { name: "contas", path: "/financial-accounts" },
   { name: "saldo da conta", path: `/financial-accounts/${CONTA}/balance` },
   { name: "título", path: `/financial-titles/${T_CERTO}`, dialogBefore403: "Aplicar lote" },
@@ -938,7 +941,7 @@ const forbiddenCases: readonly {
 ];
 
 for (const { name, path, method = "GET", match, actOnPage = openApplyDialog, dialogBefore403 } of forbiddenCases) {
-  test(`J1-04 · 403 em ${name} fecha a janela e oculta as ações`, async () => {
+  test(`J1-06 · 403 em ${name} respeita a classe da rota`, async () => {
     let release!: (response: Response) => void;
     const denied = new Promise<Response>((resolve) => { release = resolve; });
     let requested = false;
@@ -961,7 +964,11 @@ for (const { name, path, method = "GET", match, actOnPage = openApplyDialog, dia
       assert.doesNotMatch(text(container), /Acesso não permitido/);
       await act(async () => release(refuse(403, "organization_scope_required")));
       await settle();
-      assert.deepEqual({
+      const auxiliary = (auxiliaryPaths as readonly string[]).includes(path);
+      if (auxiliary) {
+        assert.doesNotMatch(text(container), /Acesso não permitido/);
+        assert.ok(button(container, "Simular lote") ?? button(container, "Simular de novo"));
+      } else assert.deepEqual({
         acessoNegado: text(container).includes("Acesso não permitido"),
         janelaAberta: Boolean(dialog(container)),
         aplicarLote: Boolean(button(container, "Aplicar lote")),
@@ -971,5 +978,29 @@ for (const { name, path, method = "GET", match, actOnPage = openApplyDialog, dia
       release(refuse(403, "organization_scope_required"));
       await unmount();
     }
+  });
+}
+
+for (const [permission, path] of [
+  ["yard:read", "/yards"],
+  ["financial_accounts:read", "/financial-accounts"],
+  ["financial_titles:read", "/financial-titles/"],
+  ["financial_entries:read", "/financial-entries/"],
+  ["cheques:read", "/cheques/"],
+  ["impound:read", "/impound-processes/"],
+  ["customers:read", "/customers"],
+  ["suppliers:read", "/suppliers"],
+] as const) {
+  test(`J1-06 · sem ${permission} não pede consulta auxiliar`, async () => {
+    const permissions = [...FULL, "suppliers:read"].filter((item) => item !== permission);
+    const { container, unmount } = await mount({ permissions });
+    try {
+      await press(button(container, "Simular lote"));
+      await press(row(container, T_CERTO));
+      await press(button(container, /^Para decidir/));
+      if (permission === "customers:read" || permission === "suppliers:read") await searchForPerson(container);
+      assert.equal(calls.some((call) => call.path.startsWith(path)), false, path);
+      assert.doesNotMatch(text(container), /Acesso não permitido/);
+    } finally { await unmount(); }
   });
 }

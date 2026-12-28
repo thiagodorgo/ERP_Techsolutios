@@ -156,10 +156,14 @@ function YardStampsContent() {
   const { session } = useAuth();
   const { can } = usePermissions();
   const [forbidden, setForbidden] = useState(false);
-  // O cliente HTTP avisa antes do fallback dos serviços, inclusive nas leituras auxiliares.
+  // Só os pedidos do carimbo usam o callback que fecha a tela.
   const onForbidden = useCallback(() => setForbidden(true), []);
-  const accounts = useFinancialAccounts({ enabled: can("financial_accounts:read"), onForbidden });
-  const { context } = accounts;
+  const accounts = useFinancialAccounts({ enabled: can("financial_accounts:read") });
+  const auxiliaryContext = accounts.context;
+  const context = useMemo(() => ({ ...auxiliaryContext, onForbidden }), [auxiliaryContext, onForbidden]);
+  const canReadTitle = can("financial_titles:read");
+  const canReadEntry = can("financial_entries:read");
+  const canReadCheque = can("cheques:read");
   const userId = session?.user?.id ?? "";
 
   const [view, setView] = useState<View>("certain");
@@ -309,12 +313,13 @@ function YardStampsContent() {
       for (const ref of refs) {
         const key = recordKey(ref);
         readSoon(key, async () => {
-          const record = await getStampRecord(context, ref).catch(() => null);
+          const allowed = ref.type === "title" ? canReadTitle : ref.type === "entry" ? canReadEntry : canReadCheque;
+          const record = allowed ? await getStampRecord(auxiliaryContext, ref).catch(() => null) : null;
           setRecords((current) => ({ ...current, [key]: record }));
         });
       }
     },
-    [context, readSoon],
+    [auxiliaryContext, canReadTitle, canReadEntry, canReadCheque, readSoon],
   );
   const needBatch = useCallback(
     (id: string) =>
@@ -795,7 +800,7 @@ function YardStampsContent() {
               noun={["conjunto", "conjuntos"]}
               cellTitle={(family, key) => (key === "yard" ? yardName(family.yardId) : key === "origin" ? ORIGIN_LABELS[family.origin] : key === "person" ? (records[recordKey(mainRecord(family.items))]?.person ?? undefined) : undefined)}
               renderDetail={(family) => (
-                <FamilyDetail family={family} records={records} need={need} context={context} canSeeProcess={can("impound:read")} yard={yardName(family.yardId)} account={accountName(family.accountId)} busy={busy} onTakeOut={() => void takeOut([family])} />
+                <FamilyDetail family={family} records={records} need={need} context={auxiliaryContext} canSeeProcess={can("impound:read")} yard={yardName(family.yardId)} account={accountName(family.accountId)} busy={busy} onTakeOut={() => void takeOut([family])} />
               )}
               />
             </>
@@ -944,7 +949,7 @@ function YardStampsContent() {
       ) : null}
       {peopleAccessAtOpen && !lostPeopleAccess ? (
         <PersonDialog
-          context={context}
+          context={auxiliaryContext}
           allowed={peopleAccessAtOpen}
           current={personAllowed ? person : null}
           onChoose={(next) => {
