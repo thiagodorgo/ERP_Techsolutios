@@ -1906,6 +1906,7 @@ export class ImpoundService {
       tenantId: actor.tenantId,
       processId: process.id,
       expectedFrom: decision.from,
+      expectedCustodySeq: receiving ? process.custodySeqHead : undefined,
       to: decision.to,
       setEnteredAt: decision.setEnteredAt,
       setFrozenAt: decision.setFrozenAt,

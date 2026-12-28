@@ -10,6 +10,7 @@ test("charging-entry-gate — snapshot ligado/desligado", () => {
   assert.equal(
     resolveTransition(process, "ACTIVE_CUSTODY", {
       inspectionComplete: true,
+      receptionDocumentsConfirmed: true,
       entryCompositionRequired: false,
       entryCompositionResolved: false,
     } as any).to,
@@ -18,6 +19,7 @@ test("charging-entry-gate — snapshot ligado/desligado", () => {
   assert.equal(
     resolveTransition(process, "ACTIVE_CUSTODY", {
       inspectionComplete: true,
+      receptionDocumentsConfirmed: true,
       entryCompositionRequired: true,
       entryCompositionResolved: true,
     } as any).to,
@@ -26,6 +28,7 @@ test("charging-entry-gate — snapshot ligado/desligado", () => {
   assert.throws(
     () => resolveTransition(process, "ACTIVE_CUSTODY", {
       inspectionComplete: true,
+      receptionDocumentsConfirmed: true,
       entryCompositionRequired: true,
       entryCompositionResolved: false,
     } as any),

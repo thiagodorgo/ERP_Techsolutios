@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-app-ponta-f7-receber-travas-db.test.ts",
+  "destination": "postgres",
+  "reason": "O recebimento por rota depende da conferência persistida e da autoria da OS vinculada."
+}

@@ -196,6 +196,24 @@ if (!databaseUrl) {
     assert.equal((await state(id)).status, "ACTIVE_CUSTODY");
   });
 
+  test("FP-7 mantém a recepção se a versão da cadeia divergir no momento da gravação", async () => {
+    const id = await seedReception();
+    const before = await state(id);
+    const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+    const repo = new RlsPrismaImpoundRepository(role.client);
+    await assert.rejects(() => repo.applyTransition({
+      tenantId,
+      processId: id,
+      expectedFrom: "RECEPTION",
+      expectedCustodySeq: before.custody_seq_head + 1,
+      to: "ACTIVE_CUSTODY",
+      setEnteredAt: false,
+      setFrozenAt: false,
+      event: { type: "STATUS_CHANGE", payload: {}, occurredAt: new Date(), actorId: receiver.id },
+    }), (error: unknown) => error instanceof ImpoundError && error.reason === "concurrent_custody_append");
+    assert.deepEqual(await state(id), before);
+  });
+
   test("T-7-3-db mantém compatibilidade com OS concluída sem autor de entrega", async () => {
     const id = await seedReception({ deliveredBy: null });
     const confirmed = await confirmTrv(id);

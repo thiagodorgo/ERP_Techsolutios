@@ -242,6 +242,12 @@ if (!connectionString) {
 
         exigir(await passo("concluir", () => ({})), 200);
         assert.equal(exigir(await passo("lerVistoria"), 200).complete, true);
+        const confirmed = await fetch(`${h!.baseUrl}/api/v1/impound-processes/${id}/reception-documents/confirm`, {
+          method: "POST",
+          headers: { ...quem.headers, "x-screen-path": DOSSIE.replace(":id", id), "content-type": "application/json" },
+          body: JSON.stringify({ paper: ["trv"], version: 0 }),
+        });
+        assert.equal(confirmed.status, 200, await confirmed.text());
         exigir(await passo("transicao", () => ({ to: "ACTIVE_CUSTODY" })), 200);
         assert.equal(await situacao(), "ACTIVE_CUSTODY");
 
