@@ -47,7 +47,7 @@ import {
   type LegacyPromotionRequest,
   type LegacyPromotionTarget,
 } from "./legacy-archive-promotion.types.js";
-import { parseLegacyIncludeInYardRequest } from "./legacy-archive-promotion.validators.js";
+import { parseIncludeInYardEntryDate, parseLegacyInclusionFields } from "./legacy-archive-promotion.validators.js";
 import { LegacyArchiveError, legacyArchiveScopeUnavailable } from "./legacy-archive.service.js";
 
 export type LegacyPromotionExecution = {
@@ -156,9 +156,8 @@ export class LegacyArchivePromotionService {
   async requestInclusionApproval(actor: AuthenticatedActor, recordId: string, body: Record<string, unknown>) {
     this.assertTenantActor(actor);
     this.assertInclusionPermissions(actor);
-    const { record } = await this.findIncludableRecord(actor, recordId);
-    const request = await this.parseInclusionBody(actor, body);
-    await this.assertTargetInScope(actor, request.target);
+    const { record, scope } = await this.findIncludableRecord(actor, recordId);
+    const request = await this.parseInclusionBody(actor, scope, body);
     const approval = await (await this.resolveApprovalService()).request({
       tenantId: actor.tenantId,
       entityType: LEGACY_PROMOTION_ENTITY_TYPE,
@@ -175,8 +174,7 @@ export class LegacyArchivePromotionService {
     // Permissões, elegibilidade e estado do registro são REVALIDADOS na execução (a aprovação não
     // carrega poder antigo): a decisão recalculada é a mesma que a porta atômica recebe.
     const { record, decision, context, scope } = await this.findIncludableRecord(actor, recordId);
-    const request = await this.parseInclusionBody(actor, body);
-    await this.assertTargetInScope(actor, request.target);
+    const request = await this.parseInclusionBody(actor, scope, body);
     const requestHash = legacyArchiveInclusionHash(recordId, request);
     const approval = await this.readRepository.findApproval(actor.tenantId, approvalId);
     const validUntil = approval?.decided_at ? new Date(approval.decided_at.getTime() + PROMOTION_APPROVAL_HOURS * 60 * 60 * 1000) : null;
@@ -193,6 +191,8 @@ export class LegacyArchivePromotionService {
     const facts = this.requireInclusionFacts();
     const activeOrganizationAdminIds = new Set(await facts.listActiveOrganizationAdminIds(actor.tenantId));
     const approverUserId = approval.decided_by_user_id ?? "";
+    const approverInScope = activeOrganizationAdminIds.has(approverUserId) &&
+      await this.approverCanAccessInclusion(actor.tenantId, approverUserId, recordId, request.target);
     const completedHash = await facts.findCompletedInclusionHash(actor.tenantId, approvalId);
     const authorized = canAuthorizeLegacyArchiveInclusionApproval({
       mode: request.mode,
@@ -201,10 +201,7 @@ export class LegacyArchivePromotionService {
       activeOrganizationAdminIds,
       // Medido ANTES daqui: findIncludableRecord recalculou a decisão da carga e recusou o inelegível.
       requesterEligible: true,
-      // tenant_admin ATIVO tem alcance de organização inteira (USR-PATIO:lote-admin), sem filtro de
-      // pátio; o alcance do alvo é revalidado no ator pela mesma regra da promoção (assertTargetInScope)
-      // e de novo dentro da transação (M-24).
-      approverInScope: activeOrganizationAdminIds.has(approverUserId),
+      approverInScope,
       reason: request.motivo,
       approvalWithinDeadline: !expired,
       approvalIntegrityVerified: approval.entity_id === requestHash,
@@ -282,13 +279,7 @@ export class LegacyArchivePromotionService {
     readonly scope: EffectiveUserAccessScope;
   }> {
     const scope = await resolveEffectiveActorAccessScope(this.requireAccessScopes(), actor);
-    const branchIds = [...scope.branchIds];
-    const record = await this.readRepository.findById(actor.tenantId, recordId, undefined, {
-      organizationWide: scope.organizationWide,
-      branchIds,
-      financialBranchIds: branchIds,
-      yardIds: [...scope.yardIds],
-    });
+    const record = await this.findScopedRecord(actor.tenantId, recordId, scope);
     if (!record || record.source_table.startsWith("m04fin__")) throw promotionNotFound();
     if (!(PROMOTABLE_LEGACY_SOURCES as readonly string[]).includes(record.source_table)) {
       throw promotionNotAllowed("source_not_promotable");
@@ -305,16 +296,38 @@ export class LegacyArchivePromotionService {
     return { record, decision: eligibility.decision, context, scope };
   }
 
-  private async parseInclusionBody(actor: AuthenticatedActor, body: Record<string, unknown>): Promise<LegacyIncludeInYardRequest> {
-    // O fuso do pátio é resolvido no SERVIDOR (contrato do parser da fatia anterior). Pátio inexistente
-    // dá o mesmo 404 de inexistente; `yard_id` inválido cai no validador antes de qualquer data.
-    const rawYardId = isRecord(body.target) && typeof body.target.yard_id === "string" ? body.target.yard_id.trim() : null;
-    let yardTimeZone: string | null = null;
-    if (rawYardId && UUID_PATTERN.test(rawYardId)) {
-      yardTimeZone = await this.requireInclusionFacts().findYardTimezone(actor.tenantId, rawYardId);
-      if (yardTimeZone === null) throw promotionNotFound();
-    }
-    return parseLegacyIncludeInYardRequest(body, { yardTimeZone: yardTimeZone ?? "UTC" });
+  private async parseInclusionBody(
+    actor: AuthenticatedActor,
+    scope: EffectiveUserAccessScope,
+    body: Record<string, unknown>,
+  ): Promise<LegacyIncludeInYardRequest> {
+    const fields = parseLegacyInclusionFields(body);
+    const { yardId, profileId } = fields.target;
+    if (!canAccessScopedResource(scope, { yardId, authorityId: profileId })) throw promotionNotFound();
+    const yardTimeZone = await this.requireInclusionFacts().findTargetYardTimezone(actor.tenantId, yardId, profileId);
+    if (yardTimeZone === null) throw promotionNotFound();
+    return { ...fields, entryDate: parseIncludeInYardEntryDate(body.entry_date, yardTimeZone) };
+  }
+
+  private async approverCanAccessInclusion(
+    tenantId: string,
+    userId: string,
+    recordId: string,
+    target: LegacyIncludeInYardRequest["target"],
+  ): Promise<boolean> {
+    const scope = await resolveEffectiveActorAccessScope(this.requireAccessScopes(), { tenantId, userId });
+    return canAccessScopedResource(scope, { yardId: target.yardId, authorityId: target.profileId }) &&
+      Boolean(await this.findScopedRecord(tenantId, recordId, scope));
+  }
+
+  private findScopedRecord(tenantId: string, recordId: string, scope: EffectiveUserAccessScope) {
+    const branchIds = [...scope.branchIds];
+    return this.readRepository.findById(tenantId, recordId, undefined, {
+      organizationWide: scope.organizationWide,
+      branchIds,
+      financialBranchIds: branchIds,
+      yardIds: [...scope.yardIds],
+    });
   }
 
   private requireInclusionFacts(): LegacyArchiveInclusionFactsReader {
@@ -335,36 +348,23 @@ export class LegacyArchivePromotionService {
 
   private async findPromotableRecord(actor: AuthenticatedActor, recordId: string): Promise<HistoricalRecord> {
     const scope = await resolveEffectiveActorAccessScope(this.requireAccessScopes(), actor);
-    const branchIds = [...scope.branchIds];
-    const record = await this.readRepository.findById(actor.tenantId, recordId, undefined, {
-      organizationWide: scope.organizationWide,
-      branchIds,
-      financialBranchIds: branchIds,
-      yardIds: [...scope.yardIds],
-    });
+    const record = await this.findScopedRecord(actor.tenantId, recordId, scope);
     if (!record || record.source_table.startsWith("m04fin__")) throw promotionNotFound();
     if (!(PROMOTABLE_LEGACY_SOURCES as readonly string[]).includes(record.source_table)) {
       throw promotionNotAllowed("source_not_promotable");
     }
+    if (await this.isIncludableArchiveRecord(actor, record)) throw promotionNotAllowed("use_include_in_yard");
     if (record.payload && typeof record.payload === "object" && !Array.isArray(record.payload) && record.payload.ve_apagado === "S") {
-      await this.throwWithInclusionRedirect(actor, record, "record_deleted");
+      throw promotionNotAllowed("record_deleted");
     }
-    if (record.period_state !== "closed") await this.throwWithInclusionRedirect(actor, record, "record_not_closed");
+    if (record.period_state !== "closed") throw promotionNotAllowed("record_not_closed");
     if (record.record_class !== "historical" && record.record_class !== "both") {
       throw promotionNotAllowed("record_class_not_promotable");
     }
     return record;
   }
 
-  // F6 (plano :457 item 2) — a promoção comum RECUSA os casos da inclusão com motivo próprio
-  // (`use_include_in_yard`), para a tela levar ao modo novo. A elegibilidade só é recalculada para
-  // ficha da carga (`veiculos@2`), com o leitor de contexto composto, e SOMENTE sobre registro já
-  // recusado: o conjunto que a promoção de hoje aceita não muda (encerrado comum segue o caminho atual).
-  private async throwWithInclusionRedirect(actor: AuthenticatedActor, record: HistoricalRecord, refusal: string): Promise<never> {
-    if (await this.isIncludableArchiveRecord(actor, record)) throw promotionNotAllowed("use_include_in_yard");
-    throw promotionNotAllowed(refusal);
-  }
-
+  // A ficha pode estar marcada como encerrada e ainda assim ter ficado em espera na carga.
   private async isIncludableArchiveRecord(actor: AuthenticatedActor, record: HistoricalRecord): Promise<boolean> {
     if (record.source_table !== "veiculos" || record.payload_schema_version !== "veiculos@2") return false;
     const context = this.inclusionSupport?.context;
@@ -484,8 +484,6 @@ function promotionNotAllowed(reason: string): LegacyArchiveError {
 function promotionApprovalRequired(): LegacyArchiveError {
   return new LegacyArchiveError(403, "LEGACY_ARCHIVE_PROMOTION_APPROVAL_REQUIRED", "approval_required", "A promoção precisa de aprovação válida de outro administrador.");
 }
-
-const UUID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

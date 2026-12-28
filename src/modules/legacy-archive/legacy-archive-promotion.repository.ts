@@ -83,7 +83,7 @@ export interface LegacyArchiveInclusionContextReader {
 export interface LegacyArchiveInclusionFactsReader {
   /** Administradores (`tenant_admin`) ATIVOS de TODA a organização, antes do filtro de pátio. */
   listActiveOrganizationAdminIds(tenantId: string): Promise<readonly string[]>;
-  findYardTimezone(tenantId: string, yardId: string): Promise<string | null>;
+  findTargetYardTimezone(tenantId: string, yardId: string, profileId: string): Promise<string | null>;
   /** Hash do ato concluído desta aprovação, ou null: distingue replay legítimo de aprovação já usada. */
   findCompletedInclusionHash(tenantId: string, approvalId: string): Promise<string | null>;
 }
@@ -149,10 +149,18 @@ export class PrismaLegacyArchivePromotionRepository implements LegacyArchiveProm
     });
   }
 
-  findYardTimezone(tenantId: string, yardId: string): Promise<string | null> {
+  findTargetYardTimezone(tenantId: string, yardId: string, profileId: string): Promise<string | null> {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const yard = await tx.yard.findFirst({ where: { tenant_id: tenantId, id: yardId }, select: { timezone: true } });
-      return yard?.timezone ?? null;
+      const yard = await tx.yard.findFirst({
+        where: { tenant_id: tenantId, id: yardId, branch_id: { not: null } },
+        select: { timezone: true },
+      });
+      if (!yard) return null;
+      const profile = await tx.jurisdictionProfile.findFirst({
+        where: { tenant_id: tenantId, id: profileId },
+        select: { id: true },
+      });
+      return profile ? yard.timezone : null;
     });
   }
 

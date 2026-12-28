@@ -34,6 +34,13 @@ export function parseLegacyIncludeInYardRequest(
   body: Record<string, unknown>,
   { yardTimeZone, now = new Date() }: { readonly yardTimeZone: string; readonly now?: Date },
 ): LegacyIncludeInYardRequest {
+  return {
+    ...parseLegacyInclusionFields(body),
+    entryDate: parseIncludeInYardEntryDate(body.entry_date, yardTimeZone, now),
+  };
+}
+
+export function parseLegacyInclusionFields(body: Record<string, unknown>): Omit<LegacyIncludeInYardRequest, "entryDate"> {
   if (body.mode !== "include_in_yard") throw new LegacyArchivePromotionValidationError("mode_invalid");
   const { motivo, target } = parseLegacyPromotionFields(body);
   const { yardId } = target;
@@ -42,11 +49,10 @@ export function parseLegacyIncludeInYardRequest(
     throw new LegacyArchivePromotionValidationError("vehicle_identifier_required");
   }
 
-  const entryDate = parseIncludeInYardEntryDate(body.entry_date, yardTimeZone, now);
-  return { mode: "include_in_yard", motivo, entryDate, target: { ...target, yardId } };
+  return { mode: "include_in_yard", motivo, target: { ...target, yardId } };
 }
 
-function parseIncludeInYardEntryDate(value: unknown, yardTimeZone: string, now: Date): string {
+export function parseIncludeInYardEntryDate(value: unknown, yardTimeZone: string, now = new Date()): string {
   const entryDate = typeof value === "string" ? value.trim() : "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(entryDate)) {
     throw new LegacyArchivePromotionValidationError("entry_date_invalid", 422);
