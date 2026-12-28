@@ -10,6 +10,7 @@ import {
 import { resetFinancialTitleRuntimeForTests } from "../src/modules/financial-titles/index.js";
 import { resetFinancialEntryRuntimeForTests } from "../src/modules/financial-entries/index.js";
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 type SeedData = { readonly tenantA: Tenant; readonly tenantB: Tenant };
 type ApiContext = { readonly baseUrl: string; readonly seed: SeedData };
@@ -90,7 +91,7 @@ async function createTitle(baseUrl: string, tenant: Tenant) {
   const res = await requestJson(baseUrl, "/api/v1/financial-titles", {
     method: "POST",
     headers: authHeaders(tenant, "finance"),
-    body: { direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 500, due_date: "2026-08-10", issue_date: "2026-07-10" },
+    body: { account_id: await seedMemoryTitleAccount(tenant.id), direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 500, due_date: "2026-08-10", issue_date: "2026-07-10" },
   });
   assert.equal(res.status, 201, "createTitle");
   return res.body.data as { id: string };

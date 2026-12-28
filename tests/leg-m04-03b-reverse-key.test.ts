@@ -7,6 +7,7 @@ import { createMemoryFinancialEntryService, resetFinancialEntryRuntimeForTests, 
 import { createMemoryFinancialTitleService, resetFinancialTitleRuntimeForTests } from "../src/modules/financial-titles/index.js";
 import { createMemoryChequeService, resetChequeRuntimeForTests } from "../src/modules/cheques/index.js";
 import type { ChequeActorContext } from "../src/modules/cheques/cheque.types.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 function actor(tenantId = randomUUID()): FinancialEntryActorContext {
   return {
@@ -30,6 +31,7 @@ test("T8: baixa e estorno respeitam o lado; lançamento avulso não passa pela r
   const accounts = createMemoryFinancialAccountService();
   const entries = createMemoryFinancialEntryService();
   const title = await titles.create(owner, {
+    account_id: await seedMemoryTitleAccount(owner.tenantId),
     direction: "receivable", party_type: "customer", party_name: "Cliente T8", amount: 100,
     due_date: "2027-01-10", issue_date: "2027-01-01",
   });
@@ -62,6 +64,7 @@ test("T8: chave do lado permite baixa e estorno sem a chave geral", async () => 
   const accounts = createMemoryFinancialAccountService();
   const entries = createMemoryFinancialEntryService();
   const title = await titles.create(owner, {
+    account_id: await seedMemoryTitleAccount(owner.tenantId),
     direction: "receivable", party_type: "customer", party_name: "Cliente lado", amount: 100,
     due_date: "2027-01-10", issue_date: "2027-01-01",
   });
@@ -83,6 +86,7 @@ test("T8: negação vigente do lado ou da chave geral vence a permissão geral",
     const accounts = createMemoryFinancialAccountService();
     const entries = createMemoryFinancialEntryService();
     const title = await titles.create(owner, {
+      account_id: await seedMemoryTitleAccount(owner.tenantId),
       direction: "receivable", party_type: "customer", party_name: "Cliente negação", amount: 100,
       due_date: "2027-01-10", issue_date: "2027-01-01",
     });
@@ -104,6 +108,7 @@ test("T8c: vincular cheque a título e compensar cheque vinculado respeitam o la
   const accounts = createMemoryFinancialAccountService();
   const cheques = createMemoryChequeService();
   const title = await titles.create(owner, {
+    account_id: await seedMemoryTitleAccount(owner.tenantId),
     direction: "receivable", party_type: "customer", party_name: "Cliente cheque", amount: 100,
     due_date: "2027-01-10", issue_date: "2027-01-01",
   });
@@ -131,6 +136,7 @@ test("T8d: no caminho do cheque a negação vigente do lado vence a chave geral 
   const accounts = createMemoryFinancialAccountService();
   const cheques = createMemoryChequeService();
   const title = await titles.create(owner, {
+    account_id: await seedMemoryTitleAccount(owner.tenantId),
     direction: "receivable", party_type: "customer", party_name: "Cliente cheque negado", amount: 100,
     due_date: "2027-01-10", issue_date: "2027-01-01",
   });

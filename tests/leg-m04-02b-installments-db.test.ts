@@ -255,6 +255,7 @@ if (!connectionString) {
       assert.equal((await h.titlesOf(s.tenantId)).length, 0, "nada gravado nos casos recusados");
 
       const accepted = await h.titleService.create(s.actor, {
+        account_id: s.accountId,
         ...base,
         origin_category_id: s.originCategoryId,
         document_type_id: s.documentTypeId,
@@ -272,7 +273,7 @@ if (!connectionString) {
       assert.equal(row[0]!.source_type, null, "a origem automática do ERP não é tocada");
       assert.equal(row[0]!.source_id, null, "source_id intacto");
 
-      const global = await h.titleService.create(s.actor, { ...base, origin_category_id: globalOrigin.id });
+      const global = await h.titleService.create(s.actor, { account_id: s.accountId, ...base, origin_category_id: globalOrigin.id });
       assert.equal(global.originCategoryId, globalOrigin.id, "categoria global ORIGEM é aceita");
     });
   });
@@ -325,6 +326,7 @@ if (!connectionString) {
 
       for (const document of ["12", "1234", "NF-12", "0007"]) {
         await h.titleService.create(s.actor, {
+          account_id: s.accountId,
           direction: "receivable",
           party_type: "customer",
           party_name: "Cliente documento",
@@ -335,6 +337,7 @@ if (!connectionString) {
         });
       }
       await h.titleService.create(s.actor, {
+        account_id: s.accountId,
         direction: "payable",
         party_type: "supplier",
         party_name: "Fornecedor documento",
@@ -345,6 +348,7 @@ if (!connectionString) {
       });
       const other = await seedTenant(h, "b14-outra");
       await h.titleService.create(other.actor, {
+        account_id: other.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente de fora",
@@ -477,10 +481,14 @@ async function seedTenant(h: Harness, tag: string) {
       data: { tenant_id: tenant.id, name: `Boleto ${mark}`, short_name: `BOL-${mark.slice(0, 8)}`, payment_method: "boleto", is_active: true },
     }),
   );
+  const account = await h.withTenantRls(h.client, tenant.id, (tx) =>
+    tx.financialAccount.create({ data: { tenant_id: tenant.id, name: "Conta prevista", kind: "bank", currency: "BRL" } }),
+  );
   return {
     tenantId: tenant.id,
     userId: user.id,
     mark,
+    accountId: account.id,
     originCategoryId: origin.id,
     historicCategoryId: historic.id,
     documentTypeId: form.id,
@@ -499,6 +507,7 @@ async function teardown(h: Harness) {
         h.client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
       ]);
       await h.client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
+      await h.client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenantId);
       // A tabela de lançamentos é SÓ-INSERÇÃO (gatilho). A limpeza da suíte desliga o gatilho numa
       // transação única, apaga SÓ as linhas desta organização e religa — precedente:
       // tests/auth-identity-link-events-db.test.ts (o guard 10c cobra DISABLE TRIGGER apenas em src/**).

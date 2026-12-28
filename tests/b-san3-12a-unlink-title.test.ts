@@ -64,6 +64,7 @@ async function seed() {
     issue_date: "2026-10-24", due_date: "2026-11-24", account_id: account.id,
   });
   const other = await titles.create(ctx, {
+    account_id: account.id,
     direction: "receivable", party_type: "customer", party_name: "Outro 12a", amount: 100,
     issue_date: "2026-10-24", due_date: "2026-11-24",
   });
@@ -417,6 +418,7 @@ test("A5/A6/A20 (HTTP): sem cheques:unlink_title a rota responde 403; tenant_adm
   await withApi(async (api) => {
     const account = (await call(api, api.tenantA, "finance", "POST", "/financial-accounts", { name: `Conta ${randomUUID()}` })).body.data;
     const title = (await call(api, api.tenantA, "finance", "POST", "/financial-titles", {
+      account_id: account.id,
       direction: "receivable", party_type: "customer", party_name: "HTTP 12a", amount: 100, due_date: "2026-12-01",
     })).body.data;
     const cheque = (await call(api, api.tenantA, "finance", "POST", "/cheques", body(account.id, title.id))).body.data;
@@ -465,6 +467,7 @@ test("A30-b (HTTP): justificativa com NUL → 400 invalid_justification e o vín
   await withApi(async (api) => {
     const account = (await call(api, api.tenantA, "finance", "POST", "/financial-accounts", { name: `Conta ${randomUUID()}` })).body.data;
     const title = (await call(api, api.tenantA, "finance", "POST", "/financial-titles", {
+      account_id: account.id,
       direction: "receivable", party_type: "customer", party_name: "HTTP 12a", amount: 100, due_date: "2026-12-01",
     })).body.data;
     const cheque = (await call(api, api.tenantA, "finance", "POST", "/cheques", body(account.id, title.id))).body.data;
@@ -487,6 +490,7 @@ test("A19 (HTTP): o 422 cheque_amount_mismatch leva chequeAmount e openBalance n
   await withApi(async (api) => {
     const account = (await call(api, api.tenantA, "finance", "POST", "/financial-accounts", { name: `Conta ${randomUUID()}` })).body.data;
     const title = (await call(api, api.tenantA, "finance", "POST", "/financial-titles", {
+      account_id: account.id,
       direction: "receivable", party_type: "customer", party_name: "HTTP 12a", amount: 100, due_date: "2026-12-01",
     })).body.data;
     const partial = await call(api, api.tenantA, "finance", "POST", "/cheques", { ...body(account.id, title.id), amount: 40 });

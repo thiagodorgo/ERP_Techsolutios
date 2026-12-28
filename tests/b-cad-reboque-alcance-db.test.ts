@@ -245,8 +245,9 @@ if (!connectionString) {
   });
 
   test("T-01 título com fornecedor novo não cria prestador incompleto; com cadastro completo cria", async () => {
+    const account = await admin.financialAccount.create({ data: { tenant_id: w.org, name: "Conta prevista", kind: "bank", currency: "BRL" } });
     const titulo = (party: Record<string, unknown>) =>
-      call(amplo, "POST", "/financial-titles", { direction: "payable", party_type: "supplier", amount: 10, due_date: "2030-01-01", party });
+      call(amplo, "POST", "/financial-titles", { account_id: account.id, direction: "payable", party_type: "supplier", amount: 10, due_date: "2030-01-01", party });
     const name = `Rápido ${randomUUID().slice(0, 8)}`;
     const count = () => admin.supplier.count({ where: { tenant_id: w.org, name } });
     for (const [party, reason] of [

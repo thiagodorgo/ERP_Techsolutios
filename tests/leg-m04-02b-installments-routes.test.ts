@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 // B-LEG-M04-02b (§6.2, suíte de ROTAS em memória) — o endpoint de parcelas na forma real: rótulos e
 // vínculo no corpo (T-B1), a quantidade e a chave obrigatória (T-B6), o replay e o conflito da chave
@@ -163,6 +164,7 @@ test("T-B11 (rota): POST /financial-titles com client_action_id repetido -> 1 t�
       direction: "payable",
       party_type: "supplier",
       party_name: "Fornecedor N-1",
+      account_id: await seedMemoryTitleAccount(tenantA.id),
       amount: 100,
       due_date: "2027-03-10",
       issue_date: "2027-01-10",
@@ -343,6 +345,7 @@ test("T-B14 (rota): next-document sugere o maior documento numérico + 1 por org
         method: "POST",
         headers,
         body: {
+          account_id: await seedMemoryTitleAccount(tenantA.id),
           direction: "receivable",
           party_type: "customer",
           party_name: "Cliente documento",
@@ -357,6 +360,7 @@ test("T-B14 (rota): next-document sugere o maior documento numérico + 1 por org
       method: "POST",
       headers,
       body: {
+        account_id: await seedMemoryTitleAccount(tenantA.id),
         direction: "payable",
         party_type: "supplier",
         party_name: "Fornecedor documento",

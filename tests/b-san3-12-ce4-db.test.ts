@@ -149,6 +149,7 @@ if (!connectionString) {
 
       // 2 — título
       const titulo = await call("finance", "POST", "/api/v1/financial-titles", {
+        account_id: accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Cliente CE-4",

@@ -304,6 +304,7 @@ if (!connectionString) {
         });
       });
       const result = await h.titleService.createTitle(s.actor, {
+        account_id: s.accountId,
         direction: "receivable",
         party_type: "customer",
         party_name: "Meu titulo proprio",
@@ -464,10 +465,14 @@ async function seedTenant(h: Harness, tag: string) {
     tx.user.create({ data: { tenant_id: tenant.id, name: "Financeiro 02b", email: `m0402b-${mark}@example.com` } }),
   );
   await concederOrganizacao(h.client, tenant.id, user.id); // B-SEG-FINANCEIRO-PATIO: título sem pátio só para quem vê a organização
+  const account = await h.withTenantRls(h.client, tenant.id, (tx) =>
+    tx.financialAccount.create({ data: { tenant_id: tenant.id, name: "Conta prevista", kind: "bank", currency: "BRL" } }),
+  );
   return {
     tenantId: tenant.id,
     userId: user.id,
     mark,
+    accountId: account.id,
     actor: { tenantId: tenant.id, userId: user.id, roles: [] as string[], permissions: [...PERMISSIONS] },
   };
 }
@@ -483,6 +488,7 @@ async function teardown(h: Harness) {
         h.client.$executeRawUnsafe("alter table financial_title_changes enable trigger financial_title_changes_block_mutation"),
       ]);
       await h.client.$executeRawUnsafe("delete from financial_titles where tenant_id=$1::uuid", tenantId);
+      await h.client.$executeRawUnsafe("delete from financial_accounts where tenant_id=$1::uuid", tenantId);
       await h.client.$transaction([
         h.client.$executeRawUnsafe("alter table financial_title_launches disable trigger financial_title_launches_block_mutation"),
         h.client.$executeRawUnsafe("delete from financial_title_launches where tenant_id=$1::uuid", tenantId),

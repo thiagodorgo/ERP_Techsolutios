@@ -29,6 +29,7 @@ import {
   type FinancialPeriodCloseActorContext,
   type FinancialPeriodCloseStore,
 } from "../src/modules/financial-period-closes/index.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 function actor(tenantId = randomUUID()): FinancialPeriodCloseActorContext {
   return {
@@ -71,8 +72,8 @@ test("close: computa snapshot (material+informativo) e vira status open→closed
   const { periods, titles, entries, accounts } = setup();
   const ctx = actor();
   const account = await accounts.create(ctx, { name: `Caixa ${randomUUID()}` });
-  await titles.create(ctx, receivable({ amount: 1000 }));
-  await titles.create(ctx, payable({ amount: 400 }));
+  await titles.create(ctx, receivable({ account_id: account.id, amount: 1000 }));
+  await titles.create(ctx, payable({ account_id: account.id, amount: 400 }));
   await entries.create(ctx, { account_id: account.id, direction: "in", amount: 250, payment_method: "pix", occurred_at: "2026-07-05T12:00:00-03:00" });
   await entries.create(ctx, { account_id: account.id, direction: "out", amount: 100, payment_method: "pix", occurred_at: "2026-07-06T12:00:00-03:00" });
 
@@ -100,7 +101,7 @@ test("guard M2: período 'closing' bloqueia CREATE de título e lançamento → 
   const account = await accounts.create(ctx, { name: `Caixa ${randomUUID()}` });
   closeRepo.setPeriodStatus(ctx.tenantId, "2026-07", "closing");
   await assert.rejects(
-    () => titles.create(ctx, receivable()),
+    () => titles.create(ctx, receivable({ account_id: account.id })),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 422 && e.reason === "period_closed",
   );
   await assert.rejects(
@@ -156,7 +157,7 @@ test("D1: pagamento cross-mês NÃO quebra a re-derivação material do período
   const { periods, titles, entries, accounts, titleRepo } = setup();
   const ctx = actor();
   const account = await accounts.create(ctx, { name: `Caixa ${randomUUID()}` });
-  const title = await titles.create(ctx, receivable({ amount: 1000 }));
+  const title = await titles.create(ctx, receivable({ account_id: account.id, amount: 1000 }));
 
   const { record } = await periods.close(ctx, "2026-07", {});
   const frozenMaterial = record.snapshot!.latest.material;
@@ -181,7 +182,7 @@ test("D1: pagamento cross-mês NÃO quebra a re-derivação material do período
 test("reopen: exige reason; closed→reopened; escrita na competência volta a gravar", async () => {
   const { periods, titles } = setup();
   const ctx = actor();
-  await titles.create(ctx, receivable());
+  await titles.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await periods.close(ctx, "2026-07", {});
 
   await assert.rejects(
@@ -193,7 +194,7 @@ test("reopen: exige reason; closed→reopened; escrita na competência volta a g
   assert.equal(reopened.reopenReason, "ajuste contábil");
   assert.ok(reopened.reopenedAt instanceof Date);
   // reopened é escrivível (isPeriodClosed=false): create na competência passa.
-  const title = await titles.create(ctx, receivable({ party_name: "Pós-reopen" }));
+  const title = await titles.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), party_name: "Pós-reopen" }));
   assert.equal(title.competencia, "2026-07");
 });
 
@@ -207,7 +208,7 @@ test("reopen de período não-fechado (open/inexistente) → 422 period_not_clos
     (e: unknown) => e instanceof FinancialPeriodCloseError && e.statusCode === 422 && e.reason === "period_not_closed",
   );
   // aberto (só uma escrita, sem fechamento)
-  await titles.create(ctx, receivable());
+  await titles.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await assert.rejects(
     () => periods.reopen(ctx, "2026-07", { reason: "x" }),
     (e: unknown) => e instanceof FinancialPeriodCloseError && e.statusCode === 422 && e.reason === "period_not_closed",
@@ -218,7 +219,7 @@ test("reopen de período não-fechado (open/inexistente) → 422 period_not_clos
 test("fechar 2× a mesma competência → 409 period_already_closed", async () => {
   const { periods, titles } = setup();
   const ctx = actor();
-  await titles.create(ctx, receivable());
+  await titles.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await periods.close(ctx, "2026-07", {});
   await assert.rejects(
     () => periods.close(ctx, "2026-07", {}),
@@ -230,7 +231,7 @@ test("fechar 2× a mesma competência → 409 period_already_closed", async () =
 test("pendência bloqueante (in_dispute): 422 sem force; force exige reason e grava forced=true", async () => {
   const { periods, titles } = setup();
   const ctx = actor();
-  const title = await titles.create(ctx, receivable());
+  const title = await titles.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
   await titles.changeStatus(ctx, title.id, { status: "in_dispute" });
 
   await assert.rejects(
@@ -254,12 +255,12 @@ test("pendência bloqueante (in_dispute): 422 sem force; force exige reason e gr
 test("reopen+reclose preserva a trilha imutável (snapshot.history append-only)", async () => {
   const { periods, titles } = setup();
   const ctx = actor();
-  await titles.create(ctx, receivable({ amount: 1000 }));
+  await titles.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 1000 }));
   const first = await periods.close(ctx, "2026-07", {});
   assert.equal(first.record.snapshot!.history.length, 1);
 
   await periods.reopen(ctx, "2026-07", { reason: "correção" });
-  await titles.create(ctx, receivable({ amount: 500, party_name: "Novo" }));
+  await titles.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), amount: 500, party_name: "Novo" }));
   const second = await periods.close(ctx, "2026-07", {});
   assert.equal(second.record.snapshot!.history.length, 2);
   // a prova do 1º fechamento (sumAmount 1000) segue intacta no history[0].
@@ -273,8 +274,8 @@ test("paridade: snapshot material do fechamento == computeMaterialSnapshot das m
   const { periods, titles, entries, accounts, titleRepo, entryRepo } = setup();
   const ctx = actor();
   const account = await accounts.create(ctx, { name: `Caixa ${randomUUID()}` });
-  await titles.create(ctx, receivable({ amount: 700 }));
-  await titles.create(ctx, payable({ amount: 300 }));
+  await titles.create(ctx, receivable({ account_id: account.id, amount: 700 }));
+  await titles.create(ctx, payable({ account_id: account.id, amount: 300 }));
   await entries.create(ctx, { account_id: account.id, direction: "in", amount: 90, payment_method: "pix", occurred_at: "2026-07-02T12:00:00-03:00" });
 
   const { record } = await periods.close(ctx, "2026-07", {});
@@ -287,7 +288,7 @@ test("paridade: snapshot material do fechamento == computeMaterialSnapshot das m
 test("atomicidade: falha no persist do flip → nada gravado, período segue open", async () => {
   const { titles, closeRepo } = setup();
   const ctx = actor();
-  await titles.create(ctx, receivable());
+  await titles.create(ctx, receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId) }));
 
   // store que roda o evaluate (congela o snapshot em memória) mas LANÇA antes de persistir.
   const faultyStore: FinancialPeriodCloseStore = {

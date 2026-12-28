@@ -6,6 +6,7 @@ import test from "node:test";
 
 import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
 import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 // B-LEG-M04-02a — as rotas de título cobram a chave de EXCLUIR (T-A1), a matriz de perfis do catálogo
 // real (T-A2), o lado do título (T-A4), o recorte da lista por lado (T-A5) e o 404 de outra organização
@@ -173,7 +174,7 @@ test("T-A4: só com as chaves de um lado, o outro lado devolve 403 direction_for
       const ownPost = await requestJson(baseUrl, "/api/v1/financial-titles", {
         method: "POST",
         headers,
-        body: titleBody(side.allowed),
+        body: { account_id: await seedMemoryTitleAccount(tenantA.id), ...titleBody(side.allowed) },
       });
       assert.equal(ownPost.status, 201, `POST ${side.allowed}`);
       assert.equal((await requestJson(baseUrl, `/api/v1/financial-titles/${allowedId}`, { headers })).status, 200);
@@ -326,7 +327,7 @@ async function createTitle(baseUrl: string, tenant: Tenant, direction: "receivab
   const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
     method: "POST",
     headers: roleHeaders(tenant, "finance"),
-    body: titleBody(direction),
+    body: { account_id: await seedMemoryTitleAccount(tenant.id), ...titleBody(direction) },
   });
   assert.equal(created.status, 201, `criação do título falhou: ${JSON.stringify(created.body)}`);
   return created.body.data.id as string;

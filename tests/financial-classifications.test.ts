@@ -15,6 +15,7 @@ import {
   type FinancialTitleActorContext,
 } from "../src/modules/financial-titles/index.js";
 import { FinancialTitleError } from "../src/modules/financial-titles/financial-title.types.js";
+import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
 
 function actor(tenantId = randomUUID()): FinancialClassificationActorContext {
   return {
@@ -149,7 +150,7 @@ test("título aceita centro de custo e origem de LISTA FECHADA (ativo e visível
   const costCenter = await classification.createCostCenter(ctx, { name: "Pátio Norte" });
   const origin = await classification.createCategory(ctx, { name: "Guincho", kind: "ORIGEM" });
 
-  const title = await titles.create(titleActor(ctx.tenantId), receivable({ cost_center_id: costCenter.id, financial_category_id: origin.id }));
+  const title = await titles.create(titleActor(ctx.tenantId), receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), cost_center_id: costCenter.id, financial_category_id: origin.id }));
   assert.equal(title.costCenterId, costCenter.id);
   assert.equal(title.financialCategoryId, origin.id);
 });
@@ -200,7 +201,7 @@ test("inativação com referência: título existente preserva a classificação
   const titles = createMemoryFinancialTitleService();
   const ctx = actor();
   const costCenter = await classification.createCostCenter(ctx, { name: "A ser inativado" });
-  const title = await titles.create(titleActor(ctx.tenantId), receivable({ cost_center_id: costCenter.id }));
+  const title = await titles.create(titleActor(ctx.tenantId), receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), cost_center_id: costCenter.id }));
 
   await classification.updateCostCenter(ctx, costCenter.id, { isActive: false });
 
@@ -212,7 +213,7 @@ test("inativação com referência: título existente preserva a classificação
 
   // novo lançamento com o inativo → 400 (lista fechada)
   await assert.rejects(
-    () => titles.create(titleActor(ctx.tenantId), receivable({ cost_center_id: costCenter.id })),
+    async () => titles.create(titleActor(ctx.tenantId), receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), cost_center_id: costCenter.id })),
     (e: unknown) => e instanceof FinancialTitleError && e.statusCode === 400 && e.reason === "invalid_cost_center_reference",
   );
 });
@@ -227,8 +228,8 @@ test("filtro do financeiro por centro de custo e por origem bate com o conjunto 
   const b = await classification.createCostCenter(ctx, { name: "Centro B" });
   const origin = await classification.createCategory(ctx, { name: "Guincho", kind: "ORIGEM" });
 
-  await titles.create(titleActor(ctx.tenantId), receivable({ cost_center_id: a.id, financial_category_id: origin.id, party_name: "T1" }));
-  await titles.create(titleActor(ctx.tenantId), receivable({ cost_center_id: b.id, financial_category_id: origin.id, party_name: "T2" }));
+  await titles.create(titleActor(ctx.tenantId), receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), cost_center_id: a.id, financial_category_id: origin.id, party_name: "T1" }));
+  await titles.create(titleActor(ctx.tenantId), receivable({ account_id: await seedMemoryTitleAccount(ctx.tenantId), cost_center_id: b.id, financial_category_id: origin.id, party_name: "T2" }));
 
   const byA = await titles.list(titleActor(ctx.tenantId), { cost_center_id: a.id });
   assert.equal(byA.total, 1);

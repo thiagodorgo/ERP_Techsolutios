@@ -251,7 +251,7 @@ test("serviço: agrega título + conta + lançamento + cheque REAIS do tenant e 
   const summary = createMemoryFinancialSummaryService();
 
   const account = await accounts.create(ctx, { name: `Caixa ${randomUUID()}`, opening_balance: 1000 });
-  await titles.create(ctx, { direction: "receivable", party_type: "customer", party_name: "Cliente Alfa", amount: 2500, due_date: "2026-09-10", issue_date: "2026-07-10" });
+  await titles.create(ctx, { account_id: account.id, direction: "receivable", party_type: "customer", party_name: "Cliente Alfa", amount: 2500, due_date: "2026-09-10", issue_date: "2026-07-10" });
   await entries.create(ctx, { account_id: account.id, direction: "in", amount: 400, payment_method: "pix" }); // now → competência corrente
   await cheques.create(ctx, { direction: "received", cheque_number: "1", bank: "B", amount: 700, account_id: account.id, is_sight: true });
 
@@ -309,7 +309,7 @@ test("A16 (serviço, memória): cheque pendente VINCULADO aparece em cheques.lin
   const cheques = createMemoryChequeService();
   const summary = createMemoryFinancialSummaryService();
   const account = await accounts.create(ctx, { name: `Caixa ${randomUUID()}` });
-  const title = await titles.create(ctx, { direction: "receivable", party_type: "customer", party_name: "Cliente 12a", amount: 250, due_date: "2026-12-10", issue_date: "2026-10-10" });
+  const title = await titles.create(ctx, { account_id: account.id, direction: "receivable", party_type: "customer", party_name: "Cliente 12a", amount: 250, due_date: "2026-12-10", issue_date: "2026-10-10" });
   await cheques.create(ctx, { direction: "received", cheque_number: "L1", bank: "B", amount: 250, account_id: account.id, is_sight: true, title_id: title.id });
   await cheques.create(ctx, { direction: "received", cheque_number: "L2", bank: "B", amount: 40, account_id: account.id, is_sight: true });
   const s = await summary.getSummary(ctx);
