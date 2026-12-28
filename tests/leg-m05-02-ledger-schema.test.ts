@@ -37,7 +37,7 @@ test("o livro exige tipo e pátio compatíveis e não cadastra contas ou margem"
     "CONSTRAINT payout_recipients_kind_yard_check CHECK ((kind = 'YARD' AND yard_id IS NOT NULL) OR (kind IN ('ORGANIZATION', 'PLATFORM') AND yard_id IS NULL))",
   ));
   assert.match(schema, /model PayoutRecipient \{[^}]*yard_id\s+String\?[^}]*kind\s+String\s+@default\("YARD"\)/);
-  assert.doesNotMatch(migration, /payout_platform_margin_rules/);
+  assert.doesNotMatch(migration, /CREATE TABLE "payout_platform_margin_rules"/);
   assert.doesNotMatch(migration, /\bINSERT\s+INTO\s+"?payout_recipients"?\b/i);
 });
 
@@ -55,9 +55,15 @@ test("G1 · saldo adiado confere bases e parcelas individuais do perfil", () => 
 const ruleSelectionSql = migration.match(/CREATE FUNCTION "payout_check_rule"\([\s\S]*?\$\$;/)?.[0] ?? "";
 const balanceSql = migration.match(/CREATE FUNCTION "payout_charge_assert_balance"\(\)[\s\S]*?\$\$;/)?.[0] ?? "";
 
-test("G1 · sem regra, a reserva deve coincidir com o destino congelado na cabeça", () => {
-  assert.ok(migration.includes('FOREIGN KEY ("tenant_id", "yard_id", "fallback_recipient_id")'));
-  assert.ok(balanceSql.includes('h."due_recipient_id" IS DISTINCT FROM charge_row."fallback_recipient_id"'));
+test("sem regra a reserva não tem recebedor e com regra o recebedor é obrigatório", () => {
+  for (const name of ["fallback_recipient", "rule_price_sheet_item"]) {
+    assert.ok(!migration.includes(`${name}_id`), name);
+  }
+  assert.match(schema, /due_recipient_id\s+String\?/);
+  assert.ok(migration.includes('CREATE UNIQUE INDEX "payout_holds_tenant_charge_undesignated_key"\n' +
+    '  ON "payout_holds" ("tenant_id", "charge_id") WHERE "due_recipient_id" IS NULL;'));
+  assert.ok(balanceSql.includes('charge_row."rule_id" IS NULL AND h."due_recipient_id" IS NOT NULL'));
+  assert.ok(balanceSql.includes('charge_row."rule_id" IS NOT NULL AND h."due_recipient_id" IS NULL'));
 });
 
 test("G1 · regra direta, o mesmo recebedor é obrigatório com RULE ou com reserva", () => {
@@ -75,7 +81,7 @@ test("G1 · perfil, RULE e reservas devem apontar para os sócios do perfil cong
 });
 
 test("G1 · base zero admite cabeça sem reserva e preserva a exigência de valor positivo", () => {
-  assert.ok(balanceSql.includes('charge_row."distributable_base_amount" > 0 AND charge_row."fallback_recipient_id" IS NULL'));
+  assert.ok(balanceSql.includes("yard_total <> expected_yard_total"));
   assert.ok(migration.includes('CONSTRAINT "payout_holds_amount_check" CHECK ("amount" > 0'));
 });
 
@@ -101,7 +107,7 @@ test("G1 07:18 · o motor distingue retenção, repasse e residual em centavos",
   const active = { status: "ACTIVE", accountConfirmed: true, paymentAccountRef: "conta-sintetica" } as const;
   const base: PayoutCalculationInput = {
     serviceDueCents: 10000n, gatewayFeeCents: 0n, invoiceRate: "5", municipalRate: "2",
-    platformMarginRate: "0", yardActive: true, dueRecipientId: "yard", profileShares: [], rule: null,
+    platformMarginRate: "0", yardActive: true, profileShares: [], rule: null,
   };
   const rule = { kind: "DIRECT", id: "rule", version: 1, recipientId: "yard", recipient: active, percentage: "80" } as const;
   const scenarios = [
@@ -127,10 +133,8 @@ for (const [name, predicate] of [
   ["situação", 'pr."status" = \'ACTIVE\''],
   ["início inclusivo", `date_trunc('milliseconds', pr."effective_from") <= charge_row."rule_business_at"`],
   ["fim exclusivo", `pr."effective_to" IS NULL OR charge_row."rule_business_at" < date_trunc('milliseconds', pr."effective_to")`],
-  ["encargo", 'pr."price_sheet_item_id" = charge_row."rule_price_sheet_item_id"'],
-  ["precedência", 'ORDER BY (pr."scope" = \'YARD_ITEM\') DESC'],
-  ["empate", `ELSIF winner."scope" = candidate."scope" THEN
-      RAISE EXCEPTION 'payout_rule_ambiguous'`],
+  ["seleção só YARD", 'AND pr."scope" = \'YARD\''],
+  ["empate", 'LIMIT 2 FOR SHARE OF pr'],
   ["data válida", 'NOT isfinite(charge_row."rule_business_at")'],
   ["regra selecionada", 'charge_row."rule_id" IS DISTINCT FROM winner."id"'],
   ["versão", `part."rule_version" IS DISTINCT FROM (charge_row."rule_snapshot" ->> 'version')::integer`],
@@ -170,7 +174,7 @@ test("G1 07:38 · mudança no resolvedor exige rever a matriz de paridade com SQ
 const businessAt = new Date("2026-06-01T00:00:00Z");
 const nextMillisecond = new Date(businessAt.getTime() + 1);
 const selectedRule: PayoutRule = {
-  id: "r1", tenantId: "org", yardId: "yard", status: "ACTIVE", scope: "YARD_ITEM", priceSheetItemId: "item",
+  id: "r1", tenantId: "org", yardId: "yard", status: "ACTIVE", scope: "YARD",
   effectiveFrom: businessAt, effectiveTo: nextMillisecond, version: 3, recipientId: "partner", percentage: "80",
   reason: "Fixture", createdBy: "actor", updatedBy: "actor", createdAt: businessAt, updatedAt: businessAt,
 };
@@ -181,13 +185,13 @@ for (const [name, overrides, shouldPay] of [
   ["início posterior", { effectiveFrom: nextMillisecond }, false],
   ["fim igual", { effectiveTo: businessAt }, false],
   ["pátio diferente", { yardId: "other" }, false],
-  ["item diferente", { priceSheetItemId: "other" }, false],
+  ["item ativo ignorado sem item verificado", { scope: "YARD_ITEM", priceSheetItemId: "item" }, false],
 ] as const satisfies readonly (readonly [string, Partial<PayoutRule>, boolean])[]) {
   test(`G1 07:38 · resolução e cálculo em memória com regra ${name}`, () => {
-    const winner = resolveEffectivePayoutRule([{ ...selectedRule, ...overrides }], "yard", "item", businessAt);
+    const winner = resolveEffectivePayoutRule([{ ...selectedRule, ...overrides }], "yard", null, businessAt);
     const plan = calculatePayoutPlan({
       serviceDueCents: 10000n, gatewayFeeCents: 0n, invoiceRate: "5", municipalRate: "2", platformMarginRate: "0",
-      yardActive: true, dueRecipientId: "partner", profileShares: [],
+      yardActive: true, profileShares: [],
       rule: winner && { kind: "DIRECT", id: winner.id, version: winner.version,
         recipientId: winner.recipientId!, percentage: winner.percentage!,
         recipient: { status: "ACTIVE", accountConfirmed: true, paymentAccountRef: "fixture" } },
@@ -198,3 +202,39 @@ for (const [name, overrides, shouldPay] of [
       shouldPay ? [["RULE", 7440n, 3], ["RESIDUAL", 2560n, undefined]] : [["RESIDUAL", 700n, undefined]]);
   });
 }
+
+test("T-E2 · fatos relidos e classificação completa da cabeça", () => {
+  const facts = migration.match(/CREATE FUNCTION "payout_charge_facts"\([\s\S]*?\$\$;/)?.[0];
+  assert.ok(facts);
+  const source = [
+    "process_id", "yard_id", "service_due_amount", "rule_business_at",
+    "yard_active", "tax_invoice_amount", "tax_municipal_amount", "platform_margin_amount",
+  ];
+  const returned = facts.match(/RETURN jsonb_build_object\(([\s\S]*?)\n  \);/)?.[1];
+  assert.ok(returned);
+  assert.deepEqual([...returned.matchAll(/^\s*'([^']+)',/gm)].map(([, key]) => key), source);
+  const model = schema.match(/model PayoutCharge \{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(model);
+  const fields = [...model.matchAll(/^\s*(\w+)\s+(?:String|Decimal|DateTime|Boolean|Json|PayoutAllocationStatus)\??(?=\s|$)/gm)]
+    .map(([, key]) => key);
+  const classified = {
+    source,
+    check: ["gateway_fee_amount", "gross_amount", "distributable_base_amount"],
+    foreignKey: ["tenant_id", "intent_id"],
+    captured: ["rule_id", "profile_id", "rule_snapshot", "rule_accounts"],
+    identity: ["id", "status", "created_at", "updated_at"],
+  };
+  assert.deepEqual(fields.sort(), Object.values(classified).flat().sort());
+  assert.ok(migration.includes('CONSTRAINT "payout_charges_gateway_fee_zero_check" CHECK ("gateway_fee_amount" = 0)'));
+  assert.ok(migration.includes('IF (supplied -> fact.key) IS DISTINCT FROM fact.value THEN'));
+  assert.ok(migration.includes("DETAIL = fact.key"));
+  assert.doesNotMatch(balanceSql, /payout_charge_facts/);
+});
+
+test("T-E3 · seleção só YARD recusa ambiguidade e desconsidera regra de item", () => {
+  assert.doesNotMatch(ruleSelectionSql, /YARD_ITEM|price_sheet_item_id/);
+  assert.match(ruleSelectionSql, /LIMIT 2 FOR SHARE OF pr[\s\S]*?ELSE\s+RAISE EXCEPTION 'payout_rule_ambiguous'/);
+  const item: PayoutRule = { ...selectedRule, id: "item-rule", scope: "YARD_ITEM", priceSheetItemId: "item" };
+  assert.equal(resolveEffectivePayoutRule([item, selectedRule], "yard", null, businessAt)?.id, selectedRule.id);
+  assert.equal(resolveEffectivePayoutRule([item], "yard", null, businessAt), null);
+});

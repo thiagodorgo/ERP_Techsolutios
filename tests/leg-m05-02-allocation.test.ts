@@ -17,7 +17,6 @@ const base: PayoutCalculationInput = {
   municipalRate: "2",
   platformMarginRate: "0",
   yardActive: true,
-  dueRecipientId: "yard",
   rule: { kind: "DIRECT", id: "rule", version: 1, recipientId: "yard", percentage: "80", recipient: active },
   profileShares: [],
 };
@@ -289,4 +288,27 @@ test("margem contratual: motor soma a margem ao bruto e preserva tributos, páti
   assert.equal(kind(plan, "RESIDUAL")[0].amountCents, 2540n);
   assert.equal(kind(plan, "PLATFORM_MARGIN")[0].amountCents, 124n);
   balanced(plan);
+});
+
+test("T-E1: ausência de regra preserva a reserva sem designar recebedor", () => {
+  for (const yardActive of [true, false]) {
+    const plan = calculatePayoutPlan({
+      serviceDueCents: 10_000n, gatewayFeeCents: 0n,
+      invoiceRate: "5", municipalRate: "2", platformMarginRate: "0",
+      yardActive, rule: null, profileShares: [],
+    });
+    assert.deepEqual(plan.holds, [{
+      dueRecipientId: null, amountCents: 9300n, remainingCents: 9300n,
+      reason: yardActive ? "NO_RULE" : "YARD_INACTIVE", status: "DUE",
+    }]);
+  }
+});
+
+test("T-E1: reserva com regra exige recebedor direto ou do perfil", () => {
+  const direct: PayoutCalculationInput = {
+    ...base,
+    rule: { kind: "DIRECT", id: "rule", version: 1, recipientId: "", percentage: "80", recipient: pending },
+  };
+  assert.throws(() => calculatePayoutPlan(direct), /missing_due_recipient/);
+  assert.throws(() => calculatePayoutPlan(profile([share("", "100", 1n, pending)])), /missing_due_recipient/);
 });

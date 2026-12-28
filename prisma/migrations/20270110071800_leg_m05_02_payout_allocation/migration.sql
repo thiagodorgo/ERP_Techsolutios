@@ -88,9 +88,8 @@ CREATE TRIGGER "yard_payout_tax_settings_guard_period"
 CREATE TABLE "payout_charges" (
   "id" UUID NOT NULL DEFAULT gen_random_uuid(), "tenant_id" UUID NOT NULL, "intent_id" UUID NOT NULL,
   "process_id" UUID NOT NULL, "yard_id" UUID NOT NULL, "profile_id" UUID,
-  "rule_id" UUID, "fallback_recipient_id" UUID,
+  "rule_id" UUID,
   "rule_business_at" TIMESTAMPTZ(3) NOT NULL,
-  "rule_price_sheet_item_id" UUID,
   "rule_snapshot" JSONB,
   "rule_accounts" JSONB NOT NULL DEFAULT '{}',
   "status" "PayoutAllocationStatus" NOT NULL DEFAULT 'CALCULATED',
@@ -101,13 +100,13 @@ CREATE TABLE "payout_charges" (
   "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "payout_charges_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "payout_charges_amounts_nonnegative" CHECK ("service_due_amount" >= 0 AND "platform_margin_amount" >= 0 AND "gross_amount" >= 0 AND "gateway_fee_amount" >= 0 AND "tax_invoice_amount" >= 0 AND "tax_municipal_amount" >= 0 AND "distributable_base_amount" >= 0),
+  CONSTRAINT "payout_charges_gateway_fee_zero_check" CHECK ("gateway_fee_amount" = 0),
   CONSTRAINT "payout_charges_gross_check" CHECK ("gross_amount" = "service_due_amount" + "platform_margin_amount"),
   CONSTRAINT "payout_charges_base_check" CHECK ("distributable_base_amount" = "service_due_amount" - "gateway_fee_amount" - "tax_invoice_amount" - "tax_municipal_amount"),
   CONSTRAINT "payout_charges_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT,
   CONSTRAINT "payout_charges_tenant_yard_fkey" FOREIGN KEY ("tenant_id", "yard_id") REFERENCES "yards"("tenant_id", "id") ON DELETE RESTRICT,
   CONSTRAINT "payout_charges_tenant_profile_fkey" FOREIGN KEY ("tenant_id", "profile_id") REFERENCES "yard_payout_profiles"("tenant_id", "id") ON DELETE RESTRICT,
   CONSTRAINT "payout_charges_tenant_rule_fkey" FOREIGN KEY ("tenant_id", "rule_id") REFERENCES "payout_rules"("tenant_id", "id") ON DELETE RESTRICT,
-  CONSTRAINT "payout_charges_tenant_yard_fallback_recipient_fkey" FOREIGN KEY ("tenant_id", "yard_id", "fallback_recipient_id") REFERENCES "payout_recipients"("tenant_id", "yard_id", "id") ON DELETE RESTRICT,
   CONSTRAINT payout_charges_intent_process_fkey FOREIGN KEY (tenant_id, intent_id, process_id) REFERENCES impound_payment_intents(tenant_id, id, process_id) ON DELETE RESTRICT,
   CONSTRAINT "payout_charges_tenant_id_id_key" UNIQUE ("tenant_id", "id"),
   CONSTRAINT "payout_charges_tenant_charge_intent_process_key" UNIQUE ("tenant_id", "id", "intent_id", "process_id"),
@@ -157,7 +156,7 @@ CREATE UNIQUE INDEX "payout_allocations_tenant_charge_rule_recipient_key"
 
 CREATE TABLE "payout_holds" (
   "id" UUID NOT NULL DEFAULT gen_random_uuid(), "tenant_id" UUID NOT NULL, "charge_id" UUID NOT NULL,
-  "intent_id" UUID NOT NULL, "process_id" UUID NOT NULL, "due_recipient_id" UUID NOT NULL, "reason" TEXT NOT NULL,
+  "intent_id" UUID NOT NULL, "process_id" UUID NOT NULL, "due_recipient_id" UUID, "reason" TEXT NOT NULL,
   "basis_reason" TEXT NOT NULL DEFAULT '',
   "status" TEXT NOT NULL DEFAULT 'DUE', "amount" DECIMAL(12,2) NOT NULL, "remaining_amount" DECIMAL(12,2) NOT NULL,
   "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -170,6 +169,8 @@ CREATE TABLE "payout_holds" (
   CONSTRAINT "payout_holds_tenant_id_id_key" UNIQUE ("tenant_id", "id"),
   CONSTRAINT "payout_holds_tenant_charge_due_recipient_key" UNIQUE ("tenant_id", "charge_id", "due_recipient_id")
 );
+CREATE UNIQUE INDEX "payout_holds_tenant_charge_undesignated_key"
+  ON "payout_holds" ("tenant_id", "charge_id") WHERE "due_recipient_id" IS NULL;
 CREATE INDEX "payout_holds_tenant_charge_idx" ON "payout_holds" ("tenant_id", "charge_id");
 
 -- Freeze the values used to calculate the split. Status transitions of the charge
@@ -236,14 +237,6 @@ BEGIN
   IF charge_row."rule_business_at" IS NULL OR NOT isfinite(charge_row."rule_business_at") THEN
     RAISE EXCEPTION 'invalid_payout_business_date' USING ERRCODE = '23514';
   END IF;
-  IF charge_row."rule_price_sheet_item_id" IS NOT NULL AND NOT EXISTS (
-    SELECT 1 FROM "yard_price_sheet_items" i
-    JOIN "yard_price_sheets" s ON s."tenant_id" = i."tenant_id" AND s."id" = i."yard_price_sheet_id"
-    WHERE i."tenant_id" = charge_row."tenant_id" AND s."yard_id" = charge_row."yard_id"
-      AND i."id" = charge_row."rule_price_sheet_item_id"
-  ) THEN
-    RAISE EXCEPTION 'payout_rule_item_incoherent' USING ERRCODE = '23514';
-  END IF;
   -- Prisma exposes rule timestamps as JavaScript Dates, with millisecond precision.
   FOR candidate IN
     SELECT pr.* FROM "payout_rules" pr
@@ -251,21 +244,19 @@ BEGIN
       AND pr."status" = 'ACTIVE'
       AND date_trunc('milliseconds', pr."effective_from") <= charge_row."rule_business_at"
       AND (pr."effective_to" IS NULL OR charge_row."rule_business_at" < date_trunc('milliseconds', pr."effective_to"))
-      AND (pr."scope" = 'YARD' OR (pr."scope" = 'YARD_ITEM'
-        AND pr."price_sheet_item_id" = charge_row."rule_price_sheet_item_id"))
-    ORDER BY (pr."scope" = 'YARD_ITEM') DESC
+      AND pr."scope" = 'YARD'
     LIMIT 2 FOR SHARE OF pr
   LOOP
     IF winner."id" IS NULL THEN
       winner := candidate;
-    ELSIF winner."scope" = candidate."scope" THEN
+    ELSE
       RAISE EXCEPTION 'payout_rule_ambiguous' USING ERRCODE = '23514';
     END IF;
   END LOOP;
 
   IF charge_row."rule_id" IS DISTINCT FROM winner."id"
      OR charge_row."profile_id" IS DISTINCT FROM winner."profile_id"
-     OR (winner."id" IS NOT NULL AND (winner."version" <= 0 OR charge_row."fallback_recipient_id" IS NOT NULL)) THEN
+     OR (winner."id" IS NOT NULL AND winner."version" <= 0) THEN
     RAISE EXCEPTION 'payout_rule_selection_incoherent' USING ERRCODE = '23514';
   END IF;
   IF winner."id" IS NULL THEN
@@ -288,10 +279,96 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION "payout_charge_facts"(target_tenant uuid, target_intent uuid)
+RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+  source_process uuid;
+  source_yard uuid;
+  source_intent "impound_payment_intents"%ROWTYPE;
+  active_yard boolean;
+  business_at timestamptz;
+  invoice_rate numeric;
+  tenant_municipal_rate numeric;
+  yard_municipal_rate numeric;
+  margin_rate numeric;
+  candidate_margin_rate numeric;
+BEGIN
+  SELECT p."id", p."yard_id" INTO source_process, source_yard
+  FROM "impound_payment_intents" i
+  JOIN "impound_processes" p ON p."tenant_id" = i."tenant_id" AND p."id" = i."process_id"
+  WHERE i."tenant_id" = target_tenant AND i."id" = target_intent
+  FOR SHARE OF p;
+
+  SELECT i.* INTO source_intent
+  FROM "impound_payment_intents" i
+  WHERE i."tenant_id" = target_tenant AND i."id" = target_intent AND i."process_id" = source_process
+  FOR SHARE OF i;
+  IF NOT FOUND OR source_intent."status" <> 'pending' OR source_intent."paid_amount" <> 0 THEN
+    RAISE EXCEPTION 'payout_intent_not_reservable' USING ERRCODE = '23514';
+  END IF;
+
+  SELECT y."active" INTO active_yard FROM "yards" y
+  WHERE y."tenant_id" = target_tenant AND y."id" = source_yard
+  FOR SHARE OF y;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'payout_charge_yard_missing' USING ERRCODE = '23514';
+  END IF;
+
+  business_at := date_trunc('milliseconds', source_intent."created_at");
+  SELECT s."invoice_tax_rate", s."municipal_tax_rate" INTO invoice_rate, tenant_municipal_rate
+  FROM "tenant_payout_settings" s
+  WHERE s."tenant_id" = target_tenant
+    AND date_trunc('milliseconds', s."valid_from") <= business_at
+    AND (s."valid_to" IS NULL OR business_at < date_trunc('milliseconds', s."valid_to"))
+  FOR SHARE OF s;
+
+  SELECT s."municipal_tax_rate" INTO yard_municipal_rate
+  FROM "yard_payout_tax_settings" s
+  WHERE s."tenant_id" = target_tenant AND s."yard_id" = source_yard
+    AND date_trunc('milliseconds', s."valid_from") <= business_at
+    AND (s."valid_to" IS NULL OR business_at < date_trunc('milliseconds', s."valid_to"))
+  FOR SHARE OF s;
+
+  FOR candidate_margin_rate IN
+    SELECT m."percentage" FROM "payout_platform_margin_rules" m
+    WHERE m."tenant_id" = target_tenant AND m."status" = 'ACTIVE'
+      AND m."contract_approved_at" IS NOT NULL
+      AND date_trunc('milliseconds', m."effective_from") <= business_at
+      AND (m."effective_to" IS NULL OR business_at < date_trunc('milliseconds', m."effective_to"))
+    LIMIT 2 FOR SHARE OF m
+  LOOP
+    IF margin_rate IS NOT NULL THEN
+      RAISE EXCEPTION 'platform_margin_ambiguous' USING ERRCODE = '23514';
+    END IF;
+    margin_rate := candidate_margin_rate;
+  END LOOP;
+
+  RETURN jsonb_build_object(
+    'process_id', source_process,
+    'yard_id', source_yard,
+    'service_due_amount', source_intent."amount",
+    'rule_business_at', business_at,
+    'yard_active', active_yard,
+    'tax_invoice_amount', ROUND(source_intent."amount" * COALESCE(invoice_rate, 0) / 100, 2),
+    'tax_municipal_amount', ROUND(source_intent."amount" * COALESCE(yard_municipal_rate, tenant_municipal_rate, 0) / 100, 2),
+    'platform_margin_amount', ROUND(source_intent."amount" * COALESCE(margin_rate, 0) / 100, 2)
+  );
+END;
+$$;
+
 -- Capture the accounts that the selected rule actually uses. Lock the source rows
 -- through commit, and keep the capture immutable with the rest of the charge.
 CREATE FUNCTION "payout_capture_rule_accounts"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  fact record;
+  supplied jsonb := to_jsonb(NEW);
 BEGIN
+  FOR fact IN SELECT * FROM jsonb_each("payout_charge_facts"(NEW."tenant_id", NEW."intent_id"))
+  LOOP
+    IF (supplied -> fact.key) IS DISTINCT FROM fact.value THEN
+      RAISE EXCEPTION 'payout_charge_fact_incoherent' USING ERRCODE = '23514', DETAIL = fact.key;
+    END IF;
+  END LOOP;
   NEW."rule_snapshot" := "payout_check_rule"(NEW, NULL::"payout_allocations");
   SELECT COALESCE(jsonb_object_agg(account."id", jsonb_build_object(
     'reason', CASE
@@ -400,19 +477,21 @@ BEGIN
     FROM "payout_holds"
     WHERE "tenant_id" = NEW."tenant_id" AND "charge_id" = target_charge AND "status" = 'DUE';
 
+  IF EXISTS (
+    SELECT 1 FROM "payout_holds" h
+    WHERE h."tenant_id" = NEW."tenant_id" AND h."charge_id" = target_charge AND h."status" = 'DUE'
+      AND ((charge_row."rule_id" IS NULL AND h."due_recipient_id" IS NOT NULL)
+        OR (charge_row."rule_id" IS NOT NULL AND h."due_recipient_id" IS NULL))
+  ) THEN
+    RAISE EXCEPTION 'payout_charge_beneficiary_unbalanced' USING ERRCODE = '23514';
+  END IF;
+
   IF residual_count <> 1 OR margin_total <> charge_row."platform_margin_amount"
      OR holds_total > charge_row."distributable_base_amount"
      OR allocations_total + holds_total + charge_row."gateway_fee_amount" <> charge_row."gross_amount" THEN
     RAISE EXCEPTION 'payout_charge_unbalanced' USING ERRCODE = '23514';
   END IF;
 
-  -- The same source identifies the beneficiary even if no RULE part was posted.
-  IF charge_row."rule_id" IS NULL THEN
-    IF charge_row."profile_id" IS NOT NULL
-      OR (charge_row."distributable_base_amount" > 0 AND charge_row."fallback_recipient_id" IS NULL) THEN
-      RAISE EXCEPTION 'payout_charge_beneficiary_unbalanced' USING ERRCODE = '23514';
-    END IF;
-  END IF;
   direct_recipient_id := (charge_row."rule_snapshot" ->> 'recipientId')::uuid;
 
   IF NOT charge_row."yard_active" AND EXISTS (
@@ -456,20 +535,16 @@ BEGIN
      OR EXISTS (
        SELECT 1
        FROM "payout_holds" h
-       LEFT JOIN "payout_recipients" r
-         ON r."tenant_id" = h."tenant_id" AND r."id" = h."due_recipient_id"
        WHERE h."tenant_id" = NEW."tenant_id" AND h."charge_id" = target_charge AND h."status" = 'DUE'
          AND (
-           r."kind" IS DISTINCT FROM 'YARD' OR r."yard_id" IS DISTINCT FROM charge_row."yard_id"
-           OR h."reason" <> CASE
+           h."reason" <> CASE
              WHEN NOT charge_row."yard_active" THEN 'YARD_INACTIVE'
              WHEN charge_row."rule_id" IS NULL THEN 'NO_RULE'
              ELSE 'PENDING_ACCOUNT'
            END
-           OR (charge_row."rule_id" IS NULL AND h."due_recipient_id" IS DISTINCT FROM charge_row."fallback_recipient_id")
            OR (charge_row."rule_id" IS NOT NULL AND charge_row."profile_id" IS NULL
              AND h."due_recipient_id" IS DISTINCT FROM direct_recipient_id)
-           OR (charge_row."profile_id" IS NOT NULL
+           OR (h."due_recipient_id" IS NOT NULL
              AND NOT (charge_row."rule_accounts" ? h."due_recipient_id"::text))
          )
      ) THEN
@@ -560,6 +635,7 @@ COMMIT;
 -- DROP TRIGGER "payout_hold_balance_deferred" ON "payout_holds";
 -- DROP FUNCTION "payout_charge_assert_balance"();
 -- DROP FUNCTION "payout_capture_rule_accounts"();
+-- DROP FUNCTION "payout_charge_facts"(uuid, uuid);
 -- DROP FUNCTION "payout_check_rule"("payout_charges", "payout_allocations");
 -- DROP TABLE "payout_holds", "payout_allocations", "payout_charges", "yard_payout_tax_settings", "tenant_payout_settings";
 -- DROP FUNCTION "payout_capture_part_basis"();

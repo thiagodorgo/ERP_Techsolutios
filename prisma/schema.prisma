@@ -5107,9 +5107,7 @@ model PayoutCharge {
   yard_id                   String                 @db.Uuid
   profile_id                String?                @db.Uuid
   rule_id                   String?                @db.Uuid
-  fallback_recipient_id     String?                @db.Uuid
   rule_business_at          DateTime               @db.Timestamptz(3)
-  rule_price_sheet_item_id   String?                @db.Uuid
   rule_snapshot              Json?
   rule_accounts             Json                   @default("{}")
   status                    PayoutAllocationStatus @default(CALCULATED)
@@ -5127,7 +5125,6 @@ model PayoutCharge {
   yard                      Yard                   @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_charges_tenant_yard_fkey")
   profile                   YardPayoutProfile?     @relation(fields: [tenant_id, profile_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_charges_tenant_profile_fkey")
   rule                      PayoutRule?            @relation(fields: [tenant_id, rule_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_charges_tenant_rule_fkey")
-  fallback_recipient        PayoutRecipient?       @relation(fields: [tenant_id, yard_id, fallback_recipient_id], references: [tenant_id, yard_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_charges_tenant_yard_fallback_recipient_fkey")
   intent                    ImpoundPaymentIntent   @relation(fields: [tenant_id, intent_id, process_id], references: [tenant_id, id, process_id], onDelete: Restrict, onUpdate: NoAction, map: "payout_charges_intent_process_fkey")
   allocations               PayoutAllocation[]
   holds                     PayoutHold[]
@@ -5174,7 +5171,7 @@ model PayoutHold {
   charge_id        String          @db.Uuid
   intent_id        String          @db.Uuid
   process_id       String          @db.Uuid
-  due_recipient_id String          @db.Uuid
+  due_recipient_id String?         @db.Uuid
   reason           String
   basis_reason     String          @default("")
   status           String          @default("DUE")
@@ -5182,7 +5179,7 @@ model PayoutHold {
   remaining_amount Decimal         @db.Decimal(12, 2)
   created_at       DateTime        @default(now()) @db.Timestamptz(6)
   charge           PayoutCharge    @relation(fields: [tenant_id, charge_id, intent_id, process_id], references: [tenant_id, id, intent_id, process_id], onDelete: Restrict, onUpdate: NoAction, map: "payout_holds_tenant_charge_fkey")
-  due_recipient    PayoutRecipient @relation(fields: [tenant_id, due_recipient_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_holds_tenant_recipient_fkey")
+  due_recipient    PayoutRecipient? @relation(fields: [tenant_id, due_recipient_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_holds_tenant_recipient_fkey")
 
   @@unique([tenant_id, id], map: "payout_holds_tenant_id_id_key")
   @@unique([tenant_id, charge_id, due_recipient_id], map: "payout_holds_tenant_charge_due_recipient_key")
@@ -5242,7 +5239,6 @@ model PayoutRecipient {
   yard_payout_profile_shares YardPayoutProfileShare[]
   payout_allocations PayoutAllocation[]
   payout_holds PayoutHold[]
-  fallback_payout_charges PayoutCharge[]
 
   @@unique([tenant_id, id, kind], map: "payout_recipients_tenant_id_kind_key")
   @@unique([tenant_id, id], map: "payout_recipients_tenant_id_id_key")
