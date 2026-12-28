@@ -249,27 +249,6 @@
       "vazio",
       "erro"
     ],
-    "/fleet/maintenance": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/fleet/fines": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "kpi-popup",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/fleet/statement": [
       "header-ausente",
       "header-proprio",

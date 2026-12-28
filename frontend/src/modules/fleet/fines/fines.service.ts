@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptFineResponse, adaptFinesResponse } from "./fines.adapter";
 import type { Fine, FineCreatePayload, FineUpdatePayload, FinesApiContext, FinesData, FinesFilters } from "./fines.types";
 
@@ -14,12 +14,13 @@ export async function listFinesFromApi(context: FinesApiContext, params: Partial
   try {
     const response = await apiRequest<unknown>(`/fines${buildQuery(params)}`, context);
     return adaptFinesResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar as multas.",
+      ...(error instanceof ApiError && (error.status === 401 || error.status === 403) ? { refused: true } : {}),
     };
   }
 }

@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import {
   adaptMaintenanceOrderDetail,
   adaptMaintenanceOrderItemResponse,
@@ -34,12 +34,13 @@ export async function listMaintenanceOrdersFromApi(
   try {
     const response = await apiRequest<unknown>(`/maintenance-orders${buildQuery(params)}`, context);
     return adaptMaintenanceOrdersResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar as manutenções.",
+      ...(error instanceof ApiError && (error.status === 401 || error.status === 403) ? { refused: true } : {}),
     };
   }
 }
