@@ -113,3 +113,76 @@ test("T-18: recortes repetidos mantêm a mesma origem da pendência e não a inc
     userYardScope,
   }), /legacy_import_yard_key_ambiguous:usuarios/);
 });
+
+test("T-18 F10D-01: conflito com pátio direto fora do mapa espera somente nos recortes comprovados pelo setor", () => {
+  const row = { us_id: "005", us_patio: 9, us_setor: 20 };
+  const input = {
+    tables: [{ name: "usuarios", rows: [row] }],
+    userYardScope: {
+      ...userYardScope,
+      mappedYardLegacyIds: [7, 8, 10],
+      chosenYardLegacyIdsByUser: new Map([["5", [7]]]),
+    },
+  };
+  for (const targetYardLegacyId of [7, 8, 10]) {
+    const [users] = selectLegacyImportYardTables({ ...input, targetYardLegacyId });
+    assert.deepEqual(users.rows, []);
+    assert.equal(users.userYardScope?.selected.has("5"), false);
+    if (targetYardLegacyId === 10) {
+      assert.equal(users.userYardScope?.pending.has("5"), false);
+      assert.deepEqual(users.userYardScope?.otherYard.get("5")?.yardLegacyIds, ["7", "8"]);
+    } else {
+      assert.deepEqual(users.userYardScope?.pending.get("5"), {
+        row,
+        status: "scope_pending",
+        operationalScopeResolved: false,
+        reason: "direct_yard_outside_mapping_conflicts_with_sector",
+      }, `recorte ${targetYardLegacyId}`);
+    }
+  }
+});
+
+test("T-18 F10D-01: cada usuário gerado tem uma classificação em cada recorte mapeado", () => {
+  const rows = [];
+  for (const us_patio of [undefined, 0, 7, 8, 9, "inválido"]) {
+    for (const us_setor of [undefined, 0, 20, 21, 22, "inválido"]) {
+      for (const choice of [undefined, [7, 8], [99]]) {
+        rows.push({ us_id: rows.length + 1, us_patio, us_setor, choice });
+      }
+    }
+  }
+  const evidence = {
+    mappedYardLegacyIds: [7, 8, 10],
+    yardLegacyIdsBySector: new Map([["20", [7, 8, 8, 99]], ["21", [8]], ["22", [99]]]),
+    chosenYardLegacyIdsByUser: new Map(rows.flatMap(({ us_id, choice }) =>
+      choice === undefined ? [] : [[String(us_id), choice] as const],
+    )),
+  };
+  for (const targetYardLegacyId of evidence.mappedYardLegacyIds) {
+    const [users] = selectLegacyImportYardTables({
+      targetYardLegacyId,
+      tables: [{ name: "usuarios", rows }],
+      userYardScope: evidence,
+    });
+    const scope = users.userYardScope;
+    assert.ok(scope);
+    assert.deepEqual(users.rows.map((row) => String(row.us_id)), [...scope.selected.keys()]);
+    for (const row of rows) {
+      const key = String(row.us_id);
+      const selected = scope.selected.get(key);
+      const pending = scope.pending.get(key);
+      const other = scope.otherYard?.get(key);
+      assert.equal([selected, pending, other].filter(Boolean).length, 1,
+        `usuário ${key}, direto ${row.us_patio}, setor ${row.us_setor}, recorte ${targetYardLegacyId}`);
+      if (selected) assert.ok(selected.yardLegacyIds.includes(String(targetYardLegacyId)));
+      if (pending) assert.strictEqual(pending.row, row);
+      if (other) {
+        assert.ok(other.yardLegacyIds.length > 0);
+        assert.ok(!other.yardLegacyIds.includes(String(targetYardLegacyId)));
+        assert.ok(other.yardLegacyIds.every((yard) =>
+          evidence.mappedYardLegacyIds.some((mapped) => String(mapped) === yard) || yard === String(row.us_patio),
+        ));
+      }
+    }
+  }
+});

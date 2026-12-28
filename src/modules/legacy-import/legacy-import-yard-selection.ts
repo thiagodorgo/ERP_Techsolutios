@@ -19,17 +19,29 @@ export type LegacyUserYardScopeEvidence = {
   readonly chosenYardLegacyIdsByUser: ReadonlyMap<string, readonly LegacyId[]>;
 };
 
+type UserYardConflict = "direct_yard_outside_mapping_conflicts_with_sector";
+
+type UserYardResolution = {
+  readonly yardLegacyIds: readonly string[];
+  readonly conflict?: UserYardConflict;
+};
+
+type PendingUserYardScope = {
+  readonly row: LegacySourceRow;
+  readonly status: "scope_pending";
+  readonly operationalScopeResolved: false;
+  readonly reason?: UserYardConflict;
+};
+
 type LegacyUserYardScope = {
   readonly selected: ReadonlyMap<string, {
     readonly yardLegacyIds: readonly string[];
     readonly operationalScopeResolved: true;
   }>;
   /** Fila da organização, indexada pela origem para reaproveitar a pendência entre recortes. */
-  readonly pending: ReadonlyMap<string, {
-    readonly row: LegacySourceRow;
-    readonly status: "scope_pending";
-    readonly operationalScopeResolved: false;
-  }>;
+  readonly pending: ReadonlyMap<string, PendingUserYardScope>;
+  /** Referências legadas fora do recorte, sem conceder alcance operacional. */
+  readonly otherYard: ReadonlyMap<string, { readonly yardLegacyIds: readonly string[] }>;
 };
 
 /**
@@ -97,8 +109,9 @@ function selectUserRows(sourceRows: readonly LegacySourceRow[], target: string, 
   const mappedYards = new Set(evidence.mappedYardLegacyIds.map(positiveLegacyId));
   const rows: LegacySourceRow[] = [];
   const selected = new Map<string, { yardLegacyIds: readonly string[]; operationalScopeResolved: true }>();
-  const pending = new Map<string, { row: LegacySourceRow; status: "scope_pending"; operationalScopeResolved: false }>();
-  const userYardScope: LegacyUserYardScope = { selected, pending };
+  const pending = new Map<string, PendingUserYardScope>();
+  const otherYard = new Map<string, { yardLegacyIds: readonly string[] }>();
+  const userYardScope: LegacyUserYardScope = { selected, pending, otherYard };
   if (!mappedYards.has(target)) return { rows, userYardScope };
 
   const seen = new Set<string>();
@@ -108,10 +121,17 @@ function selectUserRows(sourceRows: readonly LegacySourceRow[], target: string, 
     if (seen.has(sourceKey)) throw new Error("legacy_import_yard_key_ambiguous:usuarios");
     seen.add(sourceKey);
 
-    const yardLegacyIds = resolveUserYards(row, sourceKey, mappedYards, evidence);
-    if (yardLegacyIds === null) {
+    const resolution = resolveUserYards(row, sourceKey, mappedYards, evidence);
+    if (resolution === null) {
       pending.set(sourceKey, { row, status: "scope_pending", operationalScopeResolved: false });
-    } else if (yardLegacyIds.includes(target)) {
+      continue;
+    }
+    const { yardLegacyIds, conflict } = resolution;
+    if (!yardLegacyIds.includes(target)) {
+      otherYard.set(sourceKey, { yardLegacyIds });
+    } else if (conflict) {
+      pending.set(sourceKey, { row, status: "scope_pending", operationalScopeResolved: false, reason: conflict });
+    } else {
       selected.set(sourceKey, { yardLegacyIds, operationalScopeResolved: true });
       rows.push(row);
     }
@@ -124,28 +144,33 @@ function resolveUserYards(
   sourceKey: string,
   mappedYards: ReadonlySet<string | null>,
   evidence: LegacyUserYardScopeEvidence,
-): readonly string[] | null {
+): UserYardResolution | null {
   const direct = userScopeReference(row.us_patio);
   const sector = userScopeReference(row.us_setor);
-  if (direct && direct !== "0" && !mappedYards.has(direct)) return [];
-  if (direct === null || sector === null) return null;
-
   const sectorYards = sector && sector !== "0"
-    ? new Set((evidence.yardLegacyIdsBySector.get(sector) ?? []).map(positiveLegacyId))
+    ? new Set((evidence.yardLegacyIdsBySector.get(sector) ?? []).map(positiveLegacyId).filter(
+      (yard): yard is string => yard !== null && mappedYards.has(yard),
+    ))
     : undefined;
 
+  if (direct && direct !== "0" && !mappedYards.has(direct)) {
+    return sectorYards?.size
+      ? { yardLegacyIds: [...sectorYards], conflict: "direct_yard_outside_mapping_conflicts_with_sector" }
+      : { yardLegacyIds: [direct] };
+  }
+  if (direct === null || sector === null) return null;
+
   if (direct && direct !== "0") {
-    return sectorYards && !sectorYards.has(direct) ? null : [direct];
+    return sectorYards && !sectorYards.has(direct) ? null : { yardLegacyIds: [direct] };
   }
   if (direct === "0" || sector === "0") {
     const chosen = (evidence.chosenYardLegacyIdsByUser.get(sourceKey) ?? []).map(positiveLegacyId);
     const valid = chosen.filter((yard): yard is string =>
       yard !== null && mappedYards.has(yard) && (!sectorYards || sectorYards.has(yard)),
     );
-    return valid.length > 0 && valid.length === chosen.length ? [...new Set(valid)] : null;
+    return valid.length > 0 && valid.length === chosen.length ? { yardLegacyIds: [...new Set(valid)] } : null;
   }
-  const yards = [...(sectorYards ?? [])].filter((yard): yard is string => yard !== null && mappedYards.has(yard));
-  return yards.length > 0 ? yards : null;
+  return sectorYards?.size ? { yardLegacyIds: [...sectorYards] } : null;
 }
 
 function userScopeReference(value: unknown): string | null | undefined {
