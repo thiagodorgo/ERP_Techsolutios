@@ -117,7 +117,7 @@ test("T-08E-03 · migração do catálogo faz ida volta ida e confere definiçõ
           name, definition: definition.replace(/\s+/g, " ").trim(),
         })), [{
           name: primaryKey,
-          definition: `CREATE UNIQUE INDEX ${primaryKey} ON ${table} USING btree (code)`,
+          definition: `CREATE UNIQUE INDEX ${primaryKey} ON ${schema}.${table} USING btree (code)`,
         }], pass);
 
         if (pass === "ida") {
