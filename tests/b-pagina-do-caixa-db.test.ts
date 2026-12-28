@@ -636,6 +636,75 @@ test("T-04: trocar a conta do patio nao some com caixa nenhum", opcoes(120_000),
   assert.equal(quadro[0]?.previous?.counted, "200.00");
 });
 
+test("C-04: o contado anterior sobrevive ao corte do histórico e à troca de conta", opcoes(120_000), async () => {
+  const h = await harness();
+  const c = await seedCounter(h);
+  const novaConta = await h.admin.financialAccount.create({
+    data: { tenant_id: c.tenantId, name: "Nova conta do histórico", is_active: true },
+  });
+  const vizinho = await h.admin.yard.create({
+    data: {
+      tenant_id: c.tenantId, name: "Pátio vizinho", address: "Endereço 2",
+      financial_account_id: novaConta.id,
+    },
+  });
+  await h.admin.userAccessScope.create({
+    data: {
+      tenant_id: c.tenantId, user_id: c.userId, scope_type: "YARD", yard_id: vizinho.id,
+      created_by: c.userId, updated_by: c.userId,
+    },
+  });
+
+  async function fecharEm(counter: Counter, contado: string, horario: string): Promise<string> {
+    const id = await openCash(h, counter, contado);
+    const reply = await requestJson(h.baseUrl, `/api/v1/yard-cash-sessions/${id}/close`, {
+      method: "POST", headers: counter.headers, body: { counted_amount: contado },
+    });
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    const data = reply.body.data as { accountId: string; countedAmount: string };
+    assert.equal(data.accountId, counter.accountId);
+    assert.equal(data.countedAmount, contado);
+
+    // Fixa a ordem e o dia civil sem depender da hora de execução do teste.
+    const closedAt = new Date(horario);
+    await h.admin.financialCashSession.update({
+      where: { id },
+      data: { opened_at: new Date(closedAt.getTime() - 3_600_000), closed_at: closedAt },
+    });
+    return id;
+  }
+
+  const primeiro = await fecharEm(c, "11.01", "2025-01-10T15:00:00Z");
+  await fecharEm(c, "22.02", "2025-01-11T15:00:00Z");
+  await h.admin.yard.update({ where: { id: c.yardId }, data: { financial_account_id: novaConta.id } });
+  await fecharEm({ ...c, yardId: vizinho.id, accountId: novaConta.id }, "33.03", "2025-01-12T15:00:00Z");
+  const ultimo = await fecharEm({ ...c, accountId: novaConta.id }, "44.04", "2025-01-12T17:00:00Z");
+
+  const pagina = await requestJson(
+    h.baseUrl, "/api/v1/yard-cash-sessions/history?from=2025-01-12&to=2025-01-12&limit=1",
+    { headers: c.headers },
+  );
+  assert.equal(pagina.status, 200, JSON.stringify(pagina.body));
+  const historico = historyOf(pagina);
+  assert.equal(historico.total, 2, "o período inclui os dois fechamentos de 12/01");
+  assert.equal(historico.items.length, 1);
+  assert.equal(historico.items[0]?.id, ultimo);
+  assert.equal(historico.items[0]?.counted, "44.04");
+  assert.equal(historico.items[0]?.previousCounted, "22.02", "o anterior é do mesmo pátio e está fora do período");
+
+  const inicio = await requestJson(
+    h.baseUrl, "/api/v1/yard-cash-sessions/history?from=2025-01-10&to=2025-01-10&limit=1",
+    { headers: c.headers },
+  );
+  assert.equal(inicio.status, 200, JSON.stringify(inicio.body));
+  const historicoInicial = historyOf(inicio);
+  assert.equal(historicoInicial.total, 1);
+  assert.equal(historicoInicial.items.length, 1);
+  assert.equal(historicoInicial.items[0]?.id, primeiro);
+  assert.equal(historicoInicial.items[0]?.counted, "11.01");
+  assert.equal(historicoInicial.items[0]?.previousCounted, null);
+});
+
 test("T-05: excluido e patio vizinho da mesma conta ficam fora", opcoes(120_000), async () => {
   const h = await harness();
   const c = await seedCounter(h);
