@@ -10,6 +10,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { useNavigationMenu } from "../../navigation/useNavigationMenu";
 import { readWholeCompanyAccess } from "../../fleet/guincheiros/guincheiros.service";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
@@ -17,6 +18,7 @@ import { useAccessHistory } from "../../sessions/useAccessHistory";
 import { useSessions } from "../../sessions/useSessions";
 import { AccessGrantDialog } from "../components/AccessGrantDialog";
 import { WorkOrderCreateGrantDialog } from "../components/WorkOrderCreateGrantDialog";
+import { LateEntryGrantDialog } from "../components/LateEntryGrantDialog";
 import { InvitationResultDialog } from "../components/InvitationResultDialog";
 import { OrganizationViewBadge, OrganizationViewControl } from "../components/OrganizationViewControl";
 import { ResendInvitationFlow } from "../components/ResendInvitationFlow";
@@ -247,6 +249,11 @@ export function UsersPage() {
   // B-USERS-CONCESSAO-PAINEL — dar ou tirar SÓ a "Visão da organização". Quem tem esta permissão e não cuida de usuários (o
   // gestor) vê só este controle, nunca o formulário. A tela esconde; quem decide é o servidor.
   const canGrantView = can("users:grant_organization_view");
+  // B-LEG-M09-06d — liberar o lançamento fora do prazo é permissão própria; a tela esconde, o servidor decide.
+  // A rota exige também o módulo Pátios: sem a confirmação do servidor de que está ligado, a ação não aparece.
+  const mayGrantLateEntry = can("late_entry:grant");
+  const moduleMenu = useNavigationMenu({ enabled: mayGrantLateEntry });
+  const canGrantLateEntry = mayGrantLateEntry && moduleMenu.enabledModules.includes("patios");
   const canSeeAudit = can("audit.read") || can("audit:read");
   const canSeeSessions = can("sessions:read");
   const canSeeRoles = can("roles.manage");
@@ -282,6 +289,8 @@ export function UsersPage() {
   const [resendTarget, setResendTarget] = useState<{ readonly tenantId?: string; readonly user: User } | null>(null);
   const [workOrderTargetId, setWorkOrderTargetId] = useState<{ id: string; tenantId: string } | null>(null);
   const workOrderTarget = workOrderTargetId && workOrderTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === workOrderTargetId.id) ?? null : null;
+  const [lateEntryTargetId, setLateEntryTargetId] = useState<{ id: string; tenantId: string } | null>(null);
+  const lateEntryTarget = lateEntryTargetId && lateEntryTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === lateEntryTargetId.id) ?? null : null;
   const viewTarget = viewTargetId ? items.find((user) => user.id === viewTargetId) ?? null : null;
 
   const context = useMemo(
@@ -593,6 +602,9 @@ export function UsersPage() {
                   {user.status === "active" ? "Desativar acesso" : "Reativar acesso"}
                 </button>
               ) : null}
+              {canGrantLateEntry && activeContext && user.manageable !== false && session?.user.id.toLowerCase() !== user.id.toLowerCase() ? (
+                <button type="button" className="pat-btn" onClick={() => { setNotice(null); setLateEntryTargetId({ id: user.id, tenantId: activeContext.tenantId }); }}>Liberar lançamento</button>
+              ) : null}
               {canUseAsTowDriver && activeContext ? (
                 <>
                   <button type="button" className="pat-btn" disabled={user.status !== "active"} onClick={() => setTowTargetId({ id: user.id, context })}>
@@ -623,7 +635,7 @@ export function UsersPage() {
                   Ver auditoria deste usuário
                 </Link>
               ) : null}
-              {!canManage && !canGrantView && !canSeeAudit && !canUseAsTowDriver && !towDriverUnavailable ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
+              {!canManage && !canGrantView && !canSeeAudit && !canGrantLateEntry && !canUseAsTowDriver && !towDriverUnavailable ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
             </div>
           </div>
         </td>
@@ -915,6 +927,12 @@ export function UsersPage() {
         <WorkOrderCreateGrantDialog key={`${activeContext.tenantId}:${workOrderTarget.id}`} user={workOrderTarget} context={context}
           baseAllowed={rolesData.roles.some((definition) => workOrderTarget.roles.includes(definition.role) && definition.permissions.includes("work_orders:create"))}
           onClose={() => setWorkOrderTargetId(null)} />
+      ) : null}
+
+      {lateEntryTarget && activeContext && canGrantLateEntry ? (
+        <LateEntryGrantDialog key={`${activeContext.tenantId}:${lateEntryTarget.id}`} user={lateEntryTarget} context={context}
+          onClose={() => setLateEntryTargetId(null)}
+          onGranted={() => { setLateEntryTargetId(null); setNotice(`Lançamento liberado para ${lateEntryTarget.name}. Vale somente hoje.`); }} />
       ) : null}
 
       {towTarget && activeContext && canUseAsTowDriver ? (

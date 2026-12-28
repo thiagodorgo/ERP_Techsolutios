@@ -45,6 +45,12 @@ export async function setWorkOrderCreateGrant(context: UsersApiContext, userId: 
   return listWorkOrderCreateGrants(context, userId);
 }
 
+// B-LEG-M09-06d — POST /impound-late-entry-grants (perm late_entry:grant). Só a pessoa e o motivo: o dia é do servidor,
+// e quem autoriza é o ator autenticado.
+export async function grantLateEntry(context: UsersApiContext, requesterUserId: string, reason: string): Promise<void> {
+  await apiRequest<unknown>("/impound-late-entry-grants", { ...context, method: "POST", body: { requesterUserId, reason } });
+}
+
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio; erro real → fallback vazio.
