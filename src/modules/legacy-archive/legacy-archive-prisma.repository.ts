@@ -96,6 +96,7 @@ export interface LegacyArchiveReadRepository {
   listAll(tenantId: string, filters: LegacyArchiveFilters, scope?: LegacyArchiveReadScope): Promise<readonly HistoricalRecord[]>;
   findById(tenantId: string, recordId: string, sourceTable?: LegacyArchiveSourceTable, scope?: LegacyArchiveReadScope): Promise<HistoricalRecord | null>;
   mediaCounters(tenantId: string, input: LegacyM02MediaCounterQuery, scope: EffectiveUserAccessScope): Promise<readonly LegacyM02MediaCounterRow[]>;
+  mediaCountersForRecord?(tenantId: string, recordId: string, scope: EffectiveUserAccessScope): Promise<readonly LegacyM02CounterRow[]>;
   findBranchIdsForYards?(tenantId: string, yardIds: readonly string[]): Promise<readonly string[]>;
   listAttachments(tenantId: string, recordId: string): Promise<readonly HistoricalAttachment[]>;
   findAttachment(tenantId: string, recordId: string, attachmentId: string): Promise<HistoricalAttachment | null>;
@@ -218,6 +219,24 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
         },
       });
     });
+  }
+
+  mediaCountersForRecord(tenantId: string, recordId: string, scope: EffectiveUserAccessScope): Promise<readonly LegacyM02CounterRow[]> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const counterScope = legacyM02CounterScopeWhere(scope);
+      // A custódia gravada prova a origem da mídia, mesmo quando a vistoria e a mídia vieram de tabelas diferentes.
+      const origins = await tx.legacyM02MediaCounter.groupBy({
+        by: ["source_system", "source_table", "source_key"],
+        where: { tenant_id: tenantId, historical_record_id: recordId, ...counterScope },
+      });
+      if (origins.length === 0) return [];
+
+      return tx.legacyM02MediaCounter.findMany({
+        where: { tenant_id: tenantId, ...counterScope, AND: [{ OR: origins }] },
+        orderBy: [{ counter_column: "asc" }, { source_system: "asc" }, { source_table: "asc" }, { source_key: "asc" }],
+        select: { counter_column: true, declared_count: true, found_count: true },
+      });
+    }, { isolationLevel: "RepeatableRead" });
   }
 
   listAttachments(tenantId: string, recordId: string): Promise<readonly HistoricalAttachment[]> {
