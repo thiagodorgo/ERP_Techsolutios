@@ -450,6 +450,9 @@
   "GET /api/v1/impound-processes/:processId/inspection/photos/history": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/inspection/suggestion": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/inspection/versions": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -604,6 +607,12 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/legacy-archive/processes/:processId/inspections": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/processes/:processId/media": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/processes/:processId/media/:attachmentId/file": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/legacy-archive/records": {
