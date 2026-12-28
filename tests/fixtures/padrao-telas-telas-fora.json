@@ -349,22 +349,6 @@
       "erro",
       "lista-sem-detalhe"
     ],
-    "/operations/checklists": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/operations/checklists/:checklistId/run": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/operations/map": [
       "header-ausente",
       "sem-acesso",
@@ -389,26 +373,6 @@
       "desatualizado",
       "vazio",
       "erro"
-    ],
-    "/administrator/checklists": [
-      "header-ausente",
-      "kpi-popup",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "carregando",
-      "lista-sem-detalhe"
-    ],
-    "/administrator/checklists/:checklistId": [
-      "header-ausente",
-      "kpi-popup",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "carregando",
-      "lista-sem-detalhe"
     ],
     "/administrator/settings": [
       "header-ausente",

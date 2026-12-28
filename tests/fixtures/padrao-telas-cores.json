@@ -229,12 +229,6 @@
       "#b45309": 1,
       "#334155": 1
     },
-    "frontend/src/modules/checklists/pages/TenantChecklistsPage.tsx": {
-      "#22c55e": 1,
-      "#94a3b8": 1,
-      "#f59e0b": 1,
-      "#64748b": 1
-    },
     "frontend/src/modules/dashboard/views/DashboardViewB.tsx": {
       "#94a3b8": 2,
       "#60a5fa": 1,
