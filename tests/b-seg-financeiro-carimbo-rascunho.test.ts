@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 import type { FinancialYardStampPrismaRepository } from "../src/modules/financial-yard-stamps/financial-yard-stamp-prisma.repository.js";
 import { FinancialYardStampService } from "../src/modules/financial-yard-stamps/financial-yard-stamp.service.js";
@@ -96,4 +96,30 @@ test("T-CB-02 memória: de 101 certas escolhe as mesmas 100 completas nas duas o
 test("T-CB-02 memória: conta antiga ocupa a vaga depois das certas", async () => {
   const first = certain.slice(0, 99);
   assert.deepEqual(await draftFamilies([oldAccount, ...first]), [...first, oldAccount]);
+});
+
+test("T-CB-02 memória: rascunho com chave exige autor antes de consultar o reenvio", async () => {
+  const tx = {
+    userAccessScope: { findMany: async () => [{ id: "org", scope_type: "ORGANIZATION" }] },
+  };
+  const repository = {
+    withBudget: mock.fn(async (_tenantId: string, run: (transaction: typeof tx) => unknown) => run(tx)),
+    readDraftReplay: mock.fn(async () => ({ batchId: "replayed", mode: "certain", families: [] })),
+    saveDraft: mock.fn(async () => "new"),
+  };
+  const service = new FinancialYardStampService(repository as unknown as FinancialYardStampPrismaRepository);
+  const request = { mode: "certain", client_action_id: "reenvio-rascunho" };
+  const caller = { tenantId: actor.tenantId, permissions: [] };
+
+  await assert.rejects(service.createBatch({ ...caller, userId: "" }, request), {
+    statusCode: 401, reason: "draft_actor_required",
+  });
+  assert.equal(repository.withBudget.mock.callCount(), 0);
+  assert.equal(repository.readDraftReplay.mock.callCount(), 0);
+  assert.equal(repository.saveDraft.mock.callCount(), 0);
+
+  const result = await service.createBatch({ ...caller, userId: "d3d08d17-4649-4a4d-8af4-4f45b32bfa61" }, request);
+  assert.equal(result.batchId, "replayed");
+  assert.equal(repository.readDraftReplay.mock.callCount(), 1);
+  assert.equal(repository.saveDraft.mock.callCount(), 0);
 });
