@@ -49,7 +49,17 @@ export class AuctionPickupReportService {
     };
   }
 
-  readExportProjection(tenantId: string, access: Awaited<ReturnType<AuctionPickupReportService["resolveAccess"]>>, filters: AuctionPickupReportFilters) {
+  readExportProjection(
+    tenantId: string,
+    access: Awaited<ReturnType<AuctionPickupReportService["resolveAccess"]>>,
+    filters: AuctionPickupReportFilters,
+    includeOwnerReference = false,
+  ) {
+    const withOwnerReference = includeOwnerReference && access.canReadPersonal;
+    const project = (row: AuctionPickupReportRow) => ({
+      ...toPublicItem(row, access.canReadMoney, access.canReadPersonal),
+      owner_party_id: withOwnerReference ? row.ownerPartyId ?? null : null,
+    });
     return this.repository.withExportPages(tenantId, access.scope, filters, async (read) => {
       const first = await read(PICKUP_EXPORT_PAGE_SIZE, 0);
       if (!Number.isSafeInteger(first.total) || first.total < 0 ||
@@ -57,17 +67,17 @@ export class AuctionPickupReportService {
         throw new Error("auction_pickup_export_incomplete_selection");
       }
 
-      const items = first.items.map((row) => toPublicItem(row, access.canReadMoney, access.canReadPersonal));
+      const items = first.items.map(project);
       for (let offset = PICKUP_EXPORT_PAGE_SIZE; offset < first.total; offset += PICKUP_EXPORT_PAGE_SIZE) {
         const limit = Math.min(PICKUP_EXPORT_PAGE_SIZE, first.total - offset);
         const page = await read(limit, offset);
         if (page.total !== first.total || page.items.length !== limit) {
           throw new Error("auction_pickup_export_incomplete_selection");
         }
-        items.push(...page.items.map((row) => toPublicItem(row, access.canReadMoney, access.canReadPersonal)));
+        items.push(...page.items.map(project));
       }
       return { items, money_restricted: !access.canReadMoney };
-    });
+    }, withOwnerReference);
   }
 }
 

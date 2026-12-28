@@ -26,6 +26,12 @@ const percentFormat = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2,
 
 type Column = { label: string; weight: number; value: (row: PickupRow) => string | null | undefined };
 
+const ownerColumn: Column = { label: "Proprietário", weight: 77, value: (row) => row.owner_name };
+
+export function pickupPdfOwnerColumn({ showChassis }: Pick<PickupPrintOptions, "showChassis"> = {}): Column | undefined {
+  return showChassis ? undefined : ownerColumn;
+}
+
 function columnsFor(print: PickupPrintOptions): Column[] {
   const removal = { label: "Docto.Remoção", weight: 88, value: (row: PickupRow) => row.removal_document };
   const columns: Column[] = [
@@ -35,8 +41,7 @@ function columnsFor(print: PickupPrintOptions): Column[] {
     { label: "Modelo", weight: 67, value: (row) => row.vehicle_model },
   ];
   if (!print.hasSectors) columns.push({ label: "Cor", weight: 34, value: (row) => row.vehicle_color });
-  if (print.showChassis) columns.push(removal);
-  else columns.push({ label: "Proprietário", weight: 77, value: (row) => row.owner_name });
+  columns.push(pickupPdfOwnerColumn(print) ?? removal);
   if (print.hasSectors) {
     columns.push(
       { label: "UOP", weight: 60, value: (row) => row.uop_name },
