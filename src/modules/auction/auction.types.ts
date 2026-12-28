@@ -52,6 +52,7 @@ export type EligibleProcessItem = {
   // balance fields: só presentes para quem tem charging:project (P-EM749 = A)
   readonly balance?: string;
   readonly balance_as_of?: string;
+  readonly balance_snapshot?: string;
   readonly balance_restricted?: true;
   readonly restriction_alerts: readonly { type: string; label: string }[];
   readonly eligible: boolean;
