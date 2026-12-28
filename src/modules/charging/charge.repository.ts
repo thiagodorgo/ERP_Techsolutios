@@ -1039,12 +1039,8 @@ export class InMemoryChargeRepository implements ChargeRepository {
   async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
     const process = await this.impound.findProcessById(tenantId, processId);
     if (!process) return undefined;
-    const profile = this.profiles.get(`${tenantId}:${process.profileId}`) ?? {
-      scope: "PUBLIC_AGREEMENT" as ProfileScope,
-      model: "ROLLING_24H" as DailyModel,
-      cap: "SIX_MONTHS" as DailyCap,
-    };
-    const regime = this.captureRegime(`${tenantId}:${processId}`, profile);
+    const key = `${tenantId}:${processId}`;
+    const regime = this.regimeByProcess.get(key) ?? this.captureRegime(key, await this.readMemoryProfile(tenantId, process.profileId));
     const branchId = process.yardId
       ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, process.yardId)
       : undefined;
@@ -1081,6 +1077,28 @@ export class InMemoryChargeRepository implements ChargeRepository {
       entryBranchId,
       vehicleCategory: process.vehicleCategory,
       suspensions: await this.impound.listDailySuspensions(tenantId, processId),
+    };
+  }
+
+  private async readMemoryProfile(tenantId: string, profileId: string): Promise<StoredProfile> {
+    const fixture = this.profiles.get(`${tenantId}:${profileId}`);
+    if (fixture) return fixture;
+    const { getMemoryJurisdictionRepositoryForTests } = await import("../jurisdiction/jurisdiction.service.js");
+    const profile = await getMemoryJurisdictionRepositoryForTests().findProfileById(tenantId, profileId);
+    if (!profile) return { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS" };
+    const { getMemoryServiceCatalogRepositoryForTests } = await import("../service-catalog/service-catalog.service.js");
+    const service = profile.dailyServiceCatalogId
+      ? await getMemoryServiceCatalogRepositoryForTests().findById(tenantId, profile.dailyServiceCatalogId)
+      : undefined;
+    return {
+      scope: profile.scope,
+      model: profile.dailyModel,
+      cap: profile.dailyCap,
+      dailyServiceCatalogId: profile.dailyServiceCatalogId,
+      dailyDateMidnightRule: profile.dailyDateMidnightRule,
+      dailyDateOvernightRule: profile.dailyDateOvernightRule,
+      dailyFreeAllowance: service?.freeAllowance,
+      dailyItemCap: service?.quantityCap,
     };
   }
 

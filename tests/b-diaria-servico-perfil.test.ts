@@ -100,12 +100,12 @@ function rejected(statusCode: number, reason: string, message?: string) {
   };
 }
 
-async function entered(tenantId: string, dailyServiceCatalogId?: string) {
+async function entered(tenantId: string, dailyServiceCatalogId?: string, storedProfileId?: string) {
   const repo = getMemoryImpoundRepositoryForTests();
-  const profileId = randomUUID();
+  const profileId = storedProfileId ?? randomUUID();
   const yardId = randomUUID();
   getMemoryBranchRepositoryForTests().registerYardForTests(tenantId, yardId);
-  repo.setEntryPricingProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", dailyServiceCatalogId });
+  if (!storedProfileId) repo.setEntryPricingProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", dailyServiceCatalogId });
   const process = await repo.openFromRemovalAtomic({
     tenantId, profileId, serviceOrderId: randomUUID(), originAuthority: "Autoridade de teste",
     unidentifiedReason: "Aguardando vistoria", completedAt: enteredAt,
@@ -116,7 +116,7 @@ async function entered(tenantId: string, dailyServiceCatalogId?: string) {
     event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined },
   });
   const charges = getMemoryChargeRepositoryForTests();
-  charges.setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId });
+  if (!storedProfileId) charges.setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId });
   charges.setTimezoneForTests(tenantId, process.id, "UTC");
   return { processId: process.id, profileId, yardId, repo };
 }
@@ -126,7 +126,8 @@ test("todo consumidor da diária usa o seletor", async () => {
   const daily = await service(who.tenantId, "Serviço");
   const { tariff } = await price(who.tenantId, daily.id, 40);
   await price(who.tenantId, daily.id, 95, { scope: "PUBLIC_AGREEMENT" }, "UNIT");
-  const flow = await entered(who.tenantId, daily.id);
+  const profile = await profiles.create(who, profileBody);
+  const flow = await entered(who.tenantId, daily.id, profile.id);
   const charging = createMemoryChargeService();
   const now = new Date(enteredAt.getTime() + 3 * DAY);
   const preview = await new ImpoundService(flow.repo).previewEntryCharges(who, {
@@ -181,12 +182,15 @@ test("sem serviço de diária o perfil não nasce", async () => {
   const required = "daily_service_required";
   await assert.rejects(profiles.create(who, profileBody), rejected(422, required, "Cadastre um serviço com tarifa por diária antes de salvar o perfil."));
   await assert.rejects(profiles.create(who, { ...profileBody, active: false }), rejected(422, required));
-  for (const name of ["Diária A", "Diária B"]) {
-    await price(who.tenantId, (await service(who.tenantId, name)).id, 40);
-  }
+  const first = await service(who.tenantId, "Diária A");
+  const second = await service(who.tenantId, "Diária B");
+  for (const item of [first, second]) await price(who.tenantId, item.id, 40);
   await assert.rejects(profiles.create(who, profileBody), rejected(422, required, "Escolha o serviço de diária deste perfil."));
   await assert.rejects(profiles.create(who, { ...profileBody, daily_service_catalog_id: null }), rejected(422, required));
   assert.equal((await profiles.list(who, {})).total, 0);
+  const saved = await profiles.create(who, { ...profileBody, daily_service_catalog_id: first.id });
+  await assert.rejects(profiles.update(who, saved.id, { dailyServiceCatalogId: null }), rejected(422, required));
+  assert.equal((await profiles.get(who, saved.id)).dailyServiceCatalogId, first.id);
 });
 
 test("serviço inelegível é recusado", async () => {

@@ -179,6 +179,7 @@ export class JurisdictionService {
       nextMidnightRule ?? current.dailyDateMidnightRule,
       nextOvernightRule ?? current.dailyDateOvernightRule,
     );
+    const onlyDeactivate = body.active === false && Object.keys(body).every((key) => key === "active");
     const updated = await this.repository.updateProfile({
       ...application,
       tenantId: actor.tenantId,
@@ -198,7 +199,7 @@ export class JurisdictionService {
       notes: parseOptionalNotes(body.notes),
       active: readOptionalBoolean(body.active),
       updatedBy: actor.userId,
-    }, decideDailyServiceLink(actor.tenantId, body));
+    }, onlyDeactivate ? undefined : decideDailyServiceLink(actor.tenantId, body, undefined, application));
     if (!updated) {
       throw new JurisdictionError(404, "JURISDICTION_NOT_FOUND", "not_found", "Jurisdiction profile was not found.");
     }
@@ -270,7 +271,12 @@ function dailyServiceInvalid(): JurisdictionError {
   return new JurisdictionError(422, "JURISDICTION_INVALID", "daily_service_invalid", "Escolha um serviço ativo com tarifa por diária para este perfil.");
 }
 
-function decideDailyServiceLink(tenantId: string, body: RawRecord, application?: DailyApplication): DecideDailyLink {
+function decideDailyServiceLink(
+  tenantId: string,
+  body: RawRecord,
+  application?: DailyApplication,
+  applicationPatch?: Omit<DailyApplication, "scope">,
+): DecideDailyLink {
   const raw = "daily_service_catalog_id" in body ? body.daily_service_catalog_id : body.dailyServiceCatalogId;
   if (raw === null) throw dailyServiceRequired("null");
   if (raw !== undefined && (typeof raw !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw))) {
@@ -280,7 +286,6 @@ function decideDailyServiceLink(tenantId: string, body: RawRecord, application?:
   return async (load, current) => {
     let target = requested;
     if (current) {
-      if (body.active === false && Object.keys(body).every((key) => key === "active")) return {};
       const nextActive = readOptionalBoolean(body.active) ?? current.active;
       const reactivating = !current.active && nextActive;
       if (!reactivating && current.dailyServiceCatalogId && (!requested || requested === current.dailyServiceCatalogId)) return {};
@@ -288,10 +293,8 @@ function decideDailyServiceLink(tenantId: string, body: RawRecord, application?:
     }
     const applied = application ?? {
       scope: parseOptionalScope(body.scope) ?? current!.scope,
-      ...parseApplication(
-        body.applies_to_all_yards ?? body.appliesToAllYards ?? current!.appliesToAllYards,
-        body.yard_ids ?? body.yardIds ?? current!.yardIds,
-      ),
+      appliesToAllYards: applicationPatch?.appliesToAllYards ?? current!.appliesToAllYards,
+      yardIds: applicationPatch?.yardIds ?? current!.yardIds,
     };
     const eligible = (await dailyCoverage(tenantId, await load(), applied, new Date())).filter((service) => service.eligible);
     if (target !== undefined) {

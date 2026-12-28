@@ -1,0 +1,367 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+import type { Prisma } from "@prisma/client";
+import type { CreateJurisdictionProfileInput } from "../src/modules/jurisdiction/jurisdiction.types.js";
+import type { TariffBillingMode } from "../src/modules/tariffs/tariff.types.js";
+import { recipientForStart } from "./helpers/release-recipient-start.js";
+import { seedDbDailyPricing } from "./helpers/daily-pricing.js";
+import { diaryApi, diaryTestOrg } from "./helpers/diaria-perfil-db.js";
+import { montarSessaoReal, desmontarSessaoReal, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+import { seedVehicleType } from "./helpers/tipo-de-veiculo-db.js";
+
+const DAY = 86_400_000;
+let h: SessaoRealHarness;
+before(async () => {
+  assert.ok(process.env.DATABASE_URL, "o job postgres deve fornecer DATABASE_URL");
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  h = await montarSessaoReal(process.env.DATABASE_URL);
+});
+after(async () => { if (h) await desmontarSessaoReal(h); });
+
+async function tenant() {
+  const slug = `diaria-f1a-${randomUUID()}`;
+  const row = await h.admin.tenant.create({ data: { slug, name: slug, modules: ["patios"] } });
+  h.tenantIds.push(row.id);
+  return row.id;
+}
+
+test("o Prisma escolhe a mesma diária que a memória", async (t) => {
+  const { InMemoryTariffRepository } = await import("../src/modules/tariffs/tariff.repository.js");
+  const { InMemoryPriceTableRepository } = await import("../src/modules/price-tables/price-table.repository.js");
+  const { RlsPrismaTariffRepository } = await import("../src/modules/tariffs/tariff-prisma.repository.js");
+  const { RlsPrismaPriceTableRepository } = await import("../src/modules/price-tables/price-table-prisma.repository.js");
+  const { resolveTariff, resolveDailyTariff } = await import("../src/modules/tariffs/tariff-resolution.js");
+  const { resolvePublishedPriceTableIdsScoped } = await import("../src/modules/price-tables/price-table-resolution.js");
+  const date = new Date("2026-12-28T12:00:00Z");
+  const earlier = new Date(date.getTime() - DAY);
+  const later = new Date(date.getTime() + DAY);
+  const tenantId = await tenant();
+  const catalog = await h.admin.serviceCatalog.create({ data: { tenant_id: tenantId, name: "Diária" } });
+  const branch = await h.admin.branch.create({ data: { tenant_id: tenantId, code: "A", name: "Filial A" } });
+  const otherBranch = await h.admin.branch.create({ data: { tenant_id: tenantId, code: "B", name: "Filial B" } });
+  const customer = await h.admin.customer.create({ data: { tenant_id: tenantId, name: "Cliente distinto" } });
+  const request = { tenantId, dailyServiceCatalogId: catalog.id, scope: "PUBLIC_AGREEMENT" as const, vehicleCategory: "CAR", branchId: branch.id, date };
+  const dbTariffs = new RlsPrismaTariffRepository(h.client);
+  const dbTables = new RlsPrismaPriceTableRepository(h.client);
+  type Table = Parameters<InstanceType<typeof InMemoryPriceTableRepository>["create"]>[0];
+  type Tariff = Parameters<InstanceType<typeof InMemoryTariffRepository>["create"]>[0];
+  type Case = {
+    label: string; expected: number | undefined;
+    table?: Partial<Table>; tariff?: Partial<Tariff>;
+    competitor?: { mode: TariffBillingMode; price: number; all?: boolean };
+  };
+  const cases: Case[] = [
+    { label: "controle", expected: 40 },
+    { label: "início futuro", tariff: { validFrom: later }, expected: undefined },
+    { label: "rascunho", table: { status: "draft" }, expected: undefined },
+    { label: "vigência da tabela encerrada", table: { validTo: earlier }, expected: undefined },
+    { label: "outra filial", table: { branchId: otherBranch.id }, expected: undefined },
+    { label: "outra categoria", table: { vehicleCategory: "MOTORCYCLE" }, expected: undefined },
+    { label: "outro tipo de convênio", table: { scope: "PRIVATE_CONTRACT" }, expected: undefined },
+    { label: "somente outro cliente", tariff: { customerId: customer.id }, expected: undefined },
+    { label: "fim inclusivo", tariff: { validTo: date }, expected: 40 },
+    { label: "UNIT preferido", competitor: { mode: "UNIT", price: 95 }, expected: 40 },
+    { label: "AMOUNT geral preferido", competitor: { mode: "AMOUNT", price: 210, all: true }, expected: 40 },
+    { label: "só UNIT", tariff: { billingMode: "UNIT" }, expected: undefined },
+    { label: "sem modalidade", tariff: { billingMode: undefined }, expected: undefined },
+    { label: "todos os serviços DAILY", competitor: { mode: "DAILY", price: 55, all: true }, expected: 40 },
+  ];
+  for (const [index, scenario] of cases.entries()) {
+    await t.test(scenario.label, async () => {
+      const memoryTables = new InMemoryPriceTableRepository();
+      const memoryTariffs = new InMemoryTariffRepository();
+      const ids: string[] = [];
+      const seed = async (fields: Partial<Table>, tariff: Partial<Tariff>) => {
+        const table = { tenantId, name: `Caso ${index}-${ids.length}`, currency: "BRL", version: 1, status: "published" as const, ...fields };
+        const mem = await memoryTables.create(table);
+        const db = await h.admin.priceTable.create({ data: {
+          tenant_id: tenantId, name: table.name, status: table.status, valid_to: table.validTo,
+          valid_from: table.validFrom, branch_id: table.branchId, scope: table.scope, vehicle_category: table.vehicleCategory,
+        } });
+        ids.push(db.id);
+        const base = {
+          tenantId, serviceCatalogId: catalog.id, billingMode: "DAILY" as const, validFrom: earlier,
+          unitPrice: 40, status: "active", currency: "BRL", origin: "test",
+          ...tariff,
+        };
+        await memoryTariffs.create({ ...base, priceTableId: mem.id });
+        await h.admin.tariff.create({ data: {
+          tenant_id: tenantId, price_table_id: db.id, service_catalog_id: base.serviceCatalogId,
+          billing_mode: base.billingMode, applies_to_all_services: base.appliesToAllServices,
+          customer_id: base.customerId, valid_from: base.validFrom, valid_to: base.validTo,
+          unit_price: base.unitPrice, origin: base.origin,
+        } });
+      };
+      try {
+        await seed(scenario.table ?? {}, scenario.tariff ?? {});
+        if (scenario.competitor) {
+          const { mode, price, all } = scenario.competitor;
+          await seed({ branchId: branch.id }, { serviceCatalogId: all ? undefined : catalog.id, appliesToAllServices: all, billingMode: mode, unitPrice: price });
+        }
+        const mem = await resolveDailyTariff(
+          (input) => resolveTariff(memoryTariffs, (bucket) => resolvePublishedPriceTableIdsScoped(memoryTables, bucket), input), request,
+        );
+        const db = await resolveDailyTariff(
+          (input) => resolveTariff(dbTariffs, (bucket) => resolvePublishedPriceTableIdsScoped(dbTables, bucket), input), request,
+        );
+        assert.equal(mem?.unitPrice, scenario.expected);
+        assert.equal(db?.unitPrice, scenario.expected);
+        if (scenario.competitor) {
+          const general = await resolveTariff(dbTariffs, (bucket) => resolvePublishedPriceTableIdsScoped(dbTables, bucket), { ...request, serviceCatalogId: catalog.id });
+          assert.equal(general?.unitPrice, scenario.competitor.price);
+        }
+      } finally {
+        await h.admin.tariff.deleteMany({ where: { tenant_id: tenantId, price_table_id: { in: ids } } });
+        await h.admin.priceTable.deleteMany({ where: { tenant_id: tenantId, id: { in: ids } } });
+      }
+    });
+  }
+});
+
+test("serviço de outra organização é recusado como inexistente", async () => {
+  const own = await diaryTestOrg(h, "diaria-propria");
+  const foreign = await tenant();
+  const foreignService = await seedDbDailyPricing(h.admin, foreign);
+  const call = await diaryApi(h, own);
+  const body = { name: "Convênio", scope: "PUBLIC_AGREEMENT", applies_to_all_yards: true };
+  const missing = await call("POST", "/jurisdiction-profiles", { ...body, daily_service_catalog_id: randomUUID() });
+  const other = await call("POST", "/jurisdiction-profiles", { ...body, daily_service_catalog_id: foreignService });
+  assert.equal(missing.status, 422);
+  assert.equal(missing.json.error.reason, "daily_service_invalid");
+  assert.equal(other.status, 422);
+  assert.deepEqual(other.json.error, missing.json.error);
+  assert.equal(await h.admin.jurisdictionProfile.count({ where: { tenant_id: own.tenantId } }), 0);
+});
+
+test("a carga de cobertura só traz tarifas ativas DAILY", async () => {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  const { loadDailyPricing } = await import("../src/modules/tariffs/daily-coverage.js");
+  const tenantId = await tenant();
+  const serviceId = await seedDbDailyPricing(h.admin, tenantId);
+  const table = await h.admin.priceTable.findFirstOrThrow({ where: { tenant_id: tenantId } });
+  const control = await h.admin.tariff.findFirstOrThrow({ where: { tenant_id: tenantId } });
+  await h.admin.tariff.createMany({ data: [
+    { tenant_id: tenantId, price_table_id: table.id, service_catalog_id: serviceId, origin: "test", unit_price: 90, billing_mode: "UNIT" },
+    { tenant_id: tenantId, price_table_id: table.id, service_catalog_id: serviceId, origin: "test", unit_price: 55, billing_mode: "DAILY", is_active: false },
+  ] });
+  const pricing = await withTenantRls(h.client, tenantId, (tx) => loadDailyPricing(tx, tenantId));
+  assert.deepEqual(pricing.tariffs.map(({ id }) => id), [control.id]);
+});
+
+test("vincular e desativar ao mesmo tempo não deixa perfil sem serviço ativo", async () => {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  const { databaseErrorCodes } = await import("../src/database/transient-db-error.js");
+  const { PrismaJurisdictionRepository } = await import("../src/modules/jurisdiction/jurisdiction-prisma.repository.js");
+  const { PrismaServiceCatalogRepository, RlsPrismaServiceCatalogRepository } = await import("../src/modules/service-catalog/service-catalog-prisma.repository.js");
+  const { JurisdictionService } = await import("../src/modules/jurisdiction/jurisdiction.service.js");
+  const reader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+  const invalid = { statusCode: 422, reason: "daily_service_invalid" };
+  const used = { statusCode: 409, reason: "service_used_as_daily" };
+  const locked = (error: unknown) => databaseErrorCodes(error).includes("55P03");
+  const binding = await diaryTestOrg(h, "diaria-vinculo-primeiro");
+  const serviceId = await seedDbDailyPricing(h.admin, binding.tenantId);
+  const profileInput: CreateJurisdictionProfileInput = {
+    tenantId: binding.tenantId, name: "Convênio", scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10,
+    noticeEdictDay: 30, auctionEligibleDay: 60, auctionEdictBusinessDays: 15, dailyModel: "ROLLING_24H",
+    dailyCap: "SIX_MONTHS", releaseRequirements: [],
+  };
+  const lockedBinding = Promise.withResolvers<void>();
+  const finishBinding = Promise.withResolvers<void>();
+  const create = withTenantRls(h.client, binding.tenantId, (tx) =>
+    new PrismaJurisdictionRepository(tx).createProfile(profileInput, async (load) => {
+      assert.ok((await load()).services.some((service) => service.id === serviceId && service.isActive));
+      lockedBinding.resolve();
+      await finishBinding.promise;
+      return { serviceId };
+    }),
+  );
+  try {
+    await Promise.race([lockedBinding.promise, create]);
+    await assert.rejects(withTenantRls(h.client, binding.tenantId, (tx) => tx.$queryRaw`
+      SELECT id FROM service_catalog WHERE tenant_id = ${binding.tenantId}::uuid AND id = ${serviceId}::uuid FOR UPDATE NOWAIT
+    `), locked);
+    const deactivation = new RlsPrismaServiceCatalogRepository(h.client).update({ tenantId: binding.tenantId, serviceId, isActive: false });
+    const refused = assert.rejects(deactivation, used);
+    finishBinding.resolve();
+    assert.equal((await create).dailyServiceCatalogId, serviceId);
+    await refused;
+  } finally {
+    finishBinding.resolve();
+    await create;
+  }
+  assert.equal((await h.admin.serviceCatalog.findUniqueOrThrow({ where: { id: serviceId } })).is_active, true);
+
+  const disabling = await diaryTestOrg(h, "diaria-desativacao-primeiro");
+  const changing = await seedDbDailyPricing(h.admin, disabling.tenantId);
+  const lockedDisable = Promise.withResolvers<void>();
+  const finishDisable = Promise.withResolvers<void>();
+  const disable = withTenantRls(h.client, disabling.tenantId, (tx) => {
+    const observed = new Proxy(tx, {
+      get(target, method, receiver) {
+        if (method !== "$queryRaw") return Reflect.get(target, method, receiver);
+        return async (query: TemplateStringsArray, ...values: unknown[]) => {
+          if (query.join("").includes("SELECT p.name FROM jurisdiction_profiles")) {
+            lockedDisable.resolve();
+            await finishDisable.promise;
+          }
+          return target.$queryRaw(query, ...values);
+        };
+      },
+    }) satisfies Prisma.TransactionClient;
+    return new PrismaServiceCatalogRepository(observed).update({ tenantId: disabling.tenantId, serviceId: changing, status: "inactive" });
+  });
+  try {
+    await Promise.race([lockedDisable.promise, disable]);
+    await assert.rejects(withTenantRls(h.client, disabling.tenantId, (tx) => tx.$queryRaw`
+      SELECT id FROM service_catalog WHERE tenant_id = ${disabling.tenantId}::uuid AND id = ${changing}::uuid FOR SHARE NOWAIT
+    `), locked);
+    const createAfter = withTenantRls(h.client, disabling.tenantId, (tx) =>
+      new JurisdictionService(new PrismaJurisdictionRepository(tx), reader).create({
+        tenantId: disabling.tenantId, userId: disabling.userId, roles: ["manager"], permissions: ["jurisdiction:create"],
+      }, { name: "Convênio", applies_to_all_yards: true, scope: "PUBLIC_AGREEMENT", daily_service_catalog_id: changing }),
+    );
+    const refused = assert.rejects(createAfter, invalid);
+    finishDisable.resolve();
+    assert.equal((await disable)?.status, "inactive");
+    await refused;
+  } finally {
+    finishDisable.resolve();
+    await disable;
+  }
+  assert.equal(await h.admin.jurisdictionProfile.count({ where: { tenant_id: disabling.tenantId } }), 0);
+});
+
+async function yardFixture(tenantId: string) {
+  const branch = await h.admin.branch.create({ data: { tenant_id: tenantId, name: "Filial de teste", code: "F1" } });
+  const yard = await h.admin.yard.create({ data: {
+    tenant_id: tenantId, branch_id: branch.id, name: "Pátio de teste", address: "Endereço de teste", timezone: "UTC",
+  } });
+  return yard;
+}
+
+test("perfil inativo recebe carro manual e por OS e cobra", async () => {
+  const org = await diaryTestOrg(h, "diaria-perfil-inativo");
+  const { tenantId } = org;
+  const call = await diaryApi(h, org);
+  const originalDaily = await seedDbDailyPricing(h.admin, tenantId);
+  const yard = await yardFixture(tenantId);
+  const vehicleType = await seedVehicleType(h.admin, tenantId);
+  const created = await call("POST", "/jurisdiction-profiles", {
+    name: "Perfil escolhido no formulário", scope: "PUBLIC_AGREEMENT", applies_to_all_yards: true,
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const profileId = created.json.data.id as string;
+  assert.equal(created.json.data.dailyServiceCatalogId, originalDaily);
+  const removal = await h.admin.serviceCatalog.create({ data: {
+    tenant_id: tenantId, name: "Remoção da OS", service_type: "reboque", custody_profile_id: profileId,
+    category: "custodia", pricing_mode: "fixed", base_price: "210.00", is_vehicle_service: true,
+  } });
+  const completedAt = new Date();
+  const order = await h.admin.workOrder.create({ data: {
+    tenant_id: tenantId, code: "OS-1", title: "Remoção pendente", status: "completed", completed_at: completedAt,
+    service_catalog_id: removal.id, yard_id: yard.id, service_details: { plate: "OSD1A23", vehicle: "Automóvel", color: "Prata" },
+  } });
+  const disabledProfile = await call("PATCH", `/jurisdiction-profiles/${profileId}`, { active: false });
+  assert.equal(disabledProfile.status, 200, JSON.stringify(disabledProfile.json));
+  const disabledRemoval = await call("PATCH", `/service-catalog/${removal.id}`, { is_active: false });
+  assert.equal(disabledRemoval.status, 200, JSON.stringify(disabledRemoval.json));
+  const refusedDaily = await call("PATCH", `/service-catalog/${originalDaily}`, { is_active: false });
+  assert.equal(refusedDaily.status, 409, JSON.stringify(refusedDaily.json));
+  assert.equal(refusedDaily.json.error.reason, "service_used_as_daily");
+  assert.match(refusedDaily.json.error.message, /Perfil escolhido no formulário/);
+
+  const manual = await call("POST", "/impound-processes", {
+    profile_id: profileId, yard_id: yard.id, vehicle_type_id: vehicleType, origin_authority: "Autoridade de teste",
+    vehicle_plate: "MNL1A23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Prata",
+    owner_name: "Proprietário de teste", removal_document_number: "MANUAL-1",
+  });
+  assert.equal(manual.status, 201, JSON.stringify(manual.json));
+
+  const { reconcileTenantRemovals } = await import("../src/modules/impound/impound.reconcile.service.js");
+  const { createDefaultImpoundService } = await import("../src/modules/impound/impound.service.js");
+  assert.equal(await reconcileTenantRemovals(h.client, tenantId, await createDefaultImpoundService(), completedAt), 1);
+  const pending = await h.admin.impoundProcess.findFirstOrThrow({ where: { tenant_id: tenantId, service_order_id: order.id } });
+  const processes: string[] = [manual.json.data.process?.id ?? manual.json.data.id, pending.id];
+  for (const id of processes) {
+    const reception = await call("POST", `/impound-processes/${id}/transitions`, { to: "RECEPTION" });
+    assert.equal(reception.status, 200, JSON.stringify(reception.json));
+    const saved = await h.admin.impoundProcess.findUniqueOrThrow({ where: { id } });
+    assert.equal(saved.regime_daily_service_catalog_id, originalDaily);
+    assert.ok(saved.entered_at);
+  }
+
+  const replacement = await seedDbDailyPricing(h.admin, tenantId);
+  const edited = await call("PATCH", `/jurisdiction-profiles/${profileId}`, { daily_service_catalog_id: replacement });
+  assert.equal(edited.status, 200, JSON.stringify(edited.json));
+  const dailyDeactivated = await call("PATCH", `/service-catalog/${originalDaily}`, { status: "inactive" });
+  assert.equal(dailyDeactivated.status, 200, JSON.stringify(dailyDeactivated.json));
+  const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+  const charging = await createDefaultChargeService();
+  for (const id of processes) {
+    const saved = await h.admin.impoundProcess.findUniqueOrThrow({ where: { id } });
+    const late = new Date(saved.entered_at!.getTime() + DAY + 600_000);
+    assert.equal((await charging.accrueProcess(tenantId, id, late)).accrued, 1);
+    const line = await h.admin.processCharge.findFirstOrThrow({ where: { tenant_id: tenantId, process_id: id, kind: "DAILY" } });
+    assert.equal(line.service_catalog_id, originalDaily);
+    assert.equal(line.total_amount.toFixed(2), "40.00");
+  }
+});
+
+test("varredura e liberação juntas lançam cada dia uma vez", { timeout: 30_000 }, async () => {
+  const { ChargeService } = await import("../src/modules/charging/charge.service.js");
+  const { RlsPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
+  const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+  const { RlsPrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
+  const { ReleaseService } = await import("../src/modules/release/release.service.js");
+  const { createPrismaResolveTariff } = await import("../src/modules/tariffs/tariff-resolution.js");
+  const tenantId = await tenant();
+  const yard = await yardFixture(tenantId);
+  const original = await seedDbDailyPricing(h.admin, tenantId);
+  const replacement = await seedDbDailyPricing(h.admin, tenantId);
+  const now = new Date();
+  const enteredAt = new Date(now.getTime() - 3 * DAY - 600_000);
+  const profile = await h.admin.jurisdictionProfile.create({ data: {
+    tenant_id: tenantId, name: "Convênio", scope: "PUBLIC_AGREEMENT", daily_service_catalog_id: original,
+  } });
+  const process = await h.admin.impoundProcess.create({ data: {
+    tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, status: "ACTIVE_CUSTODY",
+    origin_authority: "Autoridade de teste", entered_at: enteredAt, vehicle_plate: "VAR1A23",
+    vehicle_brand: "Marca", vehicle_model: "Automóvel", vehicle_color: "Prata",
+  } });
+  assert.equal(process.regime_daily_service_catalog_id, original);
+  await h.admin.jurisdictionProfile.update({ where: { id: profile.id }, data: { daily_service_catalog_id: replacement } });
+  const resolve = await createPrismaResolveTariff();
+  const barrier = Promise.withResolvers<void>();
+  let arrived = 0;
+  const charge = new ChargeService(new RlsPrismaChargeRepository(h.client), async (input) => {
+    arrived += 1;
+    if (arrived === 2) barrier.resolve();
+    await barrier.promise;
+    return resolve(input);
+  });
+  const release = new ReleaseService(
+    new RlsPrismaReleaseRepository(h.client), new RlsPrismaImpoundRepository(h.client),
+    (t, p, at) => charge.getReleaseChargeState(t, p, at),
+    (t, p, at, actor) => charge.accrueProcess(t, p, at, actor),
+    undefined,
+    { accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } } as never,
+  );
+  const actor = await h.admin.user.create({ data: { tenant_id: tenantId, name: "Operador", email: `${randomUUID()}@example.com` } });
+  const scan = charge.accrueTenantScan(tenantId, now);
+  const start = release.start({ tenantId, userId: actor.id }, process.id, { ...recipientForStart });
+  try {
+    const [result, started] = await Promise.all([scan, start]);
+    assert.equal(result.processed, 1);
+    assert.equal(result.errors, 0);
+    assert.ok(started.release.id);
+  } finally {
+    barrier.resolve();
+    await Promise.allSettled([scan, start]);
+  }
+  const lines = await h.admin.processCharge.findMany({
+    where: { tenant_id: tenantId, process_id: process.id, kind: "DAILY" }, orderBy: { period_seq: "asc" },
+  });
+  assert.deepEqual(lines.map((line) => [line.period_seq, line.service_catalog_id, line.total_amount.toFixed(2)]),
+    [1, 2, 3].map((seq) => [seq, original, "40.00"]));
+});
