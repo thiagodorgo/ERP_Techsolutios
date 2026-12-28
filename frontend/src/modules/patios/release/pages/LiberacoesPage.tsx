@@ -1,13 +1,16 @@
-import { RefreshCw, Unlock } from "lucide-react";
+import { AlertTriangle, ListChecks, Unlock, Wrench } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn, DenseListStatusFilter } from "../../../../components/dense-list";
 import { DenseListPagination, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { Alert, Button, Card, Checkbox, EmptyState, SearchBar, Skeleton, Tabs } from "../../../../components/ui";
+import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Card, Checkbox, SearchBar, Skeleton, Tabs } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
+import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ConferenciaPeriodoAba, useCanCheckLegacyBilling } from "../../legacy-billing/ConferenciaPeriodoAba";
 import { PagamentosRetidosAba } from "../../payments/PagamentosRetidosAba";
@@ -23,10 +26,41 @@ import { buildReleaseQueueColumns, ReleaseQueueRows } from "../release-queue.col
 // Ω5P PR-11 — fila de Liberações (/patios/liberacoes). Reuso `useProcesses` + dense-list com filtro multi-status
 // CLIENT-SIDE (RELEASE_IN_PROGRESS + RELEASED_FOR_REPAIR, e ACTIVE_CUSTODY quando "incluir elegíveis"). SEM
 // endpoint novo (GET /impound-processes já traz o status). Governado por impound:read (esconde-fino no registry);
-// cada linha linka ao dossiê, onde vive o painel de liberação. White-label; D-007: mock → vazio honesto.
+// o detalhe de cada linha leva ao dossiê, onde vive o painel de liberação. White-label; D-007: mock → vazio honesto.
 const STABLE_FILTERS: ProcessesFilters = { status: "all", yardId: "", plate: "", limit: DENSE_LIST_FETCH_LIMIT };
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
+
+// Filtro ligado por um cartão ou por uma barra de gráfico: um de cada vez, com o mesmo chip. Só recorta o que já veio.
+type QueueFilter = { readonly kind: "in_progress" | "repair" | "restriction" } | { readonly kind: "yard" | "authority"; readonly key: string };
+
+const CHART_LIMIT = 10;
+const NO_YARD = "sem-patio";
+const NO_AUTHORITY = "sem-autoridade";
+// O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
+const PRESSED_BORDER = "var(--color-status-info)";
+const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
+const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
+const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
+
+const yardKey = (process: ProcessListItem) => process.yardId || NO_YARD;
+const authorityKey = (process: ProcessListItem) => process.originAuthority || NO_AUTHORITY;
+
+function matches(process: ProcessListItem, filter: QueueFilter | null): boolean {
+  if (!filter) return true;
+  if (filter.kind === "in_progress") return process.status === "RELEASE_IN_PROGRESS";
+  if (filter.kind === "repair") return process.status === "RELEASED_FOR_REPAIR";
+  if (filter.kind === "restriction") return (process.restrictionAlerts ?? []).length > 0;
+  if (filter.kind === "yard") return yardKey(process) === filter.key;
+  return filter.kind === "authority" && authorityKey(process) === filter.key;
+}
+
+/** Quantos processos há em cada grupo da fila carregada, do maior para o menor. */
+function countBy(rows: readonly ProcessListItem[], keyOf: (process: ProcessListItem) => string) {
+  const counts = new Map<string, number>();
+  for (const row of rows) counts.set(keyOf(row), (counts.get(keyOf(row)) ?? 0) + 1);
+  return [...counts].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
+}
 
 export function filterReleaseQueueRows(rows: readonly ProcessListItem[], rawSearch: string): ProcessListItem[] {
   const search = rawSearch.trim().toLowerCase();
@@ -53,10 +87,14 @@ export function LiberacoesPage() {
   const { canRead: canSeeHeld } = useHeldPaymentsAccess();
   const showHeld = canSeeHeld && searchParams.get("aba") === "pagamentos";
   const otherTab = showLegacy || showHeld;
-  const { items, pagination, loading, error, refresh } = useProcesses(STABLE_FILTERS);
+  const { can } = usePermissions();
+  const { items, pagination, loading, error, denied, stale, lastUpdatedAt, refresh } = useProcesses(STABLE_FILTERS);
+  // 401/403 numa recarga tira a fila, os números e o detalhe da tela, como quem nunca teve a permissão.
+  const canRead = can("impound:read") && !denied;
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const [includeEligible, setIncludeEligible] = useState(false);
+  const [queueFilter, setQueueFilter] = useState<QueueFilter | null>(null);
   const [yards, setYards] = useState<YardItem[]>([]);
 
   const context = useMemo(() => ({
@@ -80,6 +118,8 @@ export function LiberacoesPage() {
 
   const releasable = useMemo(() => filterReleasableProcesses(items, includeEligible), [items, includeEligible]);
 
+  const queueRows = useMemo(() => releasable.filter((process) => matches(process, queueFilter)), [releasable, queueFilter]);
+
   const filterAdapter = useCallback(
     (rows: readonly ProcessListItem[], filters: { search: string; isActive: DenseListStatusFilter }) => {
       void filters.isActive;
@@ -90,22 +130,42 @@ export function LiberacoesPage() {
 
   const columns: DenseColumn<ProcessListItem>[] = useMemo(() => buildReleaseQueueColumns(yardNameById), [yardNameById]);
 
-  const dense = useDenseList<ProcessListItem>({ items: releasable, columns, filter: filterAdapter, defaultSort: { key: "enteredAt", dir: "desc" } });
+  const dense = useDenseList<ProcessListItem>({ items: queueRows, columns, filter: filterAdapter, defaultSort: { key: "enteredAt", dir: "desc" } });
+
+  // Cartões e gráficos contam a fila que a busca deixou: não mudam com o filtro deles.
+  const base = useMemo(() => filterReleaseQueueRows(releasable, dense.search), [releasable, dense.search]);
+  const noData = Boolean(error) || (loading && items.length === 0);
+  const truncated = pagination.total > items.length;
+  const labelOf = (kind: "yard" | "authority", key: string) =>
+    kind === "yard" ? (key === NO_YARD ? "Sem pátio" : yardNameById.get(key) ?? "Pátio") : key === NO_AUTHORITY ? "Sem autoridade" : key;
+
+  function applyFilter(next: QueueFilter | null) {
+    setQueueFilter(next);
+    dense.setPage(1);
+  }
+
+  const kpiCards = [
+    { kind: null, label: "Na fila", icon: ListChecks, iconBg: "var(--surface-panel-muted)", iconColor: "var(--color-status-info)", hint: includeEligible ? "com os processos elegíveis" : "restituições e reparos" },
+    { kind: "in_progress", label: "Liberação em andamento", icon: Unlock, iconBg: "var(--surface-panel-muted)", iconColor: "var(--color-status-info)", hint: "restituição definitiva" },
+    { kind: "repair", label: "Liberado para reparo", icon: Wrench, iconBg: "var(--ps-ok-fundo)", iconColor: "var(--ps-ok)", hint: "saída para reparo" },
+    { kind: "restriction", label: "Com restrição ativa", icon: AlertTriangle, iconBg: "var(--ps-aviso-fundo)", iconColor: "var(--ps-aviso)", hint: "restrição registrada no processo" },
+  ] as const;
+
+  function filterText(filter: QueueFilter): string {
+    if (filter.kind === "yard" || filter.kind === "authority") return labelOf(filter.kind, filter.key);
+    return kpiCards.find((card) => card.kind === filter.kind)!.label;
+  }
+
+  const narrowed = Boolean(queueFilter || dense.search.trim());
 
   return (
     <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Pátios</span>
-          <h1>
-            <Unlock size={20} aria-hidden style={{ verticalAlign: "-3px", marginRight: 6 }} /> Liberações
-          </h1>
-          <p>Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante).</p>
-        </div>
-        <div className="work-orders-actions">
-          {otherTab ? null : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
-        </div>
-      </header>
+      <PageHeader
+        kicker="Pátios"
+        title="Liberações"
+        subtitle="Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante)."
+        actions={otherTab || !canRead ? undefined : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
+      />
 
       {showHeld ? null : <CaixaPatioBloco />}
 
@@ -128,39 +188,90 @@ export function LiberacoesPage() {
         />
       ) : null}
 
-      {showLegacy ? <ConferenciaPeriodoAba /> : showHeld ? <PagamentosRetidosAba key={activeContext?.tenantId} /> : (
+      {showLegacy ? <ConferenciaPeriodoAba /> : showHeld ? <PagamentosRetidosAba key={activeContext?.tenantId} /> : !canRead ? (
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso às liberações. Peça ao administrador da organização." />
+      ) : (
         <>
-      {error ? (
-        <Alert title="Não foi possível carregar as liberações" tone="warning">
-          {error}{" "}
-          <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        </Alert>
-      ) : null}
+      {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
 
       <div style={filterRowStyle}>
         <Checkbox label="Incluir processos elegíveis (custódia ativa)" checked={includeEligible} onChange={(event) => setIncludeEligible(event.target.checked)} />
       </div>
+
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
+        {kpiCards.map((card) => {
+          const pressed = card.kind === null ? queueFilter === null : queueFilter?.kind === card.kind;
+          const marked = pressed && card.kind !== null;
+          const value = card.kind === null ? base.length : base.filter((process) => matches(process, { kind: card.kind })).length;
+          return (
+            <KpiStatCard
+              key={card.label}
+              icon={card.icon}
+              iconBg={card.iconBg}
+              iconColor={card.iconColor}
+              value={noData ? "—" : value.toLocaleString("pt-BR")}
+              label={card.label}
+              hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
+              pressed={pressed}
+              border={marked ? PRESSED_BORDER : undefined}
+              tag={marked ? PRESSED_TAG : undefined}
+              onClick={() => applyFilter(card.kind === null || queueFilter?.kind === card.kind ? null : { kind: card.kind })}
+            />
+          );
+        })}
+      </div>
+
+      {base.length > 0 ? (
+        <div style={chartRowStyle}>
+          {([["yard", "Processos por pátio", countBy(base, yardKey)], ["authority", "Processos por autoridade solicitante", countBy(base, authorityKey)]] as const).map(([kind, title, groups]) => (
+            <div key={kind} style={chartStyle}>
+              <Card title={groups.length > CHART_LIMIT ? `${title} · ${CHART_LIMIT} maiores` : title}>
+                <ProportionBars
+                  ariaLabel={title}
+                  pressedKey={queueFilter?.kind === kind ? queueFilter.key : null}
+                  onSelect={(key) => applyFilter(queueFilter?.kind === kind && queueFilter.key === key ? null : { kind, key })}
+                  items={groups.slice(0, CHART_LIMIT).map((group) => ({ key: group.key, label: labelOf(kind, group.key), value: group.count, displayValue: String(group.count), color: "var(--color-status-info)" }))}
+                />
+              </Card>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <FilterChip label={queueFilter ? filterText(queueFilter) : null} onClear={() => applyFilter(null)} />
 
       <Card
         title="Liberações"
         action={
           <span style={countStyle}>
             {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
+            {truncated ? ` · nos primeiros ${items.length} de ${pagination.total}` : ""}
           </span>
         }
       >
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
 
+        {!loading && error ? (
+          <StatePanel
+            tone="error"
+            embedded
+            title="Não foi possível carregar as liberações"
+            detail={error}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+          />
+        ) : null}
+
         {!loading && !error && dense.total === 0 ? (
-          <EmptyState
-            title="Nenhuma liberação em andamento"
+          <StatePanel
+            tone="empty"
+            embedded
+            title={narrowed ? "Nenhum processo neste filtro" : "Nenhuma liberação em andamento"}
             detail={
-              includeEligible
-                ? "Não há liberações em andamento nem processos elegíveis. Uma liberação começa no dossiê do processo, em custódia ativa."
-                : "Não há restituições nem saídas para reparo em andamento. Marque 'incluir elegíveis' para ver processos em custódia ativa."
+              narrowed
+                ? "Ajuste a busca ou tire o filtro para ver os outros processos da fila."
+                : includeEligible
+                  ? "Não há liberações em andamento nem processos elegíveis. Uma liberação começa no dossiê do processo, em custódia ativa."
+                  : "Não há restituições nem saídas para reparo em andamento. Marque 'incluir elegíveis' para ver processos em custódia ativa."
             }
           />
         ) : null}
