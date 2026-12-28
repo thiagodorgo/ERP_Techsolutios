@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:drift/native.dart';
+import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
 import 'package:erp_techsolutions_mobile/core/location/device_location_provider.dart';
 import 'package:erp_techsolutions_mobile/core/location/field_location_models.dart';
@@ -600,6 +602,119 @@ void main() {
     });
   });
 
+  group('Recusas HTTP da telemetria', () {
+    test(
+      'motivo desconhecido preserva posição mesmo após isolamento',
+      () async {
+        final store = InMemoryTelemetryLocalStore();
+        await store.enqueue(
+          _event(localId: 'position', clientActionId: 'position'),
+        );
+        final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+        dio.httpClientAdapter = _TelemetryAdapter(
+          (events) => (
+            422,
+            {
+              'error': {
+                'code': 'TELEMETRY_VALIDATION',
+                'reason': 'invalid_proxy_position',
+              },
+            },
+          ),
+        );
+        final summary = await TelemetrySyncService(
+          store: store,
+          api: DioTelemetryApi(dio),
+        ).flushTenant(_tenantId);
+        expect(summary.rejected, 0);
+        expect(
+          (await store.eventsForTenant(_tenantId)).single.clientActionId,
+          'position',
+        );
+      },
+    );
+
+    test('contexto, envelope e código alheio preservam posições', () async {
+      for (final error in [
+        {'code': 'TELEMETRY_VALIDATION', 'reason': 'operator_profile_required'},
+        {'code': 'TELEMETRY_VALIDATION', 'reason': 'invalid_envelope'},
+        {'code': 'TELEMETRY_VALIDATION', 'reason': 'empty_batch'},
+        {'code': 'TELEMETRY_VALIDATION', 'reason': 'batch_too_large'},
+        {'code': 'OTHER', 'reason': 'invalid_coordinate'},
+      ]) {
+        final store = InMemoryTelemetryLocalStore();
+        await store.enqueue(
+          _event(localId: 'position', clientActionId: 'position'),
+        );
+        final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+        dio.httpClientAdapter = _TelemetryAdapter(
+          (events) => (422, {'error': error}),
+        );
+        final summary = await TelemetrySyncService(
+          store: store,
+          api: DioTelemetryApi(dio),
+        ).flushTenant(_tenantId);
+        expect(summary.rejected, 0, reason: '$error');
+        expect(
+          await store.eventsForTenant(_tenantId),
+          hasLength(1),
+          reason: '$error',
+        );
+      }
+    });
+
+    test(
+      'erro de item confirmado isola o inválido e envia os válidos',
+      () async {
+        final store = InMemoryTelemetryLocalStore();
+        for (final id in ['good1', 'bad', 'good2']) {
+          await store.enqueue(
+            _event(
+              localId: id,
+              clientActionId: id,
+              workOrderId: id == 'bad' ? 'not-a-uuid' : null,
+            ),
+          );
+        }
+        final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+        dio.httpClientAdapter = _TelemetryAdapter((events) {
+          if (events.any((e) => e['workOrderId'] == 'not-a-uuid')) {
+            return (
+              422,
+              {
+                'error': {
+                  'code': 'TELEMETRY_VALIDATION',
+                  'reason': 'invalid_uuid',
+                },
+              },
+            );
+          }
+          return (
+            200,
+            {
+              'data': {
+                'results': [
+                  for (final e in events)
+                    {
+                      'client_action_id': e['client_action_id'],
+                      'status': 'accepted',
+                    },
+                ],
+              },
+            },
+          );
+        });
+        final summary = await TelemetrySyncService(
+          store: store,
+          api: DioTelemetryApi(dio),
+        ).flushTenant(_tenantId);
+        expect(summary.rejected, 1);
+        expect(summary.accepted, 2);
+        expect(await store.eventsForTenant(_tenantId), isEmpty);
+      },
+    );
+  });
+
   group('PR-13 sinal de rede', () {
     test('25. connectivity → signalType (wifi/mobile/none)', () {
       expect(mapConnectivityToSignal([_wifi]), TelemetrySignalType.wifi);
@@ -818,4 +933,33 @@ class _FakeTelemetryApi implements TelemetryApi {
             ),
         ];
   }
+}
+
+class _TelemetryAdapter implements HttpClientAdapter {
+  _TelemetryAdapter(this.respond);
+  final (int, Map<String, Object?>) Function(List<Map<String, dynamic>>)
+  respond;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final body =
+        jsonDecode(await utf8.decoder.bind(requestStream!).join())
+            as Map<String, dynamic>;
+    final events = (body['events'] as List).cast<Map<String, dynamic>>();
+    final (status, response) = respond(events);
+    return ResponseBody.fromString(
+      jsonEncode(response),
+      status,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
