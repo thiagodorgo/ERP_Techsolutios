@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import type { LegacyImportBatch } from "@prisma/client";
+
+import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
+import type { LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
+import { LEGACY_USER_COLUMNS, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
+import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
+
+const tenantId = "00000000-0000-4000-8000-000000000001";
+const branchId = "00000000-0000-4000-8000-000000000002";
+const batchId = "00000000-0000-4000-8000-000000000003";
+const yardId = "00000000-0000-4000-8000-000000000004";
+const blank = Object.fromEntries(LEGACY_USER_COLUMNS.map((column) => [column, null])) as LegacyUserRow;
+const tables = [
+  { name: "patios", keyColumns: ["pa_id"], rows: [
+    { pa_id: "007", pa_empresa: "10", pa_descricao: "Pátio sintético", pa_endereco: "Rua A" },
+    { pa_id: "8", pa_empresa: "10" },
+  ] },
+  { name: "usuarios", keyColumns: ["us_id"], rows: [
+    { ...blank, us_id: "41", us_patio: "7", us_empresa: "10", us_empresa_acesso: "10",
+      us_nome: "Pessoa sintética", us_email: "pessoa@example.invalid", us_status: "S", us_nivel: "P1" },
+    { ...blank, us_id: "42", us_patio: "7", us_empresa: "10", us_empresa_acesso: "10",
+      us_nome: "Pessoa em espera", us_email: "inválido", us_status: "S", us_nivel: "P1" },
+    { ...blank, us_id: "43", us_patio: "8", us_empresa: "10" },
+  ] },
+];
+const input: RunLegacyImportInput = {
+  tenantId, sourceSystem: "patio_legacy", sourceSnapshot: "fixture",
+  extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: "archive",
+  targetYardLegacyId: "7", sourceOrganizationMapVersion: "aprovado", sourceOrganizationMap: { "10": branchId },
+  tables, manifest: { patios: 2, usuarios: 3 },
+  columns: tables.flatMap(({ name, rows }) => Object.keys(rows[0]!).map((column) => ({
+    table: name, column, itemId: column, description: "", usage: "", destination: "historical_record",
+  }))),
+  yardProjection: { criteriaByCompany: new Map([["10", {
+    yardGroupId: yardId, financialAccountId: yardId, cityIbgeCode: "3550308", zipCode: "01001-000", timezone: "America/Sao_Paulo",
+  }]]) },
+  userProjection: {
+    cutoverAt: new Date("2026-12-27T12:00:00Z"), businessTimeZone: "America/Sao_Paulo",
+    profileMap: syntheticLegacyProfileMap([{ legacyProfileKey: "P1", categories: "CONS" }]),
+    activityByUser: new Map([["41", {
+      occurredAt: new Date("2026-12-26T12:00:00Z"), sourceRef: "evento-41", unambiguous: true,
+    }]]),
+    yardLegacyIdsBySector: new Map(), chosenYardLegacyIdsByUser: new Map(),
+  },
+};
+
+function harness(swapped = false) {
+  const writes: string[] = [];
+  const lease = { batchId, generation: 1n, ownerToken: "lease-teste" };
+  let batch = {
+    id: batchId, tenant_id: tenantId, checkpoint: null, state: "planned",
+    rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
+  } as LegacyImportBatch;
+  const repository = {
+    async listTenantBranches() { return [{ id: branchId, kind: "FILIAL", status: "active" }]; },
+    async readLegacyImportBranchBinding() { return null; },
+    async listRecordMapsBySource() { return []; },
+    async createBatchAndAcquireLease() { writes.push("lote/lease"); return { batch, lease }; },
+    async commitTable(_tenant, { table, nextTableIndex, counters }) {
+      writes.push(table);
+      batch = { ...batch, checkpoint: { nextTableIndex }, rows_read: counters.rowsRead, rows_written: counters.rowsWritten };
+      return { batch, records: [] };
+    },
+    async projectYards() {
+      writes.push("projeção de pátios");
+      return new Map([[swapped ? "41" : "007", yardId]]);
+    },
+    async persistCutoverUser(_tenant, { decision }) {
+      writes.push("projeção de usuário");
+      return { kind: decision.status === "awaiting_invitation" ? "entered" : "held", reason: decision.reason };
+    },
+    async findBatch() { return batch; },
+    async countOpenBlockingIssues() { return 0; },
+    async finishBatchAndReleaseLease() { writes.push("fecho"); return { ...batch, state: "done" }; },
+    async failBatchAndReleaseLease() {
+      writes.push("falha");
+      batch = { ...batch, state: "failed" };
+      return batch;
+    },
+  } satisfies Partial<LegacyImportRepository>;
+  return { runner: new LegacyImportBatchRunner(repository as LegacyImportRepository), writes, batch: () => batch };
+}
+
+test("T-19: ensaio projeta pátio e usuários do recorte sem escrever", async () => {
+  const { runner, writes } = harness();
+  const preview = await runner.preview(input);
+  assert.deepEqual(preview.map((table) =>
+    [table.sourceTable, table.sourceCount, "wouldCreateCount" in table ? table.wouldCreateCount : table.wouldArchiveCount, table.holdCount]), [
+    ["patios", 1, 1, 0],
+    ["usuarios", 2, 1, 1],
+  ]);
+  assert.match(JSON.stringify(preview[1]!.holds), /email_invalid/);
+  assert.doesNotMatch(JSON.stringify(preview), /@|Pessoa sintética/);
+  assert.deepEqual(writes, []);
+});
+
+test("T-19: chave de usuário devolvida no tipo pátio recusa o fecho mesmo com total geral fechado", async () => {
+  const { runner, writes, batch } = harness(true);
+  await assert.rejects(runner.run(input), { reason: "legacy_import_count_mismatch", sourceTable: "patios" });
+  assert.equal(batch().rows_read, batch().rows_written + batch().rows_held + batch().rows_skipped_structure_only);
+  assert.equal(batch().state, "failed");
+  assert.ok(!writes.includes("fecho"));
+});

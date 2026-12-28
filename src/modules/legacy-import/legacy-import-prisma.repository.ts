@@ -63,7 +63,7 @@ import {
 } from "./legacy-import.types.js";
 import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
 import { planLegacyDepartmentTeams, type LegacyDepartmentRow, type LegacyDepartmentUserRow } from "./importers/departments.js";
-import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "./legacy-import-issues.service.js";
+import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons, type LegacyImportRowOutcome } from "./legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
@@ -617,6 +617,47 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       where: { tenant_id: tenantId, ...scope, severity: "blocking", state: "open" },
     }));
   }
+
+  readYardArchiveOutcomes: NonNullable<LegacyImportRepository["readYardArchiveOutcomes"]> =
+    (tenantId, batchId, sourceSystem, selection) => withTenantRls(this.client, tenantId, async (tx) => {
+      const heldByTable = new Map<string, Set<string>>();
+      const issues = await tx.legacyImportIssue.findMany({
+        where: {
+          tenant_id: tenantId, import_batch_id: batchId, state: "open", severity: { not: "info" },
+          source_table: { in: selection.map(({ sourceTable }) => sourceTable) },
+        },
+        select: { source_table: true, source_key_ref: true },
+      });
+      for (const { source_table, source_key_ref } of issues) {
+        const held = heldByTable.get(source_table) ?? new Set<string>();
+        held.add(source_key_ref);
+        heldByTable.set(source_table, held);
+      }
+      const outcomes: LegacyImportRowOutcome[] = [];
+      for (const { sourceTable, sourceKeys } of selection) {
+        const origin = { tenant_id: tenantId, source_system: sourceSystem, source_table: sourceTable };
+        const held = heldByTable.get(sourceTable);
+        const ownRecords = await tx.historicalRecord.findMany({
+          where: { ...origin, import_batch_id: batchId },
+          select: { source_key: true },
+        });
+        const keys = new Set(ownRecords.map(({ source_key }) => source_key));
+        // O acervo é único por origem e pode ter sido criado por uma carga anterior.
+        const reused = sourceKeys.filter((key) => !keys.has(key));
+        for (let start = 0; start < reused.length; start += 5000) {
+          const previous = await tx.historicalRecord.findMany({
+            where: { ...origin, source_key: { in: reused.slice(start, start + 5000) } },
+            select: { source_key: true },
+          });
+          for (const { source_key } of previous) keys.add(source_key);
+        }
+        for (const sourceKey of keys) {
+          const disposition = held?.has(legacyIssueKeyRef(sourceSystem, sourceTable, sourceKey)) ? "held" : "entered";
+          outcomes.push({ sourceTable, sourceKey, disposition });
+        }
+      }
+      return outcomes;
+    });
 
   commitTable(
     tenantId: string,

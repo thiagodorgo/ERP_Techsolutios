@@ -389,6 +389,13 @@ export interface LegacyImportRepository {
     sourceKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
   countOpenBlockingIssues(tenantId: string, batchId: string, sourceSnapshot?: string): Promise<number>;
+  /** Lê o acervo e as esperas confirmados para fechar um lote recortado, inclusive na retomada. */
+  readYardArchiveOutcomes?(
+    tenantId: string,
+    batchId: string,
+    sourceSystem: string,
+    selection: readonly import("./legacy-import-issues.service.js").LegacyImportSelectionByType[],
+  ): Promise<readonly import("./legacy-import-issues.service.js").LegacyImportRowOutcome[]>;
   commitTable(
     tenantId: string,
     input: CommitLegacyImportTableInput,

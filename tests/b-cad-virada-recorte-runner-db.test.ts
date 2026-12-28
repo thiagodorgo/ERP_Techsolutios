@@ -121,7 +121,13 @@ test("T-15/T-41 DB: retoma o mesmo lote por pátio sem arquivo ou espera da orig
   assert.equal(done.rows_read, 2n);
   assert.equal(done.rows_written, 2n);
   assert.equal(done.rows_held, 0n);
-  assert.deepEqual(done.checkpoint, { ...interrupted.checkpoint as object, nextTableIndex: 2, lastTable: "veiculos_itens", complete: true });
+  assert.deepEqual(done.checkpoint, {
+    ...interrupted.checkpoint as object, nextTableIndex: 2, lastTable: "veiculos_itens", complete: true,
+    countsByType: [
+      { sourceTable: "patios", sourceCount: 1, enteredCount: 1, holdCount: 0 },
+      { sourceTable: "veiculos_itens", sourceCount: 1, enteredCount: 1, holdCount: 0 },
+    ],
+  });
   assert.deepEqual(repository.commits, selection);
   assert.equal(await db.legacyImportBatch.count({ where }), 1);
   const finalRecords = await db.historicalRecord.findMany({

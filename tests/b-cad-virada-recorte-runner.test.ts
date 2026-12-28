@@ -48,6 +48,7 @@ function harness() {
   let interruptedTable: string | undefined;
   let writes = 0;
   const records: string[] = [];
+  const archived = new Map<string, { sourceTable: string; sourceKey: string }>();
   const issues: LegacyImportIssueDraft[] = [];
   const commits: string[] = [];
 
@@ -94,10 +95,16 @@ function harness() {
     async countOpenBlockingIssues() {
       return issues.filter((issue) => issue.severity === "blocking").length;
     },
+    async readYardArchiveOutcomes() {
+      return [...archived.values()].map((origin) => ({ ...origin, disposition: "entered" as const }));
+    },
     async commitTable(_tenantId, request) {
       if (request.table === interruptedTable) throw new Error("interrupção de teste");
       commits.push(request.table);
       records.push(...request.records.map((record) => record.sourceTable + ":" + record.sourceKey));
+      for (const { sourceTable, sourceKey } of request.records) {
+        archived.set(sourceTable + ":" + sourceKey, { sourceTable, sourceKey });
+      }
       issues.push(...request.issues);
       const checkpoint = checkpointAfterTable(batch!.checkpoint, request.nextTableIndex, request.table);
       return { batch: store(checkpoint, request.counters), records: [] };
@@ -112,7 +119,7 @@ function harness() {
       throw new Error("projeção sem fonte de departamento selecionada");
     },
   } satisfies Pick<LegacyImportRepository, "findBatch" | "createBatch" | "acquireLeaseForBatch" |
-    "countOpenBlockingIssues" | "commitTable" | "resumeBatch" | "projectDepartmentTeams">;
+    "countOpenBlockingIssues" | "readYardArchiveOutcomes" | "commitTable" | "resumeBatch" | "projectDepartmentTeams">;
   return {
     runner: new LegacyImportBatchRunner(repository as LegacyImportRepository),
     records, issues, commits,
