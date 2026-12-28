@@ -857,7 +857,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       }
       intentId = session.payment_intent.id;
     }
-    const { received, refunded, stripeChargeId } = await this.assertRefundable(intentId, amountCents);
+    const { received, refunded, stripeChargeId, disputed } = await this.assertRefundable(intentId, amountCents);
     const key = requestedKey === undefined ? `refund:full:${intentId}` : `refund:request:${requestedKey}`;
     const keyHash = createHash("sha256").update(key).digest("hex");
     const refundKind = amountCents === undefined ? "total" : "partial";
@@ -918,6 +918,8 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       cursors.add(cursor);
       query.set("starting_after", cursor);
     }
+
+    await this.assertNoOpenRefundDispute(stripeChargeId, intentId, disputed, headers);
 
     // O cabeçalho continua protegendo chamadas concorrentes dentro da janela do Stripe.
     const response = await this.client.request({
@@ -1060,9 +1062,41 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     };
   }
 
+  private async assertNoOpenRefundDispute(
+    stripeChargeId: string,
+    intentId: string,
+    disputed: boolean | undefined,
+    headers: Readonly<Record<string, string>>,
+  ): Promise<void> {
+    if (disputed === false) return;
+    if (disputed !== true) throw new ProviderValidationError("Stripe charge dispute flag could not be confirmed.");
+
+    const dispute = await this.lookupChargeDispute(stripeChargeId, headers);
+    if (!isResourceId(dispute.id, "dp_") || dispute.charge !== stripeChargeId ||
+        dispute.payment_intent !== intentId || dispute.currency !== "brl") {
+      throw new ProviderValidationError("Stripe charge dispute identity could not be confirmed.");
+    }
+
+    // A cobrança continua marcada depois que a disputa encerra.
+    switch (dispute.status) {
+      case "needs_response":
+      case "under_review":
+      case "warning_needs_response":
+      case "warning_under_review":
+        throw new ProviderValidationError("The charge has an open Stripe dispute.");
+      case "won":
+      case "lost":
+      case "warning_closed":
+      case "prevented":
+        return;
+      default:
+        throw new ProviderValidationError("Unknown Stripe dispute status.");
+    }
+  }
+
   /** Valida a cobrança em BRL e lê sua identidade e os valores usados na conferência. */
   private async assertRefundable(chargeId: string, amountCents: number | undefined): Promise<{
-    readonly received: number; readonly refunded: number; readonly stripeChargeId: string;
+    readonly received: number; readonly refunded: number; readonly stripeChargeId: string; readonly disputed: boolean | undefined;
   }> {
     const intent = await this.call<StripeIntent & {
       readonly latest_charge?: string | (StripeCharge & { readonly id?: string }) | null;
@@ -1086,7 +1120,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     if (amountCents !== undefined && amountCents > received) {
       throw new ProviderValidationError("The refund exceeds the received amount.");
     }
-    return { received, refunded, stripeChargeId: charge.id };
+    return { received, refunded, stripeChargeId: charge.id, disputed: charge.disputed };
   }
 
   private nativeSplitDisabled(): never {
