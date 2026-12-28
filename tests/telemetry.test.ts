@@ -44,7 +44,7 @@ async function seedProfessional(options: { readonly consent: boolean }): Promise
     permissions: ["operator_profiles:create", "operator_profiles:read"],
   };
   const opSvc = createMemoryOperatorProfileService();
-  const profile = await opSvc.create(opActor, { user_id: userId });
+  const profile = await opSvc.create(opActor, { user_id: userId, full_name: "Pessoa Operadora", phone: "11999990000" });
   if (options.consent) { const granted = await getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({ tenantId, profileId: profile.id, decidedAt: new Date(Date.now() + 1_000), updatedBy: userId }); assert.equal(granted?.status, "applied", JSON.stringify(granted)); }
   return { tenantId, userId, profileId: profile.id };
 }

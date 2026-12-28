@@ -616,7 +616,7 @@ test("L9 — position: presente para quem tem field_location:read, campo AUSENTE
     const autor = randomUUID();
     const perfil = await pedirJson(api.baseUrl, "/api/v1/operator-profiles", cabecalhos(api.seed.tenantA, api.seed.adminA), {
       method: "POST",
-      body: { user_id: autor },
+      body: { user_id: autor, full_name: "Pessoa Operadora", phone: "11999990000" },
     });
     assert.equal(perfil.status, 201, JSON.stringify(perfil.body));
     const grant = await M.operatorProfiles.getMemoryOperatorProfileRepositoryForTests().applyHolderConsentGrant({

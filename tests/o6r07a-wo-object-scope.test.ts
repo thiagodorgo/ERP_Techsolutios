@@ -399,8 +399,8 @@ async function withWorkOrderApi(
   // em modo memória — e o mesmo que o resolver do work-order.service consulta.
   const profileService = await operatorProfileModule.createDefaultOperatorProfileService();
   const actorAdmin = { tenantId: tenantA.id, userId: managerA.id, roles: ["tenant_admin"], permissions: [] } as never;
-  const perfilA = await profileService.create(actorAdmin, { user_id: tecnicoA.id, full_name: "Tecnico A" });
-  const perfilB = await profileService.create(actorAdmin, { user_id: tecnicoB.id, full_name: "Tecnico B" });
+  const perfilA = await profileService.create(actorAdmin, { user_id: tecnicoA.id, full_name: "Tecnico A", phone: "11999990000" });
+  const perfilB = await profileService.create(actorAdmin, { user_id: tecnicoB.id, full_name: "Tecnico B", phone: "11999990000" });
 
   const seed: SeedData = { tenantA, tenantB, managerA, tecnicoA, tecnicoB, tecnicoB2, perfilA, perfilB };
   const app = createApp(new MemoryCoreSaasAdapter(core));

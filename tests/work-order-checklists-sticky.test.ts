@@ -627,6 +627,7 @@ test("[rota] o ajuste exige a permissão de ENVIAR ao técnico e o detalhe passa
     const perfilTecnico = await profileService.create(atorAdmin, {
       user_id: tecnicoUserId,
       full_name: "Tecnico de Campo",
+      phone: "11999990000",
     });
     const atribuicao = await req(baseUrl, `/api/v1/work-orders/${workOrder.id}/assign`, {
       method: "POST",

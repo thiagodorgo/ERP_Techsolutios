@@ -384,7 +384,7 @@ const CASOS: Record<string, Caso> = {
     campos: { driver_or_responsible: ["driverUserId"] },
   },
   damage: {
-    monta: async () => ({ rota: "/damages", corpo: { vehicleId: await veiculo(), data: "2026-01-10", gravidade: "leve", descricao: "Avaria", occurredAt: "2026-01-10T10:00:00.000Z", description: "Avaria", responsibleOperatorProfileId: await cria("/operator-profiles", { user_id: uuid() }), workOrderId: await cria("/work-orders", { title: `OS ${n()}`, yard_id: await patio() }) } }),
+    monta: async () => ({ rota: "/damages", corpo: { vehicleId: await veiculo(), data: "2026-01-10", gravidade: "leve", descricao: "Avaria", occurredAt: "2026-01-10T10:00:00.000Z", description: "Avaria", responsibleOperatorProfileId: await cria("/operator-profiles", { user_id: uuid(), full_name: "Pessoa Operadora", phone: "11999990000" }), workOrderId: await cria("/work-orders", { title: `OS ${n()}`, yard_id: await patio() }) } }),
     campos: { responsible: ["responsibleOperatorProfileId"], work_order_id: ["workOrderId"] },
   },
   fuelLog: {

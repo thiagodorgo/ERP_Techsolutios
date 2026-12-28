@@ -719,7 +719,7 @@ async function createOperatorProfile(
   const created = await requestJson(baseUrl, "/api/v1/operator-profiles", {
     method: "POST",
     headers: authHeaders(tenant, user, "manager"),
-    body: { user_id: randomUUID(), ...body },
+    body: { user_id: randomUUID(), full_name: "Pessoa Operadora", phone: "11999990000", ...body },
   });
 
   assert.equal(created.status, 201, `operator profile creation failed: ${JSON.stringify(created.body)}`);

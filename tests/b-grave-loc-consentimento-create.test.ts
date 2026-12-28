@@ -64,7 +64,7 @@ test("create com true pelo titular recusa 422 app_only e nada cria", async () =>
 test("create sem consentimento nasce false e sem carimbo", async () => {
   const svc = service();
   const ctx = actor();
-  const created = await svc.create(ctx, { user_id: randomUUID(), full_name: "João Guincho" });
+  const created = await svc.create(ctx, { user_id: randomUUID(), full_name: "João Guincho", phone: "11999990000" });
 
   assert.equal(created.trackingConsent, false);
   assert.equal(created.trackingConsentAt, undefined);
@@ -89,7 +89,7 @@ test("create true com user_id duplicado recusa 422 tracking_consent_holder_only 
   const svc = service();
   const ctx = actor();
   const profileUserId = randomUUID();
-  await svc.create(ctx, { user_id: profileUserId });
+  await svc.create(ctx, { user_id: profileUserId, full_name: "Pessoa Operadora", phone: "11999990000" });
 
   await assert.rejects(
     () => svc.create(ctx, { user_id: profileUserId, tracking_consent: true }),
