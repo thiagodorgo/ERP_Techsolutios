@@ -197,11 +197,14 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
     final repository = ref.read(authorityRepositoryProvider);
     state = state.copyWith(refreshing: true);
     try {
-      var failure = await queue.drain(
-        owner,
-        stillOwner: () => _current(generation),
-        send: (body) => repository.sendRemoval(session.token, body),
-      );
+      AuthoritySendFailure? failure;
+      if (session.allows('request_removal')) {
+        failure = await queue.drain(
+          owner,
+          stillOwner: () => _current(generation),
+          send: (body) => repository.sendRemoval(session.token, body),
+        );
+      }
       if (!_current(generation)) return;
       // Com o envio recusado por sessão, a leitura também seria.
       if (failure != AuthoritySendFailure.sessionEnded &&

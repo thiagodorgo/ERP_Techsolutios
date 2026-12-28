@@ -69,25 +69,33 @@ class AuthorityProfileScreen extends ConsumerWidget {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.domain),
-              title: const Text('Autoridade'),
-              subtitle: Text(session.authorityName),
-            ),
-          ),
-          if (session.locationNoticeRequired) ...[
-            const SizedBox(height: 8),
-            const Card(
+          if (session.allows('profile')) ...[
+            Card(
               child: ListTile(
-                leading: Icon(Icons.location_on_outlined),
-                title: Text('Aviso de localização'),
-                subtitle: Text('Leia o aviso antes de pedir a remoção.'),
+                leading: const Icon(Icons.domain),
+                title: const Text('Autoridade'),
+                subtitle: Text(session.authorityName),
               ),
             ),
-          ],
-          const PsSectionTitle('Aparência'),
-          const ThemeSelector(),
+            if (session.locationNoticeRequired) ...[
+              const SizedBox(height: 8),
+              const Card(
+                child: ListTile(
+                  leading: Icon(Icons.location_on_outlined),
+                  title: Text('Aviso de localização'),
+                  subtitle: Text('Leia o aviso antes de pedir a remoção.'),
+                ),
+              ),
+            ],
+            const PsSectionTitle('Aparência'),
+            const ThemeSelector(),
+          ] else
+            const PsEmptyState(
+              icon: Icons.lock_outline,
+              title: 'Acesso não permitido',
+              message:
+                  'Sua credencial não pode ver o perfil. Fale com o pátio.',
+            ),
           const SizedBox(height: 16),
           PsSecondaryButton(
             label: 'Sair',
