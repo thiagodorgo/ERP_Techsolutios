@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { ExitDocumentError, getExitDocument, listExitDocumentPrints, listIssuedExitDocuments } from "./exit-documents.service";
+import { listProcessParties } from "./processes.service";
 import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "./exit-documents.types";
 
 // B-LEG-M08-06b — leituras do painel e da folha dos documentos de saída. Estados §7: carregando, pronto (lista vazia é
@@ -89,6 +90,58 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
       cancelled = true;
     };
   }, [context, processId, documentType, versioned, attempt]);
+
+  const retry = useCallback(() => setAttempt((current) => current + 1), []);
+  return { load, retry };
+}
+
+export type TransporterChoice = {
+  readonly partyId: string;
+  readonly name: string;
+  /** Como o servidor devolve: mascarado para quem não pode ler dado pessoal. */
+  readonly document: string | null;
+};
+
+export type TransporterChoicesLoad =
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly items: readonly TransporterChoice[] }
+  | { readonly status: "forbidden" }
+  | { readonly status: "error" };
+
+/** Os transportadores do processo, para escolher quem vai na autorização. O servidor confere de novo na emissão. */
+export function useTransporterChoices(context: ExitDocumentsApiContext | undefined, processId: string, enabled: boolean) {
+  const [load, setLoad] = useState<TransporterChoicesLoad>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!enabled || !context) return;
+    let cancelled = false;
+    setLoad({ status: "loading" });
+    listProcessParties(context, processId)
+      .then((entries) => {
+        if (cancelled) return;
+        const byParty = new Map<string, TransporterChoice>();
+        for (const entry of entries) {
+          if (entry.processId !== processId || entry.role !== "TRANSPORTER" || entry.endedAt) continue;
+          const party = entry.party as typeof entry.party & { readonly isActive?: boolean; readonly kinds?: readonly string[] };
+          if (party.isActive === false || (party.kinds && !party.kinds.includes("AUTHORIZED_TRANSPORTER"))) continue;
+          byParty.set(entry.partyId, {
+            partyId: entry.partyId,
+            name: party.displayName || entry.snapshot.displayName,
+            document: party.document ?? null,
+          });
+        }
+        setLoad({ status: "ready", items: [...byParty.values()] });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const status = error && typeof error === "object" && "status" in error ? (error as { status?: number }).status : undefined;
+        setLoad(status === 403 ? { status: "forbidden" } : { status: "error" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [context, processId, enabled, attempt]);
 
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
   return { load, retry };

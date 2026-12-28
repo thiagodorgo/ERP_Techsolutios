@@ -186,7 +186,9 @@ export function adaptIssuedPrint(response: unknown, documentType: VersionedExitD
 const SERVER_ERROR_MESSAGES: Record<string, string> = {
   entry_not_confirmed: "A entrada do veículo ainda não foi confirmada; o documento não pode ser emitido.",
   process_not_found: "O processo não foi encontrado.",
-  transporter_not_authorized: "Nenhum transportador autorizado ativo foi encontrado.",
+  transporter_not_authorized:
+    "Falta um transportador autorizado neste processo. No cadastro, a pessoa precisa estar no processo como Transportador, ativa, marcada como transportador autorizado e com autorização de transporte dentro da validade.",
+  transport_authorization_ambiguous: "Há mais de uma autorização vigente para este transportador. Deixe só uma no cadastro e tente de novo.",
   transporter_choice_required: "Há mais de um transportador autorizado ativo. É preciso selecionar um transportador para emitir.",
 };
 
