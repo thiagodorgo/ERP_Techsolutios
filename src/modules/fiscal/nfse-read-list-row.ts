@@ -30,22 +30,20 @@ export function projectNfseListRow(lines: readonly NfseLineInput[], now: Date) {
 }
 
 export function projectNfseListProcess(process: NfseSummaryProcess, now: Date) {
-  const entries = currentNfseProcessLines(process, now);
+  const entries = currentNfseProcessLines(process, now).map((entry) => ({
+    ...entry,
+    situation: classifyNfseLine(entry.input, now).situation,
+  }));
   const row = projectNfseListRow(entries.map(({ input }) => input), now);
-  let rejectionReason: string | null = null;
-  const lines = entries.map(({ charge, input, document }) => {
-    const { situation } = classifyNfseLine(input, now);
-    if (situation === "rejected") {
-      rejectionReason ??= publicRejectionReason(document?.rejectionMessage ?? null);
-    }
-    return {
-      chargeId: charge.id,
-      description: charge.description == null ? null : redactPersonalData(charge.description),
-      amount: formatNfseCents(input.amountCents),
-      situation,
-      number: situation === "none" ? null : document?.number ?? null,
-      daysInProcessing: situation === "none" ? null : nfseDaysInProcessing(document?.issuedAt, document?.confirmedAt ?? now),
-    };
-  });
+  const rejection = entries.find(({ situation, document }) => situation === "rejected" && document?.rejectionMessage != null);
+  const rejectionReason = publicRejectionReason(rejection?.document?.rejectionMessage ?? null);
+  const lines = entries.map(({ charge, input, document, situation }) => ({
+    chargeId: charge.id,
+    description: charge.description == null ? null : redactPersonalData(charge.description),
+    amount: formatNfseCents(input.amountCents),
+    situation,
+    number: situation === "none" ? null : document?.number ?? null,
+    daysInProcessing: situation === "none" ? null : nfseDaysInProcessing(document?.issuedAt, document?.confirmedAt ?? now),
+  }));
   return { ...row, rejectionReason, lines };
 }

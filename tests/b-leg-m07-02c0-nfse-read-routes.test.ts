@@ -287,6 +287,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
         documents.seedDocumentForTests({
           ...document, id: randomUUID(), processId: fixture.processId, chargeId: fixture.service.id,
           status, createdAt: at, issuedAt: at, confirmedAt: status === "CONFIRMED" ? at : null,
+          ...(status === "REJECTED" ? { rejectionMessage: "Falha para teste@example.invalid" } : {}),
         });
       }
       listTest.mock.timers.enable({ apis: ["Date"], now });
@@ -309,6 +310,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
         assert.equal(result.body.pagination.total, kpis[indicator].processes, filter);
         assert.deepEqual(new Set(result.body.items.map(({ id }: { id: string }) => id)), new Set(expectedIds), filter);
         if (filter === "stuck") assert.equal(result.body.items[0].nfse.stuckDays, 2);
+        if (filter === "rejected") assert.equal(result.body.items[0].nfse.rejectionReason, "Falha para [redigido]");
       }
       const page = await list("queue=released&nfse_situation=to_issue&limit=1&offset=1");
       assert.deepEqual(page.body.pagination, { total: 2, limit: 1, offset: 1 });
