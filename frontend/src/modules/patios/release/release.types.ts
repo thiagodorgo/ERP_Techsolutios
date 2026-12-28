@@ -134,6 +134,10 @@ export type SettleResult = {
   readonly titleId: string | null;
   /** O número do ato (`data.settlement.id`), o que a leitura do recibo pede. `null` sem dinheiro ou em resposta antiga. */
   readonly settlementId: string | null;
+  /** A conta e o dia do lançamento (`accountId` e `paidAt`, no fuso do negócio), para abrir o extrato. `null` sem dinheiro. */
+  readonly accountId: string | null;
+  readonly paidOn: string | null;
+  readonly entryId?: string | null;
   /** O que entrou NESTE ato (`data.settlement.amount`). `null` no acerto de valor zero: nada foi recebido. */
   readonly amount: string | null;
   /** O servidor reconheceu o envio repetido e devolveu o registro que já existia. */

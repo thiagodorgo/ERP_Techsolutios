@@ -267,7 +267,7 @@ test("QuitacaoPanel: após o settle exibe o valor DESTE ato, o total do veículo
   const html = renderToString(
     <QuitacaoPanel
       statement={settledStatement()}
-      settleResult={{ settledTotal: "150.00", settledCount: 3, estornoCount: 2, chargeIds: ["c1"], titleId: null, settlementId: null, amount: "40.00", chargeCount: 1, replayed: false }}
+      settleResult={{ settledTotal: "150.00", settledCount: 3, estornoCount: 2, chargeIds: ["c1"], titleId: null, settlementId: null, accountId: null, paidOn: null, amount: "40.00", chargeCount: 1, replayed: false }}
       canSettle
       busy={false}
       onSettle={() => {}}

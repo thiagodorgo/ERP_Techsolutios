@@ -1,3 +1,4 @@
+import { SAO_PAULO_TIME_ZONE, saoPauloDay } from "../../../lib/sao-paulo-day";
 import { isAutomaticallyManagedReleaseRequirement } from "../../../../../src/modules/release/release-document-requirements";
 
 import type { ChargeStatementView } from "../charges/charges.types";
@@ -558,6 +559,9 @@ export function adaptSettleResult(response: unknown): SettleResult {
     chargeIds,
     titleId: readString(settlement, ["titleId", "title_id"]) ?? null,
     settlementId: readString(settlement, ["id"]) ?? null, // RECEIPT_OF_THIS_ACT
+    accountId: readString(settlement, ["accountId"]) ?? null,
+    entryId: readString(settlement, ["entryId"]) ?? null,
+    paidOn: saoPauloDay(readString(settlement, ["paidAt"])),
     amount: amount ?? null,
     replayed: record.replayed === true,
   };
@@ -1120,7 +1124,7 @@ const RECEIPT_METHOD_LABELS: Readonly<Record<string, string>> = {
 export const receiptMethodLabel = (method: string): string => (Object.hasOwn(RECEIPT_METHOD_LABELS, method) ? RECEIPT_METHOD_LABELS[method] : "Outro meio");
 
 // O recibo sai sempre no fuso do pátio, nunca no do navegador: reimpresso em outro lugar, o dia é o mesmo.
-export const RECEIPT_DEFAULT_TIMEZONE = "America/Sao_Paulo";
+export const RECEIPT_DEFAULT_TIMEZONE = SAO_PAULO_TIME_ZONE;
 export function formatReceiptInstant(value: string, timezone: string | null, withTime = false): string {
   const options: Intl.DateTimeFormatOptions = {
     day: "2-digit",

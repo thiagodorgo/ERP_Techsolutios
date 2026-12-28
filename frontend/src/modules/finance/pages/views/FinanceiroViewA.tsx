@@ -6,6 +6,8 @@ import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
+import { saoPauloDay } from "../../../../lib/sao-paulo-day";
+import { canOpenFinanceStatement } from "../financeiro.access";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { AccountCard } from "../../accounts/components/AccountCard";
 import type { FinancialAccount, FinancialAccountBalance } from "../../accounts/financial-accounts.types";
@@ -65,6 +67,7 @@ export type FinanceiroViewModel = {
   readonly receivables: FinanceTitleListState;
   readonly payables: FinanceTitleListState;
   readonly entries: FinanceListState<FinancialEntry>;
+  readonly focusedEntryId?: string | null;
   readonly aggregates: Readonly<Record<string, EntriesAggregate | null>>;
   readonly policy: ReconciliationPolicy;
   readonly access: {
@@ -671,14 +674,16 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       );
     }
     counter = plural(model.entries.items.length, "lançamento", "lançamentos");
-    if (state.tab === "ext" && !access.readAccounts) {
+    if (state.tab === "ext" && !canOpenFinanceStatement("A", access)) {
       // E2/R10: sem `financial_accounts:read` a aba das contas é ACESSO NÃO PERMITIDO, nunca um vazio de cadastro.
       body = (
         <StatePanel
           tone="forbidden"
           embedded
           title="Acesso não permitido"
-          detail="Seu perfil não inclui as contas desta organização. Para mais acesso, fale com o administrador da organização."
+          detail={access.readAccounts
+            ? "Seu perfil não inclui os lançamentos desta organização. Para mais acesso, fale com o administrador da organização."
+            : "Seu perfil não inclui as contas desta organização. Para mais acesso, fale com o administrador da organização."}
         />
       );
       counter = "";
@@ -737,6 +742,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       body = (
         <EntriesTable
           rows={model.entries.items}
+          focusedEntryId={model.focusedEntryId}
           accountName={accountName}
           openKey={openKey}
           onToggle={toggleRow}
@@ -761,7 +767,8 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       );
     }
     if (model.entries.total > model.entries.items.length && model.entries.items.length > 0) {
-      counter = `${model.entries.items.length} mais recentes de ${model.entries.total} lançamentos`;
+      const qualifier = model.focusedEntryId ? "carregados" : "mais recentes";
+      counter = `${model.entries.items.length} ${qualifier} de ${model.entries.total} lançamentos`;
     }
   }
 
@@ -952,20 +959,33 @@ export function TitlesTable({
 
 export function EntriesTable({
   rows,
+  focusedEntryId,
   accountName,
   openKey,
   onToggle,
   renderDetail,
 }: {
   readonly rows: readonly FinancialEntry[];
+  readonly focusedEntryId?: string | null;
   readonly accountName: (id: string) => string | null;
   readonly openKey: string | null;
   readonly onToggle: (key: string) => void;
   readonly renderDetail: (entry: FinancialEntry) => ReactNode;
 }) {
   const columns: DenseColumn<FinancialEntry>[] = [
-    { key: "date", header: "DATA", width: "11%", render: (e) => formatDueDate(e.occurredAt) },
-    { key: "desc", header: "DESCRIÇÃO", render: (e) => e.description ?? <span className="pat-cell-muted">sem descrição</span> },
+    { key: "date", header: "DATA", width: "11%", render: (e) => formatDueDate(saoPauloDay(e.occurredAt)) },
+    {
+      key: "desc",
+      header: "DESCRIÇÃO",
+      render: (e) => (
+        <>
+          {e.id === focusedEntryId ? (
+            <><StatusPill sm label="Lançamento da quitação" bg="var(--color-neutral-50)" fg="var(--color-core-primary)" />{" "}</>
+          ) : null}
+          {e.description ?? <span className="pat-cell-muted">sem descrição</span>}
+        </>
+      ),
+    },
     { key: "account", header: "CONTA", width: "16%", render: (e) => accountName(e.accountId) ?? <span className="pat-cell-muted">conta não listada</span> },
     { key: "method", header: "MEIO", width: "11%", render: (e) => paymentMethodLabel(e.paymentMethod) },
     {
