@@ -1,3 +1,4 @@
+import { PAYOUT_LEDGER_VIEWS, type PayoutLedgerFilter, type PayoutLedgerView } from "./payout-ledger.types.js";
 import { PayoutError, PAYOUT_RULE_SCOPES, type PayoutRuleScope } from "./payout.types.js";
 
 function invalid(): never {
@@ -73,4 +74,29 @@ export function parseActivationBody(body: unknown) {
   const value = validatedObject(body, ["reason", "effectiveFrom", "expectedActiveRuleId"]);
   return { reason: text(value.reason), effectiveFrom: optionalText(value.effectiveFrom),
     expectedActiveRuleId: value.expectedActiveRuleId === null ? null : optionalText(value.expectedActiveRuleId) };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function positiveInteger(value: unknown, fallback: number, max: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string" || !/^[1-9]\d{0,6}$/.test(value) || Number(value) > max) return invalid();
+  return Number(value);
+}
+
+export function parseLedgerQuery(query: unknown): PayoutLedgerFilter {
+  const value = validatedObject(query, ["view", "yardId", "plate", "page", "pageSize"]);
+  const view = optionalText(value.view);
+  if (view !== undefined && !(PAYOUT_LEDGER_VIEWS as readonly string[]).includes(view)) return invalid();
+  const yardId = optionalText(value.yardId);
+  if (yardId !== undefined && !UUID.test(yardId)) return invalid();
+  const plate = optionalText(value.plate)?.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (plate !== undefined && (plate.length === 0 || plate.length > 10)) return invalid();
+  return { view: view as PayoutLedgerView | undefined, yardId, plate, page: positiveInteger(value.page, 1, 100_000), pageSize: positiveInteger(value.pageSize, 25, 100) };
+}
+
+/** Identificador fora do formato responde como repasse inexistente. */
+export function parsePayoutId(value: string): string {
+  if (!UUID.test(value)) throw new PayoutError(404, "not_found", "Payout resource was not found.");
+  return value;
 }

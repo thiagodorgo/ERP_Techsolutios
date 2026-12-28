@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m05-10-payout-ledger-db.test.ts",
+  "destination": "postgres",
+  "reason": "A lista, as somas e o detalhe dos repasses são SQL sobre o livro; exige PostgreSQL real e papel sem bypass de RLS para provar o recorte por organização e por pátio."
+}

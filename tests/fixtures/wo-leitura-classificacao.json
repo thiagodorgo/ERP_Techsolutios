@@ -859,6 +859,15 @@
   "GET /api/v1/patios/dashboard/summary": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/payouts": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/payouts/:payoutId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/payouts/summary": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/payouts/yards/:yardId/recipients": {
     "classe": "NAO-ALCANCADA"
   },
