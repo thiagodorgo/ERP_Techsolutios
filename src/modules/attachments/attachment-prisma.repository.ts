@@ -39,7 +39,7 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
 export class PrismaAttachmentRepository implements AttachmentRepository {
   constructor(
-    private readonly client: PrismaExecutor,
+    private readonly client: Prisma.TransactionClient,
     private readonly fiscalYards?: Pick<FiscalYardAuthorizer, "assertAccess">,
   ) {}
 
@@ -101,12 +101,6 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
   }
 
   async mutateOwnProfilePhoto(tenantId: string, userId: string, replacement?: ProfilePhotoFile): Promise<readonly Attachment[]> {
-    if ("$transaction" in this.client) {
-      return withTenantRls(this.client, tenantId, (tx) =>
-        new PrismaAttachmentRepository(tx).mutateOwnProfilePhoto(tenantId, userId, replacement),
-        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-    }
-
     // A leitura em READ COMMITTED, depois da trava, vê a foto confirmada por quem tinha a trava antes.
     await acquireNamedLockExclusive(this.client, `account_profile_photo:${tenantId}:${userId}`);
     const previous = await this.listAttachments(tenantId, USER_PROFILE_PHOTO_ENTITY_TYPE, userId);
@@ -308,7 +302,9 @@ export class RlsPrismaAttachmentRepository implements AttachmentRepository {
       new PrismaAttachmentRepository(tx, this.fiscalYards).createAttachment(input));
   }
   mutateOwnProfilePhoto(tenantId: string, userId: string, replacement?: ProfilePhotoFile): Promise<readonly Attachment[]> {
-    return new PrismaAttachmentRepository(this.prismaClient).mutateOwnProfilePhoto(tenantId, userId, replacement);
+    return withTenantRls(this.prismaClient, tenantId,
+      (tx) => new PrismaAttachmentRepository(tx).mutateOwnProfilePhoto(tenantId, userId, replacement),
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
   listAttachments(tenantId: string, entityType: string, entityId: string): Promise<Attachment[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAttachmentRepository(tx).listAttachments(tenantId, entityType, entityId));
