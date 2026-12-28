@@ -35,6 +35,8 @@ import {
   type ListProcessDocumentPrintsResult,
   type ProcessDocumentPrint,
 } from "./process-document.types.js";
+import type { ProcessPartyRoleRepository } from "./process-party.repository.js";
+import { getMemoryProcessPartyRoleRepositoryForTests } from "./process-party.service.js";
 import type { ProcessPartyRole } from "./process-party.types.js";
 
 type Raw = Record<string, unknown>;
@@ -50,6 +52,7 @@ export type ExitDocumentReaders = {
   readonly vehicleTypes: Pick<VehicleTypeRepository, "findById">;
   readonly parties: Pick<PartyRepository, "findLegalParty" | "logAccess"> & Partial<Pick<PartyRepository, "findById">>;
   readonly transportAuthorizations?: Pick<ProviderVehicleService, "findCurrentTransportAuthorizations">;
+  readonly processParties?: Pick<ProcessPartyRoleRepository, "findActiveByRole">;
 };
 
 export type TransportAuthorizationPayload = Omit<ExitDocumentPayload, "documentType" | "party" | "personalData"> & {
@@ -149,8 +152,10 @@ export class ProcessDocumentService {
     const documentType = "TRANSPORT_AUTHORIZATION";
     const process = await this.requireProcess(actor, processId);
     assertDocumentAllowed(process, documentType);
-    const party = partyId === undefined ? undefined : await this.readers?.parties.findById?.(actor.tenantId, partyId);
-    if (!party || !party.isActive || party.canonicalPartyId || !party.kinds.includes("AUTHORIZED_TRANSPORTER")) {
+    const party = partyId === undefined
+      ? await this.findSoleAuthorizedTransporter(actor.tenantId, process.id)
+      : await this.findAuthorizedTransporter(actor.tenantId, partyId);
+    if (!party) {
       throw transporterNotAuthorized();
     }
 
@@ -190,6 +195,28 @@ export class ProcessDocumentService {
         })),
       },
     };
+  }
+
+  private async findAuthorizedTransporter(tenantId: string, partyId: string): Promise<Party | undefined> {
+    const party = await this.readers?.parties.findById?.(tenantId, partyId);
+    if (party?.isActive && !party.canonicalPartyId && party.kinds.includes("AUTHORIZED_TRANSPORTER")) return party;
+    return undefined;
+  }
+
+  private async findSoleAuthorizedTransporter(tenantId: string, processId: string): Promise<Party | undefined> {
+    const roles = await this.readers?.processParties?.findActiveByRole(tenantId, processId, "TRANSPORTER") ?? [];
+    const partyIds = new Set(roles.map((role) => role.partyId));
+    let selected: Party | undefined;
+    for (const partyId of partyIds) {
+      const party = await this.findAuthorizedTransporter(tenantId, partyId);
+      if (!party) continue;
+      if (selected) {
+        throw new PartyError(422, "TRANSPORTER_CHOICE_REQUIRED", "transporter_choice_required",
+          "Há mais de um transportador autorizado ativo. É preciso selecionar um transportador para emitir.");
+      }
+      selected = party;
+    }
+    return selected;
   }
 
   // A autorização de transporte continua registrando a impressão por esta rota.
@@ -397,6 +424,7 @@ function memoryExitDocumentReaders(): ExitDocumentReaders {
     vehicleTypes: getMemoryVehicleTypeRepositoryForTests(),
     parties: getMemoryPartyRepositoryForTests(),
     transportAuthorizations: memoryProviderVehicleService,
+    processParties: getMemoryProcessPartyRoleRepositoryForTests(),
   };
 }
 
@@ -466,12 +494,13 @@ export async function buildTransactionalProcessDocumentService(tx: import("@pris
   const [
     { PrismaProcessDocumentPrintRepository }, { PrismaImpoundRepository }, { PrismaReleaseRepository },
     { resolveCanonicalUserAccessScopes }, { PrismaYardRepository }, { PrismaBranchRepository },
-    { PrismaVehicleTypeRepository }, { PrismaPartyRepository },
+    { PrismaVehicleTypeRepository }, { PrismaPartyRepository }, { PrismaProcessPartyRoleRepository },
   ] = await Promise.all([
     import("./process-document-prisma.repository.js"), import("../impound/impound-prisma.repository.js"),
     import("../release/release-prisma.repository.js"), import("../core-saas/repositories/user-access-scope.repository.js"),
     import("../yard/yard-prisma.repository.js"), import("../branches/branch-prisma.repository.js"),
     import("../vehicle-types/vehicle-types-prisma.repository.js"), import("./party-prisma.repository.js"),
+    import("./process-party-prisma.repository.js"),
   ]);
   const accessScopes: UserAccessScopeReader = {
     listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId),
@@ -483,5 +512,6 @@ export async function buildTransactionalProcessDocumentService(tx: import("@pris
       accessScopes, yards: new PrismaYardRepository(tx), branches,
       vehicleTypes: new PrismaVehicleTypeRepository(tx), parties: new PrismaPartyRepository(tx),
       transportAuthorizations: buildTransactionalProviderVehicleService(tx),
+      processParties: new PrismaProcessPartyRoleRepository(tx),
     }, new ImpoundService(impound, undefined, accessScopes, undefined, undefined, branches));
 }

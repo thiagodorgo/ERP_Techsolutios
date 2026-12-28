@@ -9,6 +9,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { toImpoundDocumentDto, toImpoundDocumentListDto } from "../../src/modules/impound/impound.document.dto";
+import type { ImpoundDocumentType, ImpoundProcessDocument } from "../../src/modules/impound/impound.document.types";
+
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
 process.env.VITE_USE_MOCKS = "false";
@@ -135,12 +138,15 @@ type Server = {
   listItems?: unknown[];
   logo?: number;
   payload?: Record<string, unknown>;
-  /** Termos já emitidos, como `GET …/documents` devolve. */
-  issued?: Record<string, unknown>[];
+  /** Retratos persistidos, serializados pelo DTO de produção ao listar. */
+  issued?: ImpoundProcessDocument[];
   /** Respostas do `POST …/issue-and-print`; "network-saved" guarda e perde a resposta. */
   issue?: (Reply | "network-saved")[];
   /** Linha que o servidor devolve ao reimprimir, quando a linhagem ganhou versão depois da leitura da tela. */
-  reprint?: Record<string, unknown>;
+  reprint?: ImpoundProcessDocument;
+  invalidIssue?: boolean;
+  issueStatus?: number;
+  transportRejection?: "transporter_not_authorized" | "transporter_choice_required";
 };
 let networkGate: Promise<void> | null = null;
 function holdNetwork(): () => void {
@@ -170,20 +176,26 @@ const next = (queue: Reply[]) => (queue.length > 1 ? queue.shift()! : queue[0]);
 
 const DOCUMENTS = `/impound-processes/${PID}/documents`;
 let issueBodies: unknown[] = [];
+let transportRejections: string[] = [];
 let issueSeq = 0;
 
 /** Um termo guardado: o retrato traz a placa do dia em que foi emitido. */
-function issuedDocument(documentType: string, documentId: string, plate: string, issuedAt: string) {
+function issuedDocument(documentType: ImpoundDocumentType, documentId: string, plate: string, issuedAt: string) {
   const documentFields = JSON.parse(JSON.stringify(FIX.casos.exemplo.payload)) as Record<string, any>;
   documentFields.documentType = documentType;
   documentFields.process.vehiclePlate = plate;
-  return { id: `linha-${documentId}`, documentId, processId: PID, documentType, version: 1, issuedAt, payload: { schemaVersion: 1, documentFields } };
+  return {
+    id: `linha-${documentId}`, tenantId: "ten-org-saida", documentId, processId: PID, documentType,
+    title: documentType, version: 1, issuedAt: new Date(issuedAt), issuedBy: "user-1", reason: undefined,
+    payload: { schemaVersion: 1, documentFields },
+  };
 }
 
 function installFetch(server: Server) {
   timeline = [];
   printedSheets = [];
   issueBodies = [];
+  transportRejections = [];
   networkGate = null;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -204,7 +216,7 @@ function installFetch(server: Server) {
     if (method === "GET" && /^\/attachments\/[^/]+\/download$/.test(path)) {
       return apiError(403, "permission_required");
     }
-    if (method === "GET" && path === DOCUMENTS) return json(200, { items: server.issued ?? [] });
+    if (method === "GET" && path === DOCUMENTS) return json(200, toImpoundDocumentListDto(server.issued ?? []));
     const issueMatch = /\/documents\/([A-Z_]+)\/issue-and-print$/.exec(path);
     if (method === "POST" && issueMatch) {
       const body = JSON.parse(String(init?.body ?? "{}")) as { documentId?: string };
@@ -214,13 +226,18 @@ function installFetch(server: Server) {
       if (typeof reply === "number" && reply !== 201) return apiError(reply, reply === 409 ? "status_released" : "permission_required");
       let document = (body.documentId ? server.reprint : undefined) ?? (server.issued ?? []).find((item) => item.documentId === body.documentId);
       if (!document) {
+        if (issueMatch[1] === "TRANSPORT_AUTHORIZATION" && server.transportRejection) {
+          transportRejections.push(`422 ${server.transportRejection}`);
+          return apiError(422, server.transportRejection);
+        }
         issueSeq += 1;
-        document = issuedDocument(issueMatch[1], `doc-novo-${issueSeq}`, "NOV1A00", "2026-12-20T15:00:00.000Z");
+        document = issuedDocument(issueMatch[1] as ImpoundDocumentType, `doc-novo-${issueSeq}`, "NOV1A00", "2026-12-20T15:00:00.000Z");
         server.issued = [...(server.issued ?? []), document];
       }
       if (reply === "network-saved") throw new TypeError("rede caiu");
-      const slug = issueMatch[1] === "DRIVER_TERM" ? "driver-term" : "repair-shop-term";
-      return json(201, { data: { document, print: record(slug) } });
+      const slug = issueMatch[1] === "DRIVER_TERM" ? "driver-term" : issueMatch[1] === "TRANSPORT_AUTHORIZATION" ? "transport-authorization" : "repair-shop-term";
+      const dto = toImpoundDocumentDto(document);
+      return json(server.issueStatus ?? 201, { data: { document: server.invalidIssue ? { ...dto, payload: null } : dto, print: record(slug) } });
     }
     const printMatch = /^\/impound-processes\/[^/]+\/exit-documents\/([a-z-]+)\/prints$/.exec(path);
     if (method === "POST" && printMatch) {
@@ -240,7 +257,7 @@ function installFetch(server: Server) {
 }
 
 const printView = (documentType = "TRANSPORT_AUTHORIZATION", onPrinted?: (record: unknown) => void) =>
-  h(ExitDocumentPrint, { processId: PID, documentType: documentType as never, context: {}, onClose: () => undefined, onPrinted });
+  h(ExitDocumentPrint, { processId: PID, documentType: documentType as never, canVersionTransport: true, context: {}, onClose: () => undefined, onPrinted });
 
 function seed(permissions: readonly string[]) {
   dom.storage.clear();
@@ -266,18 +283,18 @@ async function openPanel(view: { container: MiniDomNode }) {
   await press(buttonByText(view.container, "Abrir documentos"), "Abrir documentos");
 }
 
-const PRINT_PATH = `POST ${BASE}/transport-authorization/prints`;
+const PRINT_PATH = `POST ${DOCUMENTS}/TRANSPORT_AUTHORIZATION/issue-and-print`;
 
 // ================================================ T-F3 ================================================
 
 test("T-F3 impressão só depois do POST 201", async () => {
   for (const failure of [409, 422, "network"] as const) {
     decodeGate = null;
-    installFetch({ document: [200], print: [failure], list: [200] });
+    installFetch({ document: [200], print: [201], issue: [failure], list: [200] });
     const printed: unknown[] = [];
     const view = await mount(printView("TRANSPORT_AUTHORIZATION", (rec) => printed.push(rec)));
     await settle();
-    const button = byAria(view.container, "Imprimir autorização de transporte");
+    const button = byAria(view.container, "Emitir e imprimir autorização de transporte");
     assert.equal(isDisabled(button), false, `${failure}: pronto para imprimir`);
     await press(button, "Imprimir");
     assert.ok(timeline.includes(PRINT_PATH), `${failure}: tentou registrar`);
@@ -294,7 +311,7 @@ test("T-F3 impressão só depois do POST 201", async () => {
   const printed: unknown[] = [];
   const view = await mount(printView("TRANSPORT_AUTHORIZATION", (rec) => printed.push(rec)));
   await settle();
-  await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
+  await press(byAria(view.container, "Emitir e imprimir autorização de transporte"), "Imprimir");
   const postAt = timeline.indexOf(PRINT_PATH);
   const printAt = timeline.indexOf("PRINT");
   assert.ok(postAt >= 0 && printAt > postAt, `o POST vem antes da impressão: ${timeline.join(" | ")}`);
@@ -314,8 +331,8 @@ test("T-F4 botão espera carga, pátio e logo decididos", async () => {
   const release = holdNetwork();
   const view = await mount(printView());
   await settle();
-  const label = "Imprimir autorização de transporte";
-  assert.equal(isDisabled(byAria(view.container, label)), true, "sem carga: desabilitado");
+  const label = "Emitir e imprimir autorização de transporte";
+  assert.equal(isDisabled(byAria(view.container, "Imprimir autorização de transporte")), true, "sem carga: desabilitado");
   assert.equal(sheets(view.container).length, 0, "sem carga: sem folha");
 
   // Carga chegou, logo ainda decodificando: segue desabilitado.
@@ -347,7 +364,7 @@ test("T-F4 botão espera carga, pátio e logo decididos", async () => {
   const quebrada = await mount(printView());
   await settle();
   assert.equal(sheets(quebrada.container).length, 0, "sem pátio: sem folha");
-  assert.equal(isDisabled(byAria(quebrada.container, label)), true, "sem pátio: desabilitado");
+  assert.equal(isDisabled(byAria(quebrada.container, "Imprimir autorização de transporte")), true, "sem pátio: desabilitado");
   assert.match(text(quebrada.container), /Não foi possível carregar o documento/);
   await quebrada.unmount();
 });
@@ -502,10 +519,10 @@ test("T-F7 tokens e texto de negócio", async () => {
   // Texto de negócio, sem termo técnico, na folha, nos estados e no painel.
   decodeGate = null;
   seed(["impound:read", "release:process"]);
-  installFetch({ document: [200], print: [409], list: [200], listItems: ITEMS });
+  installFetch({ document: [200], print: [201], issue: [409], list: [200], listItems: ITEMS });
   const folha = await mount(printView());
   await settle();
-  await press(byAria(folha.container, "Imprimir autorização de transporte"), "Imprimir");
+  await press(byAria(folha.container, "Emitir e imprimir autorização de transporte"), "Imprimir");
   assert.doesNotMatch(text(folha.container), TECH_TERMS, "folha e aviso sem termo técnico");
   await folha.unmount();
 
@@ -573,6 +590,7 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
 // ================================================ B-LEG-M02-12 ================================================
 
 const TERMOS = [
+  ["TRANSPORT_AUTHORIZATION", "transport-authorization", "autorização de transporte"],
   ["DRIVER_TERM", "driver-term", "termo do condutor"],
   ["REPAIR_SHOP_TERM", "repair-shop-term", "termo da oficina"],
 ] as const;
@@ -589,7 +607,7 @@ test("T-12T-01 emitir imprime o retrato que o servidor guardou, não a prévia",
     assert.match(text(view.container), /Prévia, ainda não emitida/, `${type}: avisa que é prévia`);
     assert.ok(folhaTexto(view.container).includes(VIVA), `${type}: a prévia tem os dados de hoje`);
     await press(byAria(view.container, `Emitir e imprimir ${label}`), "Emitir e imprimir");
-    assert.deepEqual(issueBodies, [{}], `${type}: emissão nova, sem dado do cliente`);
+    assert.deepEqual(issueBodies, [{}], `${type}: corpo exato da emissão nova`);
     assert.equal(printedSheets.length, 1, `${type}: imprime uma vez`);
     assert.ok(printedSheets[0].includes("NOV1A00") && !printedSheets[0].includes(VIVA), `${type}: o papel é o retrato devolvido`);
     assert.ok(timeline.indexOf(`POST ${DOCUMENTS}/${type}/issue-and-print`) < timeline.indexOf("PRINT"), `${type}: guarda antes de imprimir`);
@@ -605,14 +623,21 @@ test("T-12T-02 termo já emitido abre e reimprime o retrato, mesmo com o cadastr
   for (const [type, slug, label] of TERMOS) {
     installFetch({ document: [200], print: [201], list: [200], issued: [issuedDocument(type, "doc-1", "ANT1G00", "2026-12-10T15:00:00.000Z"), issuedDocument("RELEASE_RECEIPT", "doc-x", "OUT0000", "2026-12-24T15:00:00.000Z")] });
     const view = await mount(printView(type));
-    await settle();
-    assert.ok(folhaTexto(view.container).includes("ANT1G00"), `${type}: mostra o emitido`);
-    assert.equal(folhaTexto(view.container).includes(VIVA), false, `${type}: nada do cadastro de hoje`);
-    assert.equal(timeline.includes(`GET ${BASE}/${slug}`), false, `${type}: nem pede os dados de hoje`);
-    await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
-    assert.deepEqual(issueBodies, [{ documentId: "doc-1" }], `${type}: reimprime a emissão existente`);
-    assert.ok(printedSheets.length === 1 && printedSheets[0].includes("ANT1G00"), `${type}: o papel repete o retrato`);
-    await view.unmount();
+    try {
+      await settle();
+      if (type === "TRANSPORT_AUTHORIZATION") {
+        assert.equal(sheets(view.container).length, 0, "o histórico de transporte traz só metadados");
+      } else {
+        assert.ok(folhaTexto(view.container).includes("ANT1G00"), `${type}: mostra o emitido`);
+      }
+      assert.equal(folhaTexto(view.container).includes(VIVA), false, `${type}: nada do cadastro de hoje`);
+      assert.equal(timeline.includes(`GET ${BASE}/${slug}`), false, `${type}: nem pede os dados de hoje`);
+      await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
+      assert.deepEqual(issueBodies, [{ documentId: "doc-1" }], `${type}: reimprime a emissão existente`);
+      assert.ok(printedSheets.length === 1 && printedSheets[0].includes("ANT1G00"), `${type}: o papel repete o retrato`);
+    } finally {
+      await view.unmount();
+    }
   }
 });
 
@@ -698,18 +723,34 @@ test("T-JUNTA-02: reabrir e reimprimir os termos usa o anexo guardado após duas
     const view = await mount(printView(type));
     try {
       await settle();
-      assert.ok(timeline.includes(`GET /branches/${BRANCH}/logo?attachmentId=logo-terceiro`), type);
+      const transport = type === "TRANSPORT_AUTHORIZATION";
+      const latestLogo = `GET /branches/${BRANCH}/logo?attachmentId=logo-terceiro`;
+      if (transport) {
+        assert.equal(timeline.includes(latestLogo), false, "os metadados não carregam o logo");
+        await press(byAria(view.container, `Imprimir ${label}`), "Imprimir a mais recente");
+      }
+      assert.ok(timeline.includes(latestLogo), type);
       const [select] = all(view.container, (el) => el.localName === "select");
       for (const [id, logo] of [["doc-1", "logo-segundo"], ["doc-0", "logo-antigo"]]) {
         await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: id } }));
         await settle();
-        assert.ok(timeline.includes(`GET /branches/${BRANCH}/logo?attachmentId=${logo}`), type);
+        const logoGet = `GET /branches/${BRANCH}/logo?attachmentId=${logo}`;
+        if (transport) {
+          assert.equal(timeline.includes(logoGet), false, "selecionar não solicita o logo privado do retrato");
+          await press(byAria(view.container, `Imprimir ${label}`), "Imprimir a emissão selecionada");
+        }
+        assert.ok(timeline.includes(logoGet), type);
         const [image] = all(view.container, (el) => el.getAttribute("data-branch-logo") !== null);
         assert.match(image?.getAttribute("href") ?? "", /^blob:logo-/, type);
       }
-      await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
-      assert.deepEqual(issueBodies, [{ documentId: "doc-0" }]);
-      assert.equal(printedSheets.length, 1);
+      if (transport) {
+        assert.deepEqual(issueBodies, [{ documentId: "doc-2" }, { documentId: "doc-1" }, { documentId: "doc-0" }]);
+        assert.equal(printedSheets.length, 3);
+      } else {
+        await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
+        assert.deepEqual(issueBodies, [{ documentId: "doc-0" }]);
+        assert.equal(printedSheets.length, 1);
+      }
       assert.equal(timeline.includes(`GET /branches/${BRANCH}/logo`), false);
       assert.equal(timeline.some((entry) => entry.startsWith("GET /attachments/")), false);
     } finally {
@@ -726,8 +767,14 @@ test("T-LOGO-AVISO: falha no logo guardado avisa e permite imprimir os dois term
     const view = await mount(printView(type));
     try {
       await settle();
-      assert.match(text(view.container), /Não foi possível carregar o logo guardado/);
-      await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
+      if (type === "TRANSPORT_AUTHORIZATION") {
+        assert.equal(timeline.some((entry) => entry.startsWith(`GET /branches/${BRANCH}/logo`)), false);
+        await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
+        assert.match(text(view.container), /Não foi possível carregar o logo guardado/);
+      } else {
+        assert.match(text(view.container), /Não foi possível carregar o logo guardado/);
+        await press(byAria(view.container, `Imprimir ${label}`), "Imprimir");
+      }
       assert.equal(printedSheets.length, 1);
     } finally {
       await view.unmount();
@@ -745,11 +792,216 @@ test("T-JUNTA-03: retrato antigo sem campo conserva o logo da filial e retrato n
       const view = await mount(printView(type));
       try {
         await settle();
+        if (type === "TRANSPORT_AUTHORIZATION") {
+          await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
+          assert.equal(printedSheets.length, 1);
+        }
         assert.equal(timeline.includes(`GET /branches/${BRANCH}/logo`), !frozen, type);
         assert.equal(timeline.some((entry) => entry.startsWith("GET /attachments/")), false);
       } finally {
         await view.unmount();
       }
     }
+  }
+});
+
+
+test("T-12D-02 transporte seleciona emissão e imprime a versão retornada", async () => {
+  decodeGate = null;
+  const older = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-antigo", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  const newer = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-novo", "NOV2A00", "2026-12-20T15:00:00.000Z");
+  const returned = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-antigo", "RET1D00", "2026-12-21T15:00:00.000Z");
+  installFetch({ document: [200], print: [201], list: [200], issued: [older, newer], reprint: returned });
+  const view = await mount(printView());
+  await settle();
+  const [select] = all(view.container, (el) => el.localName === "select");
+  await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value: "doc-antigo" } }));
+  await settle();
+  await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
+  assert.deepEqual(issueBodies, [{ documentId: "doc-antigo" }]);
+  assert.match(printedSheets[0], /RET1D00/);
+  assert.equal(timeline.includes(`POST ${BASE}/transport-authorization/prints`), false);
+  await view.unmount();
+});
+
+test("T-12D-03 transporte recusa resposta ilegível ou identificador divergente", async () => {
+  decodeGate = null;
+  const existing = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-1", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  for (const extra of [{ invalidIssue: true }, { issueStatus: 200 }, { reprint: issuedDocument("TRANSPORT_AUTHORIZATION", "outro", "ERR1D00", "2026-12-20T15:00:00.000Z") }]) {
+    installFetch({ document: [200], print: [201], list: [200], issued: [existing], ...extra });
+    const view = await mount(printView());
+    await settle();
+    await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
+    assert.deepEqual(issueBodies, [{ documentId: "doc-1" }]);
+    assert.equal(printedSheets.length, 0);
+    assert.equal(timeline.includes(`POST ${BASE}/transport-authorization/prints`), false);
+    await view.unmount();
+  }
+});
+
+
+test("T-12D-03 resposta perdida relê emissão de transporte antes de repetir", async () => {
+  decodeGate = null;
+  installFetch({ document: [200], print: [201], list: [200], issue: ["network-saved", 201] });
+  const view = await mount(printView());
+  await settle();
+  await press(byAria(view.container, "Emitir e imprimir autorização de transporte"), "Emitir");
+  assert.equal(printedSheets.length, 0);
+  await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir");
+  assert.equal(typeof (issueBodies[1] as { documentId?: string }).documentId, "string");
+  assert.equal(timeline.includes(`POST ${BASE}/transport-authorization/prints`), false);
+  await view.unmount();
+});
+
+test("CA-2812-M02-12D release sem chave de tela registra e imprime pela via legada", async () => {
+  seed(["impound:read", "release:process", "parties:screen_authorized_transporters"]);
+  decodeGate = null;
+  const saved = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-guardado", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  installFetch({ document: [200], print: [201], list: [200], issued: [saved], issue: [403] });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    await press(byAria(view.container, "Emitir autorização de transporte"), "Emitir autorização de transporte");
+    const button = byAria(view.container, "Imprimir autorização de transporte");
+    await press(button, "Imprimir autorização de transporte");
+
+    assert.equal(printedSheets.length, 1, "o perfil histórico ainda imprime");
+    assert.doesNotMatch(printedSheets[0], /ANT1G00/);
+    await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir outra vez pela via legada");
+    assert.equal(printedSheets.length, 2);
+    assert.equal(printedSheets[1], printedSheets[0]);
+    assert.deepEqual(timeline.filter((entry) => entry.includes("/transport-authorization") || entry.includes(DOCUMENTS)), [
+      `GET ${BASE}/transport-authorization`,
+      `POST ${BASE}/transport-authorization/prints`,
+      `POST ${BASE}/transport-authorization/prints`,
+    ]);
+    assert.equal(byAria(view.container, "Emitir de novo autorização de transporte"), undefined);
+    assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
+    assert.equal(all(view.container, (el) => el.localName === "select").length, 0);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com a sessão mínima e reimprime com o DTO real", async () => {
+  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
+  decodeGate = null;
+  const server: Server = { document: [200], print: [201], list: [200] };
+  installFetch(server);
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    await press(byAria(view.container, "Emitir autorização de transporte"), "Abrir autorização de transporte");
+    await press(byAria(view.container, "Emitir e imprimir autorização de transporte"), "Primeira emissão");
+
+    assert.equal(printedSheets.length, 1, transportRejections.join(", "));
+    assert.deepEqual(issueBodies, [{}]);
+    assert.match(printedSheets[0], /NOV1A00/);
+    const [saved] = server.issued ?? [];
+    assert.ok(saved);
+    assert.deepEqual(toImpoundDocumentListDto([saved]).items, [{
+      documentId: saved.documentId, processId: PID, documentType: "TRANSPORT_AUTHORIZATION",
+      documentTypeLabel: "Autorização de Transporte", title: saved.title, version: 1,
+      issuedAt: saved.issuedAt.toISOString(), payload: null,
+    }]);
+
+    await press(byAria(view.container, "Fechar documento"), "Fechar após emitir");
+    server.transportRejection = "transporter_not_authorized";
+    server.payload = {
+      ...FIX.casos.exemplo.payload,
+      process: { ...(FIX.casos.exemplo.payload.process as Record<string, unknown>), vehiclePlate: "ATU1A00" },
+    };
+    await press(byAria(view.container, "Emitir autorização de transporte"), "Reabrir autorização de transporte");
+    const reprint = byAria(view.container, "Imprimir autorização de transporte");
+    assert.ok(reprint && !isDisabled(reprint), text(view.container));
+    assert.equal(sheets(view.container).length, 0, "o histórico traz só metadados");
+    await press(reprint, "Reimprimir a emissão guardada");
+
+    assert.equal(printedSheets.length, 2);
+    assert.match(printedSheets[1], /NOV1A00/);
+    assert.doesNotMatch(printedSheets[1], /ATU1A00/);
+    assert.deepEqual(issueBodies, [{}, { documentId: saved.documentId }]);
+    assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
+    assert.deepEqual(timeline.filter((entry) => entry.includes("/transport-authorization") || entry.includes(DOCUMENTS)), [
+      `GET ${DOCUMENTS}`,
+      `GET ${BASE}/transport-authorization`,
+      PRINT_PATH,
+      `GET ${DOCUMENTS}`,
+      PRINT_PATH,
+    ]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-12D-01 mostra a recusa do serviço e mantém a reimpressão por ID", async () => {
+  decodeGate = null;
+  const existing = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-guardado", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  for (const [reason, notice] of [
+    ["transporter_not_authorized", /Nenhum transportador autorizado ativo/],
+    ["transporter_choice_required", /Há mais de um transportador autorizado ativo/],
+  ] as const) {
+    seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
+    const server: Server = { document: [200], print: [201], list: [200], transportRejection: reason };
+    installFetch(server);
+    const view = await mount(panelView());
+    try {
+      await openPanel(view);
+      await press(byAria(view.container, "Emitir autorização de transporte"), "Abrir sem emissão anterior");
+      await press(byAria(view.container, "Emitir e imprimir autorização de transporte"), "Pedir primeira emissão");
+      assert.deepEqual(issueBodies, [{}]);
+      assert.deepEqual(transportRejections, [`422 ${reason}`]);
+      assert.match(text(view.container), notice);
+      assert.equal(printedSheets.length, 0);
+      assert.equal(server.issued, undefined);
+
+      await press(byAria(view.container, "Fechar documento"), "Fechar documento");
+      server.issued = [existing];
+      await press(byAria(view.container, "Emitir autorização de transporte"), "Abrir com emissão anterior");
+      await press(byAria(view.container, "Imprimir autorização de transporte"), "Reimprimir");
+      assert.deepEqual(issueBodies, [{}, { documentId: existing.documentId }]);
+      assert.equal(printedSheets.length, 1);
+      assert.match(printedSheets[0], /ANT1G00/);
+      assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
+      assert.equal(timeline.includes(`POST ${BASE}/transport-authorization/prints`), false);
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
+test("T-12D-01 emitir de novo envia corpo vazio com a sessão mínima", async () => {
+  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
+  decodeGate = null;
+  const existing = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-guardado", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  installFetch({ document: [200], print: [201], list: [200], issued: [existing] });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    await press(byAria(view.container, "Emitir autorização de transporte"), "Abrir autorização");
+    await press(byAria(view.container, "Emitir de novo autorização de transporte"), "Emitir de novo");
+    assert.equal(printedSheets.length, 1, transportRejections.join(", "));
+    assert.deepEqual(issueBodies, [{}]);
+    assert.match(printedSheets[0], /NOV1A00/);
+    assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("CA-2812-M02-12D chave de tela sem release não mostra ação de transporte", async () => {
+  seed(["impound:read", "screen:patios:termos:imprimir"]);
+  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    assert.equal(byAria(view.container, "Emitir autorização de transporte"), undefined);
+    const [row] = all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+    await press(row, "registro antigo de transporte");
+    assert.equal(buttonByText(view.container, "Imprimir de novo"), undefined);
+    assert.equal(printedSheets.length, 0);
+    assert.equal(timeline.some((entry) => entry.includes("/transport-authorization") || entry.includes(DOCUMENTS)), false);
+  } finally {
+    await view.unmount();
   }
 });

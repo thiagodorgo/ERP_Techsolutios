@@ -242,6 +242,7 @@ export type ApiReadOptions = {
 
 type RequestOptions = ApiReadOptions & {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  expectedStatus?: number;
   body?: unknown;
   token?: string;
   tenantId?: string;
@@ -272,6 +273,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     throw new ApiError(response.status, safeMessageFor(response.status));
   }
 
+  if (options.expectedStatus !== undefined && response.status !== options.expectedStatus) throw new ApiError(502, "Resposta inesperada do servidor.", undefined, "unexpected_status");
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
