@@ -192,6 +192,79 @@ test("07a partição fecha por tabela, estado e organização e agrega para M14"
   assert.equal(evaluateM09CutoverReadiness({ ...input, rehearsals: [input.rehearsals[0]!, { ...second, partitions: shifted }] }).status, "blocked");
 });
 
+test("G1 · A-10 atendimento fecha a partição conforme o estado", () => {
+  const { input, snapshot } = readinessFixture();
+  const table = "atendimento";
+  const cases = [
+    { label: "histórico ou trabalho preservado", counts: [1, 1, 0, 0, 0], completed: [], open: [] },
+    { label: "espera com aceite", counts: [1, 0, 1, 0, 0], completed: [], open: [] },
+    { label: "preservado mais espera", counts: [2, 1, 1, 0, 0], completed: [], open: [] },
+    { label: "somente estrutura", counts: [1, 0, 0, 1, 0], completed: ["completed_attendance_without_history"], open: [] },
+    { label: "preservado mais estrutura", counts: [2, 1, 0, 1, 0], completed: ["completed_attendance_without_history"], open: [] },
+    { label: "efeito vivo preservado", counts: [1, 1, 0, 0, 1], completed: ["partition_invalid"], open: [] },
+    { label: "mais efeitos vivos que preservados", counts: [1, 1, 0, 0, 2], completed: ["partition_invalid"], open: ["partition_invalid"] },
+    { label: "faltam destinos", counts: [2, 1, 0, 0, 0], completed: ["partition_invalid"], open: ["partition_invalid"] },
+    { label: "sobram destinos", counts: [1, 1, 1, 0, 0], completed: ["partition_invalid"], open: ["partition_invalid"] },
+    { label: "contador desconhecido", counts: [1, 1, 0, 0, 0], extra: { unclassified: 1 },
+      completed: ["partition_invalid"], open: ["partition_invalid"] },
+    { label: "partição vazia", counts: [0, 0, 0, 0, 0], completed: [], open: [] },
+  ] as const;
+
+  for (const scenario of cases) {
+    const [read, preserved, held, structureOnly, live] = scenario.counts;
+    const sourceKeys = Array.from({ length: Math.max(read, preserved + held + structureOnly) },
+      (_, index) => `synthetic-source-${index}`);
+    const reconciliation = reconcileLegacySnapshot({
+      ...snapshot,
+      tables: snapshot.tables.map((row) => row.sourceTable === table ? {
+        ...row,
+        sourceKeys: sourceKeys.slice(0, read),
+        preservedKeys: sourceKeys.slice(0, preserved),
+        heldKeys: sourceKeys.slice(preserved, preserved + held),
+        structureOnlyKeys: sourceKeys.slice(preserved + held, preserved + held + structureOnly),
+      } : row),
+    });
+
+    for (const state of ["completed", "open"] as const) {
+      const rehearsals = input.rehearsals.map((receipt) => ({
+        ...receipt,
+        partitions: receipt.partitions.map((row) => row.table === table
+          ? { ...row, state, read, preserved, held, structureOnly, live, ...("extra" in scenario ? scenario.extra : {}) }
+          : row),
+      }));
+      const pending = Array.from({ length: held }, (_, index) => ({
+        key: ref(`held ${index}`), table, state, category: "other" as const,
+        acceptanceRef: ref("written approval"), disposition: "accepted" as const,
+      }));
+      const result = evaluateM09CutoverReadiness({ ...input, rehearsals, reconciliation, pending });
+      const expected = scenario[state];
+      const label = `${state}: ${scenario.label}`;
+      assert.equal(result.status, expected.length === 0 ? "ready" : "blocked", label);
+      for (const blocker of expected) assert.ok(result.blockerCodes.includes(blocker), label);
+
+      if (expected.some((blocker) => blocker === "completed_attendance_without_history")) {
+        const invalidRehearsals = rehearsals.map((receipt) => {
+          const attendance = receipt.partitions.find((row) => row.table === table)!;
+          return {
+            ...receipt,
+            partitions: [
+              { ...attendance, read: 1, preserved: 1, held: 0, structureOnly: 0 },
+              ...receipt.partitions.map((row) => row.table === "veiculos" ? { ...row, unexpected: 1 } : row),
+            ],
+          };
+        });
+        const invalidInput = { ...input, rehearsals: invalidRehearsals, reconciliation, pending };
+        const invalidResult = evaluateM09CutoverReadiness(invalidInput);
+        assert.ok(invalidResult.blockerCodes.includes("completed_attendance_without_history"), label);
+        assert.deepEqual(invalidResult, evaluateM09CutoverReadiness({
+          ...invalidInput,
+          rehearsals: invalidRehearsals.map((run) => ({ ...run, partitions: [...run.partitions].reverse() })),
+        }), label);
+      }
+    }
+  }
+});
+
 test("07a preserva bloqueios M14 de dinheiro, fiscal, mídia e dado sem destino", () => {
   const { input, snapshot } = readinessFixture();
   const amounts = { calculatedCents: "0", chargedCents: "0", paidCents: "0", refundedCents: "0", netCents: "0", balanceCents: "0" };

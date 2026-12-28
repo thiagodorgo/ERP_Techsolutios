@@ -101,12 +101,18 @@ export type M09CutoverReadinessInput = Readonly<{
   pending: readonly PendingRecord[];
 }>;
 
+const PARTITION_FIELDS = new Set<keyof Partition>([
+  "organizationRef", "table", "state", "read", "preserved", "held", "structureOnly", "unexpected", "live",
+]);
+
+type PartitionBlocker = "partition_invalid" | "completed_attendance_without_history";
+
 type BlockerCode =
   | "identity_invalid"
   | "traceability_set_invalid"
   | "traceability_evidence_invalid"
   | "rehearsals_inconsistent"
-  | "partition_invalid"
+  | PartitionBlocker
   | "reconciliation_invalid"
   | "sample_chains_invalid"
   | "end_to_end_invalid"
@@ -174,19 +180,28 @@ function partitionKey(table: string, state: string) {
   return encode([table, state]);
 }
 
-function checkPartitions(rows: readonly Partition[], organizationRef: string): string[] | undefined {
+function checkPartitions(rows: readonly Partition[], organizationRef: string): string[] | PartitionBlocker {
   const keys = new Set<string>();
   const tables = new Set<string>();
-  for (const { table, state, organizationRef: ref, read, preserved, held, structureOnly, unexpected, live } of rows) {
+  let failure: PartitionBlocker | undefined;
+  for (const row of rows) {
+    const { table, state, organizationRef: ref, read, preserved, held, structureOnly, unexpected, live } = row;
     const key = partitionKey(table, state);
-    const destinations = preserved + held + structureOnly;
-    if (keys.has(key) || !REHEARSAL_TABLES.has(table) || !isCode(state) || ref !== organizationRef ||
+    const completedAttendance = table === "atendimento" && state === "completed";
+    if (Object.keys(row).some((field) => !PARTITION_FIELDS.has(field as keyof Partition)) ||
+        !REHEARSAL_TABLES.has(table) || !isCode(state) || ref !== organizationRef ||
         ![read, preserved, held, structureOnly, live].every(isCount) || unexpected !== 0 ||
-        read !== destinations || live > preserved || (table === "atendimento_seguradora" && live !== 0)) return;
+        read !== preserved + held + structureOnly || live > preserved ||
+        ((completedAttendance || table === "atendimento_seguradora") && live !== 0)) {
+      failure ??= "partition_invalid";
+    } else if (completedAttendance && read !== preserved + held) {
+      failure = "completed_attendance_without_history";
+    }
     keys.add(key);
     tables.add(table);
   }
-  if (tables.size !== REHEARSAL_TABLES.size) return;
+  if (failure) return failure;
+  if (keys.size !== rows.length || tables.size !== REHEARSAL_TABLES.size) return "partition_invalid";
   return sortedTuples(rows.map(({ table, state, read, preserved, held, structureOnly, live }) =>
     [table, state, read, preserved, held, structureOnly, live]));
 }
@@ -194,7 +209,8 @@ function checkPartitions(rows: readonly Partition[], organizationRef: string): s
 function checkRehearsals(input: M09CutoverReadinessInput, identity: readonly string[] | undefined, blockers: BlockerCode[]) {
   const { rehearsals } = input;
   const partitions = rehearsals.map((receipt) => checkPartitions(receipt.partitions, input.identity.organizationRef));
-  if (partitions.some((rows) => !rows)) blockers.push("partition_invalid");
+  if (partitions.some((rows) => !Array.isArray(rows))) blockers.push("partition_invalid");
+  if (partitions.includes("completed_attendance_without_history")) blockers.push("completed_attendance_without_history");
   const consistent = rehearsals.length === 2 &&
     new Set(rehearsals.map(({ executionRef }) => executionRef)).size === 2 &&
     new Set(rehearsals.map(({ batchId }) => batchId)).size === 2 &&
@@ -202,7 +218,7 @@ function checkRehearsals(input: M09CutoverReadinessInput, identity: readonly str
       isDigest(receipt.executionRef) && isBatchId(receipt.batchId) &&
       encode(identityMaterial(receipt.identity) ?? []) === encode(identity) &&
       isDigest(receipt.outcomeSha256) && receipt.outcomeSha256 === rehearsals[0].outcomeSha256) &&
-    partitions.every((rows) => rows && encode(rows) === encode(partitions[0]!));
+    partitions.every((rows) => Array.isArray(rows) && encode(rows) === encode(partitions[0]));
   if (!consistent) blockers.push("rehearsals_inconsistent");
   return { consistent, material: consistent ? [rehearsals[0].outcomeSha256, partitions[0]] : undefined };
 }
