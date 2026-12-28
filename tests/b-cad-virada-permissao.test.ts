@@ -15,6 +15,24 @@ const userId = "247b8786-ed50-4857-b6b7-191e91a6959c";
 const platformKey = "platform:legacy-import:run";
 const organizationKey = "legacy_import:run";
 
+const validBody = { targetYardLegacyId: " ００７ ", dryRun: false, tables: ["patios"] };
+const expectedBody = { ...validBody, targetYardLegacyId: "7" };
+const invalidBodies: readonly [string, unknown, string][] = [
+  ["corpo não é objeto", [], "legacy_import_run_body_invalid"],
+  ["alvo ausente", { dryRun: false }, "legacy_import_yard_target_invalid"],
+  ["alvo inválido", { ...validBody, targetYardLegacyId: "7.0" }, "legacy_import_yard_target_invalid"],
+  ["número que perde precisão", { ...validBody, targetYardLegacyId: Number.MAX_SAFE_INTEGER + 1 }, "legacy_import_yard_target_invalid"],
+  ["dryRun não é booleano", { ...validBody, dryRun: "false" }, "legacy_import_dry_run_invalid"],
+  ["dryRun ausente", { targetYardLegacyId: 7 }, "legacy_import_dry_run_invalid"],
+  ["tabelas repetidas", { ...validBody, tables: ["patios", "patios"] }, "legacy_import_tables_invalid"],
+  ["tabelas com tipo inválido", { ...validBody, tables: [7] }, "legacy_import_tables_invalid"],
+  ...["tenantId", "actorUserId", "rows", "manifest", "sourceOrganizationMap", "path"].map(
+    (field): [string, unknown, string] => [
+      `campo fora do contrato: ${field}`, { ...validBody, [field]: "entrada" }, "legacy_import_run_body_invalid",
+    ],
+  ),
+];
+
 const cases: readonly {
   name: string;
   roles: readonly Role[];
@@ -22,6 +40,9 @@ const cases: readonly {
   status: number;
   authenticated?: boolean;
   tenantId?: string;
+  requestBody?: unknown;
+  expectedBody?: unknown;
+  reason?: string;
 }[] = [
   { name: "administrador da plataforma com a chave de plataforma", roles: ["platform_admin"], permissions: [platformKey], status: 200 },
   { name: "sessão do plano de controle da plataforma", roles: ["platform_admin"], permissions: [platformKey], status: 200, tenantId: "platform" },
@@ -32,18 +53,27 @@ const cases: readonly {
   { name: "gestor com a chave organizacional, sem o papel exigido", roles: ["manager"], permissions: [organizationKey], status: 403 },
   { name: "ator sem papéis com as duas chaves", roles: [], permissions: [platformKey, organizationKey], status: 403 },
   { name: "os dois papéis com apenas a chave organizacional", roles: ["platform_admin", "tenant_admin"], permissions: [organizationKey], status: 200 },
-  { name: "cabeçalhos de organização e papel sem sessão autenticada", roles: ["tenant_admin"], permissions: [organizationKey], status: 403, authenticated: false },
+  { name: "cabeçalhos de organização e papel sem sessão autenticada", roles: ["tenant_admin"], permissions: [organizationKey], status: 403, authenticated: false, requestBody: { dryRun: false } },
+  {
+    name: "prévia sem tabelas e identificador textual acima da precisão numérica",
+    roles: ["tenant_admin"], permissions: [organizationKey], status: 200,
+    requestBody: { targetYardLegacyId: "9007199254740993", dryRun: true },
+    expectedBody: { targetYardLegacyId: "9007199254740993", dryRun: true },
+  },
+  ...invalidBodies.map(([name, requestBody, reason]) => ({
+    name, requestBody, reason, roles: ["tenant_admin"] as const, permissions: [organizationKey] as const, status: 400,
+  })),
 ];
 
 for (const scenario of cases) {
   test(`T-20 HTTP: ${scenario.name}`, async (t) => {
     const tenantId = scenario.tenantId ?? sessionTenantId;
-    const calls: { tenantId: string; userId: string }[] = [];
+    const calls: { tenantId: string; userId: string; body: unknown }[] = [];
     const authorizationLookups: { tenantId: string; userId: string }[] = [];
     const app = express();
     app.use(express.json());
-    const router = createLegacyImportRunRouter((actor, _body, response) => {
-      calls.push({ tenantId: actor.tenantId, userId: actor.userId });
+    const router = createLegacyImportRunRouter((actor, body, response) => {
+      calls.push({ tenantId: actor.tenantId, userId: actor.userId, body });
       response.sendStatus(200);
     }, {
       resolveAuthorization: async (input) => {
@@ -80,14 +110,18 @@ for (const scenario of cases) {
     const response = await fetch(`http://127.0.0.1:${port}/api/v1/legacy-import/run`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ tenantId: "identificador-da-entrada" }),
+      body: JSON.stringify(scenario.requestBody ?? validBody),
     });
-    await response.text();
+    const responseText = await response.text();
 
     assert.deepEqual(
       { status: response.status, calls },
-      { status: scenario.status, calls: scenario.status === 200 ? [{ tenantId, userId }] : [] },
+      {
+        status: scenario.status,
+        calls: scenario.status === 200 ? [{ tenantId, userId, body: scenario.expectedBody ?? expectedBody }] : [],
+      },
     );
+    if (scenario.reason) assert.equal(JSON.parse(responseText).error.reason, scenario.reason);
     assert.deepEqual(
       authorizationLookups,
       scenario.authenticated !== false && tenantId !== "platform" ? [{ tenantId, userId }] : [],

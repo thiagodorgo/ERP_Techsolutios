@@ -9,10 +9,11 @@ import { requirePermission, requireRole, requireTenantContext } from "../core-sa
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { parseLegacyImportRunInput, type LegacyImportRunInput } from "./legacy-import-run-input.js";
 
 type LegacyImportRunOperation = (
   actor: AuthenticatedActor,
-  body: unknown,
+  body: LegacyImportRunInput,
   response: Response,
 ) => void | Promise<void>;
 
@@ -64,7 +65,9 @@ export function createLegacyImportRunRouter(
     }),
     requireLegacyImportRun,
     handleAsyncRoute(async (request, response) => {
-      await run(requireTenantContext(request), request.body, response);
+      const actor = requireTenantContext(request);
+      const input = parseLegacyImportRunInput(request.body);
+      await run(actor, input, response);
     }),
   );
   return router;
