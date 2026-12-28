@@ -2785,7 +2785,7 @@ processo já publicadas (predicado canônico do módulo impound), resolvido ante
 
 ### Documentos fiscais — catálogo de acesso (B-LEG-M07-07p)
 
-A chave de tela `screen:finance.fiscalDocuments` identifica `/finance/documentos-fiscais` e depende de `fiscal_documents:read`. Esta fatia provisiona a chave e suas concessões, sem publicar rota fiscal. A fatia 07a deverá vincular, ao montar as rotas, `GET /api/v1/fiscal/documents`, `GET /api/v1/fiscal/documents/:id/print` e `GET /api/v1/fiscal/documents/report` à chave de tela. A organização será resolvida pelo ator autenticado.
+A chave de tela `screen:finance.fiscalDocuments` identifica `/finance/documentos-fiscais` e depende de `fiscal_documents:read`. As operações ligadas à tela são `GET /api/v1/fiscal/documents`, `GET /api/v1/fiscal/documents/:id/print` e `GET /api/v1/fiscal/documents/report`. Quem teve a tela negada pelo administrador, ou tem perfil do sistema antigo sem a chave, recebe 403 `screen_permission_required` nas três; nos demais perfis a tela decorre de `fiscal_documents:read`, como no menu. A lista pedida com `processId` alimenta o painel do processo e responde também pelas telas Processos, Detalhe do processo e Liberações. A organização é resolvida pelo ator autenticado.
 
 ### 4.0 Veículos a apresentar — portões das rotas (B-LEG-M05-08a)
 
@@ -3248,3 +3248,9 @@ Na edição financeira de abastecimento, a conta é conferida novamente na mesma
 ### Oficina de manutenção — `POST /api/v1/maintenance-orders/:maintenanceOrderId/workshop`
 
 Exige `maintenance_orders:update`, `maintenance_orders:workshop` e `screen:fleet.maintenance`. A chave de oficina nasce sem concessão por papel. O corpo é `{ "status": "confirmed" | "in_service" | "done" | "canceled" }`; a ordem inicia `scheduled`, e segue `scheduled → confirmed → in_service → done`, com cancelamento antes do término. Confirmar exige uma pessoa diferente de quem criou a ordem, data agendada, fornecedor cadastrado como oficina e alcance do ator sobre a viatura e o fornecedor. A confirmação pelo próprio autor retorna 403 com `self_workshop_confirmation`; organização ou pátio inacessível retorna 404. A resposta é `{ data: ordem }`, com `workshopStatus`, `vehicleStoppedAt` e `vehicleRestoredAt`. A parada decorre da manutenção confirmada ou em execução, e a disponibilidade permanece bloqueada enquanto houver outra manutenção ativa. Transição inválida retorna 422; conflito de viatura ou estado concorrente retorna 409, sem mudança na ordem. O despacho não pode usar viatura parada. A interface de agendamento e a autorização da chave na guarda T13 não fazem parte desta entrega.
+
+### Relatório e impressão de documentos fiscais
+
+`GET /api/v1/fiscal/documents/report` exige `fiscal_documents:read`, `screen:finance.fiscalDocuments`, `reports:read`, `reports:money:read` e `reports:export`. Aceita os filtros da listagem e devolve `data` com `filters`, `generated_at`, `items`, `total_items` e `total_amount_cents`; cada item tem `amount_cents`. O relatório usa os documentos no alcance do usuário, sem paginação, até 100 itens. Acima desse limite responde 422 `report_limit_exceeded`, sem truncamento silencioso.
+
+`GET /api/v1/fiscal/documents/:id/print` exige `fiscal_documents:read` e `screen:finance.fiscalDocuments`; devolve o PDF verificado de documento confirmado ou cancelado. Documento inexistente ou fora da organização ou pátio acessível responde 404; outros estados respondem 409. As respostas de relatório e impressão não são armazenadas em cache.
