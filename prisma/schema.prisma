@@ -11,6 +11,7 @@ model Tenant {
   financial_title_classification_actions FinancialTitleClassificationAction[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   provider_connections ProviderConnection[]
+  yard_provider_assignments YardProviderAssignment[]
   auction_same_person_exceptions AuctionSamePersonException[]
   id                                        String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   legal_party_id                            String?                               @db.Uuid
@@ -4910,6 +4911,7 @@ model MobileEvidence {
 // `capacity_hint` é advisory — a capacidade REAL é COUNT(spots). Enums validados na APP (sem CHECK de enum
 // no banco). tenant_id 1º em todo índice; RLS ENABLE+FORCE+policy na migração.
 model Yard {
+  provider_assignments YardProviderAssignment[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   fiscal_charge_service_links FiscalChargeServiceLink[]
   id                   String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -9532,11 +9534,32 @@ model ProviderConnection {
   retired_at DateTime? @db.Timestamptz(6)
   updated_at DateTime @default(now()) @db.Timestamptz(6)
   credentials ProviderConnectionCredential[]
+  yard_assignments YardProviderAssignment[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, id, kind])
   @@unique([tenant_id, id, kind, environment])
   @@map("provider_connections")
+}
+
+model YardProviderAssignment {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id String @db.Uuid
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  yard_id String @db.Uuid
+  yard Yard @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "yard_provider_assignments_yard_fkey")
+  kind String
+  environment String
+  connection_id String @db.Uuid
+  connection ProviderConnection @relation(fields: [tenant_id, connection_id, kind, environment], references: [tenant_id, id, kind, environment], onDelete: Restrict, onUpdate: NoAction, map: "yard_provider_assignments_connection_fkey")
+  assigned_by String @db.Uuid
+  assigned_at DateTime @default(now()) @db.Timestamptz(6)
+  ended_by String? @db.Uuid
+  ended_at DateTime? @db.Timestamptz(6)
+  reason String?
+
+  // A unicidade parcial das atribuições vivas é mantida pela migração SQL.
+  @@map("yard_provider_assignments")
 }
 
 model ProviderConnectionCredential {
