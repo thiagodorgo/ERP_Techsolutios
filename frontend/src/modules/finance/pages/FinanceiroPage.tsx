@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { Modal } from "../../../components/ui";
+import { Alert, Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
@@ -25,7 +25,7 @@ import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 import { useFinancialTitles, useTitleClassificationOptions } from "../titles/useFinancialTitles";
 import { canOpenFinanceStatement, financeReadAccess } from "./financeiro.access";
-import { classificationKind, entriesFiltersFor, financeStateSearch, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
+import { classificationKind, entriesFiltersFor, financeStateSearch, focusedStatementEntryId, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
 import { AGGREGATE_KEYS, FinanceiroViewA, type FinanceiroEntryMessage, type FinanceiroViewModel } from "./views/FinanceiroViewA";
 import { FinanceiroViewB } from "./views/FinanceiroViewB";
 import { FinanceiroViewC } from "./views/FinanceiroViewC";
@@ -122,7 +122,12 @@ export function FinanceiroPage() {
     ? accounts.items.some((account) => account.id === effectiveAccountId)
     : !accounts.loading && accounts.items.length === 0);
   const filters = useMemo(() => entriesFiltersFor(viewState), [viewState]);
-  const entries = useFinancialEntries(filters, { enabled: access.readEntries && accountScopedReady && (viewState.tab !== "ext" || canOpenStatement) });
+  const focusEntryId = canOpenStatement ? focusedStatementEntryId(state, location.search) : null;
+  const entries = useFinancialEntries(filters, {
+    enabled: access.readEntries && accountScopedReady && (viewState.tab !== "ext" || canOpenStatement),
+    focusId: focusEntryId,
+  });
+  const entryFocus = !entries.loading && focusEntryId && entries.focus?.id === focusEntryId ? entries.focus : null;
   const { policy, refresh: refreshPolicy } = useReconciliationPolicy({ enabled: access.readEntries });
 
   useEffect(() => {
@@ -406,6 +411,7 @@ export function FinanceiroPage() {
       loadMore: payables.loadMore,
     },
     entries: { items: entries.items, loading: entries.loading, failed: !entries.loading && entries.source === "fallback", total: entries.pagination.total },
+    focusedEntryId: entryFocus?.status === "found" ? entryFocus.id : null,
     aggregates: { ...situationAggregates.data, ...accountAggregates.data, ...focusedAggregates.data, ...routineAggregates.data },
     policy,
     access,
@@ -437,6 +443,19 @@ export function FinanceiroPage() {
   const receivable = payTitle?.direction !== "payable";
   return (
     <>
+      {entryFocus?.status === "missing" ? (
+        <div role="status">
+          <Alert tone="warning" title="Lançamento da quitação não encontrado neste extrato">
+            Os demais lançamentos da conta continuam disponíveis para o dia selecionado.
+          </Alert>
+        </div>
+      ) : entryFocus?.status === "failed" ? (
+        <div role="alert">
+          <Alert tone="warning" title="Não foi possível localizar o lançamento da quitação">
+            <button type="button" className="ui-button ui-button--secondary ui-button--sm" onClick={() => void refreshEntries()}>Tentar novamente</button>
+          </Alert>
+        </div>
+      ) : null}
       {appearance === "B" ? <FinanceiroViewB {...model} /> : appearance === "C" ? <FinanceiroViewC {...model} /> : <FinanceiroViewA {...model} />}
 
       {expensesOpen && canOpenExpenses ? (

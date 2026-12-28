@@ -1,3 +1,4 @@
+import { SAO_PAULO_TIME_ZONE, saoPauloDay } from "../../../lib/sao-paulo-day";
 import { isAutomaticallyManagedReleaseRequirement } from "../../../../../src/modules/release/release-document-requirements";
 
 import type { ChargeStatementView } from "../charges/charges.types";
@@ -559,16 +560,11 @@ export function adaptSettleResult(response: unknown): SettleResult {
     titleId: readString(settlement, ["titleId", "title_id"]) ?? null,
     settlementId: readString(settlement, ["id"]) ?? null, // RECEIPT_OF_THIS_ACT
     accountId: readString(settlement, ["accountId"]) ?? null,
-    paidOn: businessDay(readString(settlement, ["paidAt"])),
+    entryId: readString(settlement, ["entryId"]) ?? null,
+    paidOn: saoPauloDay(readString(settlement, ["paidAt"])),
     amount: amount ?? null,
     replayed: record.replayed === true,
   };
-}
-
-/** O dia civil do instante no fuso do negócio ("2026-12-22"), o mesmo que o servidor usa. */
-function businessDay(instant: string | undefined): string | null {
-  const date = new Date(instant ?? "");
-  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat("en-CA", { timeZone: RECEIPT_DEFAULT_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
 
 /** O livro do processo soma mais do que entrou neste ato: houve pagamento antes, e ele tem rótulo próprio. */
@@ -1122,7 +1118,7 @@ const RECEIPT_METHOD_LABELS: Readonly<Record<string, string>> = {
 export const receiptMethodLabel = (method: string): string => (Object.hasOwn(RECEIPT_METHOD_LABELS, method) ? RECEIPT_METHOD_LABELS[method] : "Outro meio");
 
 // O recibo sai sempre no fuso do pátio, nunca no do navegador: reimpresso em outro lugar, o dia é o mesmo.
-export const RECEIPT_DEFAULT_TIMEZONE = "America/Sao_Paulo";
+export const RECEIPT_DEFAULT_TIMEZONE = SAO_PAULO_TIME_ZONE;
 export function formatReceiptInstant(value: string, timezone: string | null, withTime = false): string {
   const options: Intl.DateTimeFormatOptions = {
     day: "2-digit",

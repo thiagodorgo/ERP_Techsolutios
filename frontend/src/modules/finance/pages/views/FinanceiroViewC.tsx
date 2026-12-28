@@ -387,7 +387,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       </PagedRows>
     );
 
-  const entriesPanel = (rows: readonly FinancialEntry[]) => <EntriesTable rows={rows} accountName={accountName} openKey={openEntryId} onToggle={(id) => { const entry = rows.find((row) => row.id === id); if (entry) toggleEntry(entry); }} renderDetail={renderEntry} />;
+  const entriesPanel = (rows: readonly FinancialEntry[]) => <EntriesTable rows={rows} focusedEntryId={model.focusedEntryId} accountName={accountName} openKey={openEntryId} onToggle={(id) => { const entry = rows.find((row) => row.id === id); if (entry) toggleEntry(entry); }} renderDetail={renderEntry} />;
   const entriesBody = model.entries.loading ? (
     <div aria-busy="true" aria-label="Carregando extrato">
       <span className="pat-skel" style={{ display: "block", height: 120, margin: 18 }} />
@@ -402,7 +402,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       detail={model.entries.total > model.entries.items.length ? "Há mais lançamentos no servidor; carregue a próxima página antes de concluir." : step === "ressalvas" ? "Nenhum lançamento foi conciliado com esta ressalva." : "A página carregada não tem pendências."}
     />
   ) : (
-    <PagedRows rows={queue} resetKey={`${step}|${state.target}|${accountId}|${search}`} onPageChange={closeRows} rangeLabel={(start, end, total) => `${start}–${end} de ${total} lançamentos${model.entries.total > model.entries.items.length ? ` carregados · ${model.entries.total} no servidor` : ""}`}>
+    <PagedRows rows={queue} resetKey={`${step}|${state.target}|${accountId}|${model.focusedEntryId}|${search}`} onPageChange={closeRows} rangeLabel={(start, end, total) => `${start}–${end} de ${total} lançamentos${model.entries.total > model.entries.items.length ? ` carregados · ${model.entries.total} no servidor` : ""}`}>
       {(rows) =>
         step === "conciliar" ? (
           <>

@@ -46,7 +46,7 @@ export function QuitacaoPanel({
   // B-LEG-M04-10 — o recebimento que a quitação criou, aberto no Financeiro já reduzido a ele. Só existe com o id do
   // recebimento (a conciliação não cria) E com a leitura do destino; o predicado é o mesmo da rota e da aba.
   const receiptHref = settleResult && canViewReceipt ? titleFocusHref(settleResult.titleId) : null;
-  const statementHref = settleResult && canOpenStatement ? accountDayHref(settleResult.accountId, settleResult.paidOn) : null;
+  const statementHref = settleResult && canOpenStatement ? accountDayHref(settleResult.accountId, settleResult.paidOn, settleResult.entryId) : null;
 
   return (
     <Card title="Quitação">

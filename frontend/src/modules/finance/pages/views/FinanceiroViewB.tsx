@@ -346,13 +346,14 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
       ) : (
         <PagedRows
           rows={visibleEntries}
-          resetKey={`${selected.id}|${model.state.tab}|${model.state.target}|${search}`}
+          resetKey={`${selected.id}|${model.state.tab}|${model.state.target}|${model.focusedEntryId}|${search}`}
           onPageChange={() => setOpenKey(null)}
           rangeLabel={(start, end, total) => `${start}–${end} de ${total} lançamentos${model.entries.total > model.entries.items.length ? ` carregados · ${model.entries.total} no servidor` : ""}`}
         >
           {(rows) => (
             <EntriesTable
               rows={rows}
+              focusedEntryId={model.focusedEntryId}
               accountName={() => selected.name}
               openKey={openKey}
               onToggle={toggle}

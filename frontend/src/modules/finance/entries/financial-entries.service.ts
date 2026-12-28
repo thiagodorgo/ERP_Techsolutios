@@ -1,5 +1,6 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { saoPauloDay, saoPauloDayBoundary } from "../../../lib/sao-paulo-day";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import {
   adaptEntriesAggregate,
   adaptFinancialEntriesResponse,
@@ -39,12 +40,10 @@ function filterQuery(filters: FinancialEntriesFilters, params: URLSearchParams):
   if (filters.to) params.set("to", filters.to);
 }
 
-/** A lista compara instantes: um dia sem hora valeria 00:00 no fuso universal, e o próprio dia ficaria de fora. O agregado recebe o dia puro. */
-const dayEdge = (day: string | null | undefined, time: string) => (day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? `${day}T${time}-03:00` : day);
-
 export function entriesListPath(filters: FinancialEntriesFilters): string {
   const params = new URLSearchParams();
-  filterQuery({ ...filters, from: dayEdge(filters.from, "00:00:00.000"), to: dayEdge(filters.to, "23:59:59.999") }, params);
+  // A lista compara instantes. O agregado recebe as datas civis diretamente.
+  filterQuery({ ...filters, from: saoPauloDayBoundary(filters.from, "start"), to: saoPauloDayBoundary(filters.to, "end") }, params);
   params.set("limit", String(ENTRIES_PAGE_LIMIT));
   return `/financial-entries?${params}`;
 }
@@ -75,6 +74,34 @@ export async function getFinancialEntry(context: FinanceApiContext, entryId: str
   const entry = adaptFinancialEntryResponse(await apiRequest<unknown>(`/financial-entries/${encodeURIComponent(entryId)}`, context));
   if (!entry) throw new Error("invalid_financial_entry_response");
   return entry;
+}
+
+type StatementEntries = FinancialEntriesData & {
+  readonly focus?: { readonly id: string; readonly status: "found" | "missing" | "failed" };
+};
+
+export async function listStatementEntries(
+  context: FinanceApiContext,
+  filters: FinancialEntriesFilters,
+  focusId: string | null,
+): Promise<StatementEntries> {
+  const data = await listFinancialEntries(context, filters);
+  if (!focusId || data.source !== "api") return data;
+
+  const matchesStatement = (entry: FinancialEntry) =>
+    entry.id === focusId && entry.active && entry.accountId === filters.accountId && saoPauloDay(entry.occurredAt) === filters.from;
+  try {
+    const focused = data.items.find(matchesStatement) ?? await getFinancialEntry(context, focusId);
+    if (!matchesStatement(focused)) return { ...data, focus: { id: focusId, status: "missing" } };
+    return {
+      ...data,
+      items: [focused, ...data.items.filter((entry) => entry.id !== focusId)],
+      focus: { id: focusId, status: "found" },
+    };
+  } catch (error) {
+    const status = error instanceof ApiError && error.status === 404 ? "missing" : "failed";
+    return { ...data, focus: { id: focusId, status } };
+  }
 }
 
 export async function reconcileFinancialEntry(context: FinanceApiContext, entryId: string, payload: ReconcilePayload): Promise<FinancialEntry> {

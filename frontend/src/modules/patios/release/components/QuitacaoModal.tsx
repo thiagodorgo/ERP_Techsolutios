@@ -252,7 +252,7 @@ export function QuitacaoModal({
       const currency = preview?.currency ?? "BRL";
       const method = methodOf(sent.payment_method);
       const receiptHref = canViewReceipt ? titleFocusHref(result.titleId) : null;
-      const statementHref = canOpenFinanceStatement(appearance, financeReadAccess(can)) ? accountDayHref(result.accountId, result.paidOn) : null;
+      const statementHref = canOpenFinanceStatement(appearance, financeReadAccess(can)) ? accountDayHref(result.accountId, result.paidOn, result.entryId) : null;
       return (
         <>
           <p className="quitacao__registrada" role="status">

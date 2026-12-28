@@ -70,6 +70,7 @@ const idle = async () => {
 };
 
 const PID = "550e8400-e29b-41d4-a716-446655440000";
+const ENTRY_ID = "550e8400-e29b-41d4-a716-446655440001";
 const PROCESS = { id: PID, vehiclePlate: "TST0A00", vehicleBrand: "Marca", vehicleModel: "Modelo", yardId: "yard-1" };
 const PERMISSIONS = ["impound:read", "charging:read", "charging:settle", "screen:impound_settlement"];
 const PREVIEW = {
@@ -79,7 +80,7 @@ const PREVIEW = {
 const SETTLED = {
   data: {
     settledTotal: "300.00", settledCount: 3, estornoCount: 0, chargeIds: ["c-1"], replayed: false,
-    settlement: { id: "s-1", titleId: "t-1", entryId: "e-1", accountId: "acc-1", paymentMethod: "pix", amount: "300.00", currency: "BRL", paidAt: "2026-12-22T13:05:00.000Z" },
+    settlement: { id: "s-1", titleId: "t-1", entryId: ENTRY_ID, accountId: "acc-1", paymentMethod: "pix", amount: "300.00", currency: "BRL", paidAt: "2026-12-22T13:05:00.000Z" },
   },
 };
 
@@ -94,6 +95,11 @@ let reads = 0;
 let calls: string[] = [];
 let entryQueries: URLSearchParams[] = [];
 let accountLocation: "first-page" | "later-page" | "missing" = "first-page";
+let entryLocation: "first-page" | "later-page" | "missing" | "other-day" = "first-page";
+const paymentEntry = () => ({
+  id: ENTRY_ID, accountId: ACCOUNT, direction: "in", amount: 300, currency: "BRL", paymentMethod: "pix",
+  occurredAt: "2026-12-23T02:59:59.999Z", competencia: "2026-12", description: "Pagamento do pátio", reconciled: false, active: true,
+});
 
 
 const RECEIPT = {
@@ -126,11 +132,15 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     queue = [ok({ data: PAYMENT_ACCOUNT })];
   } else if (path === "/financial-entries") {
     entryQueries.push(url.searchParams);
-    const items = url.searchParams.get("account_id") === ACCOUNT ? [{
-      id: "e-1", accountId: ACCOUNT, direction: "in", amount: 300, currency: "BRL", paymentMethod: "pix",
-      occurredAt: "2026-12-22T13:05:00.000Z", competencia: "2026-12", description: "Pagamento do pátio", reconciled: false, active: true,
-    }] : [];
-    queue = [ok({ items, pagination: { limit: 100, offset: 0, total: items.length } })];
+    const movements = entryLocation === "first-page" ? [paymentEntry()] : [
+      ...Array.from({ length: entryLocation === "later-page" ? 101 : 102 }, (_, index) => ({ ...paymentEntry(), id: `other-${index}`, description: "Outro movimento" })),
+      ...(entryLocation === "later-page" ? [paymentEntry()] : []),
+    ];
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const items = url.searchParams.get("account_id") === ACCOUNT ? movements.slice(offset, offset + 100) : [];
+    queue = [ok({ items, pagination: { limit: 100, offset, total: url.searchParams.get("account_id") === ACCOUNT ? movements.length : 0 } })];
+  } else if (path === "/financial-entries/" + ENTRY_ID && entryLocation !== "missing") {
+    queue = [ok({ data: entryLocation === "other-day" ? { ...paymentEntry(), occurredAt: "2026-12-23T13:05:00.000Z" } : paymentEntry() })];
   } else if (path === "/financial-titles" || path === "/financial-entries/aggregate") queue = [ok({ items: [] })];
   else queue = [{ status: 404, body: { error: { code: "NOT_FOUND", reason: "not_found" } } }];
   const reply = await (queue.length > 1 ? queue.shift() : queue[0]);
@@ -409,7 +419,8 @@ const READ_ENTRIES = "financial_entries:read";
 const READ_ACCOUNTS = "financial_accounts:read";
 const READ_TITLES = "financial_titles:read";
 const settledWith = (over: Record<string, unknown>) => ok({ data: { ...SETTLED.data, settlement: { ...SETTLED.data.settlement, titleId: TITLE, accountId: ACCOUNT, ...over } } });
-const EXTRATO = `/finance?aba=ext&conta=${ACCOUNT}&filtro=dia%3A2026-12-22`;
+const DAY_STATEMENT = `/finance?aba=ext&conta=${ACCOUNT}&filtro=dia%3A2026-12-22`;
+const EXTRATO = `${DAY_STATEMENT}&lancamento=${ENTRY_ID}`;
 
 /** Do cartão Quitação até a etapa final, pelo painel. */
 async function settleFromPanel(permissions: readonly string[], reply: Reply = settledWith({}), first: Reply = preview({ account: { id: ACCOUNT, name: "Conta do pátio" } }), options: { appearance?: "A" | "B" | "C"; accountLocation?: typeof accountLocation } = {}) {
@@ -496,6 +507,15 @@ test("T-B-07: sucesso usa settlement.id no GET detalhado e só oferece extrato d
     await view.unmount();
   });
 
+  await t.test("uma resposta antiga sem o ID mantém o link para o dia", async () => {
+    const view = await settleFromPanel(ALL, settledWith({ entryId: undefined }));
+    try {
+      assert.deepEqual(links(dialog(view.container)!, /Ver no extrato/).map((el) => el.getAttribute("href")), [DAY_STATEMENT]);
+    } finally {
+      await view.unmount();
+    }
+  });
+
   await t.test("o extrato aberto pelo atalho inclui o lançamento, do primeiro ao último instante do dia", () => {
     const query = new URL(entriesListPath(entriesFiltersFor(readFinanceState(EXTRATO.slice(EXTRATO.indexOf("?"))))), "http://x").searchParams;
     assert.equal(query.get("account_id"), ACCOUNT);
@@ -563,6 +583,7 @@ test("G-01: o extrato da janela e do cartão respeita a aparência do Financeiro
             await openFinance(href, (finance) => {
               const content = text(finance);
               assert.equal(!/Acesso não (permitido|autorizado)/.test(content), allowed, "acesso pelo endereço do extrato");
+            assert.ok(!calls.includes("GET /financial-entries/" + ENTRY_ID), "sem leitura pontual quando o acesso é vedado ou o lançamento já veio");
               if (allowed) {
                 assert.ok(elements(finance, (el) => el.getAttribute("data-aparencia") === appearance).length);
                 assert.ok(entryQueries.some((query) => query.get("account_id") === ACCOUNT));
@@ -596,6 +617,54 @@ test("Nota 1: B abre a conta do pagamento fora da primeira página e avisa se el
           }
         });
       } finally {
+        await view.unmount();
+      }
+    });
+  }
+});
+
+test("G-02: o extrato respeita o dia civil de São Paulo nos limites", async (t) => {
+  for (const [label, day, start, end] of [
+    ["dia comum", "2026-12-22", "2026-12-22T03:00:00.000Z", "2026-12-23T02:59:59.999Z"],
+    ["horário de verão", "2018-12-22", "2018-12-22T02:00:00.000Z", "2018-12-23T01:59:59.999Z"],
+    ["avanço à meia-noite", "2018-11-04", "2018-11-04T03:00:00.000Z", "2018-11-05T01:59:59.999Z"],
+    ["retorno à meia-noite", "2019-02-16", "2019-02-16T02:00:00.000Z", "2019-02-17T02:59:59.999Z"],
+  ]) {
+    await t.test(label, () => {
+      const query = new URL(entriesListPath({ from: day, to: day }), "http://x").searchParams;
+      const from = parseOptionalFilterDate(query.get("from"))!;
+      const to = parseOptionalFilterDate(query.get("to"))!;
+      const movements = [new Date(Date.parse(start) - 1), new Date(start), new Date(end), new Date(Date.parse(end) + 1)];
+      assert.deepEqual(movements.filter((movement) => movement >= from && movement <= to), movements.slice(1, 3));
+      assert.deepEqual([from.toISOString(), to.toISOString()], [start, end]);
+    });
+  }
+});
+
+test("N-01: o link destaca a quitação fora da primeira página e avisa quando não a encontra", async (t) => {
+  for (const [appearance, location] of [
+    ["A", "later-page"], ["B", "later-page"], ["C", "later-page"], ["A", "missing"], ["A", "other-day"],
+  ] as const) {
+    await t.test(`${appearance} · ${location}`, async () => {
+      const view = await settleFromPanel([...PERMISSIONS, READ_ENTRIES, READ_ACCOUNTS, READ_TITLES], undefined, undefined, { appearance });
+      entryLocation = location;
+      try {
+        const href = links(dialog(view.container)!, /Ver no extrato/)[0]?.getAttribute("href");
+        assert.ok(href);
+        await openFinance(href, (finance) => {
+          if (location === "later-page") {
+            assert.match(text(finance), /Pagamento do pátio/);
+            const markedRows = elements(finance, (el) => el.tagName === "TR" && text(el).includes("Lançamento da quitação"));
+            assert.equal(markedRows.length, 1);
+            assert.match(text(markedRows[0]), /22\/12.*Pagamento do pátio/);
+          } else {
+            assert.match(text(finance), /Lançamento da quitação não encontrado neste extrato/);
+            assert.doesNotMatch(text(finance), /Pagamento do pátio/);
+          }
+          assert.ok(calls.includes("GET /financial-entries/" + ENTRY_ID));
+        });
+      } finally {
+        entryLocation = "first-page";
         await view.unmount();
       }
     });
