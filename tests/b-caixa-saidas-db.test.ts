@@ -37,6 +37,7 @@ after(async () => {
       await admin.tenantSetting.deleteMany({ where: { tenant_id: tenant } });
       await admin.attachment.deleteMany({ where: { tenant_id: tenant } });
       await admin.financialCashSession.deleteMany({ where: { tenant_id: tenant } });
+      await admin.financialAccountYard.deleteMany({ where: { tenant_id: tenant } });
       await admin.userAccessScope.deleteMany({ where: { tenant_id: tenant } });
       await admin.yard.updateMany({ where: { tenant_id: tenant }, data: { financial_account_id: null } });
       await admin.yard.deleteMany({ where: { tenant_id: tenant } });
@@ -56,6 +57,7 @@ test("T-CAIXA-FILA-SNAPSHOT: página e total preservam o estado da fila durante 
   tenants.push(org.tenantId);
   const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Patio", address: "Endereco" } });
   const account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa" } });
+  await admin.financialAccountYard.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id } });
   const session = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id, opening_amount: 100, opened_by: org.userId } });
   const manager = await admin.user.create({ data: { tenant_id: org.tenantId, name: "Gestor", email: `manager-${slug}@example.test`, status: "active" } });
   await admin.userAccessScope.createMany({ data: [org.userId, manager.id].map((userId) => ({
@@ -129,6 +131,9 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   await admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
   const account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa" } });
   const otherAccount = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa 2" } });
+  await admin.financialAccountYard.createMany({
+    data: [account, otherAccount].map(({ id }) => ({ tenant_id: org.tenantId, yard_id: yard.id, account_id: id })),
+  });
   const session = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id, opening_amount: 50, opened_by: org.userId } });
   const session2 = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: otherAccount.id, opening_amount: 100, opened_by: org.userId } });
   const actor = { tenantId: org.tenantId, userId: org.userId, roles: [], permissions: [] } as const;
@@ -149,6 +154,7 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
 
   // Duas contas do mesmo pátio: a soma diária deve serializar além da trava da sessão.
   const session3Account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa 3" } });
+  await admin.financialAccountYard.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: session3Account.id } });
   const session3 = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: session3Account.id, opening_amount: 100, opened_by: org.userId } });
   const destinationPrefix = "A".repeat(198);
   const split = await Promise.all([
@@ -362,6 +368,7 @@ async function fixtureCorrecao(prefix: string) {
   const yard = await admin.yard.create({ data: { tenant_id: org.tenantId, name: "Patio", address: "Endereco" } });
   await admin.userAccessScope.create({ data: { tenant_id: org.tenantId, user_id: org.userId, scope_type: "YARD", yard_id: yard.id, created_by: org.userId, updated_by: org.userId } });
   const account = await admin.financialAccount.create({ data: { tenant_id: org.tenantId, name: "Caixa" } });
+  await admin.financialAccountYard.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id } });
   const session = await admin.financialCashSession.create({ data: { tenant_id: org.tenantId, yard_id: yard.id, account_id: account.id, opening_amount: 50, opened_by: org.userId } });
   // O Financeiro (perfil canônico `finance`) é PESSOA DISTINTA do autor da saída — M-CAIXA-CORRIGE-CARIMBO.
   // O papel de sistema global `finance` (provisionado no before) traz `financial_entries:reverse` em role_permissions.

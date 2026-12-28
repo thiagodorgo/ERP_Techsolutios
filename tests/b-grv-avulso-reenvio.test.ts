@@ -144,6 +144,7 @@ test("T-10 em memória: mesma regra, sem auditoria repetida, e detentor sumido p
     const ctx = actor();
     const account = await activeAccount(accounts, ctx);
     const [yard, otherYard] = [randomUUID(), randomUUID()];
+    await accounts.replaceYards(ctx, account.id, { yard_ids: [yard] });
     let reach = [yard, otherYard];
     const entries = new FinancialEntryService(
       getMemoryFinancialEntryRepositoryForTests(),

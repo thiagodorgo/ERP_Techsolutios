@@ -176,6 +176,46 @@ test("T-CP-09 [escalada] serviço recusa 404 quando o ator restrito não alcanç
   });
 });
 
+test("T-CP-10 G-01: retirada após a leitura do avulso impede a gravação", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const { getMemoryFinancialEntryRepositoryForTests } = await import("../src/modules/financial-entries/financial-entry.service.js");
+    const entries = getMemoryFinancialEntryRepositoryForTests();
+    const headers = authHeaders(seed.tenantA, "finance");
+    const accountId = await createAccount(baseUrl, headers, "Conta G-01");
+    const yardId = randomUUID();
+    assert.equal((await putYards(baseUrl, headers, accountId, [yardId])).status, 200);
+    const create = entries.create.bind(entries);
+    const beforeWrite = test.mock.method(entries, "create", async (input: Parameters<typeof create>[0]) => {
+      assert.equal(input.yardId, yardId);
+      assert.equal((await putYards(baseUrl, headers, accountId, [])).status, 200);
+      return create(input);
+    });
+    try {
+      const reply = await requestJson(baseUrl, "/api/v1/financial-entries", {
+        method: "POST", headers, body: { account_id: accountId, yard_id: yardId, direction: "in", amount: 10, payment_method: "pix" },
+      });
+      assert.equal(beforeWrite.mock.callCount(), 1);
+      assert.deepEqual(
+        [reply.status, reply.body?.error?.reason ?? reply.body?.reason, entries.snapshotTenantForUow(seed.tenantA.id).length],
+        [422, "account_not_linked_to_yard", 0],
+      );
+    } finally {
+      beforeWrite.mock.restore();
+    }
+  });
+});
+
+test("T-CP-11 PUT aceita o UUID da conta em maiúsculas e responde com o ID canônico", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, "finance");
+    const accountId = await createAccount(baseUrl, headers, "Conta UUID");
+    const yardId = randomUUID();
+    const reply = await putYards(baseUrl, headers, accountId.toUpperCase(), [yardId]);
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    assert.deepEqual(reply.body.data, { id: accountId, yardIds: [yardId], hasMoreYards: false });
+  });
+});
+
 // ---------- harness (espelho de tests/financial-accounts-routes.test.ts) ----------
 
 type SeedData = { readonly tenantA: Tenant; readonly tenantB: Tenant };

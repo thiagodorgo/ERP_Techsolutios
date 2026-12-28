@@ -154,6 +154,7 @@ test("T-7 CA-7 DB: portões de módulo e pátio, permissões e aplicação em A 
     const [accountB] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO financial_accounts (tenant_id, name) VALUES (${w.tenantId}::uuid, 'Pátio B') RETURNING id
     `;
+    await tx.financialAccountYard.create({ data: { tenant_id: w.tenantId, account_id: w.account.id, yard_id: w.yard.id } });
     await tx.yard.updateMany({ where: { tenant_id: w.tenantId, id: w.yard.id }, data: { financial_account_id: accountB!.id } });
   });
   const role = await createEphemeralRole(db, databaseUrl!);

@@ -217,8 +217,9 @@ if (!connectionString) {
     assert.deepEqual(await o.links(conta), [y1, y2].sort());
 
     // Substituição restrita: [] tira só o pátio dele; o vínculo de y2 (fora do alcance) fica intacto.
-    const limpou = await o.putYards(restrito, conta, []);
+    const limpou = await o.putYards(restrito, conta.toUpperCase(), []);
     assert.equal(limpou.status, 200, JSON.stringify(limpou.body));
+    assert.equal(limpou.body.data.id, conta);
     assert.deepEqual(limpou.body.data.yardIds, [], "o recorte da resposta mostra só o que ele alcança");
     assert.equal(limpou.body.data.hasMoreYards, true, "y2 segue vinculado fora do alcance dele");
     assert.deepEqual(await o.links(conta), [y2], "o vínculo fora do alcance sobreviveu");
@@ -329,6 +330,30 @@ if (!connectionString) {
     // Agora ela serve a y1: o restrito a alcança e passa a gerir só o pátio dele.
     assert.equal((await o.putYards(restrito, zerada, [y1])).status, 200);
     assert.deepEqual(await o.links(zerada), [y1]);
+  });
+
+  test("T-CP-DB-09 G-01: recebimento espera a retirada do vínculo e volta 422 sem lançar", async () => {
+    const { PrismaFinancialAccountRepository } = await import("../src/modules/financial-accounts/financial-account-prisma.repository.js");
+    const o = await organization();
+    const wide = await o.user("org");
+    const yardId = await o.yard();
+    const accountId = await o.account([yardId]);
+    await holding(
+      async (tx) => {
+        const result = await new PrismaFinancialAccountRepository(tx).replaceLinkedYards({
+          tenantId: o.tenantId, financialAccountId: accountId, yardIds: [], actor: wide, updatedBy: wide.userId,
+        });
+        assert.deepEqual(result?.effectiveYardIds, []);
+      },
+      async (release) => {
+        const pending = o.entry(wide, yardId, accountId);
+        await blockedOn("FOR SHARE", "reserva da conta após a leitura do vínculo anterior");
+        await release();
+        assert.deepEqual(reason(await pending), [422, "account_not_linked_to_yard"]);
+      },
+    );
+    assert.deepEqual(await o.links(accountId), []);
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: o.tenantId, account_id: accountId } }), 0);
   });
 
   test("T-CP-DB-07 trava: segunda edição espera o FOR UPDATE da conta e revalida tudo ao destravar", async () => {

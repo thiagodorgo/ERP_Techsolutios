@@ -25,6 +25,7 @@ import {
   duplicatePaymentError,
   requiresOpenCashSession,
   accountInactiveError,
+  assertEntryYardLinked,
   cashDrawerInsufficientError,
   currencyMismatchError,
   invalidAccountReferenceError,
@@ -158,6 +159,12 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
         if (!account.is_active && !input.undo) throw accountInactiveError();
         if (!account.is_active && !input.undo?.reason) throw undoReasonRequiredError();
         if (input.reserveAccount && account.currency !== input.currency) throw currencyMismatchError();
+      }
+      // O PUT pode ter confirmado a retirada enquanto a reserva esperava. Releia na mesma transação,
+      // inclusive para as portas que já reservaram a conta antes de chamar create.
+      if (input.yardId !== undefined) {
+        const linked = await linkedYardIdsTx(this.client, input.tenantId, input.accountId);
+        assertEntryYardLinked(linked.includes(input.yardId.toLowerCase()));
       }
       const record = await this.client.financialEntry.create({
         data: {

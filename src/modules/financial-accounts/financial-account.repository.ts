@@ -212,6 +212,10 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
     return { linkedYardIds: linked, effectiveYardIds: linked, organizationWide: true, scopeYardIds: [] };
   }
 
+  hasLinkedYard(tenantId: string, accountId: string, yardId: string): boolean {
+    return this.findAccount(tenantId, accountId) !== undefined && this.yardLinks.get(accountId)?.has(yardId) === true;
+  }
+
   async linkedYardsByAccount(tenantId: string, accountIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>> {
     const result = new Map<string, readonly string[]>();
     for (const accountId of accountIds) {

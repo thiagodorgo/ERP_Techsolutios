@@ -139,7 +139,7 @@ export class FinancialAccountService {
   async replaceYards(actor: FinancialAccountActorContext, financialAccountId: string, body: RawRecord): Promise<FinancialAccountYardsView> {
     const input: ReplaceAccountYardsInput = {
       tenantId: actor.tenantId,
-      financialAccountId: parseRequiredUuid(financialAccountId, "financialAccountId"),
+      financialAccountId: parseRequiredUuid(financialAccountId, "financialAccountId").toLowerCase(),
       yardIds: parseYardIdList(body.yard_ids ?? body.yardIds),
       actor: { tenantId: actor.tenantId, userId: actor.userId },
       updatedBy: actor.userId,

@@ -194,6 +194,10 @@ export class InMemoryYardRepository implements YardRepository {
   }
 
   async findYardById(tenantId: string, yardId: string): Promise<Yard | undefined> {
+    return this.findYard(tenantId, yardId);
+  }
+
+  findYard(tenantId: string, yardId: string): Yard | undefined {
     const yard = this.yards.get(yardId);
     return yard?.tenantId === tenantId ? yard : undefined;
   }
