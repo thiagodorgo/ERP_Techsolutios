@@ -1377,6 +1377,75 @@ test("J1-01e · reenvio mostra a situação atual do Pix após estorno entre as 
   }
 });
 
+for (const path of ["primeira confirmação", "reenvio", "histórico"] as const) {
+  for (const state of ["ativa", "estornada", "leitura pendente", "falha"] as const) {
+    test("J1-01h · " + path + " · " + state, async () => {
+      const history = path === "histórico";
+      let reading = false;
+      let finishPage!: (response: Response) => void;
+      const pendingPage = new Promise<Response>((resolve) => { finishPage = resolve; });
+      const offsets: number[] = [];
+      const originals = history ? [BATCH_ENTRIES[0]] : [];
+      const firstPage = [
+        ...originals,
+        ...Array.from({ length: 100 - originals.length }, (_, index) => entry({ id: "e-out-" + index, direction: "out" })),
+      ];
+      const lastEntry = state === "estornada"
+        ? entry({ id: "e-rev", amount: 300, direction: "out", reversalOf: "e-1" })
+        : entry({ id: "e-other", direction: "out" });
+      const lastPage = () => json(200, { items: [lastEntry], pagination: { limit: 100, offset: 100, total: 101 } });
+
+      const page = await mount({
+        override: (call) => {
+          if (call.method === "POST" && call.url === BATCH_PATH) {
+            if (path === "reenvio" && posts().length === 1) return Promise.reject(new TypeError("fetch failed"));
+            reading = true;
+            return batchResponse(call.body!, path === "reenvio");
+          }
+          const url = new URL(call.url, "http://localhost");
+          if (!reading || call.method !== "GET" || url.pathname !== "/financial-entries"
+            || url.searchParams.get("direction") !== (history ? null : "out")) return undefined;
+          const offset = Number(url.searchParams.get("offset") ?? 0);
+          offsets.push(offset);
+          if (offset === 0) return json(200, { items: firstPage, pagination: { limit: 100, offset: 0, total: 101 } });
+          if (state === "leitura pendente") return pendingPage;
+          return state === "falha" ? apiError(503, "unavailable") : lastPage();
+        },
+      });
+
+      try {
+        if (history) {
+          await press(buttonHas(dom.doc.body, "Baixa agrupada"));
+          reading = true;
+          await press(buttonByText(dialog(), "Baixas feitas"));
+          if (state !== "leitura pendente") await press(rowFor("Pátio Centro"));
+        } else {
+          await openWith(["NF 101"]);
+          await fillCommon();
+          await press(confirm());
+          if (path === "reenvio") await press(buttonByText(dialog(), "Conferir e concluir"));
+        }
+
+        if (state === "leitura pendente") {
+          assert.match(text(dialog()), /Situação ainda não conferida/);
+          assert.doesNotMatch(rowFor("NF 101")?.textContent ?? "", /Lançado|Estornado/);
+        } else {
+          const row = rowFor("NF 101");
+          const status = state === "ativa" ? /Lançado/ : state === "estornada" ? /Estornado/ : /Situação ainda não conferida/;
+          assert.match(spaces(text(row)), /Pix.*R\$ 300,00/);
+          assert.match(text(row), status);
+          await press(row);
+        }
+        assert.equal(Boolean(buttonByText(dialog(), "Estornar")), state === "ativa");
+        assert.deepEqual(offsets, [0, 100]);
+      } finally {
+        if (state === "leitura pendente") await act(async () => finishPage(lastPage()));
+        await page.unmount();
+      }
+    });
+  }
+}
+
 for (const denial of ["primeira página", "paginação", "releitura"] as const) {
   test("J1-02a · oculta o lado negado na " + denial, async () => {
     const hasFullFirstPage = denial === "releitura";

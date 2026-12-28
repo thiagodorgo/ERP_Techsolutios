@@ -119,20 +119,30 @@ export async function readBatchHistory(context: FinanceApiContext & { readonly s
 export async function readBatchEntries(
   context: FinanceApiContext,
   entryIds: readonly string[],
-  verifyReversalsOf?: FinancialEntryDirection,
-): Promise<{ entries: readonly FinancialEntry[]; reversedIds: ReadonlySet<string>; partialStatement: boolean }> {
+  batchDirection: FinancialEntryDirection,
+) {
   const entries = await inChunks(entryIds, (id) => getFinancialEntry(context, id));
-  const reversedIds = new Set<string>();
-  if (!verifyReversalsOf || entries.length === 0) return { entries, reversedIds, partialStatement: false };
+  // O GET do original não informa o estorno. A contrapartida está no lado oposto do extrato.
+  const direction = batchDirection === "in" ? "out" : "in";
+  const reversals = entries.length > 0
+    ? await readStatementPages((offset) => listFinancialEntries(context, { direction }, offset))
+    : { items: [], complete: true };
+  return { entries, reversals };
+}
 
-  // O GET do original não informa o estorno. A contrapartida ativa no extrato aponta para ele.
-  const targets = new Set(entryIds);
-  const direction = verifyReversalsOf === "in" ? "out" : "in";
-  const statement = await readStatementPages((offset) => listFinancialEntries(context, { direction }, offset));
+export function batchEntryStatus(
+  statement: { readonly items: readonly FinancialEntry[]; readonly complete: boolean },
+  reversedHere: ReadonlySet<string>,
+  additionalReadsComplete = true,
+) {
+  const reversedIds = new Set(reversedHere);
   for (const entry of statement.items) {
-    if (entry.active && entry.reversalOf && targets.has(entry.reversalOf)) reversedIds.add(entry.reversalOf);
+    if (entry.active && entry.reversalOf) reversedIds.add(entry.reversalOf);
   }
-  return { entries, reversedIds, partialStatement: !statement.complete };
+  return (entryId: string): "reversed" | "unverified" | "recorded" => {
+    if (reversedIds.has(entryId)) return "reversed";
+    return statement.complete && additionalReadsComplete ? "recorded" : "unverified";
+  };
 }
 
 export const readBatchCheques = (context: FinanceApiContext, chequeIds: readonly string[]): Promise<(Cheque | null)[]> =>

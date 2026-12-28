@@ -19,14 +19,14 @@ import { FilterBlock, PagedRows } from "../pages/views/financeiro.shared";
 import { formatBRL, formatDueDate } from "../titles/financial-titles.adapter";
 import type { FinancialTitle, FinancialTitleDirection } from "../titles/financial-titles.types";
 import { BaixaAgrupadaDistribuir, type HistoryOptions } from "./BaixaAgrupadaDistribuir";
-import { BaixaAgrupadaLancamentos, BaixasAgrupadasFeitas, type ReverseEntry } from "./BaixaAgrupadaLancamentos";
+import { BaixaAgrupadaLancamentos, BaixasAgrupadasFeitas, UNVERIFIED_STATUS, type ReverseEntry } from "./BaixaAgrupadaLancamentos";
 import type { FinanceCashBoard } from "./FinanceiroAtalhos";
 import {
   BATCH_SIDES, MAX_BATCH_PAYMENTS, attemptKey, batchTitleDirection, canConsultBatchTitles, canOpenBatch,
   canResendBatch, canReverseBatchEntry, canSendBatch, canSettle, canViewCompletedBatches, EMPTY_LINE,
   clearAttempt, keepAttempt, partsFor, readAttempts, titleBalance, titleLabel, type BatchAccess,
 } from "./settlement-batch.logic";
-import { batchErrorMessage, readBatchCheques, readBatchEntries, rereadTitles, submitSettlementBatch } from "./settlement-batch.service";
+import { batchEntryStatus, batchErrorMessage, readBatchCheques, readBatchEntries, rereadTitles, submitSettlementBatch } from "./settlement-batch.service";
 import type { BatchAttempt, CommonDraft, LineDraft, SettlementBatchPart, SettlementBatchResult } from "./settlement-batch.types";
 
 // B-J4-BAIXA-AGRUPADA-CAIXA (F4) — a janela da baixa agrupada: marcar parcelas do mesmo pátio e tipo → dizer como cada
@@ -236,7 +236,7 @@ export function BaixaAgrupadaModal({
     setDone(summary);
 
     await Promise.all([
-      (canReadEntries ? readBatchEntries(context, result.entryIds, verifyCurrent ? sent.body.direction : undefined) : Promise.resolve(null))
+      (canReadEntries ? readBatchEntries(context, result.entryIds, sent.body.direction) : Promise.resolve(null))
         .then((statement) => setDone((current) => current?.result === result ? { ...current, statement } : current))
         .catch(() => setDone((current) => current?.result === result ? { ...current, failed: true } : current)),
       (canReadCheques ? readBatchCheques(context, result.chequeIds) : Promise.resolve(result.chequeIds.map(() => null)))
@@ -362,18 +362,20 @@ export function BaixaAgrupadaModal({
         ))}
         {canReadEntries && (done.failed ? (
           <p className="ui-alert ui-alert--warning" role="alert">
-            A baixa está registrada, mas não foi possível mostrar os lançamentos agora.{" "}
+            A baixa está registrada, mas não foi possível mostrar os lançamentos agora. {UNVERIFIED_STATUS}.{" "}
             <button type="button" className="pat-link" onClick={() => void showResult(result, done.attempt, done.verifyCurrent)}>
               Tentar de novo
             </button>
           </p>
         ) : statement === null ? (
-          <div className="pat-skel baixa-agrupada__espera" aria-busy="true" aria-label="Lendo a baixa registrada" />
+          <>
+            <div className="pat-skel baixa-agrupada__espera" aria-busy="true" aria-label="Lendo a baixa registrada" />
+            <p className="baixa-agrupada__nota" role="status">{UNVERIFIED_STATUS}</p>
+          </>
         ) : statement.entries.length > 0 ? (
           <BaixaAgrupadaLancamentos
             entries={statement.entries}
-            reversedIds={new Set([...reversed, ...statement.reversedIds])}
-            partialStatement={statement.partialStatement}
+            statusOf={batchEntryStatus(statement.reversals, reversed)}
             labelOf={(id) => (id && canReadTitles ? (done.attempt.labels[id] ?? labels[id]) : undefined) ?? "Parcela"}
             accountName={accountName}
             reverseFor={reverseFor}
