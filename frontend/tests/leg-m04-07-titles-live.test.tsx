@@ -30,6 +30,9 @@ test("07b A B C exibem os mesmos títulos e totais literais", async () => {
     assert.match(plain(container), /Parcela02\/05/);
     assert.ok(link(container, "Recebidos") && link(container, "Pagos"), `aparência ${appearance}: atalhos`);
     await unmount();
+    const payable = await mount(FinanceiroPage, { url: "/finance?aba=pag", appearance });
+    assert.ok(rows(payable.container).some((el) => plain(el).includes("Fornecedor Gama")), `aparência ${appearance}: lado a pagar`);
+    await payable.unmount();
   }
 });
 
