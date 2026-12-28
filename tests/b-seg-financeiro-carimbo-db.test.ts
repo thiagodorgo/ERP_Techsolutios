@@ -306,6 +306,76 @@ if (!connectionString) {
     assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } })).yard_id, null);
   });
 
+  test("T-CB-02 lote certo limita 101 famílias, repete o rascunho e oferece a restante após aplicar", async () => {
+    const org = await organization();
+    const yardId = await org.yard();
+    const accountId = await org.account([yardId]);
+    const oldAccountId = await org.account([]);
+    const actor = await org.user("org");
+    const where = { tenant_id: org.tenantId };
+    const route = "/financial-yard-stamps/batches";
+    const families: Array<Awaited<ReturnType<typeof certainFamily>>> = [];
+    for (let index = 0; index < 101; index++) {
+      families.push(await certainFamily(org, yardId, accountId, actor));
+    }
+    families.sort((left, right) => left.titleId < right.titleId ? -1 : 1);
+    const first = families.slice(0, 100);
+    const remaining = families[100]!;
+    const oldAccount = await certainFamily(org, yardId, oldAccountId, actor);
+    const chequeId = await org.cheque(null, accountId, { title_id: first[0]!.titleId });
+    const financialPicture = () => Promise.all([
+      admin.financialTitle.findMany({ where, orderBy: { id: "asc" } }),
+      admin.financialEntry.findMany({ where, orderBy: { id: "asc" } }),
+      admin.cheque.findMany({ where, orderBy: { id: "asc" } }),
+    ]);
+    const before = await financialPicture();
+    const beforeAudit = await admin.auditLog.count({ where });
+
+    const manual = await call(actor, "POST", route, {
+      mode: "manual",
+      manual_reason: "Conferência de todas as famílias",
+      records: families.map(({ titleId }) => ({ type: "title", record_id: titleId, yard_id: yardId })),
+    });
+    assert.deepEqual(reason(manual), [422, "too_many_families"]);
+    assert.equal(await admin.financialYardStampBatch.count({ where }), 0);
+    assert.equal(await admin.financialYardStampItem.count({ where }), 0);
+    assert.equal(await admin.auditLog.count({ where }), beforeAudit);
+    assert.deepEqual(await financialPicture(), before);
+
+    const request = { mode: "certain", client_action_id: "limite-certo-primeiro" };
+    const batch = ok(await call(actor, "POST", route, request), 201);
+    assert.deepEqual(batch.families.map((family: { familyId: string }) => family.familyId), first.map(({ titleId }) => titleId));
+    const batchPath = `${route}/${batch.batchId}`;
+    const detail = ok(await call(actor, "GET", batchPath));
+    assert.equal(detail.status, "draft");
+    const expectedRecords = [...first.flatMap(({ titleId, entryId }) => [titleId, entryId]), chequeId].sort();
+    assert.deepEqual(detail.items.map((item: { recordId: string }) => item.recordId).sort(), expectedRecords);
+    assert.deepEqual(ok(await call(actor, "POST", route, request), 201), batch);
+    assert.equal(await admin.financialYardStampBatch.count({ where }), 1);
+    assert.deepEqual(await financialPicture(), before, "simular, conferir e repetir preservam até o updated_at");
+
+    const applied = ok(await call(actor, "POST", `${batchPath}/apply`, {}));
+    assert.deepEqual([...applied.applied].sort(), first.map(({ titleId }) => titleId));
+    assert.deepEqual(applied.changed, []);
+    assert.deepEqual(
+      (await admin.financialTitle.findMany({ where: { ...where, yard_id: yardId }, orderBy: { id: "asc" } })).map(({ id }) => id),
+      first.map(({ titleId }) => titleId),
+    );
+    assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: remaining.entryId } })).yard_id, null);
+    assert.deepEqual(ok(await call(actor, "POST", route, request), 201), batch);
+    assert.equal(await admin.financialYardStampBatch.count({ where }), 1);
+
+    const next = ok(await call(actor, "POST", route, { ...request, client_action_id: "limite-certo-seguinte" }), 201);
+    assert.deepEqual(
+      next.families.map(({ familyId, certain, unlinkedAccountId }: { familyId: string; certain: boolean; unlinkedAccountId: string | null }) =>
+        ({ familyId, certain, unlinkedAccountId })),
+      [
+        { familyId: remaining.titleId, certain: true, unlinkedAccountId: null },
+        { familyId: oldAccount.titleId, certain: false, unlinkedAccountId: oldAccountId },
+      ],
+    );
+  });
+
   test("T-CB-03 aplicar muda só o pátio e a soma fecha", async () => {
     const org = await organization();
     const yardId = await org.yard();
