@@ -82,6 +82,7 @@ async function cleanup(tenantId: string) {
     await tx.checklistTemplate.deleteMany({ where: { tenant_id: tenantId } });
     await tx.impoundRelease.deleteMany({ where: { tenant_id: tenantId } });
     await tx.partyDataAccessLog.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.providerVehicle.deleteMany({ where: { tenant_id: tenantId } });
     await tx.partyKind.deleteMany({ where: { tenant_id: tenantId } });
     await tx.party.deleteMany({ where: { tenant_id: tenantId } });
     await tx.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
@@ -585,6 +586,19 @@ test("T-12B-05/08/10: rota de transporte valida fonte e ato e grava a versão qu
       assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 0);
 
       await prisma.impoundProcess.update({ where: { id: f.processId }, data: { status: "ACTIVE_CUSTODY" } });
+      const carrier = await prisma.providerVehicle.create({ data: {
+        tenant_id: f.tenantId, plate: "SYN2A12", kind: "RAMPA", transporter_party_id: party.id,
+        authorized_until: new Date("2000-01-01T00:00:00Z"),
+      } });
+      const expired = await print({ partyId: party.id });
+      assert.equal(expired.status, 422);
+      assert.equal((await expired.json()).error.reason, "transporter_not_authorized");
+      assert.equal(await prisma.impoundProcessDocument.count({ where }), 0);
+      assert.equal(await prisma.processDocumentPrint.count({ where }), 0);
+      assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 0);
+      await prisma.providerVehicle.update({ where: { id: carrier.id }, data: {
+        authorized_until: new Date(Date.now() + 7 * 86_400_000),
+      } });
       const response = await print({ partyId: party.id, payload: { documentFields: { party: { displayName: "Nome injetado" } } } });
       const issued = await response.json();
       assert.equal(response.status, 201, JSON.stringify(issued));
@@ -597,6 +611,13 @@ test("T-12B-05/08/10: rota de transporte valida fonte e ato e grava a versão qu
       assert.equal(row.versioned_document_id, document.id);
       assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 1);
 
+      await prisma.providerVehicle.update({ where: { id: carrier.id }, data: { authorized_until: null } });
+      const revoked = await print({ partyId: party.id });
+      assert.equal(revoked.status, 422);
+      assert.equal((await revoked.json()).error.reason, "transporter_not_authorized");
+      assert.equal(await prisma.impoundProcessDocument.count({ where }), 1);
+      assert.equal(await prisma.processDocumentPrint.count({ where }), 1);
+      assert.equal(await prisma.partyDataAccessLog.count({ where: auditWhere }), 1);
       await prisma.party.update({ where: { id: party.id }, data: { display_name: "Transportador alterado", is_active: false } });
       const responseAgain = await print({ documentId: document.documentId });
       const reprinted = await responseAgain.json();
