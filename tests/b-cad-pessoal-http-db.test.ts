@@ -95,3 +95,54 @@ test('HTTP e PostgreSQL: só com pendência do sistema antigo, o e-mail não mud
   assert.deepEqual([deNovo.status, deNovo.reason], [409, 'personal_data_not_pending']);
   assert.deepEqual(await retrato(antigo.userId), final);
 });
+
+test('HTTP e PostgreSQL: renovação publica o status de dados pessoais até a conclusão', async () => {
+  const org = await novaOrganizacao(h, 'cad-pessoal-refresh');
+  const antigo = await novoUsuario(h, org.tenantId, 'refresh-antigo', 'operator');
+  const novo = await novoUsuario(h, org.tenantId, 'refresh-novo', 'operator');
+  const entrarNaOrg = (usuario: typeof antigo) => entrar(h, {
+    tenantId: org.tenantId, email: usuario.email, password: usuario.password,
+  });
+  const renovar = async (refreshToken: string) => {
+    const resposta = await fetch(`${h.baseUrl}/api/v1/auth/refresh`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    });
+    assert.equal(resposta.status, 200);
+    return (await resposta.json()).data;
+  };
+  const conta = (accessToken: string) => fetch(`${h.baseUrl}/api/v1/me/account`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+  });
+
+  await h.admin.user.update({ where: { id: antigo.userId }, data: { personal_data_origin: 'legacy' } });
+  const sessaoAntigo = await entrarNaOrg(antigo);
+  const inicio = new Date(Date.now() - 49 * 60 * 60 * 1000);
+  await h.admin.user.update({
+    where: { id: antigo.userId },
+    data: { personal_data_clock_started_at: inicio },
+  });
+  const bloqueada = await renovar(sessaoAntigo.refreshToken);
+  assert.deepEqual(bloqueada.personalData, {
+    falta: ['cpf', 'phone', 'name', 'email'],
+    prazoEm: new Date(inicio.getTime() + 48 * 60 * 60 * 1000).toISOString(),
+    bloqueado: true,
+  });
+  assert.equal((await conta(bloqueada.accessToken)).status, 403);
+
+  const conclusao = await fetch(`${h.baseUrl}/api/v1/users/me/personal-data`, {
+    method: 'PATCH',
+    headers: { authorization: `Bearer ${bloqueada.accessToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ cpf: '52998224725', phone: '11999999999', name: 'Pessoa Completa', email: antigo.email }),
+  });
+  assert.equal(conclusao.status, 200);
+  assert.equal((await conclusao.json()).data.completed, true);
+
+  const plena = await renovar(bloqueada.refreshToken);
+  assert.equal(plena.personalData, null);
+  assert.equal((await conta(plena.accessToken)).status, 200);
+
+  const sessaoNovo = await entrarNaOrg(novo);
+  assert.equal((await renovar(sessaoNovo.refreshToken)).personalData, null);
+});

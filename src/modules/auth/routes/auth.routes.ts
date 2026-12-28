@@ -724,6 +724,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           refreshExpiresIn: refreshResult.refreshTokenExpiresIn,
           session_id: refreshResult.sessionId,
           sessionId: refreshResult.sessionId,
+          personalData: refreshResult.personalData,
         },
       });
     } catch {
