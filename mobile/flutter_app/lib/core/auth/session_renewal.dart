@@ -8,6 +8,11 @@ import '../../features/auth/auth_models.dart';
 String sessionKeyOf(AuthSession s) => '${s.user.sub}|${s.user.tenantId}|${s.sessionNonce ?? ''}'; // a chave é da sessão, não só da pessoa
 // dart format on
 
+/// O dono de uma sessão (`sub|organização`), inclusive sob restrição de dados
+/// pessoais. Diferente da [sessionKeyOf], não muda a cada login: responde só
+/// "de quem é este token".
+String sessionOwnerOf(AuthSession s) => '${s.user.sub}|${s.user.tenantId}';
+
 /// A renovação recebeu uma resposta que o app não conseguiu ler, ou o
 /// aparelho falhou ao guardar a sessão. É falha LOCAL: a sessão não expira
 /// por isso; só a recusa do servidor expira (D3).
@@ -26,9 +31,13 @@ sealed class SessionRenewalOutcome {
 
 /// A sessão foi renovada (agora ou por outro pedido): repete com este token.
 final class SessionRenewed extends SessionRenewalOutcome {
-  const SessionRenewed(this.accessToken);
+  const SessionRenewed(this.accessToken, {this.owner});
 
   final String accessToken;
+
+  /// De quem é [accessToken] (`sessionOwnerOf`). O interceptador só repete o
+  /// pedido se for o mesmo dono do pedido.
+  final String? owner;
 }
 
 /// O servidor recusou a renovação: a sessão expirou, e o app vai ao login.

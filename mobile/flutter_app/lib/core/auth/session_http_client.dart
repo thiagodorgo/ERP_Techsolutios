@@ -21,6 +21,7 @@ Dio sessionHttpClient(Ref ref, ApiConfig config) {
     currentAccessToken: () => notifier.liveAccessToken,
     currentEpoch: () => notifier.epoch,
     boundSessionKey: notifier.liveSessionKey,
+    boundOwner: notifier.sessionOwner ?? '', // sem sessão: nenhum token serve
     currentSessionKey: () => notifier.liveSessionKey,
     personalDataRestricted: () => notifier.isPersonalDataRestricted,
     restrictPersonalData: notifier.restrictPersonalDataForRequest,

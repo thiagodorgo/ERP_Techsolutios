@@ -31,6 +31,8 @@ abstract class AuthRepository {
     String? tenantId,
   });
 
+  /// Confirma o segundo fator e DEVOLVE a sessão, sem gravar nada. Só o
+  /// notifier grava, dentro da trava ([commitRefreshed]).
   Future<AuthSession> verifySecondFactor({
     required String challengeToken,
     required String code,
@@ -679,8 +681,8 @@ class DioAuthRepository implements AuthRepository {
         sessionNonce: const Uuid().v4(),
         personalData: parsed.personalData,
       );
-      _current = session;
-      await _storage.saveSession(session);
+      // Não grava: a confirmação pode chegar depois de outra pessoa entrar. Só
+      // o notifier grava, dentro da trava, se a tentativa ainda vale.
       return session;
     } on DioException catch (error) {
       final status = error.response?.statusCode;

@@ -26,6 +26,7 @@ class AuthRefreshInterceptor extends Interceptor {
     required this.currentAccessToken,
     required this.currentEpoch,
     this.boundSessionKey,
+    this.boundOwner,
     this.currentSessionKey = _noLiveSessionKey,
     this.personalDataRestricted,
     this.restrictPersonalData,
@@ -51,6 +52,11 @@ class AuthRefreshInterceptor extends Interceptor {
 
   /// T-b: a chave (`sessionKeyOf`) da sessão de quando o cliente nasceu.
   final String? boundSessionKey;
+
+  /// O dono (`sessionOwnerOf`) da sessão de quando o cliente nasceu, inclusive
+  /// sob restrição, quando a [boundSessionKey] é nula. Vazio = nasceu sem
+  /// sessão (nenhum token serve); `null` = sem conferência (testes antigos).
+  final String? boundOwner;
 
   /// T-b: a chave da sessão viva de agora (`null` sem sessão autenticada).
   final String? Function() currentSessionKey;
@@ -136,7 +142,10 @@ class AuthRefreshInterceptor extends Interceptor {
 
     final outcome = await renew(_bearer(err.requestOptions), epoch);
     switch (outcome) {
-      case SessionRenewed(:final accessToken):
+      case SessionRenewed(:final accessToken, :final owner):
+        // O token novo é de outra pessoa ou de outra organização: o pedido não
+        // se repete em nome dela; quem pediu recebe o 401.
+        if (boundOwner != null && owner != boundOwner) return handler.next(err);
         final options = err.requestOptions;
         options.headers['Authorization'] = 'Bearer $accessToken';
         options.extra['_authRetry'] = true;
