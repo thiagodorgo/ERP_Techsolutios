@@ -130,7 +130,7 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
     } });
     await tx.tariff.create({ data: {
       tenant_id: tenantId, price_table_id: prices.id, service_catalog_id: daily.id,
-      name: "Diária", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true,
+      name: "Diária", billing_mode: "DAILY", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true,
     } });
     const profile = await tx.jurisdictionProfile.create({ data: {
       tenant_id: tenantId, name: "Convênio", scope: "PUBLIC_AGREEMENT",

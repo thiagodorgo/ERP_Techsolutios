@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-diaria-servico-perfil.test.ts",
+  "destination": "backend",
+  "reason": "Seletor, cobertura, perfil e consumidores exercitados em memória."
+}

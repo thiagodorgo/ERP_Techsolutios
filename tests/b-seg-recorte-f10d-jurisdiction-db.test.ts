@@ -1,3 +1,4 @@
+import { seedDbDailyPricing } from "./helpers/daily-pricing.js";
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -45,8 +46,10 @@ if (!connectionString) {
     const otherTenant = await one("INSERT INTO tenants (name,slug) VALUES ($1,$1) RETURNING id::text", `f10d-outra-${tag}`);
     const branch = await one("INSERT INTO branches (tenant_id,name,code) VALUES ($1::uuid,'Filial F10d',$2) RETURNING id::text", tenant, `B${tag}`);
     const yardA = await one("INSERT INTO yards (tenant_id,branch_id,name,address) VALUES ($1::uuid,$2::uuid,'Pátio A','Rua A') RETURNING id::text", tenant, branch);
+    const daily = await seedDbDailyPricing(admin, tenant);
+    const otherDaily = await seedDbDailyPricing(admin, otherTenant);
     const profile = (tenantId: string, name: string) =>
-      one("INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,$2,'PUBLIC_AGREEMENT') RETURNING id::text", tenantId, name);
+      one("INSERT INTO jurisdiction_profiles (tenant_id,name,scope,daily_service_catalog_id) VALUES ($1::uuid,$2,'PUBLIC_AGREEMENT',$3::uuid) RETURNING id::text", tenantId, name, tenantId === tenant ? daily : otherDaily);
     const authority1 = await profile(tenant, "Autoridade 1");
     const authority2 = await profile(tenant, "Autoridade 2");
     const otherProfile = await profile(otherTenant, "Autoridade 2");
@@ -153,11 +156,26 @@ if (!connectionString) {
       assert.ok(text.includes(fixture.authority1) && text.includes(fixture.authority2), `${label}: lista sem os dois perfis: ${text}`);
       assert.equal(text.includes(fixture.otherProfile), false, `${label}: perfil de outra organização na lista`);
       for (const query of queries) {
-        assert.deepEqual(
-          await request(user, "GET", `/jurisdiction-profiles${query}`),
-          await request(fixture.userOrg, "GET", `/jurisdiction-profiles${query}`),
-          `${label} ${query}`,
-        );
+        const restrictedList = await request(user, "GET", `/jurisdiction-profiles${query}`);
+        const orgList = await request(fixture.userOrg, "GET", `/jurisdiction-profiles${query}`);
+        assert.equal(restrictedList.status, 200, `${label} ${query}`);
+        assert.equal(orgList.status, 200, `organização ${query}`);
+        const restrictedItems = restrictedList.body.items as Record<string, unknown>[];
+        const orgItems = orgList.body.items as Record<string, unknown>[];
+        for (const item of restrictedItems) {
+          assert.equal(Object.hasOwn(item, "dailyCoverageGaps"), false, `${label} ${query}`);
+        }
+        for (const item of orgItems) {
+          assert.equal(Object.hasOwn(item, "dailyCoverageGaps"), true, `organização ${query}`);
+        }
+        const comparableOrgList = {
+          ...orgList,
+          body: {
+            ...orgList.body,
+            items: orgItems.map(({ dailyCoverageGaps: _gaps, ...item }) => item),
+          },
+        };
+        assert.deepEqual(restrictedList, comparableOrgList, `${label} ${query}`);
       }
       assert.equal((await request(user, "GET", "/jurisdiction-defaults?scope=PUBLIC_AGREEMENT")).status, 200, `${label}: defaults`);
     }

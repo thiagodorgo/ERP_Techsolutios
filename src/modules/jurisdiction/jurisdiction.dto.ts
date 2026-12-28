@@ -30,6 +30,7 @@ export function toJurisdictionProfileDto(profile: JurisdictionProfile) {
   return {
     id: profile.id,
     name: profile.name,
+    ...dailyFields(profile),
     scope: profile.scope,
     appliesToAllYards: profile.appliesToAllYards,
     yardIds: profile.yardIds,
@@ -64,6 +65,7 @@ export function toJurisdictionProfileListDto(result: ListJurisdictionProfileResu
     items: result.items.map((profile) => ({
       id: profile.id,
       name: profile.name,
+      ...dailyFields(profile),
       scope: profile.scope,
       appliesToAllYards: profile.appliesToAllYards,
       yardIds: profile.yardIds,
@@ -79,6 +81,15 @@ export function toJurisdictionProfileListDto(result: ListJurisdictionProfileResu
       offset: result.offset,
       total: result.total,
     },
+  };
+}
+
+function dailyFields(profile: JurisdictionProfile) {
+  return {
+    dailyServiceCatalogId: profile.dailyServiceCatalogId ?? null,
+    dailyServiceName: profile.dailyServiceName ?? null,
+    dailyServiceMissing: profile.dailyServiceCatalogId === undefined,
+    ...(profile.dailyCoverageGaps === undefined ? {} : { dailyCoverageGaps: profile.dailyCoverageGaps }),
   };
 }
 

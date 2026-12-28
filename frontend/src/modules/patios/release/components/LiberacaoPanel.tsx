@@ -14,7 +14,7 @@ import { ConferenciaPeriodoAviso } from "../../legacy-billing/ConferenciaPeriodo
 import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessDetail } from "../../processes/processes.types";
-import { CARRIER_DENIAL_MESSAGES, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, releaseStaleMessage, resolveReleaseStage, settlementReversalPlace } from "../release.adapter";
+import { CARRIER_DENIAL_MESSAGES, dailyUnpostableMessage, deriveReleaseGate, isCarrierDenial, isLegacyBilledPeriodOpen, normalizeCarrierPlate, releaseStaleMessage, resolveReleaseStage, settlementReversalPlace } from "../release.adapter";
 import {
   approveRelease,
   consumeRelease,
@@ -247,7 +247,7 @@ function ProcessReleasePanel({
       const message = changed
         ? releaseStaleMessage(changed.changedFields)
         : err instanceof ReleaseActionError
-          ? err.message
+          ? err.reason === "release_daily_charges_unpostable" ? dailyUnpostableMessage(statement?.projectionBlockedBy) : err.message
           : isCard(scope) || scope === "completar"
             ? "A resposta do servidor não chegou. O que você informou continua aqui: salve de novo."
             : "Não foi possível concluir a ação de liberação.";

@@ -1,3 +1,4 @@
+import { seedMemoryDailyPricing } from "./helpers/daily-pricing.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -101,6 +102,7 @@ async function seedProcessWithSession(input: {
   originAuthority?: string;
 }): Promise<{ processId: string; session: string; enteredAt: string; yardName: string }> {
   const jurisdiction = createMemoryJurisdictionService();
+  await seedMemoryDailyPricing(actor().tenantId);
   const profile = await jurisdiction.create(actor(), {
     name: `Perfil ${input.plate}`,
     scope: "PUBLIC_AGREEMENT",

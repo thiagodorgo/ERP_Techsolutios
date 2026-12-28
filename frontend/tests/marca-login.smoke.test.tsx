@@ -155,3 +155,16 @@ test("T-L18 a Branca mostra o logo de letras pretas; a Grafite e a Preta, o de l
   assert.match(branca, /mix-blend-mode: multiply/, "misturado ao fundo claro, sem moldura");
   assert.equal(rule(':root[data-tema="preta"] .ps-login__logo--amarelo'), null, "a Preta não esconde o amarelo");
 });
+
+test("T-L19 a marca fica centrada na metade esquerda da página, e só a versão estreita volta para a borda", () => {
+  const css = readFileSync(resolve(FRONTEND, "src/styles/marca.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+  const [largo, estreito] = css.split("@media (max-width: 900px)");
+  const rule = (source: string, selector: string) => new RegExp(`[{}]\\s*${selector.replace(".", "\\.")} \\{([^}]*)\\}`).exec(` } ${source}`)?.[1] ?? "";
+  assert.match(rule(largo, ".ps-login"), /grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\);/, "duas metades iguais");
+  const marca = rule(largo, ".ps-login__marca");
+  assert.match(marca, /align-items: center;/, "centrada na horizontal");
+  assert.match(marca, /justify-content: center;/, "centrada na vertical");
+  assert.match(marca, /text-align: center;/, "nome e frase alinhados com o logo");
+  assert.match(marca, /padding: 56px 52px;/, "mesma folga em cima e embaixo");
+  assert.match(rule(estreito, ".ps-login__marca"), /align-items: flex-start;.*text-align: left;/, "abaixo de 900 px, como na imagem aprovada");
+});

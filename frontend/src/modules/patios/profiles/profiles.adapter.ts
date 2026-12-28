@@ -1,4 +1,6 @@
 import type {
+  DailyCoverageGap,
+  DailyServiceOption,
   DailyCap,
   DailyModel,
   ProfileDefaults,
@@ -121,6 +123,22 @@ export function adaptProfileDefaultsResponse(response: unknown): ProfileDefaults
   };
 }
 
+/** Os serviços que podem cobrar a diária. Sem a lista na resposta não se sabe: é falha, nunca "nenhum serviço". */
+export function adaptDailyServicesResponse(response: unknown): { readonly options: readonly DailyServiceOption[]; readonly suggestedDailyServiceId: string | null } {
+  const payload = readRecord(response);
+  const item = readRecord(payload?.data) ?? payload;
+  const raw = readArray(item?.dailyServiceOptions);
+  if (!raw) throw new Error("Contrato dos serviços de diária indisponível");
+  const options = raw.flatMap((entry): DailyServiceOption[] => {
+    const record = readRecord(entry);
+    const id = readString(record, ["id"]);
+    const name = readString(record, ["name"]);
+    return id && name ? [{ id, name }] : [];
+  });
+  const suggested = readString(item, ["suggestedDailyServiceId"]);
+  return { options, suggestedDailyServiceId: options.some((option) => option.id === suggested) ? suggested! : null };
+}
+
 export function filterProfiles(items: readonly ProfileItem[], filters: { search: string; isActive: ProfilesFilters["isActive"] }): ProfileItem[] {
   const search = normalize(filters.search);
   return items.filter((item) => {
@@ -172,7 +190,19 @@ function adaptProfileItem(input: unknown): ProfileItem | null {
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     appliesToAllYards: readBoolean(item, ["appliesToAllYards", "applies_to_all_yards"]) ?? false,
     yardIds: (readArray(item.yardIds ?? item.yard_ids) ?? []).filter((id): id is string => typeof id === "string"),
+    dailyServiceCatalogId: readString(item, ["dailyServiceCatalogId"]) ?? null,
+    dailyServiceName: readString(item, ["dailyServiceName"]) ?? null,
+    dailyServiceMissing: readBoolean(item, ["dailyServiceMissing"]) ?? false,
+    dailyCoverageGaps: adaptCoverageGaps(item.dailyCoverageGaps),
   };
+}
+
+function adaptCoverageGaps(value: unknown): DailyCoverageGap[] {
+  return (readArray(value) ?? []).flatMap((entry): DailyCoverageGap[] => {
+    const record = readRecord(entry);
+    if (!record) return [];
+    return [{ branchId: readString(record, ["branchId"]) ?? null, branchName: readString(record, ["branchName"]) ?? null, category: readString(record, ["vehicleCategory"]) ?? null }];
+  });
 }
 
 function adaptReleaseRequirements(value: unknown): ReleaseRequirement[] {

@@ -48,7 +48,8 @@ export function RegistryListView<T extends { readonly id: string }>({
   readonly naturalOrder?: string;
   readonly empty: { readonly title: string; readonly detail: string };
   readonly action?: ReactNode;
-  readonly notice?: ReactNode;
+  /** Aviso acima da lista; recebe os controles quando também filtra. */
+  readonly notice?: (controls: ListControls<T>) => ReactNode;
   readonly expandedId: string | null;
   readonly onExpand: (id: string | null) => void;
   readonly renderDetail: (item: T) => ReactNode;
@@ -92,7 +93,7 @@ export function RegistryListView<T extends { readonly id: string }>({
   return (
     <>
       {source.error ? <StaleDataBanner lastUpdatedAt={source.lastUpdatedAt} onRetry={() => void source.refresh()} /> : null}
-      {notice}
+      {notice?.({ rows, pressed, toggle })}
       <div style={toolbar}>
         <SearchBar value={dense.search} onChange={(value) => { onExpand(null); dense.setSearch(value); }} placeholder={searchPlaceholder} />
         {action}

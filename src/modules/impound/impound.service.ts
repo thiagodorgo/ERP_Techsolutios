@@ -36,7 +36,8 @@ import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.j
 import { UploadGateError, uploadGateStatus, verifyUploadContent } from "../evidence/upload-gate.js";
 import { normalizePlateKey } from "../portal-shared/index.js";
 import { parseOptionalVehicleCategory } from "../price-tables/price-table.validators.js";
-import type { TariffResolver } from "../tariffs/tariff-resolution.js";
+import { NO_CURRENT_TARIFF_WARNING, NO_DAILY_SERVICE_WARNING } from "../charging/charge.types.js";
+import { resolveDailyTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { tariffMatchesService, type TariffRepository } from "../tariffs/tariff.repository.js";
 import type { Tariff } from "../tariffs/tariff.types.js";
 import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
@@ -359,7 +360,7 @@ export function isAfterCurrentMinute(declared: Date, now: Date): boolean {
 export const ENTRY_CHARGE_ITEMS_MAX = 12;
 
 // A MESMA frase de ChargeService.getEntryTariffWarning (charge.service.ts) — a tela não diz duas coisas diferentes.
-export const NO_CURRENT_TARIFF_MESSAGE = "Não há tarifa vigente para a filial e a categoria do veículo.";
+export const NO_CURRENT_TARIFF_MESSAGE = NO_CURRENT_TARIFF_WARNING.message;
 
 const ENTRY_CHARGE_KIND_LABELS = { REMOVAL: "Remoção", ADDITIONAL: "Adicional" } as const;
 
@@ -409,7 +410,7 @@ export type EntryChargePreview = {
   readonly currency: string;
   readonly items: readonly EntryChargePreviewItem[];
   readonly daily: EntryChargePreviewDaily | null;
-  readonly warnings: readonly { readonly code: "NO_REMOVAL_SERVICE" | "NO_CURRENT_TARIFF"; readonly message: string }[];
+  readonly warnings: readonly { readonly code: "NO_REMOVAL_SERVICE" | "NO_CURRENT_TARIFF" | "NO_DAILY_SERVICE"; readonly message: string }[];
 };
 
 type ParsedEntryChargeItem = {
@@ -1311,7 +1312,7 @@ export class ImpoundService {
     const date = declaredAt ?? now;
     const entry = { vehicleCategory, date };
     const resolve = await this.resolveTariffFn();
-    const warnings: { code: "NO_REMOVAL_SERVICE" | "NO_CURRENT_TARIFF"; message: string }[] = [];
+    const warnings: { code: "NO_REMOVAL_SERVICE" | "NO_CURRENT_TARIFF" | "NO_DAILY_SERVICE"; message: string }[] = [];
 
     const removal = await this.findSuggestedRemoval(actor.tenantId, profileId, context, entry, resolve);
     const items: EntryChargePreviewItem[] = [];
@@ -1338,7 +1339,8 @@ export class ImpoundService {
 
     let daily: EntryChargePreviewDaily | null = null;
     if (context.dailyServiceCatalogId) {
-      const tariff = await resolve(entryTariffInput(actor.tenantId, context.dailyServiceCatalogId, context, entry));
+      const { serviceCatalogId: dailyServiceCatalogId, ...input } = entryTariffInput(actor.tenantId, context.dailyServiceCatalogId, context, entry);
+      const tariff = await resolveDailyTariff(resolve, { ...input, dailyServiceCatalogId });
       if (tariff) {
         daily = {
           serviceCatalogId: context.dailyServiceCatalogId,
@@ -1354,7 +1356,8 @@ export class ImpoundService {
       }
     }
     // A MESMA frase de ChargeService.getEntryTariffWarning (a tela não diz duas coisas diferentes).
-    if (!daily) warnings.push({ code: "NO_CURRENT_TARIFF", message: NO_CURRENT_TARIFF_MESSAGE });
+    if (!context.dailyServiceCatalogId) warnings.push(NO_DAILY_SERVICE_WARNING);
+    else if (!daily) warnings.push(NO_CURRENT_TARIFF_WARNING);
 
     return {
       entryDate: date,

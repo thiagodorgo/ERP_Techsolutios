@@ -293,7 +293,7 @@ if (!connectionString) {
       const yard = await client.yard.create({ data: { tenant_id: tenant.id, name: `Pátio AT ${suffix}`, address: "Rua Sintética, 2" } });
       // Tarifa publicada genérica (sem filial, escopo ou categoria): a que a reconciliação retroativa resolve DENTRO da tx.
       const priceTable = await client.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela AT ${suffix}`, status: "published" } });
-      await client.tariff.create({ data: { tenant_id: tenant.id, price_table_id: priceTable.id, service_catalog_id: serviceCatalog.id, name: "Diária", unit_price: "10.00", origin: "test" } });
+      await client.tariff.create({ data: { tenant_id: tenant.id, price_table_id: priceTable.id, service_catalog_id: serviceCatalog.id, name: "Diária", billing_mode: "DAILY", unit_price: "10.00", origin: "test" } });
       const creator = { tenantId: tenant.id, userId: requesterUser.id, roles: ["manager"], permissions: ["impound:read", "impound:create"] };
       const requester = { tenantId: tenant.id, userId: requesterUser.id, roles: ["manager"], permissions: ["impound:read", "impound:update", "impound:correct_entry_date"] };
       const approver = { tenantId: tenant.id, userId: approverUser.id, roles: ["manager"], permissions: ["late_entry:grant"] };

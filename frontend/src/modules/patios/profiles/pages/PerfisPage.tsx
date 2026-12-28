@@ -1,16 +1,20 @@
 import { Pencil, Plus, RefreshCw } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { FilterChip } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useUserYardOptions } from "../../../users/useUserYardOptions";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { readsWholeCompany } from "../../../fleet/guincheiros/guincheiros.service";
+import { DailyServiceNotices } from "../components/DailyServiceNotices";
 import { PerfilFormModal } from "../components/PerfilFormModal";
+import { DAILY_FILTER_LABELS, describeCoverageGaps, matchesDailyFilter, type DailyFilter } from "../daily-service";
 import {
   filterProfiles,
   getDailyCapLabel,
@@ -23,6 +27,7 @@ import {
 } from "../profiles.adapter";
 import { getProfile } from "../profiles.service";
 import type { ProfileDetail, ProfileItem, ProfileScopeFilter, ProfilesFilters } from "../profiles.types";
+import { useDailyRegistryLinks } from "../useDailyRegistryLinks";
 import { useProfiles } from "../useProfiles";
 
 // Perfis Normativos (Ω5P PR-04) — dense-list ligada ao endpoint real /api/v1/jurisdiction-profiles.
@@ -71,12 +76,26 @@ export function PerfisPage() {
     [activeContext, session?.accessToken],
   );
 
+  const links = useDailyRegistryLinks();
+  const [dailyFilter, setDailyFilter] = useState<DailyFilter | null>(null);
+  // Completar é de quem altera E alcança a organização inteira; sem resposta clara do servidor, a tela não oferece.
+  const [wholeCompany, setWholeCompany] = useState(false);
+  const askReach = canUpdate && items.some((profile) => profile.dailyServiceMissing);
+  useEffect(() => {
+    setWholeCompany(false);
+    if (!askReach) return undefined;
+    let alive = true;
+    void readsWholeCompany(context).then((value) => { if (alive) setWholeCompany(value); });
+    return () => { alive = false; };
+  }, [askReach, context]);
+  const canComplete = canUpdate && wholeCompany;
+
   const { yards } = useUserYardOptions(context, Boolean(activeContext));
   const yardNames = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
 
   const scopeFiltered = useMemo(
-    () => (scopeFilter === "all" ? items : items.filter((profile) => profile.scope === scopeFilter)),
-    [items, scopeFilter],
+    () => items.filter((profile) => (scopeFilter === "all" || profile.scope === scopeFilter) && (!dailyFilter || matchesDailyFilter(profile, dailyFilter))),
+    [dailyFilter, items, scopeFilter],
   );
 
   function openCreate() {
@@ -129,6 +148,20 @@ export function PerfisPage() {
       render: (profile) => getDailyModelLabel(profile.dailyModel),
     },
     {
+      key: "dailyService",
+      header: "Serviço de diária",
+      sortable: true,
+      sortValue: (profile) => profile.dailyServiceName ?? "",
+      render: (profile) =>
+        profile.dailyServiceMissing ? (
+          <Chip tone="warning">Falta escolher</Chip>
+        ) : (
+          <span title={profile.dailyCoverageGaps.length ? `Sem preço em ${describeCoverageGaps(profile.dailyCoverageGaps)}` : undefined}>
+            {profile.dailyServiceName ?? "—"} {profile.dailyCoverageGaps.length ? <Chip tone="warning">Falta preço</Chip> : null}
+          </span>
+        ),
+    },
+    {
       key: "dailyCap",
       header: "Teto de estada",
       sortable: true,
@@ -151,6 +184,11 @@ export function PerfisPage() {
             <Button type="button" size="sm" variant="secondary" aria-label={`Editar o perfil ${profile.name}`} onClick={() => void openEdit(profile)}>
               <Pencil size={14} aria-hidden /> Editar
             </Button>
+            {profile.dailyServiceMissing && canComplete ? (
+              <Button type="button" size="sm" aria-label={`Completar o perfil ${profile.name}`} onClick={() => void openEdit(profile)}>
+                Completar
+              </Button>
+            ) : null}
           </div>
         ) : (
           <span style={countStyle}>—</span>
@@ -159,7 +197,15 @@ export function PerfisPage() {
   ];
 
   const dense = useDenseList<ProfileItem>({ items: scopeFiltered, columns, filter: filterProfiles, defaultSort: { key: "name", dir: "asc" } });
-  const hasAnyFilter = dense.hasActiveFilters || scopeFilter !== "all";
+  const hasAnyFilter = dense.hasActiveFilters || scopeFilter !== "all" || dailyFilter !== null;
+
+  // O aviso conta todos os perfis: ao filtrar por ele, a lista mostra os mesmos.
+  function toggleDailyFilter(next: DailyFilter) {
+    setDailyFilter((current) => (current === next ? null : next));
+    setScopeFilter("all");
+    if (dense.status !== "all") dense.setStatus("all");
+    else dense.setPage(1);
+  }
 
   return (
     <section className="page-stack work-orders-page">
@@ -190,6 +236,8 @@ export function PerfisPage() {
           {loadError}
         </Alert>
       ) : null}
+
+      <DailyServiceNotices profiles={items} pressed={dailyFilter} onToggle={toggleDailyFilter} canComplete={canComplete} links={links} />
 
       <div style={filterRowStyle}>
         <span style={filterLabelStyle}>Situação</span>
@@ -226,6 +274,7 @@ export function PerfisPage() {
         ) : null}
       </div>
 
+      <FilterChip label={dailyFilter ? DAILY_FILTER_LABELS[dailyFilter] : null} onClear={() => setDailyFilter(null)} />
       <Card
         title="Perfis cadastrados"
         action={
@@ -267,6 +316,7 @@ export function PerfisPage() {
           key={editing?.id ?? "new"}
           profile={editing}
           context={context}
+          links={links}
           onClose={closeModal}
           onSaved={() => {
             closeModal();

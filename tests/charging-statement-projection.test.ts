@@ -179,6 +179,7 @@ test("T-17/A-17 (R-9): sem tarifa vigente ou sem serviço de diária → projeç
     const opened = await open({ t0: new Date(NOW.getTime() - 2 * DAY - HOUR), tariff });
     const statement = await createMemoryChargeService().getStatement(actor(opened.tenantId), opened.processId, NOW, "2026-12-08");
     assert.equal(statement.projection!.blocked, "no_current_tariff", String(tariff));
+    assert.equal(statement.projection!.blockedBy, tariff === null ? "no_daily_service" : undefined, String(tariff));
     assert.deepEqual(statement.projection!.lines, [], String(tariff));
     assert.equal(statement.projection!.total, "0.00");
   }

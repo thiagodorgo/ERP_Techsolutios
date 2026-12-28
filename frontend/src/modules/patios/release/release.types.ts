@@ -158,6 +158,7 @@ export type SettlementPreview = {
   readonly today: string;
   readonly earliestPaidOn: string;
   readonly cashSessionOpen: boolean | null;
+  readonly dailyPending: { readonly code: string; readonly message: string } | null;
 };
 
 export type SettlementForm = {
