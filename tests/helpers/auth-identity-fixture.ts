@@ -672,7 +672,8 @@ export async function cleanupIdentityFixture(
 }
 
 export async function getBaseUrl(server: Server): Promise<string> {
-  await new Promise<void>((resolve) => {
+  // O servidor pode ter aberto durante a semente do teste; o evento "listening" não se repete.
+  if (!server.listening) await new Promise<void>((resolve) => {
     server.once("listening", resolve);
   });
 
