@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
 
 const tenantId = randomUUID(), yardId = randomUUID(), otherYardId = randomUUID(), documentId = randomUUID();
@@ -54,36 +55,80 @@ test("T-07 rotas exigem tela e relatório também exige exportação", async () 
   const { createFiscalRouter } = await import("../src/modules/fiscal/fiscal.routes.js");
   const app = express();
   let permissions: string[] = [];
+  let roles: string[] = ["manager"];
+  let denied: string[] = [];
   let reportCalls = 0;
   const service = {
     listFiscalDocuments: async () => ({ items: [], summary: {}, pagination: {}, totalAmountCents: 0 }),
-    reportFiscalDocuments: async () => { reportCalls++; return { items: [{ id: documentId, processId: randomUUID(), chargeId: randomUUID(), yardId, documentType: "NFSE", status: "CONFIRMED", isStuck: false, totalAmount: "2.59", currency: "BRL", recipientRole: "OWNER", number: "1", issuedAt: new Date("2026-12-01T10:00:00.000Z") }], pagination: { totalItems: 1 }, totalAmountCents: 259 }; },
+    reportFiscalDocuments: async () => { reportCalls++; return { items: [{ id: documentId, processId: randomUUID(), chargeId: randomUUID(), yardId, documentType: "NFSE", status: "CONFIRMED", isStuck: false, totalAmount: "2.59", currency: "BRL", recipientRole: "OWNER", number: "1", issuedAt: new Date("2026-12-01T10:00:00.000Z"), plate: "ABC1D23", partyName: "Tomador Exemplo" }], pagination: { totalItems: 1 }, totalAmountCents: 259 }; },
     fetchPdfById: async () => ({ document: { id: documentId, status: "CONFIRMED" }, file: { body: Buffer.from("%PDF-1.4\n%%EOF"), fileName: "nota.pdf" } }),
   };
-  app.use((request, _response, next) => { request.actor = { userId: actor.userId, tenantId, roles: ["manager"], authType: "jwt" } as never; next(); });
-  app.use("/api/v1", createFiscalRouter(async () => ({} as never), async () => service as never, async () => ({ roles: ["manager"], permissions: permissions as never, deniedPermissions: [] })));
+  app.use((request, _response, next) => { request.actor = { userId: actor.userId, tenantId, roles, authType: "jwt" } as never; next(); });
+  app.use("/api/v1", createFiscalRouter(async () => ({} as never), async () => service as never, async () => ({ roles: roles as never, permissions: permissions as never, deniedPermissions: denied as never })));
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   try {
     const base = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}/api/v1/fiscal/documents`;
     const reportPermissions = ["fiscal_documents:read", "reports:read", "reports:money:read", "reports:export"];
+    const processId = randomUUID();
+    const answers = async (...paths: string[]) => {
+      const found: string[] = [];
+      for (const path of paths) {
+        const response = await fetch(`${base}${path}`);
+        found.push(response.ok ? String(response.status) : `${response.status} ${(await response.json() as { error: { reason: string } }).error.reason}`);
+      }
+      return found;
+    };
+    const screenRoutes = ["", `/${documentId}/print`, "/report"];
+    const barred = "403 screen_permission_required";
+
+    // Quem lê as notas pelo papel tem a tela, como no menu: a chave de tela não vem gravada nele.
     permissions = reportPermissions;
-    assert.equal((await fetch(base)).status, 403);
-    assert.equal((await fetch(`${base}/${documentId}/print`)).status, 403);
-    assert.equal((await fetch(`${base}/report`)).status, 403);
-    permissions = ["fiscal_documents:read", "screen:finance.fiscalDocuments", "reports:read", "reports:money:read"];
+    assert.deepEqual(await answers(...screenRoutes), ["200", "200", "200"]);
+    // Desligada pelo administrador, a tela fecha nas três; o painel da nota na ficha do processo segue aberto.
+    denied = ["screen:finance.fiscalDocuments"];
+    assert.deepEqual(await answers(...screenRoutes), [barred, barred, barred]);
+    assert.deepEqual(await answers(`?processId=${processId}`, "?processId=", "?processId=x"), ["200", barred, barred]);
+    assert.deepEqual(await answers(`/report?processId=${processId}`), [barred]);
+    denied = [];
+
+    // Perfil do sistema antigo: só com a chave gravada; o painel responde pelas telas do processo.
+    roles = ["legacy_consultation"];
+    assert.deepEqual(await answers(...screenRoutes), [barred, barred, barred]);
+    permissions = [...reportPermissions, "screen:patios.processes"];
+    assert.deepEqual(await answers(...screenRoutes, `?processId=${processId}`), [barred, barred, barred, "200"]);
+    denied = ["screen:finance.fiscalDocuments"];
+    assert.deepEqual(await answers(`?processId=${processId}`), ["200"]);
+    denied = [];
+    permissions = [...reportPermissions, "screen:finance.fiscalDocuments"];
+    assert.deepEqual(await answers(...screenRoutes), ["200", "200", "200"]);
+
+    // Papel a papel, com as permissões de verdade do catálogo.
+    for (const [role, expected] of Object.entries({ tenant_admin: ["200", "200"], manager: ["200", "200"], finance: ["200", "200"], auditor: ["200", "403 permission_required"], operator: ["403 permission_required", "403 permission_required"], field_technician: ["403 permission_required", "403 permission_required"] })) {
+      roles = [role];
+      permissions = [...ROLE_PERMISSIONS[role as keyof typeof ROLE_PERMISSIONS]];
+      assert.deepEqual(await answers("", "/report"), expected, role);
+    }
+    roles = ["manager"];
+    reportCalls = 0;
+    permissions = ["fiscal_documents:read", "reports:read", "reports:money:read"];
     assert.equal((await fetch(`${base}/report`)).status, 403);
     assert.equal(reportCalls, 0);
     permissions = [...reportPermissions, "screen:finance.fiscalDocuments"];
     const response = await fetch(`${base}/report?status=CONFIRMED`);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "private, no-store");
-    const body = await response.json() as { data: { filters: { status: string }; total_amount_cents: number; items: { amount_cents: number }[]; generated_at: string } };
+    const body = await response.json() as { data: { filters: { status: string }; total_amount_cents: number; items: { amount_cents: number; plate: string; partyName: string }[]; generated_at: string } };
     assert.equal(body.data.filters.status, "CONFIRMED");
     assert.equal(body.data.total_amount_cents, 259);
     assert.equal(body.data.items[0]?.amount_cents, 259);
     assert.ok(Number.isFinite(Date.parse(body.data.generated_at)));
     assert.equal(reportCalls, 1);
+    assert.equal(body.data.items[0]?.plate, "ABC1D23");
+    assert.equal(body.data.items[0]?.partyName, "T. E.", "nome abreviado sem parties:read_personal");
+    permissions = [...permissions, "parties:read_personal"];
+    const personal = await (await fetch(`${base}/report`)).json() as typeof body;
+    assert.equal(personal.data.items[0]?.partyName, "Tomador Exemplo");
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

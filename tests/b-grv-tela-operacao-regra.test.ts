@@ -246,6 +246,7 @@ test("T-TOP-01 todas as rotas x todos os perfis: nada abre sem permissão, nada 
       for (const operacao of nomes(resultado.abre)) destino.add(operacao);
     }
   }
+  // GET /fiscal/documents/report nasceu com o B-LEG-M07-07, já com todos os portões: só quem soma as permissões abre.
   // GET /reports/stock entrou com a tela Estoque em custódia (B-LEG-M13-03 F2): a rota ganhou tela classificada e os portões
   // dela não mudaram. Medido contra a versão sem a tela, perfil a perfil e em toda soma: ninguém a mais abre.
   assert.deepEqual([...somadas].sort(), congelado.abremPerfisSomados);
@@ -358,6 +359,8 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
   const esperado: Record<string, string> = {
     "GET /api/v1/approvals/pending": "operations.approvals",
     "GET /api/v1/financial-titles/next-document": "finance.payables,finance.receivables",
+    // B-LEG-M07-07 — a lista de notas é da tela Documentos fiscais e do painel da nota nas telas do processo.
+    "GET /api/v1/fiscal/documents": "finance.fiscalDocuments,patios.processDetail,patios.processes",
     "GET /api/v1/fuel-logs/summary": "fleet.fuel",
     "GET /api/v1/impound-processes/auction-funnel": "patios.auctions",
     "GET /api/v1/impound-processes/branch-options": "patios.processes",

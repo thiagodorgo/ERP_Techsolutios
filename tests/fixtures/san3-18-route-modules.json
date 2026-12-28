@@ -141,6 +141,7 @@
  "GET /api/v1/fiscal/documents": "NUCLEO",
  "GET /api/v1/fiscal/documents/:documentId": "NUCLEO",
  "GET /api/v1/fiscal/documents/:id/print": "NUCLEO",
+ "GET /api/v1/fiscal/documents/daily-summary": "NUCLEO",
  "GET /api/v1/fiscal/documents/report": "NUCLEO",
  "GET /api/v1/fiscal/process-summaries": "NUCLEO",
  "GET /api/v1/fiscal/yards/:yardId/charge-service-links": "NUCLEO",

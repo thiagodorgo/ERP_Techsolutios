@@ -22,7 +22,7 @@ test("T-P2: catálogo da tela fiscal possui chave, caminho, permissão e rotas v
     actionPermissions: ["fiscal_documents:read"],
     modules: ["finance"],
     gatePermissions: [SCREEN_KEY],
-    relatedEndpoints: ["GET /api/v1/fiscal/documents", "GET /api/v1/fiscal/documents/:id/print", "GET /api/v1/fiscal/documents/report"],
+    relatedEndpoints: ["GET /api/v1/fiscal/documents", "GET /api/v1/fiscal/documents/:id/print", "GET /api/v1/fiscal/documents/daily-summary", "GET /api/v1/fiscal/documents/report"],
   });
   assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m01-01$/);
   assert.equal(new Set(SCREEN_ACCESS_CATALOG.map((entry) => entry.id)).size, SCREEN_ACCESS_CATALOG.length);

@@ -173,6 +173,7 @@ export function getAllowedScreenIds(effectivePermissions: readonly string[]): re
 // Detalhe do processo ou do pátio. Assim, desligar um detalhe tira só aquela tela, e sem Liberações ninguém opera.
 export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string[]>> = {
   "patios.processes": [
+    "GET /api/v1/fiscal/documents",
     "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
     "GET /api/v1/impound-processes/branch-options",
     "GET /api/v1/impound-processes/entry-charge-preview",
@@ -183,6 +184,7 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   "patios.auctions": ["GET /api/v1/impound-processes/auction-funnel", "GET /api/v1/auction-pickups"],
   "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
   "patios.processDetail": [
+    "GET /api/v1/fiscal/documents",
     "GET /api/v1/impound-processes/:processId/legacy-inspection-confirmation",
     "GET /api/v1/impound-processes/:processId/yard-transfer-options",
     "GET /api/v1/impound-processes/:processId/inspection",
@@ -205,7 +207,11 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
 // Operações que mais de uma tela divide e em que cada tela responde sozinha: desligar uma de alguém não fecha a operação
 // para quem segue com a outra (D-DONO-2612-TELA-DESLIGADA). Lista fechada, pelo molde da rota: operação fora dela segue a
 // regra de sempre, em que uma tela negada pode barrar as que dividem a operação com ela.
-const SCREENS_ANSWER_ALONE: ReadonlySet<string> = new Set(YARD_CASH_SHARED_OPERATIONS.map((operation) => {
+const SCREENS_ANSWER_ALONE: ReadonlySet<string> = new Set([
+  ...YARD_CASH_SHARED_OPERATIONS,
+  // B-LEG-M07-07: a tela Documentos fiscais e o painel da nota nas telas do processo leem a mesma lista.
+  "GET /api/v1/fiscal/documents",
+].map((operation) => {
   const [method, path] = operation.split(" ") as [string, string];
   return `${method} ${normalizePath(path)}`;
 }));

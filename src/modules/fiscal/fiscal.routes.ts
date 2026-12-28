@@ -2,7 +2,7 @@ import { Router, type Response } from "express";
 import type { AttachmentServiceResolver } from "../attachments/attachment.controller.js";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission, requireScreen } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
@@ -18,9 +18,13 @@ export const FISCAL_PERMISSIONS = { read: "fiscal_documents:read", manage: "fisc
 
 export const FISCAL_DOCUMENT_ISSUE_PERMISSION = "fiscal_documents:issue" as const;
 export const FISCAL_DOCUMENT_SCREEN_PERMISSION = "screen:patios:processo:nfse" as const;
+export const FISCAL_DOCUMENTS_LIST_SCREEN_PERMISSION = "screen:finance.fiscalDocuments" as const;
 export const FISCAL_DOCUMENT_REFRESH_PERMISSION = "fiscal_documents:refresh" as const;
 export const FISCAL_DOCUMENT_CANCEL_PERMISSION = "fiscal_documents:cancel" as const;
 export const FISCAL_DOCUMENT_ARCHIVE_PERMISSION = "fiscal_documents:archive_rejected" as const;
+
+const PROCESS_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isProcessPanelRequest = (processId: unknown): boolean => typeof processId === "string" && PROCESS_ID.test(processId);
 
 export function createFiscalRouter(
   resolveService: FiscalServiceResolver = createDefaultFiscalService,
@@ -69,13 +73,23 @@ export function createFiscalRouter(
   router.get(
     "/fiscal/documents",
     requirePermission(FISCAL_PERMISSIONS.read),
-    requirePermission("screen:finance.fiscalDocuments"),
+    // Com `processId`, a lista é o painel da nota nas telas do processo: quem responde são elas (SCREEN_EMBEDDED_OPERATIONS).
+    requireScreen(FISCAL_DOCUMENTS_LIST_SCREEN_PERMISSION, (request) => !isProcessPanelRequest(request.query.processId)),
     handleAsyncRoute(async (request, response) => send(response, await documentController.list(request))),
+  );
+  router.get(
+    "/fiscal/documents/daily-summary",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    requireScreen(FISCAL_DOCUMENTS_LIST_SCREEN_PERMISSION),
+    handleAsyncRoute(async (request, response) => {
+      response.setHeader("Cache-Control", "private, no-store");
+      send(response, await documentController.daily(request));
+    }),
   );
   router.get(
     "/fiscal/documents/report",
     requirePermission(FISCAL_PERMISSIONS.read),
-    requirePermission("screen:finance.fiscalDocuments"),
+    requireScreen(FISCAL_DOCUMENTS_LIST_SCREEN_PERMISSION),
     requirePermission("reports:read"),
     requirePermission("reports:money:read"),
     requirePermission("reports:export"),
@@ -88,7 +102,7 @@ export function createFiscalRouter(
   router.get(
     "/fiscal/documents/:id/print",
     requirePermission(FISCAL_PERMISSIONS.read),
-    requirePermission("screen:finance.fiscalDocuments"),
+    requireScreen(FISCAL_DOCUMENTS_LIST_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       response.setHeader("Cache-Control", "private, no-store");
       await sendVerifiedFile(response, (await documentController.printById(request)).file);

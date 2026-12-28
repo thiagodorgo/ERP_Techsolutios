@@ -6,6 +6,8 @@ import { toFiscalDocumentDto, toIssuedNfseDto, toFiscalDocumentReadDto, toFiscal
 import { safeAmountCents } from "./fiscal-document.repository.js";
 import type { FiscalDocumentService } from "./fiscal-document.service.js";
 
+const readsPersonalData = (actor: { readonly permissions: readonly string[] }): boolean => actor.permissions.includes("parties:read_personal");
+
 export type FiscalDocumentServiceResolver = () => Promise<FiscalDocumentService>;
 
 // B-LEG-M07-02a — controle do documento fiscal. Auditoria só com IDs opacos, ação, status e tempo
@@ -96,7 +98,21 @@ export class FiscalDocumentController {
     const filterNames = ["status", "issued_from", "issued_to", "q", "sort", "yard_id", "yardId", "branch_id", "jurisdiction_profile_id", "processId", "archived"];
     const filters = Object.fromEntries(filterNames.flatMap((key) => typeof request.query[key] === "string" ? [[key, request.query[key]]] : []));
     await this.audit(request, "fiscal.document.report", "report", { count: page.pagination.totalItems, format: "data" });
-    return { status: 200, data: { filters, generated_at: new Date().toISOString(), items: page.items.map((item) => ({ ...toFiscalDocumentPageItemDto(item), amount_cents: safeAmountCents(item.totalAmount) })), total_amount_cents: page.totalAmountCents, total_items: page.pagination.totalItems } };
+    return { status: 200, data: { filters, generated_at: new Date().toISOString(), items: page.items.map((item) => ({ ...toFiscalDocumentPageItemDto(item, readsPersonalData(actor)), amount_cents: safeAmountCents(item.totalAmount) })), total_amount_cents: page.totalAmountCents, total_items: page.pagination.totalItems } };
+  }
+
+  async daily(request: Request) {
+    const [service, actor] = await this.context(request);
+    const { days, previous, ...period } = await service.dailyFiscalDocuments(actor, request.query ?? {});
+    const total = (value: { readonly totalItems: number; readonly totalAmountCents: number }) => ({ total_items: value.totalItems, total_amount_cents: value.totalAmountCents });
+    return {
+      status: 200,
+      data: {
+        from: period.from, to: period.to, ...total(period),
+        days: days.map((day) => ({ date: day.date, total_items: day.count, total_amount_cents: day.amountCents })),
+        previous: { from: previous.from, to: previous.to, ...total(previous) },
+      },
+    };
   }
 
   async listForProcess(request: Request) {
@@ -110,7 +126,7 @@ export class FiscalDocumentController {
     const page = await service.listFiscalDocuments(actor, request.query ?? {});
     return {
       status: 200,
-      data: { items: page.items.map(toFiscalDocumentPageItemDto), summary: page.summary, pagination: page.pagination, total_amount_cents: page.totalAmountCents },
+      data: { items: page.items.map((item) => toFiscalDocumentPageItemDto(item, readsPersonalData(actor))), summary: page.summary, pagination: page.pagination, total_amount_cents: page.totalAmountCents },
     };
   }
 

@@ -84,6 +84,30 @@ export function requireAnyPermission(permissions: readonly Permission[]) {
   };
 }
 
+// A tela em si, para as rotas que só existem nela (B-LEG-M07-07). Diferente de `requirePermission("screen:...")`: papel que
+// não é do sistema antigo não recebe chave de tela gravada, e a dele decorre da ação, como no menu. Negada pelo
+// administrador, a tela fecha para qualquer papel. `appliesTo` deixa de fora o pedido que vem de dentro de outra tela.
+export function requireScreen(screenPermission: Permission, appliesTo: (request: Request) => boolean = () => true) {
+  return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
+    const actor = request.tenantContext;
+    if (!appliesTo(request) || (actor?.tenantId && holdsScreen(actor, screenPermission))) {
+      next();
+      return;
+    }
+    await recordPermissionDenied(request, [screenPermission], "screen_permission_required", [screenPermission]);
+    sendForbidden(response, "screen_permission_required", "A classified screen permission is required for this operation.");
+  };
+}
+
+function holdsScreen(actor: AuthenticatedActor, screenPermission: Permission): boolean {
+  if (readDeniedPermissions(actor).includes(screenPermission)) return false;
+  if (actor.permissions.includes(screenPermission)) return true;
+  if (actor.explicitPermissions) return false;
+  return actor.roles.some(isLegacyRole)
+    ? accessFromModernRoles(actor).screens.has(screenPermission)
+    : deriveScreenPermissions(actor.permissions, ALL_SCREEN_MODULES).includes(screenPermission);
+}
+
 export function requireRole(role: Role) {
   return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
     const tenantContext = request.tenantContext;

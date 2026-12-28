@@ -2785,7 +2785,7 @@ processo já publicadas (predicado canônico do módulo impound), resolvido ante
 
 ### Documentos fiscais — catálogo de acesso (B-LEG-M07-07p)
 
-A chave de tela `screen:finance.fiscalDocuments` identifica `/finance/documentos-fiscais` e depende de `fiscal_documents:read`. As operações ligadas à tela são `GET /api/v1/fiscal/documents`, `GET /api/v1/fiscal/documents/:id/print` e `GET /api/v1/fiscal/documents/report`. Quem teve a tela negada pelo administrador, ou tem perfil do sistema antigo sem a chave, recebe 403 `screen_permission_required` nas três; nos demais perfis a tela decorre de `fiscal_documents:read`, como no menu. A lista pedida com `processId` alimenta o painel do processo e responde também pelas telas Processos, Detalhe do processo e Liberações. A organização é resolvida pelo ator autenticado.
+A chave de tela `screen:finance.fiscalDocuments` identifica `/finance/documentos-fiscais` e depende de `fiscal_documents:read`. As operações ligadas à tela são `GET /api/v1/fiscal/documents`, `GET /api/v1/fiscal/documents/:id/print` e `GET /api/v1/fiscal/documents/report`. Quem teve a tela negada pelo administrador, ou tem perfil do sistema antigo sem a chave, recebe 403 `screen_permission_required` nas três; nos demais perfis a tela decorre de `fiscal_documents:read`, como no menu. A lista pedida com `processId` alimenta o painel do processo e responde também pelas telas Processos e Detalhe do processo. A organização é resolvida pelo ator autenticado.
 
 ### 4.0 Veículos a apresentar — portões das rotas (B-LEG-M05-08a)
 

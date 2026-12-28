@@ -170,7 +170,7 @@ test("T-02 memória: paginação, filtros, Decimal canônico e summary sob o uni
   const dto = toFiscalDocumentPageItemDto(processing.items[0]!);
   assert.deepEqual(Object.keys(dto).sort(), [
     "chargeId", "currency", "documentType", "id", "isStuck", "issuedAt", "number", "processId",
-    "recipientRole", "status", "totalAmount", "yardId",
+    "recipientRole", "status", "totalAmount", "yardId", "plate", "partyName",
   ].sort());
 });
 
@@ -187,7 +187,7 @@ test("T-04 memória: item listado usa allowlist e query inválida é recusada (M
 
   const result = await service.listFiscalDocuments(who, {});
   const dto = toFiscalDocumentPageItemDto(result.items[0]!);
-  const allowed = ["id", "processId", "chargeId", "yardId", "documentType", "status", "isStuck", "totalAmount", "currency", "recipientRole", "number", "issuedAt"];
+  const allowed = ["id", "processId", "chargeId", "yardId", "documentType", "status", "isStuck", "totalAmount", "currency", "recipientRole", "number", "issuedAt", "plate", "partyName"];
   assert.deepEqual(Object.keys(dto).sort(), [...allowed].sort(), "allowlist estrita do item");
   const serialized = JSON.stringify(dto);
   for (const forbidden of ["tenantId", "recipientSnapshot", "serviceSnapshot", "accessKey", "externalId", "clientActionId", "payloadDigest", "classificationId", "taxRuleId", "issuerSettingId", "actorId", "dispatchState"]) {
@@ -388,7 +388,7 @@ test("T-02 M07-07: busca por tomador exige leitura pessoal na lista e no relató
   for (const result of [await service.listFiscalDocuments(personal, query), await service.reportFiscalDocuments(personal, query)]) {
     assert.equal(result.pagination.totalItems, 1);
     assert.equal(result.totalAmountCents, 700);
-    assert.equal(JSON.stringify(result.items).includes("Tomador"), false, "o retrato pessoal não entra no DTO de lista");
+    assert.equal(JSON.stringify(result.items.map((item) => toFiscalDocumentPageItemDto(item))).includes("Tomador"), false, "o retrato pessoal não entra no DTO de lista");
   }
 });
 

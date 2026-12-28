@@ -1,3 +1,4 @@
+import { maskName } from "../parties/party.dto.js";
 import type { FiscalConfiguration, FiscalServiceClassification, FiscalTaxRule, TenantFiscalSetting } from "./fiscal.types.js";
 
 export function toFiscalConfigurationDto(configuration: FiscalConfiguration) {
@@ -74,12 +75,13 @@ export function toFiscalDocumentListDto(document: import("./fiscal-document.serv
   };
 }
 
-// Item da listagem GLOBAL (tela de documentos fiscais — F1). Allowlist ESTRITA de 12 chaves: id, processo,
-// encargo, pátio, tipo, status, isStuck, valor, moeda, papel do tomador, número e data de emissão. Sem
+// Item da listagem GLOBAL (tela de documentos fiscais — F1). Allowlist ESTRITA de 14 chaves: id, processo,
+// encargo, pátio, tipo, status, isStuck, valor, moeda, papel do tomador, número, data de emissão,
+// placa e nome do tomador (abreviado em iniciais para quem não tem `parties:read_personal`). Sem
 // CPF/CNPJ, snapshot de serviço/recibo, chave de acesso, external_id, classificação, regra, emissor,
 // actor_id, client_action_id, digest, dispatch_state ou tenant_id — o vazamento de qualquer um é atacado
 // no ensaio de bateria.
-export function toFiscalDocumentPageItemDto(item: import("./fiscal-document.repository.js").FiscalDocumentListRow) {
+export function toFiscalDocumentPageItemDto(item: import("./fiscal-document.repository.js").FiscalDocumentListRow, personal = false) {
   return {
     id: item.id,
     processId: item.processId,
@@ -93,5 +95,7 @@ export function toFiscalDocumentPageItemDto(item: import("./fiscal-document.repo
     recipientRole: item.recipientRole,
     number: item.number,
     issuedAt: item.issuedAt?.toISOString() ?? null,
+    plate: item.plate,
+    partyName: personal ? item.partyName : maskName(item.partyName ?? undefined),
   };
 }
