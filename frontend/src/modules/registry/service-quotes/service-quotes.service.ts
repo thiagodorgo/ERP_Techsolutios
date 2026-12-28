@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptServiceQuoteLineList, adaptServiceQuoteResponse, adaptServiceQuotesResponse, adaptWorkOrderYard } from "./service-quotes.adapter";
 import { buildApproveBody, buildRejectBody } from "./service-quote-approve.model";
 import type {
@@ -27,8 +27,9 @@ export async function listServiceQuotesFromApi(
   try {
     const response = await apiRequest<unknown>(`/service-quotes${buildQuery(params)}`, context);
     return adaptServiceQuotesResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
+      ...(error instanceof ApiError && (error.status === 401 || error.status === 403) ? { refused: true } : {}),
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",

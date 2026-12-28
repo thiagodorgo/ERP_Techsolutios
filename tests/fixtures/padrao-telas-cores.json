@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 2,
-  "arquivosTotal": 1210,
+  "arquivosTotal": 1267,
   "cores": {
     "frontend/src/components/TablePage.tsx": {
       "#ecfdf5": 1,
@@ -1452,18 +1452,12 @@
       "#fffbeb": 2,
       "#2563eb": 1
     },
-    "frontend/src/modules/registry/price-tables/pages/TabelasValoresPage.tsx": {
-      "#e2e8f0": 1
-    },
     "frontend/src/modules/registry/tags/components/TagFormModal.tsx": {
       "#e2e8f0": 1,
       "#3b82f6": 2
     },
     "frontend/src/modules/registry/tags/tags.adapter.ts": {
       "#3b82f6": 1
-    },
-    "frontend/src/modules/registry/tariffs/pages/TarifasPage.tsx": {
-      "#e2e8f0": 1
     },
     "frontend/src/modules/registry/teams/pages/EquipesPage.tsx": {
       "#b45309": 1,

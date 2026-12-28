@@ -159,26 +159,6 @@
       "erro",
       "lista-sem-detalhe"
     ],
-    "/cadastros/tabelas-valores": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/cadastros/tarifas": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
     "/cadastros/filiais": [
       "header-ausente",
       "header-proprio",
@@ -221,16 +201,6 @@
       "erro"
     ],
     "/patios/perfis": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/patios/tarifas": [
       "header-ausente",
       "header-proprio",
       "acoes-na-linha",
@@ -424,14 +394,6 @@
       "header-proprio",
       "acoes-na-linha",
       "kpi-popup",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/operations/quotes": [
-      "header-ausente",
-      "header-proprio",
       "sem-acesso",
       "desatualizado",
       "vazio",
