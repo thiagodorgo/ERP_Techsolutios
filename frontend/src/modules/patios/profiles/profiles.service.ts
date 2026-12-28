@@ -1,6 +1,6 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
-import { adaptProfileDefaultsResponse, adaptProfileDetailResponse, adaptProfilesResponse } from "./profiles.adapter";
+import { adaptDailyServicesResponse, adaptProfileDefaultsResponse, adaptProfileDetailResponse, adaptProfilesResponse } from "./profiles.adapter";
 import type {
   ProfileCreatePayload,
   ProfileDefaults,
@@ -100,6 +100,12 @@ export async function fetchJurisdictionDefaults(context: ProfilesApiContext, sco
   } catch {
     return resolveLocalDefaults(scope);
   }
+}
+
+/** Falha é erro, nunca "nenhum serviço": a tela diria que falta cadastrar o que já existe. */
+export async function fetchDailyServices(context: ProfilesApiContext, scope: ProfileScope): Promise<ReturnType<typeof adaptDailyServicesResponse>> {
+  if (isMockMode()) return { options: [], suggestedDailyServiceId: null };
+  return adaptDailyServicesResponse(await apiRequest<unknown>(`/jurisdiction-defaults?scope=${encodeURIComponent(scope)}`, context));
 }
 
 function buildQuery(params: Partial<ProfilesFilters>): string {

@@ -1,5 +1,5 @@
 import { YardCashContractError } from "../release/cash/yard-cash-session.adapter";
-import { CASH_METHODS, type CashDayReport, type CashInDetail, type CashMethod, type CashMovement, type CashMovementKind, type CashOutAnswer, type CashOutKind, type CashOutStatus, type CashToReview, type PendingCashOuts } from "./cash-page.types";
+import { CASH_METHODS, type CashDayReport, type CashHistory, type CashHistoryItem, type CashInDetail, type CashMethod, type CashMovement, type CashMovementKind, type CashOutAnswer, type CashOutKind, type CashOutStatus, type CashToReview, type PendingCashOuts } from "./cash-page.types";
 
 // Resposta fora do contrato nunca vira zero nem lista vazia: a tela diz que não sabe.
 
@@ -114,8 +114,44 @@ function adaptMovement(value: unknown): CashMovement {
   };
 }
 
-export function adaptCashToReview(payload: unknown): CashToReview {
-  const review = record(record(record(payload).data).toReview);
+export function adaptCashHistory(payload: unknown): CashHistory {
+  const data = record(record(payload).data);
+  if (!Array.isArray(data.items) || !Array.isArray(data.people)) throw new YardCashContractError();
+  return {
+    total: count(data.total),
+    people: data.people.map((value) => {
+      const person = record(value);
+      return { id: text(person.id), name: text(person.name) };
+    }),
+    toReview: adaptCashToReview(data.toReview),
+    items: data.items.map(adaptClosedCash),
+  };
+}
+
+function adaptClosedCash(value: unknown): CashHistoryItem {
+  const item = record(value);
+  return {
+    id: text(item.id),
+    yardName: text(item.yardName),
+    accountName: nullable(item.accountName, text),
+    openedBy: text(item.openedBy),
+    openedAt: instant(item.openedAt),
+    closedBy: nullable(item.closedBy, text),
+    closedAt: nullable(item.closedAt, instant),
+    opening: money(item.opening),
+    expected: nullable(item.expected, money),
+    counted: nullable(item.counted, money),
+    difference: nullable(item.difference, money),
+    differenceJustification: nullable(item.differenceJustification, text),
+    received: money(item.received),
+    otherInflow: money(item.otherInflow),
+    otherOutflow: money(item.otherOutflow),
+    previousCounted: nullable(item.previousCounted, money),
+  };
+}
+
+function adaptCashToReview(value: unknown): CashToReview {
+  const review = record(value);
   return { count: count(review.count), short: money(review.short), over: money(review.over) };
 }
 

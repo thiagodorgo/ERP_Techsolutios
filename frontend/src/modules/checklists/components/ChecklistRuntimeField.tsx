@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 
 import { Alert, Button, Checkbox, Select } from "../../../components/ui";
 import { downloadChecklistAttachment } from "../checklist-attachments.service";
+import { checklistComponentTypeLabel } from "../checklist.constants";
 import {
   readAcknowledgementValue,
   readConfiguredMessage,
@@ -66,7 +67,7 @@ export function ChecklistRuntimeField({
       <header>
         <div>
           <strong>{title}</strong>
-          <span>{component.type}</span>
+          <span>{checklistComponentTypeLabel[component.type] ?? "Campo"}</span>
         </div>
       </header>
       {validationError ? <p className="checklist-runtime-field-error">{validationError}</p> : null}

@@ -555,6 +555,7 @@ function DossieContent({
 
         {effectiveTab === "charges" ? (
           <GuiaDebitos
+            conferenceVehicle={{ label: process.vehiclePlate ?? "Veículo sem placa", enteredAt: process.enteredAt ?? null }}
             statement={statement}
             loading={statementLoading}
             error={statementError}

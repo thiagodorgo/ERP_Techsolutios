@@ -1,4 +1,4 @@
-import { apiRequest } from "../../../../services/api/client";
+import { apiRequest, type ApiReadOptions } from "../../../../services/api/client";
 import type { ProcessesApiContext } from "../processes.types";
 
 export async function issueQrLabel(context: ProcessesApiContext, processId: string): Promise<string> {
@@ -9,10 +9,17 @@ export async function issueQrLabel(context: ProcessesApiContext, processId: stri
   return data.code;
 }
 
-export async function resolveQrLabel(context: ProcessesApiContext, code: string): Promise<string> {
+export async function resolveQrLabel(
+  context: ProcessesApiContext,
+  code: string,
+  { signal }: Pick<ApiReadOptions, "signal"> = {},
+): Promise<string> {
   const { data } = await apiRequest<{ data: { processId: string } }>(
     `/impound-qr/${encodeURIComponent(code)}`,
-    { ...context, method: "GET" },
+    { ...context, method: "GET", signal, suppressScreenRefusal: true },
   );
+  if (typeof data?.processId !== "string" || !data.processId.trim()) {
+    throw new Error("A resposta da etiqueta não contém o identificador do processo.");
+  }
   return data.processId;
 }

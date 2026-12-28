@@ -284,6 +284,9 @@ function buildWhere(input: ListChequeInput): Prisma.ChequeWhereInput {
   if (input.status !== undefined) and.push({ status: input.status });
   // B-SEG-FINANCEIRO-PATIO — recorte de pátio; cheque sem pátio fica de fora.
   if (input.yardIds !== undefined) and.push({ yard_id: { in: [...input.yardIds] } });
+  if (input.missingSettlement) {
+    and.push({ due_date: null, OR: [{ is_sight: false }, { is_sight: null }] });
+  }
 
   return {
     tenant_id: input.tenantId,

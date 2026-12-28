@@ -1,72 +1,99 @@
-import { Clock, FileText, Route, UserRound } from "lucide-react";
+import { Route, UserRound } from "lucide-react";
+import type { ReactNode } from "react";
 
-import { Card } from "../../../../components/ui";
-import { formatDispatchDate } from "../dispatches.adapter";
+import { DetailProp } from "../../../../components/patterns";
+import { formatDispatchDate, getDispatchPriorityLabel, getDispatchStatusLabel } from "../dispatches.adapter";
+import { DISPATCH_STAGES } from "../dispatches-view.logic";
 import type { DispatchDetail, DispatchListItem } from "../dispatches.types";
-import { DispatchPriorityBadge } from "./DispatchPriorityBadge";
-import { DispatchStatusBadge } from "./DispatchStatusBadge";
 
-export function DispatchDetailPanel({ dispatch }: { readonly dispatch: DispatchDetail | DispatchListItem }) {
-  const timeline = "timeline" in dispatch ? dispatch.timeline : [];
+export type DispatchPanel = "status" | "reassign";
 
+export function DispatchDetailPanel({
+  item,
+  detail,
+  problem,
+  canStatus,
+  canReassign,
+  panel,
+  onPanel,
+  onRetry,
+  children,
+}: {
+  readonly item: DispatchListItem;
+  /** Horários e histórico, que só o detalhe do servidor traz; `null` enquanto não chegaram. */
+  readonly detail: DispatchDetail | null;
+  readonly problem: "refused" | "failed" | null;
+  readonly canStatus: boolean;
+  readonly canReassign: boolean;
+  readonly panel: DispatchPanel | null;
+  readonly onPanel: (panel: DispatchPanel | null) => void;
+  readonly onRetry: () => void;
+  readonly children?: ReactNode;
+}) {
+  const ending = detail?.cancelledAt ?? detail?.failedAt;
+  const toggle = (next: DispatchPanel) => onPanel(panel === next ? null : next);
   return (
-    <section className="work-order-detail-side dispatch-detail-panel">
-      <Card title="Detalhe do despacho">
-        <dl className="work-order-detail-list">
-          <div>
-            <dt><Route size={16} /> OS</dt>
-            <dd>{dispatch.workOrderCode ?? dispatch.workOrderId}</dd>
+    <div id={`despacho-${item.id}`} className="pat-ab-detail-row pat-ab-detail-cell" data-detalhe={item.id}>
+      <div className="pat-ab-detail-content">
+        {problem ? (
+          <div role="alert" className="pat-banner pat-banner--warning" style={{ marginBottom: 0 }}>
+            <span>{problem === "refused" ? "O seu perfil não permite ver os horários e o histórico deste despacho." : "Não foi possível carregar os detalhes deste despacho."}</span>
+            {problem === "failed" ? <button type="button" className="pat-link" onClick={onRetry}>Tentar novamente</button> : null}
           </div>
-          <div>
-            <dt><FileText size={16} /> Atendimento</dt>
-            <dd>{dispatch.workOrderTitle ?? "Título não carregado"}</dd>
+        ) : null}
+        <div className="pat-ab-detail-grid">
+          <div className="pat-ab-detail-col">
+            <DetailProp label="OS">{item.workOrderCode ?? item.workOrderId}</DetailProp>
+            <DetailProp label="Atendimento">{item.workOrderTitle ?? "Título não carregado"}</DetailProp>
+            <DetailProp label="Operador">{item.operatorUserId}</DetailProp>
+            <DetailProp label="Situação">{getDispatchStatusLabel(item.status)}</DetailProp>
+            <DetailProp label="Prioridade">{getDispatchPriorityLabel(item.priority)}</DetailProp>
+            <DetailProp label="Observação">{item.observation ?? "Sem observação"}</DetailProp>
+            <DetailProp label="Motivo">{item.reason ?? "Não informado"}</DetailProp>
           </div>
-          <div>
-            <dt><UserRound size={16} /> Operador</dt>
-            <dd>{dispatch.operatorUserId}</dd>
+          <div className="pat-ab-detail-col">
+            <DetailProp label="Criado em">{formatDispatchDate(item.createdAt)}</DetailProp>
+            {DISPATCH_STAGES.slice(1).map((stage) => (
+              <DetailProp key={stage.status} label={stage.label}>{detail ? formatDispatchDate(stage.timeOf(detail)) : "—"}</DetailProp>
+            ))}
+            {ending ? <DetailProp label={getDispatchStatusLabel(detail?.cancelledAt ? "cancelled" : "failed")}>{formatDispatchDate(ending)}</DetailProp> : null}
           </div>
-          <div>
-            <dt><Clock size={16} /> Criado em</dt>
-            <dd>{formatDispatchDate(dispatch.createdAt)}</dd>
-          </div>
-          <div>
-            <dt>Status</dt>
-            <dd><DispatchStatusBadge status={dispatch.status} /></dd>
-          </div>
-          <div>
-            <dt>Prioridade</dt>
-            <dd><DispatchPriorityBadge priority={dispatch.priority} /></dd>
-          </div>
-          <div>
-            <dt>Observação</dt>
-            <dd>{dispatch.observation ?? "Sem observação"}</dd>
-          </div>
-          <div>
-            <dt>Motivo</dt>
-            <dd>{dispatch.reason ?? "Não informado"}</dd>
-          </div>
-        </dl>
-      </Card>
-
-      <Card title="Timeline">
-        <div className="work-order-timeline">
-          {timeline.length ? (
-            timeline.map((event) => (
-              <article key={event.id}>
-                <span><Route size={15} /></span>
-                <div>
-                  <strong>{event.message}</strong>
-                  <p>{event.eventType}</p>
-                  <time>{formatDispatchDate(event.createdAt)}</time>
-                  {event.actorUserId ? <small>{event.actorUserId}</small> : null}
+          <div className="pat-ab-detail-col">
+            <span className="pat-ab-detail-label">Histórico</span>
+            {detail === null ? (
+              problem ? <span className="pat-ab-detail-val">—</span> : <span className="pat-skel" role="status" aria-label="Carregando o histórico" style={{ height: 40 }} />
+            ) : detail.timeline.length === 0 ? (
+              <span className="pat-ab-detail-field">Nenhum registro no histórico.</span>
+            ) : (
+              detail.timeline.map((event) => (
+                <div key={event.id} style={{ fontSize: "var(--text-xs)" }}>
+                  <div className="pat-ab-detail-label">{formatDispatchDate(event.createdAt)}</div>
+                  <div className="pat-ab-detail-val">
+                    {event.message}
+                    {event.toStatus ? ` (${event.fromStatus ? `${getDispatchStatusLabel(event.fromStatus)} → ` : ""}${getDispatchStatusLabel(event.toStatus)})` : ""}
+                    {event.actorUserId ? ` · por ${event.actorUserId}` : ""}
+                  </div>
                 </div>
-              </article>
-            ))
-          ) : (
-            <p className="work-order-helper">Timeline carregada no detalhe da API quando disponível.</p>
-          )}
+              ))
+            )}
+          </div>
         </div>
-      </Card>
-    </section>
+        {canStatus || canReassign ? (
+          <div className="pat-ab-detail-actions">
+            {canStatus ? (
+              <button type="button" className="pat-btn" aria-expanded={panel === "status"} onClick={() => toggle("status")}>
+                <Route size={14} aria-hidden="true" /> Alterar situação
+              </button>
+            ) : null}
+            {canReassign ? (
+              <button type="button" className="pat-btn" aria-expanded={panel === "reassign"} onClick={() => toggle("reassign")}>
+                <UserRound size={14} aria-hidden="true" /> Reatribuir
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {children}
+      </div>
+    </div>
   );
 }

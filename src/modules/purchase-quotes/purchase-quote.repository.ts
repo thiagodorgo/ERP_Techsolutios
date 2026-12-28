@@ -38,12 +38,20 @@ export function makeShareSnapshot(quote: PurchaseQuote): SharedPurchaseQuote {
   return { supplier: quote.supplier_name, title: quote.title, total: computeQuoteTotal(quote.items), items };
 }
 
+export type PurchaseQuoteShareMarkers = {
+  readonly expiresAt: Date;
+  readonly usedAt: Date | null;
+  readonly revokedAt: Date | null;
+  readonly quoteStatus: string;
+};
+
 /**
  * As operações da cotação dentro de UMA unidade (em banco: uma transação sob o contexto RLS da organização). A pendência
  * de aprovação é criada pela MESMA unidade (envio atômico: estado `submitted` + pendência + vínculo, ou nada).
  */
 export interface PurchaseQuoteStore {
   findById(tenantId: string, id: string): Promise<PurchaseQuote | undefined>;
+  readShareMarkers(tenantId: string, id: string, yardId: string | null): Promise<PurchaseQuoteShareMarkers | undefined>;
   createShare(tenantId: string, id: string, yardId: string | null, hash: string, expiresAt: Date): Promise<boolean>;
   revokeShare(tenantId: string, id: string, yardId: string | null, at: Date): Promise<boolean>;
   list(input: ListPurchaseQuotesInput): Promise<ListPurchaseQuotesResult>;
@@ -87,6 +95,14 @@ export class InMemoryPurchaseQuoteRepository implements PurchaseQuoteRepository,
   async findById(tenantId: string, id: string): Promise<PurchaseQuote | undefined> {
     const quote = this.quotes.get(id);
     return quote && quote.tenant_id === tenantId ? clone(quote) : undefined;
+  }
+
+  async readShareMarkers(tenantId: string, id: string, yardId: string | null): Promise<PurchaseQuoteShareMarkers | undefined> {
+    const quote = this.quotes.get(id);
+    if (!quote || quote.tenant_id !== tenantId || quote.yard_id !== yardId) return undefined;
+    const share = this.shares.get(id);
+    if (!share) return undefined;
+    return { expiresAt: share.expiresAt, usedAt: share.usedAt, revokedAt: share.revokedAt, quoteStatus: quote.status };
   }
 
   async createShare(tenantId: string, id: string, yardId: string | null, hash: string, expiresAt: Date): Promise<boolean> {

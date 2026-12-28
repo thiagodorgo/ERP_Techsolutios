@@ -5,9 +5,10 @@ import { assertM03RecordImage, completeM03Record } from "./importers/m03-physica
 import {
   assertM03TariffSnapshot, m03Cursor, resolveM03Tariff, type M03ArchiveCheckpoint, type M03ArchiveInput, type M03WorkCheckpoint, type M03WorkInput,
 } from "./importers/m03.import.js";
-import { m04CheckpointOf, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04InstitutionDecision, type M04ProveSource } from "./importers/m04.import.js";
+import { m04CheckpointOf, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04InstitutionDecision, type M04ClassificationDecision, type M04ProveSource } from "./importers/m04.import.js";
 import { m04HoldDraft } from "./importers/m04.js";
 import { PrismaFinancialInstitutionRepository } from "../financial-institutions/financial-institution-prisma.repository.js";
+import { PrismaCostCenterRepository, PrismaFinancialCategoryRepository } from "../registry/financial-classifications/financial-classifications-prisma.repository.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
 import { parsePriceTableCreation } from "../price-tables/price-table.validators.js";
 import { buildTariffMutationOverlapChecker } from "../price-tables/price-table-resolution.js";
@@ -135,6 +136,78 @@ function sameM04Identity(saved: M04StoredRevision, record: LegacyHistoricalRecor
     links: yardId ? [m04YardLink(yardId)] : [],
     references: proofRef,
   });
+}
+
+/** A origem exata precede o nome. O executor da unidade já arquivou a revisão e ainda não avançou o cursor. */
+async function commitM04CatalogRow(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: M04ArchiveProjectionInput,
+  source: M04ArchiveEntry["origin"],
+  decision: Exclude<M04ClassificationDecision, { archiveOnly: true }>,
+): Promise<"created" | "reused" | "par_incompleto" | "conflito_de_cadastro"> {
+  if ("motive" in decision) return decision.motive;
+  const { kind, name, common } = decision;
+  const origin = {
+    tenant_id: tenantId, source_system: input.sourceSystem, source_table: source.table,
+    source_key: source.sourceKey, target_model: kind === "CostCenter" ? "CostCenter" : "FinancialCategory",
+  };
+  const maps = await tx.legacyRecordMap.findMany({
+    where: origin, select: { target_id: true, relation_type: true }, take: 2,
+  });
+  const [map] = maps;
+  if (map) {
+    if (maps.length !== 1 || map.relation_type !== "1:1") return "conflito_de_cadastro";
+    const mapped = kind === "CostCenter"
+      ? await tx.costCenter.findFirst({ where: { tenant_id: tenantId, id: map.target_id, is_active: true } })
+      : await tx.financialCategory.findFirst({
+        where: { id: map.target_id, kind, is_active: true,
+          ...(common ? { OR: [{ tenant_id: tenantId }, { tenant_id: null }] } : { tenant_id: tenantId }) },
+      });
+    return mapped ? "reused" : "conflito_de_cadastro";
+  }
+
+  const byName = { equals: name, mode: "insensitive" as const };
+  const actor = input.actorUserId ?? undefined;
+  let targetId: string;
+  if (kind === "CostCenter") {
+    const centers = await tx.costCenter.findMany({
+      where: { tenant_id: tenantId, name: byName }, select: { id: true, is_active: true }, take: 2,
+    });
+    if (centers.length > 1 || centers[0]?.is_active === false) return "conflito_de_cadastro";
+    targetId = centers[0]?.id ?? (await new PrismaCostCenterRepository(tx).create({
+      tenantId, name, createdBy: actor, updatedBy: actor,
+    })).id;
+  } else {
+    const filter = { kind, name: byName, is_active: true };
+    let categories = await tx.financialCategory.findMany({
+      where: { ...filter, tenant_id: tenantId }, select: { id: true }, take: 2,
+    });
+    if (categories.length === 0 && common) {
+      categories = await tx.financialCategory.findMany({
+        where: { ...filter, tenant_id: null }, select: { id: true }, take: 2,
+      });
+      if (categories.length === 0) return "par_incompleto";
+    }
+    if (categories.length > 1) return "conflito_de_cadastro";
+    targetId = categories[0]?.id ?? (await new PrismaFinancialCategoryRepository(tx).create({
+      tenantId, kind, name, createdBy: actor, updatedBy: actor,
+    })).id;
+  }
+
+  const claimed = await tx.legacyRecordMap.findFirst({
+    where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: source.table,
+      target_model: origin.target_model, target_id: targetId },
+    select: { id: true },
+  });
+  if (claimed) return "conflito_de_cadastro";
+  await tx.legacyRecordMap.create({
+    data: {
+      ...origin, source_key_normalized: normalizeLegacySourceKey(source.sourceKey), target_id: targetId,
+      relation_type: "1:1", import_batch_id: input.importBatchId, created_by: actor, updated_by: actor,
+    },
+  });
+  return "created";
 }
 
 // B-CADASTROS-COMPLETOS (F12): o que não tem o mínimo ESPERA (`hold_missing_criteria`), nunca some calado.
@@ -1025,6 +1098,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         const prior = await tx.legacyRecordMap.findMany({ where: originFilter, select: { target_id: true }, take: 1 });
         divergent = prior.length > 0;
       }
+      if (entry.classification && !saved && divergent) throw new Error("legacy_m04_source_conflict");
       if (saved && !mapped) {
         for (const member of unit) {
           const ref = legacyIssueKeyRef(input.sourceSystem, member.record.sourceTable, `m04conflict:${member.origin.sourceKey}`);
@@ -1041,7 +1115,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     }
 
     let held = false;
-    let institutionDecided = false;
+    let catalogDecided = false;
     for (const { entry, saved, sourceKey, proofRef, yardId } of candidates) {
       const { record, origin, yardSourceKey } = entry;
       if (!saved) {
@@ -1081,9 +1155,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         const ref = legacyIssueKeyRef(input.sourceSystem, origin.table, origin.sourceKey);
         issues.push(...m04HoldDraft(origin.table, ref, ["par_recombinado"]));
       }
-      if (entry.institution && issues.length === 0) {
-        const result = await this.persistM04Institution(tx, tenantId, input, origin.sourceKey, entry.institution);
-        institutionDecided ||= result !== "reused";
+      const classification = entry.classification && !("archiveOnly" in entry.classification) ? entry.classification : undefined;
+      if ((entry.institution || classification) && issues.length === 0) {
+        const result = classification
+          ? await commitM04CatalogRow(tx, tenantId, input, origin, classification)
+          : await this.persistM04Institution(tx, tenantId, input, origin.sourceKey, entry.institution!);
+        catalogDecided ||= result !== "reused";
         if (result === "par_incompleto" || result === "conflito_de_cadastro") {
           const ref = legacyIssueKeyRef(input.sourceSystem, origin.table, origin.sourceKey);
           issues.push(...m04HoldDraft(origin.table, ref, [result]));
@@ -1111,7 +1188,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       }
     }
     if (divergent) return { outcome: "divergent", held };
-    if (institutionDecided) return { outcome: held ? "retained" : "applied", held };
+    if (catalogDecided) return { outcome: held ? "retained" : "applied", held };
     if (candidates.every(({ saved }) => saved)) return { outcome: "replayed", held };
     return { outcome: held ? "retained" : "applied", held };
   }

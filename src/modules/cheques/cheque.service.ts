@@ -166,6 +166,7 @@ export class ChequeService {
     const input: ListChequeInput = {
       tenantId: actor.tenantId,
       includeDeleted: readOptionalBoolean(query.include_deleted ?? query.includeDeleted, "includeDeleted") ?? false,
+      missingSettlement: readOptionalBoolean(query.missing_settlement ?? query.missingSettlement, "missingSettlement"),
       accountId: parseOptionalFilterUuid(query.account_id ?? query.accountId),
       titleId: parseOptionalFilterUuid(query.title_id ?? query.titleId),
       direction: parseFilterToken(query.direction),

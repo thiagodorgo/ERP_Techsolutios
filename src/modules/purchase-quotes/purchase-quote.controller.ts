@@ -5,7 +5,7 @@ import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js
 import { readRouteParam } from "../core-saas/routes/http.js";
 import type { ApprovalAuditContext } from "../work-orders/approval.types.js";
 import { resolveCostsVisibleForActor } from "../inventory/inventory.service.js";
-import { toPurchaseQuoteDto, toPurchaseQuoteListDto } from "./purchase-quote.dto.js";
+import { toPurchaseQuoteDetailDto, toPurchaseQuoteDto, toPurchaseQuoteListDto } from "./purchase-quote.dto.js";
 import type { PurchaseQuoteService } from "./purchase-quote.service.js";
 import type { PurchaseQuote } from "./purchase-quote.types.js";
 
@@ -30,7 +30,7 @@ export class PurchaseQuoteController {
 
   async get(request: Request) {
     const [service, actor, costsVisible] = await this.resolveServiceWithActor(request);
-    return { data: toPurchaseQuoteDto(await service.get(actor, readRouteParam(request.params.quoteId)), costsVisible) };
+    return { data: toPurchaseQuoteDetailDto(await service.get(actor, readRouteParam(request.params.quoteId)), costsVisible) };
   }
 
   async update(request: Request) {

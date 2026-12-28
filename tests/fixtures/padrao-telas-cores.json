@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 2,
-  "arquivosTotal": 1266,
+  "arquivosTotal": 1278,
   "cores": {
     "frontend/src/components/TablePage.tsx": {
       "#ecfdf5": 1,
@@ -229,12 +229,6 @@
       "#b45309": 1,
       "#334155": 1
     },
-    "frontend/src/modules/checklists/pages/TenantChecklistsPage.tsx": {
-      "#22c55e": 1,
-      "#94a3b8": 1,
-      "#f59e0b": 1,
-      "#64748b": 1
-    },
     "frontend/src/modules/dashboard/views/DashboardViewB.tsx": {
       "#94a3b8": 2,
       "#60a5fa": 1,
@@ -294,37 +288,6 @@
     },
     "frontend/src/modules/dashboard/work-order-timeseries.types.ts": {
       "#224455": 1
-    },
-    "frontend/src/modules/dispatch/pages/DispatchConsolePage.tsx": {
-      "#eff6ff": 4,
-      "#2563eb": 6,
-      "#dcfce7": 4,
-      "#15803d": 5,
-      "#fef3c7": 2,
-      "#b45309": 5,
-      "#f1f5f9": 7,
-      "#475569": 5,
-      "#fee2e2": 4,
-      "#b91c1c": 7,
-      "#94a3b8": 6,
-      "#64748b": 7,
-      "#f59e0b": 1,
-      "#dc2626": 5,
-      "#ffffff": 1,
-      "#e2e8f0": 1,
-      "#0f172a": 1,
-      "#fef2f2": 2,
-      "#fecaca": 1,
-      "#d97706": 2,
-      "#fffbeb": 2,
-      "#fde68a": 1,
-      "#f0fdf4": 1,
-      "#fca5a5": 1,
-      "#059669": 1,
-      "#ecfdf5": 1,
-      "#f8fafc": 4,
-      "#334155": 1,
-      "#cbd5e1": 1
     },
     "frontend/src/modules/dispatch/pages/FieldOperatorsPage.tsx": {
       "#ffffff": 1,
@@ -690,28 +653,6 @@
       "#f0fdf4": 1,
       "#bbf7d0": 1,
       "#166534": 2
-    },
-    "frontend/src/modules/inventory/pages/EstoqueDetailPage.tsx": {
-      "#059669": 1,
-      "#dc2626": 1,
-      "#2563eb": 2,
-      "#94a3b8": 2,
-      "#0f172a": 7,
-      "#fffbeb": 2,
-      "#eff6ff": 1,
-      "#d97706": 3,
-      "#64748b": 2,
-      "#fde68a": 1,
-      "#92400e": 1,
-      "#ffffff": 2,
-      "#e2e8f0": 2,
-      "#f1f5f9": 3,
-      "#f8fafc": 1,
-      "#1e293b": 1,
-      "#475569": 1
-    },
-    "frontend/src/modules/inventory/pages/EstoquePage.tsx": {
-      "#334155": 1
     },
     "frontend/src/modules/operations/map/components/OperationsAllocationToast.tsx": {
       "#dcfce7": 1
@@ -1355,26 +1296,6 @@
       "#f8fafc": 2,
       "#2563eb": 1
     },
-    "frontend/src/modules/platform/pages/PlatformOverviewPage.tsx": {
-      "#ffffff": 2,
-      "#e2e8f0": 1,
-      "#94a3b8": 2,
-      "#059669": 4,
-      "#22c55e": 1,
-      "#dc2626": 1,
-      "#ef4444": 1,
-      "#d97706": 1,
-      "#f59e0b": 1,
-      "#64748b": 6,
-      "#f1f5f9": 4,
-      "#2563eb": 5,
-      "#475569": 3,
-      "#0f172a": 5,
-      "#334155": 2,
-      "#ecfdf5": 3,
-      "#f8fafc": 3,
-      "#eff6ff": 2
-    },
     "frontend/src/modules/platform/pages/PlatformPlansModulesPage.tsx": {
       "#ffffff": 1,
       "#e2e8f0": 1,
@@ -1392,33 +1313,6 @@
       "#eff6ff": 1,
       "#2563eb": 1,
       "#475569": 1
-    },
-    "frontend/src/modules/platform/pages/PlatformTenantDetailPage.tsx": {
-      "#ffffff": 1,
-      "#e2e8f0": 2,
-      "#94a3b8": 9,
-      "#059669": 4,
-      "#ecfdf5": 4,
-      "#a7f3d0": 1,
-      "#10b981": 2,
-      "#dc2626": 2,
-      "#fef2f2": 2,
-      "#fecaca": 2,
-      "#ef4444": 2,
-      "#d97706": 1,
-      "#fffbeb": 1,
-      "#fde68a": 1,
-      "#f59e0b": 1,
-      "#64748b": 7,
-      "#f1f5f9": 7,
-      "#2563eb": 5,
-      "#475569": 3,
-      "#0f172a": 6,
-      "#eff6ff": 3,
-      "#f8fafc": 4,
-      "#334155": 1,
-      "#cbd5e1": 1,
-      "#b45309": 1
     },
     "frontend/src/modules/registry/branches/components/BranchLetterhead.tsx": {
       "#e2e8f0": 1,
@@ -1440,18 +1334,12 @@
       "#fffbeb": 2,
       "#2563eb": 1
     },
-    "frontend/src/modules/registry/price-tables/pages/TabelasValoresPage.tsx": {
-      "#e2e8f0": 1
-    },
     "frontend/src/modules/registry/tags/components/TagFormModal.tsx": {
       "#e2e8f0": 1,
       "#3b82f6": 2
     },
     "frontend/src/modules/registry/tags/tags.adapter.ts": {
       "#3b82f6": 1
-    },
-    "frontend/src/modules/registry/tariffs/pages/TarifasPage.tsx": {
-      "#e2e8f0": 1
     },
     "frontend/src/modules/registry/teams/pages/EquipesPage.tsx": {
       "#b45309": 1,
@@ -1872,42 +1760,6 @@
       "#e2e8f0": 2,
       "#0b1420": 1,
       "#0f1722": 1,
-      "#94a3b8": 1
-    },
-    "frontend/src/modules/work-orders/pages/ApprovalDetailPage.tsx": {
-      "#ffffff": 6,
-      "#e2e8f0": 3,
-      "#94a3b8": 2,
-      "#0f172a": 6,
-      "#2563eb": 3,
-      "#ecfdf5": 1,
-      "#059669": 3,
-      "#fef2f2": 1,
-      "#dc2626": 4,
-      "#fffbeb": 1,
-      "#d97706": 1,
-      "#f1f5f9": 2,
-      "#475569": 1,
-      "#334155": 1,
-      "#fecaca": 1,
-      "#64748b": 1
-    },
-    "frontend/src/modules/work-orders/pages/ApprovalsPage.tsx": {
-      "#ffffff": 6,
-      "#e2e8f0": 4,
-      "#fffbeb": 2,
-      "#d97706": 2,
-      "#ecfdf5": 1,
-      "#059669": 2,
-      "#fef2f2": 2,
-      "#dc2626": 5,
-      "#f1f5f9": 2,
-      "#475569": 2,
-      "#0f172a": 6,
-      "#64748b": 2,
-      "#2563eb": 1,
-      "#334155": 2,
-      "#fecaca": 1,
       "#94a3b8": 1
     },
     "frontend/src/modules/work-orders/pages/WorkOrderDetailPage.tsx": {

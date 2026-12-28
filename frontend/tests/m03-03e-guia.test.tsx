@@ -329,6 +329,7 @@ function GuiaHarness() {
     statement: s.statement, loading: s.loading, error: s.error, denied: s.denied, canCreate: false,
     onRetry: () => void s.reload(), onLaunch: noop, canProject: s.canProject, asOfDate: s.asOfDate,
     onAsOfDateChange: s.setAsOfDate, stale: s.stale, lastUpdatedAt: s.lastUpdatedAt,
+    conferenceVehicle: { label: "ABC1D23", enteredAt: null },
   });
 }
 
@@ -626,4 +627,37 @@ test("P-GUIA-VALOR-CORTADO: Unitário e Total têm largura para o dinheiro e a l
   const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.match(css, /\.m03-guia-debitos__rolagem \{[^}]*overflow-x: auto;/);
   assert.match(css, /\.m03-guia-debitos__rolagem > \.pat-ab-table \{\n  min-width: 1000px;/);
+});
+
+test("T-Y5-L14 conserva o estado canônico da remoção na guia", () => {
+  const states = ["settled_in_legacy", "unconfirmed", "needs_correction", "already_charged", "not_applicable"];
+  for (const legacyRemovalState of states) {
+    const statement = adaptStatement({ ...fixture(), legacyRemovalState });
+    assert.ok(statement);
+    assert.equal(statement.legacyRemovalState, legacyRemovalState);
+    const html = renderToStaticMarkup(h(GuiaDebitos, {
+      statement, loading: false, error: null, denied: false, canCreate: false, onRetry: noop, onLaunch: noop,
+    }));
+    assert.equal(html.includes("Reboque: recebido no sistema antigo"), legacyRemovalState === "settled_in_legacy");
+    assert.doesNotMatch(html, /Conferir período/);
+  }
+});
+
+test("T-Y5-L14 mostra o atalho apenas para quem pode conferir", async () => {
+  for (const legacyRemovalState of ["unconfirmed", "needs_correction"]) {
+    for (const [extraPermissions, canCheck] of [
+      [[], false],
+      [["charging:settle"], false],
+      [["release:process"], false],
+      [["charging:settle", "release:process"], true],
+    ] as const) {
+      const mounted = await mountGuia([...READ, ...extraPermissions]);
+      try {
+        await release(isStatement, json(200, statementBody({ legacyRemovalState })));
+        assert.equal(Boolean(buttonByText(mounted.container, "Conferir período")), canCheck, legacyRemovalState);
+      } finally {
+        await mounted.unmount();
+      }
+    }
+  }
 });

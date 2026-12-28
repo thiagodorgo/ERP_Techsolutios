@@ -5,12 +5,27 @@ export type MaintenanceType = "preventiva" | "corretiva";
 
 export type MaintenanceStatus = "agendada" | "em_execucao" | "concluida" | "cancelada";
 
+// B-FROTA-COMPRAS (d) — etapa do agendamento na oficina. Espelho do `workshop_status` do servidor
+// (scheduled|confirmed|in_service|done|canceled); o cliente NUNCA deduz a etapa por conta própria.
+export type WorkshopStatus = "scheduled" | "confirmed" | "in_service" | "done" | "canceled";
+
+// Destinos aceitos por POST /maintenance-orders/:id/workshop (corpo { status }).
+export type WorkshopTransitionTarget = Exclude<WorkshopStatus, "scheduled">;
+
 // Ω4C PR-06 — tipo do item (token backend em inglês → rótulo PT-BR SERVIÇO/PRODUTO/ESTOQUE só na apresentação).
 export type MaintenanceItemType = "service" | "product" | "stock";
 
 export type MaintenanceOrder = {
   readonly id: string;
   readonly vehicleId: string;
+  // B-FROTA-COMPRAS (d) — etapa da oficina e parada/liberação da viatura exatamente como o servidor devolve
+  // (DTO detalhe :34–36 e lista :69–71). O selo "veículo parado" sai SÓ daqui — nunca do efeito de um clique.
+  readonly workshopStatus: WorkshopStatus;
+  readonly vehicleStoppedAt: string | null;
+  readonly vehicleRestoredAt: string | null;
+  // Autor da ordem (DTO detalhe :52). Usado para OCULTAR a confirmação de quem criou (403 server-side
+  // self_workshop_confirmation). O DTO da lista não traz → null (a autoria só vem da leitura de detalhe).
+  readonly createdBy: string | null;
   readonly type: MaintenanceType;
   readonly status: MaintenanceStatus;
   readonly scheduledFor: string | null;

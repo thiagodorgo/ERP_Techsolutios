@@ -62,7 +62,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 
 Para regras de repasse, `super_admin` e `platform_admin` não recebem `payouts:read` nem `payouts:manage_rules`. A seção "Repasse do pátio" da ficha do pátio usa a chave própria `screen:patios.yardPayoutRules`, só de `tenant_admin` e `finance`: `manager` e `auditor` consultam o repasse sem ver a seção.
 
-Apenas `tenant_admin` e `finance` recebem `payouts:reconcile`, conforme `PP-R3-M0510-RECONCILE-ADMIN`. `super_admin` e `platform_admin` ficam sem a chave. Decidir M05_E07 também exige as permissões do M14, incluindo `legacy_import:hold_resolve`, e um perfil de repasse válido no pátio.
+Apenas `tenant_admin` e `finance` recebem `payouts:reconcile`, conforme `PP-R3-M0510-RECONCILE-ADMIN`. `super_admin` e `platform_admin` ficam sem a chave. Decidir M05_E01, M05_E02, M05_E03, M05_E05, M05_E06 ou M05_E07 exige também `legacy_import:read`, `legacy_import:read_holds` e `legacy_import:hold_resolve`. A decisão de M05_E02 continua suspensa até D10. M05_E07 exige ainda um perfil de repasse válido no pátio. M05_E04 segue o fluxo geral do M14.
 
 Pedido de compra (B-FROTA-COMPRAS c1): `purchase_orders:update` → `operator`, `manager`; `purchase_orders:receive` → `inventory`, `manager`; `purchase_orders:approve` → `finance`, `tenant_admin`. `super_admin` e `platform_admin` não recebem essas três chaves. Fonte: `D-DONO-2012-FROTA-COMPRAS-PERMISSOES`.
 

@@ -91,6 +91,8 @@ function model(over: Partial<EstoqueViewModel> = {}): EstoqueViewModel {
     abaixoMinOnly: false,
     needsReorderOnly: false,
     busyId: null,
+    // As ações e o link do item moram no detalhe que a linha abre.
+    itemAberto: "itm-1",
     onAba: noop,
     onSearch: noop,
     onTentarNovamente: noop,

@@ -13,7 +13,10 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useUserYardOptions } from "../../../users/useUserYardOptions";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { readsWholeCompany } from "../../../fleet/guincheiros/guincheiros.service";
+import { DailyServiceNotices } from "../components/DailyServiceNotices";
 import { PerfilFormModal } from "../components/PerfilFormModal";
+import { DAILY_FILTER_LABELS, describeCoverageGaps, matchesDailyFilter, type DailyFilter } from "../daily-service";
 import {
   filterProfiles,
   getDailyCapLabel,
@@ -26,6 +29,7 @@ import {
 } from "../profiles.adapter";
 import { getProfile } from "../profiles.service";
 import type { ProfileDetail, ProfileItem, ProfileScope, ProfilesFilters } from "../profiles.types";
+import { useDailyRegistryLinks } from "../useDailyRegistryLinks";
 import { useProfiles } from "../useProfiles";
 
 // Perfis Normativos (Ω5P PR-04) — dense-list ligada ao endpoint real /api/v1/jurisdiction-profiles.
@@ -54,6 +58,15 @@ const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--te
 
 function capLabel(profile: ProfileItem): string {
   return profile.dailyCapLabel || getDailyCapLabel(profile.dailyCap);
+}
+
+function dailyServiceCell(profile: ProfileItem) {
+  if (profile.dailyServiceMissing) return <Chip tone="warning">Falta escolher</Chip>;
+  return (
+    <span title={profile.dailyCoverageGaps.length ? `Sem preço em ${describeCoverageGaps(profile.dailyCoverageGaps)}` : undefined}>
+      {profile.dailyServiceName ?? "—"} {profile.dailyCoverageGaps.length ? <Chip tone="warning">Falta preço</Chip> : null}
+    </span>
+  );
 }
 
 function matches(profile: ProfileItem, filter: ListFilter | null): boolean {
@@ -119,10 +132,27 @@ export function PerfisPage() {
     [activeContext, session?.accessToken],
   );
 
+  const links = useDailyRegistryLinks();
+  const [dailyFilter, setDailyFilter] = useState<DailyFilter | null>(null);
+  // Completar é de quem altera E alcança a organização inteira; sem resposta clara do servidor, a tela não oferece.
+  const [wholeCompany, setWholeCompany] = useState(false);
+  const askReach = canUpdate && items.some((profile) => profile.dailyServiceMissing);
+  useEffect(() => {
+    setWholeCompany(false);
+    if (!askReach) return undefined;
+    let alive = true;
+    void readsWholeCompany(context).then((value) => { if (alive) setWholeCompany(value); });
+    return () => { alive = false; };
+  }, [askReach, context]);
+  const canComplete = canUpdate && wholeCompany;
+
   const { yards } = useUserYardOptions(context, Boolean(activeContext));
   const yardNames = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
 
-  const listItems = useMemo(() => items.filter((profile) => matches(profile, listFilter)), [items, listFilter]);
+  const listItems = useMemo(
+    () => items.filter((profile) => matches(profile, listFilter) && (!dailyFilter || matchesDailyFilter(profile, dailyFilter))),
+    [dailyFilter, items, listFilter],
+  );
 
   function openCreate() {
     setEditing(null);
@@ -157,10 +187,10 @@ export function PerfisPage() {
   }
 
   const columns: DenseColumn<ProfileItem>[] = [
-    { key: "name", header: "Nome", width: "24%", sortable: true, sortValue: (profile) => profile.name, render: (profile) => <strong>{profile.name}</strong> },
+    { key: "name", header: "Nome", width: "18%", sortable: true, sortValue: (profile) => profile.name, render: (profile) => <strong>{profile.name}</strong> },
     {
       key: "scope",
-      width: "18%",
+      width: "15%",
       header: "Escopo",
       sortable: true,
       sortValue: (profile) => getScopeLabel(profile.scope),
@@ -179,6 +209,13 @@ export function PerfisPage() {
       render: (profile) => getDailyModelLabel(profile.dailyModel),
     },
     {
+      key: "dailyService",
+      header: "Serviço de diária",
+      sortable: true,
+      sortValue: (profile) => profile.dailyServiceName ?? "",
+      render: dailyServiceCell,
+    },
+    {
       key: "dailyCap",
       header: "Teto de estada",
       sortable: true,
@@ -187,7 +224,7 @@ export function PerfisPage() {
     },
     {
       key: "active",
-      width: "12%",
+      width: "10%",
       header: "Situação",
       sortable: true,
       sortValue: (profile) => getProfileActiveLabel(profile.active),
@@ -214,8 +251,16 @@ export function PerfisPage() {
   }
 
   function clearFilters() {
+    setDailyFilter(null);
     setListFilter(null);
     applyStatus("all");
+  }
+
+  // O aviso conta todos os perfis: ao filtrar por ele, a lista mostra os mesmos.
+  function toggleDailyFilter(next: DailyFilter) {
+    setDailyFilter((current) => (current === next ? null : next));
+    applyFilter(null);
+    if (dense.status !== "all") dense.setStatus("all");
   }
 
   function toggle(next: ListFilter) {
@@ -228,7 +273,7 @@ export function PerfisPage() {
   }
 
   const statusText = dense.status === "active" ? "Ativos" : dense.status === "inactive" ? "Inativos" : null;
-  const chipText = [statusText, listFilter ? filterText(listFilter) : null].filter(Boolean).join(" · ") || null;
+  const chipText = [statusText, listFilter ? filterText(listFilter) : null, dailyFilter ? DAILY_FILTER_LABELS[dailyFilter] : null].filter(Boolean).join(" · ") || null;
   const scopeCard = (key: ProfileScope) => ({
     value: base.filter((profile) => profile.scope === key).length,
     pressed: listFilter?.kind === "scope" && listFilter.key === key,
@@ -283,6 +328,8 @@ export function PerfisPage() {
           {openError}
         </Alert>
       ) : null}
+
+      <DailyServiceNotices profiles={items} pressed={dailyFilter} onToggle={toggleDailyFilter} canComplete={canComplete} links={links} />
 
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
         {kpiCards.map((card) => (
@@ -373,7 +420,7 @@ export function PerfisPage() {
               rows={dense.visibleItems}
               keyForRow={(profile) => profile.id}
               columns={columns}
-              cellTitle={(profile, key) => (key === "name" ? profile.name : key === "yards" ? getYardApplicationLabel(profile, yardNames) : key === "dailyCap" ? capLabel(profile) : undefined)}
+              cellTitle={(profile, key) => (key === "name" ? profile.name : key === "yards" ? getYardApplicationLabel(profile, yardNames) : key === "dailyModel" ? getDailyModelLabel(profile.dailyModel) : key === "dailyCap" ? capLabel(profile) : key === "dailyService" ? (profile.dailyCoverageGaps.length ? `Sem preço em ${describeCoverageGaps(profile.dailyCoverageGaps)}` : (profile.dailyServiceName ?? undefined)) : undefined)}
               sort={dense.sort}
               onSort={dense.toggleSort}
               onRowClick={(profile) => setExpandedId((current) => (current === profile.id ? null : profile.id))}
@@ -389,6 +436,8 @@ export function PerfisPage() {
                     </div>
                     <div className="pat-ab-detail-col">
                       <DetailProp label="Modelo de diária">{getDailyModelLabel(profile.dailyModel)}</DetailProp>
+                      <DetailProp label="Serviço de diária">{dailyServiceCell(profile)}</DetailProp>
+                      {profile.dailyCoverageGaps.length ? <DetailProp label="Sem preço em">{describeCoverageGaps(profile.dailyCoverageGaps)}</DetailProp> : null}
                       <DetailProp label="Teto de estada">{capLabel(profile)}</DetailProp>
                       <DetailProp label="Cadastrado em">{new Date(profile.createdAt).toLocaleDateString("pt-BR")}</DetailProp>
                     </div>
@@ -398,6 +447,11 @@ export function PerfisPage() {
                       <Button type="button" size="sm" variant="secondary" disabled={opening} aria-label={`Editar o perfil ${profile.name}`} onClick={() => void openEdit(profile)}>
                         <Pencil size={14} aria-hidden /> {opening ? "Abrindo…" : "Editar"}
                       </Button>
+                      {profile.dailyServiceMissing && canComplete ? (
+                        <Button type="button" size="sm" disabled={opening} aria-label={`Completar o perfil ${profile.name}`} onClick={() => void openEdit(profile)}>
+                          Completar
+                        </Button>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
@@ -424,6 +478,7 @@ export function PerfisPage() {
           key={editing?.id ?? "new"}
           profile={editing}
           context={context}
+          links={links}
           onClose={closeModal}
           onSaved={() => {
             closeModal();

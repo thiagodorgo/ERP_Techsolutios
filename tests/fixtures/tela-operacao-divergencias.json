@@ -1,0 +1,3269 @@
+{
+  "regra": "Lista congelada pela decisão do orquestrador de 28/12 12:15 (item 2): as divergências medidas não se consertam neste bloco. A lista SÓ PODE ENCOLHER: entrada nova falha o teste (ligue a operação à tela chamadora no registro, crie exceção individual motivada em tela-operacao-excecoes.json ou remova a chamada) e entrada que sumiu do código falha o teste (remova-a desta fixture). Identidade do par: tela · método molde · arquivo.",
+  "grupos": [
+    {
+      "causa": "permissão declarada em outra tela",
+      "motivo": "A operação tem vínculo no registro (relatedEndpoints ou SCREEN_EMBEDDED_OPERATIONS) com outra tela, não com a chamadora; o servidor já a protege (F1: permissão da rota e, para perfil do sistema antigo, uma das telas ligadas). Congelada como dívida pela decisão do orquestrador de 28/12 12:15: a lista só pode encolher.",
+      "pares": [
+        {
+          "tela": "finance.cheques",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "finance.cheques",
+          "metodo": "GET",
+          "molde": "/api/v1/financial-titles",
+          "arquivo": "frontend/src/modules/finance/titles/financial-titles.service.ts"
+        },
+        {
+          "tela": "finance.cheques",
+          "metodo": "GET",
+          "molde": "/api/v1/financial-titles/:financialTitleId",
+          "arquivo": "frontend/src/modules/finance/titles/financial-titles.service.ts"
+        },
+        {
+          "tela": "finance.cheques",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "finance.cheques",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "finance.commissions",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "finance.commissions",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "finance.commissions",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "finance.commissions",
+          "metodo": "GET",
+          "molde": "/api/v1/operator-profiles",
+          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
+        },
+        {
+          "tela": "finance.commissions",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/cost-centers",
+          "arquivo": "frontend/src/modules/registry/financial-classifications/financial-classifications.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/customers",
+          "arquivo": "frontend/src/modules/registry/customers/customers.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/financial-titles",
+          "arquivo": "frontend/src/modules/finance/titles/financial-titles.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/financial-titles/:financialTitleId",
+          "arquivo": "frontend/src/modules/finance/titles/financial-titles.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/financial-titles/:financialTitleId",
+          "arquivo": "frontend/src/modules/finance/yard-stamps/yard-stamps.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes/:processId",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/suppliers",
+          "arquivo": "frontend/src/modules/registry/suppliers/suppliers.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/yard-cash-sessions",
+          "arquivo": "frontend/src/modules/patios/release/cash/yard-cash-session.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "POST",
+          "molde": "/api/v1/financial-titles/:financialTitleId/pay",
+          "arquivo": "frontend/src/modules/finance/titles/financial-titles.service.ts"
+        },
+        {
+          "tela": "finance.fiscalDocuments",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "finance.fiscalDocuments",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "finance.fiscalDocuments",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "finance.fiscalDocuments",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "finance.period_closes",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "finance.period_closes",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "finance.period_closes",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "fleet.damages",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "fleet.damages",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "fleet.damages",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "fleet.damages",
+          "metodo": "GET",
+          "molde": "/api/v1/operator-profiles",
+          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
+        },
+        {
+          "tela": "fleet.damages",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicles",
+          "arquivo": "frontend/src/modules/registry/vehicles/vehicles.service.ts"
+        },
+        {
+          "tela": "fleet.damages",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders",
+          "arquivo": "frontend/src/modules/work-orders/work-orders.service.ts"
+        },
+        {
+          "tela": "fleet.fines",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "fleet.fines",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "fleet.fines",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "fleet.fines",
+          "metodo": "GET",
+          "molde": "/api/v1/operator-profiles",
+          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
+        },
+        {
+          "tela": "fleet.fines",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicles",
+          "arquivo": "frontend/src/modules/registry/vehicles/vehicles.service.ts"
+        },
+        {
+          "tela": "fleet.fuel",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "fleet.fuel",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "fleet.fuel",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "fleet.fuel",
+          "metodo": "GET",
+          "molde": "/api/v1/suppliers",
+          "arquivo": "frontend/src/modules/registry/suppliers/suppliers.service.ts"
+        },
+        {
+          "tela": "fleet.fuel",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicles",
+          "arquivo": "frontend/src/modules/registry/vehicles/vehicles.service.ts"
+        },
+        {
+          "tela": "fleet.insurance",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "fleet.insurance",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "fleet.insurance",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "fleet.insurance",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicles",
+          "arquivo": "frontend/src/modules/registry/vehicles/vehicles.service.ts"
+        },
+        {
+          "tela": "fleet.maintenance",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "fleet.maintenance",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "fleet.maintenance",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "fleet.maintenance",
+          "metodo": "GET",
+          "molde": "/api/v1/suppliers",
+          "arquivo": "frontend/src/modules/registry/suppliers/suppliers.service.ts"
+        },
+        {
+          "tela": "fleet.maintenance",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicles",
+          "arquivo": "frontend/src/modules/registry/vehicles/vehicles.service.ts"
+        },
+        {
+          "tela": "fleet.purchase-orders",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "fleet.purchase-orders",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "fleet.purchase-orders",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "fleet.statement",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "fleet.statement",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "fleet.statement",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "fleet.statement",
+          "metodo": "GET",
+          "molde": "/api/v1/operator-profiles",
+          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
+        },
+        {
+          "tela": "fleet.statementDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "fleet.statementDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "fleet.statementDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "fleet.statementDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/operator-profiles",
+          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
+        },
+        {
+          "tela": "fleet.statementDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/professional-statements",
+          "arquivo": "frontend/src/modules/fleet/statement/statement.service.ts"
+        },
+        {
+          "tela": "fleet.statementDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/professional-statements",
+          "arquivo": "frontend/src/modules/fleet/statement/statement.service.ts"
+        },
+        {
+          "tela": "group.panel",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "group.panel",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "inventory.itemDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "inventory.itemDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "inventory.itemDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/inventory-items/:itemId/custody-summary",
+          "arquivo": "frontend/src/modules/inventory/inventory.service.ts"
+        },
+        {
+          "tela": "inventory.itemDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "inventory.itemDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/operator-profiles",
+          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
+        },
+        {
+          "tela": "inventory.itemDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/stock-movements",
+          "arquivo": "frontend/src/modules/inventory/inventory.service.ts"
+        },
+        {
+          "tela": "inventory.itemDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicles",
+          "arquivo": "frontend/src/modules/registry/vehicles/vehicles.service.ts"
+        },
+        {
+          "tela": "inventory.itemDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders",
+          "arquivo": "frontend/src/modules/work-orders/work-orders.service.ts"
+        },
+        {
+          "tela": "inventory.itemDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/inventory-items",
+          "arquivo": "frontend/src/modules/inventory/inventory.service.ts"
+        },
+        {
+          "tela": "inventory.itemDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/stock-movements",
+          "arquivo": "frontend/src/modules/inventory/inventory.service.ts"
+        },
+        {
+          "tela": "inventory.itemDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/stock-movements/:movementId/reverse",
+          "arquivo": "frontend/src/modules/inventory/inventory.service.ts"
+        },
+        {
+          "tela": "inventory.items",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "inventory.items",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "inventory.items",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "inventory.items",
+          "metodo": "GET",
+          "molde": "/api/v1/operator-profiles",
+          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
+        },
+        {
+          "tela": "inventory.items",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicles",
+          "arquivo": "frontend/src/modules/registry/vehicles/vehicles.service.ts"
+        },
+        {
+          "tela": "inventory.items",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders",
+          "arquivo": "frontend/src/modules/work-orders/work-orders.service.ts"
+        },
+        {
+          "tela": "logistics.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "logistics.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "logistics.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.approvalDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.approvalDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.approvalDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.approvals",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.approvals",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.checklistRun",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.checklistRun",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.checklistRun",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.checklists",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.checklists",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.checklists",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.dispatchConsole",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.dispatchConsole",
+          "metodo": "GET",
+          "molde": "/api/v1/field-locations/latest",
+          "arquivo": "frontend/src/modules/dispatch/dispatch-console.service.ts"
+        },
+        {
+          "tela": "operations.dispatchConsole",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.dispatchConsole",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.dispatchConsole",
+          "metodo": "GET",
+          "molde": "/api/v1/operations/dispatches",
+          "arquivo": "frontend/src/modules/operations/dispatches/dispatches.service.ts"
+        },
+        {
+          "tela": "operations.dispatchConsole",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders",
+          "arquivo": "frontend/src/modules/dispatch/dispatch-console.service.ts"
+        },
+        {
+          "tela": "operations.dispatchConsole",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders",
+          "arquivo": "frontend/src/modules/work-orders/work-orders.service.ts"
+        },
+        {
+          "tela": "operations.dispatches",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.dispatches",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.dispatches",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.dispatches",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders",
+          "arquivo": "frontend/src/modules/work-orders/work-orders.service.ts"
+        },
+        {
+          "tela": "operations.fieldOperatorsWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.fieldOperatorsWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/field-locations/latest",
+          "arquivo": "frontend/src/modules/operations/map/operations-map.service.ts"
+        },
+        {
+          "tela": "operations.fieldOperatorsWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.fieldOperatorsWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/insurance-policies",
+          "arquivo": "frontend/src/modules/fleet/insurance/insurance.service.ts"
+        },
+        {
+          "tela": "operations.fieldOperatorsWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/maintenance-orders",
+          "arquivo": "frontend/src/modules/fleet/maintenance/maintenance-orders.service.ts"
+        },
+        {
+          "tela": "operations.fieldOperatorsWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.fieldOperatorsWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/operations/dispatches",
+          "arquivo": "frontend/src/modules/operations/map/operations-map.service.ts"
+        },
+        {
+          "tela": "operations.fieldOperatorsWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders",
+          "arquivo": "frontend/src/modules/operations/map/operations-map.service.ts"
+        },
+        {
+          "tela": "operations.map",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.map",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.map",
+          "metodo": "GET",
+          "molde": "/api/v1/insurance-policies",
+          "arquivo": "frontend/src/modules/fleet/insurance/insurance.service.ts"
+        },
+        {
+          "tela": "operations.map",
+          "metodo": "GET",
+          "molde": "/api/v1/maintenance-orders",
+          "arquivo": "frontend/src/modules/fleet/maintenance/maintenance-orders.service.ts"
+        },
+        {
+          "tela": "operations.map",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.map",
+          "metodo": "POST",
+          "molde": "/api/v1/operations/dispatches",
+          "arquivo": "frontend/src/modules/operations/dispatches/dispatches.service.ts"
+        },
+        {
+          "tela": "operations.quotes",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.quotes",
+          "metodo": "GET",
+          "molde": "/api/v1/customers",
+          "arquivo": "frontend/src/modules/registry/customers/customers.service.ts"
+        },
+        {
+          "tela": "operations.quotes",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.quotes",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.quotes",
+          "metodo": "GET",
+          "molde": "/api/v1/service-catalog",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "operations.quotes",
+          "metodo": "GET",
+          "molde": "/api/v1/service-catalog/:serviceId",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "operations.quotes",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders",
+          "arquivo": "frontend/src/modules/work-orders/work-orders.service.ts"
+        },
+        {
+          "tela": "operations.quotes",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders/:workOrderId",
+          "arquivo": "frontend/src/modules/work-orders/work-orders.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "DELETE",
+          "molde": "/api/v1/teams/:teamId/members/:userId",
+          "arquivo": "frontend/src/modules/registry/teams/teams.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "GET",
+          "molde": "/api/v1/branches",
+          "arquivo": "frontend/src/modules/registry/branches/branches.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "GET",
+          "molde": "/api/v1/customers",
+          "arquivo": "frontend/src/modules/registry/customers/customers.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "GET",
+          "molde": "/api/v1/jurisdiction-profiles",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "GET",
+          "molde": "/api/v1/service-catalog",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "GET",
+          "molde": "/api/v1/teams",
+          "arquivo": "frontend/src/modules/registry/teams/teams.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "GET",
+          "molde": "/api/v1/teams/:teamId",
+          "arquivo": "frontend/src/modules/registry/teams/teams.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicles",
+          "arquivo": "frontend/src/modules/registry/vehicles/vehicles.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "PATCH",
+          "molde": "/api/v1/customers/:customerId",
+          "arquivo": "frontend/src/modules/registry/customers/customers.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "PATCH",
+          "molde": "/api/v1/service-catalog/:serviceId",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "PATCH",
+          "molde": "/api/v1/teams/:teamId",
+          "arquivo": "frontend/src/modules/registry/teams/teams.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "PATCH",
+          "molde": "/api/v1/vehicles/:vehicleId",
+          "arquivo": "frontend/src/modules/registry/vehicles/vehicles.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "POST",
+          "molde": "/api/v1/customers",
+          "arquivo": "frontend/src/modules/registry/customers/customers.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "POST",
+          "molde": "/api/v1/service-catalog",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "POST",
+          "molde": "/api/v1/teams",
+          "arquivo": "frontend/src/modules/registry/teams/teams.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "POST",
+          "molde": "/api/v1/teams/:teamId/members",
+          "arquivo": "frontend/src/modules/registry/teams/teams.service.ts"
+        },
+        {
+          "tela": "operations.workOrderCreate",
+          "metodo": "POST",
+          "molde": "/api/v1/vehicles",
+          "arquivo": "frontend/src/modules/registry/vehicles/vehicles.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/financial-titles/:financialTitleId",
+          "arquivo": "frontend/src/modules/work-orders/financials.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/operations/dispatches",
+          "arquivo": "frontend/src/modules/operations/dispatches/dispatches.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/pois",
+          "arquivo": "frontend/src/modules/registry/pois/pois.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/service-catalog",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/service-catalog/:serviceId",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/service-quotes",
+          "arquivo": "frontend/src/modules/registry/service-quotes/service-quotes.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/service-quotes/:serviceQuoteId",
+          "arquivo": "frontend/src/modules/registry/service-quotes/service-quotes.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/tags",
+          "arquivo": "frontend/src/modules/registry/tags/tags.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/tenant/checklists",
+          "arquivo": "frontend/src/modules/checklists/checklist.adapter.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders",
+          "arquivo": "frontend/src/modules/work-orders/work-orders.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders/:workOrderId/timeline",
+          "arquivo": "frontend/src/modules/work-orders/work-orders.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "PATCH",
+          "molde": "/api/v1/service-quotes/:serviceQuoteId",
+          "arquivo": "frontend/src/modules/registry/service-quotes/service-quotes.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/approvals/:approvalId/approve",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/approvals/:approvalId/reject",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.workOrderDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/service-quotes",
+          "arquivo": "frontend/src/modules/registry/service-quotes/service-quotes.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/financial-titles/:financialTitleId",
+          "arquivo": "frontend/src/modules/work-orders/financials.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/operations/dispatches",
+          "arquivo": "frontend/src/modules/operations/dispatches/dispatches.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/operations/dispatches",
+          "arquivo": "frontend/src/modules/work-orders/active-dispatch.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/pois",
+          "arquivo": "frontend/src/modules/registry/pois/pois.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/service-catalog",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/service-catalog/:serviceId",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/service-quotes",
+          "arquivo": "frontend/src/modules/registry/service-quotes/service-quotes.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/service-quotes/:serviceQuoteId",
+          "arquivo": "frontend/src/modules/registry/service-quotes/service-quotes.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/tags",
+          "arquivo": "frontend/src/modules/registry/tags/tags.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "GET",
+          "molde": "/api/v1/tenant/checklists",
+          "arquivo": "frontend/src/modules/checklists/checklist.adapter.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "PATCH",
+          "molde": "/api/v1/operations/dispatches/:dispatchId/status",
+          "arquivo": "frontend/src/modules/operations/dispatches/dispatches.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "PATCH",
+          "molde": "/api/v1/service-quotes/:serviceQuoteId",
+          "arquivo": "frontend/src/modules/registry/service-quotes/service-quotes.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "POST",
+          "molde": "/api/v1/approvals/:approvalId/approve",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "POST",
+          "molde": "/api/v1/approvals/:approvalId/reject",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "operations.workOrders",
+          "metodo": "POST",
+          "molde": "/api/v1/service-quotes",
+          "arquivo": "frontend/src/modules/registry/service-quotes/service-quotes.service.ts"
+        },
+        {
+          "tela": "patios.auctions",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.auctions",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.auctions",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.auctions",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.authorityRemovals",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.authorityRemovals",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.authorityRemovals",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.cash",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.cash",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.cash",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.cash",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes/:processId",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.cash",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.cash",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/charges/settle",
+          "arquivo": "frontend/src/modules/patios/release/release.service.ts"
+        },
+        {
+          "tela": "patios.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.inspectionReview",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.inspectionReview",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.inspectionReview",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.judicialRemovals",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.judicialRemovals",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.judicialRemovals",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.judicialRemovals",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.notifications",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.notifications",
+          "metodo": "GET",
+          "molde": "/api/v1/branches",
+          "arquivo": "frontend/src/modules/patios/letter-cadastros/components/SealFormModal.tsx"
+        },
+        {
+          "tela": "patios.notifications",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.notifications",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes/:processId",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.notifications",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.otherDestinations",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.otherDestinations",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.otherDestinations",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.otherDestinations",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.presentations",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.presentations",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.presentations",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes/:processId",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.presentations",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.presentations",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/notifications/:notificationId/issue",
+          "arquivo": "frontend/src/modules/patios/notifications/notifications.service.ts"
+        },
+        {
+          "tela": "patios.presentations",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/notifications/:notificationId/waive",
+          "arquivo": "frontend/src/modules/patios/notifications/notifications.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/financial-institutions",
+          "arquivo": "frontend/src/modules/registry/financial-institutions/financial-institutions.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-notifications/to-notify",
+          "arquivo": "frontend/src/modules/patios/notifications/notifications.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes/:processId/auction",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes/entry-options",
+          "arquivo": "frontend/src/modules/patios/processes/entry-options.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicle-types",
+          "arquivo": "frontend/src/modules/registry/vehicle-types/vehicle-types.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/yard-cash-sessions",
+          "arquivo": "frontend/src/modules/patios/release/cash/yard-cash-session.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/yard-cash-sessions/:cashSessionId",
+          "arquivo": "frontend/src/modules/patios/release/cash/yard-cash-session.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/yards/:yardId/occupancy",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "PATCH",
+          "molde": "/api/v1/financial-institutions/:financialInstitutionId",
+          "arquivo": "frontend/src/modules/registry/financial-institutions/financial-institutions.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/financial-institutions",
+          "arquivo": "frontend/src/modules/registry/financial-institutions/financial-institutions.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/appraisal",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/attempts",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/close",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/default",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/deserted",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/edicts",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/eligibility",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/lot",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/prep",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/reclaim",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/reclassify-scrap",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/reclassify-unrecoverable",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/relot",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/sale",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/judicial-exit",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/notifications/:notificationId/issue",
+          "arquivo": "frontend/src/modules/patios/notifications/notifications.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/notifications/:notificationId/waive",
+          "arquivo": "frontend/src/modules/patios/notifications/notifications.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/yard-cash-sessions/:cashSessionId/close",
+          "arquivo": "frontend/src/modules/patios/release/cash/yard-cash-session.service.ts"
+        },
+        {
+          "tela": "patios.processDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/yard-cash-sessions/open",
+          "arquivo": "frontend/src/modules/patios/release/cash/yard-cash-session.service.ts"
+        },
+        {
+          "tela": "patios.processes",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.processes",
+          "metodo": "GET",
+          "molde": "/api/v1/financial-institutions",
+          "arquivo": "frontend/src/modules/registry/financial-institutions/financial-institutions.service.ts"
+        },
+        {
+          "tela": "patios.processes",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.processes",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.processes",
+          "metodo": "GET",
+          "molde": "/api/v1/patios/dashboard/summary",
+          "arquivo": "frontend/src/modules/patios/dashboard/dashboard.service.ts"
+        },
+        {
+          "tela": "patios.processes",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicle-types",
+          "arquivo": "frontend/src/modules/registry/vehicle-types/vehicle-types.service.ts"
+        },
+        {
+          "tela": "patios.processes",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.profiles",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.profiles",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.profiles",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.profiles",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.releases",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.releases",
+          "metodo": "GET",
+          "molde": "/api/v1/branches",
+          "arquivo": "frontend/src/modules/patios/yards/useYardLinkOptions.ts"
+        },
+        {
+          "tela": "patios.releases",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.releases",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.releases",
+          "metodo": "GET",
+          "molde": "/api/v1/pois",
+          "arquivo": "frontend/src/modules/registry/pois/pois.service.ts"
+        },
+        {
+          "tela": "patios.releases",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.releases",
+          "metodo": "GET",
+          "molde": "/api/v1/yards/:yardId",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.releases",
+          "metodo": "PATCH",
+          "molde": "/api/v1/yards/:yardId",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.releases",
+          "metodo": "POST",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.tariffs",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.tariffs",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.tariffs",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/branches",
+          "arquivo": "frontend/src/modules/patios/yards/useYardLinkOptions.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-notifications/to-notify",
+          "arquivo": "frontend/src/modules/patios/notifications/notifications.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-presentations",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes/:processId",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes/:processId/auction",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes/:processId/events",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes/:processId/verify",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/pois",
+          "arquivo": "frontend/src/modules/registry/pois/pois.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicle-types",
+          "arquivo": "frontend/src/modules/registry/vehicle-types/vehicle-types.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/yard-areas/:areaId/spots",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/yard-cash-sessions",
+          "arquivo": "frontend/src/modules/patios/release/cash/yard-cash-session.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/yard-cash-sessions/:cashSessionId",
+          "arquivo": "frontend/src/modules/patios/release/cash/yard-cash-session.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "GET",
+          "molde": "/api/v1/yards/:yardId/areas",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "PATCH",
+          "molde": "/api/v1/yard-areas/:areaId",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "PATCH",
+          "molde": "/api/v1/yard-spots/:spotId",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/appraisal",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/attempts",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/close",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/default",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/deserted",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/edicts",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/eligibility",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/lot",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/prep",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/reclaim",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/reclassify-scrap",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/reclassify-unrecoverable",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/relot",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/auction/sale",
+          "arquivo": "frontend/src/modules/patios/auction/auction.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/notifications/:notificationId/issue",
+          "arquivo": "frontend/src/modules/patios/notifications/notifications.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/impound-processes/:processId/notifications/:notificationId/waive",
+          "arquivo": "frontend/src/modules/patios/notifications/notifications.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/yard-areas/:areaId/spots",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/yard-cash-sessions/:cashSessionId/close",
+          "arquivo": "frontend/src/modules/patios/release/cash/yard-cash-session.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/yard-cash-sessions/open",
+          "arquivo": "frontend/src/modules/patios/release/cash/yard-cash-session.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.yardDetail",
+          "metodo": "POST",
+          "molde": "/api/v1/yards/:yardId/areas",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "patios.yards",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "patios.yards",
+          "metodo": "GET",
+          "molde": "/api/v1/branches",
+          "arquivo": "frontend/src/modules/patios/yards/useYardLinkOptions.ts"
+        },
+        {
+          "tela": "patios.yards",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "patios.yards",
+          "metodo": "GET",
+          "molde": "/api/v1/impound-processes",
+          "arquivo": "frontend/src/modules/patios/processes/processes.service.ts"
+        },
+        {
+          "tela": "patios.yards",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "patios.yards",
+          "metodo": "GET",
+          "molde": "/api/v1/patios/dashboard/summary",
+          "arquivo": "frontend/src/modules/patios/dashboard/dashboard.service.ts"
+        },
+        {
+          "tela": "patios.yards",
+          "metodo": "GET",
+          "molde": "/api/v1/pois",
+          "arquivo": "frontend/src/modules/registry/pois/pois.service.ts"
+        },
+        {
+          "tela": "platform.billingOperations",
+          "metodo": "GET",
+          "molde": "/api/v1/platform/tenants",
+          "arquivo": "frontend/src/modules/platform/platform.adapter.ts"
+        },
+        {
+          "tela": "platform.tenantDetail",
+          "metodo": "PATCH",
+          "molde": "/api/v1/platform/tenants/:tenantId/status",
+          "arquivo": "frontend/src/modules/platform/platform.adapter.ts"
+        },
+        {
+          "tela": "registry.authorityCredentials",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.authorityCredentials",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.authorityCredentials",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.authorityCredentials",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "registry.authorityUnits",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.authorityUnits",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.authorityUnits",
+          "metodo": "GET",
+          "molde": "/api/v1/jurisdiction-defaults",
+          "arquivo": "frontend/src/modules/patios/profiles/profiles.service.ts"
+        },
+        {
+          "tela": "registry.authorityUnits",
+          "metodo": "GET",
+          "molde": "/api/v1/jurisdiction-profiles",
+          "arquivo": "frontend/src/modules/registry/authority-units/authority-units.service.ts"
+        },
+        {
+          "tela": "registry.authorityUnits",
+          "metodo": "GET",
+          "molde": "/api/v1/jurisdiction-profiles/:profileId",
+          "arquivo": "frontend/src/modules/patios/profiles/profiles.service.ts"
+        },
+        {
+          "tela": "registry.authorityUnits",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.authorityUnits",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "registry.authorityUnits",
+          "metodo": "PATCH",
+          "molde": "/api/v1/jurisdiction-profiles/:profileId",
+          "arquivo": "frontend/src/modules/patios/profiles/profiles.service.ts"
+        },
+        {
+          "tela": "registry.authorityUnits",
+          "metodo": "POST",
+          "molde": "/api/v1/jurisdiction-profiles",
+          "arquivo": "frontend/src/modules/patios/profiles/profiles.service.ts"
+        },
+        {
+          "tela": "registry.branches",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.branches",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.branches",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.cities",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.cities",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.cities",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.customers",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.customers",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.customers",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.financialClassifications",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.financialClassifications",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.financialClassifications",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.financialInstitutions",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.financialInstitutions",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.financialInstitutions",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.guincheiros",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.guincheiros",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.guincheiros",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.guincheiros",
+          "metodo": "GET",
+          "molde": "/api/v1/suppliers",
+          "arquivo": "frontend/src/modules/registry/suppliers/suppliers.service.ts"
+        },
+        {
+          "tela": "registry.guincheiros",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "registry.operatorProfiles",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.operatorProfiles",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.operatorProfiles",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.parties",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.parties",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.parties",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.pois",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.pois",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.pois",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.priceTables",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.priceTables",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.priceTables",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.providerVehicles",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.providerVehicles",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.providerVehicles",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.providerVehicles",
+          "metodo": "GET",
+          "molde": "/api/v1/suppliers",
+          "arquivo": "frontend/src/modules/registry/suppliers/suppliers.service.ts"
+        },
+        {
+          "tela": "registry.providerVehicles",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "registry.serviceCatalog",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.serviceCatalog",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.serviceCatalog",
+          "metodo": "GET",
+          "molde": "/api/v1/jurisdiction-profiles",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "registry.serviceCatalog",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.suppliers",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.suppliers",
+          "metodo": "GET",
+          "molde": "/api/v1/branches",
+          "arquivo": "frontend/src/modules/registry/branches/branches.service.ts"
+        },
+        {
+          "tela": "registry.suppliers",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.suppliers",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.suppliers",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "registry.tags",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.tags",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.tags",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.tariffs",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.tariffs",
+          "metodo": "GET",
+          "molde": "/api/v1/customers",
+          "arquivo": "frontend/src/modules/registry/customers/customers.service.ts"
+        },
+        {
+          "tela": "registry.tariffs",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.tariffs",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.tariffs",
+          "metodo": "GET",
+          "molde": "/api/v1/price-tables",
+          "arquivo": "frontend/src/modules/registry/price-tables/price-tables.service.ts"
+        },
+        {
+          "tela": "registry.tariffs",
+          "metodo": "GET",
+          "molde": "/api/v1/service-catalog",
+          "arquivo": "frontend/src/modules/registry/service-catalog/service-catalog.service.ts"
+        },
+        {
+          "tela": "registry.teams",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.teams",
+          "metodo": "GET",
+          "molde": "/api/v1/branches",
+          "arquivo": "frontend/src/modules/registry/branches/branches.service.ts"
+        },
+        {
+          "tela": "registry.teams",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.teams",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.vehicles",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.vehicles",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.vehicles",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "registry.vehicles",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "registry.vehicleTypes",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "registry.vehicleTypes",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "registry.vehicleTypes",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "reports.billing",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "reports.billing",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "reports.billing",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "reports.processMovements",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "reports.processMovements",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "reports.processMovements",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "reports.removals",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "reports.removals",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "reports.removals",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "reports.stock",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "reports.stock",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "reports.stock",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "reports.stock",
+          "metodo": "GET",
+          "molde": "/api/v1/vehicle-types",
+          "arquivo": "frontend/src/modules/registry/vehicle-types/vehicle-types.service.ts"
+        },
+        {
+          "tela": "rota:/minhas-configuracoes",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "rota:/minhas-configuracoes",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "rota:/minhas-configuracoes",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "telemetry.acessos",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "telemetry.acessos",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "telemetry.acessos",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "telemetry.acessos",
+          "metodo": "GET",
+          "molde": "/api/v1/operator-profiles",
+          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
+        },
+        {
+          "tela": "telemetry.dispositivos",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "telemetry.dispositivos",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "telemetry.dispositivos",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "telemetry.quilometragem",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "telemetry.quilometragem",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "telemetry.quilometragem",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "telemetry.quilometragem",
+          "metodo": "GET",
+          "molde": "/api/v1/operator-profiles",
+          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
+        },
+        {
+          "tela": "telemetry.rastreamento",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "telemetry.rastreamento",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "telemetry.rastreamento",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "telemetry.rastreamento",
+          "metodo": "GET",
+          "molde": "/api/v1/operator-profiles",
+          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
+        },
+        {
+          "tela": "telemetry.recusas",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "telemetry.recusas",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "telemetry.recusas",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "telemetry.recusas",
+          "metodo": "GET",
+          "molde": "/api/v1/operator-profiles",
+          "arquivo": "frontend/src/modules/registry/operator-profiles/operator-profiles.service.ts"
+        },
+        {
+          "tela": "tenant.accessProfiles",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.accessProfiles",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.accessProfiles",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.auditWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.auditWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.auditWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.billing",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.billing",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.billing",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.checklistEditor",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.checklistEditor",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.checklistEditor",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.checklistEditor",
+          "metodo": "GET",
+          "molde": "/api/v1/tenant/checklist-components",
+          "arquivo": "frontend/src/modules/checklists/checklist.adapter.ts"
+        },
+        {
+          "tela": "tenant.checklistEditor",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "tenant.checklists",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.checklists",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.checklists",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/field-locations/latest",
+          "arquivo": "frontend/src/modules/operations/map/operations-map.service.ts"
+        },
+        {
+          "tela": "tenant.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/insurance-policies",
+          "arquivo": "frontend/src/modules/fleet/insurance/insurance.service.ts"
+        },
+        {
+          "tela": "tenant.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/maintenance-orders",
+          "arquivo": "frontend/src/modules/fleet/maintenance/maintenance-orders.service.ts"
+        },
+        {
+          "tela": "tenant.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/operations/dispatches",
+          "arquivo": "frontend/src/modules/operations/dispatches/dispatches.service.ts"
+        },
+        {
+          "tela": "tenant.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/operations/dispatches",
+          "arquivo": "frontend/src/modules/operations/map/operations-map.service.ts"
+        },
+        {
+          "tela": "tenant.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders",
+          "arquivo": "frontend/src/modules/operations/map/operations-map.service.ts"
+        },
+        {
+          "tela": "tenant.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders",
+          "arquivo": "frontend/src/modules/work-orders/work-orders.service.ts"
+        },
+        {
+          "tela": "tenant.dashboard",
+          "metodo": "GET",
+          "molde": "/api/v1/work-orders/:workOrderId",
+          "arquivo": "frontend/src/modules/work-orders/work-orders.service.ts"
+        },
+        {
+          "tela": "tenant.fiscalConfiguration",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.fiscalConfiguration",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.fiscalConfiguration",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.legacyArchive",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.legacyArchive",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.legacyArchive",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.legacyArchiveAccessLog",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.legacyArchiveAccessLog",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.legacyArchiveAccessLog",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.legacyArchiveMedia",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.legacyArchiveMedia",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.legacyArchiveMedia",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.legacyHolds",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.legacyHolds",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.legacyHolds",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.notifications",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.notifications",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.notifications",
+          "metodo": "POST",
+          "molde": "/api/v1/notifications/scheduled",
+          "arquivo": "frontend/src/modules/notifications/scheduled-notification.service.ts"
+        },
+        {
+          "tela": "tenant.notificationsCentral",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.notificationsCentral",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.notificationsCentral",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.settings",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.settings",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.settings",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.userAccess",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.userAccess",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.userAccess",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.userLogs",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.userLogs",
+          "metodo": "GET",
+          "molde": "/api/v1/audit-events",
+          "arquivo": "frontend/src/modules/audit/audit-events.service.ts"
+        },
+        {
+          "tela": "tenant.userLogs",
+          "metodo": "GET",
+          "molde": "/api/v1/audit-events",
+          "arquivo": "frontend/src/modules/audit/financial-adjustments.ts"
+        },
+        {
+          "tela": "tenant.userLogs",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.userLogs",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.userSessions",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.userSessions",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.userSessions",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/approvals/pending",
+          "arquivo": "frontend/src/modules/work-orders/approval.service.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/branches",
+          "arquivo": "frontend/src/modules/registry/branches/branches.service.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/group-panel/scope",
+          "arquivo": "frontend/src/modules/group-panel/group-panel.service.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/jurisdiction-profiles",
+          "arquivo": "frontend/src/modules/patios/profiles/profiles.service.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/notifications/unread-count",
+          "arquivo": "frontend/src/modules/notifications/notification.adapter.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/provider-vehicles",
+          "arquivo": "frontend/src/modules/fleet/reboques/reboques.service.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/sessions",
+          "arquivo": "frontend/src/modules/sessions/sessions.service.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/sessions/access-history",
+          "arquivo": "frontend/src/modules/sessions/sessions.service.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/suppliers",
+          "arquivo": "frontend/src/modules/registry/suppliers/suppliers.service.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/teams",
+          "arquivo": "frontend/src/modules/registry/teams/teams.service.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "GET",
+          "molde": "/api/v1/yards",
+          "arquivo": "frontend/src/modules/patios/yards/yards.service.ts"
+        },
+        {
+          "tela": "tenant.usersWeb",
+          "metodo": "POST",
+          "molde": "/api/v1/tow-drivers/from-user",
+          "arquivo": "frontend/src/modules/fleet/guincheiros/guincheiros.service.ts"
+        }
+      ]
+    },
+    {
+      "causa": "molde não resolvido",
+      "motivo": "A chamada não casa com nenhuma rota montada no servidor (literal do servidor exige igualdade; parâmetro do servidor aceita literal ou :p da chamada): ponta solta do frontend ou caminho que o coletor não resolveu estaticamente. Congelada como dívida pela decisão do orquestrador de 28/12 12:15: a lista só pode encolher.",
+      "pares": [
+        {
+          "tela": "finance.dashboard",
+          "metodo": "PATCH",
+          "molde": "/api/v1/expense-policies",
+          "arquivo": "frontend/src/modules/finance/expenses/ExpenseManagementModal.tsx"
+        },
+        {
+          "tela": "finance.dashboard",
+          "metodo": "POST",
+          "molde": "/api/v1/expense-policies/:p",
+          "arquivo": "frontend/src/modules/finance/expenses/ExpenseManagementModal.tsx"
+        },
+        {
+          "tela": "fleet.fines",
+          "metodo": "DELETE",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.fines",
+          "metodo": "GET",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.fines",
+          "metodo": "POST",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.fuel",
+          "metodo": "DELETE",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.fuel",
+          "metodo": "GET",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.fuel",
+          "metodo": "POST",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.insurance",
+          "metodo": "DELETE",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.insurance",
+          "metodo": "GET",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.insurance",
+          "metodo": "POST",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.maintenance",
+          "metodo": "DELETE",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.maintenance",
+          "metodo": "GET",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.maintenance",
+          "metodo": "POST",
+          "molde": "/api/v1/:p/:p/payable",
+          "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
+        },
+        {
+          "tela": "fleet.purchase-orders",
+          "metodo": "POST",
+          "molde": "/api/v1/purchase-orders/:p/:p",
+          "arquivo": "frontend/src/modules/fleet/purchasing/purchase-orders.service.ts"
+        },
+        {
+          "tela": "patios.notifications",
+          "metodo": "PATCH",
+          "molde": "/api/v1/letter-cadastros/authority-seals",
+          "arquivo": "frontend/src/modules/patios/letter-cadastros/components/SealFormModal.tsx"
+        },
+        {
+          "tela": "patios.notifications",
+          "metodo": "POST",
+          "molde": "/api/v1/letter-cadastros/authority-seals/:p",
+          "arquivo": "frontend/src/modules/patios/letter-cadastros/components/SealFormModal.tsx"
+        }
+      ]
+    }
+  ]
+}

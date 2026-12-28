@@ -19,7 +19,6 @@ import type { ProcessesFilters, ProcessListItem } from "../../processes/processe
 import { useProcesses } from "../../processes/useProcesses";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
-import { CaixaPatioBloco } from "../cash/CaixaPatioBloco";
 import { filterReleasableProcesses } from "../release.adapter";
 import { buildReleaseQueueColumns, ReleaseQueueRows } from "../release-queue.columns";
 
@@ -166,8 +165,6 @@ export function LiberacoesPage() {
         subtitle="Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante)."
         actions={otherTab || !canRead ? undefined : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
       />
-
-      {showHeld ? null : <CaixaPatioBloco />}
 
       {canCheckLegacy || canSeeHeld ? (
         <Tabs

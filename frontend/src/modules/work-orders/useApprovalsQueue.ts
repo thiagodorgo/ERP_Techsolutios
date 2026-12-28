@@ -39,8 +39,8 @@ export function useApprovalContext(): ApprovalApiContext {
   );
 }
 
-// Loader testável (espelha getAuditEvents): mock → itens do service mock, source "mock"; 403 do gate
-// `work_orders:read` → forbidden + fallback (não é falha de sistema); qualquer outro erro (5xx/rede) →
+// Loader testável (espelha getAuditEvents): mock → itens do service mock, source "mock"; recusa do servidor
+// (401 da sessão ou 403 do gate `work_orders:read`) → forbidden + fallback (não é falha de sistema); qualquer outro erro (5xx/rede) →
 // fallback vazio. NUNCA fabrica item; a UI mostra o estado honesto e o auto-refresh tenta de novo.
 export async function loadApprovalsQueue(context: ApprovalApiContext): Promise<ApprovalsQueueResult> {
   if (isMockMode()) {
@@ -50,7 +50,7 @@ export async function loadApprovalsQueue(context: ApprovalApiContext): Promise<A
   try {
     return { items: await listAllPendingApprovals(context), source: "api", forbidden: false };
   } catch (err) {
-    if (err instanceof ApiError && err.status === 403) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
       return { items: [], source: "fallback", forbidden: true };
     }
     return { items: [], source: "fallback", forbidden: false };
@@ -87,7 +87,7 @@ export function useApprovalsQueue() {
     void refresh();
   }, [refresh]);
 
-  // Sem re-polling depois do 403 (gate `work_orders:read`): mantém a mensagem de acesso negado sem
+  // Sem re-polling depois da recusa (401/403): mantém a mensagem de acesso negado sem
   // martelar o endpoint proibido a cada ciclo.
   useAutoRefresh(refresh, { enabled: !forbidden });
 

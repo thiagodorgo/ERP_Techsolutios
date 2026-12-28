@@ -40,6 +40,8 @@ export type TariffsData = {
   readonly pagination: TariffsPagination;
   readonly source: TariffsSource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a leitura (401/403): a tela tira o que mostrava. */
+  readonly refused?: boolean;
 };
 
 // Situação de cadastro (isActive) — mesmo vocabulário da dense-list ("all"/"active"/"inactive").

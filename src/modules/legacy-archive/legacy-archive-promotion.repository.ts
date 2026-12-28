@@ -1,7 +1,7 @@
 // B-LEG-M14-03P — repositório da promoção. A execução é INDIVISÍVEL (contrato da ação §5): criação do
 // processo, vínculo histórico e auditoria acontecem na MESMA transação tenant-scoped, sob lock nomeado
 // pelo registro histórico — aprovações diferentes do mesmo fato disputam a mesma exclusão.
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma, type HistoricalRecord, type PrismaClient } from "@prisma/client";
 
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { prisma } from "../../database/prisma.js";
@@ -11,7 +11,7 @@ import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-
 import { PrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
 import { insertCustodyEventTx } from "../impound/impound.custody-chain-tx.js";
 import { OPEN_PROCESS_STATUSES, type CreateImpoundProcessInput } from "../impound/impound.types.js";
-import type { M01VehicleDecision } from "../legacy-import/contracts/m01-load-contract.js";
+import type { M01DecisionContext, M01VehicleDecision } from "../legacy-import/contracts/m01-load-contract.js";
 import { createM01ProcessTx } from "../legacy-import/importers/m01-projection.import.js";
 import { planM01Restrictions } from "../legacy-import/importers/m01-restrictions.js";
 import { legacyIssueKeyRef } from "../legacy-import/legacy-import-issues.service.js";
@@ -27,7 +27,7 @@ import {
   PROMOTION_TARGET_ENTITY_TYPE,
   type LegacyIncludeInYardRequest,
 } from "./legacy-archive-promotion.types.js";
-import { legacyArchivePromotionHash, legacyArchivePromotionMetadata } from "./legacy-archive.audit.js";
+import { legacyArchiveInclusionHash, legacyArchivePromotionMetadata } from "./legacy-archive.audit.js";
 
 export type PromotionExecutionInput = {
   readonly approvalId: string;
@@ -64,6 +64,30 @@ export interface LegacyArchiveInclusionRepository {
   executeInclusion(tenantId: string, input: InclusionExecutionInput): Promise<PromotionExecutionResult>;
 }
 
+/**
+ * Contexto M01 recomposto para recalcular a decisão da carga sobre uma ficha do arquivo (plano :457:
+ * "a elegibilidade não confia na pendência"). O leitor é injetado no serviço: a composição completa
+ * (mapa de estados, de-para de pátio/filial, pátios de teste, teto da virada) nasce da mesma fonte da
+ * carga; sem ele, a inclusão responde 503 e a promoção comum segue o caminho de hoje.
+ */
+export type LegacyArchiveInclusionContext = {
+  readonly decisionContext: Omit<M01DecisionContext, "actorTenantId">;
+  readonly projectionContext: Omit<ProjectLegacyM01ProcessesInput, "sourceSystem" | "importBatchId" | "actorUserId">;
+};
+
+export interface LegacyArchiveInclusionContextReader {
+  load(tenantId: string, record: HistoricalRecord): Promise<LegacyArchiveInclusionContext>;
+}
+
+/** Fatos do servidor que alimentam a autorização canônica (legacy-archive-inclusion-approval.ts:22). */
+export interface LegacyArchiveInclusionFactsReader {
+  /** Administradores (`tenant_admin`) ATIVOS de TODA a organização, antes do filtro de pátio. */
+  listActiveOrganizationAdminIds(tenantId: string): Promise<readonly string[]>;
+  findTargetYardTimezone(tenantId: string, yardId: string, profileId: string): Promise<string | null>;
+  /** Hash do ato concluído desta aprovação, ou null: distingue replay legítimo de aprovação já usada. */
+  findCompletedInclusionHash(tenantId: string, approvalId: string): Promise<string | null>;
+}
+
 export interface LegacyArchivePromotionRepository {
   yardExists(tenantId: string, yardId: string): Promise<boolean>;
   executePromotion(tenantId: string, input: PromotionExecutionInput): Promise<PromotionExecutionResult>;
@@ -78,6 +102,8 @@ type OpenImpoundIdentityReference = {
   readonly processId: string;
   readonly yardId: string | null;
   readonly profileId: string;
+  readonly status: string;
+  readonly enteredAt: Date | null;
 };
 
 /** Referência interna para validar o alcance do ator antes de exibir o conflito da inclusão. */
@@ -91,7 +117,7 @@ export async function findOpenImpoundByIdentityTx(
 
   const identityColumn = identity.plateKey ? Prisma.sql`vehicle_plate` : Prisma.sql`vehicle_chassis`;
   const rows = await tx.$queryRaw<OpenImpoundIdentityReference[]>`
-    SELECT id AS "processId", yard_id AS "yardId", profile_id AS "profileId"
+    SELECT id AS "processId", yard_id AS "yardId", profile_id AS "profileId", status, entered_at AS "enteredAt"
     FROM impound_processes
     WHERE tenant_id = ${tenantId}::uuid
       AND voided_at IS NULL
@@ -103,13 +129,59 @@ export async function findOpenImpoundByIdentityTx(
   return rows[0] ?? null;
 }
 
-export class PrismaLegacyArchivePromotionRepository implements LegacyArchivePromotionRepository, LegacyArchiveInclusionRepository {
+export class PrismaLegacyArchivePromotionRepository implements LegacyArchivePromotionRepository, LegacyArchiveInclusionRepository, LegacyArchiveInclusionFactsReader {
   constructor(private readonly client: PrismaClient = prisma) {}
 
   yardExists(tenantId: string, yardId: string): Promise<boolean> {
     return withTenantRls(this.client, tenantId, async (tx) => Boolean(await tx.yard.findFirst({
       where: { tenant_id: tenantId, id: yardId }, select: { id: true },
     })));
+  }
+
+  // F6 (plano :322/:455, decisoes-dono.md:2683) — administradores ATIVOS da organização INTEIRA, antes
+  // de qualquer filtro de pátio: a exceção do administrador único só vale enquanto ele for o único.
+  listActiveOrganizationAdminIds(tenantId: string): Promise<readonly string[]> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const assignments = await tx.userRoleAssignment.findMany({
+        where: { tenant_id: tenantId, role: { key: "tenant_admin" }, user: { status: "active" } },
+        select: { user_id: true },
+        distinct: ["user_id"],
+      });
+      return assignments.map((assignment) => assignment.user_id);
+    });
+  }
+
+  findTargetYardTimezone(tenantId: string, yardId: string, profileId: string): Promise<string | null> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const yard = await tx.yard.findFirst({
+        where: { tenant_id: tenantId, id: yardId, branch_id: { not: null } },
+        select: { timezone: true },
+      });
+      if (!yard) return null;
+      const profile = await tx.jurisdictionProfile.findFirst({
+        where: { tenant_id: tenantId, id: profileId },
+        select: { id: true },
+      });
+      return profile ? yard.timezone : null;
+    });
+  }
+
+  findCompletedInclusionHash(tenantId: string, approvalId: string): Promise<string | null> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const audit = await tx.auditLog.findFirst({
+        where: {
+          tenant_id: tenantId, action: "legacy_archive.inclusion.completed",
+          entity: "legacy_archive_promotion", entity_id: approvalId,
+        },
+        select: { metadata: true },
+        orderBy: { created_at: "desc" },
+      });
+      const metadata = audit?.metadata;
+      const hash = typeof metadata === "object" && metadata !== null && !Array.isArray(metadata)
+        ? (metadata as Record<string, unknown>).target_hash
+        : undefined;
+      return typeof hash === "string" ? hash : null;
+    });
   }
 
   executePromotion(tenantId: string, input: PromotionExecutionInput): Promise<PromotionExecutionResult> {
@@ -193,7 +265,9 @@ export class PrismaLegacyArchivePromotionRepository implements LegacyArchiveProm
       .filter((key): key is string => Boolean(key))
       .map((key) => `impound_open_identity:${tenantId}:${key}`)
       .sort();
-    const targetHash = legacyArchivePromotionHash(historicalRecordId, request.motivo, target);
+    // Hash canônico da inclusão: distingue o modo e TODOS os campos aprovados (plano :456), inclusive a
+    // data de entrada declarada — o replay só devolve o mesmo processo para o pedido idêntico ao aprovado.
+    const targetHash = legacyArchiveInclusionHash(historicalRecordId, request);
 
     return withTenantRls(this.client, tenantId, async (tx) => {
       await acquireNamedLockExclusive(tx, legacyArchivePromotionLockKey(tenantId, historicalRecordId));
@@ -262,7 +336,16 @@ export class PrismaLegacyArchivePromotionRepository implements LegacyArchiveProm
         const inScope = canAccessScopedResource(actorScope, {
           yardId: openSameIdentity.yardId, authorityId: openSameIdentity.profileId,
         });
-        throw new IncludeInYardIdentityConflictError(inScope ? openSameIdentity.processId : undefined);
+        if (!inScope) throw new IncludeInYardIdentityConflictError();
+        const conflictingYard = openSameIdentity.yardId ? await tx.yard.findFirst({
+          where: { tenant_id: tenantId, id: openSameIdentity.yardId },
+          select: { name: true },
+        }) : null;
+        throw new IncludeInYardIdentityConflictError(openSameIdentity.processId, {
+          yardName: conflictingYard?.name ?? null,
+          status: openSameIdentity.status,
+          enteredAt: openSameIdentity.enteredAt,
+        });
       }
 
       if (!Array.isArray(profile.release_requirements)) {

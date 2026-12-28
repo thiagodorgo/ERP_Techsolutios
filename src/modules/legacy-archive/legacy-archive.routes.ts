@@ -21,7 +21,7 @@ export const LEGACY_ARCHIVE_PERMISSIONS = {
   media: "legacy_archive:read_media",
 } as const satisfies Record<string, Permission>;
 
-type ControllerResult = { readonly status?: number; readonly data?: unknown; readonly meta?: unknown; readonly file?: { readonly body: Buffer | NodeJS.ReadableStream; readonly fileName: string; readonly sizeBytes?: number } };
+type ControllerResult = { readonly status?: number; readonly data?: unknown; readonly meta?: unknown; readonly error?: unknown; readonly file?: { readonly body: Buffer | NodeJS.ReadableStream; readonly fileName: string; readonly sizeBytes?: number } };
 
 export function createLegacyArchiveRouter(resolveService?: LegacyArchiveServiceResolver, resolvePromotionService?: LegacyArchivePromotionServiceResolver): Router {
   const router = Router();
@@ -108,6 +108,10 @@ function sendResult(response: Response, result: ControllerResult): void {
   if (result.file) {
     response.status(result.status ?? 200);
     void sendVerifiedFile(response, result.file);
+    return;
+  }
+  if (result.error) {
+    response.status(result.status ?? 500).json({ error: result.error });
     return;
   }
   response.status(result.status ?? 200).json({ data: result.data, ...(result.meta === undefined ? {} : { meta: result.meta }) });

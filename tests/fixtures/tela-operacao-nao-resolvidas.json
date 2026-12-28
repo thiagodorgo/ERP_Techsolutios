@@ -1,0 +1,93 @@
+{
+  "regra": "Lista nominal das chamadas que o coletor não resolve (plano F2 §3): tela, arquivo, expressão e motivo. Item novo falha o teste (torne o caminho/método literal ou registre a operação) e item que sumiu do código falha (remova-o desta fixture).",
+  "chamadas": [
+    {
+      "tela": "patios.notifications",
+      "arquivo": "frontend/src/modules/patios/letter-cadastros/components/SealFormModal.tsx",
+      "expressao": "url",
+      "motivo": "dynamic-path",
+      "linha": 53,
+      "callee": "apiRequest"
+    },
+    {
+      "tela": "patios.presentations",
+      "arquivo": "frontend/src/modules/patios/processes/processes.service.ts",
+      "expressao": "downloadPath.slice(\"/api/v1\".length)",
+      "motivo": "dynamic-path",
+      "linha": 135,
+      "callee": "apiBlobRequest"
+    },
+    {
+      "tela": "patios.processDetail",
+      "arquivo": "frontend/src/modules/patios/processes/processes.service.ts",
+      "expressao": "downloadPath.slice(\"/api/v1\".length)",
+      "motivo": "dynamic-path",
+      "linha": 135,
+      "callee": "apiBlobRequest"
+    },
+    {
+      "tela": "patios.yardDetail",
+      "arquivo": "frontend/src/modules/patios/processes/processes.service.ts",
+      "expressao": "downloadPath.slice(\"/api/v1\".length)",
+      "motivo": "dynamic-path",
+      "linha": 135,
+      "callee": "apiBlobRequest"
+    },
+    {
+      "tela": "platform.billingOperations",
+      "arquivo": "frontend/src/modules/platform/billing-operations/billing-ops.adapter.ts",
+      "expressao": "method",
+      "motivo": "dynamic-method",
+      "linha": 48,
+      "callee": "apiRequest"
+    },
+    {
+      "tela": "reports.billing",
+      "arquivo": "frontend/src/modules/process-reports/process-reports.service.ts",
+      "expressao": "jobPath(jobId)",
+      "motivo": "dynamic-path",
+      "linha": 91,
+      "callee": "apiBlobRequest"
+    },
+    {
+      "tela": "reports.billing",
+      "arquivo": "frontend/src/modules/process-reports/process-reports.service.ts",
+      "expressao": "path",
+      "motivo": "dynamic-path",
+      "linha": 85,
+      "callee": "apiBlobRequest"
+    },
+    {
+      "tela": "reports.processMovements",
+      "arquivo": "frontend/src/modules/process-reports/process-reports.service.ts",
+      "expressao": "jobPath(jobId)",
+      "motivo": "dynamic-path",
+      "linha": 91,
+      "callee": "apiBlobRequest"
+    },
+    {
+      "tela": "reports.processMovements",
+      "arquivo": "frontend/src/modules/process-reports/process-reports.service.ts",
+      "expressao": "path",
+      "motivo": "dynamic-path",
+      "linha": 85,
+      "callee": "apiBlobRequest"
+    },
+    {
+      "tela": "reports.removals",
+      "arquivo": "frontend/src/modules/process-reports/process-reports.service.ts",
+      "expressao": "jobPath(jobId)",
+      "motivo": "dynamic-path",
+      "linha": 91,
+      "callee": "apiBlobRequest"
+    },
+    {
+      "tela": "reports.removals",
+      "arquivo": "frontend/src/modules/process-reports/process-reports.service.ts",
+      "expressao": "path",
+      "motivo": "dynamic-path",
+      "linha": 85,
+      "callee": "apiBlobRequest"
+    }
+  ]
+}

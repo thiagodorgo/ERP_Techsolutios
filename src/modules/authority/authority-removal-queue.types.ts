@@ -3,6 +3,45 @@ import type { AuthorityRemovalAlarmCursor } from "./authority-removal-queue-alar
 
 export type RemovalAssignmentMode = "ASSIGN" | "CLAIM";
 
+export type AuthorityRemovalClaimsFilter = {
+  readonly limit: number;
+  readonly offset: number;
+};
+
+export type AuthorityRemovalClaimsPage = AuthorityRemovalClaimsFilter & {
+  readonly items: ReadonlyArray<{
+    readonly id: string;
+    readonly workOrderId: string;
+    readonly plate: string | null;
+    readonly city: string | null;
+    readonly state: string | null;
+    readonly address: string | null;
+    readonly requestedAt: Date;
+  }>;
+  readonly total: number;
+};
+
+export type AuthorityRemovalClaimReceipt = {
+  readonly callId: string;
+  readonly workOrderId: string;
+  readonly dispatchId: string;
+  readonly acceptedAt: Date;
+};
+
+export type AuthorityRemovalClaimResult =
+  | (AuthorityRemovalClaimReceipt & { readonly kind: "accepted" })
+  | (Omit<AuthorityRemovalClaimReceipt, "acceptedAt"> & {
+      readonly kind: "already_applied";
+      readonly acceptedAt: Date | null;
+    });
+
+export type RemovalClaimDriver = {
+  readonly id: string;
+  readonly name: string | null;
+  readonly vehiclePlate: string | null;
+  readonly yardIds: readonly string[];
+};
+
 export type AuthorityRemovalQueueActor = {
   readonly tenantId: string;
   readonly userId: string;
@@ -120,6 +159,7 @@ export type AuthorityRemovalErrorDetails = {
   readonly pendingFields?: readonly RemovalPendingField[];
   readonly openRequestId?: string;
   readonly current?: AuthorityRemovalDetail;
+  readonly operatorName?: string;
 };
 
 export class AuthorityRemovalQueueError extends Error {

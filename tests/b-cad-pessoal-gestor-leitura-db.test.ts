@@ -8,7 +8,7 @@ import {
   desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador,
 } from "./helpers/users-seg-desativado-sessao.js";
 
-test("T-26 · lista pendências pelo alcance e pela permissão, sem gravar prazo ou bloqueio", async () => {
+test("T-26-Y5 · lista pendências pelo alcance e pela permissão, sem gravar prazo ou bloqueio; leitura sem gestão não prova aptidão", async () => {
   const { DATABASE_URL } = process.env;
   assert.ok(DATABASE_URL, "DATABASE_URL é obrigatório");
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
@@ -92,16 +92,19 @@ test("T-26 · lista pendências pelo alcance e pela permissão, sem gravar prazo
     });
     const antes = await retrato();
 
+    // T-26-Y5 · leitura sem gestão: o perfil `manager` aqui tem SÓ `users.read` (sem `users.manage`), então a
+    // alçada real de escrita não se prova e a aptidão é falsa em TODA a lista — inclusive para `semLogin`, que
+    // não tem credencial e está no alcance. Sem a prova de alçada no predicado, esta linha viraria true.
     const todosCampos = ["cpf", "phone", "name", "email"];
     const esperadosPatio = [
-      { userId: semLogin.id, falta: todosCampos, prazoEm: null, bloqueado: false },
-      { userId: vencidoA, falta: ["email"], prazoEm: prazo(vencido), bloqueado: true },
-      { userId: vigenteA, falta: todosCampos, prazoEm: prazo(vigente), bloqueado: false },
-      { userId: aguardandoA, falta: todosCampos, prazoEm: null, bloqueado: false },
+      { userId: semLogin.id, falta: todosCampos, editavelSemLogin: false, prazoEm: null, bloqueado: false },
+      { userId: vencidoA, falta: ["email"], editavelSemLogin: false, prazoEm: prazo(vencido), bloqueado: true },
+      { userId: vigenteA, falta: todosCampos, editavelSemLogin: false, prazoEm: prazo(vigente), bloqueado: false },
+      { userId: aguardandoA, falta: todosCampos, editavelSemLogin: false, prazoEm: null, bloqueado: false },
     ].sort((a, b) => a.userId.localeCompare(b.userId));
     const esperadosEmpresa = [
       ...esperadosPatio,
-      { userId: foraB, falta: todosCampos, prazoEm: null, bloqueado: false },
+      { userId: foraB, falta: todosCampos, editavelSemLogin: false, prazoEm: null, bloqueado: false },
     ].sort((a, b) => a.userId.localeCompare(b.userId));
 
     const patio = await listar(patioHeaders);

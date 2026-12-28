@@ -190,3 +190,67 @@ test("T-SHARE-5 app real não escreve token no log mesmo com caminho codificado 
 test("T-SHARE-6 censo de medição inclui a tabela RLS por organização", () => {
   assert.equal(buildMeteringTables().includes("purchase_quote_share_access"), true);
 });
+
+test("T-07-ESTADO detalhe HTTP projeta o estado real somente com alçada de compartilhar", async () => {
+  const w = await world();
+  let canShare = true;
+  const app = express();
+  app.use(attachAuthenticatedActor());
+  app.use("/api/v1", createPurchaseQuoteRouter({
+    resolveService: async () => w.service,
+    resolveAuthorization: async () => ({
+      source: "persistent_rbac",
+      roles: ["manager"],
+      permissions: canShare ? ["purchase_quotes:read", "purchase_quotes:share"] : ["purchase_quotes:read"],
+    }),
+  }));
+  const jwt = await signAccessToken({ user_id: w.userId, tenant_id: w.tenantId, email: "sintetico@example.invalid", roles: ["manager"] });
+
+  await serve(app, async (base) => {
+    const headers = { authorization: `Bearer ${jwt}` };
+    const path = `${base}/api/v1/purchase-quotes`;
+    const detail = async () => {
+      const response = await fetch(`${path}/${w.quote.id}`, { headers });
+      assert.equal(response.status, 200);
+      const { data } = await response.json() as { data: Record<string, unknown> };
+      return data;
+    };
+
+    assert.equal((await detail()).shareLink, null);
+    const issued = await w.service.share(w.actor, w.quote.id);
+    const active = await detail();
+    assert.deepEqual(active.shareLink, { status: "active", expiresAt: issued.expiresAt });
+    const body = JSON.stringify(active);
+    assert.equal(body.includes(issued.token) || body.includes(digest(issued.token)), false);
+
+    canShare = false;
+    const { shareLink, ...existingDetail } = active;
+    assert.deepEqual(await detail(), existingDetail);
+    canShare = true;
+    const list = await fetch(path, { headers });
+    assert.equal(list.status, 200);
+    const { items } = await list.json() as { items: Record<string, unknown>[] };
+    assert.equal(items.length, 1);
+    assert.equal(Object.hasOwn(items[0]!, "shareLink"), false);
+    assert.equal(w.repository.shareAccess.length, 0, "ler o detalhe não abre o link nem grava trilha");
+
+    assert.ok(await w.service.consumeShare(issued.token, null));
+    assert.deepEqual((await detail()).shareLink, { status: "used", expiresAt: issued.expiresAt });
+    await w.service.revokeShare(w.actor, w.quote.id);
+    assert.deepEqual((await detail()).shareLink, { status: "used", expiresAt: issued.expiresAt });
+
+    const renewed = await w.service.share(w.actor, w.quote.id);
+    await w.service.revokeShare(w.actor, w.quote.id);
+    assert.deepEqual((await detail()).shareLink, { status: "revoked", expiresAt: renewed.expiresAt });
+
+    const past = new Date(0);
+    assert.ok(await w.repository.createShare(w.tenantId, w.quote.id, w.yardId, digest(randomUUID()), past));
+    assert.deepEqual((await detail()).shareLink, { status: "expired", expiresAt: past.toISOString() });
+    await w.service.revokeShare(w.actor, w.quote.id);
+    assert.deepEqual((await detail()).shareLink, { status: "revoked", expiresAt: past.toISOString() });
+
+    const annulled = await w.service.share(w.actor, w.quote.id);
+    await w.service.update(w.actor, w.quote.id, { status: "void" });
+    assert.deepEqual((await detail()).shareLink, { status: "revoked", expiresAt: annulled.expiresAt });
+  });
+});

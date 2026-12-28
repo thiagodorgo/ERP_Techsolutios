@@ -24,6 +24,7 @@ export function historicalRecord(overrides: Partial<HistoricalRecord> = {}): His
   return {
     id: "30000000-0000-4000-8000-000000000001",
     tenant_id: TENANT_A,
+    branch_id: null,
     source_system: "patio_legacy",
     source_table: "status_veiculos",
     source_key: "opaque-1",
@@ -49,6 +50,17 @@ export function historicalAttachment(overrides: Partial<HistoricalAttachment> = 
     id: "40000000-0000-4000-8000-000000000001",
     tenant_id: TENANT_A,
     historical_record_id: null,
+    process_id: null,
+    source_system: "patio_legacy",
+    source_key: "foto-sintetica",
+    piece_role: "1",
+    variant: null,
+    stage: null,
+    position: null,
+    content_type: null,
+    retention_class: null,
+    retention_policy_key: null,
+    retention_expires_at: null,
     source_table: "fotos",
     source_column: "ft_foto1",
     kind: "photo",
@@ -99,6 +111,9 @@ export class FakeLegacyArchiveRepository implements LegacyArchiveReadRepository 
   async findById(tenantId: string, recordId: string) {
     this.calls.push(`find:${tenantId}`);
     return this.records.find((record) => record.tenant_id === tenantId && record.id === recordId) ?? null;
+  }
+  async mediaCounters(): Promise<never> {
+    throw new Error("mediaCounters não configurado para esta fixture");
   }
   async listAttachments(tenantId: string, recordId: string) {
     return this.attachments.filter((item) => item.tenant_id === tenantId && item.historical_record_id === recordId);

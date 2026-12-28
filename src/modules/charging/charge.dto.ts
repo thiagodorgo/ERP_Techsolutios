@@ -74,6 +74,7 @@ export function toEntryCompositionDto(result: RegisterEntryCompositionResult, au
 export function toChargeStatementDto(statement: ChargeStatement, authorNames: ReadonlyMap<string, string> = new Map()) {
   return {
     processId: statement.processId,
+    legacyRemovalState: statement.legacyRemovalState,
     currency: statement.currency,
     lines: statement.lines.map((charge) => toProcessChargeDto(charge, authorNames)),
     subtotals: statement.subtotals.map((entry) => ({

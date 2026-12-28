@@ -30,7 +30,8 @@ export function useCycleCounts(filters: CycleCountsFilters) {
     setLoading(true);
     setError(null);
     const nextData = await listCycleCountsFromApi(context, filters);
-    setData(nextData);
+    // Depois de uma recusa, uma queda não traz os dados de volta: só uma leitura boa.
+    setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
   }, [activeContext, context, filters]);
@@ -43,6 +44,7 @@ export function useCycleCounts(filters: CycleCountsFilters) {
     items: data.items,
     pagination: data.pagination,
     source: data.source,
+    refused: data.refused === true,
     loading,
     error,
     refresh,

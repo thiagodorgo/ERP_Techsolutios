@@ -4,6 +4,7 @@ import {
   EstoqueCabecalho,
   EstoqueConteudo,
   EstoqueEstados,
+  EstoqueFiltro,
   EstoqueKpis,
   RankingConsumo,
   estoqueSectionStyle,
@@ -16,7 +17,7 @@ import {
 // pura — sem fetch, sem estado de negócio, sem cálculo monetário (dinheiro = `formatValor` do servidor).
 export function EstoqueViewC(model: EstoqueViewModel) {
   return (
-    <div data-aparencia="C" style={{ color: "var(--text-strong)" }}>
+    <section className="page-stack work-orders-page" data-aparencia="C">
       <EstoqueCabecalho model={model} />
       <EstoqueAbas model={model} />
       <EstoqueEstados model={model} />
@@ -24,7 +25,8 @@ export function EstoqueViewC(model: EstoqueViewModel) {
       <div style={estoqueSectionStyle}>
         <RankingConsumo model={model} />
       </div>
+      <EstoqueFiltro model={model} />
       <EstoqueConteudo model={model} itensVariante="cartoes" />
-    </div>
+    </section>
   );
 }

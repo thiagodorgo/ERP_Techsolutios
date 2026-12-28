@@ -6,6 +6,7 @@ import type { RemovalCatalogResolver } from "../authority/authority-removal.repo
 import type { TariffRepository } from "../tariffs/tariff.repository.js";
 import type { ScopedPublishedResolver, TariffResolver } from "../tariffs/tariff-resolution.js";
 import type { RemovalTariffTieBreakRecorder } from "./charge-removal-tariff.js";
+import type { LegacyRemovalState } from "../release/release-legacy-billed-period.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 
 export type ChargeActorContext = {
@@ -266,6 +267,7 @@ export type ChargeStatementCap = {
 };
 
 export type ChargeStatement = {
+  readonly legacyRemovalState: LegacyRemovalState | "already_charged";
   // B-LEG-M03-CONFERENCIA-PERIODO — veículo do sistema antigo em conferência: o livro aparece, mas o saldo não está fechado.
   readonly underReview?: true;
   readonly processId: string;
@@ -892,6 +894,7 @@ export interface ChargeLedgerReadPort {
 }
 
 export type ChargeActorReadScope = {
+  readonly readLegacyRemovalState?: () => Promise<ChargeStatement["legacyRemovalState"]>;
   readonly charges: ChargeLedgerReadPort;
   readonly yard?: { readonly id: string | null; readonly spots: Pick<YardRepository, "listSpotsByYard"> };
   readonly settlements?: Pick<ManualSettlementStore, "findById">;

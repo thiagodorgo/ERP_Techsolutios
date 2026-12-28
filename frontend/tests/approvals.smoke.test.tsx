@@ -8,7 +8,8 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { getOperationalApproval, rejectOperationalApproval } from "../src/modules/work-orders/approval.service";
 import type { OperationalApproval } from "../src/modules/work-orders/approval.types";
 import { loadApprovalsQueue } from "../src/modules/work-orders/useApprovalsQueue";
-import { ApprovalsQueueContent, formatPendingAge } from "../src/modules/work-orders/pages/ApprovalsPage";
+import { ApprovalQueueDetail, ApprovalsQueueContent, formatPendingAge } from "../src/modules/work-orders/pages/ApprovalsPage";
+import { useApprovalDecision } from "../src/modules/work-orders/pages/ApprovalDecisionPanel";
 import { ApprovalDetailView } from "../src/modules/work-orders/pages/ApprovalDetailPage";
 
 // Onda 1 — a "Fila de Aprovações" e o detalhe agora consomem a fonte REAL (GET /api/v1/approvals/pending
@@ -75,11 +76,17 @@ function assertNoFabricated(html: string) {
   assert.doesNotMatch(html, /Centro de custo|Itens do pedido|Trilha de aprovação/); // seções fabricadas
 }
 
-// ── (b/c/h) render do card com dado real: chips honestos, idade real, gating ─────────────────────────
+// ── (b/c/h) render da fila com dado real: chips honestos, idade real, gating ─────────────────────────
+// As ações e o solicitante moram no detalhe que a linha abre: o render junta a fila e o detalhe de cada aprovação.
+function RowDetail({ approval, canDecide }: { approval: OperationalApproval; canDecide: boolean }) {
+  return <ApprovalQueueDetail approval={approval} canDecide={canDecide} decision={useApprovalDecision({}, () => {})} now={NOW} />;
+}
+
 function renderQueue(items: OperationalApproval[], canDecide: boolean): string {
   return renderToString(
     <MemoryRouter initialEntries={["/approvals"]}>
       <ApprovalsQueueContent items={items} loading={false} forbidden={false} source="api" canDecide={canDecide} context={{}} onChanged={() => {}} now={NOW} />
+      {items.map((approval) => <RowDetail key={approval.id} approval={approval} canDecide={canDecide} />)}
     </MemoryRouter>,
   );
 }
@@ -88,9 +95,9 @@ test("(c) gating — COM work_orders:cancel/approve o card mostra Aprovar e Recu
   const html = renderQueue([sampleApproval()], true);
   assert.match(html, /Aprovar/);
   assert.match(html, /Recusar/);
-  // §3 PT-BR — rótulo do tipo, não o enum cru; solicitante é o UUID honesto (sem nome inventado).
+  // §3 PT-BR — rótulo do tipo, não o enum cru; o servidor só manda o código do solicitante, e código não vai à tela.
   assert.match(html, /Ordem de serviço/);
-  assert.match(html, /usr-solicitante-01/);
+  assert.doesNotMatch(html, /usr-solicitante-01/);
   assertNoFabricated(html);
 });
 
@@ -249,7 +256,7 @@ test("(f/b/c) ApprovalDetailView com dado real: painel de decisão honesto, sem 
   );
   assert.match(withDecide, /Aprovação operacional/);
   assert.match(withDecide, /Ordem de serviço/); // rótulo PT-BR do tipo
-  assert.match(withDecide, /usr-solicitante-01/); // solicitante = UUID honesto
+  assert.doesNotMatch(withDecide, /usr-solicitante-01/); // código interno não vai à tela
   assert.match(withDecide, /Pendente há 2 h/); // idade real
   assert.match(withDecide, /Aprovar/);
   assert.match(withDecide, /Recusar/);

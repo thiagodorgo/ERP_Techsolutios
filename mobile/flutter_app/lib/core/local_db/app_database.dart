@@ -8,7 +8,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 23;
+  int get schemaVersion => 24;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -36,6 +36,8 @@ class AppDatabase extends GeneratedDatabase {
       await m.database.customStatement(_kWorkOrderServiceNotes); // onCreate
       await m.database.customStatement(_kWorkOrderYardOptions); // onCreate
       await m.database.customStatement(_kNoticesCache); // onCreate
+      await m.database.customStatement(_kAuthorityQueueActions);
+      await m.database.customStatement(_kAuthorityQueueImport);
     },
     onUpgrade: (m, from, to) async {
       if (from < 2) {
@@ -337,6 +339,10 @@ class AppDatabase extends GeneratedDatabase {
           );
         }
       }
+      if (from < 24) {
+        await m.database.customStatement(_kAuthorityQueueActions);
+        await m.database.customStatement(_kAuthorityQueueImport);
+      }
     },
   );
 
@@ -347,6 +353,17 @@ class AppDatabase extends GeneratedDatabase {
 
   static AppDatabase openInMemory() => AppDatabase(NativeDatabase.memory());
 }
+
+const _kAuthorityQueueActions = '''
+CREATE TABLE IF NOT EXISTS authority_queue_actions (
+  position INTEGER PRIMARY KEY,
+  action_json TEXT NOT NULL
+)''';
+
+const _kAuthorityQueueImport = '''
+CREATE TABLE IF NOT EXISTS authority_queue_import (
+  id INTEGER PRIMARY KEY CHECK (id = 1)
+)''';
 
 const _kExpenseReports = '''
 CREATE TABLE IF NOT EXISTS expense_reports (

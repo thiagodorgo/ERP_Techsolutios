@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import React from "react";
@@ -86,22 +87,28 @@ async function renderApprovals(): Promise<string> {
   );
 }
 
-test("T-S13 /approvals tem um h1 visível 'Fila de Aprovações', sem classe, sem ocultação e com a cor e o tamanho por token", async () => {
+test("T-S13 /approvals tem um h1 visível 'Fila de Aprovações', o do cabeçalho da biblioteca, sem ocultação e sem estilo próprio", async () => {
   const html = await renderApprovals();
   const h1s = [...html.matchAll(/<h1\b[^>]*>(.*?)<\/h1>/gs)];
   assert.equal(h1s.length, 1, `exatamente um h1 na página; achados: ${h1s.length}`);
   assert.equal(h1s[0][1], "Fila de Aprovações", "o h1 é o título da fila");
   const tag = /<h1\b[^>]*>/.exec(html)?.[0] ?? "";
-  // 2. nenhuma classe (pega sr-only, opmap-sr-only e qualquer outra classe de ocultação, de hoje ou futura).
-  assert.doesNotMatch(html, /<h1[^>]*\sclass=/i, "o h1 não tem atributo class");
+  // 2. só a classe do título da biblioteca (pega sr-only, opmap-sr-only e qualquer outra, de hoje ou futura), e o app.css não a esconde.
+  assert.equal(tag, '<h1 class="pat-page-header__title">', "o h1 é o do PageHeader, sem outra classe nem estilo próprio");
+  const regras = [...readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8").matchAll(/[^{}]*\.pat-page-header__title\b[^{}]*\{([^}]*)\}/g)].map((regra) => regra[1]);
+  assert.equal(regras.length > 0, true, "a classe do título tem regra no app.css");
+  assert.match(regras[0], /font-size:\s*22px/, "o título tem o tamanho da biblioteca");
+  assert.doesNotMatch(
+    regras.join(";"),
+    /display:\s*none|visibility:\s*hidden|clip(-path)?:|opacity:\s*0|width:\s*1px|height:\s*1px|position:\s*absolute/i,
+    "o app.css não esconde o título",
+  );
   // 3. nenhuma declaração de ocultação no estilo.
   assert.doesNotMatch(
     html,
     /<h1[^>]*(hidden|display:\s*none|visibility:\s*hidden|clip(-path)?:|opacity:\s*0|width:\s*1px|height:\s*1px|position:\s*absolute)/i,
     "o h1 não se esconde pelo estilo",
   );
-  // 4. os tokens, sem hexadecimal.
-  assert.match(tag, /font-size:var\(--text-xl\)/, "o tamanho é o token --text-xl");
-  assert.match(tag, /color:var\(--text-strong\)/, "a cor é o token --text-strong (o #0F172A do protótipo, J-002)");
+  // 4. a cor e o tamanho são os da biblioteca, não da página.
   assert.doesNotMatch(html, /<h1[^>]*#[0-9a-fA-F]{3,8}/, "nenhum hexadecimal no h1");
 });

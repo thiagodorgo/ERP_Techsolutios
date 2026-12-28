@@ -67,6 +67,8 @@ export type DispatchesData = {
   readonly pagination: DispatchPagination;
   readonly source: DispatchesSource;
   readonly fallbackReason?: string;
+  /** O servidor recusou a leitura (401/403): a tela não pode manter o que já mostrava. */
+  readonly refused?: boolean;
 };
 
 export type DispatchesFilters = {

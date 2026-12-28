@@ -194,9 +194,15 @@ export function adaptStatement(response: unknown): ChargeStatementView | null {
   const projectedTotal = readMoney(record, ["projectedTotal"]);
   const projectedBalance = readMoney(record, ["projectedBalance"]);
   if (projected && (projectedTotal === undefined || projectedBalance === undefined)) return null;
+  const removalState = record.legacyRemovalState;
+  const legacyRemovalState = removalState === "settled_in_legacy" || removalState === "unconfirmed" ||
+    removalState === "needs_correction" || removalState === "already_charged" || removalState === "not_applicable"
+    ? removalState
+    : undefined;
   return {
     processId,
     currency,
+    ...(legacyRemovalState === undefined ? {} : { legacyRemovalState }),
     lines: lines as ChargeLine[],
     subtotals: subtotals as ChargeSubtotal[],
     total: readMoney(record, ["total"]) ?? null,
@@ -207,6 +213,7 @@ export function adaptStatement(response: unknown): ChargeStatementView | null {
     projectedTotal: projectedTotal ?? null,
     projectedBalance: projectedBalance ?? null,
     projectionBlocked: readString(record, ["projectionBlocked"]) ?? null,
+    projectionBlockedBy: readString(record, ["projectionBlockedBy"]) ?? null,
     cap: adaptCap(readRecord(record.cap)),
     asOf: readString(record, ["asOf", "as_of"]) ?? new Date().toISOString(),
     reconciliationPending: readBoolean(record, ["reconciliationPending", "reconciliation_pending"]) ?? false,

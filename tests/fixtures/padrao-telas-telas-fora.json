@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 111,
+  "rotasTotal": 112,
   "telas": {
     "/login": [
       "header-ausente",
@@ -34,13 +34,6 @@
       "vazio",
       "erro",
       "carregando"
-    ],
-    "/platform/overview": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
     ],
     "/platform/plans-modules": [
       "header-ausente",
@@ -87,13 +80,6 @@
       "vazio",
       "erro"
     ],
-    "/platform/tenants/:tenantId": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/platform/tenants/:tenantId/modules": [
       "header-ausente",
       "header-proprio",
@@ -121,20 +107,6 @@
       "vazio",
       "erro"
     ],
-    "/approvals": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/approvals/:approvalId": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/cadastros/pessoas": [
       "sem-acesso",
       "desatualizado",
@@ -148,36 +120,6 @@
       "desatualizado",
       "vazio",
       "erro"
-    ],
-    "/cadastros/servicos": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/cadastros/tabelas-valores": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/cadastros/tarifas": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
     ],
     "/cadastros/filiais": [
       "header-ausente",
@@ -210,54 +152,16 @@
       "acoes-na-linha",
       "erro"
     ],
+    "/patios/processos/qr/:code": [
+      "header-ausente",
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro",
+      "carregando"
+    ],
     "/patios/notificacoes": [
       "sem-acesso",
-      "vazio",
-      "erro"
-    ],
-    "/patios/tarifas": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/fleet/statement": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/fleet/statement/:operatorProfileId": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/inventory": [
-      "header-ausente",
-      "acoes-na-linha",
-      "kpi-popup",
-      "sem-acesso",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/inventory/:id": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
       "vazio",
       "erro"
     ],
@@ -314,66 +218,12 @@
     "/finance/fechamento": [
       "vazio"
     ],
-    "/operations/checklists": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/operations/checklists/:checklistId/run": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/operations/map": [
       "header-ausente",
       "sem-acesso",
       "desatualizado",
       "vazio",
       "erro"
-    ],
-    "/operations/dispatches": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "kpi-popup",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/operations/quotes": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
-    "/administrator/checklists": [
-      "header-ausente",
-      "kpi-popup",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "carregando",
-      "lista-sem-detalhe"
-    ],
-    "/administrator/checklists/:checklistId": [
-      "header-ausente",
-      "kpi-popup",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "carregando",
-      "lista-sem-detalhe"
     ],
     "/administrator/settings": [
       "header-ausente",

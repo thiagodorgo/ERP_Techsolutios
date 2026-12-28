@@ -95,6 +95,15 @@ export async function findOperatorsForVehicleAt(
   return classifyOperatorsAtFixTime(candidates);
 }
 
+/** Create the dispatch and its event within a transaction owned by the caller. */
+export function createFieldDispatchWithEventInTx(
+  tx: Prisma.TransactionClient,
+  input: CreateFieldDispatchWithEventInput,
+  hooks?: FieldDispatchWriteHooks,
+) {
+  return new PrismaFieldDispatchRepository(tx).createWithEvent(input, hooks);
+}
+
 export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
@@ -111,6 +120,7 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
           operator_user_id: input.operatorUserId,
           tow_vehicle_id: input.towVehicleId ?? null,
           status: input.status ?? "assigned",
+          accepted_at: input.acceptedAt,
           observation: input.observation ?? null,
           reason: input.reason ?? null,
           created_by: input.createdBy ?? null,

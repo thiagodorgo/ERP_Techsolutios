@@ -54,11 +54,13 @@ export async function listDispatchesFromApi(
   } catch (err) {
     // 403 = gate RBAC `field_dispatch:read` → sem permissão (não é falha de sistema); outro erro → vazio + razão.
     const forbidden = err instanceof ApiError && err.status === 403;
+    const refused = forbidden || (err instanceof ApiError && err.status === 401);
     return {
       items: [],
       pagination: EMPTY_PAGINATION,
       source: "fallback",
       fallbackReason: forbidden ? "Sem permissão para consultar os despachos." : "A consulta aos despachos falhou. Tente novamente em instantes.",
+      refused,
     };
   }
 }
