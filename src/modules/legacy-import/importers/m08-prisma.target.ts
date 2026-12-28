@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { LegacyImportBatch, Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
 import { lockPartyTx } from "../../../database/party-lock.js";
@@ -595,15 +595,15 @@ function roleEvidenceKey(processId: string, role: string, displayName: unknown, 
 /** Confere o acervo e os destinos do lote na transação que grava done, sob a lease. */
 export async function assertPersistedM08RoleCoverage(
   tx: Prisma.TransactionClient,
-  tenantId: string,
-  batchId: string,
+  batch: Pick<LegacyImportBatch, "id" | "tenant_id" | "source_snapshot">,
   linkPassRan: boolean,
   actorUserId: string | null | undefined,
 ): Promise<void> {
+  const { id: batchId, tenant_id: tenantId, source_snapshot: sourceSnapshot } = batch;
   const lot = { tenant_id: tenantId, import_batch_id: batchId };
-  const source = { ...lot, source_system: "patio_legacy" };
+  const source = { tenant_id: tenantId, source_system: "patio_legacy" };
   const maps = await tx.legacyRecordMap.findMany({
-    where: { ...source, source_table: "veiculos", target_model: "ImpoundProcess" },
+    where: { ...source, import_batch_id: batchId, source_table: "veiculos", target_model: "ImpoundProcess" },
     select: { source_key: true, target_id: true },
   });
   if (maps.length === 0) return;
@@ -621,7 +621,11 @@ export async function assertPersistedM08RoleCoverage(
   }
 
   const archived = await tx.historicalRecord.findMany({
-    where: { ...source, source_table: { in: [...M08_PROCESS_FICHE_TABLES] } },
+    where: {
+      ...source,
+      import_batch: { is: { tenant_id: tenantId, source_snapshot: sourceSnapshot } },
+      source_table: { in: [...M08_PROCESS_FICHE_TABLES] },
+    },
     select: { source_table: true, source_key: true, payload: true },
   });
   const vehicleRows = archived.filter(({ source_table }) => source_table === "veiculos")

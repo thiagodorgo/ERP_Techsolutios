@@ -318,7 +318,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         );
       }
       if (input.state === "done") {
-        await assertPersistedM08RoleCoverage(tx, tenantId, batchId, input.m08LinkPassRan === true, input.actorUserId);
+        await assertPersistedM08RoleCoverage(tx, batch, input.m08LinkPassRan === true, input.actorUserId);
       }
       const updated = await tx.legacyImportBatch.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },

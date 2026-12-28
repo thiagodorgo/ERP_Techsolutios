@@ -256,6 +256,9 @@ test("ordem: lote sem M01 não usa M08", async () => {
 const archivedOwner = { ve_id: "10", ve_data_entrada: "2019-06-10", ve_prop_nome: "Titular da ficha", ve_prop_cpfcnpj: "52998224725" };
 const archivedBuyer = { vea_id: "11", vea_id_veic: "10", vea_comprador_nome: "Comprador da ficha", vea_comprador_cpfcnpj: "52998224725" };
 
+const ficheOrigins = ["lote atual", "lote anterior concluído", "lote anterior parcial", "outro snapshot"] as const;
+type FicheOrigin = typeof ficheOrigins[number];
+
 function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boolean, buyerWithoutName = false, ownerFiche?: LegacyM08Row) {
   const lease = { batchId: "same-batch", ownerToken: "same-owner", generation: stage === "novo" ? 1n : 2n };
   const vehicle = ownerFiche ?? (hasFiche ? archivedOwner : { ve_id: "10", ve_data_entrada: "2019-06-10" });
@@ -263,6 +266,13 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     { source_table: "veiculos", source_key: "10", payload: vehicle },
     ...(hasFiche ? [{ source_table: "veiculos_adicional", source_key: "11", payload: buyerWithoutName ? { ...archivedBuyer, vea_comprador_nome: "" } : archivedBuyer }] : []),
   ];
+  const ficheBatches = new Map<string, FicheOrigin>();
+  const originBatches = {
+    "lote atual": { id: lease.batchId, source_snapshot: runnerInput.sourceSnapshot, state: "running" },
+    "lote anterior concluído": { id: "previous-done", source_snapshot: runnerInput.sourceSnapshot, state: "done" },
+    "lote anterior parcial": { id: "previous-partial", source_snapshot: runnerInput.sourceSnapshot, state: "failed" },
+    "outro snapshot": { id: "other-snapshot-batch", source_snapshot: "other-snapshot", state: "done" },
+  };
   const owner = { process_id: PROC_AB, role: "OWNER", snapshot: { displayName: archivedOwner.ve_prop_nome, documentKey: "52998224725" } };
   const buyer = { process_id: PROC_AB, role: "BUYER", snapshot: { displayName: archivedBuyer.vea_comprador_nome, documentKey: "52998224725" } };
   const roles: { process_id: string; role: string; snapshot: { displayName: string; documentKey: string | null } }[] = stage === "retomado" && hasFiche ? [buyer] : [];
@@ -293,7 +303,25 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
       },
     },
     legacyRecordMap: { async findMany() { return mapped ? [{ source_key: "10", target_id: PROC_AB }] : []; } },
-    historicalRecord: { async findMany() { return archive; } },
+    historicalRecord: {
+      async findMany({ where }: { where: {
+        tenant_id: string; source_system: string; import_batch_id?: string;
+        import_batch?: { is: { tenant_id: string; source_snapshot: string; state?: string } };
+        source_table: { in: string[] };
+      } }) {
+        return archive.filter(({ source_table, source_key }) => {
+          const origin = originBatches[ficheBatches.get(`${source_table}:${source_key}`) ?? "lote atual"];
+          const batchFilter = where.import_batch?.is;
+          return where.tenant_id === tenantId &&
+            where.source_system === "patio_legacy" &&
+            where.source_table.in.includes(source_table) &&
+            (where.import_batch_id === undefined || where.import_batch_id === origin.id) &&
+            (!batchFilter || (batchFilter.tenant_id === tenantId &&
+              batchFilter.source_snapshot === origin.source_snapshot &&
+              (batchFilter.state === undefined || batchFilter.state === origin.state)));
+        });
+      },
+    },
     impoundProcess: { async findMany() { return mapped ? [{ id: PROC_AB }] : []; } },
     processPartyRole: { async findMany() { return roles; } },
     legacyImportIssue: {
@@ -355,6 +383,7 @@ function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boo
     service: new LegacyImportService(new LegacyImportBatchRunner(repository, () => context.cutoverDate)),
     input: { ...runnerInput, existingBatchId: stage === "novo" ? undefined : batch.id },
     state: () => batch.state, leased: () => leased, roles, issues, vehicle,
+    setFicheOrigin: (table: string, key: string, origin: FicheOrigin) => ficheBatches.set(`${table}:${key}`, origin),
     discardFallback: () => { persistFallback = false; },
   };
 }
@@ -449,28 +478,54 @@ test("ordem: G-1 classifica referências do acervo em todas as combinações", a
     for (const [document, fields] of Object.entries(documents)) {
       for (const archived of [false, true]) {
         for (const people of ["vazio", "parcial", "completo"]) {
-          await t.test(`${name || "sem nome"} / ${document} / ${archived ? "arquivada" : "ativa"} / ${people}`, async () => {
-            const fiche = {
-              ve_id: "10", ve_data_entrada: "2019-06-10", ve_prop_nome: name,
-              ...(archived ? { ve_data_saida: "2019-07-01" } : {}), ...fields,
-            };
-            const h = coverageHarness("arquivado", false, false, fiche);
-            const m08People = people === "completo" ? m08Input({ veiculos: [fiche] })
-              : people === "parcial" ? m08Input({ veiculos: [{ ve_id: "99", ve_data_entrada: "2019-06-10" }] })
-                : m08Input();
-            assert.equal((await h.service.run(actor, { ...h.input, m08People })).state, "done");
-
-            const linked = !archived && people === "completo" && name !== "";
-            const referenced = name !== "" || document !== "ausente";
-            assert.equal(h.roles.some(({ role }) => role === "OWNER"), linked);
-            assert.deepEqual(h.issues.map(issueIdentity), referenced && !linked
-              ? [fallbackIssue("veiculos", "10", "OWNER")]
-              : []);
-            assert.equal(h.leased(), false);
-          });
+          for (const origin of ficheOrigins) {
+            const label = `${name || "sem nome"} / ${document} / ${archived ? "arquivada" : "ativa"} / ${people} / ${origin}`;
+            await t.test(label, async () => {
+              const fiche = {
+                ve_id: "10", ve_data_entrada: "2019-06-10", ve_prop_nome: name,
+                ...(archived ? { ve_data_saida: "2019-07-01" } : {}), ...fields,
+              };
+              const h = coverageHarness("arquivado", false, false, fiche);
+              h.setFicheOrigin("veiculos", "10", origin);
+              const m08People = people === "completo" ? m08Input({ veiculos: [fiche] })
+                : people === "parcial" ? m08Input({ veiculos: [{ ve_id: "99", ve_data_entrada: "2019-06-10" }] })
+                  : m08Input();
+              const run = () => h.service.run(actor, { ...h.input, m08People });
+              if (origin === "outro snapshot") {
+                await assert.rejects(run, /legacy_m08_role_coverage_missing/);
+                assert.equal(h.state(), "failed");
+                assert.deepEqual(h.issues, []);
+              } else {
+                assert.equal((await run()).state, "done");
+                const linked = !archived && people === "completo" && name !== "";
+                const referenced = name !== "" || document !== "ausente";
+                assert.equal(h.roles.some(({ role }) => role === "OWNER"), linked);
+                assert.deepEqual(h.issues.map(issueIdentity), referenced && !linked
+                  ? [fallbackIssue("veiculos", "10", "OWNER")]
+                  : []);
+              }
+              assert.equal(h.leased(), false);
+            });
+          }
         }
       }
     }
+  }
+});
+
+test("ordem: G-1 cobre o comprador omitido somente quando a ficha é do snapshot", async (t) => {
+  for (const origin of ficheOrigins) {
+    await t.test(origin, async () => {
+      const h = coverageHarness("arquivado", true);
+      h.setFicheOrigin("veiculos_adicional", "11", origin);
+      const m08People = m08Input({ veiculos: [h.vehicle] });
+      assert.equal((await h.service.run(actor, { ...h.input, m08People })).state, "done");
+      assert.deepEqual(h.roles.map(({ role }) => role), ["OWNER"]);
+      assert.deepEqual(h.issues.map(issueIdentity), origin === "outro snapshot"
+        ? []
+        : [fallbackIssue("veiculos_adicional", "11", "BUYER")]);
+      assert.equal(h.leased(), false);
+    });
   }
 });
 
