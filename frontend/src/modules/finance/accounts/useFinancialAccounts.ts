@@ -27,8 +27,12 @@ export function useFinanceApiContext(): { readonly context: FinancialAccountsApi
   return { context, ready: Boolean(activeContext) };
 }
 
-export function useFinancialAccounts(options: { readonly enabled: boolean }) {
-  const { context, ready } = useFinanceApiContext();
+export function useFinancialAccounts({ enabled, onForbidden }: { readonly enabled: boolean; readonly onForbidden?: () => void }) {
+  const { context: financeContext, ready } = useFinanceApiContext();
+  const context = useMemo(
+    () => (onForbidden ? { ...financeContext, onForbidden } : financeContext),
+    [financeContext, onForbidden],
+  );
   const [data, setData] = useState<FinancialAccountsData>(INITIAL);
   const [balances, setBalances] = useState<Readonly<Record<string, FinancialAccountBalance | null>>>({});
   const [loading, setLoading] = useState(true);
@@ -38,7 +42,7 @@ export function useFinancialAccounts(options: { readonly enabled: boolean }) {
 
   const refresh = useCallback(
     async (background = false) => {
-      if (!ready || !options.enabled) {
+      if (!ready || !enabled) {
         setLoading(false);
         return;
       }
@@ -60,7 +64,7 @@ export function useFinancialAccounts(options: { readonly enabled: boolean }) {
       }
       setLoading(false);
     },
-    [context, ready, options.enabled],
+    [context, ready, enabled],
   );
 
   useEffect(() => {

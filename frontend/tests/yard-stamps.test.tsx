@@ -61,7 +61,7 @@ const ENTRIES = [entry(E_ANTIGA, "Quitação antiga"), entry(E_LIGADO, "Pagament
 const CHEQUES = [{ id: C_AVULSO, accountId: CONTA, titleId: null, direction: "received", chequeNumber: "000123", bank: "Banco do Cheque", amount: 80, currency: "BRL", issueDate: "2024-03-01T12:00:00.000Z", dueDate: "2024-03-20T12:00:00.000Z", status: "registered", active: true, createdAt: "2024-03-01T12:00:00.000Z", updatedAt: "2024-03-01T12:00:00.000Z" }];
 
 type Call = { readonly method: string; readonly path: string; readonly query: URLSearchParams; readonly body: any };
-type Override = (call: Call) => Response | null;
+type Override = (call: Call) => Response | Promise<Response> | null;
 const calls: Call[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const refuse = (status: number, reason: string) => json(status, { error: { code: "FINANCIAL_YARD_STAMP_ERROR", reason, message: "corpo cru" } });
@@ -773,3 +773,189 @@ test("perder a permissão com a janela aberta esconde a janela e as ações", as
     await unmount();
   }
 });
+
+
+async function openApplyDialog(container: MiniDomNode) {
+  await press(button(container, "Simular lote"));
+  await press(button(container, "Conferir e aplicar"));
+}
+
+async function openManualDialog(container: MiniDomNode) {
+  await press(button(container, /^Para decidir/));
+  await press(row(container, `title:${T_DUVIDA}`));
+  await press(button(container, "Decidir este registro"));
+  await change(all(dialog(container)!, "select")[0], { value: SUL });
+  await change(all(dialog(container)!, "textarea")[0], { value: "Conferido no recibo" });
+}
+
+async function confirmFormerAccount(container: MiniDomNode) {
+  await change(all(dialog(container)!, "input")[0], { checked: true });
+  await change(all(dialog(container)!, "textarea")[0], { value: "Conta conferida no extrato" });
+}
+
+async function submitApply(container: MiniDomNode) {
+  await confirmFormerAccount(container);
+  await press(button(dialog(container)!, "Aplicar lote"));
+}
+
+async function searchForPerson(container: MiniDomNode) {
+  await press(button(container, /^Para decidir/));
+  await press(button(container, "Filtrar por pessoa"));
+  await change(input(dialog(container)!, "Nome ou documento da pessoa"), { value: "Beta" });
+  await act(async () => (propsOf(all(dialog(container)!, "form")[0]).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+  await settle();
+}
+
+const stampBatchPath = `/financial-yard-stamps/batches/${uuid(900)}`;
+const pendingPath = "/financial-yard-stamps/pending";
+const pendingRecords = (call: Call) => call.query.get("view") === "records";
+
+const forbiddenCases: readonly {
+  name: string;
+  path: string;
+  method?: "POST";
+  match?: (call: Call) => boolean;
+  actOnPage?: (container: MiniDomNode) => Promise<void>;
+  dialogBefore403?: string;
+}[] = [
+  { name: "alcance da organização", path: "/me", actOnPage: async (container) => assert.equal(button(container, "Simular lote"), undefined) },
+  {
+    name: "histórico de lotes", path: "/financial-yard-stamps/batches",
+    actOnPage: async (container) => {
+      await openApplyDialog(container);
+      await confirmFormerAccount(container);
+      assert.equal(button(dialog(container)!, "Aplicar lote")?.hasAttribute("disabled"), false);
+    },
+    dialogBefore403: "Aplicar lote",
+  },
+  { name: "totais gerais", path: pendingPath, match: (call) => !pendingRecords(call) },
+  {
+    name: "totais filtrados", path: pendingPath,
+    match: (call) => !pendingRecords(call) && call.query.has("from"),
+    actOnPage: async (container) => {
+      await press(button(container, /^Para decidir/));
+      await change(input(container, "Início do período"), { value: "2024-03-05" });
+    },
+  },
+  { name: "fila", path: pendingPath, match: pendingRecords },
+  { name: "pátios", path: "/yards", dialogBefore403: "Aplicar lote" },
+  { name: "contas", path: "/financial-accounts" },
+  { name: "saldo da conta", path: `/financial-accounts/${CONTA}/balance` },
+  { name: "título", path: `/financial-titles/${T_CERTO}`, dialogBefore403: "Aplicar lote" },
+  { name: "lançamento", path: `/financial-entries/${E_ANTIGA}`, dialogBefore403: "Aplicar lote" },
+  { name: "cheque", path: `/cheques/${C_AVULSO}`, actOnPage: (container) => press(button(container, /^Para decidir/)) },
+  {
+    name: "processo", path: `/impound-processes/${PROCESSO}`,
+    actOnPage: async (container) => {
+      await press(button(container, "Simular lote"));
+      await press(row(container, T_CERTO));
+      await press(button(container, "Conferir e aplicar"));
+    },
+    dialogBefore403: "Aplicar lote",
+  },
+  { name: "clientes", path: "/customers", actOnPage: searchForPerson, dialogBefore403: "Buscando…" },
+  { name: "fornecedores", path: "/suppliers", actOnPage: searchForPerson, dialogBefore403: "Buscando…" },
+  {
+    name: "releitura do lote após aplicar", path: stampBatchPath,
+    actOnPage: async (container) => {
+      await openApplyDialog(container);
+      await submitApply(container);
+    },
+    dialogBefore403: "Aplicando…",
+  },
+  {
+    name: "detalhe do lote no histórico", path: stampBatchPath,
+    match: () => calls.filter((call) => call.method === "GET" && call.path === stampBatchPath).length > 1,
+    actOnPage: async (container) => {
+      await openApplyDialog(container);
+      await submitApply(container);
+      await press(row(container, uuid(900)));
+    },
+  },
+  {
+    name: "simulação certa", method: "POST", path: "/financial-yard-stamps/batches", match: (call) => call.body.mode === "certain",
+    actOnPage: (container) => press(button(container, "Simular lote")),
+  },
+  {
+    name: "simulação manual", method: "POST", path: "/financial-yard-stamps/batches", match: (call) => call.body.mode === "manual",
+    actOnPage: async (container) => {
+      await openManualDialog(container);
+      await press(button(dialog(container)!, "Conferir"));
+    },
+    dialogBefore403: "Conferindo…",
+  },
+  {
+    name: "exclusão do lote", method: "POST", path: `${stampBatchPath}/exclude`,
+    actOnPage: async (container) => {
+      await press(button(container, "Simular lote"));
+      await press(row(container, E_ANTIGA));
+      await press(button(container, "Tirar do lote"));
+    },
+  },
+  {
+    name: "aplicação do lote", method: "POST", path: `${stampBatchPath}/apply`,
+    actOnPage: async (container) => {
+      await openApplyDialog(container);
+      await submitApply(container);
+    },
+    dialogBefore403: "Aplicando…",
+  },
+  {
+    name: "aplicação manual", method: "POST", path: `${stampBatchPath}/apply`,
+    actOnPage: async (container) => {
+      await openManualDialog(container);
+      await press(button(dialog(container)!, "Conferir"));
+      await press(button(dialog(container)!, "Marcar"));
+    },
+    dialogBefore403: "Marcando…",
+  },
+  {
+    name: "desfazimento do lote", method: "POST", path: `${stampBatchPath}/undo`,
+    actOnPage: async (container) => {
+      await openApplyDialog(container);
+      await submitApply(container);
+      await press(row(container, uuid(900)));
+      await press(button(container, "Desfazer lote"));
+      await change(all(dialog(container)!, "textarea")[0], { value: "Lote conferido errado" });
+      await press(button(dialog(container)!, "Desfazer lote"));
+    },
+    dialogBefore403: "Desfazendo…",
+  },
+];
+
+for (const { name, path, method = "GET", match, actOnPage = openApplyDialog, dialogBefore403 } of forbiddenCases) {
+  test(`J1-04 · 403 em ${name} fecha a janela e oculta as ações`, async () => {
+    let release!: (response: Response) => void;
+    const denied = new Promise<Response>((resolve) => { release = resolve; });
+    let requested = false;
+    const { container, unmount } = await mount({
+      permissions: [...FULL, "suppliers:read"],
+      override: (call) => {
+        if (call.method !== method || call.path !== path || (match && !match(call))) return null;
+        requested = true;
+        return denied;
+      },
+    });
+    try {
+      await actOnPage(container);
+      assert.equal(requested, true, `${method} ${path} foi chamado`);
+      if (dialogBefore403) {
+        const opened = dialog(container);
+        assert.ok(opened, "janela aberta antes do 403");
+        assert.ok(button(opened, dialogBefore403), "ação visível antes do 403");
+      }
+      assert.doesNotMatch(text(container), /Acesso não permitido/);
+      await act(async () => release(refuse(403, "organization_scope_required")));
+      await settle();
+      assert.deepEqual({
+        acessoNegado: text(container).includes("Acesso não permitido"),
+        janelaAberta: Boolean(dialog(container)),
+        aplicarLote: Boolean(button(container, "Aplicar lote")),
+        iniciarLote: Boolean(button(container, "Simular lote") ?? button(container, "Simular de novo")),
+      }, { acessoNegado: true, janelaAberta: false, aplicarLote: false, iniciarLote: false });
+    } finally {
+      release(refuse(403, "organization_scope_required"));
+      await unmount();
+    }
+  });
+}

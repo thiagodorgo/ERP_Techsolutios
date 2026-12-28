@@ -155,8 +155,11 @@ async function listAllYards(context: YardStampsApiContext): Promise<readonly Yar
 function YardStampsContent() {
   const { session } = useAuth();
   const { can } = usePermissions();
-  const accounts = useFinancialAccounts({ enabled: can("financial_accounts:read") });
-  const context: YardStampsApiContext = accounts.context;
+  const [forbidden, setForbidden] = useState(false);
+  // O cliente HTTP avisa antes do fallback dos serviços, inclusive nas leituras auxiliares.
+  const onForbidden = useCallback(() => setForbidden(true), []);
+  const accounts = useFinancialAccounts({ enabled: can("financial_accounts:read"), onForbidden });
+  const { context } = accounts;
   const userId = session?.user?.id ?? "";
 
   const [view, setView] = useState<View>("certain");
@@ -173,7 +176,6 @@ function YardStampsContent() {
   const personAllowed = person === null || (person.kind === "Cliente" ? canSearchPeople.customers : canSearchPeople.suppliers);
   const [totals, setTotals] = useState<Totals>(NO_TOTALS);
   const [filteredTotals, setFilteredTotals] = useState<Totals>(NO_TOTALS);
-  const [forbidden, setForbidden] = useState(false);
   const [pending, setPending] = useState<{ readonly refs: readonly StampRecordRef[]; readonly nextOffset: number | null; readonly loading: boolean; readonly failed: boolean }>({ refs: [], nextOffset: 0, loading: true, failed: false });
   const [yards, setYards] = useState<{ readonly items: readonly YardItem[]; readonly loading: boolean; readonly failed: boolean }>({ items: [], loading: true, failed: false });
   const [batches, setBatches] = useState<{ readonly items: readonly StampBatchSummary[]; readonly total: number; readonly loading: boolean; readonly failed: boolean }>({ items: [], total: 0, loading: true, failed: false });
@@ -201,20 +203,14 @@ function YardStampsContent() {
     }
   }, [lostPeopleAccess, personAllowed]);
 
-  // Qualquer 403 quer dizer que a permissão ou o alcance mudou: a tela inteira (e a janela aberta) sai.
-  const noteForbidden = useCallback((error: unknown) => {
-    if ((error as { status?: unknown } | null)?.status === 403) setForbidden(true);
-  }, []);
-
   const loadTotals = useCallback(async () => {
     try {
       const items = await getPendingTotals(context);
       setTotals({ items, failed: false, at: new Date().toISOString() });
-    } catch (error) {
-      noteForbidden(error);
+    } catch {
       setTotals((current) => ({ ...current, failed: true }));
     }
-  }, [context, noteForbidden]);
+  }, [context]);
 
   // Só vale a resposta do último pedido: trocar de filtro ou de tipo depressa não mistura números nem listas.
   const filterAsk = useRef(0);
@@ -224,13 +220,10 @@ function YardStampsContent() {
     if (!hasFilters(filters)) return;
     const result = await getPendingTotals(context, filters).then(
       (items): Totals => ({ items, failed: false, at: null }),
-      (error): Totals => {
-        noteForbidden(error);
-        return { ...NO_TOTALS, failed: true };
-      },
+      (): Totals => ({ ...NO_TOTALS, failed: true }),
     );
     if (ask === filterAsk.current) setFilteredTotals(result);
-  }, [context, filters, noteForbidden]);
+  }, [context, filters]);
 
   // Na fila o tipo é filtro do servidor; nas outras listas ele filtra o que já foi lido.
   const pendingType = view === "decide" ? type : null;
@@ -242,12 +235,11 @@ function YardStampsContent() {
       try {
         const page = await listPendingRefs(context, pendingType, offset, filters);
         if (ask === pendingAsk.current) setPending((current) => ({ refs: append(current.refs, page.refs, recordKey), nextOffset: page.nextOffset, loading: false, failed: false }));
-      } catch (error) {
-        noteForbidden(error);
+      } catch {
         if (ask === pendingAsk.current) setPending((current) => ({ ...current, loading: false, failed: true }));
       }
     },
-    [context, pendingType, filters, noteForbidden],
+    [context, pendingType, filters],
   );
 
   const loadYards = useCallback(async () => {
@@ -322,13 +314,10 @@ function YardStampsContent() {
   const needBatch = useCallback(
     (id: string) =>
       readSoon(`batch:${id}`, async () => {
-        const batch = await getStampBatch(context, id).catch((error: unknown) => {
-          noteForbidden(error);
-          return null;
-        });
+        const batch = await getStampBatch(context, id).catch(() => null);
         setDetails((current) => ({ ...current, [id]: batch }));
       }),
-    [context, noteForbidden, readSoon],
+    [context, readSoon],
   );
 
   // O que ficou marcado como geral da empresa sai dos lotes por inteiro: os desfeitos também, porque parte pode ter continuado.
@@ -406,7 +395,6 @@ function YardStampsContent() {
           setDraft(batch);
         });
       } catch (error) {
-        noteForbidden(error);
         setMessage({ tone: "error", text: stampErrorMessage(error) });
       }
     });
@@ -441,7 +429,6 @@ function YardStampsContent() {
         await excludeFamilies(context, draft.batchId, ids);
       } catch (error) {
         if (!uncertainWrite(error)) {
-          noteForbidden(error);
           if (isStampConflict(error)) return dropAndReread(stampErrorMessage(error));
           setMessage({ tone: "error", text: stampErrorMessage(error) });
           return;
@@ -491,8 +478,7 @@ function YardStampsContent() {
       try {
         await finish(await load());
         setRetryRead(null);
-      } catch (error) {
-        noteForbidden(error);
+      } catch {
         closeAll();
         setMessage(null);
         setRetryRead(() => read);
@@ -909,7 +895,7 @@ function YardStampsContent() {
         ) : null}
       </section>
 
-      {confirming && draft ? <ApplyDialog key={draft.batchId} draft={draft} writing={writing} yardName={yardName} onApply={(reason) => apply(draft, reason)} onTakeOutFormer={() => takeOut(former)} onClose={() => setConfirming(false)} onConflict={dropAndReread} onForbidden={noteForbidden} /> : null}
+      {confirming && draft ? <ApplyDialog key={draft.batchId} draft={draft} writing={writing} yardName={yardName} onApply={(reason) => apply(draft, reason)} onTakeOutFormer={() => takeOut(former)} onClose={() => setConfirming(false)} onConflict={dropAndReread} /> : null}
       {deciding ? (
         <ManualDialog
           key={deciding.map(recordKey).join("|")}
@@ -936,7 +922,6 @@ function YardStampsContent() {
           })}
           onBack={() => setManualReview(null)}
           onConflict={dropAndReread}
-          onForbidden={noteForbidden}
           onClose={() => {
             setDeciding(null);
             setManualReview(null);
@@ -949,7 +934,6 @@ function YardStampsContent() {
           batch={undoing}
           onClose={() => setUndoing(null)}
           onConflict={dropAndReread}
-          onForbidden={noteForbidden}
           onUndo={(reason) => undo(undoing, reason)}
         />
       ) : null}
@@ -1146,7 +1130,7 @@ function ReasonField({ label, help, value, onChange, oneLine }: { readonly label
 }
 
 /** Envio com trava contra clique duplo e a recusa do servidor em texto de negócio. O conflito sai da janela: relê tudo. */
-function useSubmit(onConflict: (text: string) => void, onForbidden: (error: unknown) => void) {
+function useSubmit(onConflict: (text: string) => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = useRef(false);
@@ -1159,7 +1143,6 @@ function useSubmit(onConflict: (text: string) => void, onForbidden: (error: unkn
       await work();
     } catch (cause) {
       const text = stampErrorMessage(cause);
-      onForbidden(cause);
       if (isStampConflict(cause)) return onConflict(text);
       onError?.(stampErrorReason(cause));
       setError(text);
@@ -1187,12 +1170,12 @@ function DialogFooter({ error, busy, onClose, children }: { readonly error: stri
   );
 }
 
-function ApplyDialog({ draft, writing, yardName, onApply, onTakeOutFormer, onClose, onConflict, onForbidden }: { readonly onForbidden: (error: unknown) => void; readonly draft: StampDraft; readonly writing: boolean; readonly yardName: (id: string | null) => string; readonly onApply: (formerAccountReason: string | null) => Promise<void>; readonly onTakeOutFormer: () => Promise<void>; readonly onClose: () => void; readonly onConflict: (text: string) => void }) {
+function ApplyDialog({ draft, writing, yardName, onApply, onTakeOutFormer, onClose, onConflict }: { readonly draft: StampDraft; readonly writing: boolean; readonly yardName: (id: string | null) => string; readonly onApply: (formerAccountReason: string | null) => Promise<void>; readonly onTakeOutFormer: () => Promise<void>; readonly onClose: () => void; readonly onConflict: (text: string) => void }) {
   const former = draft.families.filter((family) => family.formerAccount);
   const [refusedAccount, setRefusedAccount] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [reason, setReason] = useState("");
-  const { busy, error, submit } = useSubmit(onConflict, onForbidden);
+  const { busy, error, submit } = useSubmit(onConflict);
   const needsReason = former.length > 0 || refusedAccount;
   const yardCount = byDestination(draft.families).length;
   return (
@@ -1245,10 +1228,10 @@ function ApplyDialog({ draft, writing, yardName, onApply, onTakeOutFormer, onClo
 
 const COMPANY_VALUE = "company";
 
-function ManualDialog({ items, records, need, yards, yardName, batch, reviewedReason, onRetryYards, onSimulate, onApply, onConflict, onForbidden, onClose, onBack }: { readonly onForbidden: (error: unknown) => void; readonly items: readonly StampRecordRef[]; readonly records: Records; readonly need: Need; readonly yards: { readonly items: readonly YardItem[]; readonly loading: boolean; readonly failed: boolean }; readonly yardName: (id: string | null) => string; readonly batch: StampDraft | null; readonly reviewedReason?: string; readonly onRetryYards: () => void; readonly onSimulate: (yardId: string | null, reason: string) => Promise<void>; readonly onApply: (batch: StampDraft) => Promise<void>; readonly onConflict: (text: string) => void; readonly onClose: () => void; readonly onBack: () => void }) {
+function ManualDialog({ items, records, need, yards, yardName, batch, reviewedReason, onRetryYards, onSimulate, onApply, onConflict, onClose, onBack }: { readonly items: readonly StampRecordRef[]; readonly records: Records; readonly need: Need; readonly yards: { readonly items: readonly YardItem[]; readonly loading: boolean; readonly failed: boolean }; readonly yardName: (id: string | null) => string; readonly batch: StampDraft | null; readonly reviewedReason?: string; readonly onRetryYards: () => void; readonly onSimulate: (yardId: string | null, reason: string) => Promise<void>; readonly onApply: (batch: StampDraft) => Promise<void>; readonly onConflict: (text: string) => void; readonly onClose: () => void; readonly onBack: () => void }) {
   const [yardId, setYardId] = useState(""); // sem patio marcado
   const [reason, setReason] = useState(reviewedReason ?? "");
-  const { busy, error, submit } = useSubmit(onConflict, onForbidden);
+  const { busy, error, submit } = useSubmit(onConflict);
   // Na conferência vale o que o servidor montou: ele junta o título, os pagamentos e os cheques ligados.
   const shown = useMemo(() => (batch ? batch.families.flatMap((family) => family.items) : items), [batch, items]);
   useNeeded(shown, records, need);
@@ -1325,9 +1308,9 @@ function ManualDialog({ items, records, need, yards, yardName, batch, reviewedRe
   );
 }
 
-function UndoDialog({ batch, onUndo, onConflict, onForbidden, onClose }: { readonly onForbidden: (error: unknown) => void; readonly batch: StampBatch; readonly onUndo: (reason: string) => Promise<void>; readonly onConflict: (text: string) => void; readonly onClose: () => void }) {
+function UndoDialog({ batch, onUndo, onConflict, onClose }: { readonly batch: StampBatch; readonly onUndo: (reason: string) => Promise<void>; readonly onConflict: (text: string) => void; readonly onClose: () => void }) {
   const [reason, setReason] = useState("");
-  const { busy, error, submit } = useSubmit(onConflict, onForbidden);
+  const { busy, error, submit } = useSubmit(onConflict);
   const count = batch.items.filter((item) => item.status === "applied").length;
   return (
     <Modal title="Desfazer o lote" size="lg" open onClose={() => (busy ? undefined : onClose())}>
