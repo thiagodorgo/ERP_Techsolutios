@@ -119,6 +119,7 @@ test("[RN-BAIXA-01/03/04] abastecimento INTERNO baixa estoque: EXIT saida/BASE, 
 
   const created = await fuel.create(actor, {
     vehicle_id: VEHICLE_V,
+    operator_id: actor.userId,
     station_type: "internal",
     stock_item_id: itemId,
     liters: 40,
@@ -149,6 +150,7 @@ test("[RN-BAIXA-02] idempotência por origem: a MESMA fonte não duplica o EXIT 
 
   const created = await fuel.create(actor, {
     vehicle_id: VEHICLE_V,
+    operator_id: actor.userId,
     station_type: "internal",
     stock_item_id: itemId,
     liters: 30,
@@ -179,6 +181,7 @@ test("[RN-BAIXA-01] saldo insuficiente → 409 insufficient_balance ANTES de gra
     () =>
       fuel.create(actor, {
         vehicle_id: VEHICLE_V,
+        operator_id: actor.userId,
         station_type: "internal",
         stock_item_id: itemId,
         liters: 40,
@@ -230,6 +233,7 @@ test("[RN-BAIXA-06] fuel EXTERNO com stock_item → 422; fuel INTERNO com item N
     () =>
       fuel.create(actor, {
         vehicle_id: VEHICLE_V,
+        operator_id: actor.userId,
         station_type: "internal",
         stock_item_id: nonFuelItem,
         liters: 10,
@@ -253,6 +257,7 @@ test("[RN-BAIXA-05] desativar o abastecimento reverte a baixa (estorno compensat
 
   const created = await fuel.create(actor, {
     vehicle_id: VEHICLE_V,
+    operator_id: actor.userId,
     station_type: "internal",
     stock_item_id: itemId,
     liters: 40,
@@ -282,6 +287,7 @@ test("[RN-BAIXA-07] editar litros/item com EXIT ATIVO → 409 stock_baixa_locked
 
   const created = await fuel.create(actor, {
     vehicle_id: VEHICLE_V,
+    operator_id: actor.userId,
     station_type: "internal",
     stock_item_id: itemId,
     liters: 40,
@@ -313,6 +319,7 @@ test("[RN-BAIXA-06] fuel INTERNO SEM stock_item NÃO baixa (picker deferido — 
 
   await fuel.create(actor, {
     vehicle_id: VEHICLE_V,
+    operator_id: actor.userId,
     station_type: "internal",
     liters: 40,
     total_value: 200,
@@ -401,6 +408,7 @@ test("[RN-BAIXA-09] isolamento multi-tenant (3 tenants): EXIT de A invisível/in
 
   const logA = await fuel.create(actorA, {
     vehicle_id: VEHICLE_V,
+    operator_id: actorA.userId,
     station_type: "internal",
     stock_item_id: itemA,
     liters: 40,
@@ -409,6 +417,7 @@ test("[RN-BAIXA-09] isolamento multi-tenant (3 tenants): EXIT de A invisível/in
   });
   const logC = await fuel.create(actorC, {
     vehicle_id: VEHICLE_V,
+    operator_id: actorC.userId,
     station_type: "internal",
     stock_item_id: itemC,
     liters: 30,

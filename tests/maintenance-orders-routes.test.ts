@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -218,7 +219,7 @@ test("[R1.2] odometro regressivo cruzado com fuel_log retorna 422 odometer_regre
     const fuel = await requestJson(baseUrl, "/api/v1/fuel-logs", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { vehicle_id: vehicleId, liters: 40, total_value: 300, odometer: 5000 },
+      body: { vehicle_id: vehicleId, operator_id: randomUUID(), liters: 40, total_value: 300, odometer: 5000 },
     });
     assert.equal(fuel.status, 201, JSON.stringify(fuel.body));
 
@@ -499,7 +500,7 @@ test("[MANUT-04] GET /maintenance-orders/odometer-suggestion = max(fuel, mainten
     const fuel = await requestJson(baseUrl, "/api/v1/fuel-logs", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
-      body: { vehicle_id: vehicleId, liters: 40, total_value: 300, odometer: 15500 },
+      body: { vehicle_id: vehicleId, operator_id: randomUUID(), liters: 40, total_value: 300, odometer: 15500 },
     });
     assert.equal(fuel.status, 201, JSON.stringify(fuel.body));
 

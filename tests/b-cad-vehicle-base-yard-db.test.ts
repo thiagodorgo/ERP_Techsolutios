@@ -280,7 +280,7 @@ if (!connectionString) {
     assert.equal(detalhe.corpo.data.links.vehicle.plate, placaDeB);
 
     const abastecimento = await chamar(deA, "POST", "/fuel-logs", {
-      vehicle_id: viatura.b, odometer: 100, liters: 10, total_value: 50, fueled_at: "2026-12-01T10:00:00.000Z",
+      vehicle_id: viatura.b, operator_id: randomUUID(), odometer: 100, liters: 10, total_value: 50, fueled_at: "2026-12-01T10:00:00.000Z",
     });
     assert.equal(abastecimento.status, 201, JSON.stringify(abastecimento.corpo));
   });

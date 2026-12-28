@@ -58,7 +58,7 @@ if (!databaseUrl) {
         const response = await fetch(`${base}${route}`, { method, headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
         return { status: response.status, body: await response.json() as any };
       };
-      const created = await call(organization, "POST", "/fuel-logs", { vehicle_id: vehicle.id, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 100, odometer: 50000 });
+      const created = await call(organization, "POST", "/fuel-logs", { vehicle_id: vehicle.id, operator_id: randomUUID(), fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 100, odometer: 50000 });
       assert.equal(created.status, 201, JSON.stringify(created.body));
       const fuelId = created.body.data.id as string;
       const title = await admin.financialTitle.findFirstOrThrow({ where: { tenant_id: tenantId, source_type: "fuel_log", source_id: fuelId, deleted_at: null } });

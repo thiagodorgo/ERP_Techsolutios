@@ -159,7 +159,7 @@ test("R2-01 (Emenda 1) — sem o Financeiro, a Frota não lança nem lê conta a
   assert.equal(veiculo.status, 201, `cadastro da viatura: ${JSON.stringify(veiculo.body)}`);
   const abastecimento = await gate.chamar("POST", "/api/v1/fuel-logs", {
     token: semFinanceiro.token,
-    body: { vehicle_id: veiculo.body.data.id, liters: 40, total_value: 320.5, odometer: 1000 },
+    body: { vehicle_id: veiculo.body.data.id, operator_id: randomUUID(), liters: 40, total_value: 320.5, odometer: 1000 },
   });
   assert.equal(abastecimento.status, 201, `abastecimento: ${JSON.stringify(abastecimento.body)}`);
   const id = abastecimento.body.data.id;
@@ -178,7 +178,7 @@ test("R2-01 (Emenda 1) — sem o Financeiro, a Frota não lança nem lê conta a
   const v2 = await gate.chamar("POST", "/api/v1/vehicles", { token: comFinanceiro.token, body: { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "GTE0002", model: "Guincho" } });
   const f2 = await gate.chamar("POST", "/api/v1/fuel-logs", {
     token: comFinanceiro.token,
-    body: { vehicle_id: v2.body.data.id, liters: 40, total_value: 320.5, odometer: 1000 },
+    body: { vehicle_id: v2.body.data.id, operator_id: randomUUID(), liters: 40, total_value: 320.5, odometer: 1000 },
   });
   assert.equal(f2.status, 201, `abastecimento com o Financeiro: ${JSON.stringify(f2.body)}`);
   // B-FROTA-CUSTO-FINANCEIRO: com o Financeiro ligado, o próprio abastecimento já lança a conta; a rota antiga passa pelo

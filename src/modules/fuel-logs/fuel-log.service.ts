@@ -331,6 +331,14 @@ export class FuelLogService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
     };
+    if (internalPaymentMode === undefined && input.operatorId === undefined) {
+      throw new FuelLogError(
+        422,
+        "FUEL_LOG_INVALID",
+        "fuel_operator_required",
+        "Informe quem realizou o abastecimento.",
+      );
+    }
     // Ω4C PR-08b (RN-BAIXA-01) — a baixa (saldo insuficiente → 409; item que não é combustível → 422) só existe no INTERNO.
     const exit: FuelLogStockExitInput | undefined =
       resolved.stationType === "internal" && stockItemId !== undefined

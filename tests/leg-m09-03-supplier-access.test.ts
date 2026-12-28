@@ -670,7 +670,7 @@ test("T-05-volta-fuel-consumidor: referência invisível → 400 invalid_supplie
     const vehicle = await call(seed, seed.orgManagerId, "manager", "POST", "/api/v1/vehicles", { base_yard_id: "00000000-0000-4000-8000-0000000000b1", plate: "MNO9P03", model: "Guincho" });
     assert.equal(vehicle.status, 201, JSON.stringify(vehicle.body));
     const vehicleId = vehicle.body.data.id as string;
-    const base = { vehicle_id: vehicleId, station_type: "external", liters: 10, total_value: 50, odometer: 1000 };
+    const base = { vehicle_id: vehicleId, operator_id: randomUUID(), station_type: "external", liters: 10, total_value: 50, odometer: 1000 };
 
     const before = await call(seed, seed.orgManagerId, "manager", "GET", "/api/v1/fuel-logs");
     const denied = await call(seed, seed.restrictedManagerId, "manager", "POST", "/api/v1/fuel-logs", { ...base, supplier_id: hidden });

@@ -474,7 +474,7 @@ async function createFuelLog(baseUrl: string, tenant: Tenant, user: User): Promi
   const created = await requestJson(baseUrl, "/api/v1/fuel-logs", {
     method: "POST",
     headers: authHeaders(tenant, user, "manager"),
-    body: { vehicle_id: vehicleId, liters: 40, total_value: 320.5, odometer: 1000 },
+    body: { vehicle_id: vehicleId, operator_id: randomUUID(), liters: 40, total_value: 320.5, odometer: 1000 },
   });
   assert.equal(created.status, 201, `fuel-log creation failed: ${JSON.stringify(created.body)}`);
   return created.body.data.id as string;
