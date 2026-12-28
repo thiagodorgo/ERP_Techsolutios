@@ -265,8 +265,6 @@ export function classifyM03WorkRow(
       return "tariff";
     case "patios_planilha":
       return "tariff-scope";
-    case "veiculos_adicional":
-      return "charge";
     case "veiculos_itens":
       return "ledger";
     default:
