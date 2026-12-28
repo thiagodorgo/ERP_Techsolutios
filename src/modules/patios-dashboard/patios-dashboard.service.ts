@@ -22,6 +22,7 @@ import {
   type PatiosDashboardActorContext,
   type PatiosDashboardPeriodInput,
   type PatiosDashboardSummary,
+  type PatiosDashboardSummaryInput,
   type PatiosStatistics,
   type StatisticIndicatorKey,
 } from "./patios-dashboard.types.js";
@@ -37,7 +38,7 @@ export type PatiosDashboardQuery = {
   readonly indicator?: StatisticIndicatorKey;
   /** B-LEG-M01-11 (11a) — grupos 047 + quatro indicadores legados. */
   readonly type?: "situation";
-  /** Pátio solicitado (`yardId`): estreitamento adicional das estatísticas dentro do escopo do ator. */
+  /** Pátio solicitado (`yardId`): estreita o resumo e as estatísticas dentro do escopo do ator. */
   readonly yardId?: string;
   /** Relógio injetável (padrão da casa: `now: Date = new Date()`), usado por T-30. */
   readonly now?: Date;
@@ -46,6 +47,8 @@ export type PatiosDashboardQuery = {
 export type PatiosStatisticsExportQuery = PatiosDashboardQuery & {
   readonly format: ReportExportFormat;
 };
+
+type PatiosDashboardScope = Pick<PatiosDashboardSummaryInput, "allowedYardIds" | "allowedBranchIds" | "allowedProfileIds">;
 
 export class PatiosDashboardService {
   constructor(
@@ -57,17 +60,11 @@ export class PatiosDashboardService {
   /** "now" fixado UMA VEZ aqui para que overdue/mês-corrente/deadlineAlerts sejam consistentes num único snapshot. */
   async getSummary(actor: PatiosDashboardActorContext, query: PatiosDashboardQuery = {}): Promise<PatiosDashboardSummary> {
     const now = query.now ?? new Date();
-    const scope = await this.resolveScope(actor);
+    const scope = await this.resolveScope(actor, query.period ? query.yardId : undefined);
     const summary = await this.repository.getSummary({
       tenantId: actor.tenantId,
       now,
-      ...(scope.organizationWide
-        ? {}
-        : {
-            allowedYardIds: [...scope.yardIds],
-            allowedBranchIds: [...scope.branchIds],
-            allowedProfileIds: [...scope.authorityIds],
-          }),
+      ...scope,
     });
     if (!query.period) return summary;
     return {
@@ -76,17 +73,24 @@ export class PatiosDashboardService {
     };
   }
 
-  private async resolveScope(actor: PatiosDashboardActorContext): Promise<EffectiveUserAccessScope> {
-    if (!this.accessScopes) {
-      return {
-        organizationWide: true,
-        branchIds: new Set<string>(),
-        yardIds: new Set<string>(),
-        teamIds: new Set<string>(),
-        authorityIds: new Set<string>(),
-      };
-    }
-    return resolveActorAccessScope(this.accessScopes, actor);
+  private async resolveScope(actor: PatiosDashboardActorContext, yardId?: string): Promise<PatiosDashboardScope> {
+    const actorScope = this.accessScopes
+      ? await resolveActorAccessScope(this.accessScopes, actor)
+      : {
+          organizationWide: true,
+          branchIds: new Set<string>(),
+          yardIds: new Set<string>(),
+          teamIds: new Set<string>(),
+          authorityIds: new Set<string>(),
+        };
+    const scope = yardId ? await this.narrowScopeToYard(actor, actorScope, yardId) : actorScope;
+    return scope.organizationWide
+      ? {}
+      : {
+          allowedYardIds: [...scope.yardIds],
+          allowedBranchIds: [...scope.branchIds],
+          allowedProfileIds: [...scope.authorityIds],
+        };
   }
 
   /**
@@ -110,7 +114,7 @@ export class PatiosDashboardService {
         "Exporting yard statistics requires startDate and endDate.",
       );
     }
-    const scope = await this.resolveScope(actor);
+    const scope = await this.resolveScope(actor, query.yardId);
     const statistics = await this.buildStatistics(actor, query.period, query.indicator, undefined, query.now ?? new Date(), scope, query.yardId);
     const file = buildPatiosStatisticsExport(query.format, statistics.analyticalList);
     await this.repository.recordStatisticsExport({
@@ -139,12 +143,11 @@ export class PatiosDashboardService {
     indicator: StatisticIndicatorKey | undefined,
     type: "situation" | undefined,
     now: Date,
-    scope: EffectiveUserAccessScope,
+    scope: PatiosDashboardScope,
     yardId?: string,
   ): Promise<PatiosStatistics> {
     const { start, endExclusive } = resolveStatisticsWindow(period);
     const cutoff = new Date(Math.min(endExclusive.getTime(), now.getTime()));
-    const effectiveScope = yardId ? await this.narrowScopeToYard(actor, scope, yardId) : scope;
     return this.repository.getStatistics({
       tenantId: actor.tenantId,
       startDate: period.startDate,
@@ -154,13 +157,7 @@ export class PatiosDashboardService {
       cutoff,
       indicator,
       ...((type === undefined ? {} : { analyticsType: type, analyticsNow: now }) as object),
-      ...(effectiveScope.organizationWide
-        ? {}
-        : {
-            allowedYardIds: [...effectiveScope.yardIds],
-            allowedBranchIds: [...effectiveScope.branchIds],
-            allowedProfileIds: [...effectiveScope.authorityIds],
-          }),
+      ...scope,
       ...(yardId ? { requestedYardId: yardId } : {}),
     });
   }

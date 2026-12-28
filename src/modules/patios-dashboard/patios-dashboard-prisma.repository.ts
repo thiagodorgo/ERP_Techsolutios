@@ -54,7 +54,7 @@ function buildScopedImpoundProcessWhere(
   actorProcessWhere: Prisma.ImpoundProcessWhereInput,
   requestedYardWhere: Prisma.ImpoundProcessWhereInput,
 ): Prisma.ImpoundProcessWhereInput {
-  return { AND: [{ tenant_id: tenantId }, actorProcessWhere, requestedYardWhere] };
+  return { AND: [{ tenant_id: tenantId }, actorProcessWhere, requestedYardWhere] }; // segrecorte:F09 predicate
 }
 
 function summaryScope(input: PatiosDashboardSummaryInput): ImpoundAccessScopeFilter {
