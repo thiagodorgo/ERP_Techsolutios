@@ -10113,9 +10113,13 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 @media (max-width: 720px) { .sem-patio .pat-page-header__lead { min-width: 0; } .sem-patio .pat-page-header__actions { flex: 1 1 100%; } }
 .sem-patio__title { font-size: 14px; }
 .sem-patio__main { margin-left: auto; }
+.sem-patio .ui-input.sem-patio__account { width: auto; min-width: 180px; max-width: 100%; min-height: 44px; }
 .sem-patio__blocks-note { align-self: center; font-size: 12px; color: var(--text-secondary); }
 .sem-patio__scroll { overflow-x: auto; }
 .sem-patio__scroll .pat-ab-table { min-width: 760px; }
+/* Na tela estreita só a lista rola de lado: o detalhe fica na largura visível e o rodapé quebra a linha. */
+@media (max-width: 1000px) { .sem-patio__scroll { container-type: inline-size; } .sem-patio__scroll .pat-ab-detail-content { position: sticky; left: 0; width: calc(100cqw - 28px); box-sizing: border-box; } .sem-patio .pat-pager { flex-wrap: wrap; } }
+@media (max-width: 720px) { .sem-patio__linked li, .sem-patio .pat-pager__nav { flex-wrap: wrap; } .sem-patio__scroll .pat-ab-detail-grid--2 { grid-template-columns: minmax(0, 1fr); } }
 .sem-patio__loading-row { display: flex; gap: 14px; padding: 14px 18px; border-bottom: 1px solid var(--border-subtle); }
 .sem-patio__empty { margin: 0; padding: 32px 18px; text-align: center; font-size: 13px; color: var(--text-secondary); }
 .sem-patio__more { padding: 0 18px 14px; }

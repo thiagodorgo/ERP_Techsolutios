@@ -7,12 +7,12 @@ import { adaptFinancialTitleResponse, getTitleSourceLabel } from "../titles/fina
 import type { FinancialTitle } from "../titles/financial-titles.types";
 import type {
   ApplyResult,
-  PendingCursor,
-  PendingRecordsPage,
-  PendingSource,
+  PendingRefsPage,
   PendingTotal,
   StampBatch,
+  StampBatchesPage,
   StampBatchItem,
+  StampBatchSummary,
   StampDraft,
   StampFamily,
   StampRecord,
@@ -27,10 +27,10 @@ import type {
 // decide o que dizer pelo `reason`. Nenhuma soma de dinheiro nasce aqui: a soma por tipo vem pronta do servidor.
 
 const BASE = "/financial-yard-stamps";
-const PAGE = 100;
-/** Quantas páginas de cada lista um pedido lê, no máximo, antes de devolver o que achou. */
-const MAX_ROUNDS = 5;
-const ENOUGH = 20;
+const PENDING_PAGE = 100;
+const BATCH_PAGE = 50;
+/** Quantos conjuntos o servidor aceita em um lote. */
+export const MAX_FAMILIES = 100;
 
 type Raw = Record<string, unknown>;
 const raw = (value: unknown): Raw => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Raw) : {});
@@ -41,8 +41,9 @@ const isType = (value: unknown): value is StampRecordType => value === "title" |
 
 export const recordKey = (ref: StampRecordRef) => `${ref.type}:${ref.recordId}`;
 
-export async function getPendingTotals(context: YardStampsApiContext): Promise<readonly PendingTotal[]> {
-  const data = await apiData<unknown>(`${BASE}/pending`, context);
+/** Quantos e quanto está sem pátio por tipo, na organização ou em uma conta. A soma é do servidor. */
+export async function getPendingTotals(context: YardStampsApiContext, accountId: string | null): Promise<readonly PendingTotal[]> {
+  const data = await apiData<unknown>(`${BASE}/pending${accountId === null ? "" : `?account_id=${encodeURIComponent(accountId)}`}`, context);
   return list(data).flatMap((item) => {
     const row = raw(item);
     return isType(row.origin) ? [{ type: row.origin, count: int(row.count), amount: int(row.amountCents) / 100 }] : [];
@@ -55,6 +56,14 @@ function toRefs(value: unknown): StampRecordRef[] {
     const recordId = str(row.recordId);
     return isType(row.type) && recordId ? [{ type: row.type, recordId }] : [];
   });
+}
+
+/** Uma página da fila: o que está sem pátio e ainda não foi decidido. */
+export async function listPendingRefs(context: YardStampsApiContext, type: StampRecordType | null, offset: number): Promise<PendingRefsPage> {
+  const query = `view=records&limit=${PENDING_PAGE}&offset=${offset}${type === null ? "" : `&type=${type}`}`;
+  const data = raw(await apiData<unknown>(`${BASE}/pending?${query}`, context));
+  if (!Array.isArray(data.records)) throw new Error("invalid_pending_records_response");
+  return { refs: toRefs(data.records), nextOffset: typeof data.nextOffset === "number" ? data.nextOffset : null };
 }
 
 function toDraft(value: unknown): StampDraft {
@@ -89,11 +98,11 @@ export async function simulateCertain(context: YardStampsApiContext): Promise<St
   return toDraft(await apiData<unknown>(`${BASE}/batches`, { ...context, method: "POST", body: { mode: "certain" } }));
 }
 
-/** Simula a escolha à mão. `yardId` nulo = geral da empresa. O pagamento segue junto do título a que está ligado. */
-export async function simulateManual(context: YardStampsApiContext, records: readonly StampRecord[], yardId: string | null): Promise<StampDraft> {
+/** Simula a escolha à mão. `yardId` nulo = geral da empresa. O servidor junta sozinho os registros ligados. */
+export async function simulateManual(context: YardStampsApiContext, records: readonly StampRecordRef[], yardId: string | null): Promise<StampDraft> {
   const body = {
     mode: "manual",
-    records: records.map((record) => ({ type: record.type, record_id: record.recordId, yard_id: yardId, family_id: record.titleId ?? record.recordId })),
+    records: records.map((record) => ({ type: record.type, record_id: record.recordId, yard_id: yardId })),
   };
   return toDraft(await apiData<unknown>(`${BASE}/batches`, { ...context, method: "POST", body }));
 }
@@ -117,6 +126,28 @@ export async function undoBatch(context: YardStampsApiContext, batchId: string, 
   };
 }
 
+/** Os lotes aplicados ou desfeitos da organização, do mais novo para o mais antigo. */
+export async function listStampBatches(context: YardStampsApiContext, offset: number): Promise<StampBatchesPage> {
+  const data = raw(await apiData<unknown>(`${BASE}/batches?limit=${BATCH_PAGE}&offset=${offset}`, context));
+  if (!Array.isArray(data.items)) throw new Error("invalid_stamp_batches_response");
+  const items = data.items.flatMap((item): StampBatchSummary[] => {
+    const row = raw(item);
+    const id = str(row.id);
+    if (!id) return [];
+    return [
+      {
+        id,
+        mode: row.mode === "manual" ? "manual" : "certain",
+        status: row.status === "undone" ? "undone" : "applied",
+        appliedAt: str(row.appliedAt),
+        appliedBy: str(row.appliedBy),
+        countsByYard: list(row.countsByYard).map((count) => ({ yardId: str(raw(count).yardId), count: int(raw(count).count) })),
+      },
+    ];
+  });
+  return { items, total: int(data.total) };
+}
+
 export async function getStampBatch(context: YardStampsApiContext, batchId: string): Promise<StampBatch> {
   const data = raw(await apiData<unknown>(`${BASE}/batches/${encodeURIComponent(batchId)}`, context));
   const id = str(data.id);
@@ -137,77 +168,40 @@ export async function getStampBatch(context: YardStampsApiContext, batchId: stri
 
 // ── Registros sem pátio ──────────────────────────────────────────────────────────────────────────
 
-function titleRecord(title: FinancialTitle, yardId: string | null): StampRecord {
+function titleRecord(title: FinancialTitle): StampRecord {
   const source = getTitleSourceLabel(title.sourceType);
   const hint = title.workOrderId
     ? "Veio de um chamado, mas a origem não prova o pátio."
     : source === "Quitação de pátio"
       ? "Veio de uma quitação de pátio, mas a origem não prova qual."
       : "Sem indício do pátio: decida pelo documento.";
-  return { type: "title", recordId: title.id, yardId, person: title.partyName, amount: title.amount, date: title.dueDate, accountId: title.accountId, document: title.document, titleId: null, hint };
+  return { type: "title", recordId: title.id, person: title.partyName, amount: title.amount, date: title.dueDate, accountId: title.accountId, document: title.document, titleId: null, hint };
 }
 
-function entryRecord(entry: FinancialEntry, yardId: string | null): StampRecord {
+function entryRecord(entry: FinancialEntry): StampRecord {
   const hint = entry.titleId
     ? "É o pagamento de um título: o título e o pagamento ficam no mesmo pátio."
     : entry.reversalOf
       ? "É o estorno de outro lançamento: os dois ficam no mesmo pátio."
       : "Sem indício do pátio: decida pela conta e pela descrição.";
-  return { type: "entry", recordId: entry.id, yardId, person: entry.description, amount: entry.amount, date: entry.occurredAt, accountId: entry.accountId, document: null, titleId: entry.titleId, hint };
+  return { type: "entry", recordId: entry.id, person: entry.description, amount: entry.amount, date: entry.occurredAt, accountId: entry.accountId, document: null, titleId: entry.titleId, hint };
 }
 
 function chequeRecord(cheque: Cheque): StampRecord {
-  return { type: "cheque", recordId: cheque.id, yardId: null, person: cheque.bank, amount: cheque.amount, date: cheque.dueDate, accountId: cheque.accountId, document: cheque.chequeNumber, titleId: cheque.titleId, hint: "Cheque: decida pela conta e pelo número." };
+  return { type: "cheque", recordId: cheque.id, person: cheque.bank || null, amount: cheque.amount, date: cheque.dueDate, accountId: cheque.accountId, document: cheque.chequeNumber, titleId: cheque.titleId, hint: cheque.titleId ? "É o cheque de um título: o título e o cheque ficam no mesmo pátio." : "Sem indício do pátio: decida pela conta e pelo número do cheque." };
 }
 
-const yardOf = (item: unknown): string | null => str(raw(item).yardId);
-
-function readRecord(source: PendingSource, item: unknown): StampRecord | null {
-  if (source === "entries") {
-    const entry = adaptFinancialEntryResponse(item);
-    return entry && entry.active ? entryRecord(entry, yardOf(item)) : null;
-  }
-  const title = adaptFinancialTitleResponse(item);
-  return title && title.active ? titleRecord(title, yardOf(item)) : null;
-}
-
-const sourcePath = (source: PendingSource, offset: number) =>
-  source === "entries" ? `/financial-entries?limit=${PAGE}&offset=${offset}` : `/financial-titles?direction=${source}&limit=${PAGE}&offset=${offset}`;
-
-/**
- * Os títulos e lançamentos sem pátio a partir de `cursor`. O servidor não filtra "sem pátio" nas listas: a leitura anda
- * por páginas até achar o bastante ou acabar, e `next` diz de onde continuar.
- */
-export async function listPendingRecords(context: YardStampsApiContext, cursor: PendingCursor): Promise<PendingRecordsPage> {
-  const records: StampRecord[] = [];
-  let next = cursor;
-  for (let round = 0; round < MAX_ROUNDS && Object.keys(next).length > 0 && records.length < ENOUGH; round++) {
-    const pages = await Promise.all(
-      (Object.entries(next) as [PendingSource, number][]).map(async ([source, offset]) => {
-        const body = raw(await apiRequest<unknown>(sourcePath(source, offset), context));
-        const items = list(body.items ?? raw(body.data).items ?? body.data);
-        return { source, offset, items };
-      }),
-    );
-    const following: Partial<Record<PendingSource, number>> = {};
-    for (const page of pages) {
-      if (page.items.length === PAGE) following[page.source] = page.offset + PAGE;
-      for (const item of page.items) {
-        const record = readRecord(page.source, item);
-        if (record && record.yardId === null) records.push(record);
-      }
-    }
-    next = following;
-  }
-  return { records, next };
-}
-
-/** Um registro pelo tipo e pelo id, para completar pessoa, valor e data onde o lote só traz a referência. */
+/** Um registro pelo tipo e pelo id: a fila e os lotes só trazem a referência. */
 export async function getStampRecord(context: YardStampsApiContext, ref: StampRecordRef): Promise<StampRecord | null> {
   if (ref.type === "cheque") return chequeRecord(await getCheque(context, ref.recordId));
-  const path = ref.type === "title" ? "/financial-titles" : "/financial-entries";
-  const body = raw(await apiRequest<unknown>(`${path}/${encodeURIComponent(ref.recordId)}`, context));
-  return readRecord(ref.type === "title" ? "receivable" : "entries", body.data ?? body);
+  const body = raw(await apiRequest<unknown>(`${ref.type === "title" ? "/financial-titles" : "/financial-entries"}/${encodeURIComponent(ref.recordId)}`, context));
+  const item = body.data ?? body;
+  if (ref.type === "title") {
+    const title = adaptFinancialTitleResponse(item);
+    return title && titleRecord(title);
+  }
+  const entry = adaptFinancialEntryResponse(item);
+  return entry && entryRecord(entry);
 }
 
 // ── Erros ────────────────────────────────────────────────────────────────────────────────────────
@@ -219,12 +213,13 @@ export function stampErrorReason(error: unknown): string | null {
 const MESSAGES: Readonly<Record<string, string>> = {
   batch_outdated: "Os registros mudaram depois da simulação. Nada foi gravado; simule de novo.",
   stamp_conflict: "Outra pessoa mexeu nestes registros ao mesmo tempo. Nada foi gravado; simule de novo.",
+  manual_family_incomplete: "Enquanto você conferia, apareceu um registro ligado a estes. Nada foi gravado; decida de novo com a lista atualizada.",
   batch_already_applied: "Este lote já foi aplicado.",
   batch_not_draft: "Este lote já mudou de situação. Atualize a lista e confira.",
   batch_not_found: "O lote não foi encontrado.",
   account_not_linked_to_yard: "A conta de um ou mais registros não recebe deste pátio. Nada foi gravado.",
   family_yard_mismatch: "Há registros ligados entre si que precisam ir juntos para o mesmo pátio. Selecione o título com os pagamentos dele.",
-  too_many_families: "São mais de 100 conjuntos de registros, acima do que cabe em um lote. Nada foi gravado.",
+  too_many_families: "São mais de 100 conjuntos de registros, e cada lote aceita até 100. Nada foi gravado.",
   yard_stamp_timeout: "O servidor demorou demais. Tente de novo: o que já foi marcado não se repete.",
   undo_reason_required: "Escreva o motivo, com pelo menos 10 letras.",
   organization_scope_required: "Só quem vê a organização inteira pode usar esta tela.",
@@ -238,32 +233,38 @@ export function stampErrorMessage(error: unknown): string {
   return "Não foi possível confirmar com o servidor. Tente de novo: o que já foi marcado não se repete.";
 }
 
-// ── Lotes conhecidos neste navegador ─────────────────────────────────────────────────────────────
-// O servidor ainda não lista os lotes aplicados. A tela guarda só as referências, por organização e pessoa, e relê cada
-// lote no servidor.
+/** Outra pessoa ou outra aba mudou os dados: a tela larga o que tinha e relê tudo do servidor. */
+export function isStampConflict(error: unknown): boolean {
+  return (error as { status?: unknown } | null)?.status === 409 || stampErrorReason(error) === "batch_not_found";
+}
+
+// ── Motivo da escolha à mão ──────────────────────────────────────────────────────────────────────
+// O servidor ainda não guarda o motivo da escolha à mão. Ele fica neste navegador, por organização e pessoa, e a tela
+// diz isso. Os lotes vêm todos do servidor.
 
 const STORE = "financeiro.sem-patio.lotes";
-const MAX_KNOWN = 30;
+const MAX_REASONS = 30;
 
-export type KnownBatch = { readonly id: string; readonly reason: string | null };
+type ChoiceReason = { readonly id: string; readonly reason: string };
 
-export function readKnownBatches(scope: string): readonly KnownBatch[] {
+function readReasons(scope: string): readonly ChoiceReason[] {
   try {
     return list(JSON.parse(window.localStorage.getItem(`${STORE}.${scope}`) ?? "[]")).flatMap((item) => {
       const id = str(raw(item).id);
-      return id ? [{ id, reason: str(raw(item).reason) }] : [];
+      const reason = str(raw(item).reason);
+      return id && reason ? [{ id, reason }] : [];
     });
   } catch {
     return [];
   }
 }
 
-/** `reason` é o motivo da escolha à mão, que o servidor ainda não guarda. */
-export function rememberBatch(scope: string, id: string, reason: string | null): void {
-  const next = [{ id, reason }, ...readKnownBatches(scope).filter((known) => known.id !== id)].slice(0, MAX_KNOWN);
+export const readChoiceReason = (scope: string, batchId: string): string | null => readReasons(scope).find((item) => item.id === batchId)?.reason ?? null;
+
+export function rememberChoiceReason(scope: string, id: string, reason: string): void {
   try {
-    window.localStorage.setItem(`${STORE}.${scope}`, JSON.stringify(next));
+    window.localStorage.setItem(`${STORE}.${scope}`, JSON.stringify([{ id, reason }, ...readReasons(scope).filter((item) => item.id !== id)].slice(0, MAX_REASONS)));
   } catch {
-    // Sem espaço no navegador: o lote continua aplicado no servidor.
+    // Sem espaço no navegador: só o motivo se perde; o lote está no servidor.
   }
 }

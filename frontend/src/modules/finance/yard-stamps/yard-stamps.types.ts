@@ -48,7 +48,6 @@ export type UndoResult = { readonly undone: number; readonly kept: readonly { re
 
 /** Um título, lançamento ou cheque como a lista mostra. */
 export type StampRecord = StampRecordRef & {
-  readonly yardId: string | null;
   readonly person: string | null;
   readonly amount: number;
   readonly date: string | null;
@@ -59,7 +58,16 @@ export type StampRecord = StampRecordRef & {
   readonly hint: string;
 };
 
-export type PendingSource = "receivable" | "payable" | "entries";
-export type PendingCursor = Readonly<Partial<Record<PendingSource, number>>>;
-/** `next` vazio = tudo foi lido. */
-export type PendingRecordsPage = { readonly records: readonly StampRecord[]; readonly next: PendingCursor };
+/** Uma página da fila do servidor: só as referências. `nextOffset` nulo = tudo foi lido. */
+export type PendingRefsPage = { readonly refs: readonly StampRecordRef[]; readonly nextOffset: number | null };
+
+/** Um lote aplicado como a lista do servidor mostra. A contagem guarda tudo o que o lote marcou, mesmo depois de desfeito. */
+export type StampBatchSummary = {
+  readonly id: string;
+  readonly mode: "certain" | "manual";
+  readonly status: "applied" | "undone";
+  readonly appliedAt: string | null;
+  readonly appliedBy: string | null;
+  readonly countsByYard: readonly { readonly yardId: string | null; readonly count: number }[];
+};
+export type StampBatchesPage = { readonly items: readonly StampBatchSummary[]; readonly total: number };

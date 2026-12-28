@@ -95,7 +95,8 @@ export const countRecords = (families: readonly StampFamily[]) => families.flatM
 /** Texto do registro na linha: o nome quando já lido, um esqueleto enquanto não chega e um texto honesto se não vier. */
 export function RecordName({ item, record }: { readonly item: StampRecordRef; readonly record: StampRecord | null | undefined }) {
   if (record === undefined) return <span className="pat-skel" role="status" aria-label="Carregando o registro" style={{ display: "inline-block", width: 120, height: 11, verticalAlign: "middle" }} />;
-  return <b>{record?.person ?? `${TYPE_LABELS[item.type].one} sem descrição`}</b>;
+  if (record === null) return <span className="pat-cell-muted">{`${TYPE_LABELS[item.type].one}: não foi possível ler`}</span>;
+  return <b>{record.person ?? `${TYPE_LABELS[item.type].one} sem descrição`}</b>;
 }
 
 export function LoadingRows() {

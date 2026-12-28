@@ -40,17 +40,20 @@ import {
   getPendingTotals,
   getStampBatch,
   getStampRecord,
-  listPendingRecords,
-  readKnownBatches,
+  isStampConflict,
+  listPendingRefs,
+  listStampBatches,
+  MAX_FAMILIES,
+  readChoiceReason,
   recordKey,
-  rememberBatch,
+  rememberChoiceReason,
   simulateCertain,
   simulateManual,
   stampErrorMessage,
   stampErrorReason,
   undoBatch,
 } from "./yard-stamps.service";
-import type { PendingCursor, PendingTotal, StampBatch, StampBatchItem, StampDraft, StampFamily, StampRecord, StampRecordRef, StampRecordType, YardStampsApiContext } from "./yard-stamps.types";
+import type { PendingTotal, StampBatch, StampBatchItem, StampBatchSummary, StampDraft, StampFamily, StampRecord, StampRecordRef, StampRecordType, YardStampsApiContext } from "./yard-stamps.types";
 
 // B-SEG-FINANCEIRO-CARIMBO (F2) — a tela "Sem pátio" do Financeiro (`/finance?aba=sem-patio`). Tela-modelo:
 // `modules/finance/cheques/ChequesPage.tsx` (blocos que filtram, linha de uma altura que abre o detalhe, estados §7).
@@ -71,8 +74,19 @@ const VIEW_LABELS: Readonly<Record<View, string>> = {
   batches: "Lotes aplicados",
 };
 
-const START: PendingCursor = { receivable: 0, payable: 0, entries: 0 };
 const RECORD_TYPES: readonly StampRecordType[] = ["title", "entry", "cheque"];
+/** Quantas leituras de registro andam ao mesmo tempo. */
+const READS_AT_ONCE = 6;
+
+type Totals = { readonly items: readonly PendingTotal[] | null; readonly failed: boolean; readonly at: string | null };
+const NO_TOTALS: Totals = { items: null, failed: false, at: null };
+const companyCount = (batch: StampBatchSummary) => batch.countsByYard.find((item) => item.yardId === null)?.count ?? 0;
+
+/** Junta a página nova sem repetir: a fila pode andar entre uma leitura e outra. */
+function append<T>(current: readonly T[], added: readonly T[], keyOf: (item: T) => string): readonly T[] {
+  const known = new Set(current.map(keyOf));
+  return [...current, ...added.filter((item) => !known.has(keyOf(item)))];
+}
 
 export function YardStampsPage() {
   const access = useYardStampsAccess();
@@ -132,15 +146,19 @@ function YardStampsContent() {
   const { can } = usePermissions();
   const accounts = useFinancialAccounts({ enabled: can("financial_accounts:read") });
   const context: YardStampsApiContext = accounts.context;
-  const scope = `${context.tenantId ?? ""}.${session?.user?.id ?? ""}`;
+  const userId = session?.user?.id ?? "";
+  const scope = `${context.tenantId ?? ""}.${userId}`;
 
   const [view, setView] = useState<View>("certain");
   const [type, setType] = useState<StampRecordType | null>(null);
-  const [totals, setTotals] = useState<{ readonly items: readonly PendingTotal[] | null; readonly failed: boolean; readonly at: string | null }>({ items: null, failed: false, at: null });
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [totals, setTotals] = useState<Totals>(NO_TOTALS);
+  const [accountTotals, setAccountTotals] = useState<Totals>(NO_TOTALS);
   const [forbidden, setForbidden] = useState(false);
-  const [pending, setPending] = useState<{ readonly records: readonly StampRecord[]; readonly next: PendingCursor; readonly loading: boolean; readonly failed: boolean }>({ records: [], next: START, loading: true, failed: false });
+  const [pending, setPending] = useState<{ readonly refs: readonly StampRecordRef[]; readonly nextOffset: number | null; readonly loading: boolean; readonly failed: boolean }>({ refs: [], nextOffset: 0, loading: true, failed: false });
   const [yards, setYards] = useState<{ readonly items: readonly YardItem[]; readonly loading: boolean; readonly failed: boolean }>({ items: [], loading: true, failed: false });
-  const [batches, setBatches] = useState<{ readonly items: readonly StampBatch[]; readonly loading: boolean; readonly failed: boolean }>({ items: [], loading: true, failed: false });
+  const [batches, setBatches] = useState<{ readonly items: readonly StampBatchSummary[]; readonly total: number; readonly loading: boolean; readonly failed: boolean }>({ items: [], total: 0, loading: true, failed: false });
+  const [details, setDetails] = useState<Readonly<Record<string, StampBatch | null>>>({});
   const [records, setRecords] = useState<Readonly<Record<string, StampRecord | null>>>({});
   const [draft, setDraft] = useState<StampDraft | null>(null);
   const [formerOnly, setFormerOnly] = useState(false);
@@ -148,7 +166,7 @@ function YardStampsContent() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [deciding, setDeciding] = useState<readonly StampRecord[] | null>(null);
+  const [deciding, setDeciding] = useState<readonly StampRecordRef[] | null>(null);
   const [undoing, setUndoing] = useState<StampBatch | null>(null);
 
   const noteForbidden = useCallback((error: unknown) => {
@@ -157,7 +175,7 @@ function YardStampsContent() {
 
   const loadTotals = useCallback(async () => {
     try {
-      const items = await getPendingTotals(context);
+      const items = await getPendingTotals(context, null);
       setTotals({ items, failed: false, at: new Date().toISOString() });
     } catch (error) {
       noteForbidden(error);
@@ -165,19 +183,34 @@ function YardStampsContent() {
     }
   }, [context, noteForbidden]);
 
+  // Só vale a resposta do último pedido: trocar de conta ou de tipo depressa não mistura números nem listas.
+  const accountAsk = useRef(0);
+  const loadAccountTotals = useCallback(async () => {
+    const ask = ++accountAsk.current;
+    setAccountTotals(NO_TOTALS);
+    if (accountId === null) return;
+    const result = await getPendingTotals(context, accountId).then(
+      (items): Totals => ({ items, failed: false, at: null }),
+      (): Totals => ({ ...NO_TOTALS, failed: true }),
+    );
+    if (ask === accountAsk.current) setAccountTotals(result);
+  }, [context, accountId]);
+
+  // Na fila o tipo é filtro do servidor; nas outras listas ele filtra o que já foi lido.
+  const pendingType = view === "decide" ? type : null;
+  const pendingAsk = useRef(0);
   const loadPending = useCallback(
-    async (cursor: PendingCursor) => {
-      const first = cursor === START;
-      setPending((current) => ({ ...current, loading: true, failed: false }));
+    async (offset: number) => {
+      const ask = ++pendingAsk.current;
+      setPending((current) => ({ refs: offset === 0 ? [] : current.refs, nextOffset: offset, loading: true, failed: false }));
       try {
-        const page = await listPendingRecords(context, cursor);
-        setPending((current) => ({ records: first ? page.records : [...current.records, ...page.records], next: page.next, loading: false, failed: false }));
-        setRecords((current) => ({ ...current, ...Object.fromEntries(page.records.map((record) => [recordKey(record), record])) }));
+        const page = await listPendingRefs(context, pendingType, offset);
+        if (ask === pendingAsk.current) setPending((current) => ({ refs: append(current.refs, page.refs, recordKey), nextOffset: page.nextOffset, loading: false, failed: false }));
       } catch {
-        setPending((current) => ({ ...current, loading: false, failed: true }));
+        if (ask === pendingAsk.current) setPending((current) => ({ ...current, loading: false, failed: true }));
       }
     },
-    [context],
+    [context, pendingType],
   );
 
   const loadYards = useCallback(async () => {
@@ -189,38 +222,88 @@ function YardStampsContent() {
     }
   }, [context]);
 
-  const loadBatches = useCallback(async () => {
-    const results = await Promise.allSettled(readKnownBatches(scope).map(({ id }) => getStampBatch(context, id)));
-    const items = results.flatMap((result) => (result.status === "fulfilled" && result.value.status !== "draft" ? [result.value] : []));
-    const failed = results.some((result) => result.status === "rejected" && stampErrorReason(result.reason) !== "batch_not_found");
-    setBatches({ items: items.sort((a, b) => (b.appliedAt ?? "").localeCompare(a.appliedAt ?? "")), loading: false, failed });
-  }, [context, scope]);
-
-  const refreshAll = useCallback(async () => {
-    setSelected([]);
-    await Promise.all([loadTotals(), loadPending(START), loadBatches()]);
-  }, [loadTotals, loadPending, loadBatches]);
-
-  useEffect(() => {
-    void refreshAll();
-    void loadYards();
-  }, [refreshAll, loadYards]);
-
-  // O lote só traz a referência de cada registro: pessoa, valor e data são lidos quando a linha ou o detalhe aparece.
-  const asked = useRef(new Set<string>());
-  const need = useCallback(
-    (refs: readonly StampRecordRef[]) => {
-      for (const ref of refs) {
-        const key = recordKey(ref);
-        if (asked.current.has(key)) continue;
-        asked.current.add(key);
-        void getStampRecord(context, ref)
-          .catch(() => null)
-          .then((record) => setRecords((current) => (current[key] ? current : { ...current, [key]: record })));
+  const batchAsk = useRef(0);
+  const loadBatches = useCallback(
+    async (offset: number) => {
+      const ask = ++batchAsk.current;
+      setBatches((current) => ({ ...current, loading: true, failed: false }));
+      try {
+        const page = await listStampBatches(context, offset);
+        if (ask === batchAsk.current) setBatches((current) => ({ items: offset === 0 ? page.items : append(current.items, page.items, (batch) => batch.id), total: page.total, loading: false, failed: false }));
+      } catch {
+        if (ask === batchAsk.current) setBatches((current) => ({ ...current, loading: false, failed: true }));
       }
     },
     [context],
   );
+
+  useEffect(() => void loadTotals(), [loadTotals]);
+  useEffect(() => void loadYards(), [loadYards]);
+  useEffect(() => void loadBatches(0), [loadBatches]);
+  useEffect(() => void loadPending(0), [loadPending]);
+  useEffect(() => void loadAccountTotals(), [loadAccountTotals]);
+
+  /** Relê tudo do servidor e esquece o que estava na tela. */
+  const refreshAll = () => {
+    setSelected([]);
+    setRecords({});
+    setDetails({});
+    void loadTotals();
+    void loadAccountTotals();
+    void loadPending(0);
+    void loadBatches(0);
+  };
+
+  // A fila e os lotes só trazem a referência de cada registro: pessoa, valor e data são lidos quando a linha ou o
+  // detalhe aparece, poucos por vez.
+  const reads = useRef({ asked: new Set<string>(), queue: [] as (() => Promise<void>)[], running: 0 });
+  const readSoon = useCallback((key: string, work: () => Promise<void>) => {
+    const state = reads.current;
+    if (state.asked.has(key)) return;
+    state.asked.add(key);
+    state.queue.push(() => work().finally(() => state.asked.delete(key)));
+    const next = () => {
+      const job = state.running < READS_AT_ONCE ? state.queue.shift() : undefined;
+      if (!job) return;
+      state.running += 1;
+      void job().finally(() => {
+        state.running -= 1;
+        next();
+      });
+    };
+    next();
+  }, []);
+  const need = useCallback(
+    (refs: readonly StampRecordRef[]) => {
+      for (const ref of refs) {
+        const key = recordKey(ref);
+        readSoon(key, async () => {
+          const record = await getStampRecord(context, ref).catch(() => null);
+          setRecords((current) => ({ ...current, [key]: record }));
+        });
+      }
+    },
+    [context, readSoon],
+  );
+  const needBatch = useCallback(
+    (id: string) =>
+      readSoon(`batch:${id}`, async () => {
+        const batch = await getStampBatch(context, id).catch(() => null);
+        setDetails((current) => ({ ...current, [id]: batch }));
+      }),
+    [context, readSoon],
+  );
+
+  // O que ficou marcado como geral da empresa sai dos lotes por inteiro: os desfeitos também, porque parte pode ter continuado.
+  const companyBatches = useMemo(() => batches.items.filter((batch) => companyCount(batch) > 0), [batches.items]);
+  useEffect(() => {
+    for (const batch of companyBatches) if (details[batch.id] === undefined) needBatch(batch.id);
+  }, [companyBatches, details, needBatch]);
+
+  // A fila do servidor não filtra por conta: com uma conta escolhida, a tela lê os registros da página e separa os dela.
+  useEffect(() => {
+    if (accountId !== null) need(pending.refs.filter((ref) => records[recordKey(ref)] === undefined));
+  }, [accountId, pending.refs, records, need]);
 
   const yardName = useCallback(
     (id: string | null) => (id === null ? COMPANY_LABEL : (yards.items.find((yard) => yard.id === id)?.name ?? (yards.loading ? "Carregando…" : "Pátio não listado"))),
@@ -228,23 +311,27 @@ function YardStampsContent() {
   );
   const accountName = (id: string | null) => (id === null ? "—" : (accounts.items.find((account) => account.id === id)?.name ?? (accounts.loading ? "Carregando…" : "Conta não listada")));
 
-  const companyItems = useMemo(
-    () => batches.items.flatMap((batch) => batch.items.filter((item) => item.yardId === null && (item.status === "applied" || item.status === "kept"))),
-    [batches.items],
-  );
-  const toDecide = useMemo(() => {
-    const elsewhere = new Set([...companyItems, ...(draft?.families.flatMap((family) => family.items) ?? [])].map(recordKey));
-    return pending.records.filter((record) => !elsewhere.has(recordKey(record)));
-  }, [pending.records, companyItems, draft]);
+  const companyItems = companyBatches.flatMap((batch) => (details[batch.id]?.items ?? []).filter((item) => item.yardId === null && (item.status === "applied" || item.status === "kept")));
+  const companyPending = companyBatches.some((batch) => details[batch.id] === undefined);
+  const companyFailed = companyBatches.some((batch) => details[batch.id] === null);
+  const moreBatches = batches.items.length < batches.total;
+
+  const inDraft = useMemo(() => new Set((draft?.families ?? []).flatMap((family) => family.items).map(recordKey)), [draft]);
+  const toDecide = useMemo(() => pending.refs.filter((ref) => !inDraft.has(recordKey(ref))), [pending.refs, inDraft]);
 
   if (forbidden) return <Forbidden />;
 
-  const totalOf = (wanted: StampRecordType) => totals.items?.find((item) => item.type === wanted) ?? null;
-  const hasMore = Object.keys(pending.next).length > 0;
+  const shownTotals = accountId === null ? totals : accountTotals;
+  const totalOf = (wanted: StampRecordType) => shownTotals.items?.find((item) => item.type === wanted) ?? null;
+  const countOfType = (wanted: StampRecordType) => totals.items?.find((item) => item.type === wanted)?.count ?? 0;
+  const pendingCount = totals.items ? countOfType("title") + countOfType("entry") + countOfType("cheque") : null;
+  const hasMore = pending.nextOffset !== null;
   const choose = (next: View) => {
     setMessage(null);
     setView(next);
     setType(null);
+    setAccountId(null);
+    setSelected([]);
     setFormerOnly(false);
   };
 
@@ -273,44 +360,49 @@ function YardStampsContent() {
       setDraft({ ...draft, families: draft.families.filter((family) => !ids.includes(family.familyId)) });
       setMessage({ tone: "info", text: `${recordsText(countRecords(families))} fora do lote. Nada foi gravado.` });
     } catch (error) {
+      if (isStampConflict(error)) return dropAndReread(stampErrorMessage(error));
       setMessage({ tone: "error", text: stampErrorMessage(error) });
     } finally {
       setBusy(false);
     }
   }
 
-  /** Depois de aplicar ou desfazer: fecha as janelas, avisa e relê tudo do servidor. */
-  function afterWrite(text: string) {
+  function closeAll() {
     setConfirming(false);
     setDeciding(null);
     setUndoing(null);
     setDraft(null);
-    setType(null);
-    setView("batches");
-    setMessage({ tone: "info", text });
-    void refreshAll();
   }
 
-  /** Grava o lote. A referência é guardada ANTES: se a resposta se perder, o lote ainda aparece e pode ser desfeito. */
+  /** Depois de aplicar ou desfazer: fecha as janelas, avisa e relê tudo do servidor. */
+  function afterWrite(text: string) {
+    closeAll();
+    choose("batches");
+    setMessage({ tone: "info", text });
+    refreshAll();
+  }
+
+  /** Os dados mudaram no servidor: larga o rascunho, avisa e relê tudo. */
+  function dropAndReread(text: string) {
+    closeAll();
+    setMessage({ tone: "error", text });
+    refreshAll();
+  }
+
+  /** Grava o lote. Tentar de novo repete o MESMO lote: o servidor não grava duas vezes. */
   async function apply(batch: StampDraft, formerAccountReason: string | null, choiceReason: string | null) {
-    rememberBatch(scope, batch.batchId, choiceReason);
+    if (choiceReason !== null) rememberChoiceReason(scope, batch.batchId, choiceReason);
     const result = await applyBatch(context, batch.batchId, formerAccountReason);
     const yardCount = byDestination(batch.families).filter((item) => item.yardId !== null).length;
     afterWrite(result.kept > 0 ? "Lote aplicado em parte. Abra o lote para ver o que ficou de fora." : `Lote aplicado: ${recordsText(countRecords(batch.families))}${yardCount > 0 ? ` em ${plural(yardCount, "pátio", "pátios")}` : ` em ${COMPANY_LABEL}`}.`);
   }
 
-  function openDecision(chosen: readonly StampRecord[]) {
-    // O título e os pagamentos já lidos dele vão juntos, para o mesmo lugar.
-    const titleOf = (record: StampRecord) => (record.type === "title" ? record.recordId : record.titleId);
-    const titles = new Set(chosen.map(titleOf).filter(Boolean));
-    const linked = toDecide.filter((record) => titles.has(titleOf(record)));
-    setDeciding([...new Set([...chosen, ...linked])]);
-  }
-
   const certainCount = draft ? countRecords(draft.families) : null;
   const former = draft?.families.filter((family) => family.formerAccount) ?? [];
   const certainRows = (formerOnly ? former : (draft?.families ?? [])).filter((family) => type === null || family.items.some((item) => item.type === type));
-  const decideRows = toDecide.filter((record) => type === null || record.type === type);
+  const decideRows = accountId === null ? toDecide : toDecide.filter((ref) => records[recordKey(ref)]?.accountId === accountId);
+  const readingAccount = accountId !== null && toDecide.some((ref) => records[recordKey(ref)] === undefined);
+  const unreadable = accountId === null ? 0 : toDecide.filter((ref) => records[recordKey(ref)] === null).length;
   const companyRows = companyItems.filter((item) => type === null || item.type === type);
 
   const familyColumns: DenseColumn<StampFamily>[] = [
@@ -322,7 +414,8 @@ function YardStampsContent() {
     { key: "status", header: "CONTA", width: "12%", render: (family) => (family.formerAccount ? <StatusPill sm label="Conta antiga" bg="var(--ps-aviso-fundo)" fg="var(--ps-aviso)" /> : <span className="pat-cell-muted">Atual</span>) },
   ];
 
-  const recordColumns: DenseColumn<StampRecord>[] = [
+  const accountOf = (ref: StampRecordRef) => accountName(records[recordKey(ref)]?.accountId ?? null);
+  const recordColumns: DenseColumn<StampRecordRef>[] = [
     {
       key: "pick",
       header: "",
@@ -333,17 +426,17 @@ function YardStampsContent() {
           <input
             type="checkbox"
             checked={selected.includes(recordKey(record))}
-            aria-label={`Selecionar ${TYPE_LABELS[record.type].one.toLocaleLowerCase("pt-BR")} de ${record.person ?? "pessoa não informada"}`}
+            aria-label={`Selecionar ${TYPE_LABELS[record.type].one.toLocaleLowerCase("pt-BR")} de ${records[recordKey(record)]?.person ?? "pessoa não informada"}`}
             onChange={() => setSelected((current) => (current.includes(recordKey(record)) ? current.filter((key) => key !== recordKey(record)) : [...current, recordKey(record)]))}
           />
         </label>
       ),
     },
-    { key: "person", header: "PESSOA OU DESCRIÇÃO", render: (record) => <RecordName item={record} record={record} /> },
+    { key: "person", header: "PESSOA OU DESCRIÇÃO", render: (record) => <NeededName item={record} records={records} need={need} /> },
     { key: "type", header: "TIPO", width: "13%", render: (record) => TYPE_LABELS[record.type].one },
-    { key: "account", header: "CONTA", width: "19%", render: (record) => accountName(record.accountId) },
-    { key: "date", header: "DATA", width: "12%", tabular: true, render: (record) => formatDay(record.date) },
-    { key: "amount", header: "VALOR", width: "14%", align: "right", tabular: true, render: (record) => <b>{moneyText(record.amount)}</b> },
+    { key: "account", header: "CONTA", width: "19%", render: (record) => accountOf(record) },
+    { key: "date", header: "DATA", width: "12%", tabular: true, render: (record) => formatDay(records[recordKey(record)]?.date ?? null) },
+    { key: "amount", header: "VALOR", width: "14%", align: "right", tabular: true, render: (record) => <b>{moneyText(records[recordKey(record)]?.amount)}</b> },
   ];
 
   const companyColumns: DenseColumn<StampBatchItem>[] = [
@@ -353,17 +446,20 @@ function YardStampsContent() {
     { key: "amount", header: "VALOR", width: "16%", align: "right", tabular: true, render: (item) => <b>{moneyText(records[recordKey(item)]?.amount)}</b> },
   ];
 
-  const destinations = (batch: StampBatch) => [...new Set(batch.items.filter((item) => item.status !== "excluded").map((item) => yardName(item.yardId)))];
-  const batchColumns: DenseColumn<StampBatch>[] = [
-    { key: "at", header: "APLICADO EM", width: "18%", tabular: true, render: (batch) => <b>{formatMoment(batch.appliedAt)}</b> },
-    { key: "mode", header: "COMO", width: "16%", render: (batch) => (batch.mode === "manual" ? "À mão" : "Origem certa") },
-    { key: "yards", header: "PARA", render: (batch) => destinations(batch).join(", ") },
-    { key: "count", header: "REGISTROS", width: "13%", align: "right", tabular: true, render: (batch) => batch.items.filter((item) => item.status !== "excluded").length },
-    { key: "status", header: "SITUAÇÃO", width: "16%", render: (batch) => <BatchStatus batch={batch} /> },
+  const destinations = (batch: StampBatchSummary) => batch.countsByYard.map((item) => `${yardName(item.yardId)}: ${recordsText(item.count)}`).join(", ");
+  const batchColumns: DenseColumn<StampBatchSummary>[] = [
+    { key: "at", header: "APLICADO EM", width: "17%", tabular: true, render: (batch) => <b>{formatMoment(batch.appliedAt)}</b> },
+    { key: "by", header: "QUEM APLICOU", width: "14%", render: (batch) => (batch.appliedBy === userId ? "Você" : "Outra pessoa") },
+    { key: "mode", header: "COMO", width: "13%", render: (batch) => (batch.mode === "manual" ? "À mão" : "Origem certa") },
+    { key: "yards", header: "PARA", render: destinations },
+    { key: "status", header: "SITUAÇÃO", width: "15%", render: (batch) => <BatchStatus batch={batch} detail={details[batch.id]} needBatch={needBatch} /> },
   ];
 
-  const chosen = toDecide.filter((record) => selected.includes(recordKey(record)));
-  const filterText = [formerOnly ? "conta antiga" : null, type ? TYPE_LABELS[type].many.toLocaleLowerCase("pt-BR") : null].filter(Boolean).join(" · ");
+  const chosen = decideRows.filter((record) => selected.includes(recordKey(record)));
+  const filterText = [formerOnly ? "conta antiga" : null, accountId === null ? null : `conta ${accountName(accountId)}`, type ? TYPE_LABELS[type].many.toLocaleLowerCase("pt-BR") : null].filter(Boolean).join(" · ");
+
+  const batchesText = batches.items.length > 0 || !(batches.loading || batches.failed) ? batches.total.toLocaleString("pt-BR") : batches.failed ? "—" : "…";
+  const companyText = batchesText === "—" || batchesText === "…" ? batchesText : companyPending ? "…" : companyFailed ? "—" : `${companyItems.length.toLocaleString("pt-BR")}${moreBatches ? "+" : ""}`;
 
   return (
     <div className="sem-patio">
@@ -384,7 +480,7 @@ function YardStampsContent() {
           </button>
         </div>
       ) : null}
-      {totals.failed && totals.items ? <StaleDataBanner lastUpdatedAt={totals.at} onRetry={() => void refreshAll()} /> : null}
+      {totals.failed && totals.items ? <StaleDataBanner lastUpdatedAt={totals.at} onRetry={refreshAll} /> : null}
 
       <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard
@@ -402,34 +498,34 @@ function YardStampsContent() {
           icon={FileQuestion}
           iconColor="var(--ps-aviso)"
           iconBg="var(--ps-aviso-fundo)"
-          value={pending.loading && toDecide.length === 0 ? "…" : pending.failed ? "—" : `${toDecide.length}${hasMore ? "+" : ""}`}
+          value={pendingCount === null ? (totals.failed ? "—" : "…") : pendingCount.toLocaleString("pt-BR")}
           label={VIEW_LABELS.decide}
-          hint={hasMore ? "lidos até agora" : certainCount === null ? "simule para separar os de origem certa" : "títulos e lançamentos"}
+          hint={certainCount ? "inclui a simulação até aplicar" : "títulos, lançamentos e cheques"}
           pressed={view === "decide"}
           onClick={() => choose("decide")}
-          ariaLabel={`Para decidir: ${recordsText(toDecide.length)}${hasMore ? " lidos até agora" : ""} — filtrar a lista`}
+          ariaLabel={`Para decidir: ${pendingCount === null ? "total indisponível" : recordsText(pendingCount)} — filtrar a lista`}
         />
         <KpiStatCard
           icon={Building2}
           iconColor="var(--color-status-info)"
           iconBg="color-mix(in srgb, var(--color-status-info) 12%, transparent)"
-          value={batches.loading ? "…" : companyItems.length}
+          value={companyText}
           label={COMPANY_LABEL}
-          hint="nos lotes feitos neste navegador"
+          hint={moreBatches ? "nos lotes já lidos" : "sem pátio por decisão"}
           pressed={view === "company"}
           onClick={() => choose("company")}
-          ariaLabel={`${COMPANY_LABEL}: ${recordsText(companyItems.length)} — filtrar a lista`}
+          ariaLabel={`${COMPANY_LABEL}: ${companyText} — filtrar a lista`}
         />
         <KpiStatCard
           icon={History}
           iconColor="var(--color-status-info)"
           iconBg="color-mix(in srgb, var(--color-status-info) 12%, transparent)"
-          value={batches.loading ? "…" : batches.items.length}
+          value={batchesText}
           label={VIEW_LABELS.batches}
-          hint="feitos neste navegador"
+          hint="de toda a organização"
           pressed={view === "batches"}
           onClick={() => choose("batches")}
-          ariaLabel={`Lotes aplicados: ${batches.items.length} — ver a lista`}
+          ariaLabel={`Lotes aplicados: ${batchesText} — ver a lista`}
         />
       </div>
 
@@ -441,21 +537,42 @@ function YardStampsContent() {
               Conferir e aplicar
             </button>
           ) : null}
+          {view === "decide" && accounts.items.length > 0 ? (
+            <select
+              className="ui-input sem-patio__account"
+              aria-label="Conta"
+              value={accountId ?? ""}
+              onChange={(event) => {
+                setSelected([]);
+                setAccountId(event.currentTarget.value || null);
+              }}
+            >
+              <option value="">Todas as contas</option>
+              {accounts.items.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
           {view === "decide" ? (
-            <button type="button" className="pat-btn pat-btn--primary sem-patio__main" disabled={chosen.length === 0} onClick={() => openDecision(chosen)}>
+            <button type="button" className="pat-btn pat-btn--primary sem-patio__main" disabled={chosen.length === 0} onClick={() => setDeciding(chosen)}>
               {chosen.length === 0 ? "Selecione para decidir" : `Decidir ${recordsText(chosen.length)}`}
             </button>
           ) : null}
         </div>
 
         {view !== "batches" ? (
-          <div className="financeiro-bc__blocks" role="group" aria-label="Sem pátio hoje, por tipo">
+          <div className="financeiro-bc__blocks" role="group" aria-label={view === "company" ? "Geral da empresa, por tipo" : "Sem pátio hoje, por tipo"}>
             {RECORD_TYPES.map((item) => {
-              const total = totalOf(item);
+              // No geral da empresa o cartão conta o que está na lista; soma em dinheiro só existe quando o servidor manda.
+              const total = view === "company" ? null : totalOf(item);
+              const companyOfType = view === "company" ? companyItems.filter((row) => row.type === item).length : null;
+              const summary = companyOfType !== null ? recordsText(companyOfType) : total ? `${total.count}, ${moneyText(total.amount)}` : "indisponível";
               return (
-                <button key={item} type="button" className="financeiro-bc__block" aria-pressed={type === item} aria-label={`${TYPE_LABELS[item].many} sem pátio: ${total ? `${total.count}, ${moneyText(total.amount)}` : "indisponível"} — filtrar a lista`} onClick={() => setType(type === item ? null : item)}>
+                <button key={item} type="button" className="financeiro-bc__block" aria-pressed={type === item} aria-label={`${TYPE_LABELS[item].many} ${companyOfType === null ? "sem pátio" : "da empresa"}: ${summary} — filtrar a lista`} onClick={() => { setSelected([]); setType(type === item ? null : item); }}>
                   {TYPE_LABELS[item].many}
-                  <b>{total ? total.count.toLocaleString("pt-BR") : totals.failed ? "—" : "…"}</b>
+                  <b>{companyOfType !== null ? (companyPending || batches.loading ? "…" : companyOfType.toLocaleString("pt-BR")) : total ? total.count.toLocaleString("pt-BR") : shownTotals.failed ? "—" : "…"}</b>
                   {total ? <span className="pat-cell-muted">{moneyText(total.amount)}</span> : null}
                 </button>
               );
@@ -466,12 +583,14 @@ function YardStampsContent() {
                 <b>{countRecords(former)}</b>
               </button>
             ) : null}
-            <span className="sem-patio__blocks-note">{totals.items ? "Tudo o que está sem pátio hoje." : totals.failed ? "O total sem pátio não respondeu." : "Carregando o total…"}</span>
+            <span className="sem-patio__blocks-note">{view === "company" ? "O que foi marcado como geral da empresa." : shownTotals.items ? (accountId === null ? "Tudo o que falta decidir hoje." : "O que falta decidir nesta conta.") : shownTotals.failed ? "O total sem pátio não respondeu." : "Carregando o total…"}</span>
           </div>
         ) : null}
         <FilterChip
           label={filterText || null}
           onClear={() => {
+            setSelected([]);
+            setAccountId(null);
             setType(null);
             setFormerOnly(false);
           }}
@@ -500,98 +619,122 @@ function YardStampsContent() {
         ) : null}
 
         {view === "decide" ? (
-          pending.failed ? (
-            <LoadFailed what="os registros sem pátio" onRetry={() => void loadPending(pending.next)} />
-          ) : type === "cheque" ? (
-            <EmptyRows>A lista de cheques ainda não diz quais estão sem pátio. O cheque ligado a um título segue o pátio do título; os compensados com origem certa aparecem na simulação.</EmptyRows>
-          ) : decideRows.length === 0 && pending.loading ? (
-            <LoadingRows />
+          pending.failed && pending.refs.length === 0 ? (
+            <LoadFailed what="os registros sem pátio" onRetry={() => void loadPending(0)} />
           ) : (
             <>
-              {decideRows.length === 0 ? (
-                <EmptyRows>{hasMore ? "Nenhum registro sem pátio no que foi lido até agora." : "Nenhum título ou lançamento para decidir."}</EmptyRows>
-              ) : (
+              {chosen.length > MAX_FAMILIES ? (
+                <p role="status" className="pat-banner pat-banner--warning">{`Cada lote aceita até ${MAX_FAMILIES} conjuntos de registros ligados. Com ${recordsText(chosen.length)}, o servidor pode recusar: prefira dividir a escolha.`}</p>
+              ) : null}
+              {decideRows.length > 0 ? (
                 <PagedList
                   key={filterText}
                   rows={decideRows}
                   columns={recordColumns}
                   keyForRow={recordKey}
                   noun={["registro", "registros"]}
-                  cellTitle={(record, key) => (key === "person" ? (record.person ?? undefined) : key === "account" ? accountName(record.accountId) : undefined)}
-                  renderDetail={(record) => <RecordDetail record={record} account={accountName(record.accountId)} onDecide={() => openDecision([record])} />}
+                  cellTitle={(ref, key) => (key === "person" ? (records[recordKey(ref)]?.person ?? undefined) : key === "account" ? accountOf(ref) : undefined)}
+                  renderDetail={(ref) => <RecordDetail item={ref} record={records[recordKey(ref)]} account={accountOf(ref)} onDecide={() => setDeciding([ref])} />}
                 />
+              ) : pending.loading || readingAccount ? (
+                <LoadingRows />
+              ) : (
+                <EmptyRows>
+                  {hasMore ? "Nenhum registro com este filtro no que foi lido até agora." : inDraft.size > 0 && pending.refs.length > 0 && accountId === null ? "O que falta está na simulação: confira em “Origem certa”." : filterText ? "Nenhum registro para decidir com este filtro." : "Nenhum registro para decidir."}
+                </EmptyRows>
               )}
-              {hasMore ? (
-                <div className="sem-patio__more">
-                  <button type="button" className="pat-btn" disabled={pending.loading} onClick={() => void loadPending(pending.next)}>
-                    {pending.loading ? "Lendo…" : "Ler mais registros"}
-                  </button>
-                </div>
+              {accountId !== null && (hasMore || readingAccount || unreadable > 0) ? (
+                <p role="status" className="financeiro-bc__note">
+                  {readingAccount ? "Lendo os registros para separar os desta conta…" : hasMore ? "Só aparecem os registros desta conta entre os já lidos. Leia mais para completar." : null}
+                  {!readingAccount && unreadable > 0 ? ` ${plural(unreadable, "registro não pôde ser lido e pode ser", "registros não puderam ser lidos e podem ser")} desta conta.` : null}
+                </p>
+              ) : null}
+              {pending.failed ? <LoadFailed what="mais registros" onRetry={() => void loadPending(pending.nextOffset ?? 0)} /> : null}
+              {hasMore && !pending.failed ? (
+                <MoreButton label="Ler mais registros" loading={pending.loading} onClick={() => void loadPending(pending.nextOffset ?? 0)} />
               ) : null}
             </>
           )
         ) : null}
 
         {view === "company" ? (
-          batches.loading ? (
-            <LoadingRows />
-          ) : batches.failed && companyRows.length === 0 ? (
-            <LoadFailed what="os lotes" onRetry={() => void loadBatches()} />
-          ) : companyRows.length === 0 ? (
-            <EmptyRows>Nenhum registro marcado como geral da empresa neste navegador.</EmptyRows>
+          batches.failed && batches.items.length === 0 ? (
+            <LoadFailed what="os lotes" onRetry={() => void loadBatches(0)} />
           ) : (
-            <PagedList
-              key={filterText}
-              rows={companyRows}
-              columns={companyColumns}
-              keyForRow={recordKey}
-              noun={["registro", "registros"]}
-              renderDetail={(item) => (
-                <div className="pat-ab-detail-content">
-                  <LinkedRecords items={[item]} records={records} />
-                  <p className="sem-patio__note">Fica sem pátio porque é despesa ou receita da empresa toda. Quem só vê um pátio não enxerga este registro.</p>
-                </div>
+            <>
+              {companyFailed ? <LoadFailed what="parte dos lotes" onRetry={() => setDetails((current) => Object.fromEntries(Object.entries(current).filter(([, batch]) => batch !== null)))} /> : null}
+              {companyRows.length > 0 ? (
+                <PagedList
+                  key={filterText}
+                  rows={companyRows}
+                  columns={companyColumns}
+                  keyForRow={recordKey}
+                  noun={["registro", "registros"]}
+                  renderDetail={(item) => (
+                    <div className="pat-ab-detail-content">
+                      <LinkedRecords items={[item]} records={records} />
+                      <p className="sem-patio__note">Fica sem pátio porque é despesa ou receita da empresa toda. Quem só vê um pátio não enxerga este registro. Para rever, desfaça o lote em “Lotes aplicados”.</p>
+                    </div>
+                  )}
+                />
+              ) : batches.loading || companyPending ? (
+                <LoadingRows />
+              ) : companyFailed ? null : (
+                <EmptyRows>{moreBatches ? "Nenhum registro geral da empresa nos lotes já lidos." : filterText ? "Nenhum registro geral da empresa com este filtro." : "Nenhum registro marcado como geral da empresa."}</EmptyRows>
               )}
-            />
+              {moreBatches ? <MoreButton label="Ler mais lotes" loading={batches.loading} onClick={() => void loadBatches(batches.items.length)} /> : null}
+            </>
           )
         ) : null}
 
         {view === "batches" ? (
-          batches.loading ? (
-            <LoadingRows />
-          ) : batches.failed && batches.items.length === 0 ? (
-            <LoadFailed what="os lotes" onRetry={() => void loadBatches()} />
-          ) : (
-            <>
-              <p className="financeiro-bc__note">Aparecem aqui os lotes que você aplicou neste navegador. Os de outra pessoa ou de outro computador ainda não são listados.</p>
-              {batches.items.length === 0 ? (
-                <EmptyRows>Nenhum lote aplicado neste navegador.</EmptyRows>
-              ) : (
-                <PagedList
-                  rows={batches.items}
-                  columns={batchColumns}
-                  keyForRow={(batch) => batch.id}
-                  noun={["lote", "lotes"]}
-                  cellTitle={(batch, key) => (key === "yards" ? destinations(batch).join(", ") : undefined)}
-                  renderDetail={(batch) => <BatchDetail batch={batch} records={records} need={need} reason={readKnownBatches(scope).find((known) => known.id === batch.id)?.reason ?? null} yardName={yardName} onUndo={() => setUndoing(batch)} />}
-                />
-              )}
-            </>
-          )
+          <>
+            {batches.items.length > 0 ? (
+              <PagedList
+                key={batches.items[0].id}
+                rows={batches.items}
+                columns={batchColumns}
+                keyForRow={(batch) => batch.id}
+                noun={["lote", "lotes"]}
+                cellTitle={(batch, key) => (key === "yards" ? destinations(batch) : undefined)}
+                renderDetail={(batch) => (
+                  <BatchDetail
+                    id={batch.id}
+                    batch={details[batch.id]}
+                    records={records}
+                    need={need}
+                    needBatch={needBatch}
+                    reason={batch.mode === "manual" ? readChoiceReason(scope, batch.id) : null}
+                    yardName={yardName}
+                    onRetry={() => setDetails(({ [batch.id]: _failed, ...rest }) => rest)}
+                    onUndo={setUndoing}
+                  />
+                )}
+              />
+            ) : batches.loading ? (
+              <LoadingRows />
+            ) : batches.failed ? null : (
+              <EmptyRows>Nenhum lote aplicado na organização.</EmptyRows>
+            )}
+            {batches.failed ? <LoadFailed what="os lotes" onRetry={() => void loadBatches(batches.items.length)} /> : null}
+            {moreBatches && !batches.failed ? <MoreButton label="Ler mais lotes" loading={batches.loading} onClick={() => void loadBatches(batches.items.length)} /> : null}
+          </>
         ) : null}
       </section>
 
-      {confirming && draft ? <ApplyDialog key={draft.batchId} draft={draft} yardName={yardName} onApply={(reason) => apply(draft, reason, null)} onTakeOutFormer={() => takeOut(former)} onClose={() => setConfirming(false)} onOutdated={(text) => { setConfirming(false); setDraft(null); setMessage({ tone: "error", text }); void refreshAll(); }} /> : null}
+      {confirming && draft ? <ApplyDialog key={draft.batchId} draft={draft} yardName={yardName} onApply={(reason) => apply(draft, reason, null)} onTakeOutFormer={() => takeOut(former)} onClose={() => setConfirming(false)} onConflict={dropAndReread} /> : null}
       {deciding ? (
         <ManualDialog
           key={deciding.map(recordKey).join("|")}
-          records={deciding}
-          hint={deciding.length <= 3 ? [...new Set(deciding.map((record) => record.hint))].join(" ") : null}
+          items={deciding}
+          records={records}
+          need={need}
           yards={yards}
           yardName={yardName}
           onRetryYards={() => void loadYards()}
           onSimulate={(yardId) => simulateManual(context, deciding, yardId)}
           onApply={(batch, reason) => apply(batch, null, reason)}
+          onConflict={dropAndReread}
           onClose={() => setDeciding(null)}
         />
       ) : null}
@@ -600,6 +743,7 @@ function YardStampsContent() {
           key={undoing.id}
           batch={undoing}
           onClose={() => setUndoing(null)}
+          onConflict={dropAndReread}
           onUndo={async (reason) => {
             const result = await undoBatch(context, undoing.id, reason);
             const why = [...new Set(result.kept.flatMap((item) => (item.reason ? [KEPT_LABELS[item.reason]] : [])))].join("; ");
@@ -612,9 +756,24 @@ function YardStampsContent() {
   );
 }
 
-function BatchStatus({ batch }: { readonly batch: StampBatch }) {
+function MoreButton({ label, loading, onClick }: { readonly label: string; readonly loading: boolean; readonly onClick: () => void }) {
+  return (
+    <div className="sem-patio__more">
+      <button type="button" className="pat-btn" disabled={loading} onClick={onClick}>
+        {loading ? "Lendo…" : label}
+      </button>
+    </div>
+  );
+}
+
+/** A lista do servidor diz só "desfeito"; o lote por inteiro diz se parte continuou marcada. */
+function BatchStatus({ batch, detail, needBatch }: { readonly batch: StampBatchSummary; readonly detail: StampBatch | null | undefined; readonly needBatch: (id: string) => void }) {
+  const unread = batch.status === "undone" && detail === undefined;
+  useEffect(() => {
+    if (unread) needBatch(batch.id);
+  }, [unread, batch.id, needBatch]);
   if (batch.status === "applied") return <StatusPill sm label="Aplicado" bg="var(--ps-ok-fundo)" fg="var(--ps-ok)" />;
-  const partial = batch.items.some((item) => item.status === "kept");
+  const partial = detail?.items.some((item) => item.status === "kept");
   return <StatusPill sm label={partial ? "Desfeito em parte" : "Desfeito"} bg="var(--ps-aviso-fundo)" fg="var(--ps-aviso)" />;
 }
 
@@ -686,22 +845,22 @@ function FamilyDetail({ family, records, need, context, canSeeProcess, yard, acc
   );
 }
 
-function RecordDetail({ record, account, onDecide }: { readonly record: StampRecord; readonly account: string; readonly onDecide: () => void }) {
+function RecordDetail({ item, record, account, onDecide }: { readonly item: StampRecordRef; readonly record: StampRecord | null | undefined; readonly account: string; readonly onDecide: () => void }) {
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <div className="pat-ab-detail-col">
-          <DetailProp label="Tipo">{TYPE_LABELS[record.type].one}</DetailProp>
-          <DetailProp label="Documento">{record.document ?? "Não informado"}</DetailProp>
+          <DetailProp label="Tipo">{TYPE_LABELS[item.type].one}</DetailProp>
+          <DetailProp label="Documento">{record === undefined ? "Carregando…" : record === null ? "Não foi possível ler" : (record.document ?? "Não informado")}</DetailProp>
           <DetailProp label="Conta">{account}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">
           <DetailProp label="Prova da origem">Sem prova: decida.</DetailProp>
-          <DetailProp label="Indício">{record.hint}</DetailProp>
+          <DetailProp label="Indício">{record === undefined ? "Carregando…" : (record?.hint ?? "Não foi possível ler o registro.")}</DetailProp>
         </div>
       </div>
       <div className="pat-ab-detail-actions">
-        <button type="button" className="pat-btn pat-btn--primary" onClick={onDecide}>
+        <button type="button" className="pat-btn pat-btn--primary" disabled={!record} onClick={onDecide}>
           Decidir este registro
         </button>
       </div>
@@ -709,15 +868,23 @@ function RecordDetail({ record, account, onDecide }: { readonly record: StampRec
   );
 }
 
-function BatchDetail({ batch, reason, records, need, yardName, onUndo }: { readonly batch: StampBatch; readonly reason: string | null; readonly records: Records; readonly need: Need; readonly yardName: (id: string | null) => string; readonly onUndo: () => void }) {
+const NO_ITEMS: readonly StampBatchItem[] = [];
+
+function BatchDetail({ id, batch, reason, records, need, needBatch, yardName, onRetry, onUndo }: { readonly id: string; readonly batch: StampBatch | null | undefined; readonly reason: string | null; readonly records: Records; readonly need: Need; readonly needBatch: (id: string) => void; readonly yardName: (id: string | null) => string; readonly onRetry: () => void; readonly onUndo: (batch: StampBatch) => void }) {
+  useEffect(() => {
+    if (batch === undefined) needBatch(id);
+  }, [batch, id, needBatch]);
+  const batchItems = batch?.items ?? NO_ITEMS;
   const [all, setAll] = useState(false);
-  const families = useMemo(() => familiesOf(batch.items), [batch.items]);
+  const families = useMemo(() => familiesOf(batchItems), [batchItems]);
   const shown = useMemo(() => (all ? families : families.slice(0, 10)), [all, families]);
   const items = useMemo(() => shown.flat(), [shown]);
   useNeeded(items, records, need);
+  if (batch === undefined) return <LoadingRows />;
+  if (batch === null) return <LoadFailed what="o lote" onRetry={onRetry} />;
   return (
     <div className="pat-ab-detail-content">
-      {reason ? <DetailProp label="Motivo da escolha">{`${reason} (guardado só neste navegador)`}</DetailProp> : null}
+      {batch.mode === "manual" ? <DetailProp label="Motivo da escolha">{reason ? `${reason} (guardado só neste navegador)` : "Só aparece no navegador de quem decidiu."}</DetailProp> : null}
       {shown.map((family, index) => (
         <div key={family[0].familyId}>
           {index === 0 || shown[index - 1][0].yardId !== family[0].yardId ? <b className="sem-patio__group">{yardName(family[0].yardId)}</b> : null}
@@ -726,7 +893,7 @@ function BatchDetail({ batch, reason, records, need, yardName, onUndo }: { reado
       ))}
       <div className="pat-ab-detail-actions">
         {batch.status === "applied" ? (
-          <button type="button" className="pat-btn" onClick={onUndo}>
+          <button type="button" className="pat-btn" onClick={() => onUndo(batch)}>
             Desfazer lote
           </button>
         ) : null}
@@ -763,12 +930,12 @@ function ReasonField({ label, help, value, onChange }: { readonly label: string;
   );
 }
 
-/** Envio com trava contra clique duplo e a recusa do servidor em texto de negócio. */
-function useSubmit() {
+/** Envio com trava contra clique duplo e a recusa do servidor em texto de negócio. O conflito sai da janela: relê tudo. */
+function useSubmit(onConflict: (text: string) => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = useRef(false);
-  const submit = async (work: () => Promise<void>, onError?: (reason: string | null, text: string) => boolean) => {
+  const submit = async (work: () => Promise<void>, onError?: (reason: string | null) => void) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
@@ -777,7 +944,9 @@ function useSubmit() {
       await work();
     } catch (cause) {
       const text = stampErrorMessage(cause);
-      if (!onError?.(stampErrorReason(cause), text)) setError(text);
+      if (isStampConflict(cause)) return onConflict(text);
+      onError?.(stampErrorReason(cause));
+      setError(text);
     } finally {
       running.current = false;
       setBusy(false);
@@ -786,7 +955,7 @@ function useSubmit() {
   return { busy, error, submit };
 }
 
-function DialogFooter({ error, onClose, children }: { readonly error: string | null; readonly onClose: () => void; readonly children: ReactNode }) {
+function DialogFooter({ error, busy, onClose, children }: { readonly error: string | null; readonly busy: boolean; readonly onClose: () => void; readonly children: ReactNode }) {
   return (
     <div className="sem-patio__footer">
       {error ? (
@@ -794,7 +963,7 @@ function DialogFooter({ error, onClose, children }: { readonly error: string | n
           {error}
         </p>
       ) : null}
-      <button type="button" className="pat-btn" onClick={onClose}>
+      <button type="button" className="pat-btn" disabled={busy} onClick={onClose}>
         Voltar
       </button>
       {children}
@@ -802,16 +971,16 @@ function DialogFooter({ error, onClose, children }: { readonly error: string | n
   );
 }
 
-function ApplyDialog({ draft, yardName, onApply, onTakeOutFormer, onClose, onOutdated }: { readonly draft: StampDraft; readonly yardName: (id: string | null) => string; readonly onApply: (formerAccountReason: string | null) => Promise<void>; readonly onTakeOutFormer: () => Promise<void>; readonly onClose: () => void; readonly onOutdated: (text: string) => void }) {
+function ApplyDialog({ draft, yardName, onApply, onTakeOutFormer, onClose, onConflict }: { readonly draft: StampDraft; readonly yardName: (id: string | null) => string; readonly onApply: (formerAccountReason: string | null) => Promise<void>; readonly onTakeOutFormer: () => Promise<void>; readonly onClose: () => void; readonly onConflict: (text: string) => void }) {
   const former = draft.families.filter((family) => family.formerAccount);
   const [refusedAccount, setRefusedAccount] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [reason, setReason] = useState("");
-  const { busy, error, submit } = useSubmit();
+  const { busy, error, submit } = useSubmit(onConflict);
   const needsReason = former.length > 0 || refusedAccount;
   const yardCount = byDestination(draft.families).length;
   return (
-    <Modal title="Aplicar o lote" size="lg" open onClose={onClose}>
+    <Modal title="Aplicar o lote" size="lg" open onClose={() => (busy ? undefined : onClose())}>
       <div className="sem-patio__dialog">
         <div>
           <p className="sem-patio__lead">{`${recordsText(countRecords(draft.families))} para ${plural(yardCount, "pátio", "pátios")}.`}</p>
@@ -836,7 +1005,7 @@ function ApplyDialog({ draft, yardName, onApply, onTakeOutFormer, onClose, onOut
           </div>
         ) : null}
       </div>
-      <DialogFooter error={error} onClose={onClose}>
+      <DialogFooter error={error} busy={busy} onClose={onClose}>
         <button
           type="button"
           className="pat-btn pat-btn--primary"
@@ -844,11 +1013,8 @@ function ApplyDialog({ draft, yardName, onApply, onTakeOutFormer, onClose, onOut
           onClick={() =>
             void submit(
               () => onApply(needsReason ? reason.trim() : null),
-              (code, text) => {
+              (code) => {
                 if (code === "account_not_linked_to_yard") setRefusedAccount(true);
-                if (code !== "batch_outdated" && code !== "stamp_conflict" && code !== "batch_already_applied") return false;
-                onOutdated(text);
-                return true;
               },
             )
           }
@@ -862,17 +1028,23 @@ function ApplyDialog({ draft, yardName, onApply, onTakeOutFormer, onClose, onOut
 
 const COMPANY_VALUE = "company";
 
-function ManualDialog({ records, hint, yards, yardName, onRetryYards, onSimulate, onApply, onClose }: { readonly records: readonly StampRecord[]; readonly hint: string | null; readonly yards: { readonly items: readonly YardItem[]; readonly loading: boolean; readonly failed: boolean }; readonly yardName: (id: string | null) => string; readonly onRetryYards: () => void; readonly onSimulate: (yardId: string | null) => Promise<StampDraft>; readonly onApply: (batch: StampDraft, reason: string) => Promise<void>; readonly onClose: () => void }) {
+function ManualDialog({ items, records, need, yards, yardName, onRetryYards, onSimulate, onApply, onConflict, onClose }: { readonly items: readonly StampRecordRef[]; readonly records: Records; readonly need: Need; readonly yards: { readonly items: readonly YardItem[]; readonly loading: boolean; readonly failed: boolean }; readonly yardName: (id: string | null) => string; readonly onRetryYards: () => void; readonly onSimulate: (yardId: string | null) => Promise<StampDraft>; readonly onApply: (batch: StampDraft, reason: string) => Promise<void>; readonly onConflict: (text: string) => void; readonly onClose: () => void }) {
   const [yardId, setYardId] = useState(""); // sem patio marcado
   const [reason, setReason] = useState("");
   const [batch, setBatch] = useState<StampDraft | null>(null);
-  const { busy, error, submit } = useSubmit();
+  const { busy, error, submit } = useSubmit(onConflict);
+  // Na conferência vale o que o servidor montou: ele junta o título, os pagamentos e os cheques ligados.
+  const shown = useMemo(() => (batch ? batch.families.flatMap((family) => family.items) : items), [batch, items]);
+  useNeeded(shown, records, need);
+  const joined = shown.length - items.length;
+  const hint = items.length <= 3 ? [...new Set(items.flatMap((item) => records[recordKey(item)]?.hint ?? []))].join(" ") : "";
   return (
-    <Modal title={batch ? "Confira antes de marcar" : "Decidir o pátio"} size="lg" open onClose={onClose}>
+    <Modal title={batch ? "Confira antes de marcar" : "Decidir o pátio"} size="lg" open onClose={() => (busy ? undefined : onClose())}>
       <div className="sem-patio__dialog">
         <div>
-          <p className="sem-patio__lead">{recordsText(records.length)}</p>
-          <LinkedRecords items={records} records={Object.fromEntries(records.map((record) => [recordKey(record), record]))} />
+          <p className="sem-patio__lead">{recordsText(shown.length)}</p>
+          <LinkedRecords items={shown} records={records} />
+          {batch && joined > 0 ? <p className="sem-patio__note">{`${plural(joined, "registro ligado entrou junto", "registros ligados entraram junto")}, porque o título, os pagamentos e os cheques dele ficam no mesmo lugar.`}</p> : null}
           <p className="sem-patio__note">{hint ? `Indício: ${hint}` : "Abra cada linha da lista para ver o indício. O sistema não sugere o pátio."}</p>
         </div>
         {batch ? (
@@ -908,7 +1080,7 @@ function ManualDialog({ records, hint, yards, yardName, onRetryYards, onSimulate
           </div>
         )}
       </div>
-      <DialogFooter error={error} onClose={batch ? () => setBatch(null) : onClose}>
+      <DialogFooter error={error} busy={busy} onClose={batch ? () => setBatch(null) : onClose}>
         {batch ? (
           <button
             type="button"
@@ -918,9 +1090,8 @@ function ManualDialog({ records, hint, yards, yardName, onRetryYards, onSimulate
               void submit(
                 () => onApply(batch, reason.trim()),
                 (code) => {
-                  // Mudou no meio do caminho: volta à escolha, que simula de novo.
-                  if (code === "batch_outdated" || code === "stamp_conflict" || code === "account_not_linked_to_yard" || code === "family_yard_mismatch") setBatch(null);
-                  return false;
+                  // O destino não serve: volta à escolha, que confere de novo.
+                  if (code === "account_not_linked_to_yard" || code === "family_yard_mismatch") setBatch(null);
                 },
               )
             }
@@ -937,12 +1108,12 @@ function ManualDialog({ records, hint, yards, yardName, onRetryYards, onSimulate
   );
 }
 
-function UndoDialog({ batch, onUndo, onClose }: { readonly batch: StampBatch; readonly onUndo: (reason: string) => Promise<void>; readonly onClose: () => void }) {
+function UndoDialog({ batch, onUndo, onConflict, onClose }: { readonly batch: StampBatch; readonly onUndo: (reason: string) => Promise<void>; readonly onConflict: (text: string) => void; readonly onClose: () => void }) {
   const [reason, setReason] = useState("");
-  const { busy, error, submit } = useSubmit();
+  const { busy, error, submit } = useSubmit(onConflict);
   const count = batch.items.filter((item) => item.status === "applied").length;
   return (
-    <Modal title="Desfazer o lote" size="lg" open onClose={onClose}>
+    <Modal title="Desfazer o lote" size="lg" open onClose={() => (busy ? undefined : onClose())}>
       <div className="sem-patio__dialog">
         <div>
           <p className="sem-patio__lead">{`${recordsText(count)} do lote de ${formatMoment(batch.appliedAt)}`}</p>
@@ -950,7 +1121,7 @@ function UndoDialog({ batch, onUndo, onClose }: { readonly batch: StampBatch; re
         </div>
         <ReasonField label="Motivo (obrigatório)" help="Pelo menos 10 letras. O motivo fica guardado no histórico do lote." value={reason} onChange={setReason} />
       </div>
-      <DialogFooter error={error} onClose={onClose}>
+      <DialogFooter error={error} busy={busy} onClose={onClose}>
         <button type="button" className="pat-btn pat-btn--primary" disabled={busy || !validReason(reason)} onClick={() => void submit(() => onUndo(reason.trim()))}>
           {busy ? "Desfazendo…" : "Desfazer lote"}
         </button>
