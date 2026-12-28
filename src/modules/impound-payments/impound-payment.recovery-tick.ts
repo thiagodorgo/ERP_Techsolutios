@@ -3,6 +3,7 @@ import type { PatioEventPage, PatioEventSearch } from "../subscription-billing/p
 import type { createPatioRecoveryIngress } from "../subscription-billing/webhooks/patio-recovery-ingress.js";
 import type { reconcileWebhookEvent } from "../subscription-billing/webhooks/reconcile.service.js";
 import type { ImpoundPaymentIntent } from "./impound-payment.types.js";
+import type { createPatioFeeRecovery } from "./impound-payment.recovery-fee.js";
 import {
   RECOVERY_FINAL_RETRIES, RECOVERY_OVERDUE_GRACE_MS, RECOVERY_SCAN_READ, RECOVERY_SCAN_START, RECOVERY_PAGES_PER_CLAIM, RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS,
   recoverySchedule, type RecoveryClaim, type RecoveryRepository, type RecoveryReviewReason, type RecoveryScan, type RecoveryScanEvent,
@@ -15,6 +16,7 @@ export type PatioRecoveryTickDeps = Readonly<{
   ingest: ReturnType<typeof createPatioRecoveryIngress>;
   reconcile: (input: Parameters<typeof reconcileWebhookEvent>[1]) => ReturnType<typeof reconcileWebhookEvent>;
   readIntent(claim: RecoveryClaim): Promise<{ status: ImpoundPaymentIntent["status"]; feeConfirmed: boolean } | null>;
+  repairFee?: ReturnType<typeof createPatioFeeRecovery>;
 }>;
 
 /**
@@ -39,8 +41,9 @@ function nextEvent(
  * Um evento listado só é esquecido depois de aplicado: pausar, retomar ou abrir outra leitura o leva junto.
  */
 async function recoverClaim(deps: PatioRecoveryTickDeps, claim: RecoveryClaim, deadline: number) {
-  // A próxima fatia atende B. Devolvê-la com o mesmo prazo bloquearia A atrás dela.
-  if (claim.kind === "B") return deps.repo.finish(claim, { kind: "retry" });
+  if (claim.kind === "B") {
+    return deps.repairFee ? deps.repairFee(claim, deadline) : deps.repo.finish(claim, { kind: "retry" });
+  }
 
   const outOfTime = () => +deps.now() >= Math.min(deadline, +claim.leaseUntil);
   // Uma leitura aberta antes do prazo, ainda sem página, só carrega eventos: a janela é a de agora.
