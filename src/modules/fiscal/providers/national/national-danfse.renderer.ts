@@ -181,6 +181,16 @@ function readXmlRoot(xml: string): XmlElement {
   return root;
 }
 
+/** Lê uma NFS-e v1.02 completa para a projeção fiscal e a consulta do emissor. */
+export function readNationalFiscalXmlRoot(xml: string): XmlElement {
+  assertSupportedContractDocument(xml);
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(xml)) return invalidXml();
+  const root = readXmlRoot(xml);
+  if (root.name !== "NFSe" || root.namespace !== NFS_E_NATIONAL_V102_NAMESPACE) return invalidXml();
+  assertContractVersion(root.attributes.get("versao"));
+  return root;
+}
+
 function child(parent: XmlElement, name: string): XmlElement | undefined {
   const matches = parent.children.filter((node) => node.name === name && node.namespace === NFS_E_NATIONAL_V102_NAMESPACE);
   if (matches.length > 1) return invalidXml();
@@ -275,11 +285,7 @@ function projectFiscalDrawing({ xmlBytes, cancellationMark }: NationalDanfseDraw
   try {
     if (xmlBytes.byteLength > NATIONAL_MAX_REQUEST_BODY_BYTES) return invalidXml();
     const xml = new TextDecoder("utf-8", { fatal: true }).decode(xmlBytes);
-    assertSupportedContractDocument(xml);
-    if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(xml)) return invalidXml();
-    const root = readXmlRoot(xml);
-    if (root.name !== "NFSe" || root.namespace !== NFS_E_NATIONAL_V102_NAMESPACE) return invalidXml();
-    assertContractVersion(root.attributes.get("versao"));
+    const root = readNationalFiscalXmlRoot(xml);
 
     const nfse = requiredChild(root, "infNFSe");
     const id = nfse.attributes.get("Id");
