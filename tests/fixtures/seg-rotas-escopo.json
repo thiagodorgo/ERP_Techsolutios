@@ -180,7 +180,7 @@
   "GET /api/v1/impound-processes/:processId/inspection": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/inspection/photos/:photoId/download": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/inspection/photos/history": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
-  "GET /api/v1/impound-processes/:processId/inspection/suggestion": {"escopo":"PATIO","prova":"src/modules/impound/impound.checklist-link.service.ts#assertYardProcessIsReachable"},
+  "GET /api/v1/impound-processes/:processId/inspection/suggestion": {"escopo":"PATIO","prova":"src/modules/impound/impound.checklist-link.service.ts#resolveEffectiveActorAccessScope"},
   "GET /api/v1/impound-processes/:processId/inspection/versions": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/issuing-letterhead": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/legacy-photos": {"escopo":"PATIO","prova":"src/modules/legacy-archive/legacy-process-photos.ts#canAccessScopedResource"},
