@@ -1411,9 +1411,11 @@ export class ImpoundService {
   // B-LEG-M10-03 (03a-B) — opções de OS elegível: a mesma guarda (impound:update na rota) e o mesmo recorte do
   // PUT; a projeção curta e a elegibilidade ficam no repositório (validateServiceOrderLink decide por candidata).
   async listServiceOrderLinkOptions(actor: ImpoundActorContext, processId: string, query: RawRecord) {
-    return this.repository.listServiceOrderLinkOptions({ tenantId: actor.tenantId, actorId: actor.userId,
+    const page = { limit: parseServiceOrderLinkOptionsLimit(query.limit), offset: parseOffset(query.offset) };
+    const result = await this.repository.listServiceOrderLinkOptions({ tenantId: actor.tenantId, actorId: actor.userId,
       processId: parseRequiredUuid(processId, "processId"), search: parseSearch(query.search),
-      limit: parseServiceOrderLinkOptionsLimit(query.limit), scope: await this.resolveScope(actor) });
+      ...page, scope: await this.resolveScope(actor) });
+    return { ...result, ...page };
   }
 
   async get(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcess> {

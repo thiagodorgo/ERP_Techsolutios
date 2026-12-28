@@ -461,6 +461,7 @@ export type ServiceOrderLinkOptionsInput = {
   readonly actorId: string;
   readonly search?: string;
   readonly limit: number;
+  readonly offset: number;
   readonly scope: EffectiveUserAccessScope;
 };
 
@@ -472,16 +473,24 @@ export type ServiceOrderLinkOption = {
   readonly completedAt: Date | null;
 };
 
+// Página da busca: `total` conta as elegíveis que casam com a busca, não as da organização.
+export type ServiceOrderLinkOptionsPage = {
+  readonly items: readonly ServiceOrderLinkOption[];
+  readonly total: number;
+};
+
 // Rótulo do veículo: a placa normalizada do check-in (a MESMA referência do fluxo de chegada), nunca texto livre.
 export function serviceOrderLinkOptionLabel(serviceDetails: Readonly<Record<string, unknown>> | null | undefined): string | null {
   return resolveCheckinReference(serviceDetails);
 }
 
-// Busca casa com os dois campos de texto que a projeção publica (código e rótulo), sem diferenciar caixa.
+// Busca casa com os dois campos de texto que a projeção publica (código e rótulo), sem diferenciar caixa. O rótulo é a
+// placa normalizada: o termo digitado com hífen ou espaço é comparado na mesma forma.
 export function serviceOrderLinkOptionMatches(option: ServiceOrderLinkOption, search: string | undefined): boolean {
   if (!search) return true;
-  const term = search.toLowerCase();
-  return option.code.toLowerCase().includes(term) || (option.vehicleLabel?.toLowerCase().includes(term) ?? false);
+  if (option.code.toLowerCase().includes(search.toLowerCase())) return true;
+  const plate = normalizePlateKey(search);
+  return plate !== "" && (option.vehicleLabel?.includes(plate) ?? false);
 }
 
 // Ordenação determinística (as duas implementações): conclusão mais recente primeiro; empate → id.
@@ -492,10 +501,35 @@ export function compareServiceOrderLinkOptions(left: ServiceOrderLinkOption, rig
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
 }
 
+export type ServiceOrderLinkCandidate = {
+  readonly order: { readonly yardId?: string | null; readonly status: string; readonly custodyProfileId?: string | null };
+  readonly usedByOther: boolean;
+  readonly option: ServiceOrderLinkOption;
+};
+
+// B-LEG-M10-03 (03c) — a seleção é UMA para as duas implementações: elegibilidade (a função do PUT), busca, ordem e só
+// então a página. Nenhum corte acontece antes: uma OS elegível antiga continua alcançável pela busca e pelas páginas.
+export function pageServiceOrderLinkOptions(
+  input: Pick<ServiceOrderLinkOptionsInput, "scope" | "search" | "limit" | "offset"> & { readonly process: Parameters<typeof validateServiceOrderLink>[0]["process"] },
+  candidates: readonly ServiceOrderLinkCandidate[],
+): ServiceOrderLinkOptionsPage {
+  const eligible = candidates.filter(({ order, usedByOther, option }) => {
+    try {
+      return validateServiceOrderLink({ scope: input.scope, process: input.process, order, usedByOther }) === "link"
+        && serviceOrderLinkOptionMatches(option, input.search);
+    } catch (error) {
+      // Recusa do PUT vira ausência na lista; qualquer outra falha continua sendo falha.
+      if (error instanceof ImpoundError) return false;
+      throw error;
+    }
+  }).map(({ option }) => option).sort(compareServiceOrderLinkOptions);
+  return { items: eligible.slice(input.offset, input.offset + input.limit), total: eligible.length };
+}
+
 export interface ImpoundRepository {
   linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult>;
-  // B-LEG-M10-03 (03a-B) — GET de opções para o vínculo: mesmo recorte do PUT, projeção curta, busca e limite.
-  listServiceOrderLinkOptions(input: ServiceOrderLinkOptionsInput): Promise<readonly ServiceOrderLinkOption[]>;
+  // B-LEG-M10-03 (03a-B/03c) — GET de opções para o vínculo: mesmo recorte do PUT, projeção curta, busca e página.
+  listServiceOrderLinkOptions(input: ServiceOrderLinkOptionsInput): Promise<ServiceOrderLinkOptionsPage>;
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess>;
   // B-GRV-PROCESSO-ENTRADA-REENVIO — o processo que ESTE envio já abriu, com a impressão do pedido gravado.
   findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined>;
@@ -2005,7 +2039,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return { processId: process.id, serviceOrderId: order.id, linkedAt: now, linkedBy: input.actorId };
   }
 
-  async listServiceOrderLinkOptions(input: ServiceOrderLinkOptionsInput): Promise<readonly ServiceOrderLinkOption[]> {
+  async listServiceOrderLinkOptions(input: ServiceOrderLinkOptionsInput): Promise<ServiceOrderLinkOptionsPage> {
     const [{ getMemoryWorkOrderRepositoryForTests }, { getMemoryServiceCatalogRepositoryForTests }] = await Promise.all([
       import("../work-orders/work-order.service.js"), import("../service-catalog/service-catalog.service.js"),
     ]);
@@ -2014,34 +2048,18 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     // O mesmo recorte do PUT: processo fora do alcance do ator é recurso inexistente.
     if (!canAccessRequiredYard(input.scope, process.yardId)) throw serviceOrderLinkNotFound();
     // Processo já vinculado: o PUT só aceitaria replay da mesma OS; não há opção de vínculo novo.
-    if (process.serviceOrderId) return [];
-    // Candidatas: OS concluídas da organização. O estreitamento fino (pátio, estado, perfil, vínculo) é da
-    // função de validação do PUT, abaixo — o teto existe só para não varrer a organização inteira sem paginação.
-    const listed = await getMemoryWorkOrderRepositoryForTests().list({ tenantId: input.tenantId, status: "completed", limit: 500, offset: 0 });
+    if (process.serviceOrderId) return { items: [], total: 0 };
+    // Candidatas: todas as OS concluídas da organização, sem teto; quem estreita e pagina é a seleção comum.
+    const listed = await getMemoryWorkOrderRepositoryForTests().list({ tenantId: input.tenantId, status: "completed", limit: Number.MAX_SAFE_INTEGER, offset: 0 });
     const catalogRepository = getMemoryServiceCatalogRepositoryForTests();
-    const options: ServiceOrderLinkOption[] = [];
-    for (const order of listed.items) {
-      const usedByOther = [...this.processes.values()].some((other) => other.tenantId === input.tenantId && other.id !== process.id && other.serviceOrderId === order.id);
-      const catalog = order.serviceCatalogId ? catalogRepository.findForCustodyLink(input.tenantId, order.serviceCatalogId) : undefined;
-      // A MESMA função de validação do PUT decide; recusa vira ausência, nunca erro da lista.
-      let decision: "replay" | "link";
-      try {
-        decision = validateServiceOrderLink({ scope: input.scope, process, order: { ...order, custodyProfileId: catalog?.custodyProfileId }, usedByOther });
-      } catch {
-        continue;
-      }
-      if (decision !== "link") continue;
-      const option: ServiceOrderLinkOption = {
-        id: order.id,
-        code: order.code,
-        vehicleLabel: serviceOrderLinkOptionLabel(order.serviceDetails),
-        completedAt: order.completedAt ?? null,
-      };
-      // Elegibilidade e busca antes do limite (mandato 03a-B).
-      if (!serviceOrderLinkOptionMatches(option, input.search)) continue;
-      options.push(option);
-    }
-    return options.sort(compareServiceOrderLinkOptions).slice(0, input.limit);
+    const usedByOther = new Set([...this.processes.values()]
+      .filter((other) => other.tenantId === input.tenantId && other.id !== process.id && other.serviceOrderId)
+      .map((other) => other.serviceOrderId));
+    return pageServiceOrderLinkOptions({ ...input, process }, listed.items.map((order) => ({
+      order: { ...order, custodyProfileId: order.serviceCatalogId ? catalogRepository.findForCustodyLink(input.tenantId, order.serviceCatalogId)?.custodyProfileId : undefined },
+      usedByOther: usedByOther.has(order.id),
+      option: { id: order.id, code: order.code, vehicleLabel: serviceOrderLinkOptionLabel(order.serviceDetails), completedAt: order.completedAt ?? null },
+    })));
   }
 
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {
