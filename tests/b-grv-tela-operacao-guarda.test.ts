@@ -22,7 +22,7 @@ function collectSources(dir: string): void {
 collectSources(join(root, "frontend/src"));
 
 
-type AppRoute = { path: string; components: string[] };
+type AppRoute = { path: string; components: string[]; layout?: "AppShell" | "PlatformLayout" };
 function appRoutes(source: string): AppRoute[] {
   const file = ts.createSourceFile("App.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const routes: AppRoute[] = [];
@@ -37,7 +37,15 @@ function appRoutes(source: string): AppRoute[] {
           ts.forEachChild(child, scan);
         }
         scan(element.initializer);
-        routes.push({ path: path.initializer.text, components });
+        let layout: AppRoute["layout"];
+        for (let parent: ts.Node | undefined = node.parent; parent; parent = parent.parent) {
+          if (!ts.isJsxElement(parent) || parent.openingElement.tagName.getText(file) !== "Route") continue;
+          const attribute = parent.openingElement.attributes.properties.find((p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(file) === "element");
+          const element = attribute?.initializer?.getText(file);
+          if (element?.includes("<AppShell")) { layout = "AppShell"; break; }
+          if (element?.includes("<PlatformLayout")) { layout = "PlatformLayout"; break; }
+        }
+        routes.push({ path: path.initializer.text, components, layout });
       }
     }
     ts.forEachChild(node, visit);
@@ -50,13 +58,16 @@ function catalogRouteEntries(source: string) {
   const screens = new Map(SCREEN_ACCESS_CATALOG.map((screen) => [screen.path, screen]));
   return appRoutes(source).flatMap((route) => {
     const screen = screens.get(route.path);
-    return screen ? [{ screenId: screen.id, file: "frontend/src/App.tsx", routePath: route.path }] : [];
+    return screen ? [{ screenId: screen.id, file: "frontend/src/App.tsx", routePath: route.path, layout: route.layout }] : [];
   });
 }
 test("rota real do dossiê identifica componente e tela do catálogo", () => {
   const routes = appRoutes(files["frontend/src/App.tsx"]);
   const route = routes.find((item) => item.path === "/patios/processos/:processId");
   assert.ok(route?.components.includes("ProcessoDossiePage"));
+  assert.equal(route.layout, "AppShell");
+  assert.equal(routes.find((item) => item.path === "/platform/health")?.layout, "PlatformLayout");
+  assert.equal(routes.find((item) => item.path === "/login")?.layout, undefined);
   assert.equal(catalogRouteEntries(files["frontend/src/App.tsx"]).find((entry) => entry.routePath === route.path)?.screenId, "patios.processDetail");
 });
 let serverRoutes: readonly { method: string; path: string }[] = [];
@@ -109,10 +120,11 @@ test("coleta compartilhada segue o layout real de cada rota catalogada", () => {
     .filter((entry) => ["patios.processDetail", "platform.health"].includes(entry.screenId));
   assert.equal(entries.length, 2);
   const results = collectWebCallsForEntries(files, entries, "frontend/src/services/api/client.ts", (entry) =>
-    entry.routePath?.startsWith("/platform/")
+    entries.find((item) => item.routePath === entry.routePath)?.layout === "PlatformLayout"
       ? { file: "frontend/src/layouts/PlatformLayout.tsx", exportName: "PlatformLayout" }
-      : { file: "frontend/src/layouts/AppShell.tsx", exportName: "AppShell" },
+      : entries.find((item) => item.routePath === entry.routePath)?.layout === "AppShell" ? { file: "frontend/src/layouts/AppShell.tsx", exportName: "AppShell" } : undefined,
   );
   const patio = results.find(({ page }) => page.routePath === "/patios/processos/:processId");
   assert.ok(patio?.calls.some((call) => call.file.includes("notification.adapter")), "o shell deve contribuir chamadas de notificações");
 });
+
