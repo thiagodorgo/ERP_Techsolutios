@@ -42,6 +42,44 @@ function emptyToUndefined(value: unknown): unknown {
   return typeof value === "string" && value.trim() === "" ? undefined : value;
 }
 
+/** B-LEG-M01-13 · R2-2 — forma mínima do ambiente para decidir o provedor da consulta externa de placa. */
+export type VehicleRegistryEnvShape = {
+  readonly VEHICLE_REGISTRY_ENABLED: boolean;
+  readonly VEHICLE_REGISTRY_BASE_URL: string;
+  readonly VEHICLE_REGISTRY_ACCOUNT_ID: string;
+  readonly VEHICLE_REGISTRY_USERNAME: string;
+  readonly VEHICLE_REGISTRY_PASSWORD: string;
+  readonly VEHICLE_REGISTRY_OWNER_UNIT_COST: string;
+  readonly VEHICLE_REGISTRY_VEHICLE_UNIT_COST: string;
+  readonly VEHICLE_REGISTRY_TIMEOUT_MS: number;
+};
+
+/** Custo unitário decimal (até 6 casas) — a mesma regra do `HttpVehicleRegistryProvider` (13a2). */
+const VEHICLE_REGISTRY_COST_PATTERN = /^\d{1,13}(\.\d{1,6})?$/;
+
+/**
+ * R2-2 (EM-FECHA-PATIO-R2-2112): configuração COMPLETA = endereço http(s), idConta, credencial e os
+ * DOIS custos unitários decimais válidos. Custo ausente/inválido nunca vira zero: a combinação fica
+ * incompleta — em produção com a flag ligada a subida é recusada (portão no `superRefine`) e a
+ * fábrica mantém o provedor pendente (503 `provider_unavailable` antes de reservar cota, zero
+ * requisição externa). Reutilizada pela fábrica para não duplicar a regra de pronto.
+ */
+export function vehicleRegistryReady(value: Omit<VehicleRegistryEnvShape, "VEHICLE_REGISTRY_ENABLED" | "VEHICLE_REGISTRY_TIMEOUT_MS">): boolean {
+  let baseUrlOk = false;
+  try {
+    const parsed = new URL(value.VEHICLE_REGISTRY_BASE_URL);
+    baseUrlOk = parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    baseUrlOk = false;
+  }
+  return baseUrlOk
+    && value.VEHICLE_REGISTRY_ACCOUNT_ID !== ""
+    && value.VEHICLE_REGISTRY_USERNAME !== ""
+    && value.VEHICLE_REGISTRY_PASSWORD !== ""
+    && VEHICLE_REGISTRY_COST_PATTERN.test(value.VEHICLE_REGISTRY_OWNER_UNIT_COST)
+    && VEHICLE_REGISTRY_COST_PATTERN.test(value.VEHICLE_REGISTRY_VEHICLE_UNIT_COST);
+}
+
 /**
  * G5 (Ω6R-DAT-001) — NOMES que, em PRODUÇÃO, significam "a fila de jobs vive dentro deste
  * contêiner/máquina". Todos causam o mesmo dano: fila por instância, não compartilhada, e o que
@@ -418,6 +456,20 @@ export const envSchema = z.object({
   EMAIL_SES_CONFIGURATION_SET: z.string().trim().default(""),
   EMAIL_LINK_BASE_URL: z.string().trim().default(""),
   EMAIL_SEND_TIMEOUT_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1000).max(15000).default(5000)),
+  // ── B-LEG-M01-13 · 13a2/R2-2 — consulta externa de placa (EM-FECHA-PATIO-R2-2112) ─────────────────────────────
+  // DESLIGADA por padrão: a fábrica só monta o HttpVehicleRegistryProvider com a flag verdadeira E a
+  // configuração completa (vehicleRegistryReady, acima); senão mantém o PendingVehicleRegistryProvider
+  // (503 provider_unavailable antes de reservar cota, zero requisição externa). A credencial vem do
+  // cofre por deploy de infraestrutura (R2-3 passo 4), nunca do repositório; nada aqui ecoa valor.
+  VEHICLE_REGISTRY_ENABLED: booleanFlag(false),
+  VEHICLE_REGISTRY_BASE_URL: z.string().trim().default(""),
+  VEHICLE_REGISTRY_ACCOUNT_ID: z.string().trim().default(""),
+  VEHICLE_REGISTRY_USERNAME: z.string().trim().default(""),
+  VEHICLE_REGISTRY_PASSWORD: z.string().default(""),
+  VEHICLE_REGISTRY_OWNER_UNIT_COST: z.string().trim().default(""),
+  VEHICLE_REGISTRY_VEHICLE_UNIT_COST: z.string().trim().default(""),
+  // Orçamento por requisição ao provedor (padrão do adaptador: 8000 ms; contorno R2-2: 1000–30000).
+  VEHICLE_REGISTRY_TIMEOUT_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1000).max(30_000).default(8000)),
 }).superRefine((value, context) => {
   const developmentOnlySecrets = new Set([
     "dev-only-change-me",
@@ -986,6 +1038,16 @@ export const envSchema = z.object({
       code: z.ZodIssueCode.custom,
       path: ["BILLING_WEBHOOK_PUBLIC_BASE_URL"],
       message: "BILLING_PROVIDERS_ENABLED=true em produção exige BILLING_WEBHOOK_PUBLIC_BASE_URL https://.",
+    });
+  }
+
+  // ── B-LEG-M01-13 · R2-2 — portão de produção da consulta de placa (CA-13P-02; molde BILLING_PROVIDERS_ENABLED) ──
+  // Mensagem FIXA: não ecoa o valor de nenhuma variável (endereço, idConta, credencial ou custo).
+  if (value.NODE_ENV === "production" && value.VEHICLE_REGISTRY_ENABLED && !vehicleRegistryReady(value)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["VEHICLE_REGISTRY_ENABLED"],
+      message: "VEHICLE_REGISTRY_ENABLED=true em produção exige endereço, credencial e custos configurados.",
     });
   }
 
