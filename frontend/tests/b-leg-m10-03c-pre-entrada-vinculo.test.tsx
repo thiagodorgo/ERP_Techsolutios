@@ -109,7 +109,7 @@ async function mount(node: React.ReactNode): Promise<Mounted> {
 }
 async function mountPage(path: string, permissions: readonly string[], backendRoles?: string[]): Promise<Mounted> {
   const context = { tenantId: ORG, tenantName: "Organização Sintética", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant" };
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["manager"], backendRoles, permissions: [...permissions] }, contexts: [context] } as never);
+  setStoredAuthSession({ ...mockSession, tenant: { id: ORG, name: context.tenantName }, user: { ...mockSession.user, roles: ["manager"], backendRoles, permissions: [...permissions] }, contexts: [context] } as never);
   dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(context));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div")) as MiniDomElement;
   const root = createRoot(container as unknown as Element);

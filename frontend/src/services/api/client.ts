@@ -71,8 +71,9 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
  * SEM vazar corpo cru: a `safeMessage` exibível continua genérica por status. Corpo não-JSON/ausente → sem
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
-async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }): Promise<ApiError> {
+async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }, signal?: AbortSignal): Promise<ApiError> {
   const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard } = await readErrorEnvelope(response);
+  signal?.throwIfAborted();
   if (response.status === 403 && reason === SCREEN_REFUSED) {
     reportScreenRefusal(call);
   }
@@ -256,7 +257,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     signal: options.signal,
   }));
 
-  if (!response.ok) throw await buildApiError(response, call);
+  if (!response.ok) throw await buildApiError(response, call, options.signal);
 
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -312,6 +313,7 @@ async function fetchWithAuthRetry(
     return fetch(`${apiBaseUrl()}${path}`, init);
   };
   const response = await send(false);
+  options.signal?.throwIfAborted();
 
   if (response.status !== 401 || options.retryOnUnauthorized === false || !shouldAttemptRefresh(path, options)) {
     handleUnauthorized(response, path);
@@ -321,11 +323,14 @@ async function fetchWithAuthRetry(
   try {
     await refreshSession();
   } catch {
+    options.signal?.throwIfAborted();
     clearStoredAuthSession();
     return response;
   }
 
+  options.signal?.throwIfAborted();
   const retryResponse = await send(true);
+  options.signal?.throwIfAborted();
   handleUnauthorized(retryResponse, path);
 
   return retryResponse;
