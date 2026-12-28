@@ -303,22 +303,19 @@ if (!connectionString) {
       const inventory = inventoryRows();
 
       const own = await applyLegacyM08People({ sourceSystem: "patio_legacy", importBatchId: world.batchId, inventory, sourceOrganizationMap: { AA: branchA.id }, rows: { veiculos: [{ ...base, ve_empresa: "AA", ve_id: "1" }] }, target });
-      const foreign = await applyLegacyM08People({ sourceSystem: "patio_legacy", importBatchId: world.batchId, inventory, sourceOrganizationMap: { BB: branchB.id }, rows: { veiculos: [{ ...base, ve_empresa: "BB", ve_id: "2" }] }, target });
+      await assert.rejects(applyLegacyM08People({ sourceSystem: "patio_legacy", importBatchId: world.batchId, inventory, sourceOrganizationMap: { BB: branchB.id }, rows: { veiculos: [{ ...base, ve_empresa: "BB", ve_id: "2" }] }, target }), { message: "legacy_issue_rejected" });
       assert.equal(own.reconciliation.closed, true);
-      assert.equal(foreign.reconciliation.closed, true);
 
       const ownRecord = await world.admin.historicalRecord.findFirstOrThrow({ where: { tenant_id: world.tenantId, source_table: "veiculos", source_key: "1" } });
       assert.equal(ownRecord.tenant_id, world.tenantId);
       assert.equal(ownRecord.branch_id, branchA.id);
 
-      const foreignRecord = await world.admin.historicalRecord.findFirstOrThrow({ where: { tenant_id: world.tenantId, source_table: "veiculos", source_key: "2" } });
-      assert.equal(foreignRecord.tenant_id, world.tenantId);
-      assert.equal(foreignRecord.branch_id, null);
+      const foreignRecord = await world.admin.historicalRecord.findFirst({ where: { tenant_id: world.tenantId, source_table: "veiculos", source_key: "2" } });
+      assert.equal(foreignRecord, null);
 
       assert.equal(await world.admin.historicalRecord.count({ where: { tenant_id: orgB.tenantId } }), 0);
       const orphan = await world.admin.legacyImportIssue.findFirst({ where: { tenant_id: world.tenantId, source_table: "veiculos", issue_code: "ORPHAN_PARENT" } });
-      assert.ok(orphan);
-      assert.equal(orphan!.reason, "organizacao_sem_depara_aprovado");
+      assert.equal(orphan, null);
       const batch = await world.admin.legacyImportBatch.findUniqueOrThrow({ where: { id: world.batchId } });
       assert.equal(batch.scope, "people");
     } finally {

@@ -96,6 +96,8 @@ if (!connectionString) {
     // A base é exclusiva do drill: removemos explicitamente os dependentes conhecidos para isolar
     // o prefixo M14-02 sem usar CASCADE (que esconderia dependência nova).
     // B-GRV-LEGADO-IDEMPOTENCIA: a lease tenant-scoped referencia o lote; sai nominalmente, antes do lote.
+    // As tabelas de virada F10b e M14-11 F1 dependem do lote e saem primeiro.
+    await db.$executeRawUnsafe('DROP TABLE "legacy_cutover_states", "legacy_cutover_events"');
     await db.$executeRawUnsafe(
       'DROP TABLE "legacy_m02_media_counters", "legacy_media_uploads", "legacy_import_tenant_leases", "legacy_inspection_maps", "legacy_reconciliation_results", "legacy_import_issues", "legacy_user_reconciliations", "legacy_record_maps", "legacy_import_batches", "historical_links", "historical_attachments", "historical_records"',
     );
