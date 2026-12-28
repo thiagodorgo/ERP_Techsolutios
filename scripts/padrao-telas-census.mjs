@@ -86,6 +86,11 @@ export const CHECAGENS = [
   ["lista-sem-detalhe", (t) => /<DenseTable\b|<table\b|DenseListPagination/.test(t) && !/renderDetail=|<DenseExpandableRow|renderSummary=/.test(t)],
 ];
 
+// D-DONO-2012-BESPOKE-REFERENCIA ("Vale a referência", 20/12): nestas rotas o layout é o da referência renderizada,
+// então os códigos de LAYOUT não são dívida. Estados, cor e peça continuam cobrados. Isenção por rota nomeada.
+export const BESPOKE_COM_REFERENCIA = ["/platform/overview"];
+export const CODIGOS_DE_LAYOUT = ["header-ausente", "header-proprio", "header-copiado", "acoes-na-linha", "kpi-popup", "lista-sem-detalhe"];
+
 export function avaliarTela(textos) {
   const junto = textos.join("\n");
   return CHECAGENS.filter(([, falha]) => falha(junto)).map(([codigo]) => codigo);
@@ -127,7 +132,7 @@ export function varrerTelas(raiz) {
   const telas = {};
   for (const { rota, pagina } of rotas) {
     const fecho = fechoDaTela(pagina, existentes, ler);
-    const codigos = avaliarTela(fecho.map(ler));
+    const codigos = avaliarTela(fecho.map(ler)).filter((c) => !(BESPOKE_COM_REFERENCIA.includes(rota) && CODIGOS_DE_LAYOUT.includes(c)));
     if (codigos.length) telas[rota] = codigos;
   }
   return { rotasTotal: rotas.length, telas };
