@@ -1,31 +1,72 @@
-import { useMemo, useState } from "react";
+import { Archive, Car, HelpCircle, Hourglass } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
 
+import { KpiStatCard } from "../../../components/patterns";
 import { Alert, Button, EmptyState, ErrorState, Modal, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
 import { LegacyHoldsTable, type LegacyHoldDecision } from "../components/LegacyHoldsTable";
 import { legacyHoldIssueLabel } from "../legacy-archive.labels";
-import { resolveLegacyImportIssue } from "../legacy-archive.service";
-import type { LegacyImportIssue } from "../legacy-archive.types";
+import { getLegacyArchiveRecord, resolveLegacyImportIssue, type LegacyArchiveRecordLookup } from "../legacy-archive.service";
+import type { LegacyHoldsFilter, LegacyImportIssue, LegacyImportIssueSummary } from "../legacy-archive.types";
+import { legacyScreenOfSource } from "../legacy-archive.types";
 import { useLegacyHolds } from "../useLegacyHolds";
+import { SCREEN_PERMISSIONS } from "./views/legacy-archive.view-model";
 
 // B-LEG-M14-08 — T6 Área de espera (fila de decisão humana). Lista `GET /legacy-import/issues` e decide por
 // `POST /legacy-import/issues/:id/resolve` (state=accepted|resolved + resolution_note obrigatório). NUNCA mostra
 // payload pessoal: nem a chave de origem. Um detalhe aberto por vez.
+//
+// B-GRV-CARGA-EXCLUIDOS F5 — os cartões de motivo mostram OS TOTAIS DO SERVIDOR (`summary.byCode`; nada é contado
+// nem somado na tela, D-007) e o clique FILTRA NO SERVIDOR (`issue_code` na query da mesma lista); o segundo clique
+// no cartão ativo limpa o filtro. Os números da última carga vêm de `summary.lastLoad` — nulo é INDISPONÍVEL ("—"),
+// nunca zero. Sem a chave `summary` na resposta (ator com recorte de pátio), nenhum cartão aparece. O vínculo
+// "Abrir no arquivo" usa o ID opaco (`archiveRecordId`) com a leitura autorizada pelo mesmo predicado da rota do
+// servidor (`legacy_archive:read` + a chave da tela da origem); o registro abre no detalhe existente do módulo.
 export function LegacyHoldsPage() {
   const { permissions } = usePermissions();
   const canResolve = permissions.includes("legacy_import:hold_resolve");
-  const { data, loading, refresh, context } = useLegacyHolds();
+  const [activeIssueCode, setActiveIssueCode] = useState<string | null>(null);
+  const holdsFilter = useMemo<LegacyHoldsFilter>(() => (activeIssueCode ? { issueCode: activeIssueCode } : {}), [activeIssueCode]);
+  const { data, loading, refresh, context } = useLegacyHolds(holdsFilter);
+  const summary: LegacyImportIssueSummary | null = data.summary;
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [action, setAction] = useState<{ readonly issue: LegacyImportIssue; readonly decision: LegacyHoldDecision } | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [archive, setArchive] = useState<{ readonly issue: LegacyImportIssue; readonly lookup: LegacyArchiveRecordLookup | null } | null>(null);
 
   const openIssues = useMemo(() => data.issues.filter((issue) => issue.state === "open"), [data.issues]);
   const resolvedIssues = useMemo(() => data.issues.filter((issue) => issue.state !== "open"), [data.issues]);
 
   const rows = useMemo(() => [...openIssues, ...resolvedIssues], [openIssues, resolvedIssues]);
+
+  // O mesmo predicado da rota do servidor (`GET /legacy-archive/records/:recordId`): a chave do módulo e a chave da
+  // tela da origem. Sem tela para a origem, sem leitura — o vínculo não aparece (sem permissão, não aparece).
+  const canOpenArchive = useCallback(
+    (issue: LegacyImportIssue) => {
+      if (!permissions.includes("legacy_archive:read")) return false;
+      const screen = legacyScreenOfSource(issue.sourceTable);
+      return screen !== null && permissions.includes(SCREEN_PERMISSIONS[screen]);
+    },
+    [permissions],
+  );
+
+  const openArchive = async (issue: LegacyImportIssue) => {
+    const screen = issue.archiveRecordId !== null ? legacyScreenOfSource(issue.sourceTable) : null;
+    if (issue.archiveRecordId === null || screen === null) return;
+    setArchive({ issue, lookup: null });
+    const lookup = await getLegacyArchiveRecord(context, { recordId: issue.archiveRecordId, screen, sourceTable: issue.sourceTable });
+    // A resposta tardia de um vínculo fechado/ trocado não reabre a janela: só aplica com o mesmo item pedido.
+    setArchive((current) => (current !== null && current.issue.id === issue.id ? { issue, lookup } : current));
+  };
+
+  const onFilterCard = (issueCode: string) => {
+    setActiveIssueCode((current) => (current === issueCode ? null : issueCode));
+    setExpandedId(null);
+  };
 
   const submit = async () => {
     if (!action || !note.trim()) return;
@@ -50,6 +91,15 @@ export function LegacyHoldsPage() {
     setMessage(null);
   };
 
+  const listOk = data.source !== "forbidden" && data.source !== "fallback";
+  const lastLoad = summary?.lastLoad ?? null;
+  const lastLoadLook = [
+    { icon: Car, color: "var(--color-status-info)", value: lastLoad ? lastLoad.processes : "—", label: "Em processo" },
+    { icon: Hourglass, color: "var(--color-status-warning)", value: lastLoad ? lastLoad.waiting : "—", label: "Em espera" },
+    { icon: Archive, color: "var(--color-status-draft)", value: lastLoad ? lastLoad.excluded : "—", label: "Excluídos" },
+    { icon: HelpCircle, color: "var(--color-status-pending)", value: lastLoad ? summary?.unidentifiedVehicles ?? "—" : "—", label: "Não identificados" },
+  ];
+
   return (
     <section className="page-stack work-orders-page">
       <header className="page-heading">
@@ -70,17 +120,62 @@ export function LegacyHoldsPage() {
         </Alert>
       ) : null}
 
-      {!loading && data.source !== "forbidden" && data.source !== "fallback" && rows.length === 0 ? (
-        <EmptyState title="Nenhuma pendência" detail="Nenhum item aguarda decisão humana neste lote." />
+      {!loading && listOk && summary !== null && summary.byCode.length > 0 ? (
+        <div className="aparos-blocos-c acervo-blocos" role="group" aria-label="Pendências por motivo" aria-live="polite">
+          {summary.byCode.map((group) => {
+            const label = legacyHoldIssueLabel(group.issueCode);
+            const pressed = activeIssueCode === group.issueCode;
+            return (
+              <button
+                key={group.issueCode}
+                type="button"
+                className="aparos-bloco-c acervo-bloco"
+                aria-pressed={pressed}
+                aria-label={`${label}: ${group.count} — ${pressed ? "remover o filtro" : "filtrar a lista"}`}
+                onClick={() => onFilterCard(group.issueCode)}
+              >
+                <span className="acervo-bloco__t">
+                  <b>{group.count}</b>
+                  <span>{label}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
       ) : null}
 
-      {!loading && data.source !== "forbidden" && data.source !== "fallback" && rows.length > 0 ? (
+      {!loading && listOk && summary !== null ? (
+        <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Números da última carga">
+          {lastLoadLook.map((kpi) => (
+            <KpiStatCard
+              key={kpi.label}
+              icon={kpi.icon}
+              iconColor={kpi.color}
+              iconBg={`color-mix(in srgb, ${kpi.color} 12%, var(--surface-panel))`}
+              value={kpi.value}
+              label={kpi.label}
+              hint={lastLoad === null ? "Indisponível" : undefined}
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {!loading && listOk && rows.length === 0 ? (
+        <EmptyState
+          title="Nenhuma pendência"
+          detail={activeIssueCode !== null ? "Nenhuma pendência com este motivo no alcance da sua consulta." : "Nenhum item aguarda decisão humana neste lote."}
+        />
+      ) : null}
+
+      {!loading && listOk && rows.length > 0 ? (
         <LegacyHoldsTable
           issues={rows}
           expandedId={expandedId}
           onToggle={(issue) => setExpandedId((current) => (current === issue.id ? null : issue.id))}
           canResolve={canResolve}
           onDecide={onDecide}
+          onOpenArchive={(issue) => void openArchive(issue)}
+          canOpenArchive={canOpenArchive}
         />
       ) : null}
 
@@ -93,6 +188,21 @@ export function LegacyHoldsPage() {
             <Button type="button" variant="ghost" onClick={() => setAction(null)}>Cancelar</Button>
             <Button type="button" onClick={() => void submit()} disabled={busy || !note.trim()}>{busy ? "Registrando…" : "Registrar decisão"}</Button>
           </div>
+        </Modal>
+      ) : null}
+
+      {archive ? (
+        <Modal title="Registro no arquivo" open onClose={() => setArchive(null)}>
+          {archive.lookup === null ? <Skeleton lines={4} /> : null}
+          {archive.lookup?.source === "api" ? <LegacyArchiveDetail record={archive.lookup.record} /> : null}
+          {archive.lookup !== null && archive.lookup.source === "forbidden" ? (
+            <ErrorState title="Acesso não permitido" detail="Seu perfil não tem permissão para ler este registro no arquivo do sistema antigo." />
+          ) : null}
+          {archive.lookup !== null && archive.lookup.source !== "api" && archive.lookup.source !== "forbidden" ? (
+            <Alert title="Não foi possível abrir o registro no arquivo" tone="warning">
+              <Button type="button" size="sm" variant="secondary" onClick={() => void openArchive(archive.issue)}>Tentar novamente</Button>
+            </Alert>
+          ) : null}
         </Modal>
       ) : null}
     </section>

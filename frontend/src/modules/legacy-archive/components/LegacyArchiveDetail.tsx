@@ -35,12 +35,16 @@ function Field({ label, children }: { readonly label: string; readonly children:
 export function LegacyArchiveDetail({ record }: { readonly record: LegacyArchiveRecord }) {
   if (record.sourceTable === "usuarios" || record.sourceTable === "perfil") return <LegacyPeopleDetail record={record} />;
   const entries = Object.entries(record.payload);
+  // B-GRV-CARGA-EXCLUIDOS F5 — o rótulo de excluído vem do SERVIDOR: `deletedInSource` do DTO
+  // (`legacy-archive.dto.ts`, sempre presente na resposta real). A leitura do payload só sobrevive como recurso de
+  // registros antigos de teste que não trazem o campo; com o campo presente, o fato do servidor é quem decide.
+  const excludedInSource = record.deletedInSource ?? (record.sourceTable === "veiculos" && record.payload.ve_apagado === "S");
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
           <Field label="Origem">{`${legacySourceLabel(record.sourceTable)} do sistema velho`}</Field>
-          <Field label="Situação do registro">{record.sourceTable === "veiculos" && record.payload.ve_apagado === "S" ? "Excluído no sistema antigo" : legacyRecordClassLabel(record.recordClass)}</Field>
+          <Field label="Situação do registro">{excludedInSource ? "Excluído no sistema antigo" : legacyRecordClassLabel(record.recordClass)}</Field>
           <Field label="Período">{legacyPeriodStateLabel(record.periodState)}</Field>
           <Field label="Data do fato">{formatLegacyBusinessDate(record.businessDate)}</Field>
         </div>
