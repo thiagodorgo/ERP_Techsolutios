@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { isDeepStrictEqual } from "node:util";
 
+import { issueSeverity } from "../contracts/legacy-issue-policy.js";
 import { normalizeLegacySourceKey } from "../dictionaries/index.js";
 import { LegacyImportError, type ProjectLegacyGeographicCatalogInput } from "../legacy-import.types.js";
 
@@ -204,6 +205,9 @@ export async function persistLegacyGeographicProjection(
   }
 
   for (const issue of input.projection.issues) {
+    if (issueSeverity(issue.sourceTable, issue.issueCode, issue.reason) !== issue.severity) {
+      throw new Error("legacy_issue_severity_mismatch");
+    }
     await tx.legacyImportIssue.upsert({
       where: {
         tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
