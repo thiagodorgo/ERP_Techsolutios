@@ -164,22 +164,25 @@ export function decideCutoverUser(input: {
   readonly previousHoldReason: string | null;
 }): CutoverUserDecision {
   const { origin, targetUserId, existingUserId, emailOwnerId, previousHoldReason } = input;
+  if (!LEGACY_USER_RECONCILIATION_STATUSES.includes(origin.status)) {
+    return { kind: "hold", reason: "legacy_user_status_unrecognized" };
+  }
+
+  const previousAuthorityHold = previousHoldReason === AUTHORITY_WITHOUT_PROOF
+    || previousHoldReason === AUTHORITY_REQUIRES_REVIEW ? previousHoldReason : null;
+  if (origin.status === "authority_review" || origin.isAuthority) {
+    const reason = origin.status === "authority_review" ? origin.reason : AUTHORITY_REQUIRES_REVIEW;
+    return { kind: "authority_review", reason: previousAuthorityHold ?? reason, writeHold: previousAuthorityHold === null };
+  }
+
   const linkedUserId = existingUserId ?? (emailOwnerId === targetUserId ? targetUserId : null);
   if (linkedUserId) return { kind: "existing_user", userId: linkedUserId };
 
-  if (previousHoldReason !== null) {
-    if (previousHoldReason === AUTHORITY_WITHOUT_PROOF || previousHoldReason === AUTHORITY_REQUIRES_REVIEW) {
-      return { kind: "authority_review", reason: previousHoldReason, writeHold: false };
-    }
-    return { kind: "replay" };
+  if (previousAuthorityHold !== null) {
+    return { kind: "authority_review", reason: previousAuthorityHold, writeHold: false };
   }
-
-  if (origin.isAuthority) {
-    return {
-      kind: "authority_review",
-      reason: origin.status === "authority_review" ? origin.reason : AUTHORITY_REQUIRES_REVIEW,
-      writeHold: true,
-    };
+  if (previousHoldReason !== null) {
+    return { kind: "replay" };
   }
 
   switch (origin.status) {
@@ -191,7 +194,7 @@ export function decideCutoverUser(input: {
       if (emailOwnerId) return { kind: "hold", reason: "email_conflicts_with_current_user" };
       if (origin.mappedRoleKeys.length === 0) return { kind: "hold", reason: "permission_mapping_unresolved" };
       return { kind: "create_user", userId: targetUserId };
-    default:
+    case "blocked_historical":
       return { kind: "archive" };
   }
 }

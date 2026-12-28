@@ -11,7 +11,9 @@ import {
   decideCutoverUser,
   deterministicLegacyUserId,
   LEGACY_USER_COLUMNS,
+  LEGACY_USER_RECONCILIATION_STATUSES,
   reconcileLegacyUser,
+  type LegacyUserReconciliationStatus,
   type LegacyUserRow,
 } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
 import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
@@ -200,7 +202,7 @@ function reconciliationStore(emailOwnerId?: string) {
     },
     legacyRecordMap: {
       findFirst: async ({ where }: Prisma.LegacyRecordMapFindFirstArgs) => {
-        if (where?.target_model === "User") return mappedUserId ? { target_id: mappedUserId } : null;
+        if (where?.target_model === "User" && mappedUserId) return { target_id: mappedUserId };
         return mapRows.find((row) => where && Object.entries(where).every(([key, value]) =>
           row[key as keyof typeof row] === value)) ?? null;
       },
@@ -242,6 +244,14 @@ function reconciliationStore(emailOwnerId?: string) {
     listM11: () => repo.listByTenant(tenantId),
     addUser: (id: string) => { users.push(id); },
     mapUser: (id: string) => { mappedUserId = id; },
+    seedMap: (batchId: string, sourceKey: string, model: "User" | "HistoricalRecord", id: string) => {
+      maps.push(model);
+      mapRows.push({
+        tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios",
+        source_key: sourceKey, source_key_normalized: sourceKey, target_model: model,
+        target_id: id, relation_type: "1:N", import_batch_id: batchId,
+      });
+    },
     forgetCutoverReceipts: () => { audit.rows.length = 0; },
     seedOldCutover: async (input: ReturnType<typeof decision>, userId: string | null = null) => {
       await tx.legacyUserReconciliation.create({ data: {
@@ -326,6 +336,66 @@ function expectedIssue(batchId: string, sourceKey: string, reason: string) {
     batchId, "usuarios", legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", sourceKey),
     "hold_missing_criteria", "review", reason,
   ];
+}
+
+const unknownStatus = "unknown_status" as LegacyUserReconciliationStatus;
+const cutoverClassificationCases = {
+  awaiting_invitation: { origin: decision(), unlinked: "create", reason: null },
+  blocked_historical: { origin: decision({ hasActivity: false }), unlinked: "archive", reason: null },
+  identity_pending: { origin: decision({ row: { us_nome: null } }), unlinked: "hold", reason: "name_missing" },
+  permission_pending: { origin: decision({ hasProfile: false }), unlinked: "hold", reason: "permission_mapping_unresolved" },
+  scope_pending: { origin: decision({ hasYard: false }), unlinked: "hold", reason: "operational_scope_unresolved" },
+  authority_review: {
+    origin: decision({ row: { us_autoridade: "42" }, hasActivity: false }),
+    unlinked: "review", reason: "authority_without_recent_proof",
+  },
+} as const satisfies Record<LegacyUserReconciliationStatus, {
+  origin: ReturnType<typeof decision>;
+  unlinked: "create" | "archive" | "hold" | "review";
+  reason: string | null;
+}>;
+
+for (const status of [...LEGACY_USER_RECONCILIATION_STATUSES, unknownStatus]) {
+  const { origin, unlinked, reason } = cutoverClassificationCases[status] ?? {
+    origin: { ...decision(), status }, unlinked: "hold", reason: "legacy_user_status_unrecognized",
+  };
+  for (const { name, map, linked } of [
+    { name: "sem mapa", map: null, linked: false },
+    { name: "mapa User", map: { model: "User", batch: "common" }, linked: true },
+    { name: "mapa HistoricalRecord", map: { model: "HistoricalRecord", batch: "common" }, linked: false },
+    { name: "mapa User de outra virada", map: { model: "User", batch: "yard-b" }, linked: true },
+  ] as const) {
+    test(`J1-2 · classificação × mapa: ${status} · ${name}`, async () => {
+      assert.equal(origin.status, status);
+      const store = reconciliationStore();
+      const priorUserId = "usuario-vinculado";
+      const targetUserId = deterministicLegacyUserId(tenantId, origin.sourceKey);
+      if (map) store.seedMap(map.batch, origin.sourceKey, map.model, linked ? priorUserId : "historical");
+      if (linked) store.addUser(priorUserId);
+
+      // CA-F10-4: autoridade exige revisão e classificação desconhecida vai para espera.
+      // O vínculo só antecipa o restante das decisões conhecidas.
+      const review = unlinked === "review";
+      const eligible = !review && status !== unknownStatus && (linked || unlinked === "create");
+      const expectedUserId = eligible ? linked ? priorUserId : targetUserId : null;
+      const expectedStatus = review ? "authority_review" : eligible ? "awaiting_invitation" : null;
+      const expectedHold = review || (!eligible && unlinked === "hold");
+      const first = await store.persist("yard-a", origin);
+      assert.deepEqual(first, expectedStatus === null ? null : {
+        import_batch_id: "yard-a", status: expectedStatus, user_id: expectedUserId,
+        reason: review ? reason : "legacy_user_linked",
+        next_action: review ? "review_authority_individually" : "invite_in_m11_05",
+      });
+      assert.deepEqual(await store.persist("yard-a", origin), first);
+      assert.deepEqual(issueRows(store.issues), expectedHold ? [expectedIssue("yard-a", origin.sourceKey, reason!)] : []);
+      assert.ok(store.issues.every(({ state }) => state === "open"));
+      assert.deepEqual(store.users, linked ? [priorUserId] : expectedUserId ? [expectedUserId] : []);
+      assert.ok(store.maps.includes("HistoricalRecord"));
+      assert.equal(store.maps.filter((model) => model === "User").length, linked || eligible ? 1 : 0);
+      assert.equal(store.auditRows.length, 1);
+      assert.equal(store.readDecision(), undefined);
+    });
+  }
 }
 
 for (const { name, batches, yardBatches } of batchSequences) {
@@ -443,17 +513,17 @@ for (const m11 of m11Cases) {
                 userId = originUserId;
                 hasUserMap = true;
               }
-              if (userId) {
-                assert.equal(saved?.status, "awaiting_invitation");
-                assert.equal(saved?.reason, "legacy_user_linked");
-                assert.equal(saved?.user_id, userId);
-                for (const issue of expectedIssues.values()) issue.state = "resolved";
-              } else if (authority) {
+              if (authority) {
                 if (!previous) expectedIssues.set(id, { row: expectedIssue(id, input.sourceKey, reason!), state: "open" });
                 assert.equal(saved?.status, "authority_review");
                 assert.equal(saved?.reason, reason);
                 assert.equal(saved?.next_action, "review_authority_individually");
                 assert.equal(saved?.user_id, null);
+              } else if (userId) {
+                assert.equal(saved?.status, "awaiting_invitation");
+                assert.equal(saved?.reason, "legacy_user_linked");
+                assert.equal(saved?.user_id, userId);
+                for (const issue of expectedIssues.values()) issue.state = "resolved";
               } else {
                 if (!previous && reason !== null) {
                   expectedIssues.set(id, { row: expectedIssue(id, input.sourceKey, reason), state: "open" });
@@ -600,4 +670,39 @@ test("J1-4: a decisão pura preserva o usuário vinculado mesmo com pátio pende
   assert.deepEqual(decideCutoverUser({
     ...input, existingUserId: null, previousHoldReason: null,
   }), { kind: "hold", reason: "operational_scope_unresolved" });
+});
+
+test("J1-2 · classificação × mapa: colisão, vínculo direto e espera anterior", () => {
+  const ready = decision();
+  const authority = cutoverClassificationCases.authority_review.origin;
+  const input = {
+    origin: ready,
+    targetUserId: "usuario-da-origem",
+    existingUserId: null,
+    emailOwnerId: null,
+    previousHoldReason: null,
+  };
+  for (const { name, overrides, expected } of [
+    { name: "e-mail de outra pessoa", overrides: { emailOwnerId: "outro-usuario" },
+      expected: { kind: "hold", reason: "email_conflicts_with_current_user" } },
+    { name: "e-mail do próprio usuário", overrides: { emailOwnerId: input.targetUserId },
+      expected: { kind: "existing_user", userId: input.targetUserId } },
+    { name: "permissão sem papel", overrides: { origin: { ...ready, mappedRoleKeys: [] } },
+      expected: { kind: "hold", reason: "permission_mapping_unresolved" } },
+    { name: "espera anterior", overrides: { previousHoldReason: "name_missing" },
+      expected: { kind: "replay" } },
+    { name: "revisão anterior", overrides: { origin: authority, previousHoldReason: "authority_without_recent_proof" },
+      expected: { kind: "authority_review", reason: "authority_without_recent_proof", writeHold: false } },
+    { name: "revisão anterior sem nova classificação de autoridade",
+      overrides: { previousHoldReason: "authority_requires_individual_review" },
+      expected: { kind: "authority_review", reason: "authority_requires_individual_review", writeHold: false } },
+    { name: "classificação de autoridade sem a flag", overrides: { origin: { ...authority, isAuthority: false } },
+      expected: { kind: "authority_review", reason: "authority_without_recent_proof", writeHold: true } },
+    { name: "autoridade com usuário da origem", overrides: { origin: authority, emailOwnerId: input.targetUserId },
+      expected: { kind: "authority_review", reason: "authority_without_recent_proof", writeHold: true } },
+    { name: "autoridade com espera por outro critério", overrides: { origin: authority, previousHoldReason: "name_missing" },
+      expected: { kind: "authority_review", reason: "authority_without_recent_proof", writeHold: true } },
+  ]) {
+    assert.deepEqual(decideCutoverUser({ ...input, ...overrides }), expected, name);
+  }
 });
