@@ -236,7 +236,20 @@ if (!connectionString) {
     const newerDate = new Date().toISOString();
     const older = await settle(actor, yardId, [item(await o.title(yardId, 10), part(10, account))], { occurred_at: olderDate });
     assert.equal(older.status, 201, JSON.stringify(older.body));
-    const cashlessTitle = await o.title(yardId, 100, { paid_amount: 10, abatement_amount: 5, status: "partially_paid" });
+    const cashlessTitle = await o.title(yardId, 100);
+    const partialPayment = await call(actor, "POST", "/financial-titles/" + cashlessTitle + "/pay", {
+      ...part(15, account), yard_id: yardId, occurred_at: newerDate,
+    });
+    assert.equal(partialPayment.status, 201, JSON.stringify(partialPayment.body));
+
+    // Abatimento positivo quita o título: a prévia não pode oferecer a diferença como saldo.
+    const abatedTitle = await o.title(yardId, 100);
+    const abatedPayment = await call(actor, "POST", "/financial-titles/" + abatedTitle + "/pay", {
+      ...part(95, account), yard_id: yardId, occurred_at: newerDate,
+      abatement_amount: 5, abatement_reason: "Desconto de conferência", client_action_id: randomUUID(),
+    });
+    assert.equal(abatedPayment.status, 201, JSON.stringify(abatedPayment.body));
+
     const byCheque = await o.title(yardId, 30);
     const reversible = await o.title(yardId, 12);
     const input = {
@@ -246,6 +259,10 @@ if (!connectionString) {
     const before = await o.rows();
     assert.equal((await call(reader, "POST", route + "/preview", input)).status, 403);
     assert.equal((await call(writer, "GET", route)).status, 403);
+    const abatedPreview = await call(actor, "POST", route + "/preview", {
+      ...input, client_action_id: randomUUID(), titles: [item(abatedTitle, part(5, account))],
+    });
+    assert.deepEqual(reason(abatedPreview), [422, "title_already_paid"], JSON.stringify(abatedPreview.body));
     const preview = await call(actor, "POST", route + "/preview", input);
     assert.equal(preview.status, 200, JSON.stringify(preview.body));
     assert.deepEqual(await o.rows(), before);
