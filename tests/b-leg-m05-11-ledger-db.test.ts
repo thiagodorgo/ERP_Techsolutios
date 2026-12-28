@@ -61,7 +61,7 @@ if (!connectionString) {
     return { tenant, yard, intent };
   }
 
-  async function tariff() {
+  async function tariff(effectiveFrom = "2030-01-01T00:00:00.000Z", fixedFeeCents = 100) {
     const { admin } = await harness();
     await admin.billingProviderConfig.upsert({
       where: { provider: "stripe" },
@@ -71,11 +71,11 @@ if (!connectionString) {
     const service = new ProviderTariffService(new PrismaProviderTariffRepository(admin));
     return service.create("stripe", {
       currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable", installmentCount: 0,
-      fixedFeeCents: 100, percentageRateMicros: 2500000, calculationRule: "gross_up_minimum_net_v1",
-      effectiveFrom: "2030-01-01T00:00:00.000Z",
+      fixedFeeCents, percentageRateMicros: 2500000, calculationRule: "gross_up_minimum_net_v1",
+      effectiveFrom,
     }, null).catch(async (error) => {
       if ((error as { code?: string }).code !== "P2002") throw error;
-      return service.resolve({ provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable", installmentCount: 0 }, new Date("2030-01-02T00:00:00.000Z"));
+      return service.resolve({ provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable", installmentCount: 0 }, new Date(effectiveFrom));
     });
   }
 
@@ -96,15 +96,41 @@ if (!connectionString) {
     ]);
     assert.equal([first.replay, replay.replay].filter(Boolean).length, 1);
     assert.equal(first.snapshot.id, replay.snapshot.id);
+    const frozen = first.replay ? first.snapshot : replay.snapshot;
+    const original = first.replay ? replay.snapshot : first.snapshot;
+    assert.equal(frozen.externalReference, original.externalReference);
+    assert.equal(frozen.requestFingerprint, original.requestFingerprint);
+    const originalOutbox = await h.admin.patioChargeOutbox.findUniqueOrThrow({
+      where: { tenant_id_ledger_id_kind: { tenant_id: ids.tenant, ledger_id: frozen.id, kind: "patio_charge_create" } },
+    });
+    assert.equal(originalOutbox.reference, original.externalReference);
+    const laterTariff = await tariff("2031-01-01T00:00:00.000Z", 200);
+    const laterInput = { ...input, tariff: laterTariff, chargeBusinessAt: new Date("2031-01-02T12:00:00.000Z") };
+    const recalculated = buildLedgerSnapshot(laterInput);
+    assert.notEqual(recalculated.tariff.id, frozen.tariff.id);
+    assert.notEqual(recalculated.providerFeeCents, frozen.providerFeeCents);
+    assert.notEqual(recalculated.externalReference, frozen.externalReference);
+    assert.deepEqual(await repository.createOrReplay(recalculated), { snapshot: frozen, replay: true });
+    assert.deepEqual(
+      await repository.createOrReplay(buildLedgerSnapshot({ ...input, chargeBusinessAt: new Date("2030-01-03T12:00:00.000Z") })),
+      { snapshot: frozen, replay: true },
+    );
+    await assert.rejects(
+      repository.createOrReplay(buildLedgerSnapshot({ ...laterInput, yardAmountCents: 7000, managerAmountCents: 3000 })),
+      (error: unknown) => error instanceof ImpoundPaymentLedgerError && error.statusCode === 409 && error.code === "ledger_replay_conflict",
+    );
     const counts = (await h.admin.$queryRawUnsafe<Array<{ ledgers: number; parts: number; outbox: number }>>(
       `SELECT (SELECT count(*)::int FROM impound_payment_ledgers WHERE tenant_id=$1::uuid) ledgers,
               (SELECT count(*)::int FROM impound_payment_ledger_parts WHERE tenant_id=$1::uuid) parts,
               (SELECT count(*)::int FROM patio_charge_outbox WHERE tenant_id=$1::uuid) outbox`, ids.tenant,
     ))[0]!;
     assert.deepEqual(counts, { ledgers: 1, parts: 3, outbox: 1 });
+    assert.deepEqual(await h.admin.patioChargeOutbox.findMany({
+      where: { tenant_id: ids.tenant },
+    }), [originalOutbox]);
     await assert.rejects(
       repository.createOrReplay(buildLedgerSnapshot({ ...input, yardAmountCents: 7000, managerAmountCents: 3000 })),
-      (error: unknown) => error instanceof ImpoundPaymentLedgerError && error.code === "ledger_replay_conflict",
+      (error: unknown) => error instanceof ImpoundPaymentLedgerError && error.statusCode === 409 && error.code === "ledger_replay_conflict",
     );
     const primaryKeyCollision = { ...buildLedgerSnapshot({ ...input, operation: "charge-again" }), id: first.snapshot.id };
     await assert.rejects(
