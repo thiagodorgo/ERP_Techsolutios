@@ -617,6 +617,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
       op: "getCaptureEvent", method: "GET", path: `/events/${pathId(id)}`, headers,
     });
     if (response.status === 404) return undefined;
+    if (response.status === 429) throw new ProviderRateLimitedError(response.retryAfterMs ?? 0);
     if (response.status < 200 || response.status >= 300) {
       throw new ProviderUnavailableError("Stripe event could not be retrieved.");
     }

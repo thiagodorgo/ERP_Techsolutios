@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { runPatioRecoveryTick, type PatioRecoveryTickDeps } from "../src/modules/impound-payments/impound-payment.recovery-tick.js";
+import {
+  RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS, recoverySchedule,
+  type RecoveryClaim, type RecoveryOutcome, type RecoveryScan,
+} from "../src/modules/impound-payments/impound-payment.recovery.js";
+import { ProviderRateLimitedError } from "../src/modules/subscription-billing/providers/http/billing-errors.js";
+import type { PatioProviderEvent } from "../src/modules/subscription-billing/providers/payment/payment-provider.port.js";
+import { createBillingPollPendingJobHandler } from "../src/modules/subscription-billing/subscription-billing.jobs.js";
+import * as jobs from "../src/modules/subscription-billing/outbox/channel.jobs.js";
+import { InMemoryOutboxRepository } from "../src/modules/subscription-billing/outbox/outbox.repository.js";
+import { InMemoryStatementChargeRepository } from "../src/modules/subscription-billing/charges/charges.repository.js";
+import { InMemoryStatementRepository } from "../src/modules/subscription-billing/statements/statement.repository.js";
+import { StatementService } from "../src/modules/subscription-billing/statements/statement.service.js";
+import { StatementSettlementService } from "../src/modules/subscription-billing/statements/statement-settlement.service.js";
+import { InMemoryStatementRefRepository } from "../src/modules/subscription-billing/webhooks/statement-refs.repository.js";
+import { InMemoryWebhookEventRepository } from "../src/modules/subscription-billing/webhooks/webhook-events.repository.js";
+
+const start = new Date("2027-02-02T12:00:00Z");
+const minute = 60_000;
+
+function candidate(tenantId: string, intentId: string): Extract<RecoveryClaim, { kind: "A" }> {
+  return {
+    kind: "A", tenantId, intentId, yardId: "yard", resourceId: "pi_example",
+    externalReference: "patio:" + intentId, paymentConnectionId: "connection",
+    paymentGroupId: null, paymentGroupConnectionId: null, token: "claim",
+    leaseUntil: new Date(+start + 120_000), attempts: 0,
+    createdAt: new Date(+start - 20 * minute), expiresAt: new Date(+start + 60 * minute),
+    watchUntil: new Date(+start + RECOVERY_WINDOW_MS), scan: null,
+  };
+}
+
+function event(claim: RecoveryClaim, eventId: string, offset: number): PatioProviderEvent {
+  return {
+    eventId, occurredAt: new Date(+start + offset).toISOString(), kind: "charge.captured",
+    externalReference: claim.externalReference, chargeId: claim.resourceId,
+    providerIntentId: claim.resourceId, providerChargeId: "ch_example",
+  };
+}
+
+function fixture(claims: readonly RecoveryClaim[]) {
+  let now = start;
+  const rows = claims.map(claim => ({ claim, scan: claim.scan, due: start as Date | null, leased: false }));
+  const finishes: Array<[string, RecoveryOutcome]> = [];
+  const visits: string[] = [];
+  const deps: PatioRecoveryTickDeps = {
+    now: () => now,
+    repo: {
+      async rearm(tenantId) { visits.push(tenantId); return 0; },
+      async claimNext(tenantId) {
+        const row = rows.find(item => item.claim.tenantId === tenantId && !item.leased && item.due && item.due <= now);
+        if (!row) return null;
+        row.leased = true;
+        return { ...row.claim, scan: row.scan, leaseUntil: new Date(+now + 120_000) };
+      },
+      async checkpointPage(claim, scan: RecoveryScan, after) {
+        const row = rows.find(item => item.claim.intentId === claim.intentId)!;
+        assert.equal(row.scan?.cursor ?? null, after);
+        row.scan = scan;
+        return true;
+      },
+      async finish(claim, outcome) {
+        finishes.push([claim.intentId, outcome]);
+        const row = rows.find(item => item.claim.intentId === claim.intentId)!;
+        row.leased = false;
+        if (outcome.kind !== "release") {
+          const schedule = recoverySchedule(outcome, claim.attempts, now, claim.watchUntil);
+          row.scan = schedule.scan;
+          row.due = schedule.nextCheckAt;
+        }
+        return true;
+      },
+    },
+    async listEvents() { return { events: [] }; },
+    async ingest({ externalEventId }) { return { kind: "created", externalEventId }; },
+    async reconcile() { return "settled"; },
+    async readIntent() { return { status: "pending", feeConfirmed: false }; },
+  };
+  return { deps, visits, rows, finishes, setTime: (at: Date) => { now = at; } };
+}
+
+test("T-REC-TICK-MEM · página interrompida volta inteira e a segunda página ainda é necessária", async () => {
+  const a = candidate("org-a", "a");
+  const f = fixture([a]);
+  const old = event(a, "evt_old", -4_000);
+  const first = event(a, "evt_first", -3_000);
+  const last = event(a, "evt_last", -2_000);
+  const received = new Set<string>();
+  const applied: string[] = [];
+  const requests: Array<{ cursor?: string; through: Date }> = [];
+  let interrupt = true;
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    async listEvents(input) {
+      requests.push(input);
+      return input.cursor === last.eventId ? { events: [old] } : { events: [last, first], nextCursor: last.eventId };
+    },
+    async ingest({ externalEventId }) {
+      const replay = received.has(externalEventId);
+      received.add(externalEventId);
+      if (interrupt) {
+        interrupt = false;
+        f.setTime(new Date(+start + RECOVERY_TICK_BUDGET_MS));
+      }
+      return { kind: replay ? "replay" : "created", externalEventId };
+    },
+    async reconcile({ externalEventId }) {
+      assert.ok(received.has(externalEventId));
+      applied.push(externalEventId);
+      return "settled";
+    },
+    async readIntent() { return { status: applied.includes(old.eventId) ? "settled" : "pending", feeConfirmed: true }; },
+  };
+
+  await runPatioRecoveryTick(deps, ["org-a"]);
+  assert.equal(applied.length, 0);
+  f.setTime(new Date(+start + 2 * minute));
+  await runPatioRecoveryTick(deps, ["org-a"]);
+  assert.deepEqual(applied, [first.eventId, last.eventId, old.eventId], "M-REC-TICK: o cursor antecipado perde os eventos da primeira página");
+  assert.deepEqual(requests.map(request => request.cursor), [undefined, undefined, last.eventId]);
+  assert.deepEqual(requests[1]?.through, requests[2]?.through);
+  assert.deepEqual(f.finishes, [["a", { kind: "release" }], ["a", { kind: "close" }]]);
+});
+
+test("E1 · B vencida recebe backoff, A seguinte entra e Retry-After protege sua retomada", async () => {
+  const b: RecoveryClaim = { ...candidate("org-a", "b"), kind: "B", settlementId: "act", providerChargeId: "ch_proved", providerIntentId: "pi_proved", provedAt: start };
+  const a = candidate("org-a", "a");
+  const f = fixture([b, a]);
+  const result = await runPatioRecoveryTick({
+    ...f.deps,
+    async listEvents({ externalReference }) {
+      assert.equal(externalReference, a.externalReference);
+      throw new ProviderRateLimitedError(35 * minute);
+    },
+  }, ["org-a"]);
+  assert.equal(result.claims, 2);
+  assert.deepEqual(f.finishes, [["b", { kind: "retry" }], ["a", { kind: "retry", retryAfterMs: 35 * minute }]]);
+  assert.deepEqual(f.rows.map(row => row.due), [new Date(+start + 15 * minute), new Date(+start + 35 * minute)]);
+});
+
+test("T-1 · cotas e cursor circular estável a partir da última organização visitada", async () => {
+  const tenants = ["e", "b", "c", "a", "d"];
+  const f = fixture(tenants.flatMap(tenant => Array.from({ length: 6 }, (_, i) => candidate(tenant, tenant + i))));
+  const first = await runPatioRecoveryTick(f.deps, tenants);
+  assert.equal(first.claims, RECOVERY_PER_TICK);
+  assert.deepEqual(f.visits, ["a", "b", "c", "d"]);
+  assert.equal(f.finishes.filter(([id]) => id.startsWith("a")).length, RECOVERY_PER_TENANT);
+  assert.equal(first.tenantCursor, "d");
+  f.visits.length = 0;
+  await runPatioRecoveryTick(f.deps, tenants, first.tenantCursor);
+  assert.deepEqual(f.visits, ["e", "a", "b", "c", "d"]);
+});
+
+test("CA-5 · lista vazia sem prova deixa revisão ao vencer a janela", async () => {
+  const f = fixture([{ ...candidate("org-a", "a"), watchUntil: start }]);
+  await runPatioRecoveryTick(f.deps, ["org-a"]);
+  assert.deepEqual(f.finishes, [["a", { kind: "review", reason: "event_unproven" }]]);
+});
+
+test("E2/E3 · handler carrega cursor e mantém as outras pernas com falha do pátio", async t => {
+  const f = fixture([candidate("b", "b")]);
+  const visited: string[] = [];
+  const statements = new InMemoryStatementRepository();
+  const service = new StatementService(statements, { resolve: async () => ({ kind: "skip", reason: "no_subscription" }) },
+    { record: async () => {} });
+  const events = new InMemoryWebhookEventRepository();
+  const refs = new InMemoryStatementRefRepository();
+  t.mock.method(events, "listStale", async () => { visited.push("órfãos"); return []; });
+  t.mock.method(refs, "listWithCharge", async () => { visited.push("demonstrativos"); return []; });
+  const deps: jobs.ChannelDeps = {
+    events, refs, ports: {},
+    outbox: new InMemoryOutboxRepository({ readStatement: async () => undefined }),
+    charges: new InMemoryStatementChargeRepository(), statements,
+    settlement: new StatementSettlementService(statements, service), invoiceRecovery: service,
+    resolveCustomer: async () => { throw new Error("Desnecessário no poll"); },
+    onAudit: async () => {},
+    listTenantIds: async () => ["c", "b", "a"],
+    now: f.deps.now,
+    patioRecovery: {
+      ...f.deps,
+      async listEvents() {
+        f.setTime(new Date(+start + RECOVERY_TICK_BUDGET_MS));
+        throw Object.assign(new Error("Falha do provedor"), { code: "patio_test_offline" });
+      },
+    },
+  };
+  const scheduled: unknown[] = [];
+  let round: Awaited<ReturnType<typeof jobs.runBillingPollPending>> | undefined;
+  const handler = createBillingPollPendingJobHandler({
+    enabled: () => true,
+    load: async () => ({ deps, jobs: { ...jobs, runBillingPollPending: async (...args) => (round = await jobs.runBillingPollPending(...args)) } }),
+    enqueue: async (_name, _delayMs, payload) => { scheduled.push(payload); },
+  });
+  await handler({ patioTenantCursor: "a" }, {} as never);
+  assert.deepEqual(visited, ["órfãos", "demonstrativos"]);
+  assert.deepEqual(f.visits, ["b"]);
+  assert.deepEqual(round?.failures, [{ tenantId: "b", code: "patio_test_offline" }]);
+  assert.deepEqual(scheduled, [{ patioTenantCursor: "b" }]);
+});
