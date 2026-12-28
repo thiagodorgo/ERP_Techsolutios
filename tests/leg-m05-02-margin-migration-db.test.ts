@@ -43,7 +43,7 @@ async function checkRules(client: Client, tenant: string) {
   // M: sem o predicado de aprovação esta inserção deve derrubar a asserção de rejeição.
   await reject(insert(1, "0.000001", "ACTIVE"), "active_approval_check");
   await reject(insert(1, "2.5", "ACTIVE", null, start), "approval_pair_check");
-  await reject(insert(1, "2.5", "ACTIVE", null, null, actor), "approval_pair_check");
+  await reject(insert(1, "2.5", "DRAFT", null, null, actor), "approval_pair_check");
   await reject(insert(0, "2.5", "DRAFT"), "version_check");
   await reject(insert(1, "-0.000001", "DRAFT"), "percentage_check");
   await reject(insert(1, "100.000001", "DRAFT"), "percentage_check");
