@@ -49,7 +49,7 @@ export const ROTAS = [
   ["3C", "espera-legado", "/legacy-import/holds"],
   ["3E", "despachos", "/operations/dispatches", { linha: "[data-despacho] button" }],
   ["3E", "console", "/dispatch/console", { lista: false }],
-  ["3E", "operadores", "/field-operators", { lista: false, cartoes: false, pronto: "text=Pessoa de Campo" }], // tela fora do padrão: só se mede rolagem lateral (CA-A/B/C/D pendentes)
+  ["3E", "operadores", "/field-operators"],
   ["3E", "mapa", "/operations/map", { lista: false, cartoes: false }],
   ["3F", "visao-geral", "/platform/overview", { ...PLAT, navega: true }], // a linha abre a página da organização
   ["3F", "organizacao", "/platform/tenants/11111111-1111-4111-8111-111111111111", { ...PLAT, lista: false }],
