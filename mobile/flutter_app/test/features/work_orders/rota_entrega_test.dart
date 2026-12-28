@@ -85,7 +85,7 @@ MobileChecklistRun _run(
       ? MobileChecklistRunStatus.completed
       : MobileChecklistRunStatus.inProgress,
   kind: kind,
-  executedByUserId: 'u',
+  executedByUserId: _session.user.userId,
   startedAt: DateTime.utc(2026, 12, 1),
   answers: const {},
   syncStatus: SyncStatus.synced,
