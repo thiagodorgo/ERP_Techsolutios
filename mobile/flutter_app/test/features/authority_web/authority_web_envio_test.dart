@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/config/server_config.dart';
@@ -141,6 +142,26 @@ DioException responseError(RequestOptions request, int status) =>
     );
 
 void main() {
+  test('pedido com foto é recusado antes de enviar ao servidor', () async {
+    final tab = AuthorityWebTestTab();
+    await tab.authenticate('sessao');
+
+    final result = await tab.controller.submit(
+      draft,
+      photos: [
+        AuthorityRemovalPhotoInput(
+          Uint8List.fromList([1, 2, 3]),
+          'foto.jpg',
+          'image/jpeg',
+        ),
+      ],
+    );
+
+    expect(result, isNull);
+    expect(tab.state.failure, AuthoritySendFailure.rejected);
+    expect(tab.posts, isEmpty);
+  });
+
   test('sem internet nada sai, e a volta da internet só relê', () async {
     final tab = AuthorityWebTestTab(initial: NetworkStatus.offline);
     await tab.authenticate('credencial');
