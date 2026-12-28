@@ -39,7 +39,6 @@ export type PayoutCalculationInput = {
   /** Already resolved from the approved, applicable platform configuration; zero when absent. */
   readonly platformMarginRate: string;
   readonly yardActive: boolean;
-  readonly dueRecipientId: string;
   readonly rule: PayoutCalculationRule | null;
   readonly profileShares: readonly PayoutProfileShare[];
 };
@@ -56,7 +55,7 @@ export type PayoutAllocation = {
   readonly profileVersion?: number;
 };
 export type PayoutHold = {
-  readonly dueRecipientId: string;
+  readonly dueRecipientId: string | null;
   readonly amountCents: bigint;
   readonly remainingCents: bigint;
   readonly reason: "NO_RULE" | "PENDING_ACCOUNT" | "YARD_INACTIVE";

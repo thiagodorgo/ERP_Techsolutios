@@ -26,8 +26,7 @@ function amounts(input: PayoutCalculationInput) {
   if (distributableBaseCents < 0) throw payoutInvalid("negative_base");
   return { serviceDueCents, gatewayFeeCents, invoiceTaxCents, municipalTaxCents, platformMarginCents, grossCents, distributableBaseCents };
 }
-function hold(dueRecipientId: string, cents: bigint, reason: PayoutHold["reason"]): PayoutHold {
-  if (!dueRecipientId) throw payoutInvalid("missing_due_recipient");
+function hold(dueRecipientId: string | null, cents: bigint, reason: PayoutHold["reason"]): PayoutHold {
   return { dueRecipientId, amountCents: cents, remainingCents: cents, reason, status: "DUE" };
 }
 function finish(a: ReturnType<typeof amounts>, residual: bigint, rules: Omit<PayoutAllocation, "status">[], holds: PayoutHold[]): PayoutPlan {
@@ -38,7 +37,7 @@ function finish(a: ReturnType<typeof amounts>, residual: bigint, rules: Omit<Pay
 function buildPayoutHold(input: PayoutCalculationInput): PayoutPlan {
   const a = amounts(input);
   const reason = input.yardActive ? "NO_RULE" : "YARD_INACTIVE";
-  return finish(a, a.invoiceTaxCents + a.municipalTaxCents, [], [hold(input.dueRecipientId, a.distributableBaseCents, reason)]);
+  return finish(a, a.invoiceTaxCents + a.municipalTaxCents, [], [hold(null, a.distributableBaseCents, reason)]);
 }
 
 /** Pure calculation over server-resolved, frozen snapshots. It never resolves authority or makes I/O. */
@@ -48,6 +47,7 @@ export function calculatePayoutPlan(input: PayoutCalculationInput): PayoutPlan {
   const { serviceDueCents, gatewayFeeCents, distributableBaseCents } = a;
   const rule = input.rule;
   if (rule.kind === "DIRECT") {
+    if (!rule.recipientId) throw payoutInvalid("missing_due_recipient");
     const yardRateScaled = percentageToScaled(rule.percentage);
     const recipientEligible = input.yardActive && rule.recipient.status === "ACTIVE" && rule.recipient.accountConfirmed;
     if (!recipientEligible || !rule.recipient.paymentAccountRef) {
@@ -64,6 +64,7 @@ export function calculatePayoutPlan(input: PayoutCalculationInput): PayoutPlan {
   const rules: Omit<PayoutAllocation, "status">[] = [];
   const holds: PayoutHold[] = [];
   for (const share of input.profileShares) {
+    if (!share.recipientId) throw payoutInvalid("missing_due_recipient");
     const cents = shareCents.find((part) => part.recipientId === share.recipientId)?.cents;
     if (cents === undefined) throw payoutInvalid("missing_profile_allocation");
     if (cents === 0n) continue;
