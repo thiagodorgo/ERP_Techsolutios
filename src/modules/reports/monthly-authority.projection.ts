@@ -624,7 +624,7 @@ function projectFiscal(
     cells.fiscalNumber = chosen.number;
     cells.fiscalIssueDate = chosen.issued;
     cells.fiscalNotes = portal ? null : freeText(chosen.notes, identifiers);
-    if (chosen.manual) cells.fiscalLink1 = chosen.link ?? chosen.key;
+    if (chosen.manual && context.gates.fiscal) cells.fiscalLink1 = chosen.link ?? chosen.key;
   } else if (candidates.length === 0 && archiveFacts !== undefined && archiveFacts.confirmed) {
     // Ausente no vivo → a ficha confirmada completa (histórico por chave da ficha e confirmação registrada).
     cells.fiscalKey = archiveFacts.fiscalKey;
@@ -841,6 +841,7 @@ export async function readMonthlyAuthorityProjection(
   const processIds = unique(keys.map((key) => key.processId));
   const archiveRecordIds = unique(keys.map((key) => key.archive?.recordId));
   const archiveSourceKeys = unique(keys.map((key) => key.archive?.sourceKey));
+  const actorUserId = nonBlank(request.actorUserId);
   const personalSurface = request.surface === "console";
   const allowedYardIds = [...request.allowedYardIds];
 
@@ -988,7 +989,7 @@ export async function readMonthlyAuthorityProjection(
   const context: MonthlyProjectionContext = {
     tenantId,
     surface: request.surface,
-    gates: request.gates,
+    gates: { ...request.gates, personal: request.gates.personal && actorUserId !== null },
     allowedYardIds: request.allowedYardIds,
     ...(request.classification === undefined ? {} : { classification: request.classification }),
   };
@@ -1020,8 +1021,8 @@ export async function readMonthlyAuthorityProjection(
   }, context);
 
   // Trilha de leitura com a finalidade, sem conteúdo pessoal (uma escrita por página, parties distintas).
-  const actorUserId = request.actorUserId;
-  if (personalSurface && request.gates.personal && actorUserId !== null) {
+
+  if (personalSurface && context.gates.personal && actorUserId !== null) {
     const partyIds = unique([...outcomes.values()].flatMap((outcome) => [...outcome.personalAccessPartyIds]));
     if (partyIds.length > 0) {
       await tx.partyDataAccessLog.createMany({

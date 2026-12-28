@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   MONTHLY_PROJECTION_PERSONAL_PURPOSE,
   projectMonthlyAuthorityBatch,
+  readMonthlyAuthorityProjection,
   resolveMonthlyAuthorityGroupLabels,
   type MonthlyProjectionArchiveCteRow,
   type MonthlyProjectionArchiveFacts,
@@ -455,6 +456,39 @@ test("T-MO-11 · documento só CPF/CNPJ: FOREIGN/NONE sem documento pertinente f
 // ─────────────────────────────────────────────────────────────────────────────
 // T-MO-11 · documento fiscal
 // ─────────────────────────────────────────────────────────────────────────────
+
+test("T-MO-11 · portal sem gate fiscal omite link e chave alternativa do DF-e manual vigente", () => {
+  const url = "https://dfe.prefeitura.sp.gov.br/consulta/1";
+  for (const documentUrl of [url, null]) {
+    const out = project(facts({
+      manualDocuments: [fm({ documentUrl, accessKey: "1".repeat(44) })],
+    }), context({ surface: "portal", gates: { personal: false, fiscal: false } }));
+    assert.equal(out.get("p1")?.cells.fiscalNumber, "2002");
+    assert.equal(out.get("p1")?.cells.fiscalLink1, null);
+  }
+});
+
+test("T-MO-11 · console sem ator mascara proprietário e omite CPF mesmo com gate pessoal", async () => {
+  const tx = {
+    async $queryRaw(sql: TemplateStringsArray) {
+      if (!sql.join("").includes("FROM process_party_roles")) return [];
+      return [{
+        process_id: "p1", id: "role1", party_id: "party1", role: "OWNER",
+        snapshot: { displayName: "Ana Neri", documentType: "CPF", documentKey: "12345678901" },
+        effective_at: new Date(0), ended_at: null,
+      }];
+    },
+  } as unknown as Parameters<typeof readMonthlyAuthorityProjection>[0];
+  const rows = await readMonthlyAuthorityProjection(tx, {
+    tenantId: ORG, surface: "console", actorUserId: null,
+    gates: { personal: true, fiscal: false }, allowedYardIds: YARDS,
+  }, [{ rowId: "r1", processId: "p1" }]);
+  const out = rows.get("r1");
+  assert.ok(out);
+  assert.equal(out.cells.ownerDocument, null);
+  assert.equal(out.cells.ownerName, "A. N.");
+  assert.deepEqual(out.personalAccessPartyIds, []);
+});
 
 test("T-MO-11 · console sem fiscal_documents:read: células fiscais vazias", () => {
   const out = one(facts({
