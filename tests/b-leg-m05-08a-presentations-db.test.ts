@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { toPresentationHistoryDto } from "../src/modules/impound/impound.presentation.dto.js";
 import { PrismaPresentationRepository } from "../src/modules/impound/impound.presentation-prisma.repository.js";
 
 test("M05-08a T-A02: contador de vencidas sem aviso considera a declaração histórica", async () => {
@@ -21,7 +22,7 @@ test("M05-08a T-A02: contador de vencidas sem aviso considera a declaração his
       await tx.$executeRaw`INSERT INTO yards (id, tenant_id, name, address)
         VALUES (${yard}::uuid, ${tenantId}::uuid, 'Teste', 'Teste')`;
 
-      async function seed(index: number, options: { payload?: object; issued?: boolean; outside?: boolean; today?: boolean } = {}) {
+      async function seed(index: number, options: { payload?: object; issued?: boolean; outside?: boolean; today?: boolean; versioned?: boolean } = {}) {
         const processId = randomUUID();
         const release = randomUUID();
         const id = randomUUID();
@@ -52,13 +53,26 @@ test("M05-08a T-A02: contador de vencidas sem aviso considera a declaração his
           (id, tenant_id, process_id, release_id, due_at, notification_id, origin, legacy_source_key, legacy_payload_hash)
           VALUES (${id}::uuid, ${tenantId}::uuid, ${processId}::uuid, ${release}::uuid, ${dueAt}, ${notice}::uuid,
             ${payload ? "LEGACY_IMPORT" : "MANUAL"}, ${key}, ${hash})`;
-        return id;
+        if (key) {
+          const versionId = randomUUID();
+          await tx.$executeRaw`INSERT INTO impound_presentation_versions
+            (id, tenant_id, process_id, presentation_id, version, kind, snapshot, previous_due_at, due_at)
+            VALUES (${versionId}::uuid, ${tenantId}::uuid, ${processId}::uuid, ${id}::uuid, 1, 'LEGACY_IMPORT',
+              jsonb_build_object('origin', 'LEGACY_IMPORT', 'legacySourceKey', ${key}::text,
+                'notified', true, 'originLabel', 'importado do sistema antigo'), ${dueAt}, ${dueAt})`;
+          if (options.versioned) {
+            await tx.$executeRaw`UPDATE impound_presentations SET legacy_notice_version_id = ${versionId}::uuid
+              WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid`;
+          }
+        }
+        return { id, processId };
       }
 
-      const legacy = await seed(0, { payload: { ve_status: " Notificado " } });
-      const flag = await seed(1, { payload: { ve_notificado: "\tS " } });
+      const legacy = await seed(0, { payload: { ve_status: " Notificado " }, versioned: true });
+      const flag = await seed(1, { payload: { ve_notificado: "\tS " }, versioned: true });
       const issued = await seed(2, { issued: true });
       const pending = await seed(3);
+      const unlinked = await seed(6, { payload: { ve_status: " Notificado " } });
       await seed(4, { outside: true });
       await seed(5, { today: true });
       const repo = new PrismaPresentationRepository(tx);
@@ -71,16 +85,47 @@ test("M05-08a T-A02: contador de vencidas sem aviso considera a declaração his
       };
       const page = await repo.list({ ...query, limit: 1 });
       const missing = await repo.list({ ...query, overdue: true, notified: false });
-      assert.equal(page.summary.overdueWithoutNotice, 1);
+      assert.equal(page.summary.overdueWithoutNotice, 2);
       assert.equal(missing.total, page.summary.overdueWithoutNotice);
-      assert.deepEqual(missing.items.map(item => item.presentation.id), [pending]);
+      assert.deepEqual(missing.items.map(item => item.presentation.id), [pending.id, unlinked.id]);
       const notified = await repo.list({ ...query, notified: true });
-      assert.deepEqual(notified.items.map(item => item.presentation.id), [legacy, flag, issued]);
+      assert.deepEqual(notified.items.map(item => item.presentation.id), [legacy.id, flag.id, issued.id]);
       assert.deepEqual(notified.items.map(item => item.notification?.status), [undefined, undefined, "ISSUED"]);
       assert.ok(notified.items.every(item => item.state === "NOTIFIED" && item.overdue));
       const byState = await repo.list({ ...query, state: "NOTIFIED", limit: 1, offset: 1 });
       assert.equal(byState.total, 3);
-      assert.equal(byState.items[0].presentation.id, flag);
+      assert.equal(byState.items[0].presentation.id, flag.id);
+      const history = await repo.history(tenantId, legacy.processId, legacy.id);
+      assert.ok(history);
+      assert.deepEqual(toPresentationHistoryDto(history).acts, [{
+        kind: "NOTIFIED", occurredAt: null, actorId: null, reason: null, proofId: null,
+        originLabel: "importado do sistema antigo",
+      }]);
+      const withoutVersion = await repo.history(tenantId, unlinked.processId, unlinked.id);
+      assert.ok(withoutVersion);
+      assert.deepEqual(toPresentationHistoryDto(withoutVersion).acts, []);
+
+      const closedAt = query.now;
+      const actorId = randomUUID();
+      const proof = await tx.attachment.create({
+        data: {
+          tenant_id: tenantId, entity_type: "impound_presentation", entity_id: legacy.id,
+          file_url: "https://example.invalid/prova-erp", metadata: {},
+        },
+        select: { id: true },
+      });
+      await repo.complete({
+        tenantId, processId: legacy.processId, presentationId: legacy.id,
+        actorId, presentedAt: closedAt, reason: "Baixa comprovada no ERP", proofId: proof.id,
+      });
+      const closedPage = await repo.list({ ...query, state: "PRESENTED", notified: true, limit: 1 });
+      assert.deepEqual([closedPage.total, closedPage.items[0]?.presentation.id], [1, legacy.id]);
+      const closed = await repo.history(tenantId, legacy.processId, legacy.id);
+      assert.ok(closed);
+      assert.deepEqual(toPresentationHistoryDto(closed).acts, [
+        { kind: "NOTIFIED", occurredAt: null, actorId: null, reason: null, proofId: null, originLabel: "importado do sistema antigo" },
+        { kind: "PRESENTED", occurredAt: closedAt.toISOString(), actorId, reason: "Baixa comprovada no ERP", proofId: proof.id },
+      ]);
       throw rollback;
     }, { timeout: 15000 }), error => error === rollback);
   } finally {
