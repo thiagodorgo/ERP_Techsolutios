@@ -66,6 +66,8 @@ export interface NfseIssuerPort {
   readonly cancelIdempotent?: boolean;
   issue(request: NfseIssueRequest): Promise<NfseIssueOutcome>;
   lookup(stableKey: string): Promise<NfseLookupResult>;
+  // Anuncia recuperação nacional pela DPS persistida. found: false deixa o despacho pendente de conciliação.
+  lookupNationalDps?(dpsId: string): Promise<NfseLookupResult>;
   queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget): Promise<NfseStatusResult>;
   cancel?(request: NfseCancelRequest): Promise<NfseCancelOutcome>;
   lookupCancel?(context: NfseIssuerContext, stableKey: string): Promise<NfseCancelLookupResult>;
