@@ -406,3 +406,15 @@ test("J1-G6 documento contaminado preserva o original e não funde fichas", () =
     }
   }
 });
+
+test("J1-G6 separador isolado em posição arbitrária não cria identidade", () => {
+  for (const valid of [CPF_VALID, CNPJ_VALID]) {
+    for (const separator of [".", "-", "/"]) {
+      const raw = valid.slice(0, 1) + separator + valid.slice(1);
+      const doc = legacyDocument(raw, "N", "");
+      assert.equal(doc.documentKey, null, raw);
+      assert.equal(doc.hold, "DOCUMENTO_INVALIDO");
+      assert.equal(doc.rawValue, raw);
+    }
+  }
+});

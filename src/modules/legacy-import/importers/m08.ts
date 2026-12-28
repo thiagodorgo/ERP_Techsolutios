@@ -373,7 +373,10 @@ function parseLegacyEntryDate(value: unknown): Date | null {
 
 function domesticDocumentDigits(raw: string): string {
   const value = raw.trim();
-  return /^[0-9]+(?:[./-][0-9]+)*$/.test(value) ? value.replace(/[./-]/g, "") : "";
+  if (/^\d+$/.test(value)) return value;
+  const cpf = /^\d{3}\.\d{3}\.\d{3}-\d{2}$/;
+  const cnpj = /^\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}$/;
+  return cpf.test(value) || cnpj.test(value) ? value.replace(/[./-]/g, "") : "";
 }
 
 // §3.6 regra 1b/1c — CPF/CNPJ só dígitos + dígito verificador; inválido fica PROVISIONAL sem chave e em
