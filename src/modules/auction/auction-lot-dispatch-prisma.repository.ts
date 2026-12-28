@@ -212,6 +212,17 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
           ${scopeFilter}
         ORDER BY d.created_at DESC
       `;
+      if (rows.length === 0) return [];
+
+      const downloads = await tx.$queryRaw<Array<{ dispatch_id: string; downloaded_at: Date | null }>>`
+        SELECT dispatch_id::text, max(downloaded_at) AS downloaded_at
+          FROM auction_lot_dispatch_tokens
+         WHERE tenant_id=${tenantId}::uuid AND dispatch_id=ANY(${rows.map((row) => row.id)}::uuid[])
+           AND kind='DOWNLOAD'
+         GROUP BY dispatch_id
+      `;
+      const downloadedByDispatch = new Map(downloads.map((row) => [row.dispatch_id, row.downloaded_at]));
+
       return rows.map((row) => ({
         id: row.id,
         eventId: row.event_id,
@@ -219,6 +230,7 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
         recipientEmail: row.recipient_email,
         status: row.status,
         itemCount: row.item_count,
+        downloadedAt: downloadedByDispatch.get(row.id) ?? null,
         ...(row.prepare_error ? { prepareError: row.prepare_error } : {}),
         createdAt: row.created_at,
         updatedAt: row.updated_at,

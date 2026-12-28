@@ -56,12 +56,13 @@ export type AuctionLotDispatchListItem = {
   readonly recipientEmail: string;
   readonly status: string;
   readonly itemCount: number;
+  readonly downloadedAt: Date | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly prepareError?: string;
 };
 
-export type ScopedAuctionLotDispatchListItem = AuctionLotDispatchListItem & {
+export type ScopedAuctionLotDispatchListItem = Omit<AuctionLotDispatchListItem, "downloadedAt"> & {
   readonly branchId: string | null;
   readonly vehicleYardIds: readonly (string | null)[];
 };
