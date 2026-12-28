@@ -45,6 +45,8 @@ const logger = createLogger();
 /** A pessoa e a organização da sessão: a foto de perfil só existe para esse par. */
 export type OwnProfilePhotoScope = { readonly tenantId: string; readonly userId: string };
 
+// Tipo privado, servido só por suas próprias portas autenticadas.
+const AUTHORITY_REMOVAL_PHOTO_ENTITY_TYPE = "authority_removal_photo";
 const PROFILE_PHOTO_MIME_TYPES = ["image/jpeg", "image/png"] as const;
 const PRINTED_LOGO_RETENTION_KEYS = [
   ENTRY_INSPECTION_LOGO_RETENTION,
@@ -340,7 +342,7 @@ export class AttachmentService {
   ): Promise<Attachment> {
     const attachmentId = parseRequiredUuid(attachmentIdRaw, "attachmentId");
     const attachment = await this.repository.findById(actor.tenantId, attachmentId);
-    if (!attachment || (expectedTarget &&
+    if (!attachment || attachment.entityType === AUTHORITY_REMOVAL_PHOTO_ENTITY_TYPE || (expectedTarget &&
       (attachment.entityType !== expectedTarget.entityType || attachment.entityId !== expectedTarget.entityId))) {
       throw this.attachmentNotFound();
     }
@@ -405,7 +407,7 @@ export class AttachmentService {
   }
 
   private requireDescriptor(entityType: string): AttachmentEntityDescriptor {
-    const descriptor = this.resolver.descriptorFor(entityType);
+    const descriptor = entityType === AUTHORITY_REMOVAL_PHOTO_ENTITY_TYPE ? undefined : this.resolver.descriptorFor(entityType);
     if (!descriptor) {
       throw new AttachmentError(422, "ATTACHMENT_INVALID", "invalid_entity_type", "entityType is not a supported attachment target.");
     }

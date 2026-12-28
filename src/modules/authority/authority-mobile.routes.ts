@@ -10,6 +10,7 @@ import { AUTHORITY_PHOTO_UUID, findAuthorityRemovalPhotoTarget, storeAuthorityRe
 import { AuthorityPortalBadRequestError } from "./authority-portal.validators.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
 import type { AuthorityRemovalService } from "./authority-removal.service.js";
+import { authorPhotoReadHandler } from "./authority-removal-photo-read.js";
 import { parseRemovalRequest, type RemovalRequestBody } from "./authority-removal.validators.js";
 
 // B-APP-AUTORIDADE-a — capacidades do PWA mobile da AUTORIDADE. M-16 (`AUTHORITY_MOBILE_CAPABILITIES`): a âncora do
@@ -227,6 +228,19 @@ export function createAuthorityMobileRouter(
       response.status(500).json({ error: { code: "photo_persistence_failed" } });
     }
   });
+
+  const readPhoto = authorPhotoReadHandler(async (request, response) => {
+    const service = await resolveService(response);
+    if (!service) return undefined;
+    const principal = await service.authenticate(readSessionToken(request));
+    if (!principal) {
+      response.status(401).json(SESSION_INVALID_BODY);
+      return undefined;
+    }
+    return principal;
+  });
+  router.get("/removals/:photoTargetRef/photos", readPhoto);
+  router.get("/removals/:photoTargetRef/photos/:photoRef", readPhoto);
 
   // Meus pedidos: só os da credencial da sessão.
   router.get("/removals", async (request: Request, response: Response) => {
