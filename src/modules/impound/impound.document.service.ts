@@ -23,7 +23,7 @@ import {
   type IssuedDocumentPrint,
   type JudicialReleaseDocumentSubject,
 } from "./impound.document.types.js";
-import { deriveImpoundQrKey, signImpoundQrCode, verifyImpoundQrCode } from "./impound.qr-code.js";
+import { deriveImpoundQrKey, signImpoundQrCode, signTransportAuthorizationQrCode, verifyImpoundQrCode } from "./impound.qr-code.js";
 import type { ImpoundActorContext } from "./impound.types.js";
 import { assertNonEmptyString, parseRequiredUuid } from "./impound.validators.js";
 
@@ -464,6 +464,10 @@ export class ImpoundDocumentService {
     });
     if (withPersonalData && partyId !== null) {
       await this.logDocumentPersonalAccess(tx, actor, partyId);
+    }
+    if (documentType === "TRANSPORT_AUTHORIZATION") {
+      const qrCode = signTransportAuthorizationQrCode(env.PORTAL_LOG_SECRET, print.versionedDocumentId);
+      return { document, print, qrCode };
     }
     return { document, print };
   }
