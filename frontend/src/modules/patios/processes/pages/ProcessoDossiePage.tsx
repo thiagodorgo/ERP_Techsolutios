@@ -74,6 +74,8 @@ const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "cent
 const RECEIPT_ANCHOR = "receber-veiculo";
 
 type ReceptionWindow = { readonly target: ReceptionTarget; readonly processId: string; readonly status: ImpoundStatus; readonly label: string; readonly detail: string };
+const SPOT_LOCKED = "Não foi possível conferir a vaga agora. Mover e liberar voltam quando a leitura voltar.";
+const EVENTS_LOCKED = "Não foi possível ler o histórico do processo. A saída volta quando a leitura voltar.";
 type MoveState = { readonly kind: "allocate" } | { readonly kind: "move"; readonly fromSpotId: string } | { readonly kind: "vacate"; readonly spotId: string; readonly spotCode: string } | null;
 
 export function ProcessoDossiePage() {
@@ -176,7 +178,7 @@ function ProcessoDossiePageContent() {
       if (section) globalThis.document?.getElementById?.(section === "custodia" ? RECEIPT_ANCHOR : "vistoria-fotos")?.scrollIntoView?.({ block: "start" });
     }
     if (action === "corrigir" && canUpdate && process.status !== "IN_REMOVAL") setEditModalOpen(true);
-    if (action === "mover-vaga" && canTouchSpot && (currentSpot || !spotUnread)) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
+    if (action === "mover-vaga" && canTouchSpot && !spotUnread) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
   }, [process, loading, searchParams, canUpdate, canTouchSpot, currentSpot, spotUnread]);
 
   // Guia de débitos (PR-08b) — hook próprio (auto-refresh; o motor de diárias acumula por job). D-007: mock → vazio.
@@ -260,10 +262,10 @@ function ProcessoDossiePageContent() {
             {canTouchSpot ? (
               currentSpot ? (
                 <>
-                  <Button type="button" variant="secondary" onClick={() => setMoveState({ kind: "move", fromSpotId: currentSpot.id })}>
+                  <Button type="button" variant="secondary" disabled={spotUnread} title={spotUnread ? SPOT_LOCKED : undefined} onClick={() => setMoveState({ kind: "move", fromSpotId: currentSpot.id })}>
                     <PackageOpen size={15} aria-hidden /> Mover vaga
                   </Button>
-                  <Button type="button" variant="ghost" onClick={() => setMoveState({ kind: "vacate", spotId: currentSpot.id, spotCode: currentSpot.code })}>
+                  <Button type="button" variant="ghost" disabled={spotUnread} title={spotUnread ? SPOT_LOCKED : undefined} onClick={() => setMoveState({ kind: "vacate", spotId: currentSpot.id, spotCode: currentSpot.code })}>
                     Liberar vaga
                   </Button>
                 </>
@@ -274,7 +276,7 @@ function ProcessoDossiePageContent() {
               )
             ) : null}
             {exitGestures.register ? (
-              <Button type="button" variant="secondary" onClick={() => setExitModalOpen(true)} data-acao="abrir-saida">
+              <Button type="button" variant="secondary" disabled={eventsUnread} title={eventsUnread ? EVENTS_LOCKED : undefined} onClick={() => setExitModalOpen(true)} data-acao="abrir-saida">
                 <LogOut size={15} aria-hidden /> Registrar saída
               </Button>
             ) : null}
@@ -397,6 +399,8 @@ function ProcessoDossiePageContent() {
               inspectionComplete={inspection?.complete ?? false}
               canTransition={canTransition}
               holdActive={activeHold !== null}
+              eventsUnread={eventsUnread}
+              onRetry={() => void reload(true)}
               context={context}
               onDone={() => {
                 void reload();
@@ -411,6 +415,8 @@ function ProcessoDossiePageContent() {
             activeHold={activeHold}
             hasCharge={(statement?.lines.length ?? 0) > 0}
             returnProcessId={deriveReturnProcess(events, process.id)}
+            eventsUnread={eventsUnread}
+            onRetry={() => void reload(true)}
             context={context}
             onDone={() => {
               void reload();
@@ -658,7 +664,7 @@ function ProcessoDossiePageContent() {
         />
       ) : null}
 
-      {moveState && process && moveState.kind !== "vacate" ? (
+      {moveState && process && !spotUnread && moveState.kind !== "vacate" ? (
         <SpotPickerModal
           key={[process.id, moveState.kind, moveState.kind === "move" ? moveState.fromSpotId : ""].join(":")}
           processId={process.id}
@@ -674,7 +680,7 @@ function ProcessoDossiePageContent() {
         />
       ) : null}
 
-      {moveState && process && moveState.kind === "vacate" ? (
+      {moveState && process && !spotUnread && moveState.kind === "vacate" ? (
         <VacateSpotModal
           key={[process.id, moveState.spotId].join(":")}
           processId={process.id}

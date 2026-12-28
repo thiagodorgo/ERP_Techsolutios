@@ -80,7 +80,7 @@ export function ProcessIdentityCard({
           <MapPin size={16} aria-hidden color="#2563EB" />
           <span style={valueStyle}>
             {yardName ? yardName : process.yardId ? "Pátio" : "Ainda sem pátio definido"}
-            {currentSpot ? ` · Vaga ${currentSpot.code}` : !process.yardId ? "" : spotUnread ? " · Não foi possível ler a vaga" : " · Sem vaga alocada"}
+            {currentSpot ? ` · Vaga ${currentSpot.code}${spotUnread ? " na última leitura; não foi possível conferir agora" : ""}` : !process.yardId ? "" : spotUnread ? " · Não foi possível ler a vaga" : " · Sem vaga alocada"}
           </span>
         </div>
         {/* B-LEG-M12-12b — setor e UOP da entrada, pelos nomes que o servidor resolve. */}
