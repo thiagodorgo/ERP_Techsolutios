@@ -5,7 +5,7 @@ import { getDefaultJobQueue, type JobQueue } from "../../infra/jobs/job.queue.js
 import type { JobHandler } from "../../infra/jobs/job.registry.js";
 import type { JobEnvelope } from "../../infra/jobs/job.types.js";
 import { createLogger } from "../../infra/logging/logger.js";
-import { DisabledAuctionLotMailer, type AuctionLotMailer } from "./auction-lot-mailer.js";
+import { buildLotMail, DisabledAuctionLotMailer, type AuctionLotMailer } from "./auction-lot-mailer.js";
 import { handOverToAuctioneer, type AuctionLotHandOver } from "./auction-lot-handover.js";
 
 export const AUCTION_LOT_OUTBOX_JOB = "auction.lot-dispatch.consume-outbox";
@@ -16,6 +16,9 @@ const SCHEDULE_RETRY_MS = 5_000;
 const BATCH_SIZE = 10;
 const RETRY_DELAY_MS = 60_000;
 const PREPARE_EVENT = "auction.lot_dispatch.created";
+const WITHDRAWAL_EVENT = "auction.lot_dispatch.manual_withdrawal_notice_requested";
+const RESTRICTION_EVENT = "auction.lot_dispatch.restriction_notice_requested";
+const NOTICE_REVIEW = "lot_notice_requires_review";
 const SEND_EVENT = "auction.lot_dispatch.send_requested";
 export const SEND_PROVIDER_STARTED = "lot_send_provider_started";
 const SEND_REQUIRES_REVIEW = "lot_send_requires_review";
@@ -26,7 +29,11 @@ export type AuctionLotOutboxEntry = {
   tenantId: string;
   dispatchId: string;
   attemptId: string | null;
-  eventType: typeof PREPARE_EVENT | typeof SEND_EVENT;
+  eventType: typeof PREPARE_EVENT | typeof SEND_EVENT | typeof WITHDRAWAL_EVENT | typeof RESTRICTION_EVENT;
+  noticeTitle?: string;
+  noticeMessage?: string;
+  sender?: string;
+  recipient?: string;
   createdAt: Date;
   nextAttemptAt: Date | null;
   attempts: number;
@@ -47,10 +54,11 @@ export type AuctionLotOutboxProgress = {
 };
 
 export interface AuctionLotOutboxRepository {
-  claim(tenantId: string, now: Date, sendEnabled: boolean): Promise<AuctionLotOutboxClaim | undefined>;
+  claim(tenantId: string, now: Date, sendEnabled: boolean, noticesEnabled?: boolean): Promise<AuctionLotOutboxClaim | undefined>;
   renew(claim: AuctionLotOutboxClaim, now: Date, leaseUntil: Date): Promise<boolean>;
   readOutcome(claim: AuctionLotOutboxClaim): Promise<AuctionLotOutboxOutcome | undefined>;
   resumePassage?: AuctionLotHandOver;
+  deliverNotice?(claim: AuctionLotOutboxClaim, mailer: AuctionLotMailer, now: () => Date): Promise<void>;
   finish(claim: AuctionLotOutboxClaim, finishedAt: Date): Promise<void>;
 }
 
@@ -63,17 +71,24 @@ export class PrismaAuctionLotOutboxRepository implements AuctionLotOutboxReposit
 
   readonly resumePassage: AuctionLotHandOver = (input) => handOverToAuctioneer(this.client, input);
 
-  async claim(tenantId: string, now: Date, sendEnabled: boolean): Promise<AuctionLotOutboxClaim | undefined> {
+  async claim(tenantId: string, now: Date, sendEnabled: boolean, noticesEnabled = false): Promise<AuctionLotOutboxClaim | undefined> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const [entry] = await tx.$queryRaw<AuctionLotOutboxEntry[]>`
         SELECT id::text AS id, tenant_id::text AS "tenantId", dispatch_id::text AS "dispatchId",
                payload->>'attempt_id' AS "attemptId", event_type AS "eventType",
-               created_at AS "createdAt", next_attempt_at AS "nextAttemptAt", attempts
+               created_at AS "createdAt", next_attempt_at AS "nextAttemptAt", attempts,
+               payload->>'title' AS "noticeTitle", payload->>'message' AS "noticeMessage",
+               (SELECT d.recipient_email FROM auction_lot_dispatches d
+                 WHERE d.tenant_id=o.tenant_id AND d.id=o.dispatch_id) AS recipient,
+               (SELECT a.sender_email FROM auction_lot_dispatch_attempts a
+                 WHERE a.tenant_id=o.tenant_id AND a.dispatch_id=o.dispatch_id AND a.status='SENT'
+                 ORDER BY a.attempt_no DESC LIMIT 1) AS sender
           FROM auction_lot_dispatch_outboxes o
          WHERE tenant_id=${tenantId}::uuid AND status='PENDING' AND processed_at IS NULL
            AND attempts < ${AUCTION_LOT_OUTBOX_MAX_ATTEMPTS}
            AND COALESCE(next_attempt_at, created_at) <= ${now}::timestamptz
-           AND (event_type=${PREPARE_EVENT} OR (event_type=${SEND_EVENT} AND (
+           AND ((${noticesEnabled} AND event_type IN (${WITHDRAWAL_EVENT}, ${RESTRICTION_EVENT}))
+             OR event_type=${PREPARE_EVENT} OR (event_type=${SEND_EVENT} AND (
              ${sendEnabled} OR EXISTS (
                SELECT 1 FROM auction_lot_dispatch_attempts a
                 WHERE a.tenant_id=o.tenant_id AND a.dispatch_id=o.dispatch_id
@@ -170,6 +185,36 @@ export class PrismaAuctionLotOutboxRepository implements AuctionLotOutboxReposit
       return { status: "FAILED", errorCode: "lot_dispatch_unavailable" };
     }
     return undefined;
+  }
+
+  async deliverNotice(claim: AuctionLotOutboxClaim, mailer: AuctionLotMailer, now: () => Date): Promise<void> {
+    const { tenantId, id, dispatchId, eventType, leaseUntil, sender, recipient, noticeTitle, noticeMessage } = claim;
+    const key = { tenant_id: tenantId, id, dispatch_id: dispatchId, event_type: eventType };
+    const started = now();
+    if (leaseUntil <= started) return;
+    // A reserva precisa sobreviver à queda entre o aceite externo e o checkpoint.
+    const reserved = await withTenantRls(this.client, tenantId, (tx) =>
+      tx.auctionLotDispatchOutbox.updateMany({
+        where: { ...key, status: "PENDING", processed_at: null, next_attempt_at: leaseUntil, last_error_code: null },
+        data: {
+          status: "FAILED", processed_at: started, next_attempt_at: null, attempts: claim.attempts + 1,
+          last_error_code: NOTICE_REVIEW,
+        },
+      }));
+    if (!reserved.count || !sender || !recipient || !noticeTitle || !noticeMessage) return;
+    try {
+      const result = await mailer.send(buildLotMail({
+        from: sender, to: recipient, cc: [], subject: noticeTitle, text: noticeMessage,
+      }));
+      if (!result.messageId?.trim()) return;
+      await withTenantRls(this.client, tenantId, (tx) =>
+        tx.auctionLotDispatchOutbox.updateMany({
+          where: { ...key, status: "FAILED", last_error_code: NOTICE_REVIEW, next_attempt_at: null },
+          data: { status: "COMPLETED", processed_at: now(), last_error_code: null, next_attempt_at: null },
+        }));
+    } catch {
+      logger.warn({ outboxId: id }, "Aviso de lote sem confirmação do provedor.");
+    }
   }
 
   async finish(claim: AuctionLotOutboxClaim, finishedAt: Date): Promise<void> {
@@ -274,11 +319,12 @@ type ConsumerPorts = {
   readonly repository: AuctionLotOutboxRepository;
   readonly prepare: JobHandler;
   /** Ausente enquanto o provedor de leilão estiver desligado. */
+  readonly noticeMailer?: AuctionLotMailer;
   readonly send?: JobHandler;
   readonly now?: () => Date;
 };
 
-export function createAuctionLotOutboxConsumer({ repository, prepare, send, now = () => new Date() }: ConsumerPorts) {
+export function createAuctionLotOutboxConsumer({ repository, prepare, send, noticeMailer, now = () => new Date() }: ConsumerPorts) {
   async function processClaim(claim: AuctionLotOutboxClaim, handler: JobHandler | undefined): Promise<void> {
     let renewal: Promise<void> | undefined;
     // O processo que cai para de renovar. A próxima varredura recupera a linha após o prazo e
@@ -326,8 +372,14 @@ export function createAuctionLotOutboxConsumer({ repository, prepare, send, now 
 
   return async (tenantId: string): Promise<void> => {
     for (let index = 0; index < BATCH_SIZE; index += 1) {
-      const claim = await repository.claim(tenantId, now(), send !== undefined);
+      const claim = await repository.claim(tenantId, now(), send !== undefined, !!noticeMailer && !!repository.deliverNotice);
       if (!claim) return;
+      if (claim.tenantId !== tenantId) return;
+      if (claim.eventType === WITHDRAWAL_EVENT || claim.eventType === RESTRICTION_EVENT) {
+        if (!noticeMailer || !repository.deliverNotice) return;
+        await repository.deliverNotice(claim, noticeMailer, now);
+        continue;
+      }
       const handler = claim.eventType === PREPARE_EVENT ? prepare : send;
       await processClaim(claim, handler);
     }
@@ -413,6 +465,7 @@ async function scanAuctionLotOutbox(mailer?: AuctionLotMailer): Promise<void> {
     repository,
     prepare: createAuctionLotDispatchPrepareJobHandler(),
     // O runtime do leilão tem providerAvailable=false. A porta de envio só pode vir da composição autorizada.
+    noticeMailer: mailer instanceof DisabledAuctionLotMailer ? undefined : mailer,
     send: mailer && !(mailer instanceof DisabledAuctionLotMailer)
       ? createAuctionLotDispatchSendJobHandler({
           client: prisma, mailer, reserveDelivery: repository.reserveDelivery.bind(repository), handOver: repository.resumePassage,
