@@ -5,6 +5,7 @@ import type { BranchRepository } from "../branches/branch.repository.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { FiscalDocumentRepository } from "../fiscal/fiscal-document.repository.js";
 import type { InMemoryImpoundRepository } from "../impound/impound.repository.js";
+import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
 import { moneyFromDecimalStrings } from "../reports/report.export.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import { findActiveSoldRound, type InMemoryAuctionRepository } from "./auction.repository.js";
@@ -17,7 +18,7 @@ import { canReadPickupProcess, pickupScopeSql } from "./auction-pickup-scope.js"
 type ReadPickupPages<T> = (page: (limit: number, offset: number) => Promise<AuctionPickupReportPage>) => Promise<T>;
 
 export interface AuctionPickupReportRepository {
-  withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>): Promise<T>;
+  withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>, includeOwnerReference?: boolean): Promise<T>;
   list(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage>;
 }
 
@@ -52,14 +53,14 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
     });
   }
 
-  async withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>): Promise<T> {
+  async withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>, includeOwnerReference = false): Promise<T> {
     return this.client.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
       if (filters.source === "legacy") {
         const selection = await this.listLegacySelection(tx, tenantId, scope, filters);
         return read(async (limit, offset) => slicePickupPage(selection, { limit, offset }));
       }
-      return read((limit, offset) => this.listCurrentPage(tx, tenantId, scope, { ...filters, limit, offset }));
+      return read((limit, offset) => this.listCurrentPage(tx, tenantId, scope, { ...filters, limit, offset }, includeOwnerReference));
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 });
   }
 
@@ -72,10 +73,19 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
     };
   }
 
-  private async listCurrentPage(tx: Prisma.TransactionClient, tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
+  private async listCurrentPage(tx: Prisma.TransactionClient, tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, includeOwnerReference = false): Promise<AuctionPickupReportPage> {
     const scopePredicate = pickupScopeSql(scope);
     const sortDirection = filters.order === "asc" ? Prisma.sql`ASC` : Prisma.sql`DESC`;
     const order = Prisma.sql`${SQL_SORT_COLUMN[filters.sort]} ${sortDirection} NULLS LAST, page.id ASC`;
+    // O nome do processo pode sobreviver a uma troca de proprietário. Só associe
+    // a referência quando o retrato do único papel vigente confirma o nome.
+    const ownerReference = includeOwnerReference ? Prisma.sql`
+      (SELECT CASE WHEN count(*) = 1 AND bool_and(owner.snapshot->>'displayName' = page."ownerName")
+                   THEN (array_agg(owner.party_id))[1] END
+       FROM process_party_roles owner
+       WHERE owner.tenant_id = page.tenant_id AND owner.process_id = page."processId"
+         AND owner.role = 'OWNER' AND owner.ended_at IS NULL) AS "ownerPartyId",
+    ` : Prisma.empty;
 
     const rows = await tx.$queryRaw<SqlRow[]>`
         WITH requested_yards AS (
@@ -163,6 +173,7 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
         SELECT page.id, page."processId", page.plate, page.brand, page.model, page.color, page.seal,
                page."enteredAt", page."releasedAt", page."yardId", page."yardName", page."branchId", page."branchName",
                page."vehicleType", page."removalDocument", page.chassis, page."processStatus", page."ownerName", page."uopName",
+               ${ownerReference}
                page."dfeType", page."dfeNumber", page."dfeIssuedAt", page."dfeStatus",
                r.allowed, summary.total, summary.exact_total, edict.event_id AS "eventId", lot.lot_number AS "lotNumber",
                CASE WHEN a.transport_snapshot->>'modality' IN ('DRIVEN', 'TOWED', 'CARRIER')
@@ -209,12 +220,12 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
     return slicePickupPage(await this.listSelection(tenantId, scope, filters), filters);
   }
 
-  async withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>): Promise<T> {
-    const selection = await this.listSelection(tenantId, scope, filters);
+  async withExportPages<T>(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, read: ReadPickupPages<T>, includeOwnerReference = false): Promise<T> {
+    const selection = await this.listSelection(tenantId, scope, filters, includeOwnerReference);
     return read(async (limit, offset) => slicePickupPage(selection, { limit, offset }));
   }
 
-  private async listSelection(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters): Promise<AuctionPickupReportPage> {
+  private async listSelection(tenantId: string, scope: EffectiveUserAccessScope, filters: AuctionPickupReportFilters, includeOwnerReference = false): Promise<AuctionPickupReportPage> {
     if (filters.source === "legacy") {
       throw new AuctionError(503, "SERVICE_UNAVAILABLE", "legacy_pickup_report_unavailable", "Acervo histórico indisponível.");
     }
@@ -267,12 +278,19 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
       const edict = state?.edicts.find((item) => item.roundNumber === authorization.soldRound);
       const branch = yard?.branchId ? await this.branches.findById(tenantId, yard.branchId) : undefined;
       const uop = process.uopId ? await this.branches.findById(tenantId, process.uopId) : undefined;
+      const owners = includeOwnerReference && process.ownerName?.trim()
+        ? await getMemoryProcessPartyRoleRepositoryForTests().findActiveByRole(tenantId, process.id, "OWNER")
+        : [];
+      const ownerPartyId = owners.length === 1 && owners[0].snapshot.displayName === process.ownerName
+        ? owners[0].partyId
+        : null;
       rows.push({
         id: pickup.id, processId: process.id, eventId: edict?.eventId ?? null, lotNumber: pickupSale?.lotNumber ?? null,
         seal: process.sealNumber ?? null, plate: process.vehiclePlate ?? null, brand: process.vehicleBrand ?? null,
         model: process.vehicleModel ?? null, color: process.vehicleColor ?? null,
         vehicleType: process.vehicleTypeName ?? null, removalDocument: process.removalDocumentNumber ?? null,
         chassis: process.vehicleChassis ?? null, processStatus: process.status, ownerName: process.ownerName ?? null,
+        ownerPartyId,
         uopName: uop?.name ?? null,
         yardId: yard?.id ?? null, yardName: yard?.name ?? null, branchId: branch?.id ?? null, branchName: branch?.name ?? null,
         enteredAt: process.enteredAt ?? null, releasedAt: pickedUpAt, dfe, transportModality: authorization.transport.modality,
