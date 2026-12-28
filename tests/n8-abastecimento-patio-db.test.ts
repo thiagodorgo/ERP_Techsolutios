@@ -43,6 +43,10 @@ if (!databaseUrl) {
       const person = async (yardId: string | null) => {
         const email = `${randomUUID()}@example.invalid`;
         const user = await admin.user.create({ data: { tenant_id: tenantId!, name: "Pessoa", email, status: "active" } });
+        store.saveUser({
+          id: user.id, tenantId: user.tenant_id, name: user.name, email, roles: ["operator"], branchIds: [], teams: [],
+          status: "active", createdAt: user.created_at,
+        });
         await admin.userRoleAssignment.create({ data: { tenant_id: tenantId!, user_id: user.id, role_id: profile.id } });
         await admin.userAccessScope.create({ data: { tenant_id: tenantId!, user_id: user.id, scope_type: yardId ? "YARD" : "ORGANIZATION", yard_id: yardId, created_by: user.id, updated_by: user.id } });
         for (const key of ["fuel_logs:create", "fuel_logs:read", "fuel_logs:update", "screen:fleet.fuel"]) {

@@ -86,6 +86,10 @@ if (!databaseUrl) {
       name,
       email,
     );
+    memStore!.saveUser({
+      id: userId, tenantId, name, email, roles: ["operator"], branchIds: [], teams: [],
+      status: "active", createdAt: new Date(),
+    });
     await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleId } });
     for (const key of GRANTED) {
       const permission = await ensurePermission(admin, key);
@@ -497,7 +501,7 @@ if (!databaseUrl) {
       const w = await seedFrota();
       const replies = await Promise.all([
         call(w.autorA, "POST", "/fuel-logs", w.bodyInterno({ client_action_id: randomUUID() })),
-        call(w.autorB, "POST", "/fuel-logs", w.bodyInterno({ client_action_id: randomUUID() })),
+        call(w.autorB, "POST", "/fuel-logs", w.bodyInterno({ operator_id: w.autorB.userId, client_action_id: randomUUID() })),
       ]);
       assert.deepEqual(replies.map((r) => r.status), [201, 201], JSON.stringify(replies.map((r) => r.body)));
       assert.deepEqual(await estado(w), { abastecimentos: 2, movimentos: 2, estornos: 0, saldo: 800 });
