@@ -265,7 +265,9 @@ test("T-10/T-17 · banco comprovado, papel explícito e documentos inválidos ou
   const maps = structuredClone(memory.maps);
   const issues = structuredClone(memory.issues);
   const second = await memory.run("second", undefined, sources);
-  assert.equal(m04CheckpointOf(second.checkpoint)?.replayed, 6);
+  // Seis destinos reaproveitados e uma revisão estrutural reaproveitada que continua em espera.
+  assert.equal(m04CheckpointOf(second.checkpoint)?.replayed, 7);
+  assert.equal(second.rows_held, 10n);
   assert.deepEqual(memory.maps, maps);
   assert.deepEqual(memory.issues, issues);
   assert.deepEqual([memory.accounts.length, memory.customers.length, memory.suppliers.length], [1, 1, 1]);
