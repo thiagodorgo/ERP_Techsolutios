@@ -8,6 +8,7 @@ import type {
   ProcessExitDestinationType,
   ProcessExitKind,
   ProcessExitSummary,
+  ProcessDelivery,
   ChecklistRunStatus,
   ChecklistRunSummaryItem,
   ApprovalUndoEntry,
@@ -771,6 +772,16 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     exit: adaptExitSummary(readRecord(item.exit)),
     termIssued: readBoolean(item, ["termIssued", "term_issued"]) ?? false,
     originProcessId: readString(item, ["originProcessId", "origin_process_id"]) ?? null,
+    delivery: adaptDelivery(readRecord(item.delivery)),
+  };
+}
+
+/** A entrega pelo guincho. O identificador de quem entregou não desce para a tela: só o nome. */
+function adaptDelivery(input: Record<string, unknown> | undefined): ProcessDelivery | null {
+  if (!input) return null;
+  return {
+    deliveredAt: readString(input, ["deliveredAt", "delivered_at"]) ?? null,
+    deliveredByName: readString(input, ["deliveredByName", "delivered_by_name"])?.trim() || null,
   };
 }
 

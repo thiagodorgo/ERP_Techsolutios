@@ -12,6 +12,7 @@ import type { ProcessListItem } from "../../processes.types";
 import { useProcessCounts } from "../../useProcesses";
 import {
   IndicatorCard,
+  indicatorRowClass,
   listIndicatorCounts,
   PROCESSOS_SUBTITLE,
   PROCESSOS_TITLE,
@@ -28,8 +29,9 @@ import {
 
 const HIDDEN_COLUMNS = new Set(["seal", "yard", "sectorUop"]);
 
-type GroupKey = "reception" | "restricted" | "judicial" | "auction" | "release" | "ok";
+type GroupKey = "arrived" | "reception" | "restricted" | "judicial" | "auction" | "release" | "ok";
 const GROUPS: readonly { readonly key: GroupKey; readonly label: string; readonly fg: string; readonly bg: string }[] = [
+  { key: "arrived", label: "Chegou — registrar a chegada ao pátio", fg: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" },
   { key: "reception", label: "Em recepção — confirmar a entrada", fg: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" },
   { key: "restricted", label: "Com restrição a tratar", fg: "var(--color-status-escalated)", bg: "color-mix(in srgb, var(--color-status-escalated) 12%, var(--surface-panel))" },
   { key: "judicial", label: "Bloqueio judicial — não liberar", fg: "var(--color-status-danger)", bg: "color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))" },
@@ -38,8 +40,9 @@ const GROUPS: readonly { readonly key: GroupKey; readonly label: string; readonl
   { key: "ok", label: "Em custódia, sem pendência aparente", fg: "var(--text-secondary)", bg: "var(--surface-panel-muted)" },
 ];
 
-/** A etapa de trabalho da linha: a situação decide primeiro; depois, a restrição ativa registrada. */
+/** A etapa de trabalho da linha: a entrega ainda sem chegada registrada e a situação decide primeiro; depois, a restrição ativa registrada. */
 export function groupOf(process: ProcessListItem): GroupKey {
+  if (process.status === "IN_REMOVAL" && process.delivery) return "arrived";
   switch (process.status) {
     case "RECEPTION":
       return "reception";
@@ -141,7 +144,8 @@ export function ProcessosViewC(props: ProcessosViewProps) {
     <div data-aparencia="C">
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
       <ProcessosBanners {...props} />
-      <div className="pat-kpi-row" style={{ gridTemplateColumns: `repeat(${props.extraIndicator ? 5 : 4}, minmax(0, 1fr))` }} aria-live="polite">
+      <div className={indicatorRowClass(4, props)} aria-live="polite">
+        {props.leadIndicator}
         <IndicatorCard focusKey="reception" label="Confirmar entrada" hint="processos em recepção" icon={Inbox} tone="amber" value={counts.reception} filters={specs.reception} focus={focus} onFocus={onFocus} />
         <IndicatorCard focusKey="restricted" label="Restrição a tratar" hint="em pátio, com restrição ativa" icon={AlertTriangle} tone="orange" value={counts.restricted} filters={specs.restricted} focus={focus} onFocus={onFocus} />
         <IndicatorCard focusKey="judicial" label="Bloqueio judicial" hint="só sai com ordem judicial" icon={Gavel} tone="red" value={counts.judicial} filters={specs.judicial} focus={focus} onFocus={onFocus} />

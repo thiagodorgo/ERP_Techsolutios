@@ -1,5 +1,5 @@
 import type { ColumnOption, DenseListSort } from "../../../components/dense-list";
-import type { ImpoundQueueFilter, LegalRestrictionType, PersonGap, ProcessesFilters, ProcessRestrictionFilter, ProcessSortField, ProcessStatusFilter } from "./processes.types";
+import type { ImpoundQueueFilter, ImpoundStatus, LegalRestrictionType, PersonGap, ProcessesFilters, ProcessRestrictionFilter, ProcessSortField, ProcessStatusFilter } from "./processes.types";
 
 // B-LEG-M01-02 — estado da lista de Processos (lógica pura, testável sem DOM). A página monta os filtros que vão ao
 // SERVIDOR a partir daqui: a página escolhida vira offset, a coluna clicada vira sort_by/sort_dir, e a fila de
@@ -184,6 +184,19 @@ export function indicatorFilters(key: ProcessIndicatorKey, today: Date = new Dat
     case "auction":
       return { status: "AUCTION_ELIGIBLE" };
   }
+}
+
+// B-APP-PONTA-A-PONTA FP-5b — a fila dos veículos que o guincho entregou e o pátio ainda não recebeu.
+export const AWAITING_RECEIPT_LABEL = "Chegou, aguardando recebimento";
+export const AWAITING_RECEIPT_FILTERS: Partial<ProcessesFilters> = { queue: "awaiting_receipt" };
+export const DELIVERED_BY_UNKNOWN = "Não registrado";
+/** Nesta fila a entrega ocupa o lugar da entrada e dos dias: a data da entrega nunca se confunde com a da entrada. */
+export const AWAITING_RECEIPT_REPLACED_COLUMNS: ReadonlySet<string> = new Set(["enteredAt", "days"]);
+
+/** Seção da ficha com o próximo ato do recebimento: a chegada (custódia) ou a vistoria que ativa a custódia. */
+export function receiptSection(status: ImpoundStatus): "custodia" | "vistoria" | null {
+  if (status === "IN_REMOVAL") return "custodia";
+  return status === "RECEPTION" ? "vistoria" : null;
 }
 
 /**

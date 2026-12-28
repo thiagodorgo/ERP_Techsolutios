@@ -42,6 +42,7 @@ export type ProcessosViewProps = {
   readonly stale: boolean;
   readonly lastUpdatedAt: string | null;
   readonly onRetry: () => void;
+  readonly emptyTitle?: string;
   readonly emptyDetail: string;
   readonly columns: readonly DenseColumn<ProcessListItem>[];
   readonly sort: DenseListSort | null;
@@ -55,6 +56,8 @@ export type ProcessosViewProps = {
   readonly onClearFocus: () => void;
   /** "Hoje" fixo da montagem: as janelas de período das contagens não mudam a cada render. */
   readonly today: Date;
+  /** Indicador "Chegou, aguardando recebimento" (FP-5b), o primeiro da faixa nas três aparências. */
+  readonly leadIndicator?: ReactNode;
   /** Indicador "Financiados" do B-LEG-M12-07b, montado pelo contêiner com a contagem do servidor. */
   readonly extraIndicator?: ReactNode;
 };
@@ -82,7 +85,7 @@ export function ProcessosBanners({ error, stale, lastUpdatedAt, denied, onRetry 
  * linha única que abre o detalhe embaixo, com o paginador do servidor.
  */
 export function ProcessListCard(props: ProcessosViewProps & { readonly table?: ReactNode }) {
-  const { filters, notices, extraChips, items, total, loading, error, denied, emptyDetail, columns, sort, onSort, expandedKey, onToggleRow, renderDetail, pager, focus, onClearFocus, table } = props;
+  const { filters, notices, extraChips, items, total, loading, error, denied, emptyTitle = "Nenhum processo de custódia", emptyDetail, columns, sort, onSort, expandedKey, onToggleRow, renderDetail, pager, focus, onClearFocus, table } = props;
   return (
     <>
       {filters}
@@ -94,10 +97,10 @@ export function ProcessListCard(props: ProcessosViewProps & { readonly table?: R
         ) : (
           <>
             {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
-            {!loading && !error && total === 0 ? <EmptyState title="Nenhum processo de custódia" detail={emptyDetail} /> : null}
+            {!loading && !error && total === 0 ? <EmptyState title={emptyTitle} detail={emptyDetail} /> : null}
             {items.length > 0 ? (
               <>
-                {table ?? (
+                <div className="processos-table-scroll">{table ?? (
                   <DenseTable
                     rows={items}
                     keyForRow={(process) => process.id}
@@ -108,7 +111,7 @@ export function ProcessListCard(props: ProcessosViewProps & { readonly table?: R
                     expandedKey={expandedKey}
                     renderDetail={(process) => renderDetail(process)}
                   />
-                )}
+                )}</div>
                 <p style={{ margin: "8px 0 0", fontSize: "var(--text-xs)", color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: 6 }}>
                   <AlertTriangle size={12} aria-hidden="true" /> restrição ativa registrada no sistema · clique na linha para ver o detalhe
                 </p>
@@ -120,6 +123,11 @@ export function ProcessListCard(props: ProcessosViewProps & { readonly table?: R
       </Card>
     </>
   );
+}
+
+/** Classe da faixa de indicadores: os `base` da vista mais os que o contêiner monta. */
+export function indicatorRowClass(base: number, props: Pick<ProcessosViewProps, "leadIndicator" | "extraIndicator">): string {
+  return `pat-kpi-row pat-kpi-row--${base + (props.leadIndicator ? 1 : 0) + (props.extraIndicator ? 1 : 0)}`;
 }
 
 /** Os cinco indicadores da opção A (e da B): fila, recepção, restrição, bloqueio judicial e tempo no pátio. */
@@ -161,7 +169,8 @@ export function ProcessosViewA(props: ProcessosViewProps) {
     <div data-aparencia="A">
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
       <ProcessosBanners {...props} />
-      <div className={`pat-kpi-row ${props.extraIndicator ? "pat-kpi-row--6" : "pat-kpi-row--5"}`} aria-live="polite">
+      <div className={indicatorRowClass(5, props)} aria-live="polite">
+        {props.leadIndicator}
         {LIST_INDICATORS.map((indicator) => (
           <IndicatorCard
             key={indicator.key}
