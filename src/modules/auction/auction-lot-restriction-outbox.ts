@@ -13,14 +13,16 @@ type RestrictionAct = {
   readonly tenantId: string;
   readonly processId: string;
   readonly restrictionId: string;
-  readonly type: LegalRestrictionType;
-};
+} & (
+  | { readonly phase?: "created"; readonly type: LegalRestrictionType }
+  | { readonly phase: "ended"; readonly type: "BLOCK" }
+);
 
 export async function enqueueAuctionLotRestrictionNotice(
   tx: Prisma.TransactionClient,
-  { tenantId, processId, restrictionId, type }: RestrictionAct,
+  { tenantId, processId, restrictionId, type, phase = "created" }: RestrictionAct,
 ): Promise<void> {
-  const event = RESTRICTION_NOTICE_EVENTS[type];
+  const event = phase === "ended" ? "judicial_block_ended" : RESTRICTION_NOTICE_EVENTS[type];
   if (!event) return;
 
   const items = await tx.auctionLotDispatchItem.findMany({
@@ -60,7 +62,7 @@ export async function enqueueAuctionLotRestrictionNotice(
     data: latestItems.map(({ dispatch_id, lot_id, lot }) => ({
       tenant_id: tenantId,
       dispatch_id,
-      idempotency_key: `${dispatch_id}:restriction-created:${restrictionId}`,
+      idempotency_key: `${dispatch_id}:restriction-${phase}:${restrictionId}`,
       event_type: "auction.lot_dispatch.restriction_notice_requested",
       status: "PENDING",
       payload: {

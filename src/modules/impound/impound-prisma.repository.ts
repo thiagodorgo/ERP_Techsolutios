@@ -998,6 +998,11 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       entity: "process_legal_restriction", entity_id: row.id,
       metadata: { type: row.type, origin: row.origin, closed: input.validTo !== undefined },
     } });
+    if (input.validTo !== undefined && row.type === "BLOCK") {
+      await enqueueAuctionLotRestrictionNotice(this.client, {
+        tenantId: input.tenantId, processId: input.processId, restrictionId: row.id, type: row.type, phase: "ended",
+      });
+    }
     return mapLegalRestriction(row);
   }
 
