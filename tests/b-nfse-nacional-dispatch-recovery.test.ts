@@ -53,6 +53,7 @@ function setup(
   persistedDpsId: string | null,
   recoverNational?: () => Promise<NfseNationalLookupResult>,
   issueOutcome?: NfseIssueOutcome,
+  providerCode: FiscalDocument["providerCode"] = recoverNational ? "NATIONAL" : null,
 ) {
   const repository = new InMemoryFiscalDocumentRepository();
   const document: FiscalDocument = {
@@ -69,7 +70,7 @@ function setup(
     recipientSnapshot: recipient,
     classificationId: "classification-test",
     taxRuleId: "rule-test",
-    providerCode: recoverNational ? "NATIONAL" : null,
+    providerCode,
     dpsId: persistedDpsId,
     issuerSettingId: "issuer-test",
     serviceSnapshot: service,
@@ -106,7 +107,7 @@ function setup(
     };
     return confirmed;
   };
-  const issuer = {
+  const issuerWithoutDpsLookup = {
     async issue() {
       calls.push("POST");
       if (issueOutcome) return issueOutcome;
@@ -120,6 +121,9 @@ function setup(
     async fetchPdf() {
       return { bytes: new Uint8Array() };
     },
+  } satisfies NfseIssuerPort;
+  const issuer = {
+    ...issuerWithoutDpsLookup,
     ...(recoverNational && {
       async lookupNationalDps(id: string) {
         calls.push(`DPS:${id}`);
@@ -161,7 +165,10 @@ function setup(
     attempt,
     dispatch,
     readDocument,
-    recover: () => resolveStalledNfseDispatch(tenantId, dependencies, { now }),
+    recover: (lookupAvailable = true) => resolveStalledNfseDispatch(tenantId, {
+      ...dependencies,
+      issuer: lookupAvailable ? issuer : issuerWithoutDpsLookup,
+    }, { now }),
   };
 }
 
@@ -192,6 +199,7 @@ test("T-NAC-02 [CA-02] recupera a mesma DPS persistida após timeout no POST", a
 const inconclusive: Record<string, () => Promise<NfseNationalLookupResult>> = {
   "timeout na consulta": async () => { throw new Error("timeout no GET"); },
   "indisponibilidade na consulta": async () => ({ found: false }),
+  "ausência confirmada de outra DPS": async () => ({ kind: "not_found", dpsId: `${dpsId}0` }),
   "resposta sem referência externa": async () => ({ found: true }),
   "referência sem confirmação": async () => ({ found: true, externalId: "national-result" }),
   "confirmação de outra DPS": async () => ({ ...confirmation, dpsId: `${dpsId}0` }),
@@ -233,6 +241,40 @@ test("T-NAC-02 [CA-02] documento anterior sem DPS conserva UNKNOWN sem consulta 
   assert.equal(pending.status, "UNKNOWN");
   assert.equal(pending.dispatchState, "UNKNOWN");
   assert.equal(pending.dispatchLeaseUntil, null);
+});
+
+test("J1-01 [CA-02] porta nacional sem consulta por DPS após timeout conserva um único POST", async () => {
+  const run = setup(dpsId, async () => confirmation);
+  await run.attempt();
+  const result = await run.recover(false);
+  assert.equal(run.calls.filter((call) => call === "POST").length, 1);
+  assert.deepEqual(run.calls, [`build:${dpsId}`, "POST"]);
+  assert.deepEqual(result, { documentId, outcome: "closed" });
+  const pending = await run.readDocument();
+  assert.equal(pending.status, "UNKNOWN");
+  assert.equal(pending.dispatchState, "UNKNOWN");
+  assert.equal(pending.dispatchLeaseUntil, null);
+  assert.equal(pending.dpsId, dpsId);
+});
+
+test("J1-01 [CA-02] porta nacional sem consulta por DPS fecha antes do POST", async () => {
+  const run = setup(dpsId, undefined, undefined, "NATIONAL");
+  assert.deepEqual(await run.dispatch(), { documentId, outcome: "closed" });
+  assert.deepEqual(await run.recover(), { documentId, outcome: "closed" });
+  assert.deepEqual(run.calls, []);
+  const pending = await run.readDocument();
+  assert.equal(pending.dispatchState, "UNKNOWN");
+  assert.equal(pending.dispatchLeaseUntil, null);
+});
+
+test("J1-01 [CA-02] ausência confirmada da mesma DPS libera reenvio nacional", async () => {
+  const run = setup(dpsId, async () => ({ kind: "not_found", dpsId }));
+  await run.attempt();
+  assert.deepEqual(await run.recover(), { documentId, outcome: "unknown" });
+  assert.deepEqual(run.calls, [`build:${dpsId}`, "POST", `DPS:${dpsId}`, `build:${dpsId}`, "POST"]);
+  const pending = await run.readDocument();
+  assert.equal(pending.dispatchState, "UNKNOWN");
+  assert.equal(pending.externalId ?? null, null);
 });
 
 test("T-NAC-02 [CA-02] emissor legado consulta a chave local e reenvia em found:false", async () => {

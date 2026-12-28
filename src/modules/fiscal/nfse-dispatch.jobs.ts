@@ -68,13 +68,14 @@ export async function resolveStalledNfseDispatch(
   if (!leased) return { outcome: "idle" };
   const generation = leased.dispatchGeneration!;
   const { issuer } = dependencies;
-  const lookupNationalDps = issuer.lookupNationalDps;
+  const national = leased.providerCode === "NATIONAL";
   let lookup: NfseNationalLookupResult = { found: false };
   try {
-    if (!lookupNationalDps) {
+    if (national) {
+      if (typeof issuer.lookupNationalDps !== "function") throw new NfseDispatchClosedError();
+      if (leased.dpsId?.trim()) lookup = await issuer.lookupNationalDps(leased.dpsId);
+    } else {
       lookup = await issuer.lookup(stableNfseDispatchKey(leased.id));
-    } else if (leased.dpsId?.trim()) {
-      lookup = await lookupNationalDps.call(issuer, leased.dpsId);
     }
     if ("kind" in lookup && lookup.kind === "confirmed") {
       const outcome = await confirmNational(dependencies.repository, tenantId, leased, generation, lookup);
@@ -90,12 +91,15 @@ export async function resolveStalledNfseDispatch(
       const changed = await dependencies.repository.markRejected(tenantId, leased.id, lookup.code ?? "provider_rejected", new Date(), generation);
       return { documentId: leased.id, outcome: changed ? "rejected-by-lookup" : "already_resolved" };
     }
-    if (!lookupNationalDps && lookup.externalId) {
+    if (!national && lookup.externalId) {
       const changed = await dependencies.repository.markProcessing(tenantId, leased.id, lookup.externalId, new Date(), generation);
       return { documentId: leased.id, outcome: changed ? "resolved-by-lookup" : "already_resolved" };
     }
   }
-  if (!lookupNationalDps && "found" in lookup && !lookup.found && readMunicipalServiceCode(leased.serviceSnapshot)) {
+  const confirmedAbsent = national
+    ? "kind" in lookup && lookup.kind === "not_found" && lookup.dpsId === leased.dpsId
+    : "found" in lookup && !lookup.found;
+  if (confirmedAbsent && readMunicipalServiceCode(leased.serviceSnapshot)) {
     const outcome = await runDispatch(leased, tenantId, dependencies, now, leaseMs);
     return { documentId: leased.id, outcome };
   }
@@ -131,6 +135,11 @@ async function runDispatch(
   leaseMs: number,
 ): Promise<NfseDispatchOutcome> {
   const generation = document.dispatchGeneration!;
+  const national = document.providerCode === "NATIONAL";
+  if (national && typeof dependencies.issuer.lookupNationalDps !== "function") {
+    const changed = await dependencies.repository.markUnknown(tenantId, document.id, new Date(), generation);
+    return changed ? "closed" : "already_resolved";
+  }
   let request: NfseIssueRequest;
   try {
     request = await dependencies.buildRequest(document);
@@ -147,7 +156,7 @@ async function runDispatch(
       const outcome = await confirmNational(dependencies.repository, tenantId, document, generation, result);
       if (outcome) return outcome;
     }
-    if (result.kind === "accepted" && !dependencies.issuer.lookupNationalDps) {
+    if (result.kind === "accepted" && !national) {
       const changed = await dependencies.repository.markProcessing(tenantId, document.id, result.externalId, new Date(), generation);
       return changed ? "accepted" : "already_resolved";
     }

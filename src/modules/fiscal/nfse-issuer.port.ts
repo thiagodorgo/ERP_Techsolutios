@@ -63,7 +63,10 @@ export type NfseLookupResult =
   | { readonly found: true; readonly externalId?: string; readonly rejected?: boolean; readonly code?: string }
   | { readonly found: false };
 
-export type NfseNationalLookupResult = NfseLookupResult | NfseNationalConfirmation;
+export type NfseNationalLookupResult =
+  | NfseLookupResult
+  | NfseNationalConfirmation
+  | { readonly kind: "not_found"; readonly dpsId: string };
 
 export type NfsePdfRequest = {
   readonly tenantId: string;
@@ -78,7 +81,7 @@ export interface NfseIssuerPort {
   readonly cancelIdempotent?: boolean;
   issue(request: NfseIssueRequest): Promise<NfseIssueOutcome>;
   lookup(stableKey: string): Promise<NfseLookupResult>;
-  // Anuncia recuperação nacional pela DPS persistida. found: false deixa o despacho pendente de conciliação.
+  // Só not_found confirma a ausência da DPS consultada e permite reenvio nacional.
   lookupNationalDps?(dpsId: string): Promise<NfseNationalLookupResult>;
   queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget): Promise<NfseStatusResult>;
   cancel?(request: NfseCancelRequest): Promise<NfseCancelOutcome>;
