@@ -1,15 +1,21 @@
 import type { ChargeKind } from "../charging/charge.types.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { FiscalLinkSession, FiscalLinkYard, HistoricalCharge } from "./fiscal-charge-link.js";
 import { parseCanonicalAmountCents, type FiscalLedgerCharge } from "./fiscal-document.repository.js";
 import { FISCAL_DOCUMENT_LIVE_STATUSES, FISCAL_RECIPIENT_ROLES, FiscalDocumentError, type FiscalDocument } from "./fiscal-document.types.js";
 import { collectRecipientGaps } from "./fiscal-document.validators.js";
 import { resolveIssueClassification, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
 import type { NfseLineInput } from "./nfse-situation.js";
-import { FiscalError } from "./fiscal.types.js";
+import type { NfseHistoryEvent } from "./nfse-read-history.js";
+import type { NfseKpiYard } from "./nfse-read-kpis.js";
+import { FiscalError, type FiscalActor } from "./fiscal.types.js";
 
-export type NfseReadDocument = Pick<FiscalDocument,
-  "id" | "chargeId" | "status" | "dispatchState" | "issuedAt" | "archivedAt" | "createdAt" |
-  "recipientRole" | "number" | "confirmedAt" | "rejectionMessage" | "cancelRequestedAt"
+type NfseCurrentDocument = Pick<FiscalDocument,
+  "id" | "chargeId" | "status" | "dispatchState" | "issuedAt" | "archivedAt" | "createdAt" | "confirmedAt"
+>;
+
+export type NfseReadDocument = NfseCurrentDocument & Pick<FiscalDocument,
+  "recipientRole" | "number" | "rejectionMessage" | "cancelRequestedAt"
 > & { readonly competence: string | null; readonly unknownAt: Date | null };
 
 export type NfseReadSource = {
@@ -26,15 +32,43 @@ export type NfseReadInput = Pick<ScopedNfseIssue, "actor" | "processId" | "findR
   readonly providerConfigured: boolean;
 };
 
-export async function resolveNfseReadContext(input: NfseReadInput, source: NfseReadSource, session: FiscalLinkSession) {
-  const yard = await session.yard(input.yardId);
-  if (!yard) throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+export type NfseSummaryInput = {
+  readonly actor: FiscalActor;
+  readonly scope: EffectiveUserAccessScope;
+  readonly yardId: string | undefined;
+  readonly now: Date;
+};
+
+export type NfseSummaryDocument = NfseCurrentDocument & { readonly events: readonly NfseHistoryEvent[] | null };
+export type NfseSummaryCharge = Pick<FiscalLedgerCharge, "id" | "kind" | "totalAmount" | "settledAt" | "fiscalOrigin">;
+export type NfseSummaryProcess = {
+  readonly processId: string;
+  readonly yardId: string;
+  readonly releasedAt: Date | null;
+  readonly charges: readonly { charge: NfseSummaryCharge; isCte: boolean }[];
+  readonly documents: readonly NfseSummaryDocument[];
+};
+
+export type NfseSummarySource = {
+  readonly yards: readonly NfseKpiYard[];
+  readonly processes: readonly NfseSummaryProcess[];
+  readonly lockedYards: number;
+};
+
+export function assertNfseSummaryYard(input: NfseSummaryInput, yards: readonly { id: string }[]) {
+  if (input.yardId !== undefined &&
+      (!canAccessRequiredYard(input.scope, input.yardId) || !yards.some((yard) => yard.id === input.yardId))) {
+    throw new FiscalDocumentError(404, "NOT_FOUND", "yard_not_found", "Yard was not found.");
+  }
+}
+
+export function resolveNfseChargeClassifications(session: FiscalLinkSession, now: Date) {
 
   async function inspect(charge: HistoricalCharge | undefined, fiscalYard: FiscalLinkYard) {
     let isCte = false;
     try {
       const classification = await resolveIssueClassification(session, fiscalYard, charge, false, {
-        now: input.now,
+        now,
         onClassification: (linked) => { isCte = linked.isCte; },
       });
       return { isCte, label: classification.description, reason: null };
@@ -45,8 +79,8 @@ export async function resolveNfseReadContext(input: NfseReadInput, source: NfseR
   }
 
   const inspections = new Map<string, ReturnType<typeof inspect>>();
-  const classifications = await Promise.all(source.charges.map(({ fiscalOrigin }) => {
-    const key = JSON.stringify(fiscalOrigin ?? null);
+  return (yard: FiscalLinkYard, charges: readonly NfseSummaryCharge[]) => Promise.all(charges.map(({ fiscalOrigin }) => {
+    const key = JSON.stringify([yard.id, fiscalOrigin ?? null]);
     let inspection = inspections.get(key);
     if (!inspection) {
       inspection = inspect(fiscalOrigin, yard);
@@ -54,6 +88,12 @@ export async function resolveNfseReadContext(input: NfseReadInput, source: NfseR
     }
     return inspection;
   }));
+}
+
+export async function resolveNfseReadContext(input: NfseReadInput, source: NfseReadSource, session: FiscalLinkSession) {
+  const yard = await session.yard(input.yardId);
+  if (!yard) throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+  const classifications = await resolveNfseChargeClassifications(session, input.now)(yard, source.charges);
   let reason: string | null = null;
   if (!input.providerConfigured) {
     reason = "provider_not_configured";
@@ -83,12 +123,12 @@ export async function resolveNfseReadContext(input: NfseReadInput, source: NfseR
   return { ...source, classifications, emission: { enabled: reason === null, reason }, recipients };
 }
 
-export function currentNfseDocuments(documents: readonly NfseReadDocument[]) {
+export function currentNfseDocuments<T extends NfseCurrentDocument>(documents: readonly T[]) {
   const ordered = [...documents].sort((left, right) =>
     right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id),
   );
-  const latest = new Map<string, NfseReadDocument>();
-  const live = new Map<string, NfseReadDocument>();
+  const latest = new Map<string, T>();
+  const live = new Map<string, T>();
   for (const document of ordered) {
     if (!latest.has(document.chargeId)) latest.set(document.chargeId, document);
     if ((FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(document.status) && !live.has(document.chargeId)) {
@@ -99,7 +139,7 @@ export function currentNfseDocuments(documents: readonly NfseReadDocument[]) {
   return latest;
 }
 
-export function toNfseLineInput(charge: FiscalLedgerCharge, isCte: boolean, row: NfseReadDocument | null): NfseLineInput {
+export function toNfseLineInput(charge: NfseSummaryCharge, isCte: boolean, row: NfseCurrentDocument | null): NfseLineInput {
   let document: NfseLineInput["document"] = null;
   if (row) {
     switch (row.status) {

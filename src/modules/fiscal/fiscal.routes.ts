@@ -105,6 +105,11 @@ export function createFiscalRouter(
     handleAsyncRoute(async (request, response) => send(response, await documentController.readNfseForProcess(request))),
   );
   router.get(
+    "/impound-nfse/summary",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.readNfseSummary(request))),
+  );
+  router.get(
     "/impound-processes/:processId/fiscal-documents",
     requirePermission(FISCAL_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => send(response, await documentController.listForProcess(request))),

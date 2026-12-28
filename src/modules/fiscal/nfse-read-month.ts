@@ -16,7 +16,7 @@ function civilDate(date: Date): { year: number; month: number; day: number } {
 }
 
 // Rounds half away from zero, including a negative change.
-function percent(numerator: number, denominator: number): number | null {
+export function nfsePercent(numerator: number, denominator: number): number | null {
   if (denominator === 0) return null;
   const magnitude = Math.floor((Math.abs(numerator) * 100 * 2 + denominator) / (2 * denominator));
   return numerator < 0 && magnitude !== 0 ? -magnitude : magnitude;
@@ -49,8 +49,8 @@ export function buildNfseMonthMetrics(documents: readonly NfseMonthDocument[], n
   }
 
   return {
-    rejectedShareOfMonthPct: percent(rejected, created),
-    confirmedVsPreviousMonthPct: percent(confirmedCurrent - confirmedPrevious, confirmedPrevious),
-    monthConfirmedPct: percent(confirmedSituation, created),
+    rejectedShareOfMonthPct: nfsePercent(rejected, created),
+    confirmedVsPreviousMonthPct: nfsePercent(confirmedCurrent - confirmedPrevious, confirmedPrevious),
+    monthConfirmedPct: nfsePercent(confirmedSituation, created),
   };
 }

@@ -29,8 +29,8 @@ export function buildNfseReadKpis(
   now: Date,
   yards: readonly NfseKpiYard[],
   processes: readonly NfseKpiProcess[],
+  isInMonth = (instant: Date) => deriveCompetencia(instant) === deriveCompetencia(now),
 ) {
-  const month = deriveCompetencia(now);
   const counters = {
     to_issue: noteCounter(),
     processing: noteCounter(),
@@ -48,7 +48,7 @@ export function buildNfseReadKpis(
       if (situation === "none" || situation === "cancelled") continue;
 
       if (situation === "confirmed") {
-        if (line.confirmedAt === null || deriveCompetencia(line.confirmedAt) !== month) continue;
+        if (line.confirmedAt === null || !isInMonth(line.confirmedAt)) continue;
         confirmedCents += line.amountCents;
       }
 

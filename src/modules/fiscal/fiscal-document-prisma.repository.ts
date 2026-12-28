@@ -12,7 +12,8 @@ import { PrismaFiscalLinkSession } from "./fiscal-charge-link-prisma.js";
 import { PrismaCteTransportRouteRepository } from "./cte-transport-route.repository.js";
 import type { HistoricalCharge } from "./fiscal-charge-link.js";
 import { findIssueReplay, mostRecentRecipient, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
-import { resolveNfseReadContext, type NfseReadInput, type NfseReadDocument } from "./nfse-read.repository.js";
+import { assertNfseSummaryYard, resolveNfseChargeClassifications, resolveNfseReadContext, type NfseReadInput, type NfseReadDocument, type NfseSummaryDocument, type NfseSummaryInput, type NfseSummarySource } from "./nfse-read.repository.js";
+import { loadNfseHistoryEvents } from "./nfse-read-history.js";
 import { CONTRACT_VERSION } from "./providers/national/national-nfse.contract.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import {
@@ -36,6 +37,7 @@ import {
   canonicalLedgerAmount,
   computePayloadDigest,
   configuredSeries,
+  isStuckFiscalDocument,
   matchesDpsRequest,
   nationalDps,
   safeAmountCents,
@@ -967,6 +969,102 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         settledTotal: completed?.settled_total?.toFixed(2) ?? null,
         charges, documents,
       }, new PrismaFiscalLinkSession(tx, actor));
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
+  async readNfseSummary(input: NfseSummaryInput): Promise<NfseSummarySource> {
+    const { actor, scope, yardId, now } = input;
+    const tenantId = actor.tenantId;
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const yards = await tx.yard.findMany({
+        where: {
+          tenant_id: tenantId,
+          id: yardId,
+          AND: scope.organizationWide ? undefined : { id: { in: [...scope.yardIds] } },
+        },
+        select: { id: true, name: true, branch_id: true, city_ibge_code: true, active: true },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+      });
+      assertNfseSummaryYard(input, yards);
+      if (yards.length === 0) return { yards: [], processes: [], lockedYards: 0 };
+
+      const yardsById = new Map(yards.map((yard) => [yard.id, yard]));
+      const yardIds = [...yardsById.keys()];
+      const processScope = { tenant_id: tenantId, yard_id: { in: yardIds }, status: "RELEASED" } as const;
+      const [processRows, documentRows, lockCandidates] = await Promise.all([
+        tx.impoundProcess.findMany({
+          where: processScope,
+          select: {
+            id: true, yard_id: true,
+            charges: {
+              where: { tenant_id: tenantId },
+              select: {
+                id: true, kind: true, total_amount: true, settled_at: true,
+                service_catalog_id: true, billing_mode: true, tariff_id: true,
+              },
+            },
+            releases: {
+              where: { tenant_id: tenantId },
+              orderBy: [{ created_at: "desc" }, { id: "desc" }],
+              take: 1,
+              select: { status: true, released_at: true },
+            },
+          },
+        }),
+        tx.fiscalDocument.findMany({
+          where: { tenant_id: tenantId, document_type: FISCAL_DOCUMENT_TYPE, process: processScope },
+          select: {
+            id: true, process_id: true, charge_id: true, status: true, dispatch_state: true,
+            issued_at: true, archived_at: true, created_at: true, confirmed_at: true,
+          },
+        }),
+        tx.fiscalDocument.findMany({
+          where: {
+            tenant_id: tenantId, yard_id: { in: yardIds }, document_type: FISCAL_DOCUMENT_TYPE,
+            status: "PROCESSING", archived_at: null,
+          },
+          select: { yard_id: true, issued_at: true },
+        }),
+      ]);
+      const events = await loadNfseHistoryEvents(tx, tenantId, documentRows.map(({ id }) => id));
+      const documentsByProcess = new Map<string, NfseSummaryDocument[]>();
+      for (const row of documentRows) {
+        const documents = documentsByProcess.get(row.process_id) ?? [];
+        documents.push({
+          id: row.id, chargeId: row.charge_id, status: row.status as FiscalDocumentStatus,
+          dispatchState: row.dispatch_state as FiscalDocumentDispatchState, issuedAt: row.issued_at,
+          archivedAt: row.archived_at, createdAt: row.created_at, confirmedAt: row.confirmed_at,
+          events: events.get(row.id) ?? null,
+        });
+        documentsByProcess.set(row.process_id, documents);
+      }
+
+      const classify = resolveNfseChargeClassifications(new PrismaFiscalLinkSession(tx, actor), now);
+      const processes = await Promise.all(processRows.map(async (process) => {
+        const yard = yardsById.get(process.yard_id!)!;
+        const charges = process.charges.map((charge) => ({
+          id: charge.id, kind: charge.kind, totalAmount: canonicalLedgerAmount(charge.total_amount), settledAt: charge.settled_at,
+          fiscalOrigin: {
+            kind: charge.kind as HistoricalCharge["kind"], serviceCatalogId: charge.service_catalog_id,
+            billingMode: charge.billing_mode, tariffId: charge.tariff_id,
+          },
+        }));
+        const classifications = await classify({
+          id: yard.id, name: yard.name, branchId: yard.branch_id, cityIbgeCode: yard.city_ibge_code, active: yard.active,
+        }, charges);
+        const [release] = process.releases;
+        return {
+          processId: process.id,
+          yardId: yard.id,
+          releasedAt: release?.status === "COMPLETED" ? release.released_at : null,
+          charges: charges.map((charge, index) => ({ charge, isCte: classifications[index]!.isCte })),
+          documents: documentsByProcess.get(process.id) ?? [],
+        };
+      }));
+      const lockedYards = new Set(lockCandidates
+        .filter(({ issued_at }) => isStuckFiscalDocument("PROCESSING", issued_at, now))
+        .map(({ yard_id }) => yard_id));
+      return { yards: yards.map(({ id, name }) => ({ yardId: id, yardName: name })), processes, lockedYards: lockedYards.size };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 

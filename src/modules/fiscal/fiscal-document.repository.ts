@@ -3,7 +3,9 @@
 // e exclusividade (tenant_id, charge_id, document_type). A chamada externa NUNCA acontece aqui.
 import { createHash, randomUUID } from "node:crypto";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
-import { resolveNfseReadContext, type NfseReadInput, type NfseReadDocument } from "./nfse-read.repository.js";
+import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
+import { assertNfseSummaryYard, resolveNfseChargeClassifications, resolveNfseReadContext, type NfseReadInput, type NfseReadDocument, type NfseSummaryInput, type NfseSummarySource } from "./nfse-read.repository.js";
+import type { NfseHistoryEvent } from "./nfse-read-history.js";
 
 import type { HistoricalCharge } from "./fiscal-charge-link.js";
 import type { CTeTransportRouteReader } from "./cte-transport-route.js";
@@ -90,6 +92,7 @@ export interface FiscalDocumentRepository {
   releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend?: boolean): Promise<void>;
   reset?(): void;
   readNfseForProcess(input: NfseReadInput): Promise<Awaited<ReturnType<typeof resolveNfseReadContext>> | undefined>;
+  readNfseSummary(input: NfseSummaryInput): Promise<NfseSummarySource>;
 }
 
 export type FiscalDocumentTransitionEvent = {
@@ -926,6 +929,68 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
         status: process.status, releasedAt: completed?.releasedAt ?? null, settledTotal: completed?.settledTotal ?? null,
         charges, documents,
       }, session);
+    });
+  }
+
+  async readNfseSummary(input: NfseSummaryInput): Promise<NfseSummarySource> {
+    const { actor, scope, yardId, now } = input;
+    const { tenantId } = actor;
+    return getMemoryFiscalLinkStore().run(actor, async (session) => {
+      const yards = (await session.yards())
+        .filter((yard) => canAccessRequiredYard(scope, yard.id) && (yardId === undefined || yard.id === yardId))
+        .sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+      assertNfseSummaryYard(input, yards);
+      const impound = getMemoryImpoundRepositoryForTests();
+      const charges = getMemoryChargeRepositoryForTests();
+      const releases = getMemoryReleaseRepositoryForTests();
+      const classify = resolveNfseChargeClassifications(session, now);
+      const processesByYard = await Promise.all(yards.map(async (yard) => ({
+        yard,
+        processes: (await impound.listProcesses({
+          tenantId, yardId: yard.id, statuses: ["RELEASED"], limit: Number.MAX_SAFE_INTEGER, offset: 0,
+        })).items,
+      })));
+      const processIds = new Set(processesByYard.flatMap(({ processes }) => processes.map(({ id }) => id)));
+      const documentsByProcess = new Map<string, FiscalDocument[]>();
+      const eventsByDocument = new Map<string, NfseHistoryEvent[]>();
+      for (const document of this.rows) {
+        if (document.tenantId !== tenantId || document.documentType !== FISCAL_DOCUMENT_TYPE || !processIds.has(document.processId)) continue;
+        const documents = documentsByProcess.get(document.processId) ?? [];
+        documents.push(document);
+        documentsByProcess.set(document.processId, documents);
+        eventsByDocument.set(document.id, []);
+      }
+      this.events.forEach((event, index) => {
+        if (event.tenantId !== tenantId) return;
+        eventsByDocument.get(event.documentId)?.push({
+          id: String(index).padStart(16, "0"), action: event.action, occurredAt: event.occurredAt,
+          fromStatus: event.fromStatus, toStatus: event.toStatus,
+        });
+      });
+      const processes = await Promise.all(processesByYard.flatMap(({ yard, processes }) => processes.map(async ({ id }) => {
+        const [ledger, release] = await Promise.all([
+          charges.listCharges({ tenantId, processId: id }),
+          releases.findLatestReleaseByProcess(tenantId, id),
+        ]);
+        const rows = ledger.map(toFiscalLedgerCharge);
+        const classifications = await classify(yard, rows);
+        return {
+          processId: id,
+          yardId: yard.id,
+          releasedAt: release?.status === "COMPLETED" ? release.releasedAt ?? null : null,
+          charges: rows.map((charge, index) => ({ charge, isCte: classifications[index]!.isCte })),
+          documents: (documentsByProcess.get(id) ?? []).map((document) => ({
+            id: document.id, chargeId: document.chargeId, status: document.status, dispatchState: document.dispatchState,
+            createdAt: document.createdAt, issuedAt: document.issuedAt ?? null, archivedAt: document.archivedAt ?? null,
+            confirmedAt: document.confirmedAt ?? null, events: eventsByDocument.get(document.id) ?? null,
+          })),
+        };
+      })));
+      return {
+        yards: yards.map(({ id, name }) => ({ yardId: id, yardName: name })),
+        processes,
+        lockedYards: yards.filter(({ id }) => this.countStuckNfse(tenantId, id, now) > 0).length,
+      };
     });
   }
 }
