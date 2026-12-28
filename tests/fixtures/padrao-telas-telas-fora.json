@@ -343,32 +343,6 @@
       "erro",
       "lista-sem-detalhe"
     ],
-    "/telemetria/quilometragem": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/telemetria/dispositivos": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/telemetria/rastreamento": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro"
-    ],
     "/field-operators": [
       "header-ausente",
       "sem-acesso",

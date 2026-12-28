@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 2,
-  "arquivosTotal": 1210,
+  "arquivosTotal": 1266,
   "cores": {
     "frontend/src/components/TablePage.tsx": {
       "#ecfdf5": 1,
@@ -1495,9 +1495,6 @@
       "#22c55e": 1,
       "#f97316": 1,
       "#38bdf8": 1
-    },
-    "frontend/src/modules/telemetry/pages/RastreamentoPage.tsx": {
-      "#e2e8f0": 1
     },
     "frontend/src/modules/users/components/UsersAccessPanels.tsx": {
       "#dcfce7": 1,
