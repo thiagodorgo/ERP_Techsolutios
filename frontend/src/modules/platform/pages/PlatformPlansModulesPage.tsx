@@ -1,11 +1,18 @@
-import { Boxes } from "lucide-react";
-import type { CSSProperties } from "react";
+import { PageHeader, StatePanel } from "../../../components/patterns";
 
 export const PLATFORM_HONEST_STOP = true;
-const card: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14 };
 
 export function PlatformPlansModulesPage() {
-  return <div style={{ color: "#0F172A" }}><div style={{ marginBottom: 18 }}><div style={{ fontSize: 20, fontWeight: 800 }}>Planos e Módulos</div><div style={{ fontSize: 13, color: "#64748B", marginTop: 2 }}>catálogo comercial e disponibilidade de módulos</div></div><div style={{ ...card, padding: 28, display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: 13 }}><div style={{ width: 54, height: 54, borderRadius: 14, background: "#EFF6FF", color: "#2563EB", display: "flex", alignItems: "center", justifyContent: "center" }}><Boxes size={27} /></div><div style={{ fontSize: 17, fontWeight: 800 }}>Catálogo comercial ainda sem fonte</div><p style={{ maxWidth: 590, margin: 0, fontSize: 13.5, lineHeight: 1.6, color: "#475569" }}>A plataforma ainda não possui um contrato persistido para preços, planos e disponibilidade comercial de módulos. A tela não apresenta ofertas ou combinações até que esse catálogo exista no backend.</p></div></div>;
+  return (
+    <section className="page-stack">
+      <PageHeader kicker="Plataforma" title="Planos e Módulos" subtitle="catálogo comercial e disponibilidade de módulos" />
+      <StatePanel
+        tone="empty"
+        title="Catálogo comercial ainda sem fonte"
+        detail="A plataforma ainda não possui um contrato persistido para preços, planos e disponibilidade comercial de módulos. A tela não apresenta ofertas ou combinações até que esse catálogo exista no sistema."
+      />
+    </section>
+  );
 }
 
 export default PlatformPlansModulesPage;
