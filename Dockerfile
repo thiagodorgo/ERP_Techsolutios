@@ -40,6 +40,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
+COPY --chown=node:node config/requisitos-de-criacao.json ./config/requisitos-de-criacao.json
 
 # B-INFRA-RDS-CA — o driver pg trata sslmode=require como verify-full, e o Node não conhece a
 # autoridade certificadora do RDS: sem isto a API recusa a conexão ao banco no boot. O pacote

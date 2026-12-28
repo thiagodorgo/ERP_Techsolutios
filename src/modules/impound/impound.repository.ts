@@ -900,9 +900,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async loadEntryPricingContext(tenantId: string, profileId: string, yardId: string | undefined): Promise<EntryPricingContext | undefined> {
-    const profile = this.entryPricingProfiles.get(`${tenantId}:${profileId}`);
+    const { getMemoryJurisdictionRepositoryForTests } = await import("../jurisdiction/jurisdiction.service.js");
+    const profile = this.entryPricingProfiles.get(`${tenantId}:${profileId}`)
+      ?? await getMemoryJurisdictionRepositoryForTests().findProfileById(tenantId, profileId);
     const { getMemoryBranchRepositoryForTests } = await import("../branches/branch.service.js");
-    const yardBranchId = yardId ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, yardId) : undefined;
+    const yard = yardId ? await this.yardRepository?.findYardById(tenantId, yardId) : undefined;
+    const yardBranchId = yard?.branchId ?? (yardId ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, yardId) : undefined);
     let dailyServiceCatalogName: string | undefined;
     if (profile?.dailyServiceCatalogId) {
       const { getMemoryServiceCatalogRepositoryForTests } = await import("../service-catalog/service-catalog.service.js");

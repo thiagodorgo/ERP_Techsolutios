@@ -2,9 +2,14 @@ import { Plus, X } from "lucide-react";
 import { useRef, useState, type CSSProperties, type FormEvent } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { DailyServiceField } from "../../../patios/profiles/components/DailyServiceField";
+import { dailyServiceProblem, dailyServiceRefusal } from "../../../patios/profiles/daily-service";
 import { getDailyCapLabel, getDailyModelLabel, getScopeLabel } from "../../../patios/profiles/profiles.adapter";
 import { FEDERAL_RELEASE_REQUIREMENTS, fetchJurisdictionDefaults } from "../../../patios/profiles/profiles.service";
 import type { DailyCap, DailyModel, ProfileDetail, ProfileScope } from "../../../patios/profiles/profiles.types";
+import type { DailyRegistryLink } from "../../../patios/profiles/useDailyRegistryLinks";
+import { useDailyServices } from "../../../patios/profiles/useDailyServices";
+import { ApiError } from "../../../../services/api/client";
 import { ActiveYardsNotice } from "../../authority-credentials/components/ActiveYardsNotice";
 import { useActiveYards } from "../../authority-credentials/useActiveYards";
 import { describeRegistryError, isAmbiguousFailure, RegistryConflict } from "../authority-units.errors";
@@ -16,7 +21,8 @@ const SCOPES: readonly ProfileScope[] = ["PUBLIC_AGREEMENT", "PRIVATE_CONTRACT"]
 const MODELS: readonly DailyModel[] = ["ROLLING_24H", "CALENDAR", "DATE_BASED"];
 const CAPS: readonly DailyCap[] = ["SIX_MONTHS", "THIRTY_DAYS_LEGACY", "UNLIMITED"];
 
-const columns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-16)", alignItems: "start" };
+// Três colunas na janela larga; cada uma pede 300 px, então no celular (até cerca de 640 px) elas empilham.
+const columns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
 const column: CSSProperties = { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "var(--space-10)", alignContent: "start", minWidth: 0 };
 const pair: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-10)", alignItems: "end" };
 const list: CSSProperties = { display: "grid", gridAutoRows: "max-content", gap: "var(--space-6)", maxHeight: 184, overflowY: "auto", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-6)", padding: "var(--space-6) var(--space-10)" };
@@ -30,13 +36,15 @@ type Props = {
   readonly knownIds: readonly string[];
   readonly canReadYards: boolean;
   readonly yardNames: ReadonlyMap<string, string>;
+  /** Onde a pessoa pode cadastrar o que falta para a diária. */
+  readonly links?: readonly DailyRegistryLink[];
   readonly onClose: () => void;
   /** O reenvio achou um cadastro que a lista aberta ainda não mostra. */
   readonly onConflict: () => void;
   readonly onSaved: (saved: ProfileDetail) => void;
 };
 
-export function JurisdictionFormModal({ context, profile, knownIds, canReadYards, yardNames, onClose, onConflict, onSaved }: Props) {
+export function JurisdictionFormModal({ context, profile, knownIds, canReadYards, yardNames, links = [], onClose, onConflict, onSaved }: Props) {
   const source = useActiveYards(context, canReadYards);
   const [draft, setDraft] = useState<JurisdictionDraft>(() => toJurisdictionDraft(profile));
   const [requirement, setRequirement] = useState("");
@@ -50,6 +58,11 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
   // Cadastro que a pessoa já viu no aviso. Mudar o formulário desfaz a decisão.
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
   const scopeAsked = useRef(0);
+  // O serviço de diária: o escolhido ou o gravado, senão o único que serve.
+  const daily = useDailyServices(context, draft.scope);
+  const dailyServiceId = draft.dailyServiceCatalogId || (daily.suggestedDailyServiceId ?? "");
+  const [dailyError, setDailyError] = useState<string | null>(null);
+  const [dailyRefused, setDailyRefused] = useState<string | undefined>(undefined);
 
   // Pátio já marcado que foi desativado segue na lista: a pessoa vê o que está gravado.
   const active = source.yards ?? [];
@@ -59,11 +72,13 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
     setDraft((current) => ({ ...current, ...patch }));
     setAccepted(new Set());
     setErrors({});
+    setDailyError(null);
+    setDailyRefused(undefined);
   }
 
   // Na jurisdição nova, a natureza traz os prazos que o servidor recomenda para ela.
   async function changeScope(scope: ProfileScope) {
-    change({ scope });
+    change({ scope, dailyServiceCatalogId: profile?.dailyServiceCatalogId ?? "" });
     if (profile) return;
     const mine = ++scopeAsked.current;
     const defaults = await fetchJurisdictionDefaults(context, scope);
@@ -76,7 +91,7 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
     setRequirement("");
   }
 
-  async function save(): Promise<ProfileDetail> {
+  async function save(draft: JurisdictionDraft): Promise<ProfileDetail> {
     if (profile) return updateJurisdiction(context, profile, draft);
     if (unanswered.current.length) {
       const recovered = await recoverJurisdiction(context, unanswered.current, new Set([...known.current, ...accepted]), draft);
@@ -94,13 +109,16 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
     event.preventDefault();
     if (sending.current) return;
     const found = validateJurisdiction(draft);
+    const problem = dailyServiceProblem(dailyServiceId, daily.options);
     setErrors(found);
-    if (Object.keys(found).length) return;
+    setDailyRefused(undefined);
+    setDailyError(problem);
+    if (problem || Object.keys(found).length) return;
     sending.current = true;
     setSaving(true);
     setServerError(null);
     try {
-      onSaved(await save());
+      onSaved(await save({ ...draft, dailyServiceCatalogId: dailyServiceId }));
     } catch (cause) {
       sending.current = false;
       if (cause instanceof RegistryConflict) {
@@ -108,6 +126,13 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
         onConflict();
       }
       setSaving(false);
+      const reason = cause instanceof ApiError ? cause.reason : undefined;
+      if (dailyServiceRefusal(reason, null)) {
+        // O que servia mudou enquanto a janela estava aberta: a lista é lida de novo.
+        setDailyRefused(reason);
+        daily.reload();
+        return;
+      }
       setServerError(describeRegistryError(cause, "Não tivemos resposta do servidor. O que você preencheu continua aqui: tente de novo."));
     }
   }
@@ -174,6 +199,15 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
             <Select id="jur-cap" label="Teto de diárias" value={draft.dailyCap} onChange={(event) => change({ dailyCap: event.target.value as DailyCap })}>
               {CAPS.map((cap) => <option key={cap} value={cap}>{getDailyCapLabel(cap)}</option>)}
             </Select>
+            <DailyServiceField
+              id="jur-daily-service"
+              daily={daily}
+              value={dailyServiceId}
+              stored={profile?.dailyServiceCatalogId ? { id: profile.dailyServiceCatalogId, name: profile.dailyServiceName } : null}
+              error={dailyServiceRefusal(dailyRefused, daily.options) ?? dailyError}
+              links={links}
+              onChange={(id) => change({ dailyServiceCatalogId: id })}
+            />
           </div>
 
           <div style={column}>

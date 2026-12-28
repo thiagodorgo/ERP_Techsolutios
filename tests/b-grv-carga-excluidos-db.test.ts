@@ -62,7 +62,7 @@ if (!connectionString) {
       const rows = [vehicle("1", { ve_status: "9" })];
       const catalog = await world.db.serviceCatalog.create({ data: { tenant_id: world.tenantId, name: "Diaria ficticia" } });
       const table = await world.db.priceTable.create({ data: { tenant_id: world.tenantId, name: "Tabela ficticia", currency: "BRL", status: "published", is_active: true } });
-      const tariff = await world.db.tariff.create({ data: { tenant_id: world.tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diaria ficticia", unit_price: "10.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+      const tariff = await world.db.tariff.create({ data: { tenant_id: world.tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diaria ficticia", billing_mode: "DAILY", unit_price: "10.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
       await world.db.jurisdictionProfile.update({ where: { id: world.profileId }, data: { daily_service_catalog_id: catalog.id } });
       await world.archive(rows);
       await world.project({ excludedSignals: signalsOf(rows) });

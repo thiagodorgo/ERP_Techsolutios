@@ -174,7 +174,7 @@ test("T-TP-01/02/03/04/07/14 M: início exige documento e preserva a passagem", 
       tenantId: tenant.id, name: "Tabela de diárias", currency: "BRL", version: 1, status: "published",
     });
     await getMemoryTariffRepositoryForTests().create({ tenantId: tenant.id, priceTableId: table.id,
-      serviceCatalogId: dailyServiceCatalogId, name: "Diária", unitPrice: 100, currency: "BRL", origin: "test", status: "active" });
+      serviceCatalogId: dailyServiceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice: 100, currency: "BRL", origin: "test", status: "active" });
     repo.seedProcessForTests({ id: processId, tenantId: tenant.id, yardId: from.yard.id, vehicleUnidentified: false,
       profileId, status: "ACTIVE_CUSTODY", originAuthority: "Órgão", enteredAt,
       custodySeqHead: 0, createdAt: now, updatedAt: now });

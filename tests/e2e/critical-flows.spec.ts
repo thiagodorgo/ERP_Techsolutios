@@ -125,6 +125,7 @@ test.describe("entrada pela tela", () => {
   expect(login.status()).toBe(401);
   await expect(page.getByText("Proteja sua conta", { exact: true })).toBeVisible();
 
+  await page.getByRole("button", { name: "Não consigo ler o QR", exact: true }).click();
   const secret = (await page.locator(".ps-login__form code").first().innerText()).replace(/\s+/g, "");
   expect(secret.length).toBeGreaterThan(0);
   await page.locator(".ps-login__input").fill(generateTotp(secret).code);

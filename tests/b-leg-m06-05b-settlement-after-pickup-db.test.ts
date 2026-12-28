@@ -172,7 +172,7 @@ if (!connectionString) {
     await admin.tariff.create({
       data: {
         tenant_id: tenantId, price_table_id: table.id, service_catalog_id: service.id,
-        name: "Diária", unit_price: "50.00", currency: "BRL", origin: "test", status: "active", is_active: true,
+        name: "Diária", billing_mode: "DAILY", unit_price: "50.00", currency: "BRL", origin: "test", status: "active", is_active: true,
       },
     });
     return service.id;

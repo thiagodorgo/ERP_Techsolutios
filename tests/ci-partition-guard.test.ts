@@ -15,7 +15,7 @@ import {
 } from "../scripts/partition-tests.mjs";
 import { EXCLUDED_FROM_DEFAULT_PARALLEL, expandTestFiles } from "../scripts/run-backend-tests.mjs";
 
-// GUARD DA PARTIÇÃO EM FATIAS (matriz de 4 partes da CI `backend` e `backend-postgres`).
+// GUARD DA PARTIÇÃO EM FATIAS (matriz da CI: 6 partes em `backend`, 4 em `backend-postgres`).
 //
 // PROPRIEDADES QUE ESTE ARQUIVO TRAVA (mandato: "TODO arquivo roda em exatamente uma parte; o teste
 // prova que a união das partes é igual ao conjunto e que não há repetido; arquivo novo sem peso também
@@ -29,6 +29,7 @@ import { EXCLUDED_FROM_DEFAULT_PARALLEL, expandTestFiles } from "../scripts/run-
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const testsDir = path.join(repoRoot, "tests");
 const PARTS = 4;
+const BACKEND_PARTS = 6; // 28/12: a suíte do servidor encostava no teto de 45 min com 4 fatias
 
 /** Chave canônica "tests/<arquivo>" de um caminho absoluto ou relativo. */
 function canonical(file) {
@@ -82,23 +83,23 @@ test("arquivo de pesos existe, com reserva numérica e 637 arquivos medidos", ()
   assert.equal(weighFile("tests/nao-existe.test.ts", weights), weights.reserveNonDbMs);
 });
 
-test("P1–P5 · suíte do SERVIDOR (run-backend-tests) partida em 4", () => {
+test("P1–P5 · suíte do SERVIDOR (run-backend-tests) partida em 6", () => {
   const weights = loadWeights();
   const full = serverFileSet();
   assert.ok(full.length > 100, `suíte do servidor tem de ter 100+ arquivos, veio ${full.length}`);
 
-  const parts = partitionFiles(full, weights, PARTS);
-  assert.equal(parts.length, PARTS);
+  const parts = partitionFiles(full, weights, BACKEND_PARTS);
+  assert.equal(parts.length, BACKEND_PARTS);
   assertCoverageNoDup(parts, full);
   for (const slice of parts) assert.ok(slice.length > 0, "[P5] fatia não pode ser vazia");
 
   // P3 · arquivo novo (sem peso) entra numa fatia, nunca some
   const withNew = [...full, "tests/ci-partition-suite-nova-db.test.ts"];
-  const partsNew = partitionFiles(withNew, weights, PARTS);
+  const partsNew = partitionFiles(withNew, weights, BACKEND_PARTS);
   assertCoverageNoDup(partsNew, withNew.map(canonical).sort());
 
   // P4 · determinismo
-  assert.deepEqual(partitionFiles(full, weights, PARTS), parts);
+  assert.deepEqual(partitionFiles(full, weights, BACKEND_PARTS), parts);
 });
 
 test("P1–P5 · suíte do BANCO (run-postgres-tests, destino postgres) partida em 4", () => {

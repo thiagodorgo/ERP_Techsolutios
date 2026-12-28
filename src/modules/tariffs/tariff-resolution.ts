@@ -28,6 +28,7 @@ export type ScopedPublishedResolver = (input: {
 export type ResolveTariffInput = {
   readonly tenantId: string;
   readonly serviceCatalogId: string;
+  readonly billingMode?: "DAILY";
   readonly customerId?: string;
   readonly scope?: TariffResolutionScope;
   readonly vehicleCategory?: string;
@@ -63,7 +64,7 @@ export async function resolveTariff(
         if (publishedIds.size === 0) continue;
         // F1 — passa input.date como asOf: a janela PRÓPRIA da Tariff é avaliada NA DATA, não no relógio de parede
         // (determinístico + cobra só o vigente na data de entrada). O congelamento Ω3-a (sem date) segue com `now`.
-        const tariff = await tariffRepo.findApplicable(input.tenantId, input.serviceCatalogId, input.customerId, publishedIds, input.date);
+        const tariff = await tariffRepo.findApplicable(input.tenantId, input.serviceCatalogId, input.customerId, publishedIds, input.date, input.billingMode);
         if (tariff) return tariff;
       }
     }
@@ -74,6 +75,15 @@ export async function resolveTariff(
 // Composições (pegam os singletons/repos — o resolveTariff puro fica testável por DI). Espelham o
 // createApplicableTariffResolver do service-quotes; prontas para o charging PR-07 consumir.
 export type TariffResolver = (input: ResolveTariffInput) => Promise<Tariff | undefined>;
+
+export function resolveDailyTariff(
+  resolve: TariffResolver,
+  { dailyServiceCatalogId, ...input }: Omit<ResolveTariffInput, "serviceCatalogId" | "billingMode"> & {
+    readonly dailyServiceCatalogId: string;
+  },
+): Promise<Tariff | undefined> {
+  return resolve({ ...input, serviceCatalogId: dailyServiceCatalogId, billingMode: "DAILY" });
+}
 
 export function createMemoryResolveTariff(): TariffResolver {
   const tariffRepo = getMemoryTariffRepositoryForTests();

@@ -8,7 +8,7 @@ import type { InMemoryImpoundPaymentRepository } from "../impound-payments/impou
 import { InMemoryOnlineIngressStore } from "../impound-payments/impound-payment.online-money.js";
 import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
 import { entryCorrectedNotice } from "../impound/impound-billing-entry.js";
-import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
+import type { CanonicalValue, CustodyEventType, ProcessRegime } from "../impound/impound.types.js";
 import type { ImpoundRepository, InMemoryImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
@@ -415,16 +415,16 @@ export function legacyAccrualFields(
   return { legacyHold: basis.hold, legacyBilledThrough: stopDay, legacyPaidStopAt: endOfLocalDay(stopDay, timezone) };
 }
 
-// A-01 — COBERTURA do horizonte por refDate: quantas ocorrências daquela data já estão cobertas por uma DAILY de
-// LÍQUIDO POSITIVO. DAILY zerada por estorno do SISTEMA não cobre (o período volta a ser devido); a DISPENSADA por pessoa
-// cobre o dia dela para sempre; líquido NEGATIVO é estado
-// financeiro impossível e falha fechado (não vira cobertura). O period_seq histórico NÃO entra nesta conta.
+// A-01 — Cobertura por refDate: a diária com líquido positivo ou dispensada por pessoa cobre o dia dela.
+// O desconto manual acima da diária também cobre o dia e mantém o líquido assinado na conta da quitação.
+// O estorno do sistema a zero reabre o período. Líquido negativo que não se explica pelo ajuste manual falha fechado.
+// O period_seq histórico não entra nesta conta.
 export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<string, number> {
   const coverage = new Map<string, number>();
   for (const line of lines) {
     if (line.kind !== "DAILY" || line.refDate === undefined) continue;
     const netCents = dailyNetCents(line.id, lines);
-    if (netCents < 0) {
+    if (netCents < 0 && netCents !== moneyToCents(line.totalAmount) + personAdjustmentCents(line, lines)) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_net_negative", "A daily charge has a negative net amount.");
     }
     if (netCents === 0 && !isWaivedDaily(line, lines)) continue; // WAIVED_COVERS_ITS_DAY
@@ -1053,26 +1053,24 @@ export class InMemoryChargeRepository implements ChargeRepository {
   async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
     const process = await this.impound.findProcessById(tenantId, processId);
     if (!process) return undefined;
-    const profile = this.profiles.get(`${tenantId}:${process.profileId}`) ?? {
-      scope: "PUBLIC_AGREEMENT" as ProfileScope,
-      model: "ROLLING_24H" as DailyModel,
-      cap: "SIX_MONTHS" as DailyCap,
-    };
-    const regime = this.captureRegime(`${tenantId}:${processId}`, profile);
+    const key = `${tenantId}:${processId}`;
+    const regime = process.regime
+      ? await this.readAccrualRegime(tenantId, process.profileId, process.regime)
+      : this.regimeByProcess.get(key) ?? this.captureRegime(key, await this.readAccrualRegime(tenantId, process.profileId));
     const branchId = process.yardId
       ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, process.yardId)
       : undefined;
     const entryYardId = this.impound.findEntryYardFromHistory?.(tenantId, processId);
-    const entryYard = entryYardId
-      ? await (await import("../yard/yard.service.js")).getMemoryYardRepositoryForTests().findYardById(tenantId, entryYardId)
+    const entryYard = entryYardId ?? process.yardId;
+    const yardAtEntry = entryYard
+      ? await (await import("../yard/yard.service.js")).getMemoryYardRepositoryForTests().findYardById(tenantId, entryYard)
       : undefined;
-    const entryBranchId = entryYardId
-      ? entryYard?.branchId || (await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, entryYardId)) || null
-      : branchId || null;
+    const branchAtEntry = entryYardId ? await getMemoryBranchRepositoryForTests().findYardBranchId(tenantId, entryYardId) : branchId;
+    const entryBranchId = yardAtEntry?.branchId || branchAtEntry || null;
     // Sem mapa do antigo semeado = processo comum (a MESMA regra do Prisma: decideLegacyChargeBasis).
     const conference = this.legacyConference.get(`${tenantId}:${processId}`);
     const legacyBasis = decideLegacyChargeBasis(conference?.legacyMapped || conference?.promotedFromArchive ? 1 : 0, conference?.latest ?? null, conference?.paidOn ?? null);
-    const timezone = this.timezones.get(`${tenantId}:${processId}`) ?? entryYard?.timezone ?? "America/Sao_Paulo";
+    const timezone = this.timezones.get(`${tenantId}:${processId}`) ?? (entryYardId ? yardAtEntry?.timezone : undefined) ?? "America/Sao_Paulo";
     return {
       tenantId,
       processId,
@@ -1098,8 +1096,47 @@ export class InMemoryChargeRepository implements ChargeRepository {
     };
   }
 
-  // B-O6R-12 — a memória guarda o regime na PRIMEIRA leitura, como o gatilho do banco faz na abertura.
-  // Divergência declarada: aqui não há gatilho, então o retrato nasce no 1º acúmulo, não no INSERT.
+  private async readAccrualRegime(tenantId: string, profileId: string, snapshot?: ProcessRegime): Promise<StoredProfile> {
+    const fixture = this.profiles.get(`${tenantId}:${profileId}`);
+    if (snapshot) {
+      const dailyServiceCatalogId = snapshot.dailyServiceCatalogId
+        ?? (fixture ? fixture.dailyServiceCatalogId : (await this.findLiveProfile(tenantId, profileId))?.dailyServiceCatalogId);
+      return {
+        scope: snapshot.scope,
+        model: snapshot.dailyModel,
+        cap: snapshot.dailyCap,
+        dailyServiceCatalogId,
+        dailyDateMidnightRule: snapshot.dailyDateMidnightRule,
+        dailyDateOvernightRule: snapshot.dailyDateOvernightRule,
+        dailyFreeAllowance: snapshot.dailyFreeAllowance === undefined ? null : Number(snapshot.dailyFreeAllowance),
+        dailyItemCap: snapshot.dailyQuantityCap === undefined ? null : Number(snapshot.dailyQuantityCap),
+      };
+    }
+    if (fixture) return fixture;
+    const profile = await this.findLiveProfile(tenantId, profileId);
+    if (!profile) return { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS" };
+    const { getMemoryServiceCatalogRepositoryForTests } = await import("../service-catalog/service-catalog.service.js");
+    const service = profile.dailyServiceCatalogId
+      ? await getMemoryServiceCatalogRepositoryForTests().findById(tenantId, profile.dailyServiceCatalogId)
+      : undefined;
+    return {
+      scope: profile.scope,
+      model: profile.dailyModel,
+      cap: profile.dailyCap,
+      dailyServiceCatalogId: profile.dailyServiceCatalogId,
+      dailyDateMidnightRule: profile.dailyDateMidnightRule,
+      dailyDateOvernightRule: profile.dailyDateOvernightRule,
+      dailyFreeAllowance: service?.freeAllowance,
+      dailyItemCap: service?.quantityCap,
+    };
+  }
+
+  private async findLiveProfile(tenantId: string, profileId: string) {
+    const { getMemoryJurisdictionRepositoryForTests } = await import("../jurisdiction/jurisdiction.service.js");
+    return getMemoryJurisdictionRepositoryForTests().findProfileById(tenantId, profileId);
+  }
+
+  // B-O6R-12 — quando o processo em memória não traz retrato, congela na primeira leitura.
   private captureRegime(key: string, profile: StoredProfile): StoredProfile {
     const captured = this.regimeByProcess.get(key);
     if (captured) return captured;

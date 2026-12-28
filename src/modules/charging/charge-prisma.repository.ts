@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Prisma, type ImpoundSettlementReversal, type PrismaClient } from "@prisma/client";
 
 import { PrismaOnlinePaymentStore } from "../impound-payments/impound-payment.online-store.prisma.js";
@@ -19,7 +20,7 @@ import { PrismaTariffRepository } from "../tariffs/tariff-prisma.repository.js";
 import { PrismaYardRepository } from "../yard/yard-prisma.repository.js";
 import { resolveTariff } from "../tariffs/tariff-resolution.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
-import { buildAccrualParams, computeDuePeriods, effectiveAsOf, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
+import { buildAccrualParams, computeDuePeriods, effectiveAsOf, summarizeAccrual, type AccrualSuspension, type DuePeriod } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { assertChargeProcessInScopeInTx } from "./charge.process-access.js";
@@ -66,6 +67,7 @@ import {
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type CreateRemovalChargeInput,
+  type DueDailyChargeInput,
   type EntryCompositionReceipt,
   type InsertManualSettlementInput,
   type ListChargesInput,
@@ -98,6 +100,67 @@ import {
 } from "./charge.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+function dailyChargeData(input: AccrueDailyChargeInput, periodSeq: number): Prisma.ProcessChargeCreateManyInput {
+  return {
+    tenant_id: input.tenantId,
+    process_id: input.processId,
+    kind: "DAILY",
+    period_seq: periodSeq,
+    ref_date: refDateToDb(input.refDate),
+    quantity: "1.00",
+    unit_amount: input.unitAmount,
+    total_amount: input.unitAmount,
+    currency: input.currency,
+    tariff_id: input.tariffId ?? null,
+    service_catalog_id: input.serviceCatalogId ?? null,
+    billing_mode: "DAILY",
+    created_by: input.actorId ?? null,
+    updated_by: input.actorId ?? null,
+  };
+}
+
+function dailyNotDueUnderLockError(): ChargeError {
+  return new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
+}
+
+function assertDueDailyPeriod(periods: readonly DuePeriod[], duePeriodSeq: number, refDate: string, occurrence: number): void {
+  const due = periods[duePeriodSeq - 1];
+  const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
+  if (due?.refDate !== refDate || occurrenceUnderLock !== occurrence) throw dailyNotDueUnderLockError();
+}
+
+type ChargeEventDraft = {
+  readonly type: CustodyEventType;
+  readonly payload: CanonicalValue;
+  readonly occurredAt: Date;
+  readonly actorId?: string;
+};
+
+function chargeEventData(tenantId: string, processId: string, seq: number, prevHash: string, draft: ChargeEventDraft) {
+  return {
+    tenant_id: tenantId,
+    process_id: processId,
+    seq,
+    type: draft.type,
+    payload: draft.payload as Prisma.InputJsonValue,
+    occurred_at: draft.occurredAt,
+    actor_id: draft.actorId ?? null,
+    prev_hash: prevHash,
+    hash: computeEventHash({ ...draft, actorId: draft.actorId ?? null, prevHash, seq }),
+  };
+}
+
+function chargeEventAuditData(event: ReturnType<typeof chargeEventData> & { id: string }): Prisma.AuditLogCreateManyInput {
+  return {
+    tenant_id: event.tenant_id,
+    actor_user_id: event.actor_id,
+    action: "impound.custody_event.appended",
+    entity: "custody_event",
+    entity_id: event.id,
+    metadata: { processId: event.process_id, seq: event.seq, hash: event.hash },
+  };
+}
 
 type TakenRunRow = {
   readonly id: string;
@@ -812,24 +875,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     const lines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
     const unitCents = moneyToCents(input.unitAmount);
     const carriedCents = carriedDayAdjustmentCents(lines, input.refDate, unitCents); // ADJUSTMENT_FOLLOWS_DAY
-    const chargeRow = await this.client.processCharge.create({
-      data: {
-        tenant_id: input.tenantId,
-        process_id: input.processId,
-        kind: "DAILY",
-        period_seq: periodSeq,
-        ref_date: refDateToDb(input.refDate),
-        quantity: "1.00",
-        unit_amount: input.unitAmount,
-        total_amount: input.unitAmount, // quantity=1 ⇒ total = unit
-        currency: input.currency,
-        tariff_id: input.tariffId ?? null,
-        service_catalog_id: input.serviceCatalogId ?? null,
-        billing_mode: "DAILY",
-        created_by: input.actorId ?? null,
-        updated_by: input.actorId ?? null,
-      },
-    });
+    const chargeRow = await this.client.processCharge.create({ data: dailyChargeData(input, periodSeq) });
     const charge = mapCharge(chargeRow);
     await this.appendChargeEventTx(input.tenantId, input.processId, locked, {
       type: "CHARGE_ACCRUAL",
@@ -853,6 +899,59 @@ export class PrismaChargeRepository implements ChargeRepository {
       });
     }
     return { created: true, charge };
+  }
+
+  // Só para a unidade de quitação. As leituras, os lançamentos e a cadeia ficam na transação do ato.
+  async accrueDailyChargesInTransaction(days: readonly DueDailyChargeInput[]): Promise<number> {
+    const first = days[0];
+    if (!first) return 0;
+    const { tenantId, processId, occurredAt, actorId, excludedDailyIds } = first;
+    const head = await this.lockProcess(tenantId, processId);
+    if (!head) throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    if (head.status === "CANCELLED") return 0;
+    const ctx = await this.loadAccrualContext(tenantId, processId);
+    if (!ctx?.enteredAt) throw dailyNotDueUnderLockError();
+    if (ctx.legacyHold) throw legacyHoldUnderLockError();
+    const periods = computeDuePeriods(buildAccrualParams(ctx, effectiveAsOf(ctx.frozenAt, occurredAt)));
+    const lines = [...await this.listCharges({ tenantId, processId })];
+    let periodSeq = lines.reduce((max, line) => line.kind === "DAILY" ? Math.max(max, line.periodSeq ?? 0) : max, 0);
+    const dailies: Prisma.ProcessChargeCreateManyInput[] = [];
+    const adjustments: Prisma.ProcessChargeCreateManyInput[] = [];
+    const booked: ProcessCharge[] = [];
+    for (const day of days) {
+      assertDueDailyPeriod(periods, day.duePeriodSeq, day.refDate, day.refDateOccurrence);
+      if (!dailyUncoveredPeriodSeqs(lines, periods, excludedDailyIds).has(day.duePeriodSeq)) continue;
+      const carriedCents = carriedDayAdjustmentCents(lines, day.refDate, moneyToCents(day.unitAmount));
+      const daily: ProcessCharge = {
+        id: randomUUID(), tenantId, processId, kind: "DAILY", periodSeq: ++periodSeq, refDate: day.refDate,
+        quantity: "1.00", unitAmount: day.unitAmount, totalAmount: day.unitAmount, currency: day.currency,
+        createdAt: occurredAt, updatedAt: occurredAt,
+      };
+      dailies.push({ id: daily.id, ...dailyChargeData(day, periodSeq) });
+      booked.push(daily);
+      lines.push(daily);
+      if (carriedCents === 0) continue;
+      const adjustment: ProcessCharge = {
+        id: randomUUID(), tenantId, processId, kind: "ADJUSTMENT",
+        description: carriedAdjustmentDescription(day.refDate), adjustmentOfChargeId: daily.id,
+        quantity: "1.00", unitAmount: centsToMoney(Math.abs(carriedCents)), totalAmount: centsToMoney(carriedCents),
+        currency: day.currency, createdAt: occurredAt, updatedAt: occurredAt,
+      };
+      adjustments.push({
+        id: adjustment.id, tenant_id: tenantId, process_id: processId, kind: adjustment.kind,
+        description: adjustment.description, adjustment_of_charge_id: daily.id, quantity: adjustment.quantity,
+        unit_amount: adjustment.unitAmount, total_amount: adjustment.totalAmount, currency: adjustment.currency,
+        created_by: actorId ?? null, updated_by: actorId ?? null,
+      });
+      booked.push(adjustment);
+      lines.push(adjustment);
+    }
+    if (dailies.length === 0) return 0;
+    if (adjustments.length > 0) await assertFiscalRitoInTx(this.client, tenantId, processId);
+    await this.client.processCharge.createMany({ data: dailies });
+    if (adjustments.length > 0) await this.client.processCharge.createMany({ data: adjustments });
+    await this.appendBookedChargesTx(tenantId, processId, head, booked, occurredAt, actorId);
+    return dailies.length;
   }
 
   // Via histórica (chamada direta ao repo): sob o lock do processo, re-checa a existência da diária (period_seq).
@@ -890,16 +989,12 @@ export class PrismaChargeRepository implements ChargeRepository {
   ): Promise<number | undefined> {
     const lockedCtx = await this.loadAccrualContext(tenantId, processId);
     if (!lockedCtx?.enteredAt) {
-      throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
+      throw dailyNotDueUnderLockError();
     }
     if (lockedCtx.legacyHold) throw legacyHoldUnderLockError(); // LEGACY_HOLD_LOCK
     const lockedAsOf = effectiveAsOf(lockedCtx.frozenAt, occurredAt);
     const periods = computeDuePeriods(buildAccrualParams(lockedCtx, lockedAsOf));
-    const due = periods[duePeriodSeq - 1];
-    const occurrenceUnderLock = periods.slice(0, duePeriodSeq).filter((period) => period.refDate === refDate).length;
-    if (!due || due.refDate !== refDate || occurrenceUnderLock !== refDateOccurrence) {
-      throw new ChargeError(409, "CHARGE_CONFLICT", "daily_not_due_under_lock", "The daily charge is not due under the process lock (auction period open).");
-    }
+    assertDueDailyPeriod(periods, duePeriodSeq, refDate, refDateOccurrence);
     const lines = await this.listCharges({ tenantId, processId });
     if (!dailyUncoveredPeriodSeqs(lines, periods, excludedDailyIds).has(duePeriodSeq)) return undefined;
     return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
@@ -1180,45 +1275,38 @@ export class PrismaChargeRepository implements ChargeRepository {
     tenantId: string,
     processId: string,
     head: LockedProcessRow,
-    draft: { readonly type: CustodyEventType; readonly payload: CanonicalValue; readonly occurredAt: Date; readonly actorId?: string },
+    draft: ChargeEventDraft,
   ): Promise<void> {
     const seq = head.custody_seq_head + 1;
     const prevHash = head.custody_hash_head ?? genesisHash(tenantId, processId);
-    const hash = computeEventHash({
-      prevHash,
-      seq,
-      type: draft.type,
-      payload: draft.payload,
-      occurredAt: draft.occurredAt,
-      actorId: draft.actorId ?? null,
-    });
-    const eventRow = await this.client.custodyEvent.create({
-      data: {
-        tenant_id: tenantId,
-        process_id: processId,
-        seq,
-        type: draft.type,
-        payload: draft.payload as Prisma.InputJsonValue,
-        occurred_at: draft.occurredAt,
-        actor_id: draft.actorId ?? null,
-        prev_hash: prevHash,
-        hash,
-      },
-    });
+    const data = chargeEventData(tenantId, processId, seq, prevHash, draft);
+    const eventRow = await this.client.custodyEvent.create({ data });
     await this.client.impoundProcess.update({
       where: { id: processId },
-      data: { custody_seq_head: seq, custody_hash_head: hash },
+      data: { custody_seq_head: seq, custody_hash_head: data.hash },
     });
-    await this.client.auditLog.create({
-      data: {
-        tenant_id: tenantId,
-        actor_user_id: draft.actorId ?? null,
-        action: "impound.custody_event.appended",
-        entity: "custody_event",
-        entity_id: eventRow.id,
-        metadata: { processId, seq, hash },
-      },
+    await this.client.auditLog.create({ data: chargeEventAuditData({ ...data, id: eventRow.id }) });
+  }
+
+  private async appendBookedChargesTx(
+    tenantId: string, processId: string, head: LockedProcessRow, charges: readonly ProcessCharge[],
+    occurredAt: Date, actorId?: string,
+  ): Promise<void> {
+    let seq = head.custody_seq_head;
+    let prevHash = head.custody_hash_head ?? genesisHash(tenantId, processId);
+    const events = charges.map((charge) => {
+      const event = chargeEventData(tenantId, processId, ++seq, prevHash, {
+        type: chargeEventType(charge.kind), payload: buildChargeEventPayload(charge), occurredAt, actorId,
+      });
+      prevHash = event.hash;
+      return { id: randomUUID(), ...event };
     });
+    await this.client.custodyEvent.createMany({ data: events });
+    await this.client.impoundProcess.update({
+      where: { id: processId },
+      data: { custody_seq_head: seq, custody_hash_head: prevHash },
+    });
+    await this.client.auditLog.createMany({ data: events.map(chargeEventAuditData) });
   }
 }
 
@@ -1747,7 +1835,7 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
         undoReleasedInYard: (input) => charges.undoReleasedInYard(input),
         postDueDailies: async (tenant, processId, now, actorId) => {
           const { closeDailiesInReleaseTransaction } = await import("./charge.accrual.service.js");
-          return closeDailiesInReleaseTransaction({ tenantId: tenant, processId, occurredAt: now, actorId }, tx);
+          return closeDailiesInReleaseTransaction({ tenantId: tenant, processId, occurredAt: now, actorId }, tx, undefined, true);
         },
         resetDebtsSettledRequirement: (tenant, processId) => charges.resetDebtsSettledRequirement(tenant, processId),
         // B-FECHA-BALCAO-QUITACAO-TELA (C1c) — só leitura, sem travar o caixa: quem recebe em dinheiro trava e confere de novo.

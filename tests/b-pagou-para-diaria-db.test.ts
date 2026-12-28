@@ -111,7 +111,7 @@ if (!connectionString) {
     await exec(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account, tenantId);
     const catalog = await one(`INSERT INTO service_catalog (tenant_id, name) VALUES ($1::uuid, 'Diária') RETURNING id`, tenantId);
     const table = await one(`INSERT INTO price_tables (tenant_id, name, status) VALUES ($1::uuid, 'Tabela', 'published') RETURNING id`, tenantId);
-    await exec(`INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 50, 'test')`, tenantId, table, catalog);
+    await exec(`INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin, billing_mode) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 50, 'test', 'DAILY')`, tenantId, table, catalog);
     const profile = await one(
       `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, daily_service_catalog_id) VALUES ($1::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS', $2::uuid) RETURNING id`,
       tenantId, catalog);

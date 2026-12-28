@@ -1,3 +1,4 @@
+import { seedDbDailyPricing } from "./helpers/daily-pricing.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -346,6 +347,7 @@ if (!connectionString) {
     // Entrada às 23:30 em São Paulo (02:30Z); 1 h depois, ROLLING_24H não deve nada e CALENDAR deveria 2 datas.
     const entrada = new Date("2024-05-01T02:30:00.000Z");
     const c = await semear("mod");
+    await apontar(c, await seedDbDailyPricing(admin, c.tenantId));
     const processId = await abrir(c, entrada);
     await editar(c, { daily_model: "CALENDAR" });
     const cobranca = new ChargeService(new RlsPrismaChargeRepository(admin), resolverQueAnota().resolver);
@@ -368,6 +370,7 @@ if (!connectionString) {
 
   test("B-O6R-12 C20: liberação iniciada depois da edição usa os requisitos da abertura", async () => {
     const c = await semear("lib");
+    await apontar(c, await seedDbDailyPricing(admin, c.tenantId));
     const processId = await abrir(c, new Date(Date.now() - 12 * 60 * 60 * 1000));
     await editar(c, {
       release_requirements: [
@@ -394,6 +397,7 @@ if (!connectionString) {
 
   test("B-O6R-12 C20b: trocar o escopo do perfil não tira o processo do rito de notificação", async () => {
     const c = await semear("not");
+    await apontar(c, await seedDbDailyPricing(admin, c.tenantId));
     const processId = await abrir(c, new Date(Date.now() - 2 * MS_PER_DAY));
     await editar(c, { scope: "PRIVATE_CONTRACT", owner_notif_days: 20 });
     const repo = new PrismaNotificationRepository(admin);
@@ -404,6 +408,7 @@ if (!connectionString) {
 
   test("B-O6R-12 C20c: o gate de leilão usa o prazo da abertura (60), não o editado (90)", async () => {
     const c = await semear("lei");
+    await apontar(c, await seedDbDailyPricing(admin, c.tenantId));
     const processId = await abrir(c, new Date(Date.now() - 2 * MS_PER_DAY));
     await editar(c, { auction_eligible_day: 90 });
     const { createPrismaAuctionPorts } = await import("../src/modules/auction/auction-prisma.repository.js");
@@ -416,6 +421,7 @@ if (!connectionString) {
     const agora = new Date();
     const entrada = new Date(agora.getTime() - 20 * MS_PER_DAY);
     const c = await semear("pai");
+    await apontar(c, await seedDbDailyPricing(admin, c.tenantId));
     const processId = await abrir(c, entrada);
     await editar(c, { owner_notif_days: 15 });
     const resumo = await new PrismaPatiosDashboardRepository(admin).getSummary({ tenantId: c.tenantId, now: agora });
@@ -571,6 +577,7 @@ if (!connectionString) {
       ),
     );
     const c = await semear("aud", { notes: "nota interna antes" }, ["patios"]);
+    await apontar(c, await seedDbDailyPricing(admin, c.tenantId));
     const papel = await admin.role.create({ data: { tenant_id: c.tenantId, key: "manager", name: `Gestão ${randomUUID().slice(0, 6)}`, scope: "tenant" } });
     for (const key of ["jurisdiction:read", "jurisdiction:update"]) {
       const permissao = await admin.permission.upsert({ where: { key }, update: {}, create: { key, description: `Permissão ${key}` } });

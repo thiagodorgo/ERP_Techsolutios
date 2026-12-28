@@ -10,6 +10,7 @@ import {
   getMemoryBranchRepositoryForTests,
   resetBranchRuntimeForTests,
 } from "../src/modules/branches/branch.service.js";
+import { getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
 import type { UserAccessScopeReader } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import {
   ImpoundService,
@@ -239,7 +240,13 @@ test("B-LEG-M12-12: HTTP POST /impound-processes recusa sem fabricante e avisa a
     assert.equal(erro.error.field, "vehicleBrand");
     assert.match(erro.error.message, /vehicleBrand/);
 
-    const completo = await fetch(base, { method: "POST", headers, body: JSON.stringify(minimumEntry({ vehicle_type_id: memoryVehicleTypeId(headers["x-tenant-id"]) })) });
+    const profileId = randomUUID();
+    getMemoryChargeRepositoryForTests().setProfileForTests(headers["x-tenant-id"], profileId, {
+      scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId: randomUUID(),
+    });
+    const completo = await fetch(base, { method: "POST", headers, body: JSON.stringify(minimumEntry({
+      profile_id: profileId, vehicle_type_id: memoryVehicleTypeId(headers["x-tenant-id"]),
+    })) });
     assert.equal(completo.status, 201);
     const criado = (await completo.json()) as { data: { warnings: { code: string }[]; branchId: string | null } };
     assert.deepEqual(criado.data.warnings, [{

@@ -180,7 +180,7 @@ async function seedChargingForStart(tenantId: string, profileId: string, process
     priceTableId: priceTable.id,
     serviceCatalogId: dailyServiceCatalogId,
     name: "Diária",
-    unitPrice: 40,
+    billingMode: "DAILY", unitPrice: 40,
     currency: "BRL",
     origin: "test",
     status: "active",

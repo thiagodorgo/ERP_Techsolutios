@@ -97,7 +97,7 @@ if (!connectionString) {
     const service = await client.serviceCatalog.create({ data: { tenant_id: ctx.tenantId, name: `Diária ${randomUUID().slice(0, 6)}` } });
     await client.$executeRawUnsafe("UPDATE jurisdiction_profiles SET daily_service_catalog_id = $1::uuid WHERE tenant_id = $2::uuid AND id = $3::uuid", service.id, ctx.tenantId, ctx.profileId);
     const table = await client.priceTable.create({ data: { tenant_id: ctx.tenantId, name: `Tabela ${randomUUID().slice(0, 6)}`, currency: "BRL", status: "published", is_active: true } });
-    await client.tariff.create({ data: { tenant_id: ctx.tenantId, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+    await client.tariff.create({ data: { tenant_id: ctx.tenantId, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", billing_mode: "DAILY", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
   }
 
   async function removeDailyService(ctx: Ctx): Promise<void> {
@@ -1809,10 +1809,41 @@ ${thaw.out}`;
     const charge = await createDefaultChargeService();
     const withdrawAt = new Date(ctx.enteredAt.getTime() + 90 * MS_PER_DAY);
     await charge.accrueProcess(ctx.tenantId, ctx.processId, withdrawAt, ctx.userId);
-    await quitFullDb(charge, ctx, actor(ctx), "quitado no balcão");
+    // A quitação no balcão lança o atraso. Prepare o livro quitado no dia 90 para testar a retirada manual.
+    await stampSettledDb(ctx);
     await auctionRepo.withdrawSettledAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_ELIGIBLE", actorId: ctx.userId, occurredAt: withdrawAt });
     await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     assert.deepEqual({ diarias: await count(ctx, "DAILY"), periodos: (await suspensionsOfDb(ctx)).length }, { diarias: 92, periodos: 0 });
+  });
+
+  test("N5 · retirada manual após pagamento no balcão recusa diárias atrasadas sem gravar", async () => {
+    const ctx = await seed("S8c", { status: "AUCTION_ELIGIBLE", enteredAt: ago(3), removal: false });
+    const { tenantId, processId } = ctx;
+    const charge = await createDefaultChargeService();
+    const firstDay = new Date(ctx.enteredAt.getTime() + MS_PER_DAY);
+    assert.equal((await charge.accrueProcess(tenantId, processId, firstDay, ctx.userId)).accrued, 1);
+    const paid = await quitFullDb(charge, ctx, actor(ctx), "pagamento no balcão");
+    assert.equal(paid.kind, "settlement");
+    assert.equal(paid.receipt.amount, "40.00");
+
+    const scoped = { tenant_id: tenantId, process_id: processId };
+    const snapshot = () => withTenantRls(client, tenantId, async (tx) => ({
+      process: await tx.impoundProcess.findFirstOrThrow({ where: { tenant_id: tenantId, id: processId } }),
+      lines: await tx.processCharge.findMany({ where: scoped, orderBy: { id: "asc" } }),
+      settlements: await tx.impoundManualSettlement.findMany({ where: scoped, orderBy: { id: "asc" } }),
+      events: await tx.custodyEvent.findMany({ where: scoped, orderBy: { seq: "asc" } }),
+      suspensions: await tx.impoundDailySuspension.findMany({ where: scoped, orderBy: { id: "asc" } }),
+      lots: await tx.auctionLot.findMany({ where: scoped, orderBy: { id: "asc" } }),
+      audit: await tx.auditLog.count({ where: { tenant_id: tenantId } }),
+    }));
+    const before = await snapshot();
+    assert.equal(before.process.status, "AUCTION_ELIGIBLE");
+    assert.deepEqual(before.lines.filter((line) => line.kind === "DAILY" && line.settled_at === null)
+      .map((line) => line.total_amount.toFixed(2)), ["40.00", "40.00"]);
+    await assert.rejects(auctionRepo.withdrawSettledAtomic({
+      tenantId, processId, expectedFrom: "AUCTION_ELIGIBLE", actorId: ctx.userId, occurredAt: new Date(),
+    }), { statusCode: 409, code: "AUCTION_GUARD_FAILED", reason: "auction_withdraw_not_settled" });
+    assert.deepEqual(await snapshot(), before);
   });
 
   test("S9 · (E11.1-E) 184 diárias com 182 pagas: motor dá 180; estorno só das 183 e 184; extrato acusa 4 acima do teto; script lista 1 processo, 2 pagas, 80.00", async () => {

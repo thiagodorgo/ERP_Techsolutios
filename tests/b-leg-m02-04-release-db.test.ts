@@ -135,7 +135,7 @@ async function seedRelease(admin: any, exitStatus?: string, reopened = false, ac
     const service = await admin.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Diária ${suffix}` } });
     dailyServiceCatalogId = service.id;
     const table = await admin.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela ${suffix}`, currency: "BRL", status: "published", is_active: true } });
-    await admin.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+    await admin.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", billing_mode: "DAILY", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
   }
   const enteredAt = new Date(Date.now() - (accrualDue ? 3 * 86_400_000 : withDailyClosing ? 26 * 3_600_000 : 0));
   const frozenAt = new Date();

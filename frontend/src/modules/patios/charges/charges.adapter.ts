@@ -207,6 +207,7 @@ export function adaptStatement(response: unknown): ChargeStatementView | null {
     projectedTotal: projectedTotal ?? null,
     projectedBalance: projectedBalance ?? null,
     projectionBlocked: readString(record, ["projectionBlocked"]) ?? null,
+    projectionBlockedBy: readString(record, ["projectionBlockedBy"]) ?? null,
     cap: adaptCap(readRecord(record.cap)),
     asOf: readString(record, ["asOf", "as_of"]) ?? new Date().toISOString(),
     reconciliationPending: readBoolean(record, ["reconciliationPending", "reconciliation_pending"]) ?? false,

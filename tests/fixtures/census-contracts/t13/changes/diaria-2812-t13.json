@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "diaria-2812-t13",
+  "reason": "Registra as leituras em lote do catálogo de preços para o serviço de diária do perfil.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tariffs/daily-coverage.ts\t-.loadDailyPricing\ttx.branch\tbranch.findMany\tbranches\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 28/12, §8 do plano v2. Leitura com tenant_id explícito no executor de withTenantRls, para avaliar vigência, modalidade, serviço e cobertura do perfil."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tariffs/daily-coverage.ts\t-.loadDailyPricing\ttx.priceTable\tpriceTable.findMany\tprice_tables\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 28/12, §8 do plano v2. Leitura com tenant_id explícito no executor de withTenantRls, para avaliar vigência, modalidade, serviço e cobertura do perfil."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tariffs/daily-coverage.ts\t-.loadDailyPricing\ttx.serviceCatalog\tserviceCatalog.findMany\tservice_catalog\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 28/12, §8 do plano v2. Leitura com tenant_id explícito no executor de withTenantRls, para avaliar vigência, modalidade, serviço e cobertura do perfil."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tariffs/daily-coverage.ts\t-.loadDailyPricing\ttx.tariff\ttariff.findMany\ttariffs\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 28/12, §8 do plano v2. Leitura com tenant_id explícito no executor de withTenantRls, para avaliar vigência, modalidade, serviço e cobertura do perfil."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tariffs/daily-coverage.ts\t-.loadDailyPricing\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Autorização do orquestrador em 28/12, §8 do plano v2. Leitura com tenant_id explícito no executor de withTenantRls, para avaliar vigência, modalidade, serviço e cobertura do perfil."
+    }
+  ],
+  "verifiedReads": [
+    {
+      "file": "src/modules/service-catalog/service-catalog-prisma.repository.ts",
+      "method": "PrismaServiceCatalogRepository.update",
+      "receiver": "this.client",
+      "operation": "RAW-SQL($queryRaw)",
+      "table": "jurisdiction_profile_yards",
+      "classification": "INJETADO",
+      "reason": "Leitura autorizada no conserto da junta de 28/12 para identificar os pátios dos perfis dependentes. A consulta usa tenant_id e profile_id no executor do callback de withTenantRls. O gerador --all mostra a leitura fora do inventário de chaves suspeitas."
+    }
+  ]
+}

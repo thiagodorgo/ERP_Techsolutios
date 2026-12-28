@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-diaria-servico-perfil-db.test.ts",
+  "destination": "postgres",
+  "reason": "Compara memória e Prisma, scopes de organização, admissão e desativação concorrentes, entradas manual e por OS e fechamento das diárias."
+}
