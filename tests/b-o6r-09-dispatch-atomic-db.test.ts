@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
-import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { createEphemeralRole, withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 import { garantirPatioDaOs } from "./helpers/work-order-yard.js";
 import {
   assertApplicationNamePropagated,
@@ -216,7 +216,7 @@ if (!baseConnection) {
       const chave = `b-o6r-09-janela-c-${randomUUID()}`;
       const idempotencyKey = `b-o6r-09-${randomUUID()}`;
       const sequencia = `b_o6r_09_seq_${randomUUID().replace(/-/g, "")}`;
-      await c.admin.$executeRawUnsafe(`CREATE SEQUENCE ${sequencia}`);
+      await withRoleCatalogLock(c.admin, (tx) => tx.$executeRawUnsafe(`CREATE SEQUENCE ${sequencia}`));
       try {
         // A 1ª fica presa DENTRO da transação-mãe (no evento de criação, depois de a chave entrar no índice); a atribuição
         // dela recusa só na 1ª vez (`nextval` = 1 não volta no rollback). A 2ª, com a mesma chave, espera no índice único.
@@ -243,7 +243,7 @@ if (!baseConnection) {
         );
         assert.equal((await c.atribuicoes(os)).length, 1);
       } finally {
-        await c.admin.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${sequencia}`);
+        await withRoleCatalogLock(c.admin, (tx) => tx.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${sequencia}`));
       }
       const [{ n }] = await c.sql("SELECT count(*)::int AS n FROM pg_class WHERE relname = $1", [sequencia]);
       assert.equal(n, 0, "a sequência sobrou no catálogo");
