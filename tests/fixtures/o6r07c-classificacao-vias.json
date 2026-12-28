@@ -29,7 +29,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 194
+  "n": 195
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -3199,6 +3199,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/legacy-import/run": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/letter-cadastros/auctioneers": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3893,7 +3897,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 104
+  "n": 105
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
