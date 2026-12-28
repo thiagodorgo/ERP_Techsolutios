@@ -1,5 +1,6 @@
 import { MapPin } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import { Card } from "../../../../components/ui";
 import { formatDateTime } from "../processes.adapter";
@@ -18,11 +19,13 @@ export function ProcessIdentityCard({
   yardName,
   currentSpot,
   vehicleTypeName,
+  canOpenServiceOrder = false,
 }: {
   readonly process: ProcessDetail;
   readonly yardName: string | null;
   readonly currentSpot: { readonly code: string } | null;
   readonly vehicleTypeName?: string | null;
+  readonly canOpenServiceOrder?: boolean;
 }) {
   return (
     <>
@@ -36,6 +39,10 @@ export function ProcessIdentityCard({
           <Info label="RENAVAM" value={process.vehicleRenavam ?? "—"} />
           <Info label="Tipo de veículo" value={vehicleTypeName ?? "—"} />
           <Info label="Documento de remoção" value={process.removalDocumentNumber ?? "—"} />
+          <Info
+            label="Ordem de serviço"
+            value={!process.serviceOrderId ? "Sem OS vinculada" : canOpenServiceOrder ? <Link to={`/work-orders/${encodeURIComponent(process.serviceOrderId)}`} className="pat-link">Abrir a OS vinculada</Link> : "OS vinculada"}
+          />
           {process.sealNumber ? <Info label="Lacre" value={process.sealNumber} /> : null}
           {process.engineNumber ? <Info label="Nº do motor" value={process.engineNumber} /> : null}
           <Info label="Motorista" value={process.driverName ?? "—"} />
@@ -83,7 +90,7 @@ export function ProcessIdentityCard({
   );
 }
 
-function Info({ label, value }: { readonly label: string; readonly value: string }) {
+function Info({ label, value }: { readonly label: string; readonly value: ReactNode }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <span style={labelStyle}>{label}</span>
