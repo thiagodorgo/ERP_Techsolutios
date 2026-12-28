@@ -76,7 +76,16 @@ export function createAuctionRouter(
   const sendLot = requirePermission(AUCTION_PERMISSIONS.sendLot);
   const internalConduct = (_request: Request, response: Response, next: NextFunction) => {
     if (env.AUCTION_INTERNAL_CONDUCT_ENABLED) return next();
-    response.status(409).json({ error: { code: "AUCTION_GUARD_FAILED", reason: "auction_conduct_external", message: "A condução do leilão é externa." } });
+    sendResult(response, {
+      status: 409,
+      body: {
+        error: {
+          code: "AUCTION_GUARD_FAILED",
+          reason: "auction_conduct_external",
+          message: "A condução do leilão é externa.",
+        },
+      },
+    });
   };
   // A relação aplica reports:money:read na própria projeção e preserva sold_amount: null sem a chave.
   router.get("/auction-pickups", legacyEventScreen, eventRead, handleAsyncRoute(async (request, response) => {
