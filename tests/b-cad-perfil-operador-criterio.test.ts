@@ -48,7 +48,11 @@ function request(method: string, path: string, body: Record<string, unknown>) {
 for (const field of ["user_id", "full_name", "phone"] as const) {
   test(`F13 POST sem ${field} retorna 422 e não grava perfil`, async () => {
     const userId = randomUUID();
-    const response = await request("POST", route, { user_id: userId, ...fields, [field]: undefined });
+    const response = await request("POST", route, {
+      user_id: field === "user_id" ? undefined : userId,
+      full_name: field === "full_name" ? undefined : fields.full_name,
+      phone: field === "phone" ? undefined : fields.phone,
+    });
     const body = await response.json();
     assert.equal(response.status, 422, JSON.stringify(body));
     assert.equal(body.error.code, "creation_requirement_missing");
