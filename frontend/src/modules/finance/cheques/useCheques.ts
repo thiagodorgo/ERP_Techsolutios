@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { createLatestRequestGate } from "../../../hooks/latestRequestGate";
 import { useFinanceApiContext } from "../accounts/useFinancialAccounts";
 import { listCheques } from "./cheques.service";
 import { CHEQUE_STATUSES, type Cheque, type ChequeDirection, type ChequeFilters, type ChequeStatus, type ChequesData } from "./cheques.types";
@@ -64,14 +65,19 @@ export function useCheques(filter: ChequeListFilter, page: { readonly offset: nu
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const hasGood = useRef(false);
+  // B-GRV-TELA-TROCA-DE-REGISTRO (F2, CA-09): só a leitura mais nova vale. A resposta atrasada de um filtro anterior não
+  // altera lista, erro, data, aviso de desatualização nem carregamento; perder o contexto invalida o que está em voo.
+  const listGate = useRef(createLatestRequestGate()).current;
   const key = JSON.stringify({ filter, page });
 
   const refresh = useCallback(
     async (background = false) => {
       if (!ready || !options.enabled) {
+        listGate.invalidate();
         setLoading(false);
         return;
       }
+      const ticket = listGate.begin();
       if (!background) setLoading(true);
       const { filter: f, page: p } = JSON.parse(key) as { filter: ChequeListFilter; page: { offset: number; limit: number } };
       let next: Loaded | null = null;
@@ -97,6 +103,7 @@ export function useCheques(filter: ChequeListFilter, page: { readonly offset: nu
         if (result.source === "fallback") failedWith = result;
         else next = { items: byLink(result.items, f.link), total: result.pagination.total, pendingTotals: null, complete: true };
       }
+      if (!listGate.isLatest(ticket)) return;
       if (next) {
         setData(next);
         setFailure(null);
@@ -110,7 +117,7 @@ export function useCheques(filter: ChequeListFilter, page: { readonly offset: nu
       }
       setLoading(false);
     },
-    [context, ready, options.enabled, key],
+    [context, listGate, ready, options.enabled, key],
   );
 
   useEffect(() => {
@@ -149,17 +156,23 @@ export function useChequeCounts(direction: ChequeDirection | null, accountId: st
   const [stale, setStale] = useState(false);
   const scope = `${direction ?? ""}|${accountId ?? ""}`;
   const loadedScope = useRef<string | null>(null);
+  // B-GRV-TELA-TROCA-DE-REGISTRO (F2, CA-09): uma senha de leitura por hook — a contagem atrasada do recorte anterior
+  // não substitui a do recorte atual nem liga o aviso de desatualização; perder o contexto invalida o que está em voo.
+  const countsGate = useRef(createLatestRequestGate()).current;
   const refresh = useCallback(async () => {
     if (!ready || !options.enabled) {
+      countsGate.invalidate();
       setLoading(false);
       return;
     }
+    const ticket = countsGate.begin();
     if (loadedScope.current !== scope) setLoading(true);
     const results = await Promise.all(
       CHEQUE_STATUSES.map((status) =>
         listCheques(context, { status, limit: 1, ...(direction ? { direction } : {}), ...(accountId ? { accountId } : {}) }),
       ),
     );
+    if (!countsGate.isLatest(ticket)) return;
     const sameScope = loadedScope.current === scope;
     setCounts((current) =>
       Object.fromEntries(
@@ -169,7 +182,7 @@ export function useChequeCounts(direction: ChequeDirection | null, accountId: st
     setStale(sameScope && results.some((result) => result.source === "fallback"));
     loadedScope.current = scope;
     setLoading(false);
-  }, [context, ready, options.enabled, direction, accountId, scope]);
+  }, [context, countsGate, ready, options.enabled, direction, accountId, scope]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -184,8 +197,15 @@ export function useChequeAccountCounts(accountIds: readonly string[], options: {
   const [counts, setCounts] = useState<AccountPendingCounts>({});
   const idsKey = accountIds.join(",");
   const ids = useMemo(() => (idsKey ? idsKey.split(",") : []), [idsKey]);
+  // B-GRV-TELA-TROCA-DE-REGISTRO (F2, CA-09): os pendentes por conta seguem a mesma guarda — a resposta do conjunto de
+  // contas anterior não substitui a do atual; perder o contexto (ou a lista de contas) invalida o que está em voo.
+  const accountsGate = useRef(createLatestRequestGate()).current;
   const refresh = useCallback(async () => {
-    if (!ready || !options.enabled || ids.length === 0) return;
+    if (!ready || !options.enabled || ids.length === 0) {
+      accountsGate.invalidate();
+      return;
+    }
+    const ticket = accountsGate.begin();
     const pairs = await Promise.all(
       ids.map(async (accountId) => {
         const [registered, deposited] = await Promise.all([
@@ -201,8 +221,9 @@ export function useChequeAccountCounts(accountIds: readonly string[], options: {
         ] as const;
       }),
     );
+    if (!accountsGate.isLatest(ticket)) return;
     setCounts(Object.fromEntries(pairs));
-  }, [context, ready, options.enabled, ids]);
+  }, [context, accountsGate, ready, options.enabled, ids]);
   useEffect(() => {
     void refresh();
   }, [refresh]);

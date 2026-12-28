@@ -215,7 +215,9 @@ export function ChequesPage() {
 
       {form ? (
         <Modal title={form.cheque ? "Editar cheque" : "Registrar cheque"} size="lg" open onClose={() => setForm(null)}>
-          <ChequeFormModal cheque={form.cheque} accounts={accounts.items} busy={actions.busy} message={form.message} field={form.field} onSubmit={(submit) => void submitForm(submit)} onCancel={() => setForm(null)} />
+          {/* B-GRV-TELA-TROCA-DE-REGISTRO (F2, T-03/CA-09): a janela tem a chave do registro escolhido — trocar a edição
+              do A pelo B (ou por um registro novo) remonta o formulário e não leva o rascunho do A para o B. */}
+          <ChequeFormModal key={form.cheque?.id ?? "novo"} cheque={form.cheque} accounts={accounts.items} busy={actions.busy} message={form.message} field={form.field} onSubmit={(submit) => void submitForm(submit)} onCancel={() => setForm(null)} />
         </Modal>
       ) : null}
     </>
