@@ -62,7 +62,18 @@ function seedContext(permissions: readonly string[]) {
 
 type AnyChecklist = import("../src/modules/checklists/types").TenantChecklist;
 
-async function renderModelos(permissions: readonly string[], initialChecklists?: readonly AnyChecklist[]): Promise<string> {
+/** As ações moraram na linha; no padrão moram no detalhe, um aberto por vez: renderiza um detalhe de cada modelo. */
+async function renderComDetalhes(permissions: readonly string[]): Promise<string> {
+  const paginas: string[] = [];
+  for (const modelo of MODELOS) paginas.push(await renderModelos(permissions, MODELOS, modelo.id));
+  return paginas.join("\n");
+}
+
+async function renderModelos(
+  permissions: readonly string[],
+  initialChecklists?: readonly AnyChecklist[],
+  initialExpandedId?: string,
+): Promise<string> {
   process.env.VITE_USE_MOCKS = "true";
   browser.clear();
   const { mockSessionForEmail } = await import("../src/mocks/auth/context");
@@ -80,7 +91,7 @@ async function renderModelos(permissions: readonly string[], initialChecklists?:
       <AuthProvider>
         <TenantProvider>
           <PermissionProvider>
-            <TenantChecklistsPage initialChecklists={initialChecklists} />
+            <TenantChecklistsPage initialChecklists={initialChecklists} initialExpandedId={initialExpandedId} />
           </PermissionProvider>
         </TenantProvider>
       </AuthProvider>
@@ -151,7 +162,7 @@ test("lista de modelos: header do protótipo (kicker/título/subtítulo), busca,
 });
 
 test("lista de modelos (somente-leitura): banner verbatim presente e ZERO botão de escrita", async () => {
-  const html = await renderModelos(["tenant_checklists:read"], MODELOS);
+  const html = await renderComDetalhes(["tenant_checklists:read"]);
 
   assert.match(html, /Você está no modo somente leitura/);
   assert.match(html, /Seu perfil permite consultar os modelos, mas não criar, editar ou publicar\./);
@@ -169,7 +180,7 @@ test("lista de modelos (somente-leitura): banner verbatim presente e ZERO botão
 });
 
 test("linhas reais: resumo em PT-BR do mapa local (nunca a chave técnica), pills e ações de escrita", async () => {
-  const html = await renderModelos(WRITE_PERMISSIONS, MODELOS);
+  const html = await renderComDetalhes(WRITE_PERMISSIONS);
 
   assert.match(html, /Vistoria de coleta/);
   // Resumo da célula MODELO usa os rótulos acentuados do mapa local…

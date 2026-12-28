@@ -1,21 +1,13 @@
-import {
-  AlertTriangle,
-  Archive,
-  ClipboardList,
-  Copy,
-  ExternalLink,
-  Eye,
-  Lock,
-  Plus,
-  RefreshCcw,
-  RotateCcw,
-  Search,
-  Settings,
-} from "lucide-react";
-import type { KeyboardEvent } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { Archive, Copy, ExternalLink, Eye, FileClock, FilePenLine, Lock, Plus, RotateCcw, Search, Send, Settings } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { ProportionBars } from "../../../components/charts/ProportionBars";
+import type { DenseColumn } from "../../../components/dense-list";
+import { DenseListPagination, DenseTable, useDenseList } from "../../../components/dense-list";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { Button, Card, Skeleton } from "../../../components/ui";
+import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -36,14 +28,16 @@ import {
   listTenantChecklists,
   updateTenantChecklist,
 } from "../checklist.service";
-import { CHECKLIST_STATUS_TONE, resolveChecklistComponentTile } from "../checklist-tiles";
+import { resolveChecklistComponentTile } from "../checklist-tiles";
 import { CHECKLIST_TOAST_HANDOFF_KEY } from "./ChecklistEditorPage";
+import { isChecklistRefusal } from "./ChecklistRunsPage";
 import { ChecklistToast, useChecklistToast } from "../components/ChecklistToast";
 import type {
   TenantChecklist,
   TenantChecklistBuilderDraft,
   TenantChecklistComponentCatalogItem,
   TenantChecklistStatus,
+  TenantChecklistType,
 } from "../types";
 
 // CHECKLIST P1 PR-02a — a LISTA de "Modelos de Checklist" recriada sobre o protótipo do dono
@@ -122,17 +116,21 @@ export function computeChecklistKpis(checklists: readonly TenantChecklist[]) {
   };
 }
 
-const KPI_CARDS: readonly {
-  readonly key: keyof ReturnType<typeof computeChecklistKpis>;
-  readonly label: string;
-  readonly hint: string;
-  readonly dot: string;
-}[] = [
-  { key: "publicados", label: "Publicados", hint: "disponíveis no aplicativo", dot: "#22C55E" },
-  { key: "rascunhos", label: "Rascunhos", hint: "ainda não publicados", dot: "#94A3B8" },
-  { key: "alteracoesNaoPublicadas", label: "Alterações não publicadas", hint: "o campo ainda usa a versão antiga", dot: "#F59E0B" },
-  { key: "inativos", label: "Inativos", hint: "fora das novas ordens", dot: "#64748B" },
-];
+const KPI_CARDS = [
+  { key: "publicados", filter: "published", label: "Publicados", hint: "disponíveis no aplicativo", icon: Send, color: "var(--ps-ok)", bg: "var(--ps-ok-fundo)" },
+  { key: "rascunhos", filter: "draft", label: "Rascunhos", hint: "ainda não publicados", icon: FilePenLine, color: "var(--text-secondary)", bg: "var(--surface-panel-muted)" },
+  { key: "alteracoesNaoPublicadas", filter: "pending_changes", label: "Alterações não publicadas", hint: "o campo ainda usa a versão antiga", icon: FileClock, color: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)" },
+  { key: "inativos", filter: "inactive", label: "Inativos", hint: "fora das novas ordens", icon: Archive, color: "var(--text-muted)", bg: "var(--surface-panel-muted)" },
+] as const satisfies readonly { key: keyof ReturnType<typeof computeChecklistKpis>; filter: ChecklistFilter; label: string; hint: string; icon: typeof Send; color: string; bg: string }[];
+
+const TYPE_ORDER: readonly TenantChecklistType[] = ["towing_collection", "towing_delivery", "technical_evidence", "custom"];
+
+const STATUS_PILL: Record<TenantChecklistStatus, { readonly bg: string; readonly fg: string }> = {
+  draft: { bg: "var(--surface-panel-muted)", fg: "var(--text-secondary)" },
+  published: { bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)" },
+  inactive: { bg: "var(--ps-superficie-2)", fg: "var(--ps-texto-mudo)" },
+  archived: { bg: "var(--ps-superficie-2)", fg: "var(--text-muted)" },
+};
 
 /** "hoje" quando for hoje; senão dd/mm/aaaa (pt-BR), como no protótipo. */
 export function formatChecklistUpdatedAt(iso: string, now: Date = new Date()): string {
@@ -184,8 +182,10 @@ export function TenantChecklistsPage({
   // com `initialChecklists`, o primeiro render nasce carregado com esse payload e o markup real
   // das linhas/ações fica auditável. Em produção a prop não é passada — comportamento intocado.
   initialChecklists,
+  initialExpandedId,
 }: {
   readonly initialChecklists?: readonly TenantChecklist[];
+  readonly initialExpandedId?: string;
 } = {}) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
@@ -212,13 +212,32 @@ export function TenantChecklistsPage({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<ChecklistFilter>("all");
   const [searchTerm, setSearchTerm] = useState("");
+  const [typeFilter, setTypeFilter] = useState<TenantChecklistType | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(initialExpandedId ?? null);
+  const [refused, setRefused] = useState(false);
+  const [loadedAt, setLoadedAt] = useState<string | null>(null);
+  // Só a resposta do último pedido vale; uma gravação também descarta a lista pedida antes dela.
+  const request = useRef(0);
+
+  const organization = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const shownOrganization = useRef(organization);
 
   useEffect(() => {
     // Junta PR-02a (BAIXA): ao TROCAR de organização, zera o que está na tela antes do fetch —
     // senão a lista da organização anterior persiste visível durante a troca (§7).
-    setChecklists([]);
-    void loadChecklists();
+    if (shownOrganization.current !== organization) {
+      shownOrganization.current = organization;
+      setChecklists([]);
+      setExpandedId(null);
+      setLoadedAt(null);
+      setRefused(false);
+    }
+    void loadChecklists(checklists.length > 0 && !loading);
+    return () => {
+      request.current += 1;
+    };
   }, [apiContext]);
+  useAutoRefresh((background) => loadChecklists(background), { enabled: Boolean(apiContext) && !refused && !saving });
 
   useEffect(() => {
     // PR-02b: "Salvar e sair" no editor confirma a gravação AQUI — o toast não sobrevive à troca
@@ -231,44 +250,61 @@ export function TenantChecklistsPage({
   }, [location.key]);
 
   const kpis = useMemo(() => computeChecklistKpis(checklists), [checklists]);
+  const searched = useMemo(
+    () => checklists.filter((checklist) => checklist.name.toLowerCase().includes(searchTerm.trim().toLowerCase())),
+    [checklists, searchTerm],
+  );
   const filteredChecklists = useMemo(
     () =>
-      checklists.filter((checklist) => {
+      searched.filter((checklist) => {
         const matchesStatus =
           statusFilter === "all" ||
           (statusFilter === "pending_changes" ? hasChecklistPendingChanges(checklist) : checklist.status === statusFilter);
-        const matchesSearch = checklist.name.toLowerCase().includes(searchTerm.trim().toLowerCase());
-        return matchesStatus && matchesSearch;
+        return matchesStatus && (!typeFilter || checklist.type === typeFilter);
       }),
-    [checklists, searchTerm, statusFilter],
+    [searched, statusFilter, typeFilter],
   );
 
-  async function loadChecklists() {
+  async function loadChecklists(background = false) {
     if (!apiContext) {
       setLoading(false);
       setLoadError("Selecione uma organização ativa para carregar os modelos.");
       return;
     }
 
-    setLoading(true);
-    setLoadError(null);
+    const mine = ++request.current;
+    if (!background) {
+      setLoading(true);
+      setLoadError(null);
+    }
 
     try {
       const [nextChecklists, nextComponents] = await Promise.all([
         listTenantChecklists(apiContext),
         listTenantChecklistComponents(apiContext),
       ]);
+      if (request.current !== mine) return;
       setChecklists(nextChecklists);
       setComponents(nextComponents);
-    } catch {
-      // Junta PR-02a (BAIXA): recarga falhando COM dados na tela era silenciosa — a lista da
-      // organização anterior continuava visível como se fosse a atual (§7 "dados desatualizados").
-      // Agora: sem dados → card de erro; com dados → toast de aviso, sem esconder o que já veio.
-      const message = "A conexão com o servidor falhou. Verifique sua internet e tente novamente — nenhum modelo foi alterado.";
-      setLoadError(message);
-      if (checklists.length > 0) showToast(message, "warn");
+      setLoadedAt(new Date().toISOString());
+      setLoadError(null);
+      setRefused(false);
+    } catch (error) {
+      if (request.current !== mine) return;
+      // Recusa do servidor: nada do que estava na tela fica. Queda de rede ou erro 5xx: sem dados → card de
+      // erro; com dados → faixa de dados desatualizados, sem esconder o que já veio.
+      if (isChecklistRefusal(error)) {
+        setChecklists([]);
+        setExpandedId(null);
+        setStatusFilter("all");
+        setTypeFilter(null);
+        setLoadError(null);
+        setRefused(true);
+      } else {
+        setLoadError("A conexão com o servidor falhou. Verifique sua internet e tente novamente — nenhum modelo foi alterado.");
+      }
     } finally {
-      setLoading(false);
+      if (request.current === mine) setLoading(false);
     }
   }
 
@@ -288,6 +324,7 @@ export function TenantChecklistsPage({
     try {
       const draft = applyTypeDefaults({ ...createEmptyChecklistDraft("towing_collection"), name: "Novo modelo" });
       const saved = await createTenantChecklist(apiContext, buildChecklistInputFromDraft(draft));
+      request.current += 1;
       setChecklists((current) => [saved, ...current]);
       openChecklist(saved);
     } catch (item) {
@@ -312,7 +349,10 @@ export function TenantChecklistsPage({
         readDetail: (id) => getTenantChecklist(context, id),
       });
       const row = result.row;
-      if (row) setChecklists((current) => upsertChecklist(current, row));
+      if (row) {
+        request.current += 1;
+        setChecklists((current) => upsertChecklist(current, row));
+      }
       showToast(result.message, result.tone);
     } finally {
       setSaving(false);
@@ -337,77 +377,120 @@ export function TenantChecklistsPage({
     }, draft);
   }
 
-  function handleRowKeyDown(event: KeyboardEvent<HTMLDivElement>, checklist: TenantChecklist) {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      openChecklist(checklist);
-    }
-  }
+  const columns: DenseColumn<TenantChecklist>[] = [
+    {
+      key: "name",
+      header: "Modelo",
+      sortable: true,
+      sortValue: (checklist) => checklist.name,
+      render: (checklist) => {
+        // Tile vem da FONTE ÚNICA do módulo (checklist-tiles) — lista e editor leem o mesmo mapa.
+        const tile = resolveChecklistComponentTile(orderedComponents(checklist)[0]?.type ?? "photo_upload");
+        const TileIcon = tile.Icon;
+        return (
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-8)" }}>
+            <TileIcon size={15} style={{ color: tile.fg }} aria-hidden="true" />
+            <strong>{checklist.name}</strong>
+          </span>
+        );
+      },
+    },
+    { key: "content", header: "Conteúdo", render: (checklist) => summarizeChecklistComponents(orderedComponents(checklist)) },
+    { key: "type", header: "Tipo", sortable: true, width: 140, sortValue: (checklist) => checklistTypeLabel[checklist.type], render: (checklist) => checklistTypeLabel[checklist.type] },
+    {
+      key: "status",
+      header: "Situação",
+      sortable: true,
+      width: 110,
+      sortValue: (checklist) => checklistStatusLabel[checklist.status],
+      render: (checklist) => <StatusPill sm label={checklistStatusLabel[checklist.status]} {...STATUS_PILL[checklist.status]} />,
+    },
+    { key: "version", header: "Versão", sortable: true, align: "right", tabular: true, width: 76, sortValue: (checklist) => checklist.version, render: (checklist) => `v${checklist.version}` },
+    { key: "updated", header: "Atualizado", sortable: true, tabular: true, width: 100, sortValue: (checklist) => Date.parse(checklist.updatedAt) || 0, render: (checklist) => formatChecklistUpdatedAt(checklist.updatedAt) },
+  ];
+  const dense = useDenseList<TenantChecklist>({ items: filteredChecklists, columns, filter: keepAll });
 
-  const showSkeleton = loading && checklists.length === 0;
-  const showErrorCard = !loading && loadError !== null && checklists.length === 0;
+  const hasData = checklists.length > 0;
+  const showSkeleton = loading && !hasData;
+  const showErrorCard = !loading && loadError !== null && !hasData;
+  const countByType = (type: TenantChecklistType) => searched.filter((checklist) => checklist.type === type).length;
+  const toggleStatusFilter = (filter: ChecklistFilter) => {
+    setStatusFilter((current) => (current === filter ? "all" : filter));
+    setExpandedId(null);
+  };
+  const toggleType = (type: TenantChecklistType) => {
+    setTypeFilter((current) => (current === type ? null : type));
+    setExpandedId(null);
+  };
+  const filterLabel =
+    [
+      statusFilter === "all" ? null : FILTER_OPTIONS.find((option) => option.value === statusFilter)?.label,
+      typeFilter ? checklistTypeLabel[typeFilter] : null,
+    ]
+      .filter(Boolean)
+      .join(" · ") || null;
+
+  const header = (
+    <PageHeader
+      kicker="ADMINISTRAÇÃO"
+      title="Modelos de Checklist"
+      subtitle="Configure os checklists que a equipe de campo preenche no aplicativo — perguntas, fotos obrigatórias, mapa de avarias e assinatura do cliente."
+      actions={
+        refused ? undefined : (
+          <>
+            <div className="ckb-search">
+              <Search size={15} aria-hidden="true" />
+              <input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Buscar modelo…" aria-label="Buscar modelo" />
+            </div>
+            <select
+              className="ckb-select"
+              value={statusFilter}
+              onChange={(event) => {
+                setStatusFilter(event.target.value as ChecklistFilter);
+                setExpandedId(null);
+              }}
+              aria-label="Filtrar por situação"
+            >
+              {FILTER_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            {canCreate ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={() => void handleCreateModel()} disabled={saving || !apiContext}>
+                <Plus size={15} aria-hidden="true" />
+                Novo modelo
+              </button>
+            ) : null}
+          </>
+        )
+      }
+    />
+  );
 
   return (
-    <div className="ckb-page">
-      {showSkeleton ? <ChecklistListSkeleton /> : null}
+    <div className="page-stack ckb-page">
+      {header}
 
-      {showErrorCard ? (
-        <div className="ckb-error-wrap">
-          <div className="ckb-error" role="alert">
-            <div className="ckb-error-tile" aria-hidden="true">
-              <AlertTriangle size={26} />
-            </div>
-            <div className="ckb-error-title">Não foi possível carregar os modelos</div>
-            <div className="ckb-error-detail">{loadError}</div>
-            <button type="button" className="ckb-btn-primary ckb-btn-primary--retry" onClick={() => void loadChecklists()}>
-              <RefreshCcw size={15} aria-hidden="true" />
-              Tentar novamente
-            </button>
-          </div>
-        </div>
+      {refused ? (
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso aos modelos de checklist. Peça ao administrador da organização." />
       ) : null}
 
-      {!showSkeleton && !showErrorCard ? (
+      {!refused && showSkeleton ? <ChecklistListSkeleton /> : null}
+
+      {!refused && showErrorCard ? (
+        <StatePanel
+          tone="error"
+          title="Não foi possível carregar os modelos"
+          detail={loadError}
+          actions={<StatePanelAction label="Tentar de novo" onClick={() => void loadChecklists()} />}
+        />
+      ) : null}
+
+      {!refused && !showSkeleton && !showErrorCard ? (
         <>
-          <header className="ckb-header">
-            <div className="ckb-header-info">
-              <div className="ckb-kicker">ADMINISTRAÇÃO</div>
-              <h1 className="ckb-title">Modelos de Checklist</h1>
-              <p className="ckb-subtitle">
-                Configure os checklists que a equipe de campo preenche no aplicativo — perguntas, fotos obrigatórias, mapa de
-                avarias e assinatura do cliente.
-              </p>
-            </div>
-            <div className="ckb-header-actions">
-              <div className="ckb-search">
-                <Search size={15} aria-hidden="true" />
-                <input
-                  value={searchTerm}
-                  onChange={(event) => setSearchTerm(event.target.value)}
-                  placeholder="Buscar modelo…"
-                  aria-label="Buscar modelo"
-                />
-              </div>
-              <select
-                className="ckb-select"
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value as ChecklistFilter)}
-                aria-label="Filtrar por situação"
-              >
-                {FILTER_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-              {canCreate ? (
-                <button type="button" className="ckb-btn-primary" onClick={() => void handleCreateModel()} disabled={saving || !apiContext}>
-                  <Plus size={15} aria-hidden="true" />
-                  Novo modelo
-                </button>
-              ) : null}
-            </div>
-          </header>
+          {loadError && hasData ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={() => void loadChecklists()} /> : null}
 
           {!canWrite ? (
             <div className="ckb-readonly-banner">
@@ -421,199 +504,159 @@ export function TenantChecklistsPage({
             </div>
           ) : null}
 
-          {checklists.length > 0 ? (
+          {hasData ? (
             <>
-              <div className="ckb-kpis">
+              <div className="pat-kpi-row pat-kpi-row--4">
                 {KPI_CARDS.map((card) => (
-                  <div key={card.key} className="ckb-kpi">
-                    <div className="ckb-kpi-head">
-                      <span className="ckb-kpi-dot" style={{ background: card.dot }} aria-hidden="true" />
-                      <span className="ckb-kpi-value">{kpis[card.key]}</span>
-                    </div>
-                    <div className="ckb-kpi-label">{card.label}</div>
-                    <div className="ckb-kpi-hint">{card.hint}</div>
-                  </div>
+                  <KpiStatCard
+                    key={card.key}
+                    icon={card.icon}
+                    iconBg={card.bg}
+                    iconColor={card.color}
+                    value={kpis[card.key].toLocaleString("pt-BR")}
+                    label={card.label}
+                    hint={card.hint}
+                    pressed={statusFilter === card.filter}
+                    border={statusFilter === card.filter ? "var(--color-status-info)" : undefined}
+                    onClick={() => toggleStatusFilter(card.filter)}
+                  />
                 ))}
               </div>
 
-              <div className="ckb-table" role="table" aria-label="Modelos de checklist">
-                {/* Junta PR-02a (BAIXA): o cabeçalho estava `aria-hidden`, escondendo MODELO/TIPO/
-                    SITUAÇÃO… de leitores de tela. Agora a grade tem semântica de tabela. */}
-                <div className="ckb-grid ckb-table-head" role="row">
-                  <div role="columnheader">MODELO</div>
-                  <div role="columnheader">TIPO</div>
-                  <div role="columnheader">SITUAÇÃO</div>
-                  <div role="columnheader" style={{ textAlign: "right" }}>VERSÃO</div>
-                  <div role="columnheader" style={{ textAlign: "right" }}>CAMPOS</div>
-                  <div role="columnheader">ATUALIZADO</div>
-                  <div role="columnheader" style={{ textAlign: "right" }}>AÇÕES</div>
-                </div>
+              <Card title="Modelos por tipo">
+                <ProportionBars
+                  ariaLabel="Modelos por tipo"
+                  pressedKey={typeFilter ? checklistTypeLabel[typeFilter] : null}
+                  onSelect={(key) => toggleType(TYPE_ORDER.find((type) => checklistTypeLabel[type] === key)!)}
+                  items={TYPE_ORDER.filter((type) => countByType(type) > 0).map((type) => ({
+                    key: checklistTypeLabel[type],
+                    label: checklistTypeLabel[type],
+                    value: countByType(type),
+                    displayValue: countByType(type).toLocaleString("pt-BR"),
+                    color: "var(--color-status-info)",
+                  }))}
+                />
+              </Card>
 
-                {filteredChecklists.map((checklist) => {
-                  const ordered = [...checklist.components].sort((a, b) => a.orderIndex - b.orderIndex);
-                  // Tile/pill vêm da FONTE ÚNICA do módulo (checklist-tiles) — lista, editor e os
-                  // PRs seguintes leem o mesmo mapa; nada de cor mágica duplicada por tela.
-                  const tile = resolveChecklistComponentTile(ordered[0]?.type ?? "photo_upload");
-                  const TileIcon = tile.Icon;
-                  const tone = CHECKLIST_STATUS_TONE[checklist.status];
-                  const pending = hasChecklistPendingChanges(checklist);
-                  const rowActions = rowActionVisibility({ canUpdate, canWrite, canReadRuns });
-                  const openLabel = rowActions.open === "edit" ? "Editar modelo" : "Ver modelo";
-                  return (
-                    <div
-                      key={checklist.id}
-                      role="row"
-                      tabIndex={0}
-                      className="ckb-grid ckb-row"
-                      aria-label={`Abrir o modelo ${checklist.name}`}
-                      onClick={() => openChecklist(checklist)}
-                      onKeyDown={(event) => handleRowKeyDown(event, checklist)}
-                    >
-                      <div className="ckb-cell-model">
-                        <div className="ckb-model-tile" style={{ background: tile.bg, color: tile.fg }} aria-hidden="true">
-                          <TileIcon size={17} />
-                        </div>
-                        <div style={{ minWidth: 0 }}>
-                          <div className="ckb-model-name">{checklist.name}</div>
-                          <div className="ckb-model-summary">{summarizeChecklistComponents(ordered)}</div>
-                        </div>
-                      </div>
-                      <div className="ckb-cell-type">{checklistTypeLabel[checklist.type]}</div>
-                      <div className="ckb-cell-status">
-                        <span className="ckb-pill" style={{ background: tone.bg, color: tone.fg }}>
-                          {checklistStatusLabel[checklist.status]}
-                        </span>
-                        {pending ? <span className="ckb-pill ckb-pill--pending">Alterações não publicadas</span> : null}
-                      </div>
-                      <div className="ckb-cell-version">v{checklist.version}</div>
-                      <div className="ckb-cell-count">{checklist.components.length}</div>
-                      <div className="ckb-cell-updated">{formatChecklistUpdatedAt(checklist.updatedAt)}</div>
-                      <div className="ckb-cell-actions">
-                        <button
-                          type="button"
-                          className="ckb-icon-btn"
-                          title={openLabel}
-                          aria-label={openLabel}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openChecklist(checklist);
-                          }}
-                        >
-                          {rowActions.open === "edit" ? <Settings size={15} /> : <Eye size={15} />}
-                        </button>
-                        {rowActions.toggleStatus ? (
-                          <button
-                            type="button"
-                            className="ckb-icon-btn"
-                            title={statusActionLabel(checklist)}
-                            aria-label={statusActionLabel(checklist)}
-                            disabled={saving}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void handleToggleStatus(checklist);
-                            }}
-                          >
-                            {checklist.status === "inactive" ? <RotateCcw size={14} /> : <Archive size={14} />}
-                          </button>
-                        ) : null}
-                        {rowActions.duplicate ? (
-                          <button
-                            type="button"
-                            className="ckb-icon-btn"
-                            title="Duplicar modelo"
-                            aria-label="Duplicar modelo"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              showToast("Duplicar modelo estará disponível em breve.", "info");
-                            }}
-                          >
-                            <Copy size={14} />
-                          </button>
-                        ) : null}
-                        {/* Junta PR-02a (BAIXA): "Ver execuções" é ação de LEITURA — gate próprio,
-                            não o canWrite (quem só lê execuções precisa alcançá-las). */}
-                        {rowActions.runs ? (
-                          <button
-                            type="button"
-                            className="ckb-icon-btn"
-                            title="Ver execuções deste modelo"
-                            aria-label="Ver execuções deste modelo"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              navigate("/operations/checklists");
-                            }}
-                          >
-                            <ExternalLink size={14} />
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                })}
+              <FilterChip
+                label={filterLabel}
+                onClear={() => {
+                  setStatusFilter("all");
+                  setTypeFilter(null);
+                  setExpandedId(null);
+                }}
+              />
 
+              <Card title="Modelos">
                 {filteredChecklists.length === 0 ? (
-                  <div className="ckb-no-results">
-                    <div className="ckb-no-results-title">Nenhum modelo encontrado</div>
-                    <div className="ckb-no-results-sub">Ajuste a busca ou o filtro de situação.</div>
-                  </div>
-                ) : null}
-              </div>
+                  <StatePanel tone="empty" embedded title="Nenhum modelo encontrado" detail="Ajuste a busca ou o filtro de situação." />
+                ) : (
+                  <>
+                    <DenseTable
+                      rows={dense.visibleItems}
+                      keyForRow={(checklist) => checklist.id}
+                      columns={columns}
+                      sort={dense.sort}
+                      onSort={dense.toggleSort}
+                      cellTitle={(checklist, key) =>
+                        key === "name" ? checklist.name : key === "content" ? summarizeChecklistComponents(orderedComponents(checklist)) : undefined
+                      }
+                      onRowClick={(checklist) => setExpandedId((current) => (current === checklist.id ? null : checklist.id))}
+                      expandedKey={expandedId}
+                      renderDetail={renderChecklistDetail}
+                    />
+                    <DenseListPagination
+                      page={dense.page}
+                      pageSize={dense.pageSize}
+                      pageSizeOptions={dense.pageSizeOptions}
+                      total={dense.total}
+                      totalPages={dense.totalPages}
+                      pageStart={dense.pageStart}
+                      pageEnd={dense.pageEnd}
+                      onPageChange={dense.setPage}
+                      onPageSizeChange={dense.setPageSize}
+                    />
+                  </>
+                )}
+              </Card>
             </>
           ) : (
-            <div className="ckb-empty">
-              <div className="ckb-empty-tile" aria-hidden="true">
-                <ClipboardList size={30} />
-              </div>
-              <div className="ckb-empty-title">Nenhum modelo ainda — crie o primeiro</div>
-              <p className="ckb-empty-sub">
-                Um modelo define o que o guincheiro precisa fotografar, marcar e assinar em campo. Comece por uma vistoria de
-                coleta: leva menos de 5 minutos.
-              </p>
-              {canCreate ? (
-                <button type="button" className="ckb-empty-cta" onClick={() => void handleCreateModel()} disabled={saving || !apiContext}>
-                  <Plus size={16} aria-hidden="true" />
-                  Criar primeiro modelo
-                </button>
-              ) : null}
-            </div>
+            <StatePanel
+              tone="empty"
+              title="Nenhum modelo ainda — crie o primeiro"
+              detail="Um modelo define o que o guincheiro precisa fotografar, marcar e assinar em campo. Comece por uma vistoria de coleta: leva menos de 5 minutos."
+              actions={
+                canCreate ? <StatePanelAction label="Criar primeiro modelo" onClick={() => void handleCreateModel()} /> : undefined
+              }
+            />
           )}
-
         </>
       ) : null}
 
       <ChecklistToast toast={toast} />
     </div>
   );
+
+  function renderChecklistDetail(checklist: TenantChecklist) {
+    const rowActions = rowActionVisibility({ canUpdate, canWrite, canReadRuns });
+    const openLabel = rowActions.open === "edit" ? "Editar modelo" : "Ver modelo";
+    return (
+      <div className="pat-ab-detail-content">
+        <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+          <div className="pat-ab-detail-col">
+            <DetailProp label="Tipo">{checklistTypeLabel[checklist.type]}</DetailProp>
+            <DetailProp label="Situação">
+              <StatusPill sm label={checklistStatusLabel[checklist.status]} {...STATUS_PILL[checklist.status]} />
+              {hasChecklistPendingChanges(checklist) ? <StatusPill sm label="Alterações não publicadas" bg="var(--ps-aviso-fundo)" fg="var(--ps-aviso)" /> : null}
+            </DetailProp>
+            <DetailProp label="Versão">{`v${checklist.version}`}</DetailProp>
+          </div>
+          <div className="pat-ab-detail-col">
+            <DetailProp label="Campos">{checklist.components.length}</DetailProp>
+            <DetailProp label="Atualizado">{formatChecklistUpdatedAt(checklist.updatedAt)}</DetailProp>
+            <DetailProp label="Publicado em">{checklist.publishedAt ? formatChecklistUpdatedAt(checklist.publishedAt) : "—"}</DetailProp>
+          </div>
+        </div>
+        <DetailProp label="O que se preenche">{summarizeChecklistComponents(orderedComponents(checklist)) || "—"}</DetailProp>
+        <div className="pat-ab-detail-actions">
+          <Button type="button" size="sm" onClick={() => openChecklist(checklist)}>
+            {rowActions.open === "edit" ? <Settings size={14} aria-hidden /> : <Eye size={14} aria-hidden />} {openLabel}
+          </Button>
+          {rowActions.toggleStatus ? (
+            <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={() => void handleToggleStatus(checklist)}>
+              {checklist.status === "inactive" ? <RotateCcw size={14} aria-hidden /> : <Archive size={14} aria-hidden />} {statusActionLabel(checklist)}
+            </Button>
+          ) : null}
+          {rowActions.duplicate ? (
+            <Button type="button" size="sm" variant="ghost" onClick={() => showToast("Duplicar modelo estará disponível em breve.", "info")}>
+              <Copy size={14} aria-hidden /> Duplicar modelo
+            </Button>
+          ) : null}
+          {/* Junta PR-02a (BAIXA): "Ver execuções" é ação de LEITURA — gate próprio. */}
+          {rowActions.runs ? (
+            <Button type="button" size="sm" variant="ghost" onClick={() => navigate("/operations/checklists")}>
+              <ExternalLink size={14} aria-hidden /> Ver execuções deste modelo
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
 }
 
-/** Skeleton do protótipo (shimmer 1.15s) espelhando header + cards + tabela. */
+function orderedComponents(checklist: TenantChecklist) {
+  return [...checklist.components].sort((a, b) => a.orderIndex - b.orderIndex);
+}
+
+// Busca, situação e tipo já foram aplicados acima; a lista densa só ordena e pagina.
+function keepAll(items: readonly TenantChecklist[]): TenantChecklist[] {
+  return [...items];
+}
+
 function ChecklistListSkeleton() {
   return (
-    <div aria-hidden="true">
-      <div className="ckb-skl-head">
-        <div>
-          <div className="ckb-skl" style={{ width: 70, height: 11, marginBottom: 10 }} />
-          <div className="ckb-skl" style={{ width: 260, height: 22, marginBottom: 9 }} />
-          <div className="ckb-skl" style={{ width: 420, height: 13 }} />
-        </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <div className="ckb-skl" style={{ width: 210, height: 36 }} />
-          <div className="ckb-skl" style={{ width: 130, height: 36 }} />
-          <div className="ckb-skl" style={{ width: 130, height: 36 }} />
-        </div>
-      </div>
-      <div className="ckb-kpis">
-        {[0, 1, 2, 3].map((index) => (
-          <div key={index} className="ckb-skl" style={{ height: 74 }} />
-        ))}
-      </div>
-      <div className="ckb-skl-card">
-        <div className="ckb-skl" style={{ height: 34, marginBottom: 14 }} />
-        <div className="ckb-skl" style={{ height: 44, marginBottom: 10 }} />
-        <div className="ckb-skl" style={{ height: 44, marginBottom: 10 }} />
-        <div className="ckb-skl" style={{ height: 44, marginBottom: 10 }} />
-        <div className="ckb-skl" style={{ height: 44 }} />
-      </div>
+    <div className="ckb-skl-card" aria-busy="true">
+      <Skeleton lines={5} />
     </div>
   );
 }
