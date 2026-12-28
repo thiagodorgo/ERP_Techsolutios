@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptPriceTableResponse, adaptPriceTablesResponse } from "./price-tables.adapter";
 import type {
   PriceTableCreatePayload,
@@ -24,8 +24,9 @@ export async function listPriceTablesFromApi(
   try {
     const response = await apiRequest<unknown>(`/price-tables${buildQuery(params)}`, context);
     return adaptPriceTablesResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
+      ...(error instanceof ApiError && (error.status === 401 || error.status === 403) ? { refused: true } : {}),
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
