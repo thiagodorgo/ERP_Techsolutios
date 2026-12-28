@@ -54,6 +54,8 @@ type Harness = {
   server: Server;
   role: EphemeralRole;
   tenantIds: string[];
+  abrirPorta: () => Server;
+  seeds: number;
 };
 
 let cached: Harness | null = null;
@@ -88,9 +90,10 @@ async function buildHarness(): Promise<Harness> {
     ),
     admin,
   );
-  const server = createApp(service).listen(0);
+  const abrirPorta = () => createApp(service).listen(0);
+  const server = abrirPorta();
   const baseUrl = await getBaseUrl(server);
-  return { baseUrl, admin, server, role, tenantIds: [] };
+  return { baseUrl, admin, server, role, tenantIds: [], abrirPorta, seeds: 0 };
 }
 
 async function harness(): Promise<Harness> {
@@ -142,10 +145,23 @@ type Counter = {
   headers: Record<string, string>;
 };
 
+/**
+ * O freio de login por origem conta por instância do app, e aqui todo login sai do mesmo endereço.
+ * A cada 4 cenários o app é remontado: a sessão vive no banco, então os tokens já emitidos continuam valendo.
+ */
+async function renovarPorta(h: Harness): Promise<void> {
+  h.seeds += 1;
+  if (h.seeds % 4 !== 0) return;
+  await closeServer(h.server);
+  h.server = h.abrirPorta();
+  h.baseUrl = await getBaseUrl(h.server);
+}
+
 async function seedCounter(
   h: Harness,
   opts: { modules?: string[]; roleKey?: string } = {},
 ): Promise<Counter> {
+  await renovarPorta(h);
   const slug = `pcaixa-${curto()}`;
   const org = await createOrgWithUser(h.admin, {
     name: "Atendente Página",
