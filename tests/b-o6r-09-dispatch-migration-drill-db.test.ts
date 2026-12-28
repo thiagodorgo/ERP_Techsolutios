@@ -119,8 +119,8 @@ if (!connectionString) {
 
   const insertDispatch = (s: { tenantId: string; workOrderId: string; operatorId: string }, createdBy: string | null, key: string | null) =>
     db.$executeRawUnsafe(
-      `INSERT INTO field_dispatches (tenant_id, work_order_id, operator_user_id, created_by, idempotency_key, metadata)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, '{}'::jsonb)`,
+      `INSERT INTO field_dispatches (tenant_id, work_order_id, operator_user_id, created_by, idempotency_key, status, completed_at, metadata)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, 'completed', now(), '{}'::jsonb)`,
       s.tenantId,
       s.workOrderId,
       s.operatorId,
