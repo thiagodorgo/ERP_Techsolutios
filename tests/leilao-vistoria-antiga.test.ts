@@ -38,6 +38,27 @@ test("LV · a permissão delegada é exigida na rota de confirmação", async ()
   }
 });
 
+test("LV · a guarda de leitura do dossiê é exigida na rota do recibo", async () => {
+  const { app } = await import("../src/app.js");
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    const response = await fetch(`${await getBaseUrl(server)}/api/v1/impound-processes/${randomUUID()}/legacy-inspection-confirmation`, {
+      method: "GET",
+      headers: {
+        "x-tenant-id": randomUUID(),
+        "x-user-id": randomUUID(),
+        "x-role": "legacy_yard_operator",
+        "x-permissions": "impound:record_entry_inspection",
+      },
+    });
+    const body = await response.text();
+    assert.equal(response.status, 403, body);
+    assert.equal(JSON.parse(body).error.reason, "permission_required");
+  } finally {
+    await closeServer(server);
+  }
+});
+
 async function scenario() {
   const impound = new InMemoryImpoundRepository();
   const tenantId = randomUUID();
@@ -88,6 +109,9 @@ async function scenario() {
     availableId, missingId, changedId,
     addPhoto: (id: string) => rows.push(photo(id)),
     inspectionComplete: () => inspectionComplete(tenantId, processId),
+    readerAt: (scopeYardId: string) => new LegacyInspectionService(repository, photos, {
+      listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: scopeYardId }],
+    }),
     moveToDestination: () => { yardId = destination; },
     returnToOrigin: async () => {
       yardId = origin;
@@ -162,4 +186,27 @@ test("LV · vistoria nova completa passa sem foto antiga ou confirmação", asyn
   });
   await impound.completeInspection({ tenantId, processId, occurredAt: now });
   assert.equal(await inspectionComplete(), true);
+});
+
+test("T-Y5-LV · a leitura devolve o recibo vigente: ausência, transferência e reabertura", async () => {
+  const ctx = await scenario();
+  ctx.addPhoto(ctx.availableId);
+  // Ausência: o processo existe no pátio do ator e nada foi confirmado nesta passagem.
+  assert.equal(await ctx.confirmation.current(ctx.actor, ctx.processId), null);
+  // Inexistente e inválido: 404, sem abrir recibo.
+  await assert.rejects(ctx.confirmation.current(ctx.actor, randomUUID()), hasError(404, "not_found"));
+  await assert.rejects(ctx.confirmation.current(ctx.actor, "sem-uuid"), hasError(404, "not_found"));
+  // Recibo vigente após confirmar: exatamente a confirmação da posição atual.
+  const confirmation = await ctx.confirmation.confirm(ctx.actor, ctx.processId, [ctx.availableId]);
+  assert.deepEqual(await ctx.confirmation.current(ctx.actor, ctx.processId), confirmation);
+  // Transferência: fora do alcance do leitor da origem (404) e ausente para o leitor do destino.
+  ctx.moveToDestination();
+  await assert.rejects(ctx.confirmation.current(ctx.actor, ctx.processId), hasError(404, "not_found"));
+  assert.equal(await ctx.readerAt(ctx.destination).current(ctx.actor, ctx.processId), null);
+  // Reabrir na origem: a visita anterior acabou; a leitura NÃO devolve a confirmação antiga (M-Y5-LV-1).
+  await ctx.returnToOrigin();
+  assert.equal(await ctx.confirmation.current(ctx.actor, ctx.processId), null);
+  const renewed = await ctx.confirmation.confirm(ctx.actor, ctx.processId, [ctx.availableId]);
+  assert.ok(renewed.transferSeq > confirmation.transferSeq);
+  assert.deepEqual(await ctx.confirmation.current(ctx.actor, ctx.processId), renewed);
 });
