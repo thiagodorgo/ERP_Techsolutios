@@ -385,6 +385,31 @@ test("G-01 · T-61 · um vínculo excedente no acervo impede replay mesmo com o 
     [["record-0", "A"], ["record-0", "B"], ["record-1", "A"]]);
 });
 
+test("G-01 · T-61 · prova divergente já arquivada com vínculo excedente preserva a nova evidência", async () => {
+  const input = m04Input();
+  input.m04Projection.rows.atendimento_seguradora = [];
+  input.m04Projection.manifest.atendimento_seguradora = 0;
+  let yard = "A";
+  const memory = memoryM04Runner(input, false, () => ({ yardSourceKey: yard }));
+  await memory.runner.run(input);
+  yard = "B";
+  await memory.runner.run({ ...input, sourceSnapshot: "B" });
+  const prior = memory.state.links[1]!;
+  memory.state.links.push({ ...prior, target_entity_id: "C" });
+  const before = structuredClone(memory.state);
+  const result = await memory.runner.run({ ...input, sourceSnapshot: "B-novamente" });
+  const cursor = m04CheckpointOf(result.checkpoint)!;
+  assert.deepEqual([cursor.replayed, cursor.divergent, cursor.nextUnitIndex], [0, 1, 1]);
+  assert.deepEqual(memory.state.records.slice(0, 2), before.records);
+  assert.deepEqual(memory.state.links.slice(0, 3), before.links);
+  assert.equal(memory.state.records.length, 3);
+  assert.equal(memory.state.maps[2]?.target_id, memory.state.records[2]?.id);
+  assert.equal(memory.state.links[3]?.historical_record_id, memory.state.records[2]?.id);
+  assert.equal(memory.state.links[3]?.target_entity_id, "B");
+  assert.equal(m04CheckpointOf((await memory.runner.run({ ...input, sourceSnapshot: "B-replay" })).checkpoint)?.replayed, 1);
+  assert.equal(memory.state.records.length, 3);
+});
+
 const retainedFields = [
   "atendimento_seguradora.at_valor_cliente", "conta_corrente.cc_valor", "contas.ct_valor",
   "veiculos.ve_valor_pago", "veiculos_custo.vc_valor", "contas.ct_valorpago", "conta_corrente.cc_pago",

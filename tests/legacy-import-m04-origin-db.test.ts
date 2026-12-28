@@ -163,7 +163,7 @@ test("T-61 · de-para exato, revisão imutável, replay de par e retenção de i
           const maps = await admin.legacyRecordMap.findMany({ where: { ...where, source_key: key }, orderBy: { id: "asc" } });
           const records = await admin.historicalRecord.findMany({
             where: { ...where, id: { in: maps.map((map) => map.target_id) } },
-            include: { links: true }, orderBy: { id: "asc" },
+            include: { links: { orderBy: { id: "asc" } } }, orderBy: { id: "asc" },
           });
           return { maps, records };
         };
@@ -193,6 +193,26 @@ test("T-61 · de-para exato, revisão imutável, replay de par e retenção de i
         }
         assert.equal((await run(second, "repetida")).replayed, 1);
         assert.deepEqual(await evidence(), after);
+        if (field === "links") {
+          await admin.historicalLink.create({ data: {
+            ...where, historical_record_id: fresh.id, target_entity_type: "Yard", target_entity_id: yards[first]!,
+            relation: "record_yard", match_confidence: "exact", import_batch_id: fresh.import_batch_id,
+          } });
+          const withExtra = await evidence();
+          const next = await run(second, "vinculo-excedente");
+          assert.deepEqual([next.replayed, next.divergent, next.nextUnitIndex], [0, 1, 1]);
+          const restored = await evidence();
+          assert.equal(restored.maps.length, 3);
+          assert.equal(restored.records.length, 3);
+          for (const previous of withExtra.records) {
+            const preserved = restored.records.find(({ id }) => id === previous.id)!;
+            assert.deepEqual(preserved, previous);
+          }
+          const linked = restored.records.find(({ id }) => id !== old.id && id !== fresh.id)!;
+          assert.deepEqual(linked.links.map((link) => link.target_entity_id), [yards[second]]);
+          assert.equal((await run(second, "replay-terceira")).replayed, 1);
+          assert.deepEqual(await evidence(), restored);
+        }
       });
     }
   }

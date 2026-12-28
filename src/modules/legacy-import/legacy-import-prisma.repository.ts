@@ -988,21 +988,22 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         });
         return map?.relation_type === "1:N";
       };
-      let matches = saved && sameM04Identity(saved, record, sourceKey, proofRef, yardId);
-      if (saved && !matches && await hasMap(saved.id)) {
-        // Uma prova nova não altera o recorte da espera antiga. A mesma origem 1:N liga as duas evidências.
+      let mapped = saved && await hasMap(saved.id);
+      // Cada prova mapeada pode ter recebido novos vínculos. Siga a cadeia até a prova exata
+      // ou a primeira chave livre, preservando as revisões e os recortes das esperas anteriores.
+      while (saved && mapped && !sameM04Identity(saved, record, sourceKey, proofRef, yardId)) {
         sourceKey = "m04rev:" + createHash("sha256").update(JSON.stringify([
-          record.sourceKey, record.integritySha256, record.payload, proofRef, yardId,
+          sourceKey, record.integritySha256, record.payload, proofRef, yardId,
         ])).digest("hex");
         saved = await findRevision(sourceKey);
-        matches = saved && sameM04Identity(saved, record, sourceKey, proofRef, yardId);
+        mapped = saved && await hasMap(saved.id);
         divergent ||= !saved;
       }
       if (!saved && !divergent) {
         const prior = await tx.legacyRecordMap.findMany({ where: originFilter, select: { target_id: true }, take: 1 });
         divergent = prior.length > 0;
       }
-      if (saved && (!matches || !(await hasMap(saved.id)))) {
+      if (saved && !mapped) {
         for (const member of unit) {
           const ref = legacyIssueKeyRef(input.sourceSystem, member.record.sourceTable, `m04conflict:${member.origin.sourceKey}`);
           for (const issue of m04HoldDraft(member.origin.table, ref, ["chave_reservada"])) {
