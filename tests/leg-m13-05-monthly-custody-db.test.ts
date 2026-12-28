@@ -158,10 +158,22 @@ async function seedProcess(tx: Prisma.TransactionClient, org: Organization, samp
     }
   }
   if (sample.marker !== undefined) {
+    const source_system = "synthetic";
+    const batch = await tx.legacyImportBatch.create({ data: {
+      tenant_id, source_snapshot: sample.name, extractor_version: "1", transformer_version: "1",
+      dictionary_version: "1", scope: "organization", state: "done",
+    } });
+    await tx.legacyRecordMap.createMany({ data: ([
+      ["patios", "Yard", org.yardA.id], ["uop", "AuthorityUnit", org.unit.id],
+      ["tipo_veiculo_empresa", "VehicleType", org.type.id],
+    ] as const).map(([source_table, target_model, target_id]) => ({
+      tenant_id, source_system, source_table, source_key: "1", source_key_normalized: "1",
+      target_model, target_id, relation_type: "1:1", import_batch_id: batch.id,
+    })), skipDuplicates: true });
     const record = await tx.historicalRecord.create({ data: {
-      tenant_id, source_system: "synthetic", source_table: "veiculos", source_key: sample.name,
+      tenant_id, source_system, source_table: "veiculos", source_key: sample.name,
       record_class: "both", period_state: "open", payload_schema_version: "veiculos@1",
-      payload: { ve_apagado: "N", ve_trans_conv_ant: sample.marker },
+      payload: { ve_apagado: "N", ve_trans_conv_ant: sample.marker, ve_patio: "1", ve_uop: "1", ve_tipo_veiculo: "1" },
     } });
     await tx.historicalLink.create({ data: {
       tenant_id, historical_record_id: record.id, target_entity_type: PROMOTION_TARGET_ENTITY_TYPE,
