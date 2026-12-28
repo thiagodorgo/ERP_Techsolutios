@@ -27,3 +27,17 @@ test('pdf preserva ordem e campos da previa e pagina', () => {
     assert.ok(pdf.includes(Buffer.from(value, 'latin1').toString('hex')), value);
   }
 });
+
+
+
+test('repete cabecalho e preserva texto unicode em paginas sucessivas', () => {
+  const owner = 'Proprietário 東京';
+  const preview = buildNoticeEdictPreview('2026-12', Array.from({ length: 24 }, (_, i) => ({ ...row, owner, occurrenceNumber: `DRV-${i}` })));
+  const pdf = renderNoticeEdictPdf(preview).toString('ascii');
+  const pages = Number(pdf.match(/\/Type \/Pages \/Count (\d+)/)?.[1]);
+  const header = Buffer.from('Edital de notificação - 2026-12', 'latin1').toString('hex');
+  assert.ok(pages > 1);
+  assert.equal(pdf.split(header).length - 1, pages);
+  const unicode = Buffer.from(`Proprietário: ${owner}`, 'utf16le').swap16().toString('hex');
+  assert.equal(pdf.split(unicode).length - 1, preview.items.length);
+});
