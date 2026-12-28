@@ -423,6 +423,16 @@ function ProcessoDossiePageContent() {
             <EntryCompositionPanel entry={entryComposition} required={process.regimeEntryCompositionRequired} />
           ) : null}
           <GuiaDebitos
+            fiscalAction={
+              can("fiscal_documents:read") && !notFound && process.id === processId ? (
+                <Link
+                  to={`/finance/documentos-fiscais?processId=${encodeURIComponent(process.id)}`}
+                  className="ui-button ui-button--secondary ui-button--sm"
+                >
+                  Documentos fiscais do processo
+                </Link>
+              ) : null
+            }
             statement={statement}
             loading={statementLoading}
             error={statementError}
