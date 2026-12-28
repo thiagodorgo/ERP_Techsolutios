@@ -87,6 +87,36 @@ export class FinancialYardStampPrismaRepository {
     });
   }
 
+  /** Resume os lotes disponíveis para desfazer. Página e total veem o mesmo estado do banco. */
+  async listAppliedBatches(
+    tenantId: string,
+    { offset, limit }: { offset: number; limit: number },
+  ): Promise<{ items: Array<Pick<StoredStampBatch, "id" | "mode" | "appliedAt">>; total: number }> {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) {
+      throw new RangeError("Offset must be a non-negative integer and limit a positive integer.");
+    }
+
+    const where = { tenant_id: tenantId, status: "applied" } satisfies Prisma.FinancialYardStampBatchWhereInput;
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const batches = await tx.financialYardStampBatch.findMany({
+        where,
+        select: { id: true, mode: true, applied_at: true },
+        orderBy: [{ applied_at: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+        skip: offset,
+        take: Math.min(limit, 100),
+      });
+      const total = await tx.financialYardStampBatch.count({ where });
+      return {
+        items: batches.map((batch) => ({
+          id: batch.id,
+          mode: batch.mode as StoredStampBatch["mode"],
+          appliedAt: batch.applied_at,
+        })),
+        total,
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+
   /** Prende o lote e relê a situação: só `draft` segue. */
   async lockBatch(tx: Prisma.TransactionClient, tenantId: string, batchId: string): Promise<StoredStampBatch | null> {
     const batch = await tx.financialYardStampBatch.findFirst({
