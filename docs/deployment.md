@@ -397,6 +397,123 @@ e escrita para o vencedor no PR 5.
   host real do RDS, e entao o certificado e o nome sao conferidos. Guarda: `tests/dockerfile-rds-ca.test.ts`.
   O pacote vence por certificado (o mais curto, ver o teste) e se troca baixando de novo o mesmo endereco.
 
+#### Área Flutter da autoridade no navegador (FP-9)
+
+**Publicação bloqueada por Q-P1.** O dono ainda precisa escolher entre subdomínio
+próprio e caminho no endereço do app. Configure `AUTHORITY_WEB_URL` por ambiente
+com a URL HTTPS aprovada, terminada em `/`. A origem usada para CORS é
+`new URL(AUTHORITY_WEB_URL).origin` e pode incluir porta. O caminho faz parte da
+URL pública e fica fora da lista de CORS.
+
+Antes da preparação de produção, derive a origem e encerre com erro se faltar
+a resposta de Q-P1 ou se a configuração estiver incompleta:
+
+```bash
+set -euo pipefail
+: "${AUTHORITY_WEB_URL:?Q-P1 em aberto. Configure a URL HTTPS aprovada da área da autoridade.}"
+: "${API_BASE_URL:?Configure a origem HTTPS da API.}"
+: "${PORTAL_BASE_URL:?Configure a origem HTTPS do portal móvel da autoridade.}"
+export AUTHORITY_WEB_URL API_BASE_URL PORTAL_BASE_URL
+AUTHORITY_WEB_ORIGIN="$(node --input-type=module - <<'NODE'
+function readHttpsUrl(key) {
+  const value = process.env[key];
+  const url = new URL(value ?? "");
+  if (url.protocol !== "https:" || url.origin + url.pathname !== value ||
+      url.username || url.password || url.search || url.hash) {
+    throw new Error(`${key} exige uma URL HTTPS canônica, sem credenciais, consulta ou fragmento.`);
+  }
+  return url;
+}
+
+const authority = readHttpsUrl("AUTHORITY_WEB_URL");
+if (!authority.pathname.endsWith("/")) {
+  throw new Error("AUTHORITY_WEB_URL precisa terminar em / para resolver os arquivos relativos da casca.");
+}
+for (const key of ["API_BASE_URL", "PORTAL_BASE_URL"]) {
+  const value = process.env[key];
+  if (!value.startsWith("https://") || new URL(value).origin !== value) {
+    throw new Error(`${key} exige uma origem HTTPS, sem barra final nem caminho.`);
+  }
+}
+process.stdout.write(authority.origin);
+NODE
+)"
+export AUTHORITY_WEB_ORIGIN
+```
+
+Use `API_BASE_URL` e `PORTAL_BASE_URL` como origens exatas, sem barra final
+nem prefixo. O app já inclui `/api/v1` na rota de login e
+`/portal/v1/authority-mobile` nas rotas do portal. Adicione
+`AUTHORITY_WEB_ORIGIN` às listas CSV existentes de `CORS_ORIGIN` na API e
+`PORTAL_CORS_ORIGIN` no portal, preservando cada origem já autorizada.
+As duas listas exigem valores explícitos, sem curinga. O preflight do login
+permite `content-type`. O portal permite também `x-authority-session`.
+Ambos operam sem autorização de credenciais CORS.
+
+**Passo de CI para montar a imagem.** Execute na raiz do repositório, em runner
+Linux com Flutter 3.47.5 e Docker, após integrar as fatias de entrada e casca.
+Para o ensaio, configure as três origens com valores exclusivos de teste,
+sem depender de Q-P1 e sem publicar a imagem. Use as mesmas origens de API e
+portal para montar o Flutter e renderizar a CSP do nginx.
+
+```bash
+set -euo pipefail
+: "${AUTHORITY_WEB_ORIGIN:?Informe a origem HTTPS da página para este ambiente.}"
+: "${API_BASE_URL:?Informe a origem HTTPS da API para este ambiente.}"
+: "${PORTAL_BASE_URL:?Informe a origem HTTPS do portal para este ambiente.}"
+
+(
+  cd mobile/flutter_app
+  flutter --version
+  flutter pub get
+  flutter build web --release -t lib/main_authority_web.dart --csp --no-web-resources-cdn \
+    --dart-define=ERP_ENV=production --dart-define=ERP_AUTH_MODE=remote \
+    --dart-define="API_BASE_URL=$API_BASE_URL" \
+    --dart-define="PORTAL_BASE_URL=$PORTAL_BASE_URL"
+)
+
+context="$(mktemp -d)"
+mkdir -p "$context/build"
+cp mobile/flutter_app/web_server/{Dockerfile,nginx.conf.template,security-headers.conf.template} "$context/"
+cp -R mobile/flutter_app/build/web "$context/build/web"
+docker build --tag authority-web:ci \
+  --build-arg "AUTHORITY_WEB_ORIGIN=$AUTHORITY_WEB_ORIGIN" \
+  --build-arg "API_BASE_URL=$API_BASE_URL" \
+  --build-arg "PORTAL_BASE_URL=$PORTAL_BASE_URL" \
+  "$context"
+
+docker run --rm -e API_BASE_URL -e PORTAL_BASE_URL authority-web:ci sh -ec '
+  nginx
+  index="$(wget -S -O /dev/null http://127.0.0.1:8080/ 2>&1)"
+  printf "%s\n" "$index" | grep -F "HTTP/1.1 200"
+  printf "%s\n" "$index" | grep -F "Cache-Control: no-store"
+  self="$(printf "\047self\047")"
+  printf "%s\n" "$index" | grep -F "connect-src $self $API_BASE_URL $PORTAL_BASE_URL;"
+  if missing="$(wget -S -O /dev/null http://127.0.0.1:8080/ausente 2>&1)"; then
+    exit 1
+  fi
+  printf "%s\n" "$missing" | grep -F "404 Not Found"
+  printf "%s\n" "$missing" | grep -F "Content-Security-Policy:"
+'
+```
+
+A imagem recusa origens ausentes, pacote incompleto e mapas de código. Ela serve
+o pacote estático na porta 8080. Na futura publicação, após Q-P1 e com a F0
+integrada e T-17 verde, confirme `Cache-Control: private, no-store` no login
+e no portal móvel, inclusive nas respostas de erro. Configure o ingresso
+HTTPS para encaminhar a URL aprovada. Se houver um caminho, redirecione a
+entrada sem barra para a entrada com barra e retire o prefixo apenas no
+encaminhamento ao nginx. A URL pública e o escopo do `sw.js` conservam o
+prefixo. Em subdomínio, encaminhe a raiz.
+
+Antes de liberar o acesso, confirme os preflights do login, da lista de
+pedidos e do bootstrap com a origem aprovada e com uma origem fora das listas.
+No endereço aprovado, verifique os cabeçalhos em 200 e 404 e a abertura da
+casca já carregada sem rede. Confira que somente `sw.js` controla a página.
+Para voltar, retire a nova rota do ingresso e remova somente a origem
+incluída por esta publicação nas duas listas. Se a origem já estava
+autorizada por outro consumidor, preserve-a.
+
 ### Validacao local-prod (nao e o deploy do provedor)
 
 `docker-compose.prod.yml` sobe Postgres + Redis + `migrate` (one-shot `prisma migrate deploy`) + `api` (imagem de
