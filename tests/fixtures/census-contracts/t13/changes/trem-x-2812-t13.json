@@ -248,6 +248,91 @@
       "kind": "remove",
       "key": "L1\tsrc/modules/parties/external-lookup/external-lookup-prisma.repository.ts\t-.lockPartyTx\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
       "reason": "Saiu do código: CONSULTA EXTERNA: a trava da pessoa mudou de arquivo com o mesmo filtro."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-outbox.job.ts\tPrismaAuctionLotOutboxRepository.failBeforeCompletion\ttx\tRAW-SQL($executeRaw)\tauction_lot_dispatch_outboxes\tPARAMETRO(tx)\t×2",
+      "reason": "ENVIO DO LOTE: consumidor da fila; transação aberta com withTenantRls da própria organização e filtro de organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-outbox.job.ts\tPrismaAuctionLotOutboxRepository.failBeforeCompletion\ttx.auctionLotDispatch\tauctionLotDispatch.updateMany\tauction_lot_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "ENVIO DO LOTE: consumidor da fila; transação aberta com withTenantRls da própria organização e filtro de organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-outbox.job.ts\tPrismaAuctionLotOutboxRepository.failBeforeCompletion\ttx.auctionLotDispatchAttempt\tauctionLotDispatchAttempt.updateMany\tauction_lot_dispatch_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "ENVIO DO LOTE: consumidor da fila; transação aberta com withTenantRls da própria organização e filtro de organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-outbox.job.ts\tPrismaAuctionLotOutboxRepository.failBeforeCompletion\ttx.auctionLotDispatchToken\tauctionLotDispatchToken.updateMany\tauction_lot_dispatch_tokens\tPARAMETRO(tx)\t×1",
+      "reason": "ENVIO DO LOTE: consumidor da fila; transação aberta com withTenantRls da própria organização e filtro de organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-outbox.job.ts\tPrismaAuctionLotOutboxRepository.readPersistedOutcome\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatch_attempts\tPARAMETRO(tx)\t×1",
+      "reason": "ENVIO DO LOTE: consumidor da fila; transação aberta com withTenantRls da própria organização e filtro de organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-lot-outbox.job.ts\tPrismaAuctionLotOutboxRepository.readPersistedOutcome\ttx\tRAW-SQL($queryRaw)\tauction_lot_dispatches\tPARAMETRO(tx)\t×1",
+      "reason": "ENVIO DO LOTE: consumidor da fila; transação aberta com withTenantRls da própria organização e filtro de organização em toda linha. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/cte-transport-route.repository.ts\tPrismaCteTransportRouteRepository.findLatest\tthis.tx.fiscalCteTransportConfirmation\tfiscalCteTransportConfirmation.findFirst\tfiscal_cte_transport_confirmations\tINJETADO\t×1",
+      "reason": "TRAJETO FISCAL: transação do ato autorizado; filtra ou grava organização e processo. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/cte-transport-route.repository.ts\tPrismaCteTransportRouteRepository.insert\tthis.tx.fiscalCteTransportConfirmation\tfiscalCteTransportConfirmation.create\tfiscal_cte_transport_confirmations\tINJETADO\t×1",
+      "reason": "TRAJETO FISCAL: transação do ato autorizado; filtra ou grava organização e processo. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/cte-transport-route.repository.ts\tPrismaCteTransportRouteRepository.lockProcess\tthis.tx\tRAW-SQL($queryRaw)\timpound_processes\tINJETADO\t×1",
+      "reason": "TRAJETO FISCAL: transação do ato autorizado; filtra ou grava organização e processo. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/nfse-release-pending.ts\t-.readNfseReleasePending\treader.impoundProcess\timpoundProcess.findMany\timpound_processes\tPARAMETRO(reader)\t×1",
+      "reason": "NOTA PENDENTE DA SAÍDA: leitura com organização em todos os níveis e os pátios efetivos de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/nfse-release-pending.ts\t-.readNfseReleasePending\treader.impoundProcess\timpoundProcess.findMany.select.charges\tprocess_charges\tPARAMETRO(reader)\t×1",
+      "reason": "NOTA PENDENTE DA SAÍDA: leitura com organização em todos os níveis e os pátios efetivos de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/nfse-release-pending.ts\t-.readNfseReleasePending\treader.impoundProcess\timpoundProcess.findMany.select.charges.where.fiscal_documents\tfiscal_documents\tPARAMETRO(reader)\t×1",
+      "reason": "NOTA PENDENTE DA SAÍDA: leitura com organização em todos os níveis e os pátios efetivos de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/nfse-release-pending.ts\t-.readNfseReleasePending\treader.impoundProcess\timpoundProcess.findMany.select.events\tcustody_events\tPARAMETRO(reader)\t×1",
+      "reason": "NOTA PENDENTE DA SAÍDA: leitura com organização em todos os níveis e os pátios efetivos de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/nfse-release-pending.ts\t-.readNfseReleasePending\treader.impoundProcess\timpoundProcess.findMany.select.releases\timpound_releases\tPARAMETRO(reader)\t×1",
+      "reason": "NOTA PENDENTE DA SAÍDA: leitura com organização em todos os níveis e os pátios efetivos de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/nfse-release-pending.ts\t-.readNfseReleasePending\treader.impoundProcess\timpoundProcess.findMany.select.releases.select.authority_reversals\trelease_authority_reversals\tPARAMETRO(reader)\t×1",
+      "reason": "NOTA PENDENTE DA SAÍDA: leitura com organização em todos os níveis e os pátios efetivos de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/nfse-release-pending.ts\t-.readNfseReleasePending\treader.impoundProcess\timpoundProcess.findMany.where.releases\timpound_releases\tPARAMETRO(reader)\t×1",
+      "reason": "NOTA PENDENTE DA SAÍDA: leitura com organização em todos os níveis e os pátios efetivos de quem pede. Autorizado em 28/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/cutover-state-prisma.repository.ts\t-.readUnderLock\ttx\tRAW-SQL($queryRaw)\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "ESTADO DA VIRADA: lê sob trava a linha vigente da própria organização. Autorizado em 28/12."
     }
   ]
 }
