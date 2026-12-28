@@ -266,3 +266,31 @@ test("[IV-06] escolhe no máximo 500 por vez, lendo todas as páginas", async ()
     assert.equal((posts()[0].body as { process_ids: string[] }).process_ids.length, 500);
   }, () => { aptos = Array.from({ length: 501 }, (_, i) => vehicle(`m-${i}`, `MMM${1000 + i}`)); pendentes = []; });
 });
+
+test("[J1] seleção em massa por placa", async () => {
+  await withPage(MANAGE, async (container) => {
+    await openWindow(container);
+    const field = elements(dialog(container), (el) =>
+      el.localName === "input" && el.getAttribute("placeholder") === "Buscar pela placa")[0];
+    assert.ok(field);
+    await act(async () => (propsOf(field).onChange as (event: unknown) => void)({ target: { value: "AAA1A11" } }));
+    assert.deepEqual(rowKeys(container), ["p-1"]);
+    await press(buttons(dialog(container), /Escolher todos|Escolher os primeiros/)[0], "seleção em massa");
+    await press(buttons(dialog(container), /^Incluir \d+ ve.culos?$/)[0], "incluir");
+    assert.deepEqual(posts().map((call) => call.body), [{ process_ids: ["p-1"] }]);
+  });
+});
+
+test("[J1-preservar] mantém escolha anterior e informa quantos estão fora da busca", async () => {
+  await withPage(MANAGE, async (container) => {
+    await openWindow(container);
+    await check(box(container, "BBB2B22"));
+    const field = elements(dialog(container), (el) => el.localName === "input" && el.getAttribute("placeholder") === "Buscar pela placa")[0];
+    await act(async () => (propsOf(field).onChange as (event: unknown) => void)({ target: { value: "AAA1A11" } }));
+    assert.match(text(dialog(container)), /1 escolhido fora da busca atual/);
+    await press(buttons(dialog(container), /Escolher todos|Escolher os primeiros/)[0], "seleção em massa");
+    assert.match(text(dialog(container)), /1 escolhido fora da busca atual/);
+    await press(buttons(dialog(container), "Incluir 2 veículos")[0], "incluir");
+    assert.deepEqual(posts().map((call) => call.body), [{ process_ids: ["p-1", "p-2"] }]);
+  });
+});

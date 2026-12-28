@@ -50,6 +50,8 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
   const rows = groups[group].filter((vehicle) => !needle || (vehicle.plate ?? "").toUpperCase().includes(needle));
   const free = data.eligible.filter(selectable);
   const chosen = free.filter((vehicle) => selected.has(vehicle.processId));
+  const visibleFree = rows.filter(selectable);
+  const outsideSearch = chosen.filter((vehicle) => needle && !(vehicle.plate ?? "").toUpperCase().includes(needle)).length;
   const full = chosen.length >= AUCTION_LOTS_PER_REQUEST;
   const showBalance = [...data.eligible, ...data.pending].some((vehicle) => vehicle.balance !== null);
 
@@ -167,10 +169,18 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
                     <input value={plate} onChange={(event) => setPlate(event.target.value)} placeholder="Buscar pela placa" />
                   </label>
                   <span className="leiloes-form__aviso">Até {AUCTION_LOTS_PER_REQUEST} veículos por vez. {plural(chosen.length, "escolhido", "escolhidos")}.</span>
+                  {outsideSearch > 0 ? <span className="leiloes-form__aviso">{plural(outsideSearch, "escolhido fora da busca atual", "escolhidos fora da busca atual")}.</span> : null}
                   {chosen.length > 0 ? <button type="button" className="pat-btn" disabled={busy} onClick={() => setSelected(new Set())}>Limpar</button> : null}
                   {group === "aptos" ? (
-                    <button type="button" className="pat-btn" disabled={busy || free.length === 0} onClick={() => setSelected(new Set(free.slice(0, AUCTION_LOTS_PER_REQUEST).map((vehicle) => vehicle.processId)))}>
-                      Escolher {free.length > AUCTION_LOTS_PER_REQUEST ? `os primeiros ${AUCTION_LOTS_PER_REQUEST}` : "todos"}
+                    <button type="button" className="pat-btn" disabled={busy || visibleFree.length === 0 || full} onClick={() => setSelected((current) => {
+                      const next = new Set(current);
+                      for (const vehicle of visibleFree) {
+                        if (next.size >= AUCTION_LOTS_PER_REQUEST) break;
+                        next.add(vehicle.processId);
+                      }
+                      return next;
+                    })}>
+                      Escolher {visibleFree.length > AUCTION_LOTS_PER_REQUEST ? `os primeiros ${AUCTION_LOTS_PER_REQUEST}` : "todos"}
                     </button>
                   ) : null}
                 </div>
