@@ -1416,6 +1416,19 @@
       "falta": null,
       "motivo": "Confere documentos de um processo existente em recepção, sob o alcance do ator e com a versão esperada da conferência."
     },
+    "impoundPaymentRequery": {
+      "classe": "INTERNO",
+      "exige": ["processId"],
+      "conferidoEm": {
+        "arquivo": "src/modules/impound-payments/impound-payment.service.ts",
+        "funcao": "requery"
+      },
+      "tela": null,
+      "teste": "tests/b-leg-m03-06c-requery-db.test.ts",
+      "rotas": ["POST /api/v1/impound-processes/:processId/online-payment/requery"],
+      "falta": null,
+      "motivo": "Consulta de novo um pagamento já criado, sob o alcance do ator; não cria cadastro nem cobrança."
+    },
     "receptionPendingReason": {
       "classe": "INTERNO",
       "exige": ["processId", "reason"],

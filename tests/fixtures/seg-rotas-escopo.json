@@ -713,6 +713,7 @@
   "POST /api/v1/impound-processes/:processId/notifications/:notificationId/waive": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/notifications/register-performed": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/online-payment": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "POST /api/v1/impound-processes/:processId/online-payment/requery": {"escopo":"PATIO","prova":"src/modules/impound-payments/impound-payment.service.ts#canAccessRequiredYard"},
   "POST /api/v1/impound-processes/:processId/parties": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/parties/:roleId/end": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/presentations": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
