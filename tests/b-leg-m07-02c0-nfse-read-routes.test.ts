@@ -7,7 +7,7 @@ import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 
-test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", async () => {
+test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", async (t) => {
   const { createApp } = await import("../src/app.js");
   const { CoreSaasRegistry } = await import("../src/modules/core-saas/services/core-saas.service.js");
   const { MemoryCoreSaasAdapter } = await import("../src/modules/core-saas/services/memory-core-saas.adapter.js");
@@ -214,6 +214,49 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
       session.saveLink(yard.id, { kind: "ADDITIONAL", serviceCatalogId: null }, null),
     );
     await comparePostReason("fiscal_charge_service_required");
+
+    await t.test("T-27 · resumo conta notas e processos no mês de São Paulo e inclui pátio vazio", async (summaryTest) => {
+      const empty = await yards.createYard({ tenantId, name: "Pátio vazio", address: "Rua Dois", timezone: "America/Sao_Paulo" });
+      const boundary = new Date("2099-12-01T01:30:00Z");
+      const now = new Date("2099-12-01T03:30:00Z");
+      documents.reset();
+      documents.seedDocumentForTests({ ...document, status: "CONFIRMED", createdAt: boundary, confirmedAt: boundary });
+      documents.seedDocumentForTests({
+        ...document, id: randomUUID(), processId: exact.processId, chargeId: exact.service.id,
+        status: "CONFIRMED", createdAt: now, confirmedAt: now,
+      });
+      summaryTest.mock.timers.enable({ apis: ["Date"], now });
+
+      async function summary(yardId?: string, role = "auditor") {
+        const url = new URL("../impound-nfse/summary", `${baseUrl}/`);
+        if (yardId) url.searchParams.set("yard_id", yardId);
+        const response = await fetch(url, {
+          headers: { "x-tenant-id": tenantId, "x-user-id": userId, "x-role": role },
+          signal: AbortSignal.timeout(15000),
+        });
+        return { status: response.status, body: await response.json() };
+      }
+
+      const result = await summary();
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      const { data } = result.body;
+      assert.deepEqual(data.kpis.confirmedThisMonth, { processes: 1, notes: 1, amount: "50.10" }, "30/11 às 22:30 em São Paulo não entra em dezembro");
+      assert.deepEqual(data.kpis.toIssue, { processes: 0, notes: 0 });
+      assert.deepEqual(data.kpis.stuckByYard, [
+        { yardId: yard.id, yardName: yard.name, notes: 0 },
+        { yardId: empty.id, yardName: empty.name, notes: 0 },
+      ]);
+      assert.equal(data.kpis.lockedYards, 0);
+      assert.equal(data.trends.confirmedVsPreviousMonthPct, null);
+      assert.deepEqual(data.monthSituation, [{ situation: "confirmed", notes: 1 }]);
+      const filtered = await summary(empty.id);
+      assert.equal(filtered.status, 200);
+      assert.deepEqual(filtered.body.data.kpis.stuckByYard, [{ yardId: empty.id, yardName: empty.name, notes: 0 }]);
+      assert.equal(filtered.body.data.monthConfirmedPct, null);
+      assert.equal(filtered.body.data.releasesWithNoteSharePct, null);
+      assert.equal((await summary(undefined, "viewer")).status, 403);
+      assert.equal((await summary(randomUUID())).status, 404);
+    });
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

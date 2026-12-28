@@ -1,9 +1,9 @@
 import { classifyNfseLine, type NfseLineInput } from "./nfse-situation.js";
 import type { FiscalDocumentStatus } from "./fiscal-document.types.js";
 
-type Event = { id: string; fromStatus: FiscalDocumentStatus; toStatus: FiscalDocumentStatus; occurredAt: Date; action: string };
-type Document = { id: string; currentStatus: FiscalDocumentStatus; createdAt: Date; issuedAt: Date | null; events: readonly Event[] | null };
-type Line = Omit<NfseLineInput, "document"> & { documents: readonly Document[] };
+export type NfseHistoryEvent = { id: string; fromStatus: FiscalDocumentStatus; toStatus: FiscalDocumentStatus; occurredAt: Date; action: string };
+type Document = { id: string; currentStatus: FiscalDocumentStatus; createdAt: Date; issuedAt: Date | null; events: readonly NfseHistoryEvent[] | null };
+type Line = Omit<NfseLineInput, "document"> & { settledAt?: Date | null; documents: readonly Document[] };
 type Process = { id: string; releasedAt: Date | null; lines: readonly Line[] };
 type Situation = "to_issue" | "processing" | "stuck" | "rejected" | "unknown" | "confirmed" | "cancelled" | "none";
 
@@ -27,6 +27,7 @@ function shiftDay(day: string, days: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
 }
 function atCut(line: Line, cut: Date): { situation: Situation; confirmedAt: Date | null } | null {
+  if (line.settledAt && line.settledAt > cut) return { situation: "none", confirmedAt: null };
   const eligible = classifyNfseLine({ ...line, document: null }, cut);
   if (eligible.situation === "none") return { situation: "none", confirmedAt: null };
   const documents = line.documents.filter(d => d.createdAt <= cut).slice().sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
@@ -57,11 +58,11 @@ function atCut(line: Line, cut: Date): { situation: Situation; confirmedAt: Date
   return { situation, confirmedAt: confirmedEvent?.occurredAt ?? null };
 }
 
-/** Seven local end-of-day snapshots; null means a required historical fact is unavailable. */
-export function buildNfseHistory(now: Date, processes: readonly Process[]) {
+/** Local end-of-day snapshots; null means a required historical fact is unavailable. */
+export function buildNfseHistory(now: Date, processes: readonly Process[], days = 7) {
   const today = dayAt(now);
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = shiftDay(today, index - 6);
+  return Array.from({ length: days }, (_, index) => {
+    const date = shiftDay(today, index - days + 1);
     const cut = new Date(Math.min(now.getTime(), midnight(shiftDay(date, 1)) - 1));
     const counts = { toIssue: 0, processing: 0, stuck: 0, rejected: 0, unknown: 0, confirmedThisMonth: 0 };
     let unavailable = false;
@@ -93,8 +94,8 @@ export async function loadNfseHistoryEvents(
   db: { fiscalDocumentEvent: { findMany(args: { where: { tenant_id: string; document_id: { in: string[] } }; orderBy: ({ occurred_at: "asc" } | { id: "asc" })[] }): PromiseLike<readonly { id: string; document_id: string; from_status: string; to_status: string; occurred_at: Date; action: string }[]> } },
   tenantId: string,
   authorizedDocumentIds: readonly string[],
-): Promise<Map<string, Event[] | null>> {
-  const result = new Map<string, Event[] | null>(authorizedDocumentIds.map(id => [id, []]));
+): Promise<Map<string, NfseHistoryEvent[] | null>> {
+  const result = new Map<string, NfseHistoryEvent[] | null>(authorizedDocumentIds.map(id => [id, []]));
   if (!authorizedDocumentIds.length) return result;
   const rows = await db.fiscalDocumentEvent.findMany({ where: { tenant_id: tenantId, document_id: { in: [...authorizedDocumentIds] } }, orderBy: [{ occurred_at: "asc" }, { id: "asc" }] });
   const statuses: readonly string[] = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "CANCELLING", "REJECTED", "CANCELLED"];

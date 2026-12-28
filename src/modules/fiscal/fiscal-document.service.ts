@@ -4,7 +4,7 @@
 // resposta do dono (plano §11): estrangeiro ⇒ 422 revisão fiscal; nenhum grant novo (rota fail-closed pela
 // permissão). O vínculo explícito do encargo determina a classificação. O emissor de produção permanece FECHADO.
 import { env } from "../../config/env.js";
-import { buildNfseProcessRead } from "./nfse-read.service.js";
+import { buildNfseProcessRead, buildNfseSummary } from "./nfse-read.service.js";
 import { sniffMimeType } from "../evidence/content-sniff.js";
 import type { VerifiedFileToSend } from "../evidence/serve-verified-file.js";
 import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
@@ -636,6 +636,17 @@ export class FiscalDocumentService {
     });
     if (!source) throw processNotFound();
     return buildNfseProcessRead(source, now);
+  }
+
+  async readNfseSummary(actor: FiscalActor, requestedYard: unknown) {
+    if (requestedYard !== undefined && (typeof requestedYard !== "string" || !UUID.test(requestedYard))) {
+      throw new FiscalDocumentError(400, "FISCAL_DOCUMENT_INVALID", "invalid_yard_id", "yard_id must be a UUID.");
+    }
+    const yardId = requestedYard?.toLowerCase();
+    const scope = await this.yardAuthorizer.resolveAccessScope(actor);
+    const now = new Date();
+    const source = await this.documents.readNfseSummary({ actor, scope, yardId, now });
+    return buildNfseSummary(source, now);
   }
 }
 

@@ -127,6 +127,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "yard-cash-sessions": ["patios"],
   "jurisdiction-profiles": ["patios"],
   "jurisdiction-defaults": ["patios"],
+  "impound-nfse": ["patios"],
   "impound-processes": ["patios"],
   "auction-events": ["patios"],
   "auction-pickups": ["patios"],
