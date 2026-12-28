@@ -23,6 +23,7 @@ import { toGroupPanelScopeDto, toGroupPanelSummaryDto } from "../src/modules/gro
 import { GROUP_PANEL_SCOPE_PATH, GROUP_PANEL_SUMMARY_PATH } from "../src/modules/group-panel/group-panel.routes.js";
 import type { GroupPanelSummary as BackSummary } from "../src/modules/group-panel/group-panel.types.js";
 import type { FinancialSummary } from "../src/modules/financial-summary/financial-summary.types.js";
+import { FINANCIAL_TITLE_SOURCE_TYPES } from "../src/modules/financial-titles/financial-title.types.js";
 import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.registry.js";
 
 // -----------------------------------------------------------------------------------------------------------------------
@@ -56,6 +57,12 @@ function financial(overrides: Partial<{ open: number; overdue: number; inflow: n
   return {
     receivable: { openAmount: open, openCount: 3, overdueAmount: overdue, overdueCount: 1, inDisputeCount: 0 },
     payable: { openAmount: open / 2, openCount: 2, overdueAmount: 0, overdueCount: 0, inDisputeCount: 0 },
+    fleet: {
+      competencia: "2026-11",
+      monthAmount: 0,
+      openAmount: 0,
+      bySource: FINANCIAL_TITLE_SOURCE_TYPES.map((sourceType) => ({ sourceType, monthAmount: 0, openAmount: 0 })),
+    },
     settledThisMonth: { competencia: "2026-11", inflow, outflow },
     cash: { totalBalance: cash, accountCount: 2, currency: "BRL" },
     cheques: { pendingReceivedCount: 1, pendingReceivedAmount: 50, pendingIssuedCount: 0, pendingIssuedAmount: 0, linkedPendingCount: 0, linkedPendingAmount: 0 },

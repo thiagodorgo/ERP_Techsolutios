@@ -254,6 +254,7 @@ export type ListFinancialTitleInput = {
   // B-LEG-M04-02a (§3.1) — recorte por lados permitidos: quem só tem um lado vê só aquele lado,
   // nos itens E no total. Ausente = os dois lados (quem tem a chave geral).
   readonly directions?: readonly string[];
+  readonly sourceTypes?: readonly string[];
   readonly status?: string;
   readonly partyType?: string;
   readonly costCenterId?: string;

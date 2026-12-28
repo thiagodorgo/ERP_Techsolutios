@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
+import { env } from "../src/config/env.js";
 
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import { seedEligibleProcess } from "./helpers/auction-eligible-memory.js";
@@ -198,7 +199,7 @@ const CASOS: Record<string, Caso> = {
         corpo: { name: `Organização ${n()}`, group: { id: groupId }, admin: { ...admin, email: `adm-${n()}@example.com` } },
       };
     },
-    // Em grupo existente, a organização pode nascer sem administrador.
+    // Em grupo existente, a rota também exige o primeiro administrador.
     campos: { admin_name: ["admin"], admin_email: ["admin"] },
   },
   branch: {
@@ -380,11 +381,11 @@ const CASOS: Record<string, Caso> = {
     campos: { account_id: ["accountId"], category: ["categoryId"], cost_center: ["costCenterId"] },
   },
   fine: {
-    monta: async () => ({ rota: "/fines", corpo: { numeroAuto: `AUTO-${n()}`, vehicleId: await veiculo(), dataInfracao: "2026-01-10T10:00:00.000Z", amount: 10, description: "Multa", orgao: "Órgão", valor: 10, driverUserId: pessoa() } }),
-    campos: { driver_or_responsible: ["driverUserId"] },
+    monta: async () => ({ rota: "/fines", corpo: { numeroAuto: `AUTO-${n()}`, vehicleId: await veiculo(), dataInfracao: "2026-01-10T10:00:00.000Z", amount: 10, description: "Multa", orgao: "Órgão", valor: 10, driverId: pessoa() } }),
+    campos: { driver_or_responsible: ["driverId"] },
   },
   damage: {
-    monta: async () => ({ rota: "/damages", corpo: { vehicleId: await veiculo(), data: "2026-01-10", gravidade: "leve", descricao: "Avaria", occurredAt: "2026-01-10T10:00:00.000Z", description: "Avaria", responsibleOperatorProfileId: await cria("/operator-profiles", { user_id: uuid() }), workOrderId: await cria("/work-orders", { title: `OS ${n()}`, yard_id: await patio() }) } }),
+    monta: async () => ({ rota: "/damages", corpo: { vehicleId: await veiculo(), data: "2026-01-10", gravidade: "leve", descricao: "Avaria", occurredAt: "2026-01-10T10:00:00.000Z", description: "Avaria", responsibleOperatorProfileId: await cria("/operator-profiles", { user_id: uuid(), full_name: "Pessoa Operadora", phone: "11999990000" }), workOrderId: await cria("/work-orders", { title: `OS ${n()}`, yard_id: await patio() }) } }),
     campos: { responsible: ["responsibleOperatorProfileId"], work_order_id: ["workOrderId"] },
   },
   fuelLog: {
@@ -414,8 +415,11 @@ const CASOS: Record<string, Caso> = {
   },
   auctionLot: {
     monta: async () => {
-      const evento = await cria("/auction-events", { client_action_id: uuid(), name: `Leilão ${n()}`, auction_on: "2099-06-30" });
-      const processId = await seedEligibleProcess(tenantId);
+      const branchId = await filial();
+      const evento = await cria("/auction-events", {
+        client_action_id: uuid(), name: `Leilão ${n()}`, auction_on: "2099-06-30", branch_id: branchId, edict_on: "2099-06-01",
+      });
+      const processId = await seedEligibleProcess(tenantId, branchId);
       return { rota: `/auction-events/${evento}/lots`, corpo: { process_id: processId, classification: "CONSERVED" } };
     },
     // O número do lote não é recebido pela rota.
@@ -460,7 +464,12 @@ test("registro × rota: todo cadastro e todo campo exigido foi medido ou está e
 });
 
 for (const [cadastro, caso] of Object.entries(CASOS)) {
-  test(`registro × rota: ${cadastro}`, async () => {
+  test(`registro × rota: ${cadastro}`, async (t) => {
+    if (cadastro === "auctionRoundEdict") {
+      const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+      t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+      env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+    }
     const entrada = REGISTRO.cadastros[cadastro];
     assert.ok(entrada, `${cadastro} não está no registro`);
     const naoCobrados = new Set<string>(entrada.naoCobrados ?? []);

@@ -281,6 +281,9 @@
   "GET /api/v1/financial-titles/next-document": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-yard-stamps/batches": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/financial-yard-stamps/batches/:batchId": {
     "classe": "NAO-ALCANCADA"
   },
@@ -318,6 +321,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fuel-logs/:id/payable": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fuel-logs/summary": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/geo/address-suggestions": {
@@ -363,10 +369,10 @@
   "GET /api/v1/impound-notifications/to-notify": {
     "classe": "SEM-DADO-DE-OS"
   },
-  "GET /api/v1/impound-presentations": {
+  "GET /api/v1/impound-payments/held": {
     "classe": "NAO-ALCANCADA"
   },
-  "GET /api/v1/impound-payments/held": {
+  "GET /api/v1/impound-presentations": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes": {
@@ -505,6 +511,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/received-documents": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/reception-documents": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/release": {
@@ -667,6 +676,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/me/account": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/me/phone": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/me/photo": {
@@ -1183,6 +1195,9 @@
   "GET /api/v1/users/options": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/users/personal-data-status": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/vehicle-identities": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -1250,6 +1265,9 @@
     "marcador": "canario:MOTCANX"
   },
   "GET /api/v1/work-orders/options/yards": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/work-orders/vehicle-options": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/yard-areas/:areaId": {

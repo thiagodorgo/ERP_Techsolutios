@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -21,6 +21,8 @@ import '../features/authority/ui/authority_home_screen.dart';
 import '../features/authority/ui/authority_my_requests_screen.dart';
 import '../features/authority/ui/authority_profile_screen.dart';
 import '../features/authority/ui/authority_request_removal_screen.dart';
+import '../features/campo/domain/field_vehicle_qr.dart';
+import '../features/campo/ui/field_vehicle_qr_camera.dart';
 import '../features/expenses/ui/expense_item_receipts_screen.dart';
 import '../features/expenses/ui/expense_report_detail_screen.dart';
 import '../features/expenses/ui/expense_submit_screen.dart';
@@ -38,6 +40,7 @@ import '../features/checklists/ui/checklist_run_screen.dart';
 import '../features/checklists/ui/yard_processes_screen.dart';
 import '../features/location/ui/location_consent_screen.dart';
 import '../features/location/ui/location_gate_screen.dart';
+import '../features/notifications/ui/notifications_screen.dart';
 import '../features/prestador/ui/prestador_service_screen.dart';
 import '../features/prestador/ui/technician_stock_screen.dart';
 import '../features/work_orders/ui/field_dispatch_decision_screen.dart';
@@ -62,6 +65,13 @@ const kRotasForaDoPortao = <String>{
 
 // O "Sair" da rota de teste (sem ProviderScope) é um no-op: nada a limpar.
 void _authorityNoopLogout() {}
+
+// B-PATIO-ETIQUETA-QR F3 — ler a etiqueta. Aberta por cima do Início; pelo
+// endereço direto não há tela anterior, e a volta vai para o Início.
+Widget _fieldVehicleQr(BuildContext context, GoRouterState state) =>
+    FieldVehicleQrFlow(
+      onVoltar: () => context.canPop() ? context.pop() : context.go('/'),
+    );
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   final notifier = ref.watch(routerNotifierProvider);
@@ -266,6 +276,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/sync', builder: (context, state) => const SyncScreen()),
       GoRoute(
+        path: '/notifications',
+        builder: (context, state) => const NotificationsScreen(),
+      ),
+      GoRoute(
         path: '/work-orders',
         builder: (context, state) => WorkOrderListScreen(
           grupoInicial: state.uri.queryParameters['grupo'],
@@ -361,6 +375,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           runId: state.uri.queryParameters['runId'] ?? '',
         ),
       ),
+      GoRoute(path: fieldVehicleQrRoutePath, builder: _fieldVehicleQr),
       GoRoute(
         path: '/field-map',
         builder: (context, state) => WorkOrderOperationalMapScreen(
@@ -458,6 +473,10 @@ final appRouter = GoRouter(
     ),
     GoRoute(path: '/sync', builder: (context, state) => const SyncScreen()),
     GoRoute(
+      path: '/notifications',
+      builder: (context, state) => const NotificationsScreen(),
+    ),
+    GoRoute(
       path: '/work-orders',
       builder: (context, state) =>
           WorkOrderListScreen(grupoInicial: state.uri.queryParameters['grupo']),
@@ -554,6 +573,7 @@ final appRouter = GoRouter(
       path: '/yard-processes',
       builder: (context, state) => const YardProcessesScreen(),
     ),
+    GoRoute(path: fieldVehicleQrRoutePath, builder: _fieldVehicleQr),
     GoRoute(
       path: '/field-map',
       builder: (context, state) => WorkOrderOperationalMapScreen(

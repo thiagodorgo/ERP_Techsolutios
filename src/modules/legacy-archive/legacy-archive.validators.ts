@@ -37,6 +37,20 @@ export type LegacyArchiveListInput = LegacyArchiveFilters & {
 
 export type LegacyArchiveCursor = { readonly businessDate: string | null; readonly id: string };
 
+export const LEGACY_M02_INSPECTION_SOURCES = [
+  "vistoria", "vistoria1", "vistoriacarro", "vistoriamoto", "vistoriacaminhao", "vistoriareboque",
+] as const satisfies readonly LegacyArchiveSourceTable[];
+
+const m02InspectionSources: ReadonlySet<LegacyArchiveSourceTable> = new Set(LEGACY_M02_INSPECTION_SOURCES);
+
+export function isLegacyM02InspectionSource(source: LegacyArchiveSourceTable): boolean {
+  return m02InspectionSources.has(source);
+}
+
+export const LEGACY_ARCHIVE_SCOPED_SOURCES: ReadonlySet<LegacyArchiveSourceTable> = new Set([
+  ...LEGACY_M02_INSPECTION_SOURCES, ...M03_ARCHIVE_FINANCIAL_SOURCES,
+]);
+
 export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly LegacyArchiveSourceTable[]>> = {
   people: ["perfil", "usuarios", "pessoas"],
   access_log: ["log", "log_navegacao"],
@@ -48,6 +62,7 @@ export const SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly Legac
     "tipo_veiculo_empresa", "tipo_veiculo_fipe", "token", "veiculos_renajud", "webhook",
     "documentos_fiscais", "tabela_servicos", "unid_fed", "patios", "patio_split", "itens_planilha_setor_split",
     ...M03_ARCHIVE_FINANCIAL_SOURCES.filter((source) => source !== "conta_corrente" && source !== "itens_planilha"),
+    ...LEGACY_M02_INSPECTION_SOURCES,
   ],
 };
 

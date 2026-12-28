@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import type { AccountReach, FinancialYardAccess } from "../financial-entries/financial-entry.repository.js";
 import {
   InMemoryFinancialAccountRepository,
@@ -8,6 +9,7 @@ import {
   type FinancialAccountRepository,
 } from "./financial-account.repository.js";
 import type {
+  CreateFinancialAccountInput,
   FinancialAccount,
   FinancialAccountActorContext,
   FinancialAccountView,
@@ -59,7 +61,7 @@ export class FinancialAccountService {
     // B-SEG-FINANCEIRO-PATIO (§4.5-2) — criar conta é da organização inteira.
     if (!(await this.accountReach(actor)).organizationWide) throw organizationScopeRequiredError();
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
-    return this.repository.create({
+    const input: CreateFinancialAccountInput = {
       tenantId: actor.tenantId,
       name: parseName(body.name),
       kind: parseKind(body.kind),
@@ -74,7 +76,15 @@ export class FinancialAccountService {
       isActive: true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
-    });
+    };
+    if (input.kind === "bank") {
+      assertCreationRequirements("financialAccount", {
+        bank: input.bankName,
+        agency: input.agency,
+        number: input.accountNumber,
+      });
+    }
+    return this.repository.create(input);
   }
 
   async get(actor: FinancialAccountActorContext, financialAccountId: string): Promise<FinancialAccountView> {

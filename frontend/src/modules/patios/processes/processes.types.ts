@@ -90,6 +90,14 @@ export type ProcessListItem = {
   readonly exit?: ProcessExitSummary | null;
   readonly termIssued?: boolean;
   readonly originProcessId?: string | null;
+  // B-APP-PONTA-A-PONTA FP-5 — a entrega pelo guincho; null sem OS concluída. Só a lista traz.
+  readonly delivery?: ProcessDelivery | null;
+};
+
+/** Quando e quem entregou o veículo no pátio. NUNCA é a entrada (`enteredAt`) nem o início das diárias. */
+export type ProcessDelivery = {
+  readonly deliveredAt: string | null;
+  readonly deliveredByName: string | null;
 };
 
 // ─────────────── B-LEG-M01-01 (fatia 01c) — saídas sem retirada pelo proprietário (filas R e O) ───────────────
@@ -431,6 +439,16 @@ export type InspectionData = {
 };
 
 // null quando não há vistoria registrada (404 IMPOUND_INSPECTION_NOT_FOUND → EmptyState honesto).
+/** F2 — o que a vistoria de entrada feita no app sugere para cada campo; `null` = o app não respondeu esse campo. */
+export type EntrySuggestion = {
+  readonly pneus: string | null;
+  readonly equipamentosAusentes: string | null;
+  readonly lataria: string | null;
+  readonly hodometro: string | null;
+  readonly observacoes: string | null;
+  readonly origin: { readonly completedAt: string | null; readonly responsibleName: string | null };
+};
+
 export type InspectionView = {
   readonly inspection: InspectionData;
   readonly photos: InspectionPhotoItem[];
@@ -468,7 +486,8 @@ export type ProcessesData = {
 // Filtro de estado da dense-list ("all" ou um dos 14 estados). Vocabulário PT-BR vem do backend em statusLabel.
 export type ProcessStatusFilter = "all" | ImpoundStatus;
 
-export type ImpoundQueueFilter = "all" | "in_yard" | "released" | ExitQueue;
+// "awaiting_receipt" (FP-5) — entregue no pátio pelo guincho (OS concluída) e ainda sem o recebimento concluído.
+export type ImpoundQueueFilter = "all" | "in_yard" | "released" | "awaiting_receipt" | ExitQueue;
 
 export type ProcessesFilters = {
   readonly personGap?: PersonGap;

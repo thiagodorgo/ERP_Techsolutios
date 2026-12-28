@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-app-ponta-f6-documentos-recepcao-db.test.ts",
+  "destination": "postgres",
+  "reason": "A conferência depende de persistência, versão e transação de auditoria."
+}

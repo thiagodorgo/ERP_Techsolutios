@@ -10,10 +10,14 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
+import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { LEGACY_USER_COLUMNS, reconcileLegacyUser, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
 import { PrismaCoreSaasService } from "../src/modules/core-saas/services/prisma-core-saas.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
+import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
+
+const PROFILE_MAP = syntheticLegacyProfileMap([{ legacyProfileKey: "PERFIL-A", categories: "CONS" }]);
 const connectionString = process.env.DATABASE_URL;
 
 if (!connectionString) {
@@ -109,7 +113,7 @@ function eligibleDecision() {
     cutoverAt: new Date("2026-12-01T15:00:00.000Z"), businessTimeZone: "America/Sao_Paulo",
     activityEvidence: { occurredAt: new Date("2026-12-01T14:00:00.000Z"), sourceRef: "evento-sintetico", unambiguous: true },
     organizationMapping: { version: "mapa-v1", approvedByRole: "group_admin", bothCompaniesResolved: true },
-    permissionMappingResolved: true, operationalScopeResolved: true,
+    permissionMapping: resolveLegacyPermissionMapping(row, PROFILE_MAP), operationalScopeResolved: true,
   });
 }
 

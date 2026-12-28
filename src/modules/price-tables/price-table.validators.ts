@@ -60,6 +60,27 @@ export function parseOptionalDate(value: unknown, field: string): Date | undefin
   return date;
 }
 
+export function parseOptionalCreationDate(value: unknown, field: "validFrom" | "validTo"): Date | undefined {
+  const date = parseOptionalDate(value, field);
+  if (!date) return undefined;
+
+  // Conferir o dia informado antes de considerar o fuso do horário enviado.
+  const calendarDay = /^(\d{4}-\d{2}-\d{2})(?=$|[Tt ])/.exec(String(value).trim())?.[1];
+  const midnight = new Date(`${calendarDay}T00:00:00.000Z`);
+  if (Number.isNaN(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== calendarDay) {
+    throw new PriceTableError(400, "PRICE_TABLE_INVALID", `invalid_${field}`, `${field} must be a valid date.`);
+  }
+  return date;
+}
+
+export function requireCreationValidFrom(value: unknown): Date {
+  const validFrom = parseOptionalCreationDate(optionalString(value), "validFrom");
+  if (!validFrom) {
+    throw new PriceTableError(400, "PRICE_TABLE_INVALID", "required_field", "validFrom is required.");
+  }
+  return validFrom;
+}
+
 export function parseOptionalStatus(value: unknown): PriceTableStatus | undefined {
   const normalized = optionalString(value);
   if (normalized === undefined) return undefined;
@@ -78,6 +99,14 @@ export function parseOptionalScope(value: unknown): TariffScope | undefined {
     throw new PriceTableError(400, "PRICE_TABLE_INVALID", "invalid_scope", `scope must be one of: ${TARIFF_SCOPES.join(", ")}.`);
   }
   return normalized as TariffScope;
+}
+
+export function requireCreationScope(value: unknown): TariffScope {
+  const scope = parseOptionalScope(value);
+  if (!scope) {
+    throw new PriceTableError(400, "PRICE_TABLE_INVALID", "required_field", "scope is required.");
+  }
+  return scope;
 }
 
 // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — vehicle_category deixa de ser string livre e passa a validar

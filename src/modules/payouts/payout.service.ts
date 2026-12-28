@@ -1,5 +1,7 @@
 import { activatedRuleId } from "./payout-activation.js";
-import type { FiscalTaxRule } from "../fiscal/fiscal.types.js";
+import type { FiscalActor, FiscalTaxRule } from "../fiscal/fiscal.types.js";
+import { isPayoutPlatformIdentity } from "./payout-platform-identity.js";
+import type { FiscalTaxProfileDraft } from "../fiscal/fiscal-prisma.repository.js";
 import type { PayoutRepository } from "./payout.repository.js";
 import { assertCreationRequirements, creationRequirementMissing } from "../creation-requirements/creation-requirements.js";
 import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
@@ -53,11 +55,10 @@ type PublishProfileInput = {
 
 type TaxProfileInput = Pick<FiscalTaxRule,
   "scopeType" | "economicGroupId" | "yardId" | "taxLevel" | "taxCode" | "ratePercent" | "regime" | "incidenceMunicipalityCode"
-> & { readonly source: string };
+> & { readonly source: string; readonly supersedesRuleId?: string };
 
-type TaxProfileDraft = Omit<FiscalTaxRule, "id"> & {
-  readonly status: "DRAFT";
-  readonly effectiveFrom?: never;
+type TaxProfileWriter = {
+  createTaxProfileDraft(actor: FiscalActor, draft: FiscalTaxProfileDraft): Promise<FiscalTaxRule>;
 };
 
 type DraftRuleFromProfileInput = {
@@ -76,12 +77,26 @@ type ActivateRuleInput = {
 
 export class PayoutService {
   constructor(
-    private readonly repository: PayoutRepository,
+    private readonly repository: PayoutRepository & Partial<TaxProfileWriter>,
     private readonly clock: () => Date = () => new Date(),
     private readonly scopes?: UserAccessScopeReader,
   ) {}
 
-  prepareTaxProfileDraft(actor: PayoutActor, input: TaxProfileInput): TaxProfileDraft {
+  async createTaxProfileDraft(actor: FiscalActor, input: TaxProfileInput): Promise<FiscalTaxRule> {
+    if (!actor.permissions.includes("payouts:manage_rules") || isPayoutPlatformIdentity(actor.roles)) {
+      throw new PayoutError(403, "forbidden", "A gestão de regras de repasse exige autorização da organização.");
+    }
+    const draft = this.prepareTaxProfileDraft(actor, input);
+    if (draft.scopeType === "YARD" && !canAccessScopedResource(await this.actorReach(actor), { yardId: draft.yardId })) {
+      throw notFound("not_found");
+    }
+    if (!this.repository.createTaxProfileDraft) {
+      throw new PayoutError(503, "tax_profile_unavailable", "Cadastro de perfil fiscal indisponível.");
+    }
+    return this.repository.createTaxProfileDraft(actor, draft);
+  }
+
+  prepareTaxProfileDraft(actor: PayoutActor, input: TaxProfileInput): FiscalTaxProfileDraft {
     const { scopeType, taxLevel, incidenceMunicipalityCode } = input;
     if (scopeType !== "YARD" && scopeType !== "GROUP") {
       throw new PayoutError(422, "invalid_scopeType", "Choose a yard or group tax scope.");
@@ -104,6 +119,7 @@ export class PayoutService {
       tenantId: actor.tenantId,
       createdBy: actor.userId,
       createdAt: this.clock(),
+      supersedesRuleId: optionalUuid(input.supersedesRuleId, "supersedesRuleId"),
       scopeType,
       yardId: scopeType === "YARD" ? requiredUuid(input.yardId ?? "", "yardId") : undefined,
       economicGroupId: scopeType === "GROUP"

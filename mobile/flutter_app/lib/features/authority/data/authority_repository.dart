@@ -1,5 +1,7 @@
 import 'package:dio/dio.dart';
+import 'package:uuid/uuid.dart';
 
+import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../domain/authority_removal.dart';
 import '../domain/authority_session.dart';
@@ -122,7 +124,10 @@ class AuthorityRepository {
   }
 
   /// Pedir remoção. Só 200 com `received: true` conta como enviado.
-  Future<void> sendRemoval(String token, Map<String, Object?> body) async {
+  Future<AuthorityRemovalReceipt> sendRemoval(
+    String token,
+    Map<String, Object?> body,
+  ) async {
     try {
       final response = await _portalDio.post(
         kAuthorityRemovalsPath,
@@ -131,10 +136,57 @@ class AuthorityRepository {
       );
       final envelope = response.data;
       final data = envelope is Map ? envelope['data'] : null;
-      if (data is! Map || data['received'] != true) {
+      if (response.statusCode != 200 ||
+          data is! Map ||
+          data['received'] != true) {
         throw const AuthoritySendError(AuthoritySendFailure.transient);
       }
+      final target = data['photo_target_ref'];
+      return AuthorityRemovalReceipt(
+        photoTargetRef: target is String && Uuid.isValidUUID(fromString: target)
+            ? target
+            : null,
+      );
     } on DioException catch (error) {
+      throw mapAuthorityRemovalError(error);
+    }
+  }
+
+  Future<String> sendRemovalPhoto(
+    String token,
+    String photoTargetRef,
+    String photoClientActionId,
+    AuthorityRemovalPhotoInput photo,
+  ) async {
+    try {
+      final response = await _portalDio.post(
+        '$kAuthorityRemovalsPath/$photoTargetRef/photos',
+        data: FormData.fromMap({
+          'photo_client_action_id': photoClientActionId,
+          'file': MultipartFile.fromBytes(
+            photo.bytes,
+            filename: photo.fileName,
+            contentType: DioMediaType.parse(photo.contentType),
+          ),
+        }),
+        options: Options(
+          headers: {
+            'Accept': 'application/json',
+            kAuthoritySessionHeader: token,
+          },
+          contentType: Headers.multipartFormDataContentType,
+        ),
+      );
+      final envelope = response.data;
+      final data = envelope is Map ? envelope['data'] : null;
+      final status = data is Map ? data['status'] : null;
+      if (response.statusCode != 200 || status is! String) {
+        throw const AuthoritySendError(AuthoritySendFailure.transient);
+      }
+      return status;
+    } on DioException catch (error) {
+      final apiError = mapDioError(error);
+      if (apiError is ApiSessionChangedError) throw apiError;
       throw mapAuthorityRemovalError(error);
     }
   }

@@ -8,6 +8,7 @@ import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
 import type {
+  CreateLegacyImportBatchInput,
   LegacyImportBatchIdentity,
   LegacyImportCounters,
   LegacyDepartmentProjectionCounters,
@@ -47,7 +48,7 @@ export type LegacyImportTableInput = {
   readonly rows: readonly LegacySourceRow[];
 };
 
-export type RunLegacyImportInput = LegacyImportBatchIdentity & {
+export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacyImportBatchInput, "targetYardLegacyId"> & {
   readonly tenantId: string;
   readonly sourceSystem: string;
   readonly columns: readonly LegacyColumnPlan[];
@@ -127,6 +128,15 @@ export class LegacyImportBatchRunner {
 
   async run(input: RunLegacyImportInput): Promise<LegacyImportBatch> {
     assertAuthorizedTenant(input.tenantId);
+    if (input.existingBatchId) {
+      const existing = await this.requireBatch(input.tenantId, input.existingBatchId);
+      if ((existing.target_yard_legacy_id ?? null) !== (input.targetYardLegacyId ?? null)) {
+        throw new Error("legacy_import_checkpoint_identity_mismatch:target_yard_legacy_id");
+      }
+      if (existing.source_organization_map_version !== (input.sourceOrganizationMapVersion ?? null)) {
+        throw new Error("legacy_import_checkpoint_identity_mismatch:source_organization_map_version");
+      }
+    }
     const safeInput = screenLegacyImportInput(input, LEGACY_CARD_POLICY);
     assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
     assertGeographicProjectionChannel(safeInput);
@@ -152,10 +162,8 @@ export class LegacyImportBatchRunner {
     let lease: LegacyImportLeaseIdentity | undefined;
     if (safeInput.existingBatchId) {
       lease = await this.acquireLeaseForBatch(safeInput.tenantId, safeInput.existingBatchId);
+      // Releia o checkpoint após a lease: outra execução pode ter avançado desde a conferência da identidade.
       batch = await this.requireBatch(safeInput.tenantId, safeInput.existingBatchId);
-      if (batch.source_organization_map_version !== (safeInput.sourceOrganizationMapVersion ?? null)) {
-        throw new Error("legacy_import_checkpoint_identity_mismatch:source_organization_map_version");
-      }
     } else if (this.repository.createBatchAndAcquireLease) {
       const acquired = await this.repository.createBatchAndAcquireLease(safeInput.tenantId, safeInput);
       batch = acquired.batch;

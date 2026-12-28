@@ -30,7 +30,7 @@ function setup() {
 async function seedSpot(services: ReturnType<typeof setup>, a: YardActorContext, code = "A-01") {
   const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio Central", address: "Rua X, 100" });
   const area = await services.yard.createArea(a, yard.id, { kind: "block", name: `Quadra ${code}` });
-  const spot = await services.yard.createSpot(a, area.id, { code });
+  const spot = await services.yard.createSpot(a, area.id, { code, vehicle_class: "ANY" });
   return { yard, area, spot };
 }
 
@@ -74,7 +74,7 @@ test("cria Área normalizando kind/vehicleClass e Vaga com status FREE", async (
   assert.equal(area.kind, "BLOCK");
   assert.equal(area.vehicleClass, "TRUCK");
   assert.equal(area.covered, true);
-  const spot = await services.yard.createSpot(a, area.id, { code: "A-01" });
+  const spot = await services.yard.createSpot(a, area.id, { code: "A-01", vehicle_class: "ANY" });
   assert.equal(spot.status, "FREE");
   assert.equal(spot.currentProcessId, undefined);
   assert.equal(spot.vehicleClass, "ANY");
@@ -127,7 +127,7 @@ test("Vaga com code duplicado na MESMA área → 409 (unique tenant,area,code)",
   const a = actor();
   const { area } = await seedSpot(services, a, "DUP");
   await assert.rejects(
-    () => services.yard.createSpot(a, area.id, { code: "DUP" }),
+    () => services.yard.createSpot(a, area.id, { code: "DUP", vehicle_class: "ANY" }),
     (e: unknown) => e instanceof YardError && e.statusCode === 409 && e.reason === "duplicate_spot_code",
   );
 });
@@ -206,8 +206,8 @@ test("I1b: MESMO processId em outra vaga → 409 PROCESS_ALREADY_PARKED", async 
   const a = actor();
   const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   const area = await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra 1" });
-  const s1 = await services.yard.createSpot(a, area.id, { code: "A-01" });
-  const s2 = await services.yard.createSpot(a, area.id, { code: "A-02" });
+  const s1 = await services.yard.createSpot(a, area.id, { code: "A-01", vehicle_class: "ANY" });
+  const s2 = await services.yard.createSpot(a, area.id, { code: "A-02", vehicle_class: "ANY" });
   const processId = randomUUID();
   await services.occupancy.allocate(a, { spotId: s1.id, processId });
   await assert.rejects(
@@ -227,7 +227,7 @@ test("I1: vacate → FREE e permite re-alocar; vacate de vaga livre → 409", as
   const reoccupied = await services.occupancy.allocate(a, { spotId: spot.id, processId: randomUUID() });
   assert.equal(reoccupied.status, "OCCUPIED");
   // já foi ocupada de novo → vacate a livre falha (a vaga está OCCUPIED); testa vacate de vaga livre com outra
-  const free = await services.yard.createSpot(a, spot.areaId, { code: "FREE-1" });
+  const free = await services.yard.createSpot(a, spot.areaId, { code: "FREE-1", vehicle_class: "ANY" });
   await assert.rejects(
     () => services.occupancy.vacate(a, { spotId: free.id }),
     (e: unknown) => e instanceof YardError && e.statusCode === 409 && e.code === "SPOT_NOT_OCCUPIED",
@@ -239,8 +239,8 @@ test("I1: move preserva o processId e nunca deixa 2 vagas com o mesmo processo",
   const a = actor();
   const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   const area = await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra 1" });
-  const s1 = await services.yard.createSpot(a, area.id, { code: "A-01" });
-  const s2 = await services.yard.createSpot(a, area.id, { code: "A-02" });
+  const s1 = await services.yard.createSpot(a, area.id, { code: "A-01", vehicle_class: "ANY" });
+  const s2 = await services.yard.createSpot(a, area.id, { code: "A-02", vehicle_class: "ANY" });
   const processId = randomUUID();
   await services.occupancy.allocate(a, { spotId: s1.id, processId });
   const moved = await services.occupancy.move(a, { fromSpotId: s1.id, toSpotId: s2.id });
@@ -260,9 +260,9 @@ test("I1: move para vaga ocupada → 409 SPOT_NOT_FREE; de vaga livre → 409 SP
   const a = actor();
   const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   const area = await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra 1" });
-  const s1 = await services.yard.createSpot(a, area.id, { code: "A-01" });
-  const s2 = await services.yard.createSpot(a, area.id, { code: "A-02" });
-  const s3 = await services.yard.createSpot(a, area.id, { code: "A-03" });
+  const s1 = await services.yard.createSpot(a, area.id, { code: "A-01", vehicle_class: "ANY" });
+  const s2 = await services.yard.createSpot(a, area.id, { code: "A-02", vehicle_class: "ANY" });
+  const s3 = await services.yard.createSpot(a, area.id, { code: "A-03", vehicle_class: "ANY" });
   await services.occupancy.allocate(a, { spotId: s1.id, processId: randomUUID() });
   await services.occupancy.allocate(a, { spotId: s2.id, processId: randomUUID() });
   // destino ocupado
@@ -287,9 +287,9 @@ test("mapa de ocupação resume free/occupied/blocked por pátio", async () => {
   const a = actor();
   const yard = await services.yard.create(a, { ...exigenciasDoPatio(), branch_id: seedMemoryFilial(a.tenantId), name: "Pátio", address: "Rua X" });
   const area = await services.yard.createArea(a, yard.id, { kind: "block", name: "Quadra 1" });
-  const s1 = await services.yard.createSpot(a, area.id, { code: "A-01" });
-  await services.yard.createSpot(a, area.id, { code: "A-02" });
-  const s3 = await services.yard.createSpot(a, area.id, { code: "A-03" });
+  const s1 = await services.yard.createSpot(a, area.id, { code: "A-01", vehicle_class: "ANY" });
+  await services.yard.createSpot(a, area.id, { code: "A-02", vehicle_class: "ANY" });
+  const s3 = await services.yard.createSpot(a, area.id, { code: "A-03", vehicle_class: "ANY" });
   await services.occupancy.allocate(a, { spotId: s1.id, processId: randomUUID() });
   await services.yard.updateSpot(a, s3.id, { status: "blocked" });
   const spots = await services.yard.getOccupancy(a, yard.id);

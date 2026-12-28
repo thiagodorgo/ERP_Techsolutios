@@ -5,7 +5,9 @@ import {
   publishWorkerHealthSource,
   type HeartbeatRedis,
 } from "./job.heartbeat.js";
-import type { JobWorker } from "./job.worker.js";
+import type { NationalNfseRefreshPorts } from "../../modules/fiscal/national-nfse-refresh.job.js";
+import type { JobQueue } from "./job.queue.js";
+import type { JobWorker, JobWorkerOptions } from "./job.worker.js";
 
 /**
  * Ω4C PR-04 (D-Ω4C-NOTIF-SCHEDULER) — sobe o worker in-process (setInterval → dequeue → registry) SÓ com a flag
@@ -29,7 +31,7 @@ export type JobWorkerBootstrapLogger = {
 
 /** As cinco peças que o boot do worker precisa. Injetáveis para o teste não exigir Redis/Postgres. */
 export type JobWorkerModules = {
-  readonly startWorker: () => JobWorker;
+  readonly startWorker: (options?: JobWorkerOptions) => JobWorker;
   readonly enqueueInitialScheduledNotificationScan: () => Promise<unknown>;
   readonly enqueueInitialImpoundReconcileScan: () => Promise<unknown>;
   readonly enqueueInitialChargingAccrueScan: () => Promise<unknown>;
@@ -47,6 +49,10 @@ export type JobWorkerModules = {
 export type JobWorkerBootstrapOptions = {
   readonly jobsWorkerEnabled?: boolean;
   readonly coreSaasPersistence?: string;
+  readonly nationalNfseEnabled?: boolean;
+  /** A mesma capacidade nacional confirma disponibilidade e executa consultas; ausente no boot padrão. */
+  readonly nationalNfseRefresh?: Omit<NationalNfseRefreshPorts, "scheduleNextCycle">;
+  readonly queue?: JobQueue;
   readonly logger?: JobWorkerBootstrapLogger;
   readonly modules?: JobWorkerModules;
   readonly redis?: HeartbeatRedis;
@@ -93,7 +99,7 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
   ]);
 
   return {
-    startWorker: () => startWorker(),
+    startWorker,
     enqueueInitialScheduledNotificationScan,
     enqueueInitialImpoundReconcileScan,
     enqueueInitialChargingAccrueScan,
@@ -104,6 +110,29 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
     enqueueInitialCloudAllocationImportCatchUp: () => enqueueInitialCloudAllocationImportCatchUp(),
     enqueueInitialCommissionsReconcileScan,
   };
+}
+
+async function prepareNationalNfseRefresh(
+  refresh: Omit<NationalNfseRefreshPorts, "scheduleNextCycle">,
+  injectedQueue: JobQueue | undefined,
+) {
+  const [{ createDefaultJobRegistry }, { getDefaultJobQueue }, { NATIONAL_NFSE_REFRESH_JOB_NAME }] =
+    await Promise.all([
+      import("./job.registry.js"),
+      import("./job.queue.js"),
+      import("../../modules/fiscal/national-nfse-refresh.job.js"),
+    ]);
+  const queue = injectedQueue ?? getDefaultJobQueue();
+  const enqueueTick = async (options?: { readonly delayMs: number }) => {
+    await queue.enqueue(NATIONAL_NFSE_REFRESH_JOB_NAME, {}, options);
+  };
+  const registry = createDefaultJobRegistry({
+    channelEnabled: () => refresh.channelEnabled(),
+    listActiveOrganizations: () => refresh.listActiveOrganizations(),
+    refreshNextDue: (tenantId) => refresh.refreshNextDue(tenantId),
+    scheduleNextCycle: enqueueTick,
+  });
+  return { workerOptions: { queue, registry }, enqueueTick };
 }
 
 export async function startJobWorkerIfEnabled(
@@ -134,7 +163,12 @@ export async function startJobWorkerIfEnabled(
   }
 
   const modules = options.modules ?? (await loadJobWorkerModules());
-  const worker = modules.startWorker();
+  const nationalNfseEnabled = options.nationalNfseEnabled ?? env.NFSE_NATIONAL_ENABLED;
+  const refresh = options.nationalNfseRefresh;
+  const nationalNfse = nationalNfseEnabled && refresh && (await refresh.channelEnabled())
+    ? await prepareNationalNfseRefresh(refresh, options.queue)
+    : undefined;
+  const worker = modules.startWorker(nationalNfse?.workerOptions);
 
   publishWorkerHealthSource({
     expected: "local",
@@ -176,6 +210,7 @@ export async function startJobWorkerIfEnabled(
   await modules.enqueueInitialCloudAllocationImportCatchUp();
   // B-COMISSAO-MOTOR (F3) — 1º tick da varredura do motor de comissão (auto-reenfileirante 60 s).
   await modules.enqueueInitialCommissionsReconcileScan();
+  await nationalNfse?.enqueueTick();
   logger.info({ pollIntervalMs: 1000 }, "In-process job worker started (JOBS_WORKER_ENABLED).");
 
   return { started: true, worker, ...(heartbeat ? { heartbeat } : {}) };

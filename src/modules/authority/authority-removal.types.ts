@@ -81,6 +81,7 @@ export type JoinedRemovalEntry = {
   readonly fields: Readonly<Record<string, string>>;
   readonly truncated: readonly string[];
   readonly hash: string;
+  readonly photoTargetRef?: string; // ausente apenas em entradas anteriores à referência do recibo
   readonly joined: boolean; // o que foi respondido ao órgão nesse envio
 };
 
@@ -89,6 +90,7 @@ export type JoinedRemovalEntry = {
 export type CreateAuthorityRemovalResult = {
   readonly requestId: string;
   readonly principalId: string;
+  readonly photoTargetRef: string;
   readonly created: boolean; // nasceu um pedido novo para a triagem
   readonly changed: boolean; // houve gravação (falso no reenvio idêntico)
   readonly joined: boolean;

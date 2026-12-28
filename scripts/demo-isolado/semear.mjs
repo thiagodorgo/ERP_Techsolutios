@@ -174,6 +174,8 @@ export function validarFixture(f) {
   const servicos = nomes("servicos");
   for (const [i, x] of lista(f.tabelas).entries()) {
     exige(texto(x?.nome) && texto(x?.moeda), `tabelas[${i}]`);
+    exige(texto(x?.vigencia_inicio), `tabelas[${i}].vigencia_inicio`);
+    exige(["PUBLIC_AGREEMENT", "PRIVATE_CONTRACT"].includes(x?.escopo), `tabelas[${i}].escopo`);
     for (const [j, t] of lista(x?.tarifas).entries()) {
       exige(texto(t?.nome) && servicos.has(t?.servico) && texto(t?.origem), `tabelas[${i}].tarifas[${j}]`);
       dinheiro(t?.valor, `tabelas[${i}].tarifas[${j}].valor`);
@@ -250,6 +252,7 @@ export function validarFixture(f) {
     exige(["receivable", "payable"].includes(t?.direcao) && texto(t?.tipo_parte) && texto(t?.parte), `titulos[${i}]`);
     dinheiro(t?.valor, `titulos[${i}].valor`);
     exige(inteiro(t?.vencimento_relativo_dias), `titulos[${i}].vencimento_relativo_dias`);
+    exige(contas.has(contaPrevistaDoTitulo(t, lista(f.contas))), `titulos[${i}].conta_prevista`);
     if (t?.baixa) {
       exige(contas.has(t.baixa.conta) && texto(t.baixa.meio), `titulos[${i}].baixa`);
       dinheiro(t.baixa.valor, `titulos[${i}].baixa.valor`);
@@ -568,7 +571,12 @@ async function et3(ctx) {
     const { item: tabela } = await garantir(
       contagem,
       async () => (await buscar("/price-tables", x.nome)).find((i) => i.name === x.nome),
-      criador(ctx, admin, "/price-tables", { name: x.nome, currency: x.moeda }, "ET3"),
+      criador(ctx, admin, "/price-tables", {
+        name: x.nome,
+        currency: x.moeda,
+        valid_from: x.vigencia_inicio,
+        scope: x.escopo,
+      }, "ET3"),
     );
     for (const t of x.tarifas ?? []) {
       const servicoId = ctx.ids.servicos[t.servico];
@@ -862,9 +870,9 @@ async function et6(ctx) {
       const emailTecnica = tecnica.email;
       const tecnicaId = ctx.ids.usuarios[l.usuario];
       if (!tecnicaId) throw new ErroMotor(1, `LOCALIZACAO_SEM_USUARIO ${l.usuario}`);
-      // Desde o #568 a posicao exige o perfil de operador e o consentimento do ator. (1) O perfil nasce pelo admin
-      // (o caminho do produto e o que nao entra na trilha do gestor), so com o vinculo: sem dado pessoal nem consentimento.
-      const corpoPerfil = { user_id: tecnicaId };
+      // (1) O admin cria o perfil com o nome da fixture e um telefone ficticio da faixa reservada 555-01xx.
+      const operador = l.usuario === "admin" ? f.admin : f.usuarios.find((u) => u.chave === l.usuario);
+      const corpoPerfil = { user_id: tecnicaId, full_name: operador.nome, phone: "+1 202-555-0142" };
       const { item: perfil } = await garantir(
         contagem,
         async () => (await lerLista(ctx, admin, "/operator-profiles", "ET6")).find((p) => p.userId === tecnicaId),
@@ -965,6 +973,10 @@ async function et6(ctx) {
   return contagem;
 }
 
+function contaPrevistaDoTitulo(titulo, contas) {
+  return titulo?.conta_prevista ?? titulo?.baixa?.conta ?? (contas.length === 1 ? contas[0].nome : undefined);
+}
+
 async function et7(ctx) {
   const contagem = contar("ET7");
   const f = ctx.fixture;
@@ -991,6 +1003,7 @@ async function et7(ctx) {
       currency: "BRL",
       due_date: dataDeNegocio(t.vencimento_relativo_dias),
       document: t.documento,
+      account_id: ctx.ids.contas[contaPrevistaDoTitulo(t, lista(f.contas))],
     };
     if (t.descricao) corpo.description = t.descricao;
     const { item } = await garantir(

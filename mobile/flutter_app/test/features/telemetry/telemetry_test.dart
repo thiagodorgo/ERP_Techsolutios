@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:drift/native.dart';
+import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
 import 'package:erp_techsolutions_mobile/core/location/device_location_provider.dart';
 import 'package:erp_techsolutions_mobile/core/location/field_location_models.dart';
@@ -26,11 +28,28 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_re
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_repository.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_token_storage.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
+import 'package:erp_techsolutions_mobile/core/location/location_consent_providers.dart';
+import 'package:erp_techsolutions_mobile/core/location/location_consent_sync.dart';
+import 'package:erp_techsolutions_mobile/core/sync/auto_sync_coordinator.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart';
+import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_retry_gate.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 const _tenantId = 'tenant-tele';
+const _generic400 = (
+  400,
+  <String, Object?>{
+    'error': {'code': 'BAD_REQUEST', 'reason': 'invalid_request'},
+  },
+);
 const _realWorkOrderUuid = '11111111-2222-3333-4444-555555555555';
 
 void main() {
@@ -600,6 +619,322 @@ void main() {
     });
   });
 
+  group('Recusas HTTP da telemetria', () {
+    test('400 genérico aumenta a espera persistida até 60 minutos', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = InMemoryTelemetryLocalStore([_event()]);
+      var now = DateTime.utc(2026, 12, 28);
+      var requests = 0;
+      final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+      addTearDown(dio.close);
+      dio.httpClientAdapter = _TelemetryAdapter((events) {
+        requests++;
+        return _generic400;
+      });
+
+      // Recria serviço e porta de espera a cada chamada, como ao abrir o app.
+      Future<TelemetryFlushSummary> flush() => TelemetrySyncService(
+        store: store,
+        api: DioTelemetryApi(dio),
+        retryGate: TelemetryRetryGate(clock: () => now),
+        userId: 'operator-a',
+      ).flushTenant(_tenantId);
+
+      var attempts = 0;
+      for (final minutes in [1, 2, 4, 8, 16, 32, 60, 60]) {
+        expect((await flush()).failed, 1);
+        expect(requests, ++attempts);
+        now = now.add(Duration(minutes: minutes, seconds: -1));
+        await flush();
+        expect(requests, attempts, reason: 'ainda em espera de $minutes min');
+        expect(
+          (await store.eventsForTenant(_tenantId)).single.localId,
+          'tele-local-1',
+        );
+        now = now.add(const Duration(seconds: 1));
+      }
+      expect((await flush()).failed, 1);
+      expect(requests, attempts + 1);
+    });
+
+    test('versão nova retoma e resposta aceita zera a progressão', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = InMemoryTelemetryLocalStore([_event()]);
+      var now = DateTime.utc(2026, 12, 28);
+      var requests = 0;
+      var accept = false;
+      final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+      addTearDown(dio.close);
+      dio.httpClientAdapter = _TelemetryAdapter((events) {
+        requests++;
+        if (!accept) return _generic400;
+        return (
+          200,
+          {
+            'data': {
+              'results': [
+                {
+                  'client_action_id': events.single['client_action_id'],
+                  'status': 'accepted',
+                },
+              ],
+            },
+          },
+        );
+      });
+
+      Future<TelemetryFlushSummary> flush(String version) =>
+          TelemetrySyncService(
+            store: store,
+            api: DioTelemetryApi(dio),
+            retryGate: TelemetryRetryGate(
+              clock: () => now,
+              appVersion: version,
+            ),
+            userId: 'operator-a',
+          ).flushTenant(_tenantId);
+
+      await flush('1');
+      await flush('1');
+      expect(requests, 1);
+      await flush('2');
+      expect(requests, 2);
+      now = now.add(const Duration(minutes: 1));
+      await flush('2');
+      expect(requests, 3);
+      now = now.add(const Duration(minutes: 2));
+      accept = true;
+      expect((await flush('2')).accepted, 1);
+      expect(await store.eventsForTenant(_tenantId), isEmpty);
+
+      accept = false;
+      await store.enqueue(_event());
+      await flush('2');
+      expect(requests, 5);
+      now = now.add(const Duration(minutes: 1));
+      await flush('2');
+      expect(requests, 6, reason: 'a aceitação voltou a espera para 1 min');
+    });
+
+    test('login e sincronização manual retomam só a fila do titular', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = InMemoryTelemetryLocalStore([_event()]);
+      final gate = TelemetryRetryGate(clock: () => DateTime.utc(2026, 12, 28));
+      var requests = 0;
+      final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+      addTearDown(dio.close);
+      dio.httpClientAdapter = _TelemetryAdapter((events) {
+        requests++;
+        return _generic400;
+      });
+      final storage = InMemoryAuthTokenStorage();
+      final container = ProviderContainer(
+        overrides: [
+          authTokenStorageProvider.overrideWithValue(storage),
+          authRepositoryProvider.overrideWithValue(
+            LocalDevAuthRepository(storage: storage),
+          ),
+          bootstrapSessionProvider.overrideWith(
+            (_) async => const BootstrapSession(
+              activeTenant: TenantContext(
+                tenantId: _tenantId,
+                displayName: 'Test',
+              ),
+              enabledModules: [],
+              permissions: PermissionSet({}),
+            ),
+          ),
+          telemetryRetryGateProvider.overrideWithValue(gate),
+          telemetryLocalStoreProvider.overrideWithValue(store),
+          telemetryApiProvider.overrideWithValue(DioTelemetryApi(dio)),
+          telemetryCaptureServiceProvider.overrideWith(
+            (_) => throw UnsupportedError('captura'),
+          ),
+          locationConsentSyncProvider.overrideWithValue(
+            LocationConsentSync(
+              store: InMemoryLocationConsentStore(),
+              currentOwner: () => null,
+              api: () => throw UnsupportedError('consentimento'),
+              fieldLocationStore: () =>
+                  throw UnsupportedError('posição antiga'),
+              telemetryStore: () => store,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(authStateProvider.future);
+      await container.read(bootstrapSessionProvider.future);
+      final auth = container.read(authStateProvider.notifier);
+      Future<void> login() => auth.login(
+        email: 'operator@example.test',
+        password: 'test',
+        tenantId: _tenantId,
+      );
+      await login();
+      final userId = container
+          .read(authStateProvider)
+          .requireValue
+          .session!
+          .user
+          .sub;
+      final coordinator = container.read(autoSyncCoordinatorProvider.notifier);
+      await coordinator.sendPositions();
+      await coordinator.sendPositions();
+      expect(requests, 1);
+
+      // As outras chaves estão livres para enviar e ganham esperas próprias.
+      final otherTeam = InMemoryTelemetryLocalStore([
+        _event(tenantId: 'other-team'),
+      ]);
+      Future<void> failOther(
+        TelemetryLocalStore buffer,
+        String tenant,
+        String person,
+      ) async {
+        await TelemetrySyncService(
+          store: buffer,
+          api: DioTelemetryApi(dio),
+          retryGate: gate,
+          userId: person,
+        ).flushTenant(tenant);
+      }
+
+      await failOther(otherTeam, 'other-team', userId);
+      await failOther(
+        InMemoryTelemetryLocalStore([_event()]),
+        _tenantId,
+        'other-person',
+      );
+      expect(requests, 3);
+
+      await login();
+      await coordinator.sendPositions();
+      expect(requests, 4, reason: 'novo login da mesma pessoa');
+      await coordinator.triggerManual();
+      expect(requests, 5, reason: 'toque em sincronizar');
+      await coordinator.sendPositions();
+      expect(requests, 5, reason: 'novo 400 volta a aguardar');
+      expect((await gate.read('other-team', userId)).waiting, isTrue);
+      expect((await gate.read(_tenantId, 'other-person')).waiting, isTrue);
+      expect(
+        (await store.eventsForTenant(_tenantId)).single.localId,
+        'tele-local-1',
+      );
+    });
+
+    test(
+      'motivo desconhecido preserva posição mesmo após isolamento',
+      () async {
+        final store = InMemoryTelemetryLocalStore();
+        await store.enqueue(
+          _event(localId: 'position', clientActionId: 'position'),
+        );
+        final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+        dio.httpClientAdapter = _TelemetryAdapter(
+          (events) => (
+            422,
+            {
+              'error': {
+                'code': 'TELEMETRY_VALIDATION',
+                'reason': 'invalid_proxy_position',
+              },
+            },
+          ),
+        );
+        final summary = await TelemetrySyncService(
+          store: store,
+          api: DioTelemetryApi(dio),
+        ).flushTenant(_tenantId);
+        expect(summary.rejected, 0);
+        expect(
+          (await store.eventsForTenant(_tenantId)).single.clientActionId,
+          'position',
+        );
+      },
+    );
+
+    test('contexto, envelope e código alheio preservam posições', () async {
+      for (final error in [
+        {'code': 'TELEMETRY_VALIDATION', 'reason': 'operator_profile_required'},
+        {'code': 'TELEMETRY_VALIDATION', 'reason': 'invalid_envelope'},
+        {'code': 'TELEMETRY_VALIDATION', 'reason': 'empty_batch'},
+        {'code': 'TELEMETRY_VALIDATION', 'reason': 'batch_too_large'},
+        {'code': 'OTHER', 'reason': 'invalid_coordinate'},
+      ]) {
+        final store = InMemoryTelemetryLocalStore();
+        await store.enqueue(
+          _event(localId: 'position', clientActionId: 'position'),
+        );
+        final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+        dio.httpClientAdapter = _TelemetryAdapter(
+          (events) => (422, {'error': error}),
+        );
+        final summary = await TelemetrySyncService(
+          store: store,
+          api: DioTelemetryApi(dio),
+        ).flushTenant(_tenantId);
+        expect(summary.rejected, 0, reason: '$error');
+        expect(
+          await store.eventsForTenant(_tenantId),
+          hasLength(1),
+          reason: '$error',
+        );
+      }
+    });
+
+    test(
+      'erro de item confirmado isola o inválido e envia os válidos',
+      () async {
+        final store = InMemoryTelemetryLocalStore();
+        for (final id in ['good1', 'bad', 'good2']) {
+          await store.enqueue(
+            _event(
+              localId: id,
+              clientActionId: id,
+              workOrderId: id == 'bad' ? 'not-a-uuid' : null,
+            ),
+          );
+        }
+        final dio = Dio(BaseOptions(baseUrl: 'http://localhost'));
+        dio.httpClientAdapter = _TelemetryAdapter((events) {
+          if (events.any((e) => e['workOrderId'] == 'not-a-uuid')) {
+            return (
+              422,
+              {
+                'error': {
+                  'code': 'TELEMETRY_VALIDATION',
+                  'reason': 'invalid_uuid',
+                },
+              },
+            );
+          }
+          return (
+            200,
+            {
+              'data': {
+                'results': [
+                  for (final e in events)
+                    {
+                      'client_action_id': e['client_action_id'],
+                      'status': 'accepted',
+                    },
+                ],
+              },
+            },
+          );
+        });
+        final summary = await TelemetrySyncService(
+          store: store,
+          api: DioTelemetryApi(dio),
+        ).flushTenant(_tenantId);
+        expect(summary.rejected, 1);
+        expect(summary.accepted, 2);
+        expect(await store.eventsForTenant(_tenantId), isEmpty);
+      },
+    );
+  });
+
   group('PR-13 sinal de rede', () {
     test('25. connectivity → signalType (wifi/mobile/none)', () {
       expect(mapConnectivityToSignal([_wifi]), TelemetrySignalType.wifi);
@@ -818,4 +1153,33 @@ class _FakeTelemetryApi implements TelemetryApi {
             ),
         ];
   }
+}
+
+class _TelemetryAdapter implements HttpClientAdapter {
+  _TelemetryAdapter(this.respond);
+  final (int, Map<String, Object?>) Function(List<Map<String, dynamic>>)
+  respond;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final body =
+        jsonDecode(await utf8.decoder.bind(requestStream!).join())
+            as Map<String, dynamic>;
+    final events = (body['events'] as List).cast<Map<String, dynamic>>();
+    final (status, response) = respond(events);
+    return ResponseBody.fromString(
+      jsonEncode(response),
+      status,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

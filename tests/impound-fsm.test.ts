@@ -110,8 +110,33 @@ test("RECEPTION→ACTIVE_CUSTODY: guarda I3 REAL — sem vistoria → 409; flag 
   );
 
   await completeInspectionFor(service, a, process);
+  await service.confirmReceptionDocuments(a, process.id, { paper: ["trv"], version: 0 });
   const active = await service.transition(a, process.id, { to: "ACTIVE_CUSTODY" });
   assert.equal(active.status, "ACTIVE_CUSTODY");
+});
+
+test("recebimento exige a versão da cadeia lida antes da transição", async () => {
+  const service = setup();
+  const a = actor();
+  const process = await openProcess(service, a);
+  await service.transition(a, process.id, { to: "RECEPTION" });
+  const repo = getMemoryImpoundRepositoryForTests();
+  const current = await service.get(a, process.id);
+  const input = {
+    tenantId: a.tenantId,
+    processId: process.id,
+    expectedFrom: "RECEPTION",
+    expectedCustodySeq: current.custodySeqHead - 1,
+    to: "ACTIVE_CUSTODY",
+    setEnteredAt: false,
+    setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: {}, occurredAt: new Date(), actorId: a.userId },
+  } as const;
+  await assert.rejects(
+    () => repo.applyTransition(input),
+    (error: unknown) => error instanceof ImpoundError && error.reason === "concurrent_custody_append",
+  );
+  assert.deepEqual(await service.get(a, process.id), current);
 });
 
 test("ACTIVE_CUSTODY⇄JUDICIAL_HOLD: exige reason; ida-e-volta OK", async () => {
@@ -289,6 +314,7 @@ test("cada transição emite EXATAMENTE 1 STATUS_CHANGE e avança seq contíguo"
   const process = await openProcess(service, a);
   await service.transition(a, process.id, { to: "RECEPTION" });
   await completeInspectionFor(service, a, process); // acrescenta PHOTO_SET + INSPECTION na cadeia
+  await service.confirmReceptionDocuments(a, process.id, { paper: ["trv"], version: 0 });
   await service.transition(a, process.id, { to: "ACTIVE_CUSTODY" });
   const events = await service.listEvents(a, process.id);
   // seq contíguo por construção (append-only), independentemente dos tipos.

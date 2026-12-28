@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-cad-estrutura-criterio-db.test.ts",
+  "destination": "postgres",
+  "reason": "A criação da organização e do primeiro administrador usa persistência Prisma."
+}

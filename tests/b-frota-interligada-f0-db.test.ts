@@ -86,6 +86,10 @@ if (!databaseUrl) {
       name,
       email,
     );
+    memStore!.saveUser({
+      id: userId, tenantId, name, email, roles: ["operator"], branchIds: [], teams: [],
+      status: "active", createdAt: new Date(),
+    });
     await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleId } });
     for (const key of GRANTED) {
       const permission = await ensurePermission(admin, key);
@@ -152,6 +156,7 @@ if (!databaseUrl) {
     );
     const bodyInterno = (overrides: Json = {}) => ({
       vehicle_id: vehicleId,
+      operator_id: autorA.userId,
       fueled_at: "2026-01-02T10:00:00.000Z",
       fuel_type: "diesel",
       liters: 100,
@@ -215,7 +220,7 @@ if (!databaseUrl) {
     const w = await seedFrota();
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
     const request = {
-      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10,
+      vehicle_id: w.vehicleId, operator_id: w.autorA.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10,
       total_value: 123.45, odometer: 50000, client_action_id: randomUUID(),
     };
     const first = await call(w.autorA, "POST", "/fuel-logs", request);
@@ -232,7 +237,7 @@ if (!databaseUrl) {
   test("[FI-01] abastecer cria a conta na mesma transação, sem permissão de título", async () => {
     const w = await seedFrota();
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
-    const request = { vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000, client_action_id: randomUUID() };
+    const request = { vehicle_id: w.vehicleId, operator_id: w.autorA.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000, client_action_id: randomUUID() };
     const failed = await falhandoNoCommit(w, "financial_titles", () => call(w.autorA, "POST", "/fuel-logs", request));
     assert.ok(failed.status >= 400, JSON.stringify(failed));
     const count = async () => rows<{ fuels: number; titles: number }>(
@@ -248,7 +253,7 @@ if (!databaseUrl) {
   test("[FI-04] desativar retira a conta e reativar cria outra", async () => {
     const w = await seedFrota();
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
-    const created = await call(w.autorA, "POST", "/fuel-logs", { vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000 });
+    const created = await call(w.autorA, "POST", "/fuel-logs", { vehicle_id: w.vehicleId, operator_id: w.autorA.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000 });
     assert.equal(created.status, 201, JSON.stringify(created));
     const titleIds = () => rows<{ id: string }>(`SELECT id::text FROM financial_titles WHERE tenant_id=$1::uuid AND source_type='fuel_log' AND source_id=$2::uuid AND deleted_at IS NULL`, w.tenantId, created.body.data.id);
     const first = await titleIds();
@@ -268,7 +273,7 @@ if (!databaseUrl) {
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
     await admin.$executeRawUnsafe(`INSERT INTO financial_period_closes (tenant_id, period, status) VALUES ($1::uuid, '2026-01', 'closed')`, w.tenantId);
     const reply = await call(w.autorA, "POST", "/fuel-logs", {
-      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10,
+      vehicle_id: w.vehicleId, operator_id: w.autorA.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10,
       total_value: 123.45, odometer: 50000, client_action_id: randomUUID(),
     });
     assert.equal(reply.status, 422, JSON.stringify(reply));
@@ -284,7 +289,7 @@ if (!databaseUrl) {
     const w = await seedFrota();
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
     const created = await call(w.autorA, "POST", "/fuel-logs", {
-      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
+      vehicle_id: w.vehicleId, operator_id: w.autorA.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
     });
     assert.equal(created.status, 201, JSON.stringify(created));
     const changed = await call(w.autorA, "PATCH", `/fuel-logs/${created.body.data.id}`, { total_value: 100 });
@@ -301,7 +306,7 @@ if (!databaseUrl) {
     const w = await seedFrota();
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
     const created = await call(w.autorA, "POST", "/fuel-logs", {
-      vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
+      vehicle_id: w.vehicleId, operator_id: w.autorA.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
     });
     assert.equal(created.status, 201, JSON.stringify(created));
     await admin.$executeRawUnsafe(`UPDATE financial_titles SET paid_amount=10, status='partially_paid' WHERE tenant_id=$1::uuid AND source_type='fuel_log' AND source_id=$2::uuid`, w.tenantId, created.body.data.id);
@@ -321,7 +326,7 @@ if (!databaseUrl) {
       const w = await seedFrota();
       await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
       const created = await call(w.autorA, "POST", "/fuel-logs", {
-        vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
+        vehicle_id: w.vehicleId, operator_id: w.autorA.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
       });
       assert.equal(created.status, 201, JSON.stringify(created));
       const fuelId = created.body.data.id;
@@ -344,7 +349,7 @@ if (!databaseUrl) {
   test("[FI-05-db] permissão recusada não altera o custo nem a conta", async () => {
     const w = await seedFrota();
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
-    const created = await call(w.autorA, "POST", "/fuel-logs", { vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000 });
+    const created = await call(w.autorA, "POST", "/fuel-logs", { vehicle_id: w.vehicleId, operator_id: w.autorA.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000 });
     assert.equal(created.status, 201, JSON.stringify(created));
     await admin.$executeRawUnsafe(`DELETE FROM user_permission_grants WHERE tenant_id=$1::uuid AND user_id=$2::uuid AND permission_id IN (SELECT id FROM permissions WHERE key='fuel_logs:update')`, w.tenantId, w.autorB.userId);
     const refused = await call(w.autorB, "PATCH", `/fuel-logs/${created.body.data.id}`, { total_value: 100 });
@@ -356,7 +361,7 @@ if (!databaseUrl) {
   test("[FI-05-db] duas baixas concorrentes do mesmo custo geram um pagamento", async () => {
     const w = await seedFrota();
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
-    const created = await call(w.autorA, "POST", "/fuel-logs", { vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 100, odometer: 50000 });
+    const created = await call(w.autorA, "POST", "/fuel-logs", { vehicle_id: w.vehicleId, operator_id: w.autorA.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 100, odometer: 50000 });
     assert.equal(created.status, 201, JSON.stringify(created));
     const titleId = await one(`SELECT id FROM financial_titles WHERE tenant_id=$1::uuid AND source_type='fuel_log' AND source_id=$2::uuid AND deleted_at IS NULL`, w.tenantId, created.body.data.id);
     const accountId = await one(`INSERT INTO financial_accounts (tenant_id, name) VALUES ($1::uuid, 'Conta de teste') RETURNING id`, w.tenantId);
@@ -397,7 +402,7 @@ if (!databaseUrl) {
       const w = await seedFrota();
       await admin.$executeRawUnsafe(`UPDATE tenants SET modules = ARRAY['vehicles','finance'] WHERE id = $1::uuid`, w.tenantId);
       const created = await call(w.autorA, "POST", "/fuel-logs", {
-        vehicle_id: w.vehicleId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
+        vehicle_id: w.vehicleId, operator_id: w.autorA.userId, fueled_at: "2026-01-02T10:00:00Z", liters: 10, total_value: 123.45, odometer: 50000,
       });
       assert.equal(created.status, 201, JSON.stringify(created));
       await admin.$executeRawUnsafe(`INSERT INTO financial_period_closes (tenant_id, period, status) VALUES ($1::uuid, $2, 'closed')`, w.tenantId, period);
@@ -496,7 +501,7 @@ if (!databaseUrl) {
       const w = await seedFrota();
       const replies = await Promise.all([
         call(w.autorA, "POST", "/fuel-logs", w.bodyInterno({ client_action_id: randomUUID() })),
-        call(w.autorB, "POST", "/fuel-logs", w.bodyInterno({ client_action_id: randomUUID() })),
+        call(w.autorB, "POST", "/fuel-logs", w.bodyInterno({ operator_id: w.autorB.userId, client_action_id: randomUUID() })),
       ]);
       assert.deepEqual(replies.map((r) => r.status), [201, 201], JSON.stringify(replies.map((r) => r.body)));
       assert.deepEqual(await estado(w), { abastecimentos: 2, movimentos: 2, estornos: 0, saldo: 800 });
@@ -613,6 +618,7 @@ if (!databaseUrl) {
       const w = await seedFrota();
       const criado = await call(w.autorA, "POST", "/fuel-logs", {
         vehicle_id: w.vehicleId,
+        operator_id: w.autorA.userId,
         fueled_at: "2026-01-02T11:00:00.000Z",
         fuel_type: "diesel",
         liters: 25,

@@ -1,11 +1,23 @@
 import { Prisma, type PrismaClient, type ProcessLegalRestriction as DbLegalRestriction, type ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
 import { randomUUID } from "node:crypto";
+import {
+  assertReceptionDocumentScope,
+  nextReceptionDocumentConfirmation,
+  receptionDocumentsView,
+  type ConfirmReceptionDocuments,
+  type ReceptionDocumentConfirmation,
+  type ReceptionDocumentScope,
+  type ReceptionDocumentsView,
+} from "./reception-documents.rules.js";
+import { CUSTODY_DOCUMENT_ENTITY_TYPE } from "../attachments/attachment.types.js";
+import { RECEPTION_DOCUMENT_TYPES } from "./reception-documents.rules.js";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { canAccessRequiredYard, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { enqueueAuctionLotRestrictionNotice } from "../auction/auction-lot-restriction-outbox.js";
 import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract.js";
 import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
 import { buildChargeEventPayload, chargeEventType, type ChargeRepository } from "../charging/charge.repository.js";
@@ -901,6 +913,83 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return result;
   }
 
+  async readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView> {
+    assertReceptionDocumentScope(await this.findProcessById(input.tenantId, input.processId), input);
+    const current = await this.findReceptionDocumentConfirmation(input);
+    return receptionDocumentsView(current, await this.listReceptionDocumentTypes(input));
+  }
+
+  async confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView> {
+    // Transições e remoções de anexos de custódia usam a mesma trava do processo.
+    const process = await this.findProcessByIdForUpdate(input.tenantId, input.processId);
+    assertReceptionDocumentScope(process, input);
+    const current = await this.findReceptionDocumentConfirmation(input);
+    const next = nextReceptionDocumentConfirmation(input, process, current, await this.listReceptionDocumentTypes(input));
+    if (next !== current) {
+      const key = { tenant_id: input.tenantId, process_id: input.processId };
+      const data = {
+        version: next.version,
+        checked_at: next.checkedAt,
+        checked_by: next.checkedById,
+        crlv_paper: next.paper.includes("crlv"),
+        trv_paper: next.paper.includes("trv"),
+        crlv_present: next.present.includes("crlv"),
+        trv_present: next.present.includes("trv"),
+      };
+      await this.client.receptionDocumentConfirmation.upsert({
+        where: { tenant_id_process_id: key },
+        create: { ...key, ...data },
+        update: data,
+      });
+      await this.recordReceptionDocumentAudit(input, next);
+    }
+    return receptionDocumentsView(next, next.present);
+  }
+
+  async recordReceptionDocumentAudit(input: ReceptionDocumentScope, confirmation: ReceptionDocumentConfirmation): Promise<void> {
+    await this.client.auditLog.create({
+      data: {
+        tenant_id: input.tenantId,
+        actor_user_id: confirmation.checkedById,
+        action: "impound.reception_documents_confirmed",
+        entity: "impound_process",
+        entity_id: input.processId,
+        metadata: {
+          version: confirmation.version,
+          checkedAt: confirmation.checkedAt.toISOString(),
+          crlvPresent: confirmation.present.includes("crlv"),
+          trvPresent: confirmation.present.includes("trv"),
+          paper: [...confirmation.paper],
+        },
+      },
+    });
+  }
+
+  private async findReceptionDocumentConfirmation(input: ReceptionDocumentScope): Promise<ReceptionDocumentConfirmation | undefined> {
+    const row = await this.client.receptionDocumentConfirmation.findUnique({
+      where: { tenant_id_process_id: { tenant_id: input.tenantId, process_id: input.processId } },
+    });
+    if (!row) return undefined;
+    return {
+      version: row.version,
+      checkedById: row.checked_by,
+      checkedAt: row.checked_at,
+      paper: RECEPTION_DOCUMENT_TYPES.filter((type) => type === "crlv" ? row.crlv_paper : row.trv_paper),
+      present: RECEPTION_DOCUMENT_TYPES.filter((type) => type === "crlv" ? row.crlv_present : row.trv_present),
+    };
+  }
+
+  private async listReceptionDocumentTypes(input: ReceptionDocumentScope): Promise<string[]> {
+    const rows = await this.client.$queryRaw<Array<{ type: string }>>`
+      SELECT DISTINCT metadata->>'documentType' AS type
+      FROM attachments
+      WHERE tenant_id = ${input.tenantId}::uuid AND entity_id = ${input.processId}::uuid
+        AND entity_type = ${CUSTODY_DOCUMENT_ENTITY_TYPE} AND status = 'stored' AND deleted_at IS NULL
+        AND metadata->>'documentType' IN (${Prisma.join(RECEPTION_DOCUMENT_TYPES)})
+    `;
+    return rows.map(({ type }) => type);
+  }
+
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, include: { financial_institution: { select: { id: true, name: true } } } });
     return process ? mapProcess(process) : undefined;
@@ -953,6 +1042,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       action: "impound.legal_restriction.created", entity: "process_legal_restriction", entity_id: row.id,
       metadata: { type: input.type, origin: input.origin },
     } });
+    await enqueueAuctionLotRestrictionNotice(this.client, {
+      tenantId: input.tenantId, processId: input.processId, restrictionId: row.id, type: input.type,
+    });
     return mapLegalRestriction(row);
   }
 
@@ -998,6 +1090,11 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       entity: "process_legal_restriction", entity_id: row.id,
       metadata: { type: row.type, origin: row.origin, closed: input.validTo !== undefined },
     } });
+    if (input.validTo !== undefined && row.type === "BLOCK") {
+      await enqueueAuctionLotRestrictionNotice(this.client, {
+        tenantId: input.tenantId, processId: input.processId, restrictionId: row.id, type: row.type, phase: "ended",
+      });
+    }
     return mapLegalRestriction(row);
   }
 
@@ -1176,9 +1273,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!locked) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    // Anti-corrida REAL: sob FOR UPDATE, o estado tem de ser AINDA o esperado. Se outra tx já transicionou o
-    // processo, o status mudou → 409 concurrent_custody_append (a @@unique(tenant,process,seq) é o backstop).
-    if (locked.status !== input.expectedFrom) {
+    // O vínculo de OS altera a cadeia sem mudar o status. No recebimento, valide a versão sob a mesma trava.
+    const versionChanged = input.expectedCustodySeq !== undefined && locked.custody_seq_head !== input.expectedCustodySeq;
+    if (locked.status !== input.expectedFrom || versionChanged) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: input.to } }, this.transfers); // renajud transition prisma
@@ -2796,7 +2893,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (activeLots > 0) throw yardTransferLotActive(); // TRANSFER_LOT
   }
 
-  private async serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
+  async serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
     const process = await this.client.impoundProcess.findFirst({
       where: { tenant_id: input.tenantId, id: input.processId },
       select: { service_order_id: true },
@@ -3096,6 +3193,16 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 // rodam TODO o fluxo (FOR UPDATE + insert + head + cross-anchor) numa só tx.
 export class RlsPrismaImpoundRepository implements ImpoundRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView> {
+    return withTenantRls(this.prismaClient, input.tenantId,
+      (tx) => new PrismaImpoundRepository(tx).readReceptionDocuments(input), { isolationLevel: "RepeatableRead" });
+  }
+
+  confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView> {
+    return withTenantRls(this.prismaClient, input.tenantId,
+      (tx) => new PrismaImpoundRepository(tx).confirmReceptionDocuments(input));
+  }
   private get client(): PrismaClient { return this.prismaClient; }
 
   findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined> {
@@ -3128,6 +3235,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findProcessById(tenantId, processId));
+  }
+
+  serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).serviceOrderOf(input));
   }
 
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]> {

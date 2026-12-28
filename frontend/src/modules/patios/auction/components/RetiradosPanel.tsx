@@ -1,4 +1,4 @@
-import { CalendarCheck, CalendarDays, Car, FileText, FileWarning, Gavel, Lock, Truck, Warehouse, X } from "lucide-react";
+import { CalendarCheck, CalendarDays, Car, CircleDollarSign, FileText, FileWarning, Gavel, Lock, Truck, Warehouse, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
@@ -36,7 +36,7 @@ export function RetiradosBlocks({ model }: { readonly model: LeiloesViewModel })
   if (pickups.status === "forbidden") return null;
   const filters = pickupBlockFilters(pickups.today);
   return (
-    <div className="pat-kpi-row pat-kpi-row--4 leiloes-retirados-blocos" aria-live="polite">
+    <div className={`pat-kpi-row pat-kpi-row--${pickups.totalSold === null ? 4 : 5} leiloes-retirados-blocos`} aria-live="polite">
       {BLOCKS.map((block) => {
         const count = pickups.counts[block.key];
         return (
@@ -54,6 +54,17 @@ export function RetiradosBlocks({ model }: { readonly model: LeiloesViewModel })
           />
         );
       })}
+      {/* Só informação (não filtra): o total é o do servidor para todo o recorte; sem valor para ver, não há cartão. */}
+      {pickups.totalSold === null ? null : (
+        <KpiStatCard
+          icon={CircleDollarSign}
+          iconColor={statusTint("success").fg}
+          iconBg={statusTint("success").bg}
+          value={pickups.totalSold}
+          label="Total vendido"
+          hint="soma de toda a lista filtrada"
+        />
+      )}
     </div>
   );
 }

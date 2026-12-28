@@ -24,6 +24,7 @@ import {
   adaptVehicleLookupResult,
 } from "./processes.adapter";
 import type {
+  EntrySuggestion,
   ChecklistRunSummaryItem,
   HoldProcessInput,
   ReenterProcessInput,
@@ -66,6 +67,7 @@ import type {
   VehicleLookupItem,
   VehicleLookupQuota,
 } from "./processes.types";
+import { adaptLegacyInspections, type LegacyInspection } from "./legacy-inspections.logic";
 import { adaptLegacyMedia, type LegacyMedia } from "./legacy-media.logic";
 import { adaptLegacyPhotos, type LegacyPhoto } from "./legacy-photos.logic";
 import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "./yard-transfer.messages";
@@ -141,6 +143,12 @@ export async function listLegacyPhotos(context: ProcessesApiContext, processId: 
 export async function listLegacyMedia(context: ProcessesApiContext, processId: string): Promise<LegacyMedia> {
   if (isMockMode()) return { pieces: [], counters: [] };
   return adaptLegacyMedia(await apiRequest<unknown>(`/legacy-archive/processes/${processId}/media`, context));
+}
+
+// B-LEG-M02-15 15c-b — vistorias antigas ligadas ao processo. Mock → vazio.
+export async function listLegacyInspections(context: ProcessesApiContext, processId: string): Promise<LegacyInspection[]> {
+  if (isMockMode()) return [];
+  return adaptLegacyInspections(await apiRequest<unknown>(`/legacy-archive/processes/${processId}/inspections`, context));
 }
 
 // D-007: nunca fabricar linhas. Modo mock → dataset vazio (mock honesto); erro real → fallback vazio.
@@ -281,6 +289,16 @@ export async function getInspection(context: ProcessesApiContext, processId: str
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
   }
+}
+
+// F2 — o que o guincheiro respondeu no app. Só leitura: `suggestion: null` = não há vistoria concluída no app. Erros
+// sobem como ApiError, para a tela separar "sem acesso" de falha.
+export async function getEntrySuggestion(context: ProcessesApiContext, processId: string): Promise<EntrySuggestion | null> {
+  const response = await apiRequest<{ readonly data?: { readonly suggestion?: EntrySuggestion | null } }>(
+    `/impound-processes/${encodeURIComponent(processId)}/inspection/suggestion`,
+    context,
+  );
+  return response?.data?.suggestion ?? null;
 }
 
 // B-FECHA-RECEPCAO-TELA (F1b) — rascunho e conclusão da vistoria de recepção (`impound:inspect`; o servidor confere de

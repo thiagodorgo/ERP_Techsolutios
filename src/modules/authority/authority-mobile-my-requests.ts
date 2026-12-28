@@ -31,6 +31,7 @@ type RawFields = Readonly<Record<string, string>>;
 
 export type MyRequestRow = {
   readonly id: string;
+  readonly photoTargetRef: string;
   readonly clientActionId: string | null;
   readonly plate: string | null;
   readonly ownerName: string | null;
@@ -66,7 +67,7 @@ export class PrismaAuthorityMyRequestsRepository implements AuthorityMyRequestsR
   findRows(query: MyRequestsQuery): Promise<readonly MyRequestRow[]> {
     const { tenantId, credentialId } = query;
     return withTenantRls(this.prismaClient, tenantId, (tx) => tx.$queryRaw<MyRequestRow[]>`
-      SELECT r.id, COALESCE(r.client_action_id, r.raw_input->>'clientActionId') AS "clientActionId", r.plate,
+      SELECT r.id, r.photo_target_ref AS "photoTargetRef", COALESCE(r.client_action_id, r.raw_input->>'clientActionId') AS "clientActionId", r.plate,
              r.owner_name AS "ownerName", COALESCE(r.vehicle_model, r.vehicle_detail->>'model') AS "vehicleModel",
              r.vehicle_color AS "vehicleColor", r.address, r.location_note AS "locationNote", r.legal_basis AS "legalBasis",
              (r.latitude IS NOT NULL AND r.longitude IS NOT NULL) AS "hasCoordinates", r.requested_at AS "requestedAt",
@@ -164,8 +165,10 @@ export function toMyRequestDto(row: MyRequestRow): MyRequestDto {
   };
 }
 
+type MyRequestListItem = MyRequestDto & { readonly photo_target_ref: string };
+
 export type MyRequestsResult =
-  | { readonly kind: "ok"; readonly value: { readonly items: readonly MyRequestDto[]; readonly next_cursor: string | null } }
+  | { readonly kind: "ok"; readonly value: { readonly items: readonly MyRequestListItem[]; readonly next_cursor: string | null } }
   | { readonly kind: "invalid_cursor" }
   | { readonly kind: "session_invalid" }
   | { readonly kind: "rate_limited" };
@@ -251,7 +254,7 @@ export class AuthorityMyRequestsService {
     return {
       kind: "ok",
       value: {
-        items: page.map(toMyRequestDto),
+        items: page.map((row) => ({ ...toMyRequestDto(row), photo_target_ref: row.photoTargetRef })),
         next_cursor: nextCursor,
       },
     };

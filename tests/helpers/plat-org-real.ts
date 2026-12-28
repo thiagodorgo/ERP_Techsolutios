@@ -65,9 +65,7 @@ export async function criarOrganizacaoPelaPlataforma(
   harness: PlatOrgRealHarness,
   input: { readonly name: string; readonly group: { readonly id: string } | { readonly name: string } },
 ) {
-  const body = "name" in input.group
-    ? { ...input, admin: { name: "Admin da fixture", email: `admin-${randomUUID()}@example.invalid` } }
-    : input;
+  const body = { ...input, admin: { name: "Admin da fixture", email: `admin-${randomUUID()}@example.invalid` } };
   const response = await requestJson(harness.baseUrl, "/api/v1/platform/tenants", {
     method: "POST",
     headers: harness.platformHeaders,

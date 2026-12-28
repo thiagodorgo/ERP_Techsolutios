@@ -1,18 +1,28 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:uuid/uuid.dart';
 
+import '../../../core/evidence/evidence_blob_store.dart';
+import '../../../core/network/api_error.dart';
 import '../../../core/sync/sync_models.dart';
 import '../domain/authority_removal.dart';
+import 'authority_photo_upload.dart';
 import 'authority_removal_store.dart';
 
 /// A fila da autoridade. Toda ação tem DONO (a credencial) e toda leitura ou
 /// envio filtra por ele: o pedido de uma credencial nunca aparece nem sai por
 /// outra. As gravações e os envios são em série: uma ação sai uma vez.
 class AuthorityRemovalQueue {
-  AuthorityRemovalQueue(this.store, {Uuid uuid = const Uuid()}) : _uuid = uuid;
+  AuthorityRemovalQueue(
+    this.store, {
+    EvidenceBlobStore? blobStore,
+    Uuid uuid = const Uuid(),
+  }) : _blobStore = blobStore ?? FileEvidenceBlobStore(),
+       _uuid = uuid;
 
   final AuthorityRemovalStore store;
+  final EvidenceBlobStore _blobStore;
   final Uuid _uuid;
 
   Future<void> _writes = Future<void>.value();
@@ -25,9 +35,24 @@ class AuthorityRemovalQueue {
   }
 
   /// Grava no aparelho ANTES de qualquer envio.
-  Future<SyncAction> enqueue(String owner, AuthorityRemovalDraft draft) {
+  Future<SyncAction> enqueue(
+    String owner,
+    AuthorityRemovalDraft draft, {
+    List<AuthorityRemovalPhotoInput> photos = const [],
+  }) {
     if (owner.isEmpty) throw StateError('Pedido sem dono.');
+    if (photos.length > 4) throw ArgumentError('O pedido aceita até 4 fotos.');
+    // A tela pode reutilizar a lista de captura enquanto a fila grava em série.
+    final captured = [
+      for (final photo in photos)
+        AuthorityRemovalPhotoInput(
+          Uint8List.fromList(photo.bytes),
+          photo.fileName,
+          photo.contentType,
+        ),
+    ];
     return _serial(() async {
+      final all = await store.loadQueue();
       final id = _uuid.v4();
       final action = SyncAction(
         clientActionId: id,
@@ -38,23 +63,88 @@ class AuthorityRemovalQueue {
         status: SyncStatus.pending,
         createdAt: DateTime.now().toUtc(),
       );
-      await store.saveQueue([...await store.loadQueue(), action]);
+      final dependents = <SyncAction>[];
+      for (final photo in captured) {
+        final blob = await _blobStore.save(
+          photo.bytes,
+          contentType: photo.contentType,
+        );
+        dependents.add(
+          SyncAction(
+            clientActionId: _uuid.v4(),
+            tenantId: owner,
+            userId: owner,
+            type: kAuthorityRemovalPhotoActionType,
+            payload: {
+              'parent_action_id': id,
+              'blob_ref': blob,
+              'file_name': photo.fileName,
+              'content_type': photo.contentType,
+            },
+            status: SyncStatus.pending,
+            createdAt: action.createdAt,
+          ),
+        );
+      }
+      await store.saveQueue([...all, action, ...dependents]);
       return action;
     });
   }
 
-  Future<List<SyncAction>> actionsOf(String owner) => _serial(() async {
+  Future<List<SyncAction>> actionsOf(String owner) =>
+      _actionsOf(owner, kAuthorityRemovalActionType);
+
+  Future<List<SyncAction>> _actionsOf(
+    String owner,
+    String type,
+  ) => _serial(() async {
     final all = await store.loadQueue();
     return all
-        .where((action) => owner.isNotEmpty && action.userId == owner)
+        .where(
+          (action) =>
+              owner.isNotEmpty && action.userId == owner && action.type == type,
+        )
         .toList(growable: false);
   });
+
+  bool _sameAction(SyncAction action, SyncAction other) =>
+      action.userId == other.userId &&
+      action.type == other.type &&
+      action.clientActionId == other.clientActionId;
 
   Future<void> _replace(SyncAction next) => _serial(() async {
     final all = await store.loadQueue();
     await store.saveQueue([
+      for (final action in all) _sameAction(action, next) ? next : action,
+    ]);
+  });
+
+  Future<void> _confirmRemoval(
+    SyncAction parent,
+    AuthorityRemovalReceipt receipt,
+  ) => _serial(() async {
+    final all = await store.loadQueue();
+    bool dependsOnParent(SyncAction action) =>
+        action.userId == parent.userId &&
+        action.type == kAuthorityRemovalPhotoActionType &&
+        action.payload['parent_action_id'] == parent.clientActionId;
+
+    final target = receipt.photoTargetRef;
+    // O b legado confirma o pedido, mas não pode liberar seus dependentes.
+    if (target == null && all.any(dependsOnParent)) return;
+    await store.saveQueue([
       for (final action in all)
-        action.clientActionId == next.clientActionId ? next : action,
+        if (_sameAction(action, parent))
+          action.copyWith(
+            status: SyncStatus.synced,
+            processedAt: DateTime.now().toUtc(),
+          )
+        else if (dependsOnParent(action))
+          action.copyWith(
+            payload: {...action.payload, 'photo_target_ref': target},
+          )
+        else
+          action,
     ]);
   });
 
@@ -80,26 +170,33 @@ class AuthorityRemovalQueue {
     await store.saveQueue([
       for (final action in all)
         if (!(action.userId == owner &&
+            action.type == kAuthorityRemovalActionType &&
             action.status == SyncStatus.synced &&
             (action.processedAt?.isBefore(before) ?? false)))
           action,
     ]);
   });
 
-  /// Envia as pendentes de [owner]. [stillOwner] é conferido antes de cada
-  /// envio. Devolve o motivo da parada, ou `null` se foi até o fim.
+  /// Envia as pendentes de [owner] enquanto [stillOwner] confirma a sessão.
+  /// Devolve o motivo da falha, ou `null` se concluir ou a sessão mudar.
   Future<AuthoritySendFailure?> drain(
     String owner, {
     required bool Function() stillOwner,
-    required Future<void> Function(Map<String, Object?> body) send,
+    required Future<AuthorityRemovalReceipt> Function(Map<String, Object?> body)
+    send,
+    AuthorityPhotoSender? sendPhoto,
   }) {
     final result = _drains.then((_) async {
       for (final action in await actionsOf(owner)) {
         if (action.status != SyncStatus.pending) continue;
         if (!stillOwner()) return null;
+        final AuthorityRemovalReceipt receipt;
         try {
-          await send(action.payload);
+          receipt = await send(action.payload);
+        } on ApiSessionChangedError {
+          return null;
         } on AuthoritySendError catch (error) {
+          if (!stillOwner()) return null;
           if (error.failure == AuthoritySendFailure.rejected) {
             await _replace(
               action.copyWith(
@@ -112,16 +209,69 @@ class AuthorityRemovalQueue {
           await _replace(action.copyWith(retryCount: action.retryCount + 1));
           return error.failure;
         }
-        await _replace(
-          action.copyWith(
-            status: SyncStatus.synced,
-            processedAt: DateTime.now().toUtc(),
-          ),
-        );
+        if (!stillOwner()) return null;
+        await _confirmRemoval(action, receipt);
       }
-      return null;
+      if (sendPhoto == null) return null;
+      return _drainPhotos(owner, stillOwner, sendPhoto);
     });
     _drains = result.then((_) {}, onError: (Object _) {});
     return result;
+  }
+
+  Future<AuthoritySendFailure?> _drainPhotos(
+    String owner,
+    bool Function() stillOwner,
+    AuthorityPhotoSender send,
+  ) async {
+    AuthoritySendFailure? failure;
+    for (final action in await _actionsOf(
+      owner,
+      kAuthorityRemovalPhotoActionType,
+    )) {
+      if (!stillOwner()) return null;
+      final target = action.payload['photo_target_ref'] as String?;
+      if (target == null) continue;
+      final blob = action.payload['blob_ref'] as String;
+      if (action.status != SyncStatus.synced) {
+        final bytes = await _blobStore.load(blob);
+        if (bytes == null) throw StateError('Foto pendente sem blob local.');
+        if (!stillOwner()) return null;
+        final String status;
+        try {
+          status = await send(
+            target,
+            action.clientActionId,
+            AuthorityRemovalPhotoInput(
+              bytes,
+              action.payload['file_name'] as String,
+              action.payload['content_type'] as String,
+            ),
+          );
+        } on AuthoritySendError catch (error) {
+          if (error.failure != AuthoritySendFailure.rejected) {
+            return error.failure;
+          }
+          failure = error.failure;
+          continue;
+        }
+        if (!stillOwner()) return null;
+        if (!authorityPhotoStored(status)) {
+          failure ??= AuthoritySendFailure.transient;
+          continue;
+        }
+        await _replace(action.copyWith(status: SyncStatus.synced));
+      }
+      if (!stillOwner()) return null;
+      // A confirmação persistida permite repetir só a limpeza após reiniciar.
+      await _blobStore.delete(blob);
+      await _serial(() async {
+        await store.saveQueue([
+          for (final current in await store.loadQueue())
+            if (!_sameAction(current, action)) current,
+        ]);
+      });
+    }
+    return failure;
   }
 }

@@ -69,6 +69,7 @@ if (!connectionString) {
     const org = await h.organization("t04");
     const s = await h.settledVehicle(org);
     const title = await h.call(org, "POST", "/financial-titles", {
+      account_id: s.accountId,
       direction: "receivable", party_type: "customer", party_name: "Cliente comum", amount: 100, due_date: "2026-08-10",
     });
     assert.equal(title.status, 201, JSON.stringify(title.body));

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../../core/config/server_config.dart';
+import '../../../core/evidence/evidence_blob_store.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../data/authority_codec.dart';
@@ -66,7 +67,10 @@ final authorityRemovalStoreProvider = Provider<AuthorityRemovalStore>(
 
 /// Uma só no app inteiro: os envios ficam em série mesmo trocando a sessão.
 final authorityRemovalQueueProvider = Provider<AuthorityRemovalQueue>(
-  (ref) => AuthorityRemovalQueue(ref.watch(authorityRemovalStoreProvider)),
+  (ref) => AuthorityRemovalQueue(
+    ref.watch(authorityRemovalStoreProvider),
+    blobStore: ref.watch(evidenceBlobStoreProvider),
+  ),
 );
 
 final authorityAuthStateProvider =

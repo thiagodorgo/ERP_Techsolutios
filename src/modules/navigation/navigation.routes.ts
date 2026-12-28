@@ -10,9 +10,8 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { getGovernedNavigationPaths, getMenuForCurrentUser, isNavigationScope } from "./navigation.service.js";
-import { deriveScreenPermissions } from "./screen-access.registry.js";
+import { composeEffectiveScreenPermissions, getAllowedScreenIds } from "./screen-access.registry.js";
 import type { NavigationScope } from "./navigation.types.js";
-import type { Permission } from "../core-saas/permissions/catalog.js";
 
 type NavigationRouterOptions = {
   readonly resolveAuthorization?: PersistentAuthorizationResolver;
@@ -51,17 +50,11 @@ export function createNavigationRouter(
       const tenantId = resolvedTenantId === "platform" ? undefined : resolvedTenantId;
       const enabledModules = await resolveEnabledModules(service, tenantId);
       const roles = tenantContext?.roles ?? actor.roles;
-      const basePermissions = tenantContext?.permissions ?? [];
-      // M-01 (B-TELAS-PERMISSAO-POR-USUARIO-a) — a prática de produção que o resolvedor persistente
-      // não consegue injetar (persistent-rbac-context.middleware.ts fica fora do PERMITIDO): funde o
-      // padrão de tela derivado de módulo + ação ao conjunto efetivo, respeitando o deny individual
-      // vigente (`readDeniedPermissions`). A catraca de módulo/ação segue no `getMenuForCurrentUser`.
-      const deniedPermissions = new Set(readDeniedPermissions(tenantContext));
-      const permissions = [...new Set([
-        ...basePermissions,
-        ...deriveScreenPermissions(basePermissions, enabledModules)
-          .filter((permission) => !deniedPermissions.has(permission as Permission)),
-      ])];
+      const permissions = composeEffectiveScreenPermissions(
+        tenantContext?.permissions ?? [],
+        enabledModules,
+        readDeniedPermissions(tenantContext),
+      );
       const menu = getMenuForCurrentUser({
         userId: actor.userId,
         tenantId,
@@ -79,6 +72,7 @@ export function createNavigationRouter(
           groups: [...new Set(menu.map((item) => item.group))],
           // Ω-ACESSO — conjunto governado pelo registry, para o gating dinâmico do sidebar.
           governedPaths: getGovernedNavigationPaths(),
+          allowedScreenIds: getAllowedScreenIds(permissions),
         },
       });
     }),

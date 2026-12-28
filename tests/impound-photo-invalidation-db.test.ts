@@ -127,6 +127,7 @@ if (!connectionString) {
       );
       assert.equal(replacementDto.downloadPath, `/api/v1/impound-processes/${processId}/inspection/photos/${replacement.id}/download`);
       assert.equal(replacementDto.invalidatedReason, null);
+      await service.confirmReceptionDocuments(actor, processId, { paper: ["trv"], version: 0 });
       const activated = await service.transition(actor, processId, { to: "ACTIVE_CUSTODY" });
       assert.equal(activated.status, "ACTIVE_CUSTODY");
       assert.equal((await service.verify(actor, processId)).valid, true);

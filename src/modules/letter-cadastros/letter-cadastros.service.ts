@@ -4,6 +4,7 @@ import { assertCreationRequirements } from "../creation-requirements/creation-re
 import { env } from "../../config/env.js";
 import { resolveAttachmentDownload } from "../attachments/attachment.storage.js";
 import type { AttachmentRepository } from "../attachments/attachment.repository.js";
+import { getMemoryAuthorityUnitRepository, PrismaAuthorityUnitRepository, type AuthorityUnitRepository } from "../authority/authority-unit.repository.js";
 import { OFFICIAL_AUTHORITY_SEAL_ENTITY_TYPE, OFFICIAL_SIGNATORY_SIGNATURE_ENTITY_TYPE } from "../attachments/attachment.types.js";
 import { InMemoryLetterCadastrosRepository, type LetterCadastrosRepository } from "./letter-cadastros.repository.js";
 import { LetterCadastrosError, type LetterActor } from "./letter-cadastros.types.js";
@@ -18,6 +19,7 @@ export class LetterCadastrosService {
     private readonly attachments?: AttachmentRepository,
     private readonly scopeReader?: ScopeReader,
     private readonly yards?: YardBranchReader,
+    private readonly authorityUnits: Pick<AuthorityUnitRepository, "findById"> = getMemoryAuthorityUnitRepository(),
   ) {}
 
   private unavailable() {
@@ -39,8 +41,8 @@ export class LetterCadastrosService {
     return { ...reach, includesGlobal: true };
   }
 
-  private async filter(actor: LetterActor) {
-    const reach = await this.readable(actor, await this.scope(actor));
+  private async filter(actor: LetterActor, scope?: EffectiveUserAccessScope) {
+    const reach = await this.readable(actor, scope ?? await this.scope(actor));
     return reach.organizationWide ? undefined : { branchIds: [...reach.branchIds], includesGlobal: reach.includesGlobal };
   }
 
@@ -48,18 +50,38 @@ export class LetterCadastrosService {
     if (!canWriteBranchResource(scope, branchId)) throw this.notFound(); // segrecorte:n7:global predicate
   }
 
+  private async scopedAuctioneerList(actor: LetterActor) {
+    const scope = await this.scope(actor);
+    const filter = await this.filter(actor, scope);
+    const auctioneers = await this.repository.listAuctioneers(actor.tenantId, filter); // segrecorte:n7:listAuctioneers predicate
+    return { auctioneers, scope };
+  }
+
   async listAuctioneers(actor: LetterActor) {
-    const filter = await this.filter(actor);
-    return this.repository.listAuctioneers(actor.tenantId, filter); // segrecorte:n7:listAuctioneers predicate
+    const { auctioneers } = await this.scopedAuctioneerList(actor);
+    return auctioneers;
+  }
+
+  async listAuctioneersWithEditAccess(actor: LetterActor) {
+    const { auctioneers, scope } = await this.scopedAuctioneerList(actor);
+    return auctioneers.map((auctioneer) => ({
+      auctioneer,
+      canWrite: canWriteBranchResource(scope, auctioneer.branchId),
+    }));
   }
 
   async createAuctioneer(actor: LetterActor, b: Raw) {
     const scope = await this.scope(actor);
     const branchId = parseOptionalUuid(b.branch_id ?? b.branchId, "branch_id");
     this.requireWrite(scope, branchId); // segrecorte:n7:createAuctioneer predicate
+    const registrationNumber = b.registration_number ?? b.registrationNumber;
+    assertCreationRequirements("officialAuctioneer", {
+      branch_id: branchId,
+      registration_number: registrationNumber,
+    });
     return this.repository.createAuctioneer({
       tenantId: actor.tenantId, branchId, name: parseText(b.name, "name"),
-      registrationNumber: parseOptionalText(b.registration_number ?? b.registrationNumber, "registration_number"),
+      registrationNumber: parseOptionalText(registrationNumber, "registration_number"),
       email: parseOptionalEmail(b.email, "email"), status: "ACTIVE", actorUserId: actor.userId,
     });
   }
@@ -133,10 +155,16 @@ export class LetterCadastrosService {
     const branchId = parseUuid(b.branch_id ?? b.branchId, "branch_id");
     this.requireWrite(scope, branchId); // segrecorte:n7:createSignatory predicate
     if (b.attachment_id !== undefined || b.attachmentId !== undefined) throw new LetterCadastrosError(422, "LETTER_CADASTROS_INVALID", "artifact_link_requires_patch", "Create the record before linking its artifact.");
+    const unit = b.authority_unit_id ?? b.authorityUnitId;
+    assertCreationRequirements("officialSignatory", { authority_unit_id: unit });
+    const authorityUnitId = parseUuid(unit, "authority_unit_id");
     const [from, until] = parseDateWindow(b.valid_from ?? b.validFrom, b.valid_until ?? b.validUntil);
+    if (!await this.authorityUnits.findById(actor.tenantId, authorityUnitId)) {
+      throw new LetterCadastrosError(422, "LETTER_CADASTROS_INVALID", "authority_unit_not_available", "Unidade da autoridade não encontrada.");
+    }
     return this.repository.createSignatory({
       tenantId: actor.tenantId, branchId,
-      authorityUnitId: parseOptionalUuid(b.authority_unit_id ?? b.authorityUnitId, "authority_unit_id"),
+      authorityUnitId,
       signatoryRole: parseSignatoryRole(b.signatory_role ?? b.role),
       documentType: "NOTIFICATION_LETTER",
       fullName: parseText(b.full_name ?? b.fullName, "full_name"), position: parseText(b.position, "position"),
@@ -304,7 +332,13 @@ export async function createDefaultLetterCadastrosService() {
     ]);
     const reader = new RlsUserAccessScopeRepository(prisma);
     const access: ScopeReader = actor => reader.readEffectiveReachForTenant(actor.userId, actor.tenantId);
-    return new LetterCadastrosService(await createPrismaLetterCadastrosRepository(), await createPrismaAttachmentRepository(), access, new RlsYardBranchReader(prisma));
+    return new LetterCadastrosService(
+      await createPrismaLetterCadastrosRepository(),
+      await createPrismaAttachmentRepository(),
+      access,
+      new RlsYardBranchReader(prisma),
+      new PrismaAuthorityUnitRepository(prisma),
+    );
   })();
   return defaultService;
 }

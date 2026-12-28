@@ -56,8 +56,9 @@ test("T-NAC-F2-DPS-SIGN · entrega exatamente a DPS reservada uma vez e conserva
   const dpsId = input.identification.dpsId;
   const xml = buildNationalDpsXml(input);
   const calls: DpsSigningRequest[] = [];
-  // O comentário só distingue a resposta do dublê dos bytes de entrada.
-  const response = xml + "\n<!-- retorno de teste -->";
+  // O dublê acrescenta um elemento opaco, sem produzir uma assinatura real.
+  const response = xml.replace("</DPS>", '<ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"/></DPS>')
+    + "\n<!-- retorno de teste -->";
 
   const result = await buildSignedDps(input, {
     async signDps(request) {
@@ -100,6 +101,43 @@ test("T-NAC-F2-DPS-SIGN · falha da porta recusa a DPS sem expor XML ou material
     return true;
   });
 });
+
+const reserved = fixture();
+const otherDps = buildNationalDpsXml({
+  ...reserved,
+  identification: {
+    ...reserved.identification,
+    number: "2",
+    dpsId: "DPS355030821234567800019000023000000000000002",
+  },
+});
+const reservedXml = buildNationalDpsXml(reserved);
+
+for (const [label, response] of [
+  ["outra DPS íntegra", otherDps],
+  ["documento fiscal com raiz NFSe", reservedXml.replace("<DPS ", "<NFSe ").replace("</DPS>", "</NFSe>")],
+  ["infDPS somente em um comentário", reservedXml.replace(/(<infDPS[\s\S]+<\/infDPS>)/, "<!--$1-->")],
+  ["infDPS em outro namespace", reservedXml.replace("<infDPS ", '<infDPS xmlns="urn:teste" ')],
+  ["dois elementos infDPS", reservedXml.replace(
+    "</DPS>",
+    otherDps.slice(otherDps.indexOf("<infDPS "), otherDps.indexOf("</DPS>")) + "</DPS>",
+  )],
+] as const) {
+  test(`T-NAC-F2-DPS-SIGN · recusa ${label}`, async () => {
+    await assert.rejects(buildSignedDps(reserved, {
+      async signDps() {
+        return response;
+      },
+    }), (error: unknown) => {
+      assert.ok(error instanceof NationalDpsSigningError);
+      assert.equal(error.reason, "invalid_signed_xml");
+      assert.equal(error.message, "Falha ao preparar a DPS para assinatura.");
+      assert.equal("cause" in error, false);
+      assert.deepEqual(Object.keys(error).sort(), ["name", "reason"]);
+      return true;
+    });
+  });
+}
 
 for (const [label, response] of [
   ["v1.01", buildNationalDpsXml(fixture()).replace('versao="1.02"', 'versao="1.01"')],

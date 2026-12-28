@@ -736,6 +736,7 @@ if (!connectionString) {
     const yardId = await o.yard();
     const old = await o.title(null);
     const created = await call(actor, "POST", "/financial-titles", {
+      account_id: await o.account([yardId]),
       direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 10, issue_date: `${month}-01`, due_date: `${month}-28`, yard_id: yardId,
     });
     assert.deepEqual([created.status, created.body.data?.yardId], [201, yardId], JSON.stringify(created.body));

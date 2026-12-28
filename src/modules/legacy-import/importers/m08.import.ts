@@ -15,8 +15,11 @@ import {
   planLegacyPresentationOwners, planLegacyRegistryPeople, planLegacySplitPersonTypes,
   planLegacyTransporters, planLegacyYardParties, summarizePartyDeduplication,
   type LegacyDeduplicationMetrics, type LegacyM08Row, type LegacyM08Table, type LegacyM08VehicleIndex,
-  type LegacyPeoplePlan, type PlannedContact, type PlannedParty,
+  type LegacyPeoplePlan, type PlannedContact, type PlannedLink, type PlannedParty,
 } from "./m08.js";
+
+import type { M01ProjectionStep } from "./m01-projection.js";
+import { planProcessPartyLinks } from "./m08-process-links.js";
 
 export type M08ProjectionTargetTx = {
   resolveMap(sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null>;
@@ -41,6 +44,8 @@ export type M08ProjectionTarget = {
 };
 
 export type ApplyLegacyM08PeopleInput = {
+  /** Primeira passada do M14: projeta o cadastro sem consultar ou vincular processos. */
+  readonly mode?: "primary-pass" | "with-process-links";
   readonly sourceSystem: string;
   readonly importBatchId: string;
   readonly actorUserId?: string | null;
@@ -179,6 +184,83 @@ export function planLegacyM08PartyMapKeys(
   return planFor(table, projected).parties.map(({ sourceKey, mapKey }) => ({ sourceKey, mapKey }));
 }
 
+type M08ProcessLinkFiche =
+  | { readonly vehicleKey: null }
+  | (PlannedLink & { readonly sourceTable: string; readonly partyMapKey: string });
+
+const PROCESS_LINK_FICHE_TABLES = new Set<LegacyM08Table>([
+  "veiculos", "veiculos_adicional", "veiculos_documentos", "veiculos_apresentar", "veiculos_autorizados",
+]);
+
+/** Planeja sobre a mesma partição da primeira passada para recuperar a chave do grupo.
+ * O runner pode fatiar o resultado antes de abrir a transação de gravação.
+ */
+export function planLegacyM08ProcessLinkFiches(
+  table: LegacyM08Table,
+  rows: readonly LegacyM08Row[],
+  deletedVehicleKeys: ReadonlySet<string>,
+): readonly M08ProcessLinkFiche[] {
+  if (!PROCESS_LINK_FICHE_TABLES.has(table)) return [];
+  const safeRows = sanitizeLegacyCardTable({
+    name: table, keyColumns: [LEGACY_M08_KEY_COLUMNS[table]], rows,
+  }, LEGACY_CARD_POLICY).rows;
+  const projectedRows = safeRows.filter((row) =>
+    !isLegacyRowDeleted(table, row) && !belongsToDeletedVehicle(table, row, deletedVehicleKeys) && !isClosedEntry(table, row));
+  const fiches: M08ProcessLinkFiche[] = [];
+  for (const party of planFor(table, projectedRows).parties) {
+    const links = party.links ?? [];
+    for (const link of links) {
+      fiches.push({ ...link, sourceTable: party.sourceTable, partyMapKey: party.mapKey });
+    }
+    // Nessas tabelas cada candidato tem papel, mas o planejador só emite links com chave de veículo.
+    for (let index = links.length; index < party.snapshots.length; index += 1) {
+      fiches.push({ vehicleKey: null });
+    }
+  }
+  return fiches;
+}
+
+export type ApplyLegacyM08ProcessLinksInput = {
+  readonly fiches: readonly M08ProcessLinkFiche[];
+  readonly steps: readonly M01ProjectionStep[];
+  readonly openIssues: ReadonlyMap<string, string>;
+  readonly processIds: ReadonlyMap<string, string>;
+  readonly target: Pick<M08ProjectionTargetTx, "resolveMap" | "ensureProcessPartyRole">;
+};
+
+export type ApplyLegacyM08ProcessLinksResult = {
+  readonly linked: number;
+  readonly countedByReason: Readonly<Record<string, number>>;
+};
+
+/** Classifica a fatia com os dados do M01 do próprio lote, antes de gravar qualquer papel. */
+export async function applyLegacyM08ProcessLinks(
+  { fiches, steps, openIssues, processIds, target }: ApplyLegacyM08ProcessLinksInput,
+): Promise<ApplyLegacyM08ProcessLinksResult> {
+  const destinations = planProcessPartyLinks(fiches, steps, openIssues, processIds);
+  const countedByReason = new Map<string, number>();
+  let linked = 0;
+  for (const [index, destination] of destinations.entries()) {
+    if (destination.kind === "counted") {
+      countedByReason.set(destination.reason, (countedByReason.get(destination.reason) ?? 0) + 1);
+      continue;
+    }
+    const fiche = fiches[index]!;
+    if (fiche.vehicleKey === null) throw new Error("legacy_m08_process_missing");
+    const partyId = await target.resolveMap(fiche.sourceTable, fiche.partyMapKey, "Party");
+    if (partyId === null) throw new Error("legacy_m08_party_map_missing");
+    await target.ensureProcessPartyRole({
+      processId: destination.processId,
+      partyId,
+      role: fiche.role,
+      snapshot: fiche.snapshot,
+      effectiveAt: new Date(fiche.snapshot.recordedAt),
+    });
+    linked += 1;
+  }
+  return { linked, countedByReason: Object.fromEntries(countedByReason) };
+}
+
 function sourceKey(table: LegacyM08Table, row: LegacyM08Row): string {
   return text(row[LEGACY_M08_KEY_COLUMNS[table]]);
 }
@@ -246,7 +328,7 @@ async function writeRowHold(ctx: PartitionContext, hold: {
   ctx.result.held += 1;
 }
 
-async function projectParty(target: M08ProjectionTargetTx, party: PlannedParty, result: MutableResult): Promise<{ readonly id: string; readonly created: boolean; readonly reusedBy: "map" | "document" | null }> {
+async function projectParty(target: M08ProjectionTargetTx, party: PlannedParty, result: MutableResult, mode: NonNullable<ApplyLegacyM08PeopleInput["mode"]>): Promise<{ readonly id: string; readonly created: boolean; readonly reusedBy: "map" | "document" | null }> {
   const mappedPartyId = await target.resolveMap(party.sourceTable, party.mapKey, "Party");
   const persisted = mappedPartyId === null
     ? await target.ensureParty(party)
@@ -267,7 +349,8 @@ async function projectParty(target: M08ProjectionTargetTx, party: PlannedParty, 
     const persistedKind = await target.ensurePartyKind({ partyId: persisted.id, kind, since });
     if (persistedKind.created) result.kinds += 1;
   }
-  for (const link of party.links ?? []) {
+  const links = mode === "primary-pass" ? [] : party.links ?? [];
+  for (const link of links) {
     const processId = await target.resolveProcessId(link.vehicleKey);
     if (processId !== null) {
       const persistedRole = await target.ensureProcessPartyRole({ processId, partyId: persisted.id, role: link.role, snapshot: link.snapshot, effectiveAt: new Date(link.snapshot.recordedAt) });
@@ -279,6 +362,7 @@ async function projectParty(target: M08ProjectionTargetTx, party: PlannedParty, 
 
 export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Promise<ApplyLegacyM08PeopleResult> {
   compileLegacyM08ColumnPlan(input.inventory);
+  const mode = input.mode ?? "with-process-links";
   const organizationMap = input.sourceOrganizationMap ?? {};
   const safeRows = new Map(LEGACY_M08_TABLES.map((name) => [
     name, sanitizeLegacyCardTable({
@@ -370,7 +454,7 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
         }
       } else {
         for (const party of plan.parties) {
-          const persisted = await projectParty(txTarget, party, result);
+          const persisted = await projectParty(txTarget, party, result, mode);
           organization.partyIds.add(persisted.id);
           if (persisted.created) organization.partiesCreated += 1;
           else organization.partiesReused += 1;

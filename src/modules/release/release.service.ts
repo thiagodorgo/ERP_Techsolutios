@@ -1200,5 +1200,5 @@ function joinAddress(
   city: string | null | undefined,
   state: string | null | undefined,
 ): string {
-  return [street, number, district, city, state].filter(Boolean).join(", ");
+  return [[street, number].filter(Boolean).join(", "), district, city, state].filter(Boolean).join(" - ");
 }

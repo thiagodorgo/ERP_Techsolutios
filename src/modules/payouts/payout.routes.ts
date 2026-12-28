@@ -5,14 +5,14 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { YardError } from "../yard/yard.types.js";
 import { rejectPlatformIdentities } from "./payout-platform-identity.js";
-import { PayoutController } from "./payout.controller.js";
+import { PayoutController, type PayoutServiceResolver } from "./payout.controller.js";
 import { PayoutError } from "./payout.types.js";
 
 export const PAYOUT_PERMISSIONS = { read: "payouts:read", manageRules: "payouts:manage_rules" } as const;
 
-export function createPayoutRouter(): Router {
+export function createPayoutRouter(resolvePayout?: PayoutServiceResolver): Router {
   const router = Router();
-  const controller = new PayoutController();
+  const controller = new PayoutController(resolvePayout);
   // A pilha é limitada ao prefixo desta superfície: não intercepta outras rotas da API.
   router.use("/payouts/yards/:yardId", tenantContextMiddleware, createPersistentRbacContextMiddleware(), rejectPlatformIdentities);
   function handler(action: (request: Request) => Promise<unknown>, status = 200) {

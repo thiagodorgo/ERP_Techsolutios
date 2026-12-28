@@ -33,6 +33,7 @@ import {
   readString,
   readStringArray,
 } from "./http.js";
+import { registerPersonalDataRoutes } from "./personal-data.routes.js";
 
 // B-USUARIOS-POR-PATIO F2 — o alcance pedido na criação: só empresa inteira, filial e pátio. Equipe e autoridade ficam
 // para a edição (422 scope_type_not_allowed). Ausente, a exigência de alcance fica com o store (access_scope_required).
@@ -110,6 +111,7 @@ export function createUsersRouter(
   resolveProtectedGroupManagers: ProtectedGroupManagerResolver = readProtectedGroupManagers,
 ): Router {
   const router = Router();
+  registerPersonalDataRoutes(router);
 
   // B-LEG-M09-02 / B-GRAVE-M02-404-ENTRE-ORGS — resolução do usuário-alvo com 404 UNIFORME
   // (inexistente ≡ outro tenant). A primitiva `getUserForTenant` passa a responder 404 uniforme nos

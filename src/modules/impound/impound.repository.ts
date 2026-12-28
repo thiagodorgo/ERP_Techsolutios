@@ -1,4 +1,14 @@
 import { randomUUID } from "node:crypto";
+import {
+  assertReceptionDocumentScope,
+  nextReceptionDocumentConfirmation,
+  receptionDocumentsView,
+  type ConfirmReceptionDocuments,
+  type ReceptionDocumentConfirmation,
+  type ReceptionDocumentScope,
+  type ReceptionDocumentsView,
+} from "./reception-documents.rules.js";
+import { CUSTODY_DOCUMENT_ENTITY_TYPE } from "../attachments/attachment.types.js";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { centsToMoney } from "../charging/charge.validators.js";
@@ -528,6 +538,8 @@ export function pageServiceOrderLinkOptions(
 }
 
 export interface ImpoundRepository {
+  readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView>;
+  confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView>;
   linkServiceOrder(input: ServiceOrderLinkInput): Promise<ServiceOrderLinkResult>;
   // B-LEG-M10-03 (03a-B/03c) — GET de opções para o vínculo: mesmo recorte do PUT, projeção curta, busca e página.
   listServiceOrderLinkOptions(input: ServiceOrderLinkOptionsInput): Promise<ServiceOrderLinkOptionsPage>;
@@ -543,6 +555,7 @@ export interface ImpoundRepository {
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]>;
   findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined>;
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined>;
+  serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null>;
   listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]>;
   listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]>;
   createLegalRestriction(input: CreateLegalRestrictionInput): Promise<ProcessLegalRestriction>;
@@ -677,6 +690,7 @@ type MemoryYardTransferHistory = {
 
 export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly processes = new Map<string, ImpoundProcess>();
+  private readonly receptionDocumentConfirmations = new Map<string, ReceptionDocumentConfirmation>();
   // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio por processo; espelha o índice único parcial do banco.
   private readonly openActions = new Map<string, ImpoundOpenAction>();
   private readonly legalRestrictions = new Map<string, ProcessLegalRestriction>();
@@ -1171,9 +1185,42 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     };
   }
 
+  async readReceptionDocuments(input: ReceptionDocumentScope): Promise<ReceptionDocumentsView> {
+    assertReceptionDocumentScope(await this.findProcessById(input.tenantId, input.processId), input);
+    const attachments = await this.listReceptionDocumentTypes(input);
+    assertReceptionDocumentScope(await this.findProcessById(input.tenantId, input.processId), input);
+    return receptionDocumentsView(this.receptionDocumentConfirmations.get(input.processId), attachments);
+  }
+
+  async confirmReceptionDocuments(input: ConfirmReceptionDocuments): Promise<ReceptionDocumentsView> {
+    assertReceptionDocumentScope(await this.findProcessById(input.tenantId, input.processId), input);
+    const attachments = await this.listReceptionDocumentTypes(input);
+    const candidate = this.processes.get(input.processId);
+    const process = candidate?.tenantId === input.tenantId ? candidate : undefined;
+    assertReceptionDocumentScope(process, input);
+    const current = this.receptionDocumentConfirmations.get(input.processId);
+    const next = nextReceptionDocumentConfirmation(input, process, current, attachments);
+    if (next !== current) this.receptionDocumentConfirmations.set(input.processId, next);
+    return receptionDocumentsView(next, next.present);
+  }
+
+  private async listReceptionDocumentTypes(input: ReceptionDocumentScope): Promise<string[]> {
+    const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
+    const items = await getMemoryAttachmentRepositoryForTests().listAttachments(
+      input.tenantId, CUSTODY_DOCUMENT_ENTITY_TYPE, input.processId,
+    );
+    return items.flatMap(({ status, metadata }) => status === "stored" && typeof metadata.documentType === "string"
+      ? [metadata.documentType] : []);
+  }
+
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     const process = this.processes.get(processId);
     return process?.tenantId === tenantId ? process : undefined;
+  }
+
+  async serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
+    const process = this.processes.get(input.processId);
+    return process?.tenantId === input.tenantId ? process.serviceOrderId ?? null : null;
   }
 
   async listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]> {
@@ -1363,7 +1410,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     // Anti-corrida (single-thread InMemory prova a LÓGICA; a corrida real = teste DB-gated).
-    if (process.status !== input.expectedFrom) {
+    const versionChanged = input.expectedCustodySeq !== undefined && process.custodySeqHead !== input.expectedCustodySeq;
+    if (process.status !== input.expectedFrom || versionChanged) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
     await this.assertPhysicalExitAllowed(process, { status: input.to }); // renajud transition memory
@@ -2850,6 +2898,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.operationalProfiles.clear();
     this.entryCorrectionQueue.clear();
     this.processes.clear();
+    this.receptionDocumentConfirmations.clear();
     this.openActions.clear();
     this.events.length = 0;
     this.anchors.length = 0;

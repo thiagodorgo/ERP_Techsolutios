@@ -24,13 +24,14 @@ export type AuditEventsData = {
   readonly nextOffset?: number;
 };
 
-// Filtros server-side (D-Ω4C-AUD-FILTERS): ação/ator exatos + período; `limit` cresce no "Carregar mais".
+// Filtros server-side (D-Ω4C-AUD-FILTERS): ação/ator exatos + período; `offset` avança no "Carregar mais".
 export type AuditEventsQuery = {
   readonly action?: string;
   readonly actorId?: string;
   readonly from?: string;
   readonly to?: string;
   readonly limit?: number;
+  readonly offset?: number;
 };
 
 export type AuditEventsApiContext = {

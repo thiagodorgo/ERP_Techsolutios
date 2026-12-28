@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-patio-etiqueta-qr-field-db.test.ts",
+  "destination": "postgres",
+  "reason": "A leitura da OS atribuída usa a custódia e a atribuição persistentes."
+}

@@ -1,6 +1,8 @@
 // B-SAN3-18 — arnês do gate de módulo: o app REAL (`createApp`) sobre o núcleo em memória, organizações com módulos
 // explícitos e tokens JWT de verdade (`signAccessToken`). Sem banco e sem desvio em `src/`: o gate lê os módulos da
 // organização do ator pelo mesmo `ICoreSaasService` que o app recebe.
+import { randomUUID } from "node:crypto";
+import { isValidRole } from "../../src/modules/core-saas/permissions/catalog.js";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -12,7 +14,7 @@ export type ArnesDoGate = {
   readonly baseUrl: string;
   readonly core: any;
   readonly criarOrganizacao: (modules: readonly string[], nome?: string) => { readonly id: string };
-  readonly criarUsuario: (tenantId: string, roles: readonly string[]) => { readonly id: string; readonly email: string };
+  readonly criarUsuario: (tenantId: string, roles: readonly string[], useUuid?: boolean) => { readonly id: string; readonly email: string };
   readonly token: (input: { readonly tenantId: string; readonly userId: string; readonly email?: string; readonly roles: readonly string[] }) => Promise<string>;
   readonly chamar: (method: string, path: string, opcoes?: { readonly token?: string; readonly headers?: Record<string, string>; readonly body?: unknown }) => Promise<Resposta>;
   readonly fechar: () => Promise<void>;
@@ -34,7 +36,8 @@ export async function abrirArnesDoGate(opcoes: { readonly envolverServico?: (ser
     import("../../src/modules/core-saas/services/memory-core-saas.adapter.js"),
     import("../../src/modules/core-saas/store/core-saas.store.js"),
   ]);
-  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const store = new InMemoryCoreSaasStore();
+  const core = new CoreSaasRegistry(store);
   const adapter = new MemoryCoreSaasAdapter(core);
   const servico = opcoes.envolverServico ? opcoes.envolverServico(adapter) : adapter;
   const app = createApp(servico);
@@ -46,9 +49,12 @@ export async function abrirArnesDoGate(opcoes: { readonly envolverServico?: (ser
     baseUrl,
     core,
     criarOrganizacao: (modules, nome) => core.createTenant({ name: nome ?? `Gate ${++contador}`, modules: [...modules] }),
-    criarUsuario: (tenantId, roles) => {
+    criarUsuario: (tenantId, roles, useUuid) => {
       const email = `gate-${++contador}-${Date.now()}@example.com`;
-      const user = core.createUser({ tenantId, name: `Gate ${contador}`, email, roles: [...roles] });
+      const user = useUuid ? store.saveUser({
+        id: randomUUID(), tenantId, name: `Gate ${contador}`, email, roles: roles.filter(isValidRole),
+        branchIds: [], teams: [], status: "active", createdAt: new Date(),
+      }) : core.createUser({ tenantId, name: `Gate ${contador}`, email, roles });
       return { id: user.id, email };
     },
     token: ({ tenantId, userId, email, roles }) =>

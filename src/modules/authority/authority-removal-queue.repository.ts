@@ -75,6 +75,19 @@ function buildQueueFilter(filter: AuthorityRemovalQueueFilter): Prisma.Sql {
   `;
 }
 
+export async function markDispatchedByWorkOrder(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  workOrderId: string,
+): Promise<number> {
+  return tx.$executeRaw`
+    UPDATE authority_removal_requests
+    SET status = 'DISPATCHED', updated_at = clock_timestamp()
+    WHERE tenant_id = ${tenantId}::uuid
+      AND work_order_id = ${workOrderId}::uuid
+      AND status IN ('OPEN', 'RECEIVED')`;
+}
+
 export class PrismaAuthorityRemovalQueueRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 

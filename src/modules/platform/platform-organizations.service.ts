@@ -47,8 +47,8 @@ export class PlatformOrganizationsService {
     const groups = await this.groups.listGroups();
     const byTenant = new Map<string, OrganizationGroupRef>();
     for (const group of groups) {
-      const detail = await this.groups.getGroup(group.id);
-      for (const member of detail.members) byTenant.set(member.tenantId, { id: group.id, name: group.name });
+      const detail = await this.groupIfPresent(group.id);
+      for (const member of detail?.members ?? []) byTenant.set(member.tenantId, { id: group.id, name: group.name });
     }
     const result: PlatformOrganization[] = [];
     for (const row of await this.organizations.list()) result.push(await this.toOrganization(row, byTenant.get(row.id) ?? null));
@@ -60,7 +60,7 @@ export class PlatformOrganizationsService {
     const organizationName = input.name.trim();
     if (!organizationName) throw new CoreSaasError(400, "BAD_REQUEST", "invalid_field", "name is required.");
     const newGroupName = "name" in input.group ? normalizeGroupName(input.group.name) : null;
-    if (newGroupName !== null && !input.admin) throw firstAccountRequired();
+    if (!input.admin) throw firstAccountRequired();
     if (newGroupName !== null) await this.groups.assertNameAvailable(newGroupName);
     const existingGroup = "id" in input.group ? await this.requireGroup(input.group.id) : null;
     await this.assertOrganizationNameAvailable(existingGroup, organizationName);
@@ -189,15 +189,19 @@ export class PlatformOrganizationsService {
   private async runOptional<T>(value: T | undefined, run: () => Promise<void>): Promise<ProvisioningStep> { if (value === undefined) return { status: "skipped" }; try { await run(); return { status: "done" }; } catch (error) { return failed(error); } }
   private async groupOf(id: string): Promise<GroupDetail | null> {
     for (const group of await this.groups.listGroups()) {
-      try {
-        const detail = await this.groups.getGroup(group.id);
-        if (detail.members.some((member) => member.tenantId === id)) return detail;
-      } catch (error) {
-        // O grupo pode ter sido excluído depois de entrar na lista.
-        if (!(error instanceof SubscriptionBillingError && error.reason === "group_not_found")) throw error;
-      }
+      const detail = await this.groupIfPresent(group.id);
+      if (detail?.members.some((member) => member.tenantId === id)) return detail;
     }
     return null;
+  }
+  // O grupo pode ter sido excluído depois de entrar na lista; as demais falhas sobem.
+  private async groupIfPresent(id: string): Promise<GroupDetail | null> {
+    try {
+      return await this.groups.getGroup(id);
+    } catch (error) {
+      if (error instanceof SubscriptionBillingError && error.reason === "group_not_found") return null;
+      throw error;
+    }
   }
   private async toOrganization(row: PlatformOrganizationRecord, knownGroup?: OrganizationGroupRef | null): Promise<PlatformOrganization> {
     const group = knownGroup === undefined ? await this.groupOf(row.id) : knownGroup;

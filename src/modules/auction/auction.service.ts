@@ -42,6 +42,8 @@ import { createMemoryNotificationService as createMemoryRecipientNotificationSer
 import type { CreateNotificationInput } from "../notifications/notification.types.js";
 import {
   AuctionError,
+  AuctionLotsNotEligibleError,
+  type AuctionLotRejection,
   RECYCLABLE_CLASSIFICATIONS,
   type AuctionClassification,
   type AuctionEdict,
@@ -1822,6 +1824,8 @@ export class AuctionEventService {
   async create(actor: AuctionActorContext, body: RawRecord) {
     const actionId = parseRequiredUuid(body.client_action_id, "client_action_id");
     const fields = readEventFields(body);
+    if (!fields.branchId) throw new AuctionError(422, "AUCTION_INVALID", "branch_id_required", "branch_id is required.");
+    if (!fields.edictOn) throw new AuctionError(422, "AUCTION_INVALID", "edict_on_invalid", "Date must be YYYY-MM-DD.");
     this.requireWritableBranch(await this.resolveEventCatalogScope(actor), fields.branchId);
     return this.repository.create(actor.tenantId, actor.userId, actionId, fields);
   }
@@ -2058,6 +2062,7 @@ export class AuctionEventService {
     }
 
     const newProcessIds: string[] = [];
+    const rejected: AuctionLotRejection[] = [];
     for (const pid of processIds) {
       const activeLot = await this.repository.findActiveLotForProcess(actor.tenantId, pid);
       if (activeLot?.eventId === event.id) continue;
@@ -2085,10 +2090,15 @@ export class AuctionEventService {
         if (candidate.hasActiveRelease) reasons.push("release_in_progress");
       }
       if (reasons.length > 0) {
-        throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible: ${reasons.join(", ")}.`);
+        if (single) {
+          throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible: ${reasons.join(", ")}.`);
+        }
+        rejected.push({ process_id: pid, reasons });
+        continue;
       }
       newProcessIds.push(pid);
     }
+    if (rejected.length > 0) throw new AuctionLotsNotEligibleError(rejected);
 
     // Coleta snapshots de saldo para todos os processos (paralelo limitado ao batch)
     const snapMap = new Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>();

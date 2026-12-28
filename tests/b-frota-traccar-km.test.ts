@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { FuelLogService } from "../src/modules/fuel-logs/fuel-log.service.js";
 import { InMemoryFuelLogRepository } from "../src/modules/fuel-logs/fuel-log.repository.js";
+import type { FuelLogActorContext } from "../src/modules/fuel-logs/fuel-log.types.js";
 import { MaintenanceOrderService } from "../src/modules/maintenance-orders/maintenance-order.service.js";
 import { InMemoryMaintenanceOrderRepository } from "../src/modules/maintenance-orders/maintenance-order.repository.js";
 import {
@@ -18,7 +19,13 @@ import {
 const TENANT_ID = "11111111-1111-4111-8111-111111111111";
 const USER_ID = "22222222-2222-4222-8222-222222222222";
 const VEHICLE_ID = "33333333-3333-4333-8333-333333333333";
+const YARD_ID = "44444444-4444-4444-8444-444444444444";
 const ACTOR = { tenantId: TENANT_ID, userId: USER_ID, roles: [], permissions: [] };
+const OPERATOR = { id: USER_ID, tenantId: TENANT_ID, yardId: YARD_ID };
+const VEHICLE = { id: VEHICLE_ID, tenantId: TENANT_ID, baseYardId: YARD_ID };
+const resolveFuelVehicle = async (actor: FuelLogActorContext, id: string) =>
+  id === VEHICLE.id && actor.tenantId === VEHICLE.tenantId &&
+  OPERATOR.tenantId === VEHICLE.tenantId && OPERATOR.yardId === VEHICLE.baseYardId;
 
 const SAMPLE: TraccarOdometerSample = {
   vehicleId: "v-1",
@@ -79,12 +86,13 @@ test("[CA-06] FuelLog e MaintenanceOrder preservam manual sem telemetria e recus
   const traccarMaximum = async () => 12000;
   const fuelRepository = new InMemoryFuelLogRepository();
   const fuelReferences = {
-    resolveVehicle: async (_actor: unknown, id: string) => id === VEHICLE_ID,
+    resolveVehicle: resolveFuelVehicle,
+    isActiveOperator: async (actor, id) => actor.tenantId === OPERATOR.tenantId && id === OPERATOR.id,
     maxTraccarOdometer: traccarMaximum,
   };
   const fuel = new FuelLogService(fuelRepository, fuelReferences);
   await assert.rejects(
-    () => fuel.create(ACTOR, { vehicle_id: VEHICLE_ID, liters: 10, total_value: 50, odometer: 5000 }),
+    () => fuel.create(ACTOR, { vehicle_id: VEHICLE_ID, operator_id: OPERATOR.id, liters: 10, total_value: 50, odometer: 5000 }),
     (error: unknown) => (error as { statusCode?: number }).statusCode === 422,
   );
 
@@ -100,13 +108,15 @@ test("[CA-06] FuelLog e MaintenanceOrder preservam manual sem telemetria e recus
   );
 
   const manualOnlyReferences = {
-    resolveVehicle: async (_actor, id) => id === VEHICLE_ID,
+    resolveVehicle: resolveFuelVehicle,
+    isActiveOperator: async (actor, id) => actor.tenantId === OPERATOR.tenantId && id === OPERATOR.id,
     maxTraccarOdometer: async () => undefined,
   };
   const manualFuelRepository = new InMemoryFuelLogRepository();
   const fuelWithoutTelemetry = new FuelLogService(manualFuelRepository, manualOnlyReferences);
   const accepted = await fuelWithoutTelemetry.create(ACTOR, {
     vehicle_id: VEHICLE_ID,
+    operator_id: OPERATOR.id,
     liters: 10,
     total_value: 50,
     odometer: 5000,
@@ -142,17 +152,20 @@ test("[CA-06] FuelLog e MaintenanceOrder preservam manual sem telemetria e recus
 test("[CA-06] editar abastecimento antigo sem telemetria preserva o odômetro manual", async () => {
   const repository = new InMemoryFuelLogRepository();
   const service = new FuelLogService(repository, {
-    resolveVehicle: async (_actor: unknown, id: string) => id === VEHICLE_ID,
+    resolveVehicle: resolveFuelVehicle,
+    isActiveOperator: async (actor, id) => actor.tenantId === OPERATOR.tenantId && id === OPERATOR.id,
     maxTraccarOdometer: async () => undefined,
   });
   const older = await service.create(ACTOR, {
     vehicle_id: VEHICLE_ID,
+    operator_id: OPERATOR.id,
     liters: 10,
     total_value: 50,
     odometer: 5000,
   });
   await service.create(ACTOR, {
     vehicle_id: VEHICLE_ID,
+    operator_id: OPERATOR.id,
     liters: 10,
     total_value: 60,
     odometer: 6000,

@@ -19,6 +19,7 @@ test("POST /financial-accounts cria conta com finance e retorna 201 (DTO omite t
         kind: "bank",
         opening_balance: 2500.75,
         bank_name: "Nubank",
+        agency: "0001",
         account_number: "0001-9",
       },
     });
@@ -36,11 +37,16 @@ test("POST /financial-accounts cria conta com finance e retorna 201 (DTO omite t
 
 test("GET /financial-accounts filtra por ?kind e exclui inativos por padrão", async () => {
   await withFinancialAccountApi(async ({ baseUrl, seed }) => {
-    for (const [name, kind] of [["Cofre", "cash"], ["Itau", "bank"], ["PicPay", "wallet"]] as const) {
+    const accounts = [
+      ["Cofre", "cash", {}],
+      ["Itau", "bank", { bank_name: "Itau", agency: "0001", account_number: "12345-6" }],
+      ["PicPay", "wallet", {}],
+    ] as const;
+    for (const [name, kind, bankDetails] of accounts) {
       await requestJson(baseUrl, "/api/v1/financial-accounts", {
         method: "POST",
         headers: authHeaders(seed.tenantA, "finance"),
-        body: { name, kind },
+        body: { name, kind, ...bankDetails },
       });
     }
     const banks = await requestJson(baseUrl, "/api/v1/financial-accounts?kind=bank", {

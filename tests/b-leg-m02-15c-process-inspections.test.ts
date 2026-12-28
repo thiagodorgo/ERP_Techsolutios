@@ -17,6 +17,7 @@ import type {
   UserAccessScopeReader,
   EffectiveUserAccessScope,
 } from "../src/modules/core-saas/access-scope/user-access-scope.js";
+import { toLegacyM02InspectionDto } from "../src/modules/legacy-archive/legacy-archive.dto.js";
 import { LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
 import type {
   LegacyM02ProcessInspectionRow,
@@ -167,6 +168,23 @@ type InspectionsBody = {
   };
   error?: { code?: string; reason?: string };
 };
+
+test("B-LEG-M02-15c civil date preserves the inspection epoch year", () => {
+  const source = INSPECTIONS_OK[1]!;
+  const cases = [
+    { date: new Date("2026-01-01T00:00:00.000Z"), epoch: "undetermined", expected: "y2026" },
+    { date: new Date("2027-01-01T00:00:00.000Z"), epoch: "undetermined", expected: "y2027" },
+    { date: new Date("2026-12-31T00:00:00.000Z"), epoch: "undetermined", expected: "y2026" },
+    { date: new Date("2025-12-31T00:00:00.000Z"), epoch: "undetermined", expected: "undetermined" },
+    { date: null, epoch: "undetermined", expected: "undetermined" },
+    { date: new Date("2026-01-01T00:00:00.000Z"), epoch: "y2022", expected: "y2022" },
+  ];
+  for (const { date, epoch, expected } of cases) {
+    const dto = toLegacyM02InspectionDto({ ...source, business_date: date, epoch });
+    assert.equal(dto.epoch, expected, `${epoch} / ${date?.toISOString() ?? "null"}`);
+    assert.equal(dto.completed_at, source.completed_at?.toISOString());
+  }
+});
 
 test("B-LEG-M02-15c T-M02-HIST-GET: route answers two epochs with direction, S/N/A items, km and the exact allowlist keys", async () => {
   const context = await harness();

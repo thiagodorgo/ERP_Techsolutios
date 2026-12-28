@@ -22,9 +22,10 @@ export function parseCreatePlatformTenantDto(body: Record<string, unknown>): Cre
   const adminBody = body.admin === undefined ? undefined : object(body.admin, "admin");
   const planCode = planBody ? requiredText(planBody.code, "plan.code") : undefined;
   if (planCode && !PLANS.has(planCode as PlatformPlan)) bad("invalid_plan", "plan.code is invalid.");
-  const admin = adminBody ? { name: requiredText(adminBody.name, "admin.name"), email: requiredText(adminBody.email, "admin.email") } : undefined;
-  if (admin) assertEmail(admin.email);
-  return { name, group: groupId ? { id: groupId } : { name: groupName! }, ...(profileBody ? { profile: parseBillingProfileInput(profileBody) } : {}), ...(planCode ? { plan: { code: planCode as PlatformPlan } } : {}), ...(admin ? { admin } : {}) };
+  if (!adminBody) throw firstAccountRequired();
+  const admin = { name: requiredText(adminBody.name, "admin.name"), email: requiredText(adminBody.email, "admin.email") };
+  assertEmail(admin.email);
+  return { name, group: groupId ? { id: groupId } : { name: groupName! }, ...(profileBody ? { profile: parseBillingProfileInput(profileBody) } : {}), ...(planCode ? { plan: { code: planCode as PlatformPlan } } : {}), admin };
 }
 export function firstAccountRequired(): CoreSaasError {
   return new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "first_account_required", "Informe o administrador da primeira organização.");

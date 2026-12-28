@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { getMemoryApprovalRepository, type ApprovalRepository } from "../work-orders/approval.repository.js";
+import { getMemoryApprovalRepository } from "../work-orders/approval.repository.js";
 import type { ApprovalStatus, OperationalApproval, RequestOperationalApprovalInput } from "../work-orders/approval.types.js";
 import { computeQuoteTotal } from "./purchase-quote.validators.js";
 import type {
@@ -69,13 +69,16 @@ export class InMemoryPurchaseQuoteRepository implements PurchaseQuoteRepository,
   private readonly shares = new Map<string, { tenantId: string; quoteId: string; hash: string; expiresAt: Date; usedAt: Date | null; revokedAt: Date | null; snapshot: SharedPurchaseQuote }>();
   readonly shareAccess: { tenantId: string; quoteId: string; openedAt: Date; consumed: boolean; remoteHash: string | null }[] = [];
 
-  constructor(private readonly approvals: ApprovalRepository = getMemoryApprovalRepository()) {}
+  constructor(private readonly approvals = getMemoryApprovalRepository()) {}
 
   async withTenant<T>(_tenantId: string, work: (store: PurchaseQuoteStore) => Promise<T>): Promise<T> {
     return work(this);
   }
 
   reset(): void {
+    for (const quote of this.quotes.values()) {
+      this.approvals.setPurchaseCreator(quote.tenant_id, "purchase_quote", quote.id, null);
+    }
     this.quotes.clear();
     this.shares.clear();
     this.shareAccess.length = 0;
@@ -157,6 +160,7 @@ export class InMemoryPurchaseQuoteRepository implements PurchaseQuoteRepository,
       items: toItems(input.items),
     };
     this.quotes.set(quote.id, quote);
+    this.approvals.setPurchaseCreator(quote.tenant_id, "purchase_quote", quote.id, quote.requested_by);
     return clone(quote);
   }
 

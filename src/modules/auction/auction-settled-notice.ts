@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
+import { databaseErrorCodes } from "../../database/transient-db-error.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessRequiredYard, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
@@ -50,6 +51,7 @@ export async function notifySettledAuctionLots(input: SettledLotNoticeInput, dep
     const { dispatchId, lotId, senderId, plate, lotNumber } = delivery;
     if (input.skipActingSender && isSamePerson(senderId, input.actorId)) continue;
     const fields = { tenantId: input.tenantId, dispatchId, lotId, senderId };
+    let phase: "recipient_check" | "notification_write" = "recipient_check";
     try {
       if (!(await deps.canNotify(input.tenantId, delivery))) {
         deps.warn(fields, "auction.settled_notice.recipient_ineligible");
@@ -57,6 +59,7 @@ export async function notifySettledAuctionLots(input: SettledLotNoticeInput, dep
       }
       const vehicle = plate ? `de placa ${plate}` : "sem placa identificada";
       const lot = lotNumber ? `do lote ${lotNumber}` : "do lote sem número cadastrado";
+      phase = "notification_write";
       await deps.createNotification({
         tenantId: input.tenantId,
         recipientUserId: senderId,
@@ -68,8 +71,9 @@ export async function notifySettledAuctionLots(input: SettledLotNoticeInput, dep
         sourceId: lotId,
         idempotencyKey: `auction:lot-settled:${lotId}:${dispatchId}`,
       });
-    } catch {
-      deps.warn(fields, "auction.settled_notice.delivery_failed");
+    } catch (error) {
+      const codes = [...new Set(databaseErrorCodes(error).filter((code) => /^(?:P\d{4}|\d{2}[A-Z0-9]{3}|XX\d{3})$/.test(code)))];
+      deps.warn({ ...fields, phase, codes }, "auction.settled_notice.delivery_failed");
     }
   }
 }

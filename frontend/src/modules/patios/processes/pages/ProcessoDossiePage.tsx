@@ -1,13 +1,16 @@
-import { AlertTriangle, ArrowLeft, Landmark, LogOut, PackageOpen, Pencil, Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Landmark, Link2, LogOut, PackageOpen, Pencil, Plus, RefreshCw } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 
 import { PageHeader, StaleDataBanner, StatePanel, StatusPill } from "../../../../components/patterns";
-import { Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
 import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../components/vehicle-drawing";
+import { canAccessExitQueue } from "../../../../layouts/appSidebarNav";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../../appearance";
+import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { EntryCompositionPanel } from "../../charges/components/EntryCompositionPanel";
@@ -44,13 +47,16 @@ import { ProcessoAtosPanel } from "../components/ProcessoAtosPanel";
 import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
 import { VacateSpotModal } from "../components/VacateSpotModal";
 import { VehicleLookupPanel } from "../components/VehicleLookupPanel";
+import { VincularOsModal } from "../components/VincularOsModal";
 import { InTransitPill, YardTransferCard } from "../components/YardTransferCard";
 import { ProcessoDossieViewA } from "../components/aparencias/ProcessoDossieViewA";
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/ProcessoDossieViewA";
 import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
 import { deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
+import { receiptSection } from "../recepcao.logic";
 import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
+import { awaitsServiceOrder } from "../service-order-link.service";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
@@ -64,14 +70,34 @@ import { useYardTransferReach } from "../useYardTransfers";
 // "tentar de novo", não encontrado e desatualizado) são do contêiner, iguais nas três.
 const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "#2563EB", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
 
+const RECEIPT_ANCHOR = "receber-veiculo";
+
 type ReceptionWindow = { readonly target: ReceptionTarget; readonly processId: string; readonly status: ImpoundStatus; readonly label: string; readonly detail: string };
 type MoveState = { readonly kind: "allocate" } | { readonly kind: "move"; readonly fromSpotId: string } | { readonly kind: "vacate"; readonly spotId: string; readonly spotCode: string } | null;
 
 export function ProcessoDossiePage() {
+  const { session } = useAuth();
+  const { permissions } = usePermissions();
+  const canReadProcess = canAccessExitQueue(permissions, session?.user.backendRoles, ["impound:read"], [
+    "screen:patios.processes",
+    "screen:patios.processDetail",
+  ]);
+  if (!canReadProcess) return <p>Acesso não permitido.</p>;
+  return <ProcessoDossiePageContent />;
+}
+
+function ProcessoDossiePageContent() {
   const { processId } = useParams<{ processId: string }>();
-  const { can } = usePermissions();
+  const { session } = useAuth();
+  const { can, permissions } = usePermissions();
+  const menu = useNavigationMenu();
   const { appearance } = useScreenAppearance("processo-dossie");
   const location = useLocation();
+  // O endereço da lista de onde a ficha foi aberta (com os filtros); aberta direto, o voltar leva à lista limpa.
+  const [listSearch] = useState(() => {
+    const value = (location.state as { lista?: unknown } | null)?.lista;
+    return typeof value === "string" && value.startsWith("?") ? value : "";
+  });
   const [searchParams] = useSearchParams();
 
   // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
@@ -80,7 +106,13 @@ export function ProcessoDossiePage() {
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canReadChecklist = can("checklist_runs:read");
   const canUpdate = can("impound:update");
+  const canLinkServiceOrder = permissions.includes("impound:update");
   const canInspect = can("impound:inspect");
+  const canOpenServiceOrder = !menu.loading && !menu.isFallback && menu.items.some((item) => item.path === "/work-orders") && canAccessExitQueue(permissions, session?.user.backendRoles, ["work_orders:read"], [
+    "screen:operations.workOrders",
+    "screen:operations.map",
+    "screen:operations.workOrderDetail",
+  ]);
   const canNotify = can("impound:notify");
   // B-LEG-M01-13 (13b) — o cartão da consulta externa só existe para quem tem a permissão (o backend segue a autoridade:
   // escopo de pátio/autoridade fora → 403/404, que o painel mostra como "Acesso não permitido").
@@ -112,6 +144,10 @@ export function ProcessoDossiePage() {
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [exitModalOpen, setExitModalOpen] = useState(false);
+  // B-LEG-M10-03 (03c) — vínculo com a OS: a janela e o aviso valem só para o processo em que foram abertos.
+  const [linkingId, setLinkingId] = useState<string | null>(null);
+  useEffect(() => { if (!canLinkServiceOrder) setLinkingId(null); }, [canLinkServiceOrder]);
+  const [linkedNote, setLinkedNote] = useState<{ readonly processId: string; readonly code: string } | null>(null);
   const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
   const [exitDismissed, setExitDismissed] = useState<string | null>(null);
   const vehicleType = useVehicleType(context, process?.vehicleTypeId);
@@ -133,6 +169,11 @@ export function ProcessoDossiePage() {
     if (actionHandled.current || !process || loading) return;
     actionHandled.current = true;
     const action = searchParams.get("acao");
+    if (action === "receber") {
+      // FP-5b — a lista leva ao ato de receber que já mora na ficha; a tela rola até ele, sem gravar nada.
+      const section = receiptSection(process.status);
+      if (section) globalThis.document?.getElementById?.(section === "custodia" ? RECEIPT_ANCHOR : "vistoria-fotos")?.scrollIntoView?.({ block: "start" });
+    }
     if (action === "corrigir" && canUpdate && process.status !== "IN_REMOVAL") setEditModalOpen(true);
     if (action === "mover-vaga" && canTouchSpot) setMoveState(currentSpot ? { kind: "move", fromSpotId: currentSpot.id } : { kind: "allocate" });
   }, [process, loading, searchParams, canUpdate, canTouchSpot, currentSpot]);
@@ -165,7 +206,7 @@ export function ProcessoDossiePage() {
   const { items: historyItems, loading: historyLoading, error: historyError, reload: reloadHistory } = useCustodyHistory(processId);
 
   const backLink = (
-    <Link to="/patios/processos" style={backLinkStyle}>
+    <Link to={`/patios/processos${listSearch}`} style={backLinkStyle}>
       <ArrowLeft size={16} aria-hidden /> Voltar aos processos
     </Link>
   );
@@ -177,7 +218,7 @@ export function ProcessoDossiePage() {
         kicker="PÁTIOS · PROCESSOS"
         title={
           <>
-            {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} /> {yardTransfer ? <InTransitPill /> : null} {process.financialInstitutionName ? <StatusPill label={`Financiado · ${process.financialInstitutionName}`} bg="var(--surface-panel-muted)" fg="var(--color-status-info)" icon={<Landmark size={12} />} /> : null}
+            {getVehicleLabel(process)} <ProcessStatusChip status={process.status} label={process.statusLabel} /> {yardTransfer ? <InTransitPill /> : null} {awaitsServiceOrder(process) ? <StatusPill label="Sem OS vinculada" bg="var(--surface-panel-muted)" fg="var(--text-secondary)" /> : null} {process.financialInstitutionName ? <StatusPill label={`Financiado · ${process.financialInstitutionName}`} bg="var(--surface-panel-muted)" fg="var(--color-status-info)" icon={<Landmark size={12} />} /> : null}
           </>
         }
         subtitle={
@@ -204,6 +245,11 @@ export function ProcessoDossiePage() {
         }
         actions={
           <div className="work-orders-actions" data-acoes="ficha">
+            {canLinkServiceOrder && awaitsServiceOrder(process) ? (
+              <Button type="button" variant="secondary" onClick={() => { setLinkedNote(null); setLinkingId(process.id); }}>
+                <Link2 size={15} aria-hidden /> Vincular OS
+              </Button>
+            ) : null}
             {canUpdate && process.status !== "IN_REMOVAL" ? (
               <Button type="button" variant="secondary" onClick={() => setEditModalOpen(true)}>
                 <Pencil size={15} aria-hidden /> Corrigir dados
@@ -251,6 +297,9 @@ export function ProcessoDossiePage() {
     const banners = (
       <>
         {readingBanner}
+        {linkedNote?.processId === process.id ? (
+          <div role="status"><Alert title={`Vínculo gravado: ${linkedNote.code}.`} tone="info">O vínculo foi gravado na custódia do veículo.</Alert></div>
+        ) : null}
         {yardTransfer ? (
           <Card title="A caminho de outro pátio">
             <YardTransferCard
@@ -276,7 +325,7 @@ export function ProcessoDossiePage() {
           {canExternalLookup ? (
             <VehicleLookupPanel appearance={appearance} process={process} context={context} onFichaChanged={() => void reload()} />
           ) : null}
-          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleType?.name ?? null} />
+          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
           <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance={appearance} financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} />
         </>
@@ -294,7 +343,7 @@ export function ProcessoDossiePage() {
       // P-DOSSIE-PAGE-TABS — Histórico de Custódias (PR-09): as passagens do mesmo veículo. impound:read.
       history: <CustodyHistoryPanel items={historyItems} loading={historyLoading} error={historyError} onRetry={() => void reloadHistory()} />,
       inspection: (
-        <div id="vistoria-fotos" className="page-stack">
+        <div id="vistoria-fotos" className="page-stack" style={{ scrollMarginTop: 76 }}>
           <RecepcaoPanel
             status={process.status}
             reading={inspectionReading}
@@ -337,18 +386,20 @@ export function ProcessoDossiePage() {
       ) : null,
       fsm: (
         <>
-          <TransicaoFsmPanel
-            processId={process.id}
-            status={process.status}
-            inspectionComplete={inspection?.complete ?? false}
-            canTransition={canTransition}
-            holdActive={activeHold !== null}
-            context={context}
-            onDone={() => {
-              void reload();
-              void reloadStatement();
-            }}
-          />
+          <div id={RECEIPT_ANCHOR} style={{ scrollMarginTop: 76 }}>
+            <TransicaoFsmPanel
+              processId={process.id}
+              status={process.status}
+              inspectionComplete={inspection?.complete ?? false}
+              canTransition={canTransition}
+              holdActive={activeHold !== null}
+              context={context}
+              onDone={() => {
+                void reload();
+                void reloadStatement();
+              }}
+            />
+          </div>
           {/* B-LEG-M01-05 (05c, D4) — Atos do processo (bloquear, levantar, anular, reentrar): painel único, no mesmo
               espaço da transição de estado nas 3 aparências; cada cartão só existe com a chave e no estado certo. */}
           <ProcessoAtosPanel
@@ -458,7 +509,7 @@ export function ProcessoDossiePage() {
       release,
       releaseFailed,
       documentsCount,
-      initialSection: location.hash === "#vistoria-fotos" ? "vistoria" : null,
+      initialSection: location.hash === "#vistoria-fotos" ? "vistoria" : searchParams.get("acao") === "receber" ? receiptSection(process.status) : null,
       now,
       restrictionsAction: <EncerrarRestricao key={process.id} process={process} context={context} onClosed={() => void reload()} />,
     };
@@ -559,6 +610,23 @@ export function ProcessoDossiePage() {
             void reload();
             inspectionReading.retry();
             void reloadStatement();
+          }}
+        />
+      ) : null}
+
+      {canLinkServiceOrder && process && linkingId === process.id ? (
+        <VincularOsModal
+          key={process.id}
+          processId={process.id}
+          vehicleLabel={getVehicleLabel(process)}
+          context={context}
+          canOpenServiceOrder={canOpenServiceOrder}
+          onClose={() => setLinkingId(null)}
+          onProcessChanged={() => void reload()}
+          onLinked={(option) => {
+            setLinkingId(null);
+            setLinkedNote({ processId: process.id, code: option.code });
+            void reload();
           }}
         />
       ) : null}

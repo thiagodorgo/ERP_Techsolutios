@@ -23,6 +23,17 @@ DioException _badResponse(int status, Map<String, Object?> body) {
 }
 
 void main() {
+  test('403 organização suspensa mostra orientação clara', () {
+    final error = mapLoginError(
+      _badResponse(403, {
+        'error': {'code': 'FORBIDDEN', 'reason': 'tenant_suspended'},
+      }),
+    );
+    expect(
+      error.safeMessage,
+      'O acesso da sua organização está suspenso. Fale com o administrador da sua organização.',
+    );
+  });
   // B-APP-ORG (69, plano §5.4): o 409 com a lista passa a ser a escolha, com a
   // lista do servidor; sem lista, continua conflito, agora com acento.
   test(

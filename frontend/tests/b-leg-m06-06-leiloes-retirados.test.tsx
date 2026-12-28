@@ -90,6 +90,8 @@ const defaultReply: Reply = (params) => page([pickup(1), pickup(2)], params.get(
 let reply: Reply = defaultReply;
 let countReply: Reply = defaultReply;
 let queries: URLSearchParams[] = [];
+// O lote de um leilão: o dublê pagina como o servidor (25 por página quando a tela não pede outro tamanho).
+let lotsReply: ((id: string, params: URLSearchParams) => Response) | null = null;
 const lists = () => queries.filter((params) => params.get("limit") !== "1");
 const countsAsked = () => queries.filter((params) => params.get("limit") === "1");
 
@@ -105,7 +107,7 @@ function installFetch() {
     if (url.startsWith("/yards")) return json(200, { data: { items: [{ id: YARD, name: "Pátio Norte" }], pagination: { limit: 100, offset: 0, total: 1 } } });
     const id = /^\/auction-events\/([^/?]+)/.exec(url)?.[1];
     if (/^\/auction-events\/summary$/.test(url)) return json(200, AUCTION_SUMMARY);
-    if (id && /\/lots(\?|$)/.test(url)) return json(200, eventLots(id));
+    if (id && /\/lots(\?|$)/.test(url)) return lotsReply ? lotsReply(id, new URL(url, "http://x").searchParams) : json(200, eventLots(id));
     if (id) return json(200, eventDetail(id));
     if (/^\/auction-events(\?|$)/.test(url)) return json(200, { items: AUCTION_EVENTS, total: AUCTION_EVENTS.length });
     if (/^\/impound-processes\/auction-funnel(\?|$)/.test(url)) return json(200, AUCTION_FUNNEL);
@@ -366,5 +368,93 @@ test("T-RET-08: resposta atrasada do recorte antigo não vence a do novo", async
   } finally {
     await view.unmount();
     reply = defaultReply;
+  }
+});
+
+const totalBlock = (container: MiniDomNode) => elements(container, (el) => hasClass(el, "pat-kpi") && text(el).includes("Total vendido"))[0];
+const soldPage = (total_sold_amount: string | null, restricted = false) =>
+  json(200, { data: { items: [pickup(1), pickup(2)], total: 2, limit: 20, offset: 0, money_restricted: restricted, total_sold_amount } });
+
+test("T-RET-09: o total vendido é o do servidor, não a soma das linhas, e não se comporta como botão", async () => {
+  reply = () => soldPage("987654.30");
+  countReply = reply;
+  const view = await mount();
+  try {
+    const card = totalBlock(view.container)!;
+    assert.ok(card, "indicador presente");
+    assert.match(text(card), /R\$\s987\.654,30/);
+    assert.equal(card.localName, "div", "só informação: não parece clicável");
+    assert.ok(!hasClass(card, "pat-kpi--clickable"));
+  } finally {
+    await view.unmount();
+    reply = countReply = defaultReply;
+  }
+});
+
+test("T-RET-10: zero só quando o servidor manda zero; null e valor restrito escondem o indicador", async () => {
+  try {
+    for (const [sent, restricted, shown] of [["0.00", false, true], [null, false, false], [null, true, false], ["999.00", true, false]] as const) {
+      reply = () => soldPage(sent, restricted);
+      countReply = reply;
+      const view = await mount();
+      try {
+        const card = totalBlock(view.container);
+        assert.equal(card !== undefined, shown, `total=${sent} restrito=${restricted}`);
+        if (card) assert.match(text(card), /R\$\s0,00/);
+      } finally {
+        await view.unmount();
+      }
+    }
+  } finally {
+    reply = countReply = defaultReply;
+  }
+});
+
+const lotRow = (n: number) => ({
+  id: `lot-${n}`, process_id: `proc-${n}`, classification: null, status: "PLANNED", process_restricted: false,
+  process: { plate: `LOT${String(n).padStart(4, "0")}`, vehicle_label: "Fiat Uno", vehicle_type_name: "Automóvel", entered_at: "2026-01-10T08:00:00.000Z", restriction_alerts: [] },
+});
+const paged = (count: number, overlap = 0) => (_id: string, params: URLSearchParams) => {
+  const limit = Number(params.get("limit") ?? "25");
+  const page = Number(params.get("page") ?? "1");
+  // `overlap`: um veículo entrou antes no lote e a página seguinte devolve de novo o fim da anterior.
+  const start = Math.max(0, (page - 1) * limit - (page > 1 ? overlap : 0));
+  return json(200, { items: Array.from({ length: count }, (_, index) => lotRow(index + 1)).slice(start, start + limit), total: count });
+};
+const lotRows = (container: MiniDomNode) =>
+  elements(container, (el) => el.localName === "tr" && /LOT\d{4}/.test(text(el)) && !hasClass(el, "pat-ab-detail-row"));
+const openEvent = async (container: MiniDomNode) => press(elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === "evt-draft")[0]);
+
+test("T-RET-11: os 60 veículos do leilão aparecem todos", async () => {
+  lotsReply = paged(60);
+  const view = await mount("/patios/leiloes");
+  try {
+    await openEvent(view.container);
+    assert.equal(lotRows(view.container).length, 60);
+    assert.equal(button(view.container, "Carregar mais"), undefined);
+  } finally {
+    await view.unmount();
+    lotsReply = null;
+  }
+});
+
+test("T-RET-12: lote maior que uma página: Carregar mais alcança todos, sem repetir linha", async () => {
+  lotsReply = paged(230, 3);
+  const view = await mount("/patios/leiloes");
+  try {
+    await openEvent(view.container);
+    assert.equal(lotRows(view.container).length, 100);
+    assert.match(text(view.container), /100 de 230 na lista/);
+    await press(button(view.container, "Carregar mais"));
+    await press(button(view.container, "Carregar mais"));
+    const plates = lotRows(view.container).map((el) => /LOT\d{4}/.exec(text(el))![0]);
+    assert.equal(new Set(plates).size, plates.length, "nenhuma linha repetida");
+    // O deslocamento do dublê deixa o fim para uma página a mais.
+    if (button(view.container, "Carregar mais")) await press(button(view.container, "Carregar mais"));
+    assert.equal(lotRows(view.container).length, 230);
+    assert.equal(button(view.container, "Carregar mais"), undefined);
+  } finally {
+    await view.unmount();
+    lotsReply = null;
   }
 });

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-financeiro-carimbo-planilha-db.test.ts",
+  "destination": "postgres",
+  "reason": "A planilha é gerada a partir do detalhe persistente de um lote."
+}

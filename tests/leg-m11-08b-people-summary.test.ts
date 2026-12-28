@@ -12,7 +12,9 @@ import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.
 import { isLegacyMarked, legacyUserSituation, type LegacyUserSituation } from "../src/modules/legacy-archive/legacy-archive-people.js";
 import { LegacyArchiveError, LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
 import { FINANCIAL_LEGACY_SOURCES, SCREEN_SOURCES } from "../src/modules/legacy-archive/legacy-archive.validators.js";
+import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { LEGACY_USER_COLUMNS, reconcileLegacyUser, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
+import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
 import {
   FakeLegacyArchivePeopleRepository,
   FakeLegacyArchiveRepository,
@@ -61,15 +63,17 @@ function legacyRow(apagado: unknown, status: unknown): LegacyUserRow {
 }
 
 test("T-S2 situação espelha a reconciliação", () => {
+  const map = syntheticLegacyProfileMap([{ legacyProfileKey: "1", categories: "CONS" }]);
   const eligible = {
     cutoverAt: new Date("2026-12-01T15:00:00.000Z"), businessTimeZone: "America/Sao_Paulo",
     activityEvidence: { occurredAt: new Date("2026-12-01T14:00:00.000Z"), sourceRef: "evento-sintetico", unambiguous: true },
     organizationMapping: { version: "mapa-v1", approvedByRole: "group_admin", bothCompaniesResolved: true },
-    permissionMappingResolved: true, operationalScopeResolved: true,
+    operationalScopeResolved: true,
   } as const;
   const checked = MARKS.filter((mark) => mark !== undefined);
   for (const apagado of checked) for (const status of checked) {
-    const decision = reconcileLegacyUser(legacyRow(apagado, status), eligible);
+    const row = legacyRow(apagado, status);
+    const decision = reconcileLegacyUser(row, { ...eligible, permissionMapping: resolveLegacyPermissionMapping(row, map) });
     const situation = legacyUserSituation({ us_apagado: apagado, us_status: status });
     const label = JSON.stringify({ apagado, status });
     assert.equal(decision.reason === "legacy_deleted", situation === "apagado", `apagado ⇔ legacy_deleted ${label}`);

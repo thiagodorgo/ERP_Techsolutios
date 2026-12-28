@@ -11,9 +11,16 @@ import { payloadSchemaVersion, type LegacyArchiveSourceTable } from "../src/modu
 import { legacyArchiveSelectionHash } from "../src/modules/legacy-archive/legacy-archive.audit.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
+import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { LEGACY_USER_COLUMNS, reconcileLegacyUser, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
+import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { memoryApprovalService } from "./legacy-archive-test-support.js";
+
+const PROFILE_MAP = syntheticLegacyProfileMap(Array.from({ length: 13 }, (_, index) => ({
+  legacyProfileKey: "S" + String(index + 1).padStart(2, "0"),
+  categories: "CONS",
+})));
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -60,7 +67,7 @@ if (connectionString) {
           cutoverAt: new Date("2026-12-01T15:00:00.000Z"), businessTimeZone: "America/Sao_Paulo",
           activityEvidence: { occurredAt: new Date("2026-12-01T14:00:00.000Z"), sourceRef: "evento-sintetico", unambiguous: true },
           organizationMapping: { version: "mapa-v1", approvedByRole: "group_admin", bothCompaniesResolved: true },
-          permissionMappingResolved: true, operationalScopeResolved: true,
+          permissionMapping: resolveLegacyPermissionMapping(row, PROFILE_MAP), operationalScopeResolved: true,
         });
         const result = await repo.persist(tenantId, { importBatchId: batch.id, businessTimeZone: "America/Sao_Paulo", decision });
         assert.equal(result.status, "awaiting_invitation", letter);

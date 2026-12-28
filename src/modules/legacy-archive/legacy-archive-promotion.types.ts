@@ -52,6 +52,14 @@ export type LegacyPromotionRequest = {
   readonly target: LegacyPromotionTarget;
 };
 
+export type LegacyIncludeInYardRequest = {
+  readonly mode: "include_in_yard";
+  readonly motivo: string;
+  /** Data de entrada declarada no pátio, em YYYY-MM-DD. */
+  readonly entryDate: string;
+  readonly target: LegacyPromotionTarget & { readonly yardId: string };
+};
+
 // Conflito de uso único por registro histórico. A classe mora neste módulo LIVRE de Prisma para que o
 // serviço a importe estaticamente sem arrastar o cliente de banco para dentro do `createApp` — o censo
 // B-SAN3-18 monta o app sem DATABASE_URL e qualquer import estático de `database/prisma.js` o derruba.

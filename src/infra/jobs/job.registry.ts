@@ -1,4 +1,9 @@
 import type { JobEnvelope, JobName, JobPayload } from "./job.types.js";
+import {
+  createNationalNfseRefreshJobHandler,
+  NATIONAL_NFSE_REFRESH_JOB_NAME,
+  type NationalNfseRefreshPorts,
+} from "../../modules/fiscal/national-nfse-refresh.job.js";
 import { createCloudCostAllocationRunJobHandler } from "../../modules/cloud-cost-allocation/cloud-cost-allocation.jobs.js";
 import { createAwsCurImportCostFileJobHandler } from "../../modules/cloud-costs/aws-cur.jobs.js";
 import { createCloudUsageAggregateDailyJobHandler } from "../../modules/cloud-usage/cloud-usage.jobs.js";
@@ -47,7 +52,7 @@ export function resetDefaultJobRegistryForTests(): void {
   defaultRegistry = undefined;
 }
 
-function createDefaultJobRegistry(): JobRegistry {
+export function createDefaultJobRegistry(nationalNfseRefresh?: NationalNfseRefreshPorts): JobRegistry {
   const registry = new JobRegistry();
 
   registry.register("aws-cur.import-cost-file", createAwsCurImportCostFileJobHandler());
@@ -91,6 +96,10 @@ function createDefaultJobRegistry(): JobRegistry {
   registry.register("auction.lot-dispatch.prepare", createAuctionLotDispatchPrepareJobHandler());
   registry.register("auction.lot-dispatch.send", createAuctionLotDispatchSendJobHandler());
   registry.register("commissions.reconcile", createCommissionsReconcileJobHandler());
+  if (nationalNfseRefresh) {
+    const refresh = createNationalNfseRefreshJobHandler(nationalNfseRefresh);
+    registry.register(NATIONAL_NFSE_REFRESH_JOB_NAME, async () => { await refresh(); });
+  }
 
   return registry;
 }

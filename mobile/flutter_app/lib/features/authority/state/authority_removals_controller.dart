@@ -155,14 +155,21 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
   }
 
   /// Grava o pedido no aparelho e tenta enviar. `null` = não deu para gravar.
-  Future<String?> submit(AuthorityRemovalDraft draft) async {
+  Future<String?> submit(
+    AuthorityRemovalDraft draft, {
+    List<AuthorityRemovalPhotoInput> photos = const [],
+  }) async {
     final session = _session;
     if (session == null || !session.allows('request_removal')) return null;
     final generation = _generation;
     final queue = ref.read(authorityRemovalQueueProvider);
     final SyncAction action;
     try {
-      action = await queue.enqueue(session.credentialKey, draft);
+      action = await queue.enqueue(
+        session.credentialKey,
+        draft,
+        photos: photos,
+      );
     } catch (_) {
       if (_current(generation)) state = state.copyWith(storageFailed: true);
       return null;
@@ -197,11 +204,16 @@ class AuthorityRemovalsController extends Notifier<AuthorityRemovalsState> {
     final repository = ref.read(authorityRepositoryProvider);
     state = state.copyWith(refreshing: true);
     try {
-      var failure = await queue.drain(
-        owner,
-        stillOwner: () => _current(generation),
-        send: (body) => repository.sendRemoval(session.token, body),
-      );
+      AuthoritySendFailure? failure;
+      if (session.allows('request_removal')) {
+        failure = await queue.drain(
+          owner,
+          stillOwner: () => _current(generation),
+          send: (body) => repository.sendRemoval(session.token, body),
+          sendPhoto: (target, id, photo) =>
+              repository.sendRemovalPhoto(session.token, target, id, photo),
+        );
+      }
       if (!_current(generation)) return;
       // Com o envio recusado por sessão, a leitura também seria.
       if (failure != AuthoritySendFailure.sessionEnded &&

@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/bootstrap/bootstrap_repository.dart';
+import '../../core/permissions/permission_resolver.dart';
 
 import 'mobile_kit.dart';
 
@@ -14,6 +18,7 @@ import 'mobile_kit.dart';
 class ErpScaffold extends StatelessWidget {
   const ErpScaffold({
     required this.body,
+    this.permissions,
     this.title,
     this.actions = const <Widget>[],
     this.floatingActionButton,
@@ -22,6 +27,9 @@ class ErpScaffold extends StatelessWidget {
   });
 
   final Widget body;
+
+  /// A sessão da tela tem prioridade sobre o bootstrap do escopo.
+  final PermissionSet? permissions;
   final String? title;
   final List<Widget> actions;
   final Widget? floatingActionButton;
@@ -29,7 +37,25 @@ class ErpScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final explicit = permissions;
+    if (explicit != null ||
+        context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() ==
+            null) {
+      return _buildScaffold(context, explicit);
+    }
+    return Consumer(
+      builder: (context, ref, _) => _buildScaffold(
+        context,
+        ref.watch(bootstrapSessionProvider).asData?.value.permissions,
+      ),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context, PermissionSet? permissions) {
     final location = GoRouterState.of(context).uri.path;
+    final showExpenses =
+        permissions?.contains('expense_report:read') == true ||
+        permissions?.contains('expense_report:read_own') == true;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value:
           Theme.of(context).appBarTheme.systemOverlayStyle ??
@@ -44,6 +70,8 @@ class ErpScaffold extends StatelessWidget {
         body: body,
         bottomNavigationBar: MobileBottomNav(
           currentIndex: _selectedIndex(location),
+          showWorkOrders: permissions?.contains('work_orders:read') == true,
+          showExpenses: showExpenses,
           onTap: (index) => context.go(_pathForIndex(index)),
         ),
       ),

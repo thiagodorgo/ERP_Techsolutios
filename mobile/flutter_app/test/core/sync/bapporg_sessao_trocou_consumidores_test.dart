@@ -49,6 +49,10 @@ import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_api.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_event.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_sync_service.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_removal_queue.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_removal_store.dart';
+import 'package:erp_techsolutions_mobile/features/authority/data/authority_repository.dart';
+import 'package:erp_techsolutions_mobile/features/authority/domain/authority_removal.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_attachment_upload.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
@@ -65,6 +69,10 @@ const _keyB = 'u-b|org-b|n2';
 /// Conta os pedidos que de fato saíram do aparelho, com o `Authorization` do
 /// momento do envio.
 class _Server implements HttpClientAdapter {
+  _Server({this.statusCode = 200, this.onFetch});
+
+  final int statusCode;
+  final void Function()? onFetch;
   final List<String> paths = [];
   final List<String?> authSent = [];
 
@@ -75,12 +83,13 @@ class _Server implements HttpClientAdapter {
     Future<void>? c,
   ) async {
     paths.add(o.path);
+    onFetch?.call();
     authSent.add(o.headers['Authorization'] as String?);
     return ResponseBody.fromString(
       jsonEncode({
         'data': {'results': <Object>[]},
       }),
-      200,
+      statusCode,
       headers: {
         Headers.contentTypeHeader: ['application/json; charset=utf-8'],
       },
@@ -95,7 +104,7 @@ class _Server implements HttpClientAdapter {
 class _Live {
   _Live(this.key, this.token);
 
-  final String? key;
+  String? key;
   final String? token;
 }
 
@@ -658,6 +667,95 @@ void main() {
       expect(statusDepois.granted, statusAntes.granted);
       expect(statusDepois.serverState, statusAntes.serverState);
       expect(statusDepois.needsReconfirm, statusAntes.needsReconfirm);
+    },
+  );
+
+  test(
+    '[C12] autoridade: troca durante o envio para a fila e preserva os pedidos',
+    () async {
+      final live = _Live(_keyA, 'tok-a');
+      final server = _Server();
+      final dio = _client(server, live: live);
+      addTearDown(() => dio.close(force: true));
+      final repository = AuthorityRepository(erpDio: dio, portalDio: dio);
+      final store = InMemoryAuthorityRemovalStore();
+      final queue = AuthorityRemovalQueue(store);
+      final primeiro = (await queue.enqueue(
+        _keyA,
+        const AuthorityRemovalDraft(plate: 'ABC1D23', location: 'Rua A'),
+      )).copyWith(retryCount: 4);
+      final segundo = await queue.enqueue(
+        _keyA,
+        const AuthorityRemovalDraft(plate: 'DEF4G56', location: 'Rua B'),
+      );
+      final antes = [primeiro, segundo];
+      await store.saveQueue(antes);
+
+      final envios = <Object?>[];
+      final falha = await queue.drain(
+        _keyA,
+        stillOwner: () => true,
+        send: (body) {
+          envios.add(body['client_action_id']);
+          live.key = _keyB;
+          return repository.sendRemoval('sessao-autoridade', body);
+        },
+      );
+
+      expect(server.paths, isEmpty);
+      expect(envios, [primeiro.clientActionId]);
+      final depois = await queue.actionsOf(_keyA);
+      expect(depois.map((action) => action.clientActionId), [
+        primeiro.clientActionId,
+        segundo.clientActionId,
+      ]);
+      expect(depois.map((action) => action.retryCount), [4, 0]);
+      expect(depois.map((action) => action.status), [
+        SyncStatus.pending,
+        SyncStatus.pending,
+      ]);
+      expect(
+        depois.map((action) => action.lastErrorCode),
+        everyElement(isNull),
+      );
+      expect(depois.map((action) => action.processedAt), everyElement(isNull));
+      expect(
+        depois.map((action) => action.payload),
+        antes.map((a) => a.payload),
+      );
+      expect(falha, isNull);
+    },
+  );
+
+  test(
+    '[C12] autoridade: rejeição recebida após a troca preserva o pedido',
+    () async {
+      var mesmoDono = true;
+      final server = _Server(statusCode: 400, onFetch: () => mesmoDono = false);
+      final dio = createAuthorityPortalHttpClient()
+        ..options.baseUrl = 'http://servidor-de-teste'
+        ..httpClientAdapter = server;
+      addTearDown(() => dio.close(force: true));
+      final repository = AuthorityRepository(erpDio: dio, portalDio: dio);
+      final queue = AuthorityRemovalQueue(InMemoryAuthorityRemovalStore());
+      final pedido = await queue.enqueue(
+        _keyA,
+        const AuthorityRemovalDraft(plate: 'ABC1D23', location: 'Rua A'),
+      );
+
+      final falha = await queue.drain(
+        _keyA,
+        stillOwner: () => mesmoDono,
+        send: (body) => repository.sendRemoval('sessao-autoridade', body),
+      );
+
+      expect(server.paths, [kAuthorityRemovalsPath]);
+      final depois = (await queue.actionsOf(_keyA)).single;
+      expect(depois.clientActionId, pedido.clientActionId);
+      expect(depois.status, SyncStatus.pending);
+      expect(depois.retryCount, pedido.retryCount);
+      expect(depois.lastErrorCode, isNull);
+      expect(falha, isNull);
     },
   );
 

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { env } from "../src/config/env.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -47,6 +48,10 @@ async function withApp(run: (base: string) => Promise<void>): Promise<void> {
 // `permissionList = null` omite x-permissions: o papel decide pelo catálogo real.
 async function request(base: string, method: string, path: string, tenantId: string, actorId: string,
   body?: unknown, permissionList: string | null = permissions, role = "tenant_admin"): Promise<Reply> {
+  if (method === "POST" && path === "" && body && typeof body === "object") {
+    const branch = await getMemoryBranchRepositoryForTests().create({ tenantId, name: "Filial", code: randomUUID(), kind: "FILIAL", status: "active" });
+    body = { branch_id: branch.id, edict_on: futureDate(1), ...body };
+  }
   const response = await fetch(`${base}/api/v1/auction-events${path}`, {
     method,
     headers: {
@@ -171,7 +176,10 @@ const WRITE_ROLES = new Set([
 
 // T-01c-S-01 — manager (perfil NÃO-legado, sem a chave de tela do pátio) opera as 13 rotas de /auction-events
 // pelo catálogo real: 5 leituras 200 e as 8 escritas nominais (cada uma com o seu resultado esperado, nunca 403).
-test("T-01c-S-01 manager sem tela: 13 rotas de /auction-events operam pelo catálogo real (tela só legado)", async () => {
+test("T-01c-S-01 manager sem tela: 13 rotas de /auction-events operam pelo catálogo real (tela só legado)", async (t) => {
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   const tenantId = randomUUID();
   const managerId = randomUUID();
   await grantOrg(tenantId, managerId);
@@ -296,7 +304,10 @@ test("T-01c-S-02 legado sem tela: 403 nas 13 rotas e estado intacto; com tela (c
 });
 
 // T-01c-S-04 — matriz 32 papéis × 13 rotas contra o mapa aprovado: leitura 17, escrita 9, ninguém perde.
-test("T-01c-S-04 matriz 32x13: leituras 17, escritas 9, nenhuma regressão (PERDEM=0)", async () => {
+test("T-01c-S-04 matriz 32x13: leituras 17, escritas 9, nenhuma regressão (PERDEM=0)", async (t) => {
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   const allRoles = Object.keys(ROLE_PERMISSIONS).sort();
   assert.equal(allRoles.length, 32);
 
@@ -345,7 +356,10 @@ test("T-01c-S-04 matriz 32x13: leituras 17, escritas 9, nenhuma regressão (PERD
 });
 
 // T-01c-S-05 — fora do pátio/filial do ator OU de outra organização: publish 404 ANTES de qualquer escrita.
-test("T-01c-S-05 publish por ator de fora do escopo devolve 404 e não escreve", async () => {
+test("T-01c-S-05 publish por ator de fora do escopo devolve 404 e não escreve", async (t) => {
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  t.after(() => { env.AUCTION_INTERNAL_CONDUCT_ENABLED = original; });
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
   const tenantId = randomUUID();
   const repo = getMemoryAuctionEventRepositoryForTests();
   const seedActor = randomUUID();

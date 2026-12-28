@@ -36,13 +36,14 @@ if (!connectionString) {
   let patioDeFora = "";
   const viatura: Record<"a" | "b" | "semBase", string> = { a: "", b: "", semBase: "" };
   let deA: Record<string, string> = {};
+  let deAUserId = "";
   let deB: Record<string, string> = {};
   let amplo: Record<string, string> = {};
   let sequencia = 0;
 
   const PERMISSOES = [
     "vehicles:read", "vehicles:create", "vehicles:update", "screen:registry.vehicles",
-    "work_orders:read", "fuel_logs:read", "fuel_logs:create", "screen:fleet.fuel",
+    "work_orders:read", "work_orders:create", "fuel_logs:read", "fuel_logs:create", "screen:fleet.fuel",
   ];
 
   const placa = () => `VBY${String(1000 + (sequencia += 1)).slice(-4)}`;
@@ -76,6 +77,7 @@ if (!connectionString) {
       },
     });
     const sessao = await entrar(h!, { tenantId: org, email: novo.email, password: novo.password });
+    if (alcance.tipo === "YARD" && alcance.patio === patioA) deAUserId = novo.userId;
     return portador(sessao.accessToken);
   }
 
@@ -196,6 +198,18 @@ if (!connectionString) {
     assert.equal(tudo.corpo.pagination.total, 3);
   });
 
+  test("T-21 opções de OS respeitam o pátio persistente", async () => {
+    const lista = await chamar(deA, "GET", "/work-orders/vehicle-options?limit=100");
+    assert.equal(lista.status, 200, JSON.stringify(lista.corpo));
+    assert.deepEqual(ids(lista.corpo), [viatura.a, viatura.semBase].sort());
+    assert.equal(lista.corpo.pagination.total, 2);
+    const placaDeB = (await linha(viatura.b)).plate;
+    assert.deepEqual(ids((await chamar(deA, "GET", `/work-orders/vehicle-options?search=${placaDeB}`)).corpo), []);
+    const geral = await chamar(amplo, "GET", "/work-orders/vehicle-options");
+    assert.equal(geral.status, 200, JSON.stringify(geral.corpo));
+    assert.deepEqual(ids(geral.corpo), [viatura.a, viatura.b, viatura.semBase].sort());
+  });
+
   test("T-09d: viatura ainda sem base aparece para os dois pátios", async () => {
     for (const quem of [deA, deB]) {
       assert.ok(ids((await chamar(quem, "GET", "/vehicles?limit=100")).corpo).includes(viatura.semBase));
@@ -280,7 +294,7 @@ if (!connectionString) {
     assert.equal(detalhe.corpo.data.links.vehicle.plate, placaDeB);
 
     const abastecimento = await chamar(deA, "POST", "/fuel-logs", {
-      vehicle_id: viatura.b, odometer: 100, liters: 10, total_value: 50, fueled_at: "2026-12-01T10:00:00.000Z",
+      vehicle_id: viatura.b, operator_id: deAUserId, odometer: 100, liters: 10, total_value: 50, fueled_at: "2026-12-01T10:00:00.000Z",
     });
     assert.equal(abastecimento.status, 201, JSON.stringify(abastecimento.corpo));
   });

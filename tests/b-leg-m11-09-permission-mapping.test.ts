@@ -14,6 +14,13 @@ import {
   type LegacyUserRow,
 } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
 
+import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
+
+const PROFILE_MAP = syntheticLegacyProfileMap([
+  { legacyProfileKey: "perfil-sintetico", categories: "CONS" },
+  { legacyProfileKey: "perfil-sintetico", userKind: "authority", categories: "AUT+CONS" },
+]);
+
 function row(overrides: Partial<LegacyUserRow>): LegacyUserRow {
   const empty = Object.fromEntries(LEGACY_USER_COLUMNS.map((column) => [column, null])) as LegacyUserRow;
   return {
@@ -22,23 +29,25 @@ function row(overrides: Partial<LegacyUserRow>): LegacyUserRow {
     us_nome: "Pessoa Sintética",
     us_email: "usuario@example.invalid",
     us_status: "S",
+    us_nivel: "perfil-sintetico",
     ...overrides,
   };
 }
 
-const context: LegacyUserContext = {
+const context: Omit<LegacyUserContext, "permissionMapping"> = {
   cutoverAt: new Date("2026-12-01T15:00:00Z"),
   businessTimeZone: "America/Sao_Paulo",
   organizationMapping: { version: "mapa-v1", approvedByRole: "group_admin", bothCompaniesResolved: true },
-  permissionMappingResolved: false,
   operationalScopeResolved: true,
 };
 
 for (const id of ["42", 42]) {
   test(`B-LEG-M11-09 T-12: us_autoridade ${JSON.stringify(id)} é id e a conta parada vai para a revisão de autoridade`, () => {
     const user = row({ us_autoridade: id });
-    for (const permissionMappingResolved of [false, true]) {
-      const { status, reason, nextAction } = reconcileLegacyUser(user, { ...context, permissionMappingResolved });
+    for (const map of [undefined, PROFILE_MAP]) {
+      const permissionMapping = Mapping.resolveLegacyPermissionMapping(user, map);
+      const { status, reason, nextAction, mappedRoleKeys } = reconcileLegacyUser(user, { ...context, permissionMapping });
+      assert.deepEqual(mappedRoleKeys, permissionMapping.roleKeys);
       assert.deepEqual({ status, reason, nextAction }, {
         status: "authority_review",
         reason: "authority_without_recent_proof",
@@ -51,15 +60,16 @@ for (const id of ["42", 42]) {
 test("B-LEG-M11-09 T-12: marcador vazio ou zero segue o fluxo da empresa", () => {
   for (const id of [0, "0", " 0 ", "", "  ", null]) {
     const user = row({ us_autoridade: id });
-    assert.equal(reconcileLegacyUser(user, context).status, "permission_pending", JSON.stringify(id));
-    const result = reconcileLegacyUser(user, { ...context, permissionMappingResolved: true });
+    const missingMapping = Mapping.resolveLegacyPermissionMapping(user, undefined);
+    assert.equal(reconcileLegacyUser(user, { ...context, permissionMapping: missingMapping }).status, "permission_pending", JSON.stringify(id));
+    const result = reconcileLegacyUser(user, { ...context, permissionMapping: Mapping.resolveLegacyPermissionMapping(user, PROFILE_MAP) });
     assert.equal(result.reason, "outside_activity_window", JSON.stringify(id));
   }
 });
 
 test("B-LEG-M11-09 T-12: us_id_s2p sozinho não identifica autoridade", () => {
   const user = row({ us_id_s2p: 1 });
-  const result = reconcileLegacyUser(user, { ...context, permissionMappingResolved: true });
+  const result = reconcileLegacyUser(user, { ...context, permissionMapping: Mapping.resolveLegacyPermissionMapping(user, PROFILE_MAP) });
   assert.equal(result.status, "blocked_historical");
   assert.equal(result.reason, "outside_activity_window");
 });
@@ -67,26 +77,32 @@ test("B-LEG-M11-09 T-12: us_id_s2p sozinho não identifica autoridade", () => {
 test("B-LEG-M11-09 T-12: autoridade apagada ou inativa fica bloqueada", () => {
   const deleted = row({ us_autoridade: 42, us_apagado: "S" });
   const inactive = row({ us_autoridade: 42, us_status: "N" });
-  for (const permissionMappingResolved of [false, true]) {
-    const reconciliationContext = { ...context, permissionMappingResolved };
-    const deletedResult = reconcileLegacyUser(deleted, reconciliationContext);
+  for (const map of [undefined, PROFILE_MAP]) {
+    const deletedResult = reconcileLegacyUser(deleted, { ...context, permissionMapping: Mapping.resolveLegacyPermissionMapping(deleted, map) });
     assert.equal(deletedResult.status, "blocked_historical");
     assert.equal(deletedResult.reason, "legacy_deleted");
-    const inactiveResult = reconcileLegacyUser(inactive, reconciliationContext);
+    const inactiveResult = reconcileLegacyUser(inactive, { ...context, permissionMapping: Mapping.resolveLegacyPermissionMapping(inactive, map) });
     assert.equal(inactiveResult.status, "blocked_historical");
     assert.equal(inactiveResult.reason, "legacy_inactive");
   }
 });
 
 test("B-LEG-M11-09 T-12: autoridade parada aguarda a organização antes da revisão", () => {
-  const result = reconcileLegacyUser(row({ us_autoridade: 42 }), { ...context, organizationMapping: undefined });
+  const user = row({ us_autoridade: 42 });
+  const result = reconcileLegacyUser(user, {
+    ...context,
+    organizationMapping: undefined,
+    permissionMapping: Mapping.resolveLegacyPermissionMapping(user, undefined),
+  });
   assert.equal(result.status, "scope_pending");
   assert.equal(result.reason, "organization_mapping_unresolved");
 });
 
 test("B-LEG-M11-09 T-12: autoridade recente continua sujeita ao mapa de permissão", () => {
-  const result = reconcileLegacyUser(row({ us_autoridade: 42 }), {
+  const user = row({ us_autoridade: 42 });
+  const result = reconcileLegacyUser(user, {
     ...context,
+    permissionMapping: Mapping.resolveLegacyPermissionMapping(user, undefined),
     activityEvidence: { occurredAt: new Date("2026-11-30T15:00:00Z"), sourceRef: "atividade-1", unambiguous: true },
   });
   assert.equal(result.status, "permission_pending");
@@ -111,13 +127,27 @@ test("B-LEG-M11-09 T-02: perfil sem par, mapa nulo ou não validado fica pendent
   ));
   const user = row({ us_nivel: "perfil-sintetico" });
   const cases = [
-    [Mapping.resolveLegacyPermissionMapping(user, undefined), "map_missing"],
-    [Mapping.resolveLegacyPermissionMapping(user, { ...map }), "map_not_validated"],
-    [Mapping.resolveLegacyPermissionMapping(row({ us_nivel: null }), map), "legacy_profile_missing"],
-    [Mapping.resolveLegacyPermissionMapping(row({ us_nivel: "outro" }), map), "legacy_profile_unmapped"],
-    [Mapping.resolveLegacyPermissionMapping(row({ us_nivel: "portal", us_autoridade: 42 }), map), "authority_portal_only"],
+    [user, undefined, "map_missing"],
+    [user, { ...map }, "map_not_validated"],
+    [row({ us_nivel: null }), map, "legacy_profile_missing"],
+    [row({ us_nivel: "outro" }), map, "legacy_profile_unmapped"],
+    [row({ us_nivel: "portal", us_autoridade: 42 }), map, "authority_portal_only"],
   ] as const;
-  for (const [result, issue] of cases) {
+  for (const [legacyRow, profileMap, issue] of cases) {
+    const result = Mapping.resolveLegacyPermissionMapping(legacyRow, profileMap);
+    const decision = reconcileLegacyUser(legacyRow, {
+      ...context,
+      permissionMapping: result,
+      activityEvidence: { occurredAt: new Date("2026-11-30T15:00:00Z"), sourceRef: "atividade-1", unambiguous: true },
+    });
+    assert.equal(decision.status, "permission_pending");
+    assert.equal(decision.reason, "permission_mapping_unresolved");
+    assert.equal(decision.permissionMappingIssue, issue);
+    assert.equal(decision.legacyProfileKey, result.legacyProfileKey);
+    assert.equal(decision.permissionMappingVersion, result.version);
+    assert.deepEqual(decision.withheldCapabilities, result.withheldCapabilities);
+    assert.deepEqual(decision.mappedRoleKeys, []);
+    assert.deepEqual(decision.mappedPermissionKeys, []);
     assert.equal(result.resolved, false);
     assert.equal(result.issue, issue);
     assert.deepEqual(result.roleKeys, []);
@@ -128,10 +158,52 @@ test("B-LEG-M11-09 T-02: perfil sem par, mapa nulo ou não validado fica pendent
     assert.equal(Object.isFrozen(result.permissionKeys), true);
     assert.equal(Object.isFrozen(result.withheldCapabilities), true);
   }
-  assert.deepEqual(cases[4][0].withheldCapabilities, ["F10", "F11"]);
-  assert.equal(cases[4][0].portalSuggested, true);
-  assert.equal(Mapping.isIssuedLegacyPermissionMapping({ ...cases[0][0] }), false);
+  const portal = Mapping.resolveLegacyPermissionMapping(cases[4][0], map);
+  assert.deepEqual(portal.withheldCapabilities, ["F10", "F11"]);
+  assert.equal(portal.portalSuggested, true);
+  assert.equal(Mapping.isIssuedLegacyPermissionMapping({ ...Mapping.resolveLegacyPermissionMapping(user, undefined) }), false);
   assert.equal(Mapping.isIssuedLegacyPermissionMapping(null), false);
+});
+
+test("B-LEG-M11-09 T-05: a reconciliação recusa resultado escrito à mão ou de outra linha", () => {
+  const map = Mapping.parseLegacyProfileMap(profileMap(
+    { ...validEntry, categories: "CONS+PAGAR", capabilities: ["F06", "F07"], undetermined: ["F10"] },
+    { ...validEntry, legacyProfileKey: "outro" },
+    { ...validEntry, userKind: "authority", categories: "AUT+CONS" },
+  ));
+  const user = row({ us_id: " LEG-001 ", us_nivel: " perfil-sintetico " });
+  const issued = Mapping.resolveLegacyPermissionMapping(user, map);
+  const reconcile = (permissionMapping: Mapping.LegacyPermissionMapping) => reconcileLegacyUser(user, {
+    ...context,
+    activityEvidence: { occurredAt: new Date("2026-11-30T15:00:00Z"), sourceRef: "atividade-1", unambiguous: true },
+    permissionMapping,
+  });
+
+  for (const [mapping, issue] of [
+    [{ ...issued }, "map_not_validated"],
+    [Mapping.resolveLegacyPermissionMapping({ ...user, us_id: "LEG-002" }, map), "mapping_row_mismatch"],
+    [Mapping.resolveLegacyPermissionMapping({ ...user, us_nivel: "outro" }, map), "mapping_row_mismatch"],
+    [Mapping.resolveLegacyPermissionMapping({ ...user, us_autoridade: 42 }, map), "mapping_row_mismatch"],
+  ] as const) {
+    const decision = reconcile(mapping);
+    assert.equal(decision.status, "permission_pending", issue);
+    assert.equal(decision.reason, "permission_mapping_unresolved");
+    assert.equal(decision.permissionMappingIssue, issue);
+    assert.equal(decision.legacyProfileKey, "perfil-sintetico");
+    assert.equal(decision.permissionMappingVersion, null);
+    assert.deepEqual(decision.withheldCapabilities, []);
+    assert.deepEqual(decision.mappedRoleKeys, []);
+    assert.deepEqual(decision.mappedPermissionKeys, []);
+  }
+
+  const accepted = reconcile(issued);
+  assert.equal(accepted.status, "awaiting_invitation");
+  assert.equal(accepted.legacyProfileKey, "perfil-sintetico");
+  assert.equal(accepted.permissionMappingVersion, "mapa-d1-v1");
+  assert.equal(accepted.permissionMappingIssue, null);
+  assert.deepEqual(accepted.withheldCapabilities, ["F10"]);
+  assert.deepEqual(accepted.mappedRoleKeys, ["legacy_consultation"]);
+  assert.deepEqual(accepted.mappedPermissionKeys, Mapping.LEGACY_PROFILE_CATEGORY_PERMISSIONS.PAGAR);
 });
 
 test("B-LEG-M11-09 T-04: o mesmo perfil dá papéis diferentes para autoridade e empresa", () => {

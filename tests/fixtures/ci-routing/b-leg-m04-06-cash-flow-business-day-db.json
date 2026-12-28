@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m04-06-cash-flow-business-day-db.test.ts",
+  "destination": "postgres",
+  "reason": "Suíte PostgreSQL incorporada no trem V."
+}

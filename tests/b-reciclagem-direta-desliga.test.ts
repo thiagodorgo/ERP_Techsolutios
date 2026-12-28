@@ -1,7 +1,7 @@
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 // B-RECICLAGEM-DIRETA-DESLIGA — a reciclagem direta nasce desligada: o servidor recusa as duas formas, para todo papel,
 // antes de ler ou gravar qualquer coisa. Suíte em MEMÓRIA, por HTTP; o banco está em b-fecha-patio-renajud-db.test.ts.
-// Ninguém aqui força a chave para "desligada": vale o padrão do servidor. Só o T-04 a liga, e devolve no fim.
+// A reciclagem usa a chave padrão, salvo no T-04. O preparo de rodadas liga a chave apenas durante os atos internos.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -18,6 +18,7 @@ process.env.LOG_LEVEL = "silent";
 import { env, envSchema } from "../src/config/env.js";
 import { getMemoryAuctionRepositoryForTests, resetAuctionRuntimeForTests } from "../src/modules/auction/auction.service.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
@@ -135,12 +136,24 @@ const edict = (round: number, classification = "CONSERVED") => ({
 });
 const auctionRoute = (id: string, action = "") => `/impound-processes/${id}/auction${action}`;
 
+async function withInternalConduct(run: () => Promise<void>): Promise<void> {
+  const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+  try {
+    await run();
+  } finally {
+    env.AUCTION_INTERNAL_CONDUCT_ENABLED = original;
+  }
+}
+
 /** Duas rodadas sem lance, cada uma com o edital completo: o ponto em que a sucata seria oferecida. */
 async function twoDesertedRounds(api: Api, id: string): Promise<void> {
-  for (const round of [1, 2]) {
-    ok(await api.as("legacy_yard_supervisor", "POST", auctionRoute(id, "/edicts"), edict(round)), `edital ${round}`);
-    ok(await api.as("legacy_yard_supervisor", "POST", auctionRoute(id, "/attempts"), { round_number: round }), `rodada ${round} sem lance`);
-  }
+  await withInternalConduct(async () => {
+    for (const round of [1, 2]) {
+      ok(await api.as("legacy_yard_supervisor", "POST", auctionRoute(id, "/edicts"), edict(round)), `edital ${round}`);
+      ok(await api.as("legacy_yard_supervisor", "POST", auctionRoute(id, "/attempts"), { round_number: round }), `rodada ${round} sem lance`);
+    }
+  });
 }
 
 /** Retrato completo do veículo: processo, cadeia, cobranças, vaga, leilão e liberação. */
@@ -281,8 +294,12 @@ test("nenhuma outra via leva a reciclagem", async () => {
     }
 
     // Resultado do leilão, digitado ou importado: só vendido, sem lance e não pago.
+    const branch = await getMemoryBranchRepositoryForTests().create({
+      tenantId, name: "Filial do evento", code: "LEILAO", kind: "FILIAL", status: "active",
+    });
     const event = ok(await api.as("tenant_admin", "POST", "/auction-events", {
       client_action_id: randomUUID(), name: "Leilão de teste", auction_on: new Date(Date.now() + 30 * DAY).toISOString().slice(0, 10), classification: "CONSERVED",
+      branch_id: branch.id, edict_on: new Date().toISOString().slice(0, 10),
     }), "evento");
     const eventId = String(event.id ?? event.data?.id);
     const invented = ["DIRECT_RECYCLING", "SCRAP", "RECYCLED", ""];
@@ -319,10 +336,12 @@ test("deserto tem saida e reciclado antigo continua igual", async () => {
     const resold = await vehicle(tenantId, { status: "AUCTION_ELIGIBLE" });
     await twoDesertedRounds(api, resold);
     // Quem registra o edital da nova rodada pode ser o próprio Operador; avaliar e preparar é do Supervisor.
-    ok(await api.as("legacy_yard_operator", "POST", auctionRoute(resold, "/edicts"), edict(3)), "edital da 3ª rodada");
-    ok(await supervisor(resold, "/appraisal", { round_number: 3, appraisal_amount: "10000.00", min_bid_amount: "5000.00" }), "avaliação");
-    ok(await supervisor(resold, "/prep", { round_number: 3 }), "preparar");
-    ok(await supervisor(resold, "/lot", { round_number: 3 }), "lotear");
+    await withInternalConduct(async () => {
+      ok(await api.as("legacy_yard_operator", "POST", auctionRoute(resold, "/edicts"), edict(3)), "edital da 3ª rodada");
+      ok(await supervisor(resold, "/appraisal", { round_number: 3, appraisal_amount: "10000.00", min_bid_amount: "5000.00" }), "avaliação");
+      ok(await supervisor(resold, "/prep", { round_number: 3 }), "preparar");
+      ok(await supervisor(resold, "/lot", { round_number: 3 }), "lotear");
+    });
     assert.equal(await situation(tenantId, resold), "LOTTED", "segue para o lote na 3ª rodada");
 
     const paid = await vehicle(tenantId, { status: "AUCTION_ELIGIBLE" });

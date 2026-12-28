@@ -39,7 +39,7 @@ test("abatimento quita em centavos e estorno desfaz na mesma unidade", async () 
   const titles = createMemoryFinancialTitleService();
   const entries = createMemoryFinancialEntryService();
   const account = await accounts.create(ctx, { name: "Caixa abatimento" });
-  const title = await titles.create(ctx, { direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 100, issue_date: "2026-12-01", due_date: "2026-12-20" });
+  const title = await titles.create(ctx, { account_id: account.id, direction: "receivable", party_type: "customer", party_name: "Cliente", amount: 100, issue_date: "2026-12-01", due_date: "2026-12-20" });
   const clientActionId = randomUUID();
 
   const settlement = await entries.payTitle(ctx, title.id, { amount: 60, abatement_amount: 40, abatement_reason: "Acordo comercial", account_id: account.id, payment_method: "pix", client_action_id: clientActionId });
@@ -50,7 +50,7 @@ test("abatimento quita em centavos e estorno desfaz na mesma unidade", async () 
   assert.equal((await entries.balance(ctx, account.id)).in, 60, "caixa recebe só dinheiro");
   assert.equal((await getMemoryFinancialAbatementRepositoryForTests().findActiveByTitle(ctx.tenantId, title.id))?.amount, 40);
 
-  const invalidTitle = await titles.create(ctx, { direction: "payable", party_type: "supplier", party_name: "Fornecedor", amount: 100, issue_date: "2026-12-01", due_date: "2026-12-20" });
+  const invalidTitle = await titles.create(ctx, { account_id: account.id, direction: "payable", party_type: "supplier", party_name: "Fornecedor", amount: 100, issue_date: "2026-12-01", due_date: "2026-12-20" });
   await expectReason(() => entries.payTitle(ctx, invalidTitle.id, { amount: 60, abatement_amount: 20, abatement_reason: "não fecha", account_id: account.id, payment_method: "pix", client_action_id: randomUUID() }), "abatement_must_settle", 422);
   await expectReason(() => entries.payTitle(ctx, invalidTitle.id, { amount: 60, abatement_amount: 40, account_id: account.id, payment_method: "pix", client_action_id: randomUUID() }), "abatement_reason_required", 400);
   await expectReason(() => entries.payTitle(ctx, invalidTitle.id, { amount: 60, abatement_amount: 40, abatement_reason: "x", account_id: account.id, payment_method: "pix" }), "client_action_id_required", 400);

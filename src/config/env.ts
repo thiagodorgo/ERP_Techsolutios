@@ -246,6 +246,8 @@ export const envSchema = z.object({
   // persistence=prisma o server.ts inicia o worker + enfileira o 1º `notifications.scan-due`. Usa booleanFlag
   // (parse ESTRITO: só true/1/yes/on → verdadeiro; "false" continua false, sem o footgun do z.coerce.boolean).
   JOBS_WORKER_ENABLED: booleanFlag(false),
+  // B-NFSE-NACIONAL — o worker ainda exige uma dependência nacional apta para consulta.
+  NFSE_NATIONAL_ENABLED: booleanFlag(false),
   // B-O6R-05 (Ω6R-DAT-001) — o default `redis://localhost:6379` NO SCHEMA tornava indistinguíveis "o operador
   // escolheu localhost" e "ninguém declarou nada": produção que omitisse REDIS_URL parseava e apontava a fila
   // (e o heartbeat do worker) para o próprio contêiner. Agora o campo é `.optional()` e o default de dev vive

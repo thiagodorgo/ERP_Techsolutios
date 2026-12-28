@@ -43,6 +43,13 @@ const ROTAS = {
   gravarVistoria: { metodo: "PUT", caminho: "/impound-processes/:id/inspection", pagina: DOSSIE, arquivo: SERVICO, trechos: ["export async function saveInspection(", 'method: "PUT",'] },
   foto: { metodo: "POST", caminho: "/impound-processes/:id/inspection/photos", pagina: DOSSIE, arquivo: SERVICO, trechos: ["export async function uploadInspectionPhoto(", "/inspection/photos`"] },
   concluir: { metodo: "POST", caminho: "/impound-processes/:id/inspection/complete", pagina: DOSSIE, arquivo: SERVICO, trechos: ["/inspection/complete"] },
+  anexo: { metodo: "POST", caminho: "/attachments", pagina: DOSSIE, arquivo: "frontend/src/modules/attachments/attachments.service.ts", trechos: ['apiFormDataRequest<unknown>("/attachments"'] },
+  lerLiberacao: { metodo: "GET", caminho: "/impound-processes/:id/release", pagina: DOSSIE, arquivo: `${TELAS}/release/release.service.ts`, trechos: ['releasePath(processId), context'] },
+  transporte: { metodo: "POST", caminho: "/impound-processes/:id/release/transport", pagina: DOSSIE, arquivo: `${TELAS}/release/release.service.ts`, trechos: ['releasePath(processId, "/transport")'] },
+  aprovar: { metodo: "POST", caminho: "/impound-processes/:id/release/approve", pagina: DOSSIE, arquivo: `${TELAS}/release/release.service.ts`, trechos: ['releasePath(processId, "/approve")'] },
+  previa: { metodo: "GET", caminho: "/impound-processes/:id/charges/settlement-preview", pagina: DOSSIE, arquivo: `${TELAS}/release/release.service.ts`, trechos: ['/charges/settlement-preview'] },
+  quitar: { metodo: "POST", caminho: "/impound-processes/:id/charges/settle", pagina: DOSSIE, arquivo: `${TELAS}/release/release.service.ts`, trechos: ['/charges/settle'] },
+  consumir: { metodo: "POST", caminho: "/impound-processes/:id/release/consume", pagina: DOSSIE, arquivo: `${TELAS}/release/release.service.ts`, trechos: ['releasePath(processId, "/consume")'] },
   liberacao: { metodo: "POST", caminho: "/impound-processes/:id/release/start", pagina: DOSSIE, arquivo: `${TELAS}/release/release.service.ts`, trechos: ['releasePath(processId, "/start")'] },
 } as const satisfies Record<string, Rota>;
 
@@ -183,7 +190,8 @@ if (!connectionString) {
     seed.orgA = orgA.id;
     seed.orgB = orgB.id;
     const branch = await admin.branch.create({ data: { tenant_id: orgA.id, name: "Setor Um", code: `SET-${seed.tag}`, kind: "SETOR" } });
-    const patio = await admin.yard.create({ data: { tenant_id: orgA.id, name: "Patio Um", address: "Rua Sintetica, 1", branch_id: branch.id } });
+    const conta = await admin.financialAccount.create({ data: { tenant_id: orgA.id, name: "Conta do patio", kind: "bank", currency: "BRL", opening_balance: 0, status: "active", is_active: true } });
+    const patio = await admin.yard.create({ data: { tenant_id: orgA.id, name: "Patio Um", address: "Rua Sintetica, 1", branch_id: branch.id, financial_account_id: conta.id } });
     const outro = await admin.yard.create({ data: { tenant_id: orgA.id, name: "Patio Dois", address: "Rua Sintetica, 2", branch_id: branch.id } });
     seed.patio = patio.id;
     seed.outroPatio = outro.id;
@@ -204,8 +212,10 @@ if (!connectionString) {
   test("T-REC-05 veículo novo, nos cinco perfis de pátio: da abertura à custódia ativa e à liberação iniciada, só por rotas e leituras que as telas fazem", async (t) => {
     const alheios = [await pessoa(seed.orgA, "legacy_yard_operator", seed.outroPatio), await pessoa(seed.orgB, "legacy_yard_operator")];
     for (const [indice, papel] of PERFIS_DE_PATIO.entries()) {
-      await t.test(papel, async () => {
+      await t.test(papel, async (perfilTest) => {
         const quem = await pessoa(seed.orgA, papel, seed.patio);
+        const operador = await pessoa(seed.orgA, "legacy_release_operator", seed.patio);
+        const supervisor = await pessoa(seed.orgA, "legacy_yard_supervisor", seed.patio);
         const id = await abrirPelaTela(quem, `REC${indice}A0${indice}`);
         /** Antes de cada passo, outro pátio e outra organização tentam a MESMA chamada e recebem 404. */
         const passo = async (nome: keyof typeof ROTAS, corpo?: () => Json | FormData) => {
@@ -242,12 +252,56 @@ if (!connectionString) {
 
         exigir(await passo("concluir", () => ({})), 200);
         assert.equal(exigir(await passo("lerVistoria"), 200).complete, true);
+        const confirmed = await fetch(`${h!.baseUrl}/api/v1/impound-processes/${id}/reception-documents/confirm`, {
+          method: "POST",
+          headers: { ...quem.headers, "x-screen-path": DOSSIE.replace(":id", id), "content-type": "application/json" },
+          body: JSON.stringify({ paper: ["trv"], version: 0 }),
+        });
+        assert.equal(confirmed.status, 200, await confirmed.text());
         exigir(await passo("transicao", () => ({ to: "ACTIVE_CUSTODY" })), 200);
         assert.equal(await situacao(), "ACTIVE_CUSTODY");
 
         const iniciada = await passo("liberacao", () => ({ ...recipientForStart }));
         assert.ok(iniciada.status === 200 || iniciada.status === 201, JSON.stringify(iniciada.corpo));
         assert.equal(await situacao(), "RELEASE_IN_PROGRESS");
+
+        await perfilTest.test("T-REC-10: quitação e saída do mesmo veículo", async () => {
+          const ler = async () => exigir(await chamar("lerLiberacao", supervisor, id), 200);
+          let liberacao = await ler();
+          assert.ok(liberacao.data.version, "versão devolvida pela liberação");
+          exigir(await chamar("transporte", supervisor, id, { transport_mode: "CONVENIADO", expected_version: liberacao.data.version }), 200);
+          liberacao = await ler();
+          const arquivo = new FormData();
+          arquivo.set("file", new Blob([JPEG_BYTES], { type: "image/jpeg" }), "oficio.jpg");
+          arquivo.set("entity_type", "custody_document");
+          arquivo.set("entity_id", id);
+          arquivo.set("document_type", liberacao.approval.documentType);
+          const documento = exigir(await chamar("anexo", supervisor, id, arquivo), 201);
+          exigir(await chamar("aprovar", supervisor, id, { document_id: documento.data.id, authority_reference: "OFICIO-TESTE" }), 200);
+          liberacao = await ler();
+          const previa = exigir(await chamar("previa", operador, id), 200).data;
+          assert.equal(previa.kind, "payment");
+          assert.ok(Number(previa.amount) > 0);
+          assert.ok(previa.account?.id && previa.today);
+          const recusada = await chamar("consumir", supervisor, id, { expected_version: liberacao.data.version });
+          exigir(recusada, 409, "release_debts_unsettled");
+          assert.equal(await situacao(), "RELEASE_IN_PROGRESS");
+          const liberacaoAposRecusa = await ler();
+          assert.equal(liberacaoAposRecusa.data.status, liberacao.data.status, "recusa preserva a autorização");
+          assert.equal(liberacaoAposRecusa.data.authorityApprovedAt, liberacao.data.authorityApprovedAt);
+          const aposRecusa = exigir(await chamar("previa", operador, id), 200).data;
+          assert.equal(aposRecusa.amount, previa.amount, "recusa preserva o débito");
+          const quitacao = exigir(await chamar("quitar", operador, id, {
+            amount: aposRecusa.amount, account_id: aposRecusa.account.id, payment_method: "pix", occurred_at: aposRecusa.today, client_action_id: randomUUID(),
+          }), 200).data;
+          assert.equal(quitacao.settlement.amount, previa.amount);
+          assert.equal(quitacao.settledTotal, previa.amount);
+          const quitada = exigir(await chamar("previa", operador, id), 200).data;
+          assert.deepEqual([quitada.kind, quitada.amount], ["nothing_due", "0.00"]);
+          liberacao = await ler();
+          exigir(await chamar("consumir", supervisor, id, { expected_version: liberacao.data.version }), 200);
+          assert.equal(await situacao(), "RELEASED");
+        });
       });
     }
   });

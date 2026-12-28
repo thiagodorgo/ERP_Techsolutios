@@ -149,7 +149,13 @@ export function createAuthorityMobileRouter(
       logger.warn({ error: error instanceof Error ? error.name : "unknown" }, "Pedido de remoção confirmado sem os detalhes do recibo.");
     }
     response.status(200).json({
-      data: { received: true, result: result.changed ? "applied" : "already_applied", joined: result.joined, request: own ?? null },
+      data: {
+        received: true,
+        result: result.changed ? "applied" : "already_applied",
+        joined: result.joined,
+        request: own ?? null,
+        photo_target_ref: result.photoTargetRef,
+      },
     });
   });
 

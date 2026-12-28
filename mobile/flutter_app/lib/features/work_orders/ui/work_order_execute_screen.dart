@@ -751,6 +751,14 @@ class _WorkOrderExecuteScreenState
                         ),
                       ),
                     ],
+                    if (data.towLeg != TowLeg.deliveryRoute &&
+                        abrirGpsDaEntrega(
+                          wo,
+                          coletaConcluida: data.isCollectionComplete,
+                        )) ...[
+                      const SizedBox(height: 8),
+                      _EntregaGpsCard(wo: wo),
+                    ],
                     const SizedBox(height: 8),
                     OperationalLocationCard(session: session, workOrder: wo),
                     const SizedBox(height: 8),
@@ -993,6 +1001,41 @@ String _lockMessage(_ExecData data) {
 // por fase, a comparação e a trava no lugar de sempre). Maquete:
 // docs/claude-code-handoff/screen-refs/execucao-guincho-3opcoes.reference.html
 // ---------------------------------------------------------------------------
+
+/// FP-3a — os demais momentos da entrega (sem o cartão da rota): o pátio e o
+/// "Abrir no GPS" até ele.
+class _EntregaGpsCard extends StatelessWidget {
+  const _EntregaGpsCard({required this.wo});
+
+  final WorkOrder wo;
+
+  @override
+  Widget build(BuildContext context) {
+    final endereco = wo.destinationAddress?.trim() ?? '';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Entrega no pátio',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 8),
+            Text(endereco.isEmpty ? 'Pátio sem endereço informado' : endereco),
+            const SizedBox(height: 8),
+            AbrirNoGpsBotao(
+              key: const Key('abrir-gps-entrega'),
+              wo: wo,
+              entrega: true,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// F4 — a perna "coleta feita, falta chegar ao pátio": o destino, o GPS, o
 /// resumo do que vai no guincho e o passo seguinte (a vistoria de entrega).

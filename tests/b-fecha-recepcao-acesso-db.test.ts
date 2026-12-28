@@ -403,6 +403,7 @@ if (!connectionString) {
         });
       }
       await act("concluir vistoria", 200, "POST", "/inspection/complete");
+      await act("confirmar documentos", 200, "POST", "/reception-documents/confirm", () => ({ paper: ["trv"], version: 0 }));
       const active = await act("ativar custódia", 200, "POST", "/transitions", () => ({ to: "ACTIVE_CUSTODY" }));
       assert.equal(active.status, "ACTIVE_CUSTODY");
     });

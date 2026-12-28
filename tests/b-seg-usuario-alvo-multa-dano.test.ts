@@ -9,6 +9,7 @@ import { resolveUserAccessScope } from "../src/modules/core-saas/access-scope/us
 import type { UsersReach } from "../src/modules/core-saas/access-scope/user-target-reach.js";
 
 const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: [] as const, permissions: [] as const };
+const workOrderId = randomUUID();
 const yardA = randomUUID();
 const yardB = randomUUID();
 const scope = (...yards: string[]) => ({ ...resolveUserAccessScope([]), yardIds: new Set(yards) });
@@ -17,7 +18,7 @@ const b = randomUUID();
 const both = randomUUID();
 const owners = new Map([[a, randomUUID()], [b, randomUUID()], [both, randomUUID()]]);
 const body = (id: string) => ({
-  vehicle_id: randomUUID(), numero_auto: randomUUID().slice(0, 8), valor: 150, orgao: "DETRAN",
+  vehicle_id: randomUUID(), work_order_id: workOrderId, numero_auto: randomUUID().slice(0, 8), valor: 150, orgao: "DETRAN",
   data_infracao: "2026-06-01T10:00:00.000Z", data: "2026-06-01T10:00:00.000Z",
   gravidade: "moderada", descricao: "Dano na lateral", responsible_operator_profile_id: id,
 });
@@ -30,6 +31,7 @@ for (const kind of ["multa", "dano"] as const) {
     let calls = 0;
     const references = {
       resolveVehicle: async () => true,
+      resolveWorkOrder: async (ctx: { tenantId: string }, id: string) => ctx.tenantId === actor.tenantId && id === workOrderId,
       responsibleOwners: async (tenantId: string, ids: readonly string[]) => {
         assert.equal(tenantId, actor.tenantId);
         return ids.flatMap(id => owners.has(id) ? [{ id, userId: owners.get(id)! }] : []);

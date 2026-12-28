@@ -193,6 +193,7 @@ if (connectionString) {
       const memActor = { ...s.actor, permissions: [...s.actor.permissions, "financial_accounts:create" as const, "financial_titles:create" as const] };
       const account = await accounts.createMemoryFinancialAccountService().create(memActor, { name: "Conta memória" });
       const title = await titles.createMemoryFinancialTitleService().create(memActor, {
+        account_id: account.id,
         direction: "receivable", party_type: "customer", party_name: "Parte", amount: 100, issue_date: "2026-10-10", due_date: "2026-12-10",
       });
       // Fixture direta no repositório de memória (o serviço de cheques resolve o título pelo modo do processo, aqui Prisma):

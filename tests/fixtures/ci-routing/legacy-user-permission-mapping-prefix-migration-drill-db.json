@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/legacy-user-permission-mapping-prefix-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "O ensaio injeta uma falha após cada prefixo de DDL de reconciliação no PostgreSQL."
+}

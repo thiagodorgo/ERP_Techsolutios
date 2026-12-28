@@ -344,6 +344,20 @@ export function createImpoundRouter(
       sendResult(response, await controller.get(request));
     }),
   );
+  router.get(
+    "/impound-processes/:processId/reception-documents",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.readReceptionDocuments(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/reception-documents/confirm",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.confirmReceptionDocuments(request));
+    }),
+  );
   router.patch(
     "/impound-processes/:processId",
     requirePermission(IMPOUND_PERMISSIONS.update),

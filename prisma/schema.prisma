@@ -7,9 +7,11 @@ datasource db {
 }
 
 model Tenant {
+  reception_document_confirmations ReceptionDocumentConfirmation[]
   financial_title_classification_actions FinancialTitleClassificationAction[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   provider_connections ProviderConnection[]
+  yard_provider_assignments YardProviderAssignment[]
   auction_same_person_exceptions AuctionSamePersonException[]
   id                                        String                                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   legal_party_id                            String?                               @db.Uuid
@@ -494,6 +496,7 @@ model GeographicCode {
 }
 
 model User {
+  reception_document_confirmations ReceptionDocumentConfirmation[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   auction_same_person_exceptions AuctionSamePersonException[]
   id                               String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -3490,6 +3493,9 @@ model FinancialCashSession {
   counted_amount           Decimal?  @db.Decimal(12, 2)
   difference_amount        Decimal?  @db.Decimal(12, 2)
   difference_justification String?   @db.VarChar(500)
+  difference_reviewed_by   String?   @db.Uuid
+  difference_reviewed_at   DateTime? @db.Timestamptz(6)
+  difference_review_note   String?   @db.VarChar(500)
   opened_by                String    @db.Uuid
   opened_at                DateTime  @default(now()) @db.Timestamptz(6)
   closed_by                String?   @db.Uuid
@@ -4908,6 +4914,7 @@ model MobileEvidence {
 // `capacity_hint` é advisory — a capacidade REAL é COUNT(spots). Enums validados na APP (sem CHECK de enum
 // no banco). tenant_id 1º em todo índice; RLS ENABLE+FORCE+policy na migração.
 model Yard {
+  provider_assignments YardProviderAssignment[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   fiscal_charge_service_links FiscalChargeServiceLink[]
   id                   String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -5750,6 +5757,7 @@ model ExternalLookupCall {
 }
 
 model ImpoundProcess {
+  reception_document_confirmation ReceptionDocumentConfirmation?
   legacy_inspection_confirmation LegacyInspectionConfirmation?
   auction_same_person_exceptions AuctionSamePersonException[]
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -6177,6 +6185,25 @@ model AuctionPickupAuthorizationRevocation {
   @@map("auction_pickup_authorization_revocations")
 }
 
+model ReceptionDocumentConfirmation {
+  tenant_id    String   @db.Uuid
+  process_id   String   @db.Uuid
+  checked_by   String   @db.Uuid
+  checked_at   DateTime @db.Timestamptz(6)
+  version      Int
+  crlv_paper   Boolean
+  trv_paper    Boolean
+  crlv_present Boolean
+  trv_present  Boolean
+
+  tenant  Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "reception_document_confirmations_tenant_fk")
+  process ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "reception_document_confirmations_process_fk")
+  author  User           @relation(fields: [tenant_id, checked_by], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "reception_document_confirmations_author_fk")
+
+  @@id([tenant_id, process_id])
+  @@map("reception_document_confirmations")
+}
+
 model LegacyInspectionConfirmation {
   id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id             String   @db.Uuid
@@ -6561,6 +6588,7 @@ model AuthorityRemovalRequest {
   vehicle_color String?
   service_catalog_id String? @db.Uuid // serviço ligado à custódia; NULL = a triagem escolhe
   raw_input      Json? // o que o órgão escreveu, campo a campo, sem mudar
+  photo_target_ref String  @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   joined_entries Json     @default("[]") // o que chegou depois para a mesma placa
   merged_into_id String?  @db.Uuid // pedido juntado: aponta para o principal (CHECK: só com CANCELLED)
   client_action_id String? // reenvio do mesmo formulário (único parcial por credencial, só no banco)
@@ -6600,6 +6628,7 @@ model AuthorityRemovalRequest {
 
   @@unique([tenant_id, id])
   @@index([tenant_id, status])
+  @@unique([tenant_id, photo_target_ref])
   @@index([tenant_id, status, requested_at])
   @@index([tenant_id, yard_id])
   @@index([tenant_id, merged_into_id])
@@ -8154,6 +8183,17 @@ model SubscriptionPlan {
   @@map("subscription_plans")
 }
 
+// Catálogo global da plataforma. Os CHECKs de unit_price vivem na migração.
+model AdditionalServiceCatalogItem {
+  code        String  @id
+  label       String
+  description String
+  active      Boolean
+  unit_price  Decimal @db.Decimal(12, 2)
+
+  @@map("additional_service_catalog_items")
+}
+
 model SubscriptionPlanVersion {
   id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   plan_id             String    @db.Uuid
@@ -9006,6 +9046,8 @@ model LegacyImportBatch {
   dictionary_version              String
   scope                           String
   source_organization_map_version String?
+  target_yard_legacy_id           String?
+  dry_run                         Boolean   @default(false)
   state                           String    @default("planned")
   checkpoint                      Json?
   rows_read                       BigInt    @default(0)
@@ -9254,6 +9296,12 @@ model LegacyUserReconciliation {
   cutoff_at                    DateTime  @db.Timestamptz(6)
   business_timezone            String
   organization_mapping_version String?
+  legacy_profile_key          String?
+  permission_mapping_version  String?
+  permission_mapping_issue    String?
+  mapped_role_keys            String[]  @default([])
+  mapped_permission_keys      String[]  @default([])
+  withheld_capabilities       String[]  @default([])
   historical_record_id         String    @db.Uuid
   user_id                      String?   @db.Uuid
   import_batch_id              String    @db.Uuid
@@ -9500,11 +9548,32 @@ model ProviderConnection {
   retired_at DateTime? @db.Timestamptz(6)
   updated_at DateTime @default(now()) @db.Timestamptz(6)
   credentials ProviderConnectionCredential[]
+  yard_assignments YardProviderAssignment[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, id, kind])
   @@unique([tenant_id, id, kind, environment])
   @@map("provider_connections")
+}
+
+model YardProviderAssignment {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id String @db.Uuid
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  yard_id String @db.Uuid
+  yard Yard @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "yard_provider_assignments_yard_fkey")
+  kind String
+  environment String
+  connection_id String @db.Uuid
+  connection ProviderConnection @relation(fields: [tenant_id, connection_id, kind, environment], references: [tenant_id, id, kind, environment], onDelete: Restrict, onUpdate: NoAction, map: "yard_provider_assignments_connection_fkey")
+  assigned_by String @db.Uuid
+  assigned_at DateTime @default(now()) @db.Timestamptz(6)
+  ended_by String? @db.Uuid
+  ended_at DateTime? @db.Timestamptz(6)
+  reason String?
+
+  // A unicidade parcial das atribuições vivas é mantida pela migração SQL.
+  @@map("yard_provider_assignments")
 }
 
 model ProviderConnectionCredential {

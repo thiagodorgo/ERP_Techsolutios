@@ -88,6 +88,7 @@ class DetalheOsViewProps {
     this.onApprovalRequest,
     this.vistoria,
     this.atribuicao,
+    this.gpsEntrega = false,
   });
 
   final WorkOrder wo;
@@ -124,6 +125,9 @@ class DetalheOsViewProps {
   final VoidCallback? onApprovalRequest;
 
   final DetalheOsVistoria? vistoria;
+
+  /// A OS está na perna de entrega: o pátio e o "Abrir no GPS" até ele.
+  final bool gpsEntrega;
 
   /// O histórico: nulo enquanto carrega.
   final List<WorkOrderTimelineEvent>? historico;
@@ -882,6 +886,26 @@ class DetalheOsLocalCard extends StatelessWidget {
               ),
             ),
           ],
+          if (props.gpsEntrega) ...[
+            Divider(height: 1, color: context.psCores.borda),
+            _LinhaIcone(
+              icon: Icons.local_shipping_outlined,
+              bg: MobilePill.colorsFor(PillTone.info, context.psCores).$1,
+              fg: context.psCores.link,
+              label: 'Entrega no pátio',
+              value: (props.wo.destinationAddress?.trim() ?? '').isEmpty
+                  ? 'Pátio sem endereço informado'
+                  : props.wo.destinationAddress!.trim(),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+              child: AbrirNoGpsBotao(
+                key: const Key('abrir-gps-entrega'),
+                wo: props.wo,
+                entrega: true,
+              ),
+            ),
+          ],
           if (janela != null) ...[
             Divider(height: 1, color: context.psCores.borda),
             _LinhaIcone(
@@ -1437,4 +1461,5 @@ DetalheOsViewProps detalheOsComAcao(
   onApprovalRequest: p.onApprovalRequest,
   vistoria: p.vistoria,
   atribuicao: p.atribuicao,
+  gpsEntrega: p.gpsEntrega,
 );

@@ -205,8 +205,8 @@ test("B-LEG-M02-11: termo de reapresentação com presentation_id só emite para
     const dueAt = new Date("2026-12-10T10:00:00.000Z");
     registerProcess(seed.tenantA.id, processId);
     registerProcess(seed.tenantB.id, processId);
-    registerPresentation(seed.tenantA.id, processId, { id: atual, dueAt });
-    registerPresentation(seed.tenantB.id, processId, { id: deOutraOrganizacao, dueAt });
+    registerPresentation(seed.tenantA.id, processId, { id: atual, version: 1, dueAt });
+    registerPresentation(seed.tenantB.id, processId, { id: deOutraOrganizacao, version: 1, dueAt });
 
     const emitir = (body: Record<string, unknown>, alvo = processId) =>
       requestJson(baseUrl, `/api/v1/impound-processes/${alvo}/documents/REPAIR_PRESENTATION_TERM/issue-and-print`, {
@@ -238,7 +238,8 @@ test("B-LEG-M02-11: termo de reapresentação com presentation_id só emite para
     const reimpressaoRecusada = await emitir({ presentation_id: randomUUID(), documentId });
     assert.equal(reimpressaoRecusada.status, 409, JSON.stringify(reimpressaoRecusada.body));
     assert.deepEqual([counts.versions(), counts.prints()], [1, 1]);
-    assert.equal((await emitir({ presentation_id: atual, documentId })).status, 201);
+    const reimpresso = await emitir({ presentation_id: atual, documentId });
+    assert.equal(reimpresso.status, 201, JSON.stringify(reimpresso.body));
     assert.deepEqual([counts.versions(), counts.prints()], [1, 2]);
   });
 });

@@ -369,8 +369,13 @@ async function criarOrganizacaoNoServico(
   groupId: string,
   rotulo: string,
 ): Promise<{ readonly organization: { readonly id: string } }> {
+  const id = sufixo();
   const criado = await service.createTenant(
-    { name: `Organização Teste ${rotulo} ${sufixo()}`, group: { id: groupId } },
+    {
+      name: `Organização Teste ${rotulo} ${id}`,
+      group: { id: groupId },
+      admin: { name: "Admin da fixture", email: `admin-${rotulo}-${id}@example.invalid` },
+    },
     ATOR,
   );
   return { organization: { id: criado.organization.id } };

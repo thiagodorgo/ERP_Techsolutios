@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m06-02-lote-encerrado-db.test.ts",
+  "destination": "postgres",
+  "reason": "O lote encerrado é verificado no repositório Prisma."
+}

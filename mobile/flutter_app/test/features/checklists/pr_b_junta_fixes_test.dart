@@ -151,7 +151,9 @@ ChecklistRepository _repo({
 }) => ChecklistRepository(
   session: devBootstrapSession,
   syncQueue: queue,
-  actionFactory: SyncActionFactory(),
+  actionFactory: SyncActionFactory(
+    currentUserId: () => devBootstrapSession.user.userId,
+  ),
   localStore: store,
   remoteApi: remote,
   blobStore: blobStore,
@@ -169,7 +171,7 @@ MobileChecklistRun _localRun({required String localId, String? serverId}) =>
       workOrderId: 'wo-1',
       schemaVersion: 'v1',
       status: MobileChecklistRunStatus.inProgress,
-      executedByUserId: 'u-1',
+      executedByUserId: devBootstrapSession.user.userId,
       startedAt: DateTime.utc(2026, 8, 1),
       syncStatus: SyncStatus.pending,
       answers: const {},

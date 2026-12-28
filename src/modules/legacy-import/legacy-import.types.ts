@@ -46,6 +46,8 @@ export type LegacyImportLeaseIdentity = {
 };
 
 export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
+  /** `patios.pa_id` do recorte. Ausente ou nulo identifica um lote sem recorte. */
+  readonly targetYardLegacyId?: string | null;
   readonly operatorId?: string | null;
   readonly actorUserId?: string | null;
   /** Versão aprovada do de-para empresa antiga → filial (D-M02-7). */

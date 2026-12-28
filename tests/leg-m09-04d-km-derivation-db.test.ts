@@ -24,7 +24,13 @@ test("T-29 e T-30: conclusão deriva km apenas para remoção válida e preserva
     ];
     for (const [index, sample] of cases.entries()) {
       const os = await db.workOrder.create({ data: { tenant_id: tenantId, code: `KM-${suffix}-${index}`, title: "Teste", status: "in_progress", removal_requested_at: sample.removal ? new Date() : null, mileage_start: sample.start, mileage_end: sample.end, tow_km_to_delivery: sample.old } });
-      await repo.changeStatus({ tenantId, workOrderId: os.id, expectedStatus: "in_progress", status: "completed" } as never);
+      await repo.changeStatus({
+        tenantId,
+        workOrderId: os.id,
+        expectedStatus: "in_progress",
+        status: "completed",
+        message: "Ordem de serviço concluída.",
+      });
       const saved = await db.workOrder.findUniqueOrThrow({ where: { id: os.id } });
       assert.equal(saved.status, "completed");
       assert.equal(saved.tow_km_to_delivery?.toString() ?? null, sample.expected);

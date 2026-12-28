@@ -47,6 +47,7 @@ const approverActor: DamageActorContext = {
 function baseBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     vehicle_id: VEHICLE_V,
+    work_order_id: WORK_ORDER_OK,
     data: "2026-06-01T10:00:00.000Z",
     gravidade: "moderada",
     descricao: "Para-choque amassado",
@@ -71,6 +72,7 @@ async function buildResponsibleHarness(): Promise<ResponsibleHarness> {
   const profile = await createMemoryOperatorProfileService().create(managerActor, {
     user_id: randomUUID(),
     full_name: "Profissional Responsável",
+    phone: "11999990000",
   });
   const statementService = createMemoryProfessionalStatementService();
   const statementRepo = getMemoryProfessionalStatementRepositoryForTests();
@@ -347,6 +349,7 @@ test("[DANO-02] trocar o responsável remove o débito anterior e NÃO cria outr
   const profile2 = await createMemoryOperatorProfileService().create(managerActor, {
     user_id: randomUUID(),
     full_name: "Segundo Profissional",
+    phone: "11999990000",
   });
   const legacy = await seedLegacy(harness, { responsibleOperatorProfileId: harness.profileId, custoReal: 200 });
   await seedLegacyDebit(harness, legacy.id, harness.profileId, 200, 1);

@@ -202,7 +202,7 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
   }
 
   const include = (id: string) => request(`${eventPath}/lots`, { process_ids: [id] });
-  const markEligible = (id: string) => request(dossierPath(id, "eligibility"), {});
+  const markEligible = (id: string) => internalAct(id, "eligibility", {});
   const round = { round_number: 1 };
   const lot = (id: string) => internalAct(id, "lot", round);
   const sell = (id: string) => internalAct(id, "sale", {

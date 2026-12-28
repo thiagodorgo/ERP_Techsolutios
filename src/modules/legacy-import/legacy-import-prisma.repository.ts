@@ -72,7 +72,7 @@ import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { PrismaLegacyReconciliationRepository, saveLegacyReconciliationTx } from "./reconciliation-prisma.repository.js";
 import { LegacyReconciliationService } from "./reconciliation.service.js";
 import type { YardPayoutProfile } from "../payouts/payout.types.js";
-import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
+import { PrismaPayoutRepository } from "../payouts/payout-store.prisma.js";
 import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
 import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate.js";
 import { claimLegacyImportBranchForWrite, readLegacyImportBranchBindingInTx } from "./legacy-import-branch-binding.js";
@@ -148,6 +148,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           dictionary_version: input.dictionaryVersion,
           scope: input.scope,
           source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
+          target_yard_legacy_id: input.targetYardLegacyId ?? null,
           operator_id: input.operatorId ?? null,
           created_by: input.actorUserId ?? null,
           updated_by: input.actorUserId ?? null,
@@ -171,6 +172,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           dictionary_version: input.dictionaryVersion,
           scope: input.scope,
           source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
+          target_yard_legacy_id: input.targetYardLegacyId ?? null,
           operator_id: input.operatorId ?? null,
           created_by: input.actorUserId ?? null,
           updated_by: input.actorUserId ?? null,

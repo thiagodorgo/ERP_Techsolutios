@@ -17,6 +17,12 @@ type ServiceRow = Prisma.FiscalServiceClassificationGetPayload<Record<string, ne
 type TaxRuleRow = Prisma.FiscalTaxRuleGetPayload<Record<string, never>>;
 type SettingRow = Prisma.TenantFiscalSettingGetPayload<Record<string, never>>;
 
+export type FiscalTaxProfileDraft = Omit<FiscalTaxRule, "id"> & {
+  readonly status: "DRAFT";
+  readonly effectiveFrom?: never;
+  readonly effectiveTo?: never;
+};
+
 export type FiscalClock = () => Date;
 export const systemFiscalClock: FiscalClock = () => new Date();
 
@@ -102,7 +108,51 @@ export class PrismaFiscalRepository implements FiscalRepository {
     }
   }
 
-  async createTaxRule(input: CreateTaxRuleInput): Promise<FiscalTaxRule> {
+  async createTaxProfileDraft(draft: FiscalTaxProfileDraft): Promise<FiscalTaxRule> {
+    if (draft.scopeType === "YARD") return this.writeTaxProfileVersion(draft);
+
+    const groupId = draft.economicGroupId!;
+    const businessDay = fiscalMembershipDay(draft.createdAt);
+    const active = await activeGroupIdInTransaction(this.tx, draft.tenantId, businessDay);
+    const group = await this.tx.economicGroup.findFirst({ where: { id: groupId, deleted_at: null }, select: { id: true } });
+    if (active !== groupId || !group) {
+      throw new FiscalError(404, "FISCAL_GROUP_NOT_FOUND", "not_found", "Economic group was not found.");
+    }
+    const { source_tenant_id: tenantId } = await ensureGroupFiscalSource(this.tx, draft.tenantId, groupId, draft.createdBy);
+    await setTenantRlsContext(this.tx, tenantId);
+    if (await activeGroupIdInTransaction(this.tx, tenantId, businessDay) !== groupId) {
+      throw new FiscalError(409, "FISCAL_GROUP_SOURCE_INVALID", "invalid_group_source", "Fiscal group source is invalid.");
+    }
+    return this.writeTaxProfileVersion({ ...draft, tenantId });
+  }
+
+  private async writeTaxProfileVersion(draft: FiscalTaxProfileDraft): Promise<FiscalTaxRule> {
+    if (draft.supersedesRuleId) {
+      // A retirada libera a chave aberta. O CHECK de RETIRED exige o ator e a data da retirada.
+      const retired = await this.tx.fiscalTaxRule.updateMany({
+        where: {
+          tenant_id: draft.tenantId,
+          id: draft.supersedesRuleId,
+          scope_type: draft.scopeType,
+          yard_id: draft.yardId ?? null,
+          economic_group_id: draft.economicGroupId ?? null,
+          tax_level: draft.taxLevel,
+          tax_code: draft.taxCode,
+          status: "DRAFT",
+          effective_from: null,
+          effective_to: null,
+          legacy_duplicate: false,
+        },
+        data: { status: "RETIRED", approved_by: draft.createdBy, approved_at: draft.createdAt },
+      });
+      if (retired.count !== 1) {
+        throw new FiscalError(409, "FISCAL_VERSION_SCOPE_MISMATCH", "tax_profile_version_conflict", "A versão indicada não é o rascunho atual deste perfil.");
+      }
+    }
+    return this.createTaxRule(draft, draft.createdAt);
+  }
+
+  async createTaxRule(input: CreateTaxRuleInput, createdAt?: Date): Promise<FiscalTaxRule> {
     await this.assertPrevious("rule", input.tenantId, input.supersedesRuleId, input.scopeType, input.economicGroupId, input.yardId);
     await this.assertGroupMembership(input.tenantId, input.economicGroupId);
     const duplicate = () => new FiscalError(409, "FISCAL_CONFIGURATION_AMBIGUOUS", "fiscal_tax_rule_ambiguous", "A non-retired tax rule already uses this code and scope.");
@@ -135,6 +185,7 @@ export class PrismaFiscalRepository implements FiscalRepository {
           effective_to: toDate(input.effectiveTo),
           source: input.source,
           created_by: input.createdBy,
+          created_at: createdAt,
         },
       });
       return mapTaxRule(row);
@@ -280,15 +331,19 @@ export class RlsPrismaFiscalRepository implements FiscalRepository {
     if (active !== groupId || !group) {
       throw new FiscalError(404, "FISCAL_GROUP_NOT_FOUND", "not_found", "Economic group was not found.");
     }
-    const source = await this.prisma.economicGroupFiscalSource.upsert({
-      where: { group_id: groupId },
-      update: {},
-      create: { group_id: groupId, source_tenant_id: tenantId, created_by: createdBy },
-      select: { source_tenant_id: true },
-    });
+    const source = await ensureGroupFiscalSource(this.prisma, tenantId, groupId, createdBy);
     await this.assertActiveMembership(source.source_tenant_id, groupId);
     return source.source_tenant_id;
   }
+}
+
+async function ensureGroupFiscalSource(tx: Tx, tenantId: string, groupId: string, createdBy: string) {
+  return tx.economicGroupFiscalSource.upsert({
+    where: { group_id: groupId },
+    update: {},
+    create: { group_id: groupId, source_tenant_id: tenantId, created_by: createdBy },
+    select: { source_tenant_id: true },
+  });
 }
 
 // B-LEG-M05-05 F2b (EM-M05-05-porta-fiscal-tx): a mesma configuração que `RlsPrismaFiscalRepository.list` devolve, lida

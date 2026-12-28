@@ -3,6 +3,8 @@ import test from "node:test";
 
 import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
+import type { FiscalActor, FiscalTaxRule } from "../src/modules/fiscal/fiscal.types.js";
+import { parseTaxRule } from "../src/modules/fiscal/fiscal.validators.js";
 
 const actor = { tenantId: "tenant-1", userId: "user-1" };
 const createdAt = new Date("2026-12-27T12:00:00.000Z");
@@ -101,4 +103,43 @@ test("T-14: descarta ativação, vigência e autoria vindas da entrada", () => {
   assert.equal(draft.tenantId, actor.tenantId);
   assert.equal(draft.createdBy, actor.userId);
   assert.deepEqual(draft.createdAt, createdAt);
+});
+
+test("T-14: o cadastro entrega ao repositório o rascunho preparado e respeita o alcance do ator", async () => {
+  const writer = {
+    ...actor, roles: ["finance"], permissions: ["payouts:manage_rules"],
+  };
+  const writes: Omit<FiscalTaxRule, "id">[] = [];
+  const repository = Object.assign(new InMemoryPayoutRepository(), {
+    async createTaxProfileDraft(_actor: FiscalActor, draft: Omit<FiscalTaxRule, "id">) {
+      writes.push(draft);
+      return { ...draft, id: "regra-1" };
+    },
+  });
+  const scoped = new PayoutService(repository, () => createdAt, {
+    async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yardId }]; },
+  });
+  const input = {
+    ...municipalRule, scopeType: "YARD", yardId, ratePercent: "5.1",
+    effectiveFrom: "2026-01-01", status: "ACTIVE", createdBy: "outro", tenantId: "outro",
+  } as const;
+  const saved = await scoped.createTaxProfileDraft(writer, input);
+  assert.equal(saved.id, "regra-1");
+  assert.deepEqual(writes, [scoped.prepareTaxProfileDraft(writer, input)]);
+  assert.equal(writes[0].ratePercent, "5.100000");
+  assert.equal(writes[0].effectiveFrom, undefined);
+  assert.equal(writes[0].createdBy, actor.userId);
+  assert.equal(writes[0].status, "DRAFT");
+
+  await assert.rejects(scoped.createTaxProfileDraft(writer, { ...input, yardId: economicGroupId }), { statusCode: 404 });
+  await assert.rejects(scoped.createTaxProfileDraft({ ...writer, permissions: ["payouts:read"] }, input), { statusCode: 403 });
+  await assert.rejects(scoped.createTaxProfileDraft({ ...writer, roles: ["platform_admin"] }, input), { statusCode: 403 });
+  await assert.rejects(scoped.createTaxProfileDraft(writer, { ...input, ratePercent: "5.1234567" }), { reason: "invalid_percentage" });
+  assert.equal(writes.length, 1);
+});
+
+test("T-14: a porta fiscal geral continua exigindo início de vigência", () => {
+  assert.throws(() => parseTaxRule({ ...municipalRule, scopeType: "YARD", yardId }), {
+    statusCode: 422, reason: "fiscal_vigency_required",
+  });
 });

@@ -260,6 +260,7 @@ test("serviço: create + transições reais → verify.valid=true e seq/head coe
   });
   await seedInspectionPhoto(a, process.id, "FRONT");
   await service.completeInspection(a, process.id);
+  await service.confirmReceptionDocuments(a, process.id, { paper: ["trv"], version: 0 });
   const active = await service.transition(a, process.id, { to: "ACTIVE_CUSTODY" });
   assert.equal(active.status, "ACTIVE_CUSTODY");
 

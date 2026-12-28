@@ -451,15 +451,19 @@ if (!connectionString) {
         assert.equal(pb.j.data.workOrders.total, deB);
         assert.equal(pg.j.data.workOrders.total, daOrg);
       });
-      // D-EX — por último: muta a semente (o re-despacho da OS-X para B).
+      // D-EX — o despacho de A fica no histórico; só depois de revogá-lo a OS-X pode ser despachada para B.
+      const revogado = await http("PATCH", `/api/v1/operations/dispatches/${s.dispA}/status`, G, {
+        status: "cancelled", reason: "Redespacho para outro técnico",
+      });
+      assert.equal(revogado.s, 200, revogado.text);
       const reDespacho = await http("POST", "/api/v1/operations/dispatches", G, { workOrderId: s.osX, operatorUserId: u.B });
       assert.equal(reDespacho.s, 201, reDespacho.text);
-      const [linhaEx] = await sql<{ op: string; st: string }>(
-        "SELECT wo.assigned_operator_id::text AS op, d.status AS st FROM work_orders wo JOIN field_dispatches d ON d.tenant_id = wo.tenant_id AND d.work_order_id = wo.id WHERE wo.tenant_id = $1::uuid AND d.id = $2::uuid",
+      const [linhaEx] = await sql<{ op: string; st: string; alvo: string }>(
+        "SELECT wo.assigned_operator_id::text AS op, d.status AS st, d.operator_user_id::text AS alvo FROM work_orders wo JOIN field_dispatches d ON d.tenant_id = wo.tenant_id AND d.work_order_id = wo.id WHERE wo.tenant_id = $1::uuid AND d.id = $2::uuid",
         T,
         s.dispA,
       );
-      assert.deepEqual([linhaEx.op, linhaEx.st], [perfilB, "accepted"], "o despacho antigo de A segue accepted e a OS-X é de B");
+      assert.deepEqual([linhaEx.op, linhaEx.st, linhaEx.alvo], [perfilB, "cancelled", u.A], "o despacho cancelado permanece no histórico de A e a OS-X passa a B");
       for (const e of ENTRADAS) await t.test(`D-EX · ft · ${e.r}`, () => negado(e, h(u.A), 0, `D-EX ${e.r}`));
       for (const e of ENTRADAS.filter((x) => !DESPACHO.has(x.r))) await t.test(`D-EX · technician · ${e.r}`, () => negado(e, h(u.TEC), 0, `D-EX technician ${e.r}`));
     } finally {

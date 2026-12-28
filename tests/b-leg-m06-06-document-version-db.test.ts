@@ -17,7 +17,7 @@ import path from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { createEphemeralRole, getBaseUrl, withRoleCatalogLock, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const connectionString = process.env.DATABASE_URL?.trim();
@@ -418,6 +418,7 @@ if (!connectionString) {
        AND document_type = 'AUCTION_COMMITMENT_TERM' ORDER BY version DESC LIMIT 1`, tenantId, procA);
     const documentId = docA!.document_id;
     const roleName = role!.roleName;
+    const writeCatalog = (sql: string) => withRoleCatalogLock(admin, (tx) => tx.$executeRawUnsafe(sql));
     // Contrato da plataforma (B-SEC-LOG-SANITIZA H1, src/modules/core-saas/routes/http.ts): o 42501 do driver é
     // erro "opaco" para o tratador comum de rotas → 400 fixo sem a mensagem do banco. É o mesmo cenário já medido
     // em b-leg-m08-06-print-atomicity-db (REVOKE INSERT na mesma trilha). O essencial do mandato: a porta FALHA,
@@ -425,7 +426,7 @@ if (!connectionString) {
     const RECUSA_FALHA_FECHADA = { error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Invalid request." } };
 
     // (a) trilha pessoal indisponível: leitura e emissão falham sem entregar conteúdo nem gravar documento.
-    await run(`REVOKE INSERT ON party_data_access_logs FROM "${roleName}"`);
+    await writeCatalog(`REVOKE INSERT ON party_data_access_logs FROM "${roleName}"`);
     try {
       const antesDocs = await docsCount(procA);
       const antesPrints = await printsCount(procA);
@@ -439,11 +440,11 @@ if (!connectionString) {
       assert.equal(await docsCount(procA), antesDocs, "zero documento novo com trilha bloqueada");
       assert.equal(await printsCount(procA), antesPrints, "zero impressão nova com trilha bloqueada");
     } finally {
-      await run(`GRANT INSERT ON party_data_access_logs TO "${roleName}"`);
+      await writeCatalog(`GRANT INSERT ON party_data_access_logs TO "${roleName}"`);
     }
 
     // (b) trilha de ato indisponível: criação no processo sem vínculo falha sem deixar documento.
-    await run(`REVOKE INSERT ON audit_logs FROM "${roleName}"`);
+    await writeCatalog(`REVOKE INSERT ON audit_logs FROM "${roleName}"`);
     try {
       const antesDocs = await docsCount(procB);
       const criou = await call(chefe, "POST", docs(procB), { documentType: "AUCTION_COMMITMENT_TERM", title: COMMITMENT_TITLE });
@@ -451,7 +452,7 @@ if (!connectionString) {
       assert.deepEqual(criou.body, RECUSA_FALHA_FECHADA);
       assert.equal(await docsCount(procB), antesDocs, "transação abortada: nenhum documento parcial");
     } finally {
-      await run(`GRANT INSERT ON audit_logs TO "${roleName}"`);
+      await writeCatalog(`GRANT INSERT ON audit_logs TO "${roleName}"`);
     }
 
     // Restaurado: a porta volta a funcionar com trilha (prova de que a falha era a gravação, não outro estado).
