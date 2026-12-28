@@ -35,7 +35,8 @@ export function useVehicleTypes(filters: VehicleTypesFilters) {
     else setLoading(true);
     setError(null);
     const nextData = await listVehicleTypesFromApi(context, filters);
-    setData(nextData);
+    // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista à tela.
+    setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
@@ -49,6 +50,7 @@ export function useVehicleTypes(filters: VehicleTypesFilters) {
     items: data.items,
     pagination: data.pagination,
     source: data.source,
+    refused: data.refused === true,
     loading,
     isRefreshing,
     error,

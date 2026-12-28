@@ -23,6 +23,8 @@ export type VehicleTypesPagination = {
 export type VehicleTypesSource = "api" | "mock" | "fallback";
 
 export type VehicleTypesData = {
+  /** O servidor recusou a leitura (401/403). */
+  readonly refused?: boolean;
   readonly items: VehicleTypeItem[];
   readonly pagination: VehicleTypesPagination;
   readonly source: VehicleTypesSource;

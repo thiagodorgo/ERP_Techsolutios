@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptVehicleTypeResponse, adaptVehicleTypesResponse } from "./vehicle-types.adapter";
 import type {
   VehicleTypeCreatePayload,
@@ -24,8 +24,10 @@ export async function listVehicleTypesFromApi(
   try {
     const response = await apiRequest<unknown>(`/vehicle-types${buildQuery(params)}`, context);
     return adaptVehicleTypesResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
+      // 401/403 é recusa do servidor, não queda: a tela tira o que mostrava.
+      ...(error instanceof ApiError && (error.status === 401 || error.status === 403) ? { refused: true } : {}),
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
