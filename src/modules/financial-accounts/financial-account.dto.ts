@@ -24,6 +24,15 @@ export function toFinancialAccountDto(account: FinancialAccount | FinancialAccou
   };
 }
 
+// B-J4 (f4) — o detalhe traz os pátios vinculados que o ator alcança e o sinal de que há outros (yardIds/hasMoreYards).
+export function toFinancialAccountDetailDto(account: FinancialAccountView) {
+  return {
+    ...toFinancialAccountDto(account),
+    yardIds: account.yardIds,
+    hasMoreYards: account.hasMoreYards,
+  };
+}
+
 export function toFinancialAccountListDto(result: ListFinancialAccountView) {
   return {
     items: result.items.map((account) => ({
@@ -36,6 +45,9 @@ export function toFinancialAccountListDto(result: ListFinancialAccountView) {
       status: account.status,
       isActive: account.isActive,
       createdAt: account.createdAt.toISOString(),
+      // B-J4 (f4) — vínculos visíveis ao ator; hasMoreYards acusa os que estão fora do alcance dele.
+      yardIds: account.yardIds,
+      hasMoreYards: account.hasMoreYards,
     })),
     pagination: {
       limit: result.limit,
