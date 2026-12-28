@@ -2086,6 +2086,16 @@ export class WorkOrderService {
     // "No local" sem os dígitos só por ela); a fila passa `mobile_sync`. Sem o parâmetro: `internal`, estrita.
     options?: { readonly entry?: CheckinEntry },
   ): Promise<WorkOrder> {
+    const { workOrder } = await this.changeStatusWithOutcome(actor, workOrderId, body, options);
+    return workOrder;
+  }
+
+  async changeStatusWithOutcome(
+    actor: WorkOrderActorContext,
+    workOrderId: string,
+    body: RawRecord,
+    options?: { readonly entry?: CheckinEntry },
+  ): Promise<{ workOrder: WorkOrder; status: "accepted" | "already_applied" }> {
     const current = await this.getForMutation(actor, workOrderId);
 
     // B-O6R-07a (§3.3) — a porta acima já cobrou o escopo por objeto, como no update. Este é também o caminho da FILA OFFLINE do mobile
@@ -2130,6 +2140,9 @@ export class WorkOrderService {
     // `on_site → on_site` (que `assertStatusTransition` deixa passar) também é conferido.
     const entry = options?.entry ?? "internal";
     let checkin = await this.verifyCheckinForStatus(actor, current, nextStatus, body, entry);
+    if (await this.isMobileCheckinReplay(actor, current, nextStatus, entry)) {
+      return { workOrder: current, status: "already_applied" };
+    }
 
     // B-SAN3-23 (P-23.4 + Emenda 1) — CAS sobre a situação validada; se casar 0, relê, revalida a MESMA operação
     // sobre a relida e regrava UMA vez (o precedente `FinancialTitleService.changeStatus`).
@@ -2146,12 +2159,30 @@ export class WorkOrderService {
       // releitura saem desta mesma montagem.
       ...(nextStatus === "completed" ? { approvalRequest: { requestedByUserId: actor.userId, pendingReason: "Ordem de servico concluida e pronta para validacao operacional." } } : {}), // B-APROV:pedido-do-servico
     };
+    const statusEvent = (fromStatus: WorkOrderStatus, message: string, verdict: CheckinVerdict | undefined) => ({
+      tenantId: actor.tenantId,
+      workOrderId: current.id,
+      eventType: statusEventType(nextStatus),
+      fromStatus,
+      toStatus: nextStatus,
+      actorUserId: actor.userId,
+      message,
+      metadata: {
+        cancellationReason,
+        // §2.8 — só o modo do veredito entra no evento.
+        ...(verdict ? { checkin: verdict.mode } : {}),
+      },
+    });
     const statusWrite = (verdict: CheckinVerdict | undefined, expectedStatus: WorkOrderStatus) => {
       const message = verdict
         ? checkinTimelineMessage(verdict)
         : withoutReservedOfficeMark(optionalString(body.message)) ?? defaultStatusMessage(nextStatus);
       return nextStatus === "on_site"
-        ? { ...statusInputBase, message, expectedStatus, status: nextStatus, checkin: requireCheckinVerdict(verdict) }
+        ? {
+            ...statusInputBase, message, expectedStatus, status: nextStatus,
+            checkin: requireCheckinVerdict(verdict),
+            checkinEvent: statusEvent(expectedStatus, message, verdict),
+          }
         : { ...statusInputBase, message, expectedStatus, status: nextStatus };
     };
     let fromStatus = current.status;
@@ -2172,27 +2203,17 @@ export class WorkOrderService {
       }
       // Emenda 3, item 1 — o veredito é RECALCULADO sobre a OS relida, antes da regravação: a placa pode ter mudado.
       checkin = await this.verifyCheckinForStatus(actor, reread, nextStatus, body, entry); // B-SAN3-26:veredito-na-releitura
+      if (await this.isMobileCheckinReplay(actor, reread, nextStatus, entry)) {
+        return { workOrder: reread, status: "already_applied" };
+      }
       fromStatus = reread.status;
       write = statusWrite(checkin, fromStatus);
       updated = await this.repository.changeStatus(write);
       if (!updated) throw await this.statusWriteMissError(actor, current.id, nextStatus); // B-SAN3-23:segunda-falha-status
     }
-    const message = write.message;
-
-    await this.repository.createEvent({
-      tenantId: actor.tenantId,
-      workOrderId: updated.id,
-      eventType: statusEventType(nextStatus),
-      fromStatus,
-      toStatus: nextStatus,
-      actorUserId: actor.userId,
-      message,
-      metadata: {
-        cancellationReason,
-        // §2.8 — só o MODO do veredito; os dígitos e a placa nunca entram no evento.
-        ...(checkin ? { checkin: checkin.mode } : {}),
-      },
-    });
+    if (!write.checkinEvent) {
+      await this.repository.createEvent(statusEvent(fromStatus, write.message, checkin));
+    }
 
     await publishDomainEvent(
       "work_order.status_changed",
@@ -2206,7 +2227,24 @@ export class WorkOrderService {
       { tenantId: actor.tenantId, actorId: actor.userId },
     );
 
-    return updated;
+    return { workOrder: updated, status: "accepted" };
+  }
+
+  private async isMobileCheckinReplay(
+    actor: WorkOrderActorContext,
+    order: WorkOrder,
+    nextStatus: WorkOrderStatus,
+    entry: CheckinEntry,
+  ): Promise<boolean> {
+    if (entry !== "mobile_sync" || nextStatus !== "on_site" || order.status !== "on_site" || !order.arrivedAt) {
+      return false;
+    }
+    // O CAS grava a chegada e seu evento juntos. O autor da chegada pode diferir de quem editou a OS por último.
+    const timeline = await this.repository.listTimeline(actor.tenantId, order.id);
+    const arrival = timeline.filter((event) =>
+      event.eventType === "work_order_status_changed" && event.toStatus === "on_site"
+    ).at(-1);
+    return arrival?.actorUserId === actor.userId;
   }
 
   /**

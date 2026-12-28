@@ -583,10 +583,12 @@ export type ChangeWorkOrderStatusInput =
   | (ChangeWorkOrderStatusCommon & {
       readonly status: Exclude<WorkOrderStatus, "on_site">;
       readonly checkin?: undefined;
+      readonly checkinEvent?: undefined;
     })
   | (ChangeWorkOrderStatusCommon & {
       readonly status: "on_site";
       readonly checkin: CheckinVerdict;
+      readonly checkinEvent?: Omit<WorkOrderEvent, "id" | "createdAt">;
     });
 
 // B-SAN3-26 — por onde o pedido de status chegou. Só a rota HTTP de status (`work-order.controller.ts`) passa

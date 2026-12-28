@@ -7,11 +7,16 @@
 //   M7 — a tela Sincronização dá a mesma saída e não oferece "Minha versão"/"Versão do gestor" a essas ações (C26R2-02).
 // Plano `plano-B-SAN3-26-v2.md` (M5, M6) com a emenda do dev (E-01, E-02, E-06).
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:drift/native.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_sync_action_store.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/location/gps_service.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
@@ -123,6 +128,29 @@ class _ServidorQueRecusa implements WorkOrderSyncBatchApi {
   }
 }
 
+class _ServidorComRecibo implements WorkOrderSyncBatchApi {
+  final batches = <Map<String, Object?>>[];
+
+  @override
+  Future<List<SyncActionResult>> sendBatch(List<SyncAction> actions) async {
+    const codec = WorkOrderSyncCodec();
+    batches.add(codec.encodeRequest(actions));
+    final action = actions.single;
+    return codec.decodeResponse({
+      'data': {
+        'already_applied': [
+          {
+            'client_action_id': action.clientActionId,
+            'type': 'work_order.status_change',
+            'status': 'already_applied',
+            'work_order_id': action.payload['server_id'],
+          },
+        ],
+      },
+    });
+  }
+}
+
 /// A lista do servidor para o pull: a OS segue `on_route` lá (o app lê o status pelo nome do enum, como no probe da
 /// crítica; o nome do servidor é a `P-MOBILE-STATUS-NOMES`, fora deste bloco).
 class _ListaDoServidor implements HttpClientAdapter {
@@ -167,6 +195,94 @@ Future<WorkOrder> _osNoStore(WorkOrderLocalStore store, String localId) async =>
     (await store.loadWorkOrders()).firstWhere((o) => o.localId == localId);
 
 void main() {
+  test(
+    'T-07B-05 chegada pendente reabre e reenvia uma vez com o mesmo ID',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('m1007b-chegada-');
+      final file = File('${dir.path}${Platform.pathSeparator}app.sqlite');
+      final original = _wo();
+      final first = AppDatabase(NativeDatabase(file));
+      final SyncAction pending;
+      try {
+        final store = DriftWorkOrderLocalStore(first);
+        await store.saveWorkOrder(original);
+        final repo = WorkOrderRepository(
+          session: _session,
+          syncQueue: PersistentSyncQueueRepository(DriftSyncActionStore(first)),
+          actionFactory: SyncActionFactory(currentUserId: () => _userId),
+          localStore: store,
+        );
+        try {
+          await repo.load(seedIfEmpty: false);
+          final arrival = await repo.updateStatus(
+            original.localId,
+            WorkOrderStatus.arrived,
+            lastDigits: '23',
+          );
+          pending = arrival.action;
+        } finally {
+          repo.dispose();
+        }
+      } finally {
+        await first.close();
+      }
+
+      final second = AppDatabase(NativeDatabase(file));
+      addTearDown(second.close);
+      final queue = PersistentSyncQueueRepository(DriftSyncActionStore(second));
+      final store = DriftWorkOrderLocalStore(second);
+      final saved = (await queue.actionsForTenant(_tenant)).single;
+      expect(saved.clientActionId, pending.clientActionId);
+      expect(saved.type, pending.type);
+      expect(saved.payload, pending.payload);
+      expect(saved.status, SyncStatus.pending);
+      expect(
+        saved.createdAt.millisecondsSinceEpoch,
+        pending.createdAt.millisecondsSinceEpoch,
+      );
+      expect(
+        (await _osNoStore(store, original.localId)).status,
+        WorkOrderStatus.arrived,
+      );
+
+      final server = _ServidorComRecibo();
+      final replay = WorkOrderSyncReplayService(
+        queue: queue,
+        api: server,
+        entityUpdater: buildWorkOrderSyncEntityUpdater(store),
+      );
+      await replay.replayTenant(_tenant);
+      await replay.replayTenant(_tenant);
+      expect(server.batches.single['actions'], [
+        {
+          'client_action_id': pending.clientActionId,
+          'type': 'work_order.status_change',
+          'local_created_at': saved.createdAt.toUtc().toIso8601String(),
+          'payload': {
+            'metadata': {
+              'source': 'mobile_offline',
+              'local_id': original.localId,
+              'previous_status': 'on_route',
+              'occurred_at': pending.payload['occurred_at'],
+            },
+            'work_order_id': original.serverId,
+            'status': 'on_site',
+            'message': pending.payload['message'],
+            'checkin_confirmation': {'last_digits': '23'},
+          },
+        },
+      ]);
+      expect(
+        (await queue.actionsForTenant(_tenant)).single.status,
+        SyncStatus.synced,
+      );
+      expect(
+        (await _osNoStore(store, original.localId)).syncStatus,
+        SyncStatus.synced,
+      );
+    },
+  );
+
   test('contrato — kCheckinRefusalCodes é a lista literal do servidor', () {
     expect(
       kCheckinRefusalCodes.toList()..sort(),
@@ -392,6 +508,19 @@ void main() {
         expect(novas.single.payload['checkin_confirmation'], {
           'last_digits': '23',
         });
+
+        // T-07B-05: reconfigurar a tela real não duplica a chegada pendente.
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        t.view.devicePixelRatio = 1;
+        t.view.physicalSize = const Size(390, 812);
+        await t.pumpAndSettle();
+        t.view.physicalSize = const Size(812, 390);
+        await t.pumpAndSettle();
+        final depoisDeGirar = (await h.queue.pendingForTenant(_tenant)).single;
+        expect(depoisDeGirar.clientActionId, novas.single.clientActionId);
+        expect(depoisDeGirar.type, novas.single.type);
+        expect(depoisDeGirar.payload, novas.single.payload);
       },
     );
 
