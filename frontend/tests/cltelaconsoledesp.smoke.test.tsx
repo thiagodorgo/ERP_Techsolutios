@@ -1,0 +1,387 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import type { DispatchListItem } from "../src/modules/operations/dispatches/dispatches.types";
+import { elements, installMiniDom, propsOf, type MiniDomElement } from "./helpers/mini-dom";
+
+// B-PADRAO-ONDAS-WEB 3E — Despachos e Console Dispatcher na referência aprovada, com as peças, as cores e os estados do
+// padrão. As telas são montadas de verdade, com a resposta do servidor dublada.
+process.env.VITE_USE_MOCKS = "false";
+process.env.VITE_API_BASE_URL = "/api/v1";
+
+const { doc, intervals } = installMiniDom();
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+const AT = "2026-12-20T12:00:00.000Z";
+const dispatch = (n: number, status: string, extra: Record<string, unknown> = {}) => ({
+  id: `d-${n}`, workOrderId: `wo-${n}`, operatorUserId: n % 2 ? "op-a" : "op-b", status, observation: `Obs ${n}`, reason: null, createdAt: AT, updatedAt: AT, ...extra,
+});
+const DISPATCHES = [
+  dispatch(1, "assigned"), dispatch(2, "accepted"), dispatch(3, "reassigned"), dispatch(4, "on_route"), dispatch(5, "arrived"),
+  dispatch(6, "in_service"), dispatch(7, "completed"), dispatch(8, "cancelled", { reason: "Cliente desistiu" }), dispatch(9, "failed"), dispatch(10, "draft"),
+];
+const PRIORITY: Record<string, string> = { "wo-1": "urgent", "wo-4": "urgent", "wo-7": "urgent" };
+const WORK_ORDERS = DISPATCHES.map((item, index) => ({
+  id: item.workOrderId, code: `OS-10${index}`, title: `Remoção ${index}`, status: "open", priority: PRIORITY[item.workOrderId] ?? "medium", createdAt: AT, updatedAt: AT,
+}));
+
+const WRITE = ["field_dispatch:create", "field_dispatch:update", "field_dispatch:cancel", "field_dispatch:reassign"];
+const READ = ["field_dispatch:read", "work_orders:read"];
+const CONSOLE = [...READ, "dashboard:read", "field_location:read"];
+type Mode = "ok" | "hang" | number;
+
+async function montar(cenario: { page?: "despachos" | "console"; permissions?: readonly string[]; mode?: Mode; url?: string; total?: number; items?: typeof DISPATCHES } = {}) {
+  const server = {
+    mode: cenario.mode ?? ("ok" as Mode),
+    detail: "ok" as Mode,
+    items: cenario.items ?? DISPATCHES,
+    writes: [] as { url: string; method: string; body: Record<string, unknown> }[],
+    writeStatus: 200,
+    held: null as null | Promise<void>,
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (method !== "GET") {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      server.writes.push({ url, method, body });
+      if (server.held) await server.held;
+      if (server.writeStatus !== 200) return json({ error: { code: "X", reason: "x", message: "corpo cru" } }, server.writeStatus);
+      const id = /dispatches\/([^/]+)/.exec(url)?.[1];
+      const base = server.items.find((item) => item.id === id) ?? dispatch(99, "assigned");
+      const next = { ...base, ...body, updatedAt: new Date().toISOString() } as (typeof DISPATCHES)[number];
+      server.items = id ? server.items.map((item) => (item.id === id ? next : item)) : [...server.items, next];
+      return json({ data: next });
+    }
+    if (server.mode === "hang") return new Promise<Response>(() => {});
+    if (server.mode !== "ok") return json({ error: { message: "falhou" } }, server.mode);
+    const one = /\/operations\/dispatches\/([^/?]+)$/.exec(url)?.[1];
+    if (one) {
+      if (server.detail !== "ok") return json({ error: { message: "falhou" } }, server.detail as number);
+      const item = server.items.find((entry) => entry.id === one)!;
+      return json({ data: { ...item, acceptedAt: "2026-12-20T13:00:00.000Z", timeline: [{ id: "e1", dispatchId: one, workOrderId: item.workOrderId, eventType: "dispatch_created", fromStatus: null, toStatus: "assigned", actorUserId: null, message: "Despacho operacional criado.", createdAt: AT }] } });
+    }
+    if (url.includes("/operations/dispatches")) return json({ items: server.items, pagination: { limit: 20, offset: 0, total: cenario.total ?? server.items.length } });
+    if (url.includes("/work-orders")) return json({ items: WORK_ORDERS, pagination: { limit: 100, offset: 0, total: WORK_ORDERS.length } });
+    if (url.includes("/dashboard/summary")) return json({ data: { workOrders: { total: 10, byStatus: { open: 7 }, overdue: 0 } } });
+    if (url.includes("/field-locations/latest")) return json({ items: [] });
+    return json({ data: null });
+  }) as unknown as typeof fetch;
+
+  const React = (await import("react")).default;
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { MemoryRouter } = await import("react-router-dom");
+  const { mockSessionForEmail } = await import("../src/mocks/auth/context");
+  const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
+  const { AuthProvider } = await import("../src/providers/AuthProvider");
+  const { TenantProvider } = await import("../src/providers/TenantProvider");
+  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const Page = cenario.page === "console"
+    ? (await import("../src/modules/dispatch/pages/DispatchConsolePage")).DispatchConsolePage
+    : (await import("../src/modules/operations/dispatches/pages/OperationsDispatchesPage")).OperationsDispatchesPage;
+
+  const permissions = [...(cenario.permissions ?? [...READ, ...WRITE])];
+  window.localStorage.clear();
+  setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
+  window.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({
+    tenantId: "ten-industrial-01", tenantName: "Organização", tenantStatus: "active", branchId: "fil-sp-01", branchName: "Filial",
+    role: "Gestor Operacional", permissions, enabledModules: ["dashboard", "work-orders"], scope: "branch",
+  }));
+  intervals.length = 0;
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  const esperar = async () => {
+    for (let i = 0; i < 20; i += 1) await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  };
+  await act(async () => {
+    root.render(
+      <MemoryRouter initialEntries={[cenario.url ?? "/operations/dispatches"]}>
+        <AuthProvider><TenantProvider><PermissionProvider><Page /></PermissionProvider></TenantProvider></AuthProvider>
+      </MemoryRouter>,
+    );
+  });
+  await esperar();
+
+  const all = (match: (el: MiniDomElement) => boolean) => elements(container, match);
+  const byClass = (cls: string) => all((el) => (el.getAttribute("class") ?? "").split(" ").includes(cls));
+  const botao = (texto: string) => all((el) => el.localName === "button" && el.textContent.trim().startsWith(texto))[0];
+  const cards = () => all((el) => el.getAttribute("data-despacho") !== null);
+  const ids = () => cards().map((el) => el.getAttribute("data-despacho"));
+  const abrir = (id: string) => elements(cards().find((el) => el.getAttribute("data-despacho") === id)!, (el) => el.localName === "button")[0]!;
+  const kpi = (label: string) => byClass("pat-kpi").find((el) => el.getAttribute("aria-label") === label)!;
+  const valor = (label: string) => elements(kpi(label), (el) => el.getAttribute("class") === "pat-kpi__value")[0]!.textContent;
+  const detalhes = () => all((el) => el.getAttribute("data-detalhe") !== null);
+  const estado = (name: string) => all((el) => el.getAttribute("data-state") === name).length;
+  const clicar = async (alvo: MiniDomElement | undefined) => {
+    assert.ok(alvo, "o alvo do clique existe");
+    await act(async () => { alvo.click(); });
+    await esperar();
+  };
+  const segundoPlano = async (mode: Mode) => {
+    server.mode = mode;
+    await act(async () => { for (const interval of intervals) interval.fn?.(); });
+    await esperar();
+  };
+  const mudar = async (rotulo: string, value: string) => {
+    const field = all((el) => el.localName === "label" && el.textContent.startsWith(rotulo))[0]!;
+    const input = elements(field, (el) => ["input", "select", "textarea"].includes(el.localName))[0]!;
+    await act(async () => { (propsOf(input).onChange as (e: unknown) => void)({ target: { value } }); });
+  };
+  const cliqueDuplo = async (alvo: MiniDomElement) => {
+    await act(async () => {
+      const enviar = propsOf(alvo).onClick as () => void;
+      enviar();
+      enviar();
+    });
+  };
+  const fechar = async () => {
+    await act(async () => { root.unmount(); });
+    doc.body.removeChild(container);
+  };
+  return { all, byClass, botao, cards, ids, abrir, kpi, valor, detalhes, estado, clicar, segundoPlano, mudar, cliqueDuplo, esperar, fechar, server, texto: () => container.textContent };
+}
+
+test("despachos: cabeçalho, quatro números e um cartão por despacho com a trilha, como na referência", async () => {
+  const tela = await montar();
+  assert.equal(tela.byClass("pat-page-header").length, 1);
+  assert.equal(tela.byClass("page-heading").length, 0);
+  assert.match(tela.byClass("pat-page-header__title")[0]!.textContent, /^Despachos\s*AO VIVO$/);
+  assert.equal(tela.byClass("pat-kpi-row--4").length, 1);
+  assert.equal(tela.all((el) => el.localName === "table").length, 0);
+  assert.equal(tela.cards().length, 10);
+  const trilha = (id: string) => elements(tela.abrir(id), (el) => el.getAttribute("data-trilha") !== null)[0]!.getAttribute("data-trilha");
+  assert.deepEqual(["d-10", "d-1", "d-3", "d-4", "d-7", "d-8", "d-9"].map(trilha), ["0", "1", "1", "3", "6", "encerrado", "encerrado"]);
+  assert.match(tela.abrir("d-4").textContent, /OS-103.*Remoção 3.*3\/6 etapas.*50%/);
+  assert.match(tela.abrir("d-8").textContent, /Encerrado sem conclusão/);
+  assert.doesNotMatch(tela.texto(), /parada|chega em|workOrderId|dispatch_created/i);
+  await tela.fechar();
+});
+
+test("despachos: as somas são as de antes, e cada cartão filtra o número que mostra", async () => {
+  const { calculateDispatchesSummary } = await import("../src/modules/operations/dispatches/dispatches.adapter");
+  const items = DISPATCHES.map((item) => ({ ...item, priority: PRIORITY[item.workOrderId] ?? "medium" })) as unknown as DispatchListItem[];
+  const antes = calculateDispatchesSummary(items);
+  const tela = await montar();
+  for (const [label, soma] of [["Aguardando saída", antes.assigned], ["Em trânsito", antes.inRoute], ["Concluídos", antes.completed], ["Urgentes", antes.urgent]] as const) {
+    assert.equal(tela.valor(label), String(soma), label);
+    await tela.clicar(tela.kpi(label));
+    assert.equal(tela.cards().length, soma, label);
+    assert.equal(tela.kpi(label).getAttribute("aria-pressed"), "true");
+    assert.ok(tela.texto().includes(`Filtro: ${label}`));
+    await tela.clicar(tela.kpi(label));
+    assert.equal(tela.cards().length, 10);
+  }
+  await tela.clicar(tela.botao("Filtrar"));
+  for (const [label, soma] of [["Todos", antes.total], ["Aguardando saída", antes.assigned], ["Em trânsito", antes.inRoute], ["Em atendimento", antes.inService], ["Concluídos", antes.completed], ["Cancelados", antes.cancelled], ["Urgentes", antes.urgent]] as const) {
+    const aba = tela.byClass("pat-os-tab").find((el) => el.textContent.startsWith(label));
+    assert.equal(aba?.textContent, `${label} · ${soma}`);
+    await tela.clicar(aba);
+    assert.equal(tela.cards().length, soma, label);
+  }
+  await tela.clicar(tela.all((el) => el.getAttribute("aria-label") === "Limpar filtro")[0]);
+  assert.equal(tela.cards().length, 10);
+  await tela.fechar();
+});
+
+test("despachos: a lista cortada diz nos primeiros N; o endereço com a OS filtra e mostra o filtro", async () => {
+  const cortada = await montar({ total: 57 });
+  assert.match(cortada.kpi("Urgentes").textContent, /nos primeiros 10/);
+  assert.match(cortada.texto(), /10 primeiros despachos, de 57 no total/);
+  await cortada.fechar();
+  const daOs = await montar({ url: "/operations/dispatches?workOrderId=wo-4&operatorUserId=op-b" });
+  assert.deepEqual(daOs.ids(), ["d-4"]);
+  assert.match(daOs.texto(), /Filtro: ordem de serviço escolhida/);
+  assert.match(daOs.texto(), /Criar despacho/);
+  await daOs.fechar();
+});
+
+test("despachos: o cartão abre o detalhe logo abaixo, um por vez, com as propriedades e o histórico", async () => {
+  const tela = await montar();
+  assert.equal(tela.abrir("d-1").localName, "button");
+  await tela.clicar(tela.abrir("d-1"));
+  assert.equal(tela.abrir("d-1").getAttribute("aria-expanded"), "true");
+  const texto = tela.detalhes()[0]!.textContent;
+  for (const parte of ["OS-100", "Remoção 0", "op-a", "Atribuído", "Urgente", "Obs 1", "Não informado", "Despacho operacional criado."]) assert.ok(texto.includes(parte), parte);
+  await tela.clicar(tela.abrir("d-8"));
+  assert.equal(tela.detalhes().length, 1);
+  assert.match(tela.detalhes()[0]!.textContent, /Cliente desistiu/);
+  await tela.clicar(tela.abrir("d-8"));
+  assert.equal(tela.detalhes().length, 0);
+  tela.server.detail = 500;
+  await tela.clicar(tela.abrir("d-2"));
+  assert.match(tela.detalhes()[0]!.textContent, /Não foi possível carregar os detalhes/);
+  assert.doesNotMatch(tela.detalhes()[0]!.textContent, /Nenhum registro/, "falha não vira histórico vazio");
+  tela.server.detail = "ok";
+  await tela.clicar(tela.botao("Tentar novamente"));
+  assert.match(tela.detalhes()[0]!.textContent, /Despacho operacional criado\./);
+  await tela.fechar();
+});
+
+test("despachos: cada ação aparece com a permissão dela e some sem ela", async () => {
+  const casos = [
+    { extra: [], novo: false, situacao: false, reatribuir: false },
+    { extra: ["field_dispatch:create"], novo: true, situacao: false, reatribuir: false },
+    { extra: ["field_dispatch:update"], novo: false, situacao: true, reatribuir: false },
+    { extra: ["field_dispatch:cancel"], novo: false, situacao: true, reatribuir: false },
+    { extra: ["field_dispatch:reassign"], novo: false, situacao: false, reatribuir: true },
+  ];
+  for (const caso of casos) {
+    const tela = await montar({ permissions: [...READ, ...caso.extra] });
+    assert.equal(Boolean(tela.botao("Novo despacho")), caso.novo, `novo: ${caso.extra}`);
+    await tela.clicar(tela.abrir("d-1"));
+    assert.equal(Boolean(tela.botao("Alterar situação")), caso.situacao, `situação: ${caso.extra}`);
+    assert.equal(Boolean(tela.botao("Reatribuir")), caso.reatribuir, `reatribuir: ${caso.extra}`);
+    if (caso.situacao) {
+      await tela.clicar(tela.botao("Alterar situação"));
+      const cancelar = tela.all((el) => el.localName === "option" && el.getAttribute("value") === "cancelled").length;
+      assert.equal(cancelar, caso.extra[0] === "field_dispatch:cancel" ? 1 : 0, `cancelar: ${caso.extra}`);
+    }
+    await tela.fechar();
+  }
+});
+
+test("despachos: atribuir, trocar e cancelar com clique duplo enviam um pedido só", async () => {
+  const tela = await montar();
+  const enviarUmaVez = async (rotulo: string, esperado: { method: string; url: RegExp; body: Record<string, unknown> }) => {
+    tela.server.writes.length = 0;
+    let soltar = () => {};
+    tela.server.held = new Promise((resolve) => { soltar = () => resolve(); });
+    await tela.cliqueDuplo(tela.all((el) => el.localName === "button" && el.textContent.trim() === rotulo).at(-1)!);
+    soltar();
+    tela.server.held = null;
+    await tela.esperar();
+    assert.equal(tela.server.writes.length, 1, rotulo);
+    const [write] = tela.server.writes;
+    assert.equal(write!.method, esperado.method);
+    assert.match(write!.url, esperado.url);
+    for (const [key, value] of Object.entries(esperado.body)) assert.equal(write!.body[key], value, `${rotulo}: ${key}`);
+  };
+
+  await tela.clicar(tela.botao("Novo despacho"));
+  await tela.mudar("OS", "wo-1");
+  await tela.mudar("Operador", "op-z");
+  await enviarUmaVez("Criar despacho", { method: "POST", url: /\/operations\/dispatches$/, body: { workOrderId: "wo-1", operatorUserId: "op-z", status: "assigned" } });
+
+  await tela.clicar(tela.abrir("d-1"));
+  await tela.clicar(tela.botao("Reatribuir"));
+  await tela.mudar("Novo operador", "op-novo");
+  await enviarUmaVez("Reatribuir despacho", { method: "PATCH", url: /\/dispatches\/d-1\/reassign$/, body: { operatorUserId: "op-novo" } });
+  assert.match(tela.detalhes()[0]!.textContent, /op-novo/);
+  assert.equal(tela.byClass("work-order-inline-panel").length, 0, "a janela fecha depois de gravar");
+
+  await tela.clicar(tela.botao("Alterar situação"));
+  await tela.mudar("Nova situação", "cancelled");
+  assert.equal(propsOf(tela.botao("Cancelar despacho")!).disabled, true, "cancelar pede motivo");
+  await tela.mudar("Motivo do cancelamento", "Cliente desistiu");
+  await enviarUmaVez("Cancelar despacho", { method: "PATCH", url: /\/dispatches\/d-1\/status$/, body: { status: "cancelled", reason: "Cliente desistiu" } });
+  assert.match(tela.detalhes()[0]!.textContent, /Cancelado/);
+  await tela.fechar();
+});
+
+test("despachos: a gravação recusada mostra o motivo, guarda o que foi digitado e deixa tentar de novo", async () => {
+  const tela = await montar();
+  tela.server.writeStatus = 409;
+  await tela.clicar(tela.botao("Novo despacho"));
+  await tela.mudar("OS", "wo-1");
+  await tela.mudar("Operador", "op-z");
+  const criar = () => tela.all((el) => el.localName === "button" && el.textContent.trim() === "Criar despacho").at(-1)!;
+  await tela.clicar(criar());
+  assert.match(tela.texto(), /não permite esta alteração/);
+  assert.doesNotMatch(tela.texto(), /corpo cru/);
+  assert.ok(tela.all((el) => el.localName === "input" && propsOf(el).value === "op-z").length > 0);
+  tela.server.writeStatus = 200;
+  await tela.clicar(criar());
+  assert.equal(tela.server.writes.length, 2);
+  assert.equal(tela.server.writes[0]!.body.idempotencyKey, tela.server.writes[1]!.body.idempotencyKey, "a nova tentativa usa a mesma chave");
+  assert.equal(criar(), undefined, "o formulário fecha");
+  await tela.fechar();
+});
+
+test("despachos: carregando, vazio, erro e sem permissão nos componentes do padrão, sem número inventado", async () => {
+  const carregando = await montar({ mode: "hang" });
+  assert.ok(carregando.byClass("pat-skel").length > 0);
+  assert.equal(carregando.valor("Urgentes"), "—");
+  await carregando.fechar();
+  const vazio = await montar({ items: [] });
+  assert.equal(vazio.estado("empty"), 1);
+  assert.equal(vazio.valor("Urgentes"), "0");
+  await vazio.fechar();
+  const erro = await montar({ mode: 500 });
+  assert.equal(erro.estado("error"), 1);
+  assert.equal(erro.valor("Urgentes"), "—");
+  assert.doesNotMatch(erro.texto(), /AO VIVO/);
+  erro.server.mode = "ok";
+  await erro.clicar(erro.botao("Tentar de novo"));
+  assert.equal(erro.cards().length, 10);
+  await erro.fechar();
+  for (const status of [401, 403]) {
+    const recusa = await montar({ mode: status });
+    assert.equal(recusa.estado("forbidden"), 1, String(status));
+    assert.equal(recusa.byClass("pat-kpi").length, 0);
+    assert.equal(recusa.botao("Novo despacho"), undefined);
+    await recusa.fechar();
+  }
+});
+
+test("despachos: queda na recarga mantém os dados com o aviso; recusa tira lista, números e janelas", async () => {
+  for (const status of [401, 403]) {
+    const tela = await montar();
+    await tela.clicar(tela.botao("Novo despacho"));
+    await tela.clicar(tela.abrir("d-1"));
+    await tela.clicar(tela.botao("Reatribuir"));
+    await tela.segundoPlano(503);
+    assert.equal(tela.estado("stale"), 1);
+    assert.equal(tela.cards().length, 10);
+    assert.equal(tela.valor("Urgentes"), "3");
+    assert.equal(tela.detalhes().length, 1);
+    await tela.segundoPlano(status);
+    assert.equal(tela.estado("forbidden"), 1, String(status));
+    assert.equal(tela.estado("stale"), 0);
+    assert.equal(tela.cards().length + tela.detalhes().length + tela.byClass("pat-kpi").length + tela.byClass("work-order-inline-panel").length, 0);
+    assert.doesNotMatch(tela.texto(), /OS-10|Criar despacho/);
+    // Depois da recusa, a queda de rede não ressuscita o que saiu.
+    await tela.segundoPlano(503);
+    assert.doesNotMatch(tela.texto(), /OS-10/);
+    await tela.fechar();
+  }
+});
+
+test("console: a recusa na recarga tira a fila e os números; queda do servidor mantém com o aviso", async () => {
+  for (const status of [401, 403]) {
+    const tela = await montar({ page: "console", permissions: CONSOLE, url: "/dispatch/console" });
+    assert.match(tela.texto(), /OS-100/);
+    await tela.segundoPlano(503);
+    assert.match(tela.texto(), /OS-100/);
+    assert.ok(tela.estado("stale") > 0);
+    await tela.segundoPlano(status);
+    assert.doesNotMatch(tela.texto(), /OS-10/, String(status));
+    assert.ok(tela.estado("forbidden") > 0);
+    assert.ok(tela.byClass("pat-kpi__value").every((el) => el.textContent === "—"));
+    await tela.fechar();
+  }
+});
+
+test("console: despachar e novo despacho só com a permissão de criar", async () => {
+  for (const pode of [true, false]) {
+    const tela = await montar({ page: "console", permissions: pode ? [...CONSOLE, "field_dispatch:create"] : CONSOLE, url: "/dispatch/console" });
+    assert.equal(Boolean(tela.botao("Novo despacho")), pode);
+    assert.equal(Boolean(tela.botao("Despachar")), pode);
+    assert.ok(tela.botao("Ver mapa"));
+    await tela.fechar();
+  }
+});
+
+test("console e despachos: nenhuma cor solta no código da tela", () => {
+  for (const file of [
+    "dispatch/pages/DispatchConsolePage.tsx",
+    "operations/dispatches/pages/OperationsDispatchesPage.tsx",
+    "operations/dispatches/components/DispatchCard.tsx",
+    "operations/dispatches/components/DispatchDetailPanel.tsx",
+    "operations/dispatches/components/DispatchesFilters.tsx",
+  ]) {
+    assert.doesNotMatch(readFileSync(new URL(`../src/modules/${file}`, import.meta.url), "utf8"), /#[0-9a-f]{3,6}\b|rgba?\(/i, file);
+  }
+});

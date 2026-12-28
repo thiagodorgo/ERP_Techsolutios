@@ -16,7 +16,7 @@ export function DispatchStatusActions({
   readonly onSubmit: (payload: { status: DispatchStatus; observation: string; reason?: string }) => Promise<void>;
 }) {
   const [status, setStatus] = useState<DispatchStatus>(currentStatus);
-  const [observation, setObservation] = useState("Status atualizado pela operação.");
+  const [observation, setObservation] = useState("Situação atualizada pela operação.");
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const options = DISPATCH_STATUSES.filter((item) => item !== "cancelled" || canCancel);
@@ -29,6 +29,8 @@ export function DispatchStatusActions({
         observation,
         ...(status === "cancelled" ? { reason } : {}),
       });
+    } catch {
+      // A página mostra o motivo; o que foi digitado fica para a nova tentativa.
     } finally {
       setSaving(false);
     }
@@ -36,7 +38,7 @@ export function DispatchStatusActions({
 
   return (
     <div className="work-order-action-form">
-      <Select label="Novo status" value={status} onChange={(event) => setStatus(event.target.value as DispatchStatus)} disabled={disabled}>
+      <Select label="Nova situação" value={status} onChange={(event) => setStatus(event.target.value as DispatchStatus)} disabled={disabled}>
         {options.map((item) => (
           <option key={item} value={item}>{getDispatchStatusLabel(item)}</option>
         ))}
@@ -52,7 +54,7 @@ export function DispatchStatusActions({
         </label>
       ) : null}
       <Button type="button" onClick={submit} disabled={disabled || saving || (status === "cancelled" && !reason.trim())}>
-        {saving ? "Atualizando..." : status === "cancelled" ? "Cancelar despacho" : "Alterar status"}
+        {saving ? "Atualizando..." : status === "cancelled" ? "Cancelar despacho" : "Alterar situação"}
       </Button>
     </div>
   );

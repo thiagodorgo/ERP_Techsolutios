@@ -231,12 +231,13 @@ test("Despachos AO VIVO lista o que a API devolve, mostra indicadores, oferece N
   await expect(page.getByRole("heading", { level: 1, name: /^Despachos\s*AO VIVO$/ })).toBeVisible();
   await expect(page.getByText("Dados demonstrativos", { exact: true })).toHaveCount(0);
 
-  for (const indicator of ["Total", "Atribuídos", "Em rota", "Em atendimento", "Concluídos", "Cancelados", "Urgentes"]) {
-    await expect(page.getByRole("button", { name: new RegExp(`^${indicator}: \\d+\\. Abrir detalhes\\.$`) })).toBeVisible();
+  await page.getByRole("button", { name: /^Filtrar/ }).click();
+  for (const indicator of ["Todos", "Aguardando saída", "Em trânsito", "Em atendimento", "Concluídos", "Cancelados", "Urgentes"]) {
+    await expect(page.getByRole("button", { name: new RegExp(`^${indicator} · \\d+$`) })).toBeVisible();
   }
-  await expect(page.getByRole("button", { name: `Total: ${total}. Abrir detalhes.`, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: `Todos · ${total}`, exact: true })).toBeVisible();
 
-  const rows = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Detalhe", exact: true }) });
+  const rows = page.locator("[data-despacho]");
   await expect(rows).toHaveCount(total);
   await expect(page.getByText("Nenhum despacho encontrado", { exact: true })).toHaveCount(total === 0 ? 1 : 0);
   await expect(page.getByRole("button", { name: "Novo despacho", exact: true })).toBeVisible();
