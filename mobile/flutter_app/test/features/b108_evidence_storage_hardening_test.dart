@@ -83,17 +83,18 @@ void main() {
     ).uploadTenant(_tenantId);
     final updated = await fixture.store.findEvidence(_localEvidenceId);
 
+    expect(await fixture.blobStore.load(fixture.blobRef), isNull);
     expect(result.uploaded, hasLength(1));
     expect(result.failed, isEmpty);
     expect(updated!.uploadStatus, SyncStatus.synced);
     expect(updated.uploadErrorCode, isNull);
     expect(updated.uploadedAt, DateTime.utc(2026, 6, 18, 13));
-    expect(await fixture.blobStore.load(fixture.blobRef), isNull);
   });
 
   test('B-108 timeout preserva bytes e registra erro de rede', () async {
     final bytes = Uint8List.fromList([25, 26, 27]);
     final fixture = await _fixture(bytes);
+    expect(await fixture.blobStore.load(fixture.blobRef), orderedEquals(bytes));
     final result = await EvidenceBinaryUploadService(
       canUpload: (_) async => true,
       store: fixture.store,
