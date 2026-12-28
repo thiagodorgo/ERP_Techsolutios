@@ -443,6 +443,8 @@
   "GET /api/v1/work-orders/:workOrderId/attachments": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/work-orders/:workOrderId/attachments/:attachmentId/download": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/work-orders/:workOrderId/audit-logs": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/work-orders/:workOrderId/authority-removal-photos": {"escopo":"ORGANIZACAO","motivo":"REVISADO: a organização vem da sessão e as fotos só saem para o técnico a quem a OS está atribuída."},
+  "GET /api/v1/work-orders/:workOrderId/authority-removal-photos/:photoRef": {"escopo":"ORGANIZACAO","motivo":"REVISADO: a organização vem da sessão e as fotos só saem para o técnico a quem a OS está atribuída."},
   "GET /api/v1/work-orders/:workOrderId/comments": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/work-orders/:workOrderId/evidences": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/work-orders/:workOrderId/evidences/:evidenceId/download": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

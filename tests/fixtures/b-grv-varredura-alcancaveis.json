@@ -165,6 +165,8 @@
     "GET /api/v1/vehicle-identities/:identityId",
     "GET /api/v1/vehicles",
     "GET /api/v1/vehicles/:vehicleId",
+    "GET /api/v1/work-orders/:workOrderId/authority-removal-photos",
+    "GET /api/v1/work-orders/:workOrderId/authority-removal-photos/:photoRef",
     "GET /api/v1/yard-areas/:areaId",
     "GET /api/v1/yard-areas/:areaId/spots",
     "GET /api/v1/yard-groups",

@@ -99,6 +99,11 @@ export const YARD_AREAS: readonly YardArea[] = [
     owner: null, reach: ["work_orders:create", "service_quotes:approve", "service_quotes:create", "service_quotes:update"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
   { method: "POST", pattern: "/work-orders/field-vehicle/resolve-qr", area: "ordens-de-servico", class: "SEPARA",
     owner: null, reach: ["work_orders:read", "mobile:tow:access"], evidence: "tests/b-patio-etiqueta-qr-field-db.test.ts" },
+  // Fotos do pedido da autoridade para o guincheiro: só a OS atribuída a quem lê.
+  { method: "GET", pattern: "/work-orders/:workOrderId/authority-removal-photos", area: "ordens-de-servico", class: "SEPARA",
+    owner: null, reach: ["work_orders:read", "mobile:tow:access"], evidence: "tests/b-app-autoridade-b2-photo-field-read-db.test.ts" },
+  { method: "GET", pattern: "/work-orders/:workOrderId/authority-removal-photos/:photoRef", area: "ordens-de-servico", class: "SEPARA",
+    owner: null, reach: ["work_orders:read", "mobile:tow:access"], evidence: "tests/b-app-autoridade-b2-photo-field-read-db.test.ts" },
   // Completar ou trocar o pátio da OS: o atual e o novo são conferidos sob trava; OS sem pátio, só a empresa inteira.
   { method: "PATCH", pattern: "/work-orders/:workOrderId/yard", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:update"], evidence: "tests/b-os-completar-patio-db.test.ts" },

@@ -443,6 +443,8 @@
  "GET /api/v1/work-orders/:workOrderId/attachments": "{work_orders}",
  "GET /api/v1/work-orders/:workOrderId/attachments/:attachmentId/download": "{work_orders}",
  "GET /api/v1/work-orders/:workOrderId/audit-logs": "{work_orders}",
+ "GET /api/v1/work-orders/:workOrderId/authority-removal-photos": "{work_orders}",
+ "GET /api/v1/work-orders/:workOrderId/authority-removal-photos/:photoRef": "{work_orders}",
  "GET /api/v1/work-orders/:workOrderId/comments": "{work_orders}",
  "GET /api/v1/work-orders/:workOrderId/evidences": "{work_orders}",
  "GET /api/v1/work-orders/:workOrderId/evidences/:evidenceId/download": "{work_orders}",
