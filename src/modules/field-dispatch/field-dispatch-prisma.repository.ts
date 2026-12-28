@@ -434,7 +434,7 @@ export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository
         const repository = new PrismaFieldDispatchRepository(tx);
         const { tenantId, workOrderId, status } = input.dispatch;
         const beforeCommit = hooks?.beforeCommit;
-        if (status !== "assigned" || !beforeCommit) return repository.createWithEvent(input, hooks);
+        if (!beforeCommit) return repository.createWithEvent(input, hooks);
 
         // Hold the OS before inserting into the unique active-dispatch index. Claim holds
         // the call first and backs out if the OS is already locked.
@@ -447,7 +447,7 @@ export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository
           ...hooks,
           beforeCommit: async (dispatch, scope) => {
             await beforeCommit(dispatch, scope);
-            await markDispatchedByWorkOrder(tx, tenantId, workOrderId);
+            if (status === "assigned") await markDispatchedByWorkOrder(tx, tenantId, workOrderId);
           },
         });
       },

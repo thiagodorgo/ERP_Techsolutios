@@ -2951,8 +2951,9 @@ export class WorkOrderService {
     actor: WorkOrderActorContext,
     workOrderId: string,
     snapshot: Record<string, unknown> | null,
+    repository: Pick<WorkOrderRepository, "freezeChecklistSnapshot"> = this.repository,
   ): Promise<WorkOrder> {
-    const updated = await this.repository.freezeChecklistSnapshot({
+    const updated = await repository.freezeChecklistSnapshot({
       tenantId: actor.tenantId,
       workOrderId: parseRequiredUuid(workOrderId, "workOrderId"),
       checklistSnapshot: snapshot,

@@ -29,9 +29,7 @@ import { concederEmpresaInteira } from "./helpers/whole-company-access.js";
 //   [P3 · andou]   (T8c) a mesma chave e o MESMO corpo depois de aceito, reatribuído ou rascunho ativado → o mesmo id,
 //                        0 escrita (o 422 compara com o pedido ORIGINAL, nunca com a linha atual — R2-02).
 //
-// Nota de medição do T7 (i): com a 1ª presa na atribuição, a 2ª não chega ao índice: ela para antes, no UPDATE do
-// congelamento da OS (`freezeChecklistSnapshot`), porque a atribuição da 1ª segura a linha de `work_orders`. A espera no
-// índice único é provada pelo (ii), em que a 1ª está presa DEPOIS de a chave entrar no índice e ANTES da atribuição.
+// T7 (i): a segunda requisição espera a trava da OS antes do INSERT. O congelamento roda dentro da transação.
 
 const baseConnection = process.env.DATABASE_URL;
 const APP = buildApplicationName("b-o6r-09-idempotency");
@@ -79,7 +77,7 @@ if (!baseConnection) {
         const primeira = captureSettled(c.despachos.create(c.gestao, body));
         await waitForOwnAdvisoryWaiters(c.admin, { applicationName: APP, lockKey: chave, minWaiters: 1, label: "1ª presa na atribuição" });
         const segunda = captureSettled(c.despachos.create(c.gestao, body));
-        await waitForOwnBlockedStatement(c.admin, { applicationName: APP, fragment: 'UPDATE "public"."work_orders"', label: "2ª esperando a linha da OS que a atribuição da 1ª segura" });
+        await waitForOwnBlockedStatement(c.admin, { applicationName: APP, fragment: "FOR NO KEY UPDATE", label: "2ª esperando a linha da OS que a 1ª segura" });
         await soltar();
         const [r1, r2] = await Promise.all([primeira, segunda]);
         assert.deepEqual([r1.status, r2.status], ["fulfilled", "fulfilled"], `houve falha: ${String((r1 as any).reason?.message ?? (r2 as any).reason?.message ?? "")}`);

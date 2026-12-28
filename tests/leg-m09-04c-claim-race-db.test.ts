@@ -145,7 +145,7 @@ test("04c · tomada e atribuição HTTP preservam chamado, despacho, OS e evento
       return { status: response.status, json: await response.json() };
     }
 
-    return { ...fixtures, call, snapshot, request };
+    return { ...fixtures, tenantId, inTenant, call, snapshot, request };
   }
 
   const a = await setup("CLAIM");
@@ -260,6 +260,43 @@ test("04c · tomada e atribuição HTTP preservam chamado, despacho, OS e evento
     assert.equal(stored.orderEvents.length, claim.status === 200 ? 2 : 1);
   });
 
+  await t.test("G-1 · despacho ativo recusa atribuição e preserva a OS e a vistoria", async () => {
+    const entry = await a.call("CONFLITO-DESPACHO", "OPEN");
+    const workOrderId = entry.workOrderId;
+    assert.ok(workOrderId);
+    const claimed = await a.request(a.first, claimRoute(entry.callId), {});
+    assert.equal(claimed.status, 200, JSON.stringify(claimed.json));
+
+    const link = await a.inTenant(async (tx) => {
+      const template = await tx.checklistTemplate.create({
+        data: {
+          tenant_id: a.tenantId, name: "Vistoria G-1", type: "towing_collection",
+          status: "published", published_at: new Date(), schema: {},
+        },
+      });
+      await tx.workOrder.update({ where: { id: workOrderId }, data: { checklist_id: template.id } });
+      return tx.workOrderChecklist.create({
+        data: {
+          tenant_id: a.tenantId, work_order_id: workOrderId, checklist_id: template.id, checklist_source: "manual",
+        },
+      });
+    });
+    const before = await a.snapshot(entry);
+    assert.ok(before.order);
+    assert.equal(before.order.updated_by, a.first.user.id);
+    assert.equal(before.order.checklist_snapshot, null);
+    assert.equal(link.checklist_snapshot, null);
+
+    expectation(409, "active_dispatch_exists", await a.request(a.dispatcher, "/operations/dispatches", {
+      workOrderId, operatorUserId: a.first.user.id, status: "assigned",
+    }));
+    assert.deepEqual(await a.snapshot(entry), before);
+    await a.inTenant(async (tx) => {
+      assert.deepEqual(await tx.workOrderChecklist.findUniqueOrThrow({ where: { id: link.id } }), link);
+      assert.equal(await tx.checklistRun.count({ where: { related_entity_type: "work_order", related_entity_id: workOrderId } }), 0);
+    });
+  });
+
   await t.test("T-24 · configuração por organização e atribuição no modo ASSIGN", async () => {
     const b = await setup("ASSIGN");
     const c = await setup();
@@ -299,7 +336,10 @@ async function cleanup(prisma: PrismaClient, tenantId: string): Promise<void> {
     await tx.fieldDispatch.deleteMany({ where });
     await tx.workOrderEvent.deleteMany({ where });
     await tx.workOrderAssignment.deleteMany({ where });
+    await tx.checklistRun.deleteMany({ where });
+    await tx.workOrderChecklist.deleteMany({ where });
     await tx.workOrder.deleteMany({ where });
+    await tx.checklistTemplate.deleteMany({ where });
     await tx.auditLog.deleteMany({ where });
     await tx.tenantSetting.deleteMany({ where });
     await tx.towDriver.deleteMany({ where });
