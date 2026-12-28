@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import test from "node:test";
 import ts from "typescript";
 import { SCREEN_ACCESS_CATALOG, SCREEN_EMBEDDED_OPERATIONS, screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
-import { collectWebCalls } from "./helpers/web-calls.js";
+import { collectWebCallsForEntries } from "./helpers/web-calls.js";
 import { screenOperationPairErrors } from "./helpers/screen-operation-pairs.js";
 
 // Pendente: enumerar todas as rotas do App, resolver moldes, congelar chamadas
@@ -71,11 +71,7 @@ test("resolve o molde literal e mantém operação sem vínculo livre", () => {
   assert.equal(resolveCatalogTemplate("GET", "/api/v1/health/ready"), undefined);
 });
 test("M-05: chamada real de vistoria acusa retirada do vínculo do dossiê", () => {
-  const result = collectWebCalls({
-    files,
-    page: { file: "frontend/src/App.tsx", routePath: "/patios/processos/:processId" },
-    httpClient: "frontend/src/services/api/client.ts",
-  });
+  const [result] = collectWebCallsForEntries(files, [{ file: "frontend/src/App.tsx", routePath: "/patios/processos/:processId" }, { file: "frontend/src/App.tsx", routePath: "/platform/health" }], "frontend/src/services/api/client.ts");
   const found = result.calls.find((call) => call.method === "GET" && call.path === "/api/v1/impound-processes/:p/inspection" && call.file === "frontend/src/modules/patios/processes/processes.service.ts");
   assert.ok(found, "coletor deve encontrar a vistoria no serviço real");
   const template = resolveCatalogTemplate(found.method, found.path);

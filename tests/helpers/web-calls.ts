@@ -86,13 +86,13 @@ function operationPath(value: string) {
 }
 
 /** Collect the HTTP calls reachable from one page and, when supplied, its shared top bar. */
-export function collectWebCalls({ files, page, topBar, httpClient = "src/services/api/client.ts" }: {
+export function collectWebCalls({ files, page, topBar, httpClient = "src/services/api/client.ts", program: providedProgram }: {
   readonly files: Readonly<Record<string, string>>;
   readonly page: Entry;
   readonly topBar?: Entry;
   readonly httpClient?: string;
 }): { calls: Call[]; unresolved: Unresolved[] } {
-  const program = createProgram(files);
+  const program = providedProgram ?? createProgram(files);
   const checker = program.getTypeChecker();
   const displayNames = new Map(Object.keys(files).map((name) => [virtualName(name), name.replaceAll("\\", "/")]));
   const clientName = virtualName(httpClient);
@@ -326,4 +326,14 @@ export function collectWebCalls({ files, page, topBar, httpClient = "src/service
     unresolved: [...unresolved.values()].sort((a, b) => byLocation(a, b) || a.callee.localeCompare(b.callee)
       || a.expression.localeCompare(b.expression) || a.reason.localeCompare(b.reason)),
   };
+}
+
+/** Reuse the same immutable source program when collecting multiple real routes. */
+export function collectWebCallsForEntries(
+  files: Readonly<Record<string, string>>,
+  entries: readonly Entry[],
+  httpClient = "src/services/api/client.ts",
+) {
+  const program = createProgram(files);
+  return entries.map((page) => ({ page, ...collectWebCalls({ files, page, httpClient, program }) }));
 }
