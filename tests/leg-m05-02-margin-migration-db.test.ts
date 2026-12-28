@@ -74,11 +74,13 @@ async function checkRules(client: Client, tenant: string) {
 const normalize = (value: string) => value.trim().replace(/\s+/g, " ");
 
 async function checkCatalog(client: Client, schema: string) {
+  const relation = `${schema}.${table}`;
+  await client.query("SET search_path TO pg_catalog");
   const columns = await client.query(
     `SELECT a.attname, format_type(a.atttypid, a.atttypmod) AS type, a.attnotnull,
             pg_get_expr(d.adbin, d.adrelid) AS default_value
        FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-      WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`, [table],
+      WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`, [relation],
   );
   const date = "timestamp(6) with time zone";
   assert.deepEqual(columns.rows.map(Object.values), [
@@ -98,22 +100,59 @@ async function checkCatalog(client: Client, schema: string) {
     ["updated_at", date, true, "CURRENT_TIMESTAMP"],
   ]);
 
-  const constraints = await client.query(
-    `SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid = $1::regclass`,
-    [table],
+  const checks = await client.query(
+    `SELECT conname, convalidated, connoinherit, pg_get_expr(conbin, conrelid) AS predicate
+       FROM pg_constraint WHERE conrelid = $1::regclass AND contype = 'c'`, [relation],
   );
-  assert.deepEqual(Object.fromEntries(constraints.rows.map(({ conname, definition }) => [conname, normalize(definition)])), {
-    [`${table}_pkey`]: "PRIMARY KEY (tenant_id, id)",
-    [`${table}_tenant_version_key`]: "UNIQUE (tenant_id, version)",
-    [`${table}_tenant_id_fkey`]: "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE RESTRICT",
-    [`${table}_version_check`]: "CHECK ((version > 0))",
-    [`${table}_percentage_check`]: "CHECK (((percentage >= (0)::numeric) AND (percentage <= (100)::numeric)))",
-    [`${table}_status_check`]: "CHECK ((status = ANY (ARRAY['DRAFT'::text, 'ACTIVE'::text, 'ARCHIVED'::text])))",
-    [`${table}_reason_check`]: "CHECK (((char_length(btrim(reason)) >= 1) AND (char_length(btrim(reason)) <= 500)))",
-    [`${table}_effective_order_check`]: "CHECK (((effective_to IS NULL) OR (effective_from < effective_to)))",
-    [`${table}_approval_pair_check`]: "CHECK (((contract_approved_at IS NULL) = (contract_approved_by IS NULL)))",
+  const expectedChecks = {
+    [`${table}_version_check`]: "(version > 0)",
+    [`${table}_percentage_check`]: "((percentage >= (0)::numeric) AND (percentage <= (100)::numeric))",
+    [`${table}_status_check`]: "(status = ANY (ARRAY['DRAFT'::text, 'ACTIVE'::text, 'ARCHIVED'::text]))",
+    [`${table}_reason_check`]: "((char_length(btrim(reason)) >= 1) AND (char_length(btrim(reason)) <= 500))",
+    [`${table}_effective_order_check`]: "((effective_to IS NULL) OR (effective_from < effective_to))",
+    [`${table}_approval_pair_check`]: "((contract_approved_at IS NULL) = (contract_approved_by IS NULL))",
     [`${table}_active_approval_check`]:
-      "CHECK (((status <> 'ACTIVE'::text) OR (percentage = (0)::numeric) OR (contract_approved_at IS NOT NULL)))",
+      "((status <> 'ACTIVE'::text) OR (percentage = (0)::numeric) OR (contract_approved_at IS NOT NULL))",
+  };
+  assert.deepEqual(
+    Object.fromEntries(checks.rows.map(({ conname, convalidated, connoinherit, predicate }) =>
+      [conname, [convalidated, connoinherit, normalize(predicate)]])),
+    Object.fromEntries(Object.entries(expectedChecks).map(([name, predicate]) => [name, [true, false, predicate]])),
+  );
+
+  const keys = await client.query(
+    `SELECT c.conname, c.contype, c.convalidated, c.condeferrable, c.condeferred,
+            ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(num, position)
+                   JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.num
+                   ORDER BY k.position) AS columns,
+            n.nspname AS target_schema, r.relname AS target_table,
+            ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(num, position)
+                   JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.num
+                   ORDER BY k.position) AS target_columns,
+            CASE WHEN c.contype = 'f' THEN c.confupdtype END AS confupdtype,
+            CASE WHEN c.contype = 'f' THEN c.confdeltype END AS confdeltype,
+            CASE WHEN c.contype = 'f' THEN c.confmatchtype END AS confmatchtype
+       FROM pg_constraint c
+       LEFT JOIN pg_class r ON r.oid = c.confrelid
+       LEFT JOIN pg_namespace n ON n.oid = r.relnamespace
+      WHERE c.conrelid = $1::regclass AND c.contype <> 'c'`, [relation],
+  );
+  assert.deepEqual(Object.fromEntries(keys.rows.map(({ conname, ...key }) => [conname, key])), {
+    [`${table}_pkey`]: {
+      contype: "p", convalidated: true, condeferrable: false, condeferred: false,
+      columns: ["tenant_id", "id"], target_schema: null, target_table: null,
+      target_columns: [], confupdtype: null, confdeltype: null, confmatchtype: null,
+    },
+    [`${table}_tenant_version_key`]: {
+      contype: "u", convalidated: true, condeferrable: false, condeferred: false,
+      columns: ["tenant_id", "version"], target_schema: null, target_table: null,
+      target_columns: [], confupdtype: null, confdeltype: null, confmatchtype: null,
+    },
+    [`${table}_tenant_id_fkey`]: {
+      contype: "f", convalidated: true, condeferrable: false, condeferred: false,
+      columns: ["tenant_id"], target_schema: schema, target_table: "tenants",
+      target_columns: ["id"], confupdtype: "c", confdeltype: "r", confmatchtype: "s",
+    },
   });
 
   const indexes = await client.query(
@@ -132,7 +171,7 @@ async function checkCatalog(client: Client, schema: string) {
             p.polroles = ARRAY[0::oid] AS applies_to_public,
             pg_get_expr(p.polqual, p.polrelid) AS using_expr,
             pg_get_expr(p.polwithcheck, p.polrelid) AS check_expr
-       FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid WHERE c.oid = $1::regclass`, [table],
+       FROM pg_class c JOIN pg_policy p ON p.polrelid = c.oid WHERE c.oid = $1::regclass`, [relation],
   );
   const predicate = "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)";
   assert.deepEqual(policies.rows, [{
@@ -141,11 +180,18 @@ async function checkCatalog(client: Client, schema: string) {
   }]);
 
   const triggers = await client.query(
-    `SELECT tgname, tgenabled, pg_get_triggerdef(oid) AS definition, pg_get_functiondef(tgfoid) AS body
-       FROM pg_trigger WHERE tgrelid = $1::regclass AND NOT tgisinternal`, [table],
+    `SELECT t.tgname, t.tgenabled, t.tgtype, t.tgnargs, t.tgattr::text AS update_columns,
+            t.tgqual IS NULL AS unconditional, t.tgoldtable, t.tgnewtable,
+            n.nspname AS function_schema, p.proname AS function_name, p.pronargs,
+            p.prorettype = 'pg_catalog.trigger'::regtype AS returns_trigger,
+            l.lanname, p.prosecdef, p.prosrc AS body
+       FROM pg_trigger t
+       JOIN pg_proc p ON p.oid = t.tgfoid
+       JOIN pg_namespace n ON n.oid = p.pronamespace
+       JOIN pg_language l ON l.oid = p.prolang
+      WHERE t.tgrelid = $1::regclass AND NOT t.tgisinternal`, [relation],
   );
-  const expectedFunction = `CREATE OR REPLACE FUNCTION ${schema}.${table}_guard_history()
-    RETURNS trigger LANGUAGE plpgsql AS $function$
+  const expectedBody = `
 BEGIN
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'payout_margin_history_immutable' USING ERRCODE = '23514';
@@ -163,15 +209,15 @@ BEGIN
     RAISE EXCEPTION 'payout_margin_history_immutable' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
-END;
-$function$`;
-  assert.deepEqual(triggers.rows.map(({ tgname, tgenabled, definition, body }) =>
-    [tgname, tgenabled, normalize(definition), normalize(body)]), [[
-    `${table}_history_trigger`, "O",
-    `CREATE TRIGGER ${table}_history_trigger BEFORE DELETE OR UPDATE ON ${schema}.${table} ` +
-      `FOR EACH ROW EXECUTE FUNCTION ${table}_guard_history()`,
-    normalize(expectedFunction),
-  ]]);
+END;`;
+  // pg_trigger.h: ROW = 1, BEFORE = 2, DELETE = 8, UPDATE = 16.
+  const beforeUpdateOrDeleteForEachRow = 1 | 2 | 8 | 16;
+  assert.deepEqual(triggers.rows.map(({ body, ...trigger }) => ({ ...trigger, body: normalize(body) })), [{
+    tgname: `${table}_history_trigger`, tgenabled: "O", tgtype: beforeUpdateOrDeleteForEachRow,
+    tgnargs: 0, update_columns: "", unconditional: true, tgoldtable: null, tgnewtable: null,
+    function_schema: schema, function_name: `${table}_guard_history`, pronargs: 0,
+    returns_trigger: true, lanname: "plpgsql", prosecdef: false, body: normalize(expectedBody),
+  }]);
 }
 
 test("margem: aprovação, vigência, versões e catálogo integral", async () => {

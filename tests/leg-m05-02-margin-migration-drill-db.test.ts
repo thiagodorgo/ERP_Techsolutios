@@ -35,7 +35,7 @@ test("margem: rollback de cada prefixo da migração", async () => {
         await client.query("ROLLBACK");
         const residue = await client.query(
           `SELECT to_regclass($1) AS relation, to_regprocedure($2) AS routine, (SELECT id FROM tenants) AS tenant`,
-          [table, `${table}_guard_history()`],
+          [`${schema}.${table}`, `${schema}.${table}_guard_history()`],
         );
         assert.deepEqual(residue.rows, [{ relation: null, routine: null, tenant }], `prefixo ${prefix}`);
       }
