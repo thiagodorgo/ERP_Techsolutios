@@ -96,7 +96,7 @@ export type CreateFuelLogOutcome = {
   readonly replayed: boolean;
 };
 
-export type ListFuelLogsInput = {
+export type FuelLogFilters = {
   readonly tenantId: string;
   /** B-FROTA-INTERLIGADA F0a — uso interno (o abastecimento gravado por um pedido); a rota não aceita este filtro. */
   readonly clientActionId?: string;
@@ -105,8 +105,24 @@ export type ListFuelLogsInput = {
   readonly to?: Date;
   readonly isActive?: boolean;
   readonly search?: string;
+};
+
+export type ListFuelLogsInput = FuelLogFilters & {
   readonly limit: number;
   readonly offset: number;
+};
+
+export type FuelLogTotals = {
+  readonly totalValueCents: number;
+  readonly liters: number;
+  readonly averagePricePerLiter: number | null;
+};
+
+export type FuelLogSummary = FuelLogTotals & {
+  readonly byMonth: readonly (FuelLogTotals & { readonly month: string })[];
+  readonly byVehicle: readonly (FuelLogTotals & { readonly vehicleId: string })[];
+  readonly byStation: readonly (FuelLogTotals & { readonly station: string | null })[];
+  readonly byPaymentMode: readonly (FuelLogTotals & { readonly paymentMode: FuelPaymentMode })[];
 };
 
 export type ListFuelLogsResult = {
