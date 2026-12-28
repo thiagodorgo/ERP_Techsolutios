@@ -1319,6 +1319,14 @@ export class WorkOrderService {
     return workOrder;
   }
 
+  /** Porta de campo para QR e fotos da OS, inclusive para atores com leitura mais ampla por outro papel. */
+  async getForAssignedRead(actor: WorkOrderActorContext, workOrderId: string): Promise<WorkOrder> {
+    const workOrder = await this.getForRead(actor, workOrderId);
+    const scope = await this.resolveListActorScope(actor);
+    if (!matchesAssignedToActor(workOrder, scope)) throw workOrderNotFoundError();
+    return workOrder;
+  }
+
   /**
    * B-SEG-OS-PATIO — o recorte por pátio do ator. `undefined` = sem este recorte:
    *  · papel de campo: já lê só as OS dele (`readScopeFor`), com ou sem pátio;
