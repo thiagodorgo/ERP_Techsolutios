@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { screensForOperation } from "../../src/modules/navigation/screen-access.registry";
 
 import { elements, installMiniDom, propsOf, text, MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
@@ -37,14 +39,14 @@ const USERS = [
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const list = (items: unknown[]) => json(200, { items, pagination: { limit: 100, offset: 0, total: items.length } });
 
-type Scenario = { catalog403?: boolean; permissions?: string[]; patios?: boolean; wholeCompany?: boolean; refuse?: { status: number; reason: string } };
+type Scenario = { legacy?: boolean; catalog403?: boolean; permissions?: string[]; patios?: boolean; wholeCompany?: boolean; refuse?: { status: number; reason: string } };
 
 async function mount(scenario: Scenario = {}) {
   const permissions = scenario.permissions ?? ["users.read", "tow_drivers:read", "tow_drivers:create", "suppliers:read", "yard:read", "provider_vehicles:read"];
   const posts: unknown[] = [];
   const vehicleRequests: string[] = [];
   dom.storage.clear();
-  setStoredAuthSession({ ...session, user: { ...session.user, permissions } });
+  setStoredAuthSession({ ...session, user: { ...session.user, permissions, backendRoles: scenario.legacy ? ["legacy_operador"] : ["operator"] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: ORG, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["users"], scope: "tenant" }));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
@@ -108,6 +110,63 @@ async function mount(scenario: Scenario = {}) {
 }
 
 const ACTION = "Usar como guincheiro";
+
+// A tabela toma as telas do mesmo catálogo consultado pelo middleware do servidor.
+const postScreens = screensForOperation("POST", "/api/v1/tow-drivers/from-user", { routeTemplate: true }).map((screen) => screen.permission);
+const getScreens = screensForOperation("GET", "/api/v1/provider-vehicles", { routeTemplate: true }).map((screen) => screen.permission);
+const serverRoute = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+const postRoute = serverRoute("../../src/modules/tow-drivers/tow-driver.routes.ts");
+const getRoute = serverRoute("../../src/modules/provider-vehicles/provider-vehicle.routes.ts");
+const routeModules = serverRoute("../../src/modules/navigation/route-modules.ts");
+assert.match(routeModules, /"provider-vehicles": \["patios"\]/);
+assert.match(routeModules, /"tow-drivers": \["patios"\]/);
+assert.match(postRoute, /create: "tow_drivers:create"/);
+assert.match(postRoute, /"\/tow-drivers\/from-user",\s*requirePermission\(TOW_DRIVER_PERMISSIONS.create\)/);
+assert.match(getRoute, /read: "provider_vehicles:read"/);
+assert.match(getRoute, /"\/provider-vehicles",\s*requirePermission\(PROVIDER_VEHICLE_PERMISSIONS.read\)/);
+assert.deepEqual(postScreens, ["screen:registry.guincheiros"]);
+assert.deepEqual([...getScreens].sort(), ["screen:registry.providerVehicles", "screen:patios.yardDetail", "screen:patios.processDetail"].sort());
+const basePermissions = ["users.read", "tow_drivers:create", "suppliers:read", "yard:read", "provider_vehicles:read"];
+
+for (const legacy of [false, true]) {
+  const cases = [
+    { name: "todos", patios: true, operation: true, screens: postScreens, expected: true },
+    { name: "sem módulo", patios: false, operation: true, screens: postScreens, expected: false },
+    { name: "sem operação", patios: true, operation: false, screens: postScreens, expected: false },
+    { name: "sem tela", patios: true, operation: true, screens: [], expected: !legacy },
+  ];
+  test(`G3 tabela POST perfil ${legacy ? "legado" : "comum"}`, async () => {
+    for (const row of cases) {
+      const permissions = [...basePermissions.filter((key) => row.operation || key !== "tow_drivers:create"), ...row.screens];
+      const page = await mount({ legacy, patios: row.patios, permissions });
+      try { await page.openRow("Ana Ativa"); assert.equal(Boolean(page.button(ACTION)), row.expected, row.name); }
+      finally { await page.unmount(); }
+    }
+  });
+  test(`G4 tabela GET perfil ${legacy ? "legado" : "comum"}`, async () => {
+    const withoutModule = await mount({ legacy, patios: false, permissions: [...basePermissions, ...postScreens, ...getScreens] });
+    try {
+      await withoutModule.openRow("Ana Ativa");
+      assert.equal(Boolean(withoutModule.button(ACTION)), false, "sem módulo não abre o diálogo");
+      assert.equal(withoutModule.vehicleRequests.length, 0, "sem módulo não consulta equipamentos");
+    } finally { await withoutModule.unmount(); }
+    const rows = [
+      { name: "sem operação", operation: false, screens: getScreens, expected: false },
+      { name: "sem tela", operation: true, screens: [], expected: !legacy },
+      ...getScreens.map((screen) => ({ name: screen, operation: true, screens: [screen], expected: true })),
+    ];
+    for (const row of rows) {
+      const permissions = [...basePermissions.filter((key) => row.operation || key !== "provider_vehicles:read"), ...postScreens, ...row.screens];
+      const page = await mount({ legacy, permissions });
+      try {
+        await page.openRow("Ana Ativa");
+        await page.fire(page.button(ACTION), "onClick");
+        assert.deepEqual([Boolean(page.field("tow-user-vehicle")), page.vehicleRequests.length > 0], [row.expected, row.expected], row.name);
+      } finally { await page.unmount(); }
+    }
+  });
+}
+
 
 test("G1: sem o módulo Pátios a ação fica oculta mesmo com as permissões", async () => {
   const page = await mount({ patios: false });

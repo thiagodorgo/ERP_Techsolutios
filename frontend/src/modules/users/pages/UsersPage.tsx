@@ -6,6 +6,7 @@ import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
 import { InitialsAvatar, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
 import { Button, Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
+import { canAccessExitQueue } from "../../../layouts/appSidebarNav";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -229,7 +230,7 @@ export function initialUsersSearch(search: string): string {
 export function UsersPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const { items: loadedItems, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh, viewer } = useUsers(STABLE_FILTERS);
   // B-USERS-CONCESSAO-PAINEL — a resposta do servidor à concessão atualiza a linha na hora; a próxima carga substitui a
   // correção local (o servidor é a verdade).
@@ -296,7 +297,7 @@ export function UsersPage() {
   // B-LEG-M09-06d — "Usar como guincheiro": a rota exige criar guincheiro e só grava para quem vê a empresa inteira
   // (mesma régua da tela Guincheiros). A resposta de outra organização nunca vale; quem decide é o servidor.
   const navigate = useNavigate();
-  const canCreateTowDriver = can("tow_drivers:create") && can("suppliers:read") && can("yard:read");
+  const canCreateTowDriver = canAccessExitQueue(permissions, session?.user.backendRoles, ["tow_drivers:create"], "screen:registry.guincheiros") && can("suppliers:read") && can("yard:read");
   const [towDriverAccess, setTowDriverAccess] = useState<{ readonly context: typeof context; readonly allowed: boolean } | null>(null);
   useEffect(() => {
     if (!activeContext || !canCreateTowDriver) return;
