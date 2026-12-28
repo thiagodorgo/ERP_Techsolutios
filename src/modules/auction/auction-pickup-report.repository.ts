@@ -79,12 +79,17 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
                  p.vehicle_color AS color, p.seal_number AS seal, p.entered_at AS "enteredAt",
                  ap.picked_up_at AS "releasedAt", y.id AS "yardId", y.name AS "yardName",
                  b.id AS "branchId", b.name AS "branchName",
+                 vt.name AS "vehicleType", p.removal_document_number AS "removalDocument",
+                 p.vehicle_chassis AS chassis, p.status AS "processStatus",
+                 p.owner_name AS "ownerName", uop.name AS "uopName",
                  dfe.document_type AS "dfeType", dfe.number AS "dfeNumber", dfe.issued_at AS "dfeIssuedAt", dfe.status AS "dfeStatus",
                  sale.sold_amount
           FROM auction_pickups ap
           JOIN impound_processes p ON p.tenant_id = ap.tenant_id AND p.id = ap.process_id
           LEFT JOIN yards y ON y.tenant_id = ap.tenant_id AND y.id = p.yard_id
           LEFT JOIN branches b ON b.tenant_id = ap.tenant_id AND b.id = y.branch_id
+          LEFT JOIN branches uop ON uop.tenant_id = p.tenant_id AND uop.id = p.uop_id
+          LEFT JOIN vehicle_types vt ON vt.tenant_id = p.tenant_id AND vt.id = p.vehicle_type_id
           LEFT JOIN LATERAL (
             SELECT d.document_type, d.number, d.issued_at, d.status
             FROM fiscal_documents d
@@ -122,6 +127,7 @@ export class PrismaAuctionPickupReportRepository implements AuctionPickupReportR
         )
         SELECT page.id, page."processId", page.plate, page.brand, page.model, page.color, page.seal,
                page."enteredAt", page."releasedAt", page."yardId", page."yardName", page."branchId", page."branchName",
+               page."vehicleType", page."removalDocument", page.chassis, page."processStatus", page."ownerName", page."uopName",
                page."dfeType", page."dfeNumber", page."dfeIssuedAt", page."dfeStatus",
                r.allowed, summary.total, summary.exact_total, edict.event_id AS "eventId", lot.lot_number AS "lotNumber",
                CASE WHEN a.transport_snapshot->>'modality' IN ('DRIVEN', 'TOWED', 'CARRIER')
@@ -213,10 +219,14 @@ export class MemoryAuctionPickupReportRepository implements AuctionPickupReportR
       const pickupSale = attempts.find((attempt) => attempt.roundNumber === authorization.soldRound && attempt.outcome === "SOLD");
       const edict = state?.edicts.find((item) => item.roundNumber === authorization.soldRound);
       const branch = yard?.branchId ? await this.branches.findById(tenantId, yard.branchId) : undefined;
+      const uop = process.uopId ? await this.branches.findById(tenantId, process.uopId) : undefined;
       rows.push({
         id: pickup.id, processId: process.id, eventId: edict?.eventId ?? null, lotNumber: pickupSale?.lotNumber ?? null,
         seal: process.sealNumber ?? null, plate: process.vehiclePlate ?? null, brand: process.vehicleBrand ?? null,
         model: process.vehicleModel ?? null, color: process.vehicleColor ?? null,
+        vehicleType: process.vehicleTypeName ?? null, removalDocument: process.removalDocumentNumber ?? null,
+        chassis: process.vehicleChassis ?? null, processStatus: process.status, ownerName: process.ownerName ?? null,
+        uopName: uop?.name ?? null,
         yardId: yard?.id ?? null, yardName: yard?.name ?? null, branchId: branch?.id ?? null, branchName: branch?.name ?? null,
         enteredAt: process.enteredAt ?? null, releasedAt: pickedUpAt, dfe, transportModality: authorization.transport.modality,
         soldAmount: sale?.soldAmount ?? null,
