@@ -21,6 +21,7 @@ import {
   type AuctionLotArtifactStore,
 } from "./auction-lot-artifact-store.js";
 import { issueLotLink, openLotLink, protectRetryLinks, unprotectRetryLinks, LOT_LINK_TTL_MS } from "./auction-lot-link.js";
+import { SEND_PROVIDER_STARTED } from "./auction-lot-outbox.job.js";
 import { buildLotMail, DisabledAuctionLotMailer } from "./auction-lot-mailer.js";
 import { buildLotPackage, readLegacyLotPhotos, type LotPackageSnapshot } from "./auction-lot-package.js";
 
@@ -366,17 +367,42 @@ async function loadRetryLinks(client: PrismaClient, tenantId: string, row: SendR
   });
 }
 
-async function markOutcome(client: PrismaClient, tenantId: string, row: SendRow, outcome: { messageId?: string; errorCode?: string }): Promise<void> {
+async function markOutcome(
+  client: PrismaClient, tenantId: string, row: SendRow,
+  outcome: { messageId?: string; errorCode?: string }, managed = false,
+): Promise<void> {
   await withTenantRls(client, tenantId, async (tx) => {
     const updated = await tx.$executeRaw`
-      UPDATE auction_lot_dispatches SET status=${outcome.messageId ? "SENT" : "FAILED"},updated_at=now()
+      UPDATE auction_lot_dispatches
+         SET status=CASE
+               WHEN ${outcome.messageId ? "SENT" : "FAILED"}::text='FAILED' THEN 'FAILED'
+               WHEN ${managed} AND status='CONFIRMED' THEN status
+               ELSE 'SENT'
+             END,
+             updated_at=now()
        WHERE tenant_id=${tenantId}::uuid AND id=${row.dispatch_id}::uuid AND status <> 'SUPERSEDED'
+         AND (NOT ${managed} OR status IN ('SENDING','CONFIRMED'))
     `;
     if (updated === 0) return;
     if (outcome.messageId) {
-      await tx.$executeRaw`UPDATE auction_lot_dispatch_attempts SET status='SENT',message_id=${outcome.messageId},completed_at=now() WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid AND status='PENDING'`;
+      const written = await tx.$executeRaw`
+        UPDATE auction_lot_dispatch_attempts SET status='SENT',message_id=${outcome.messageId},completed_at=now(),error_code=NULL
+         WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid AND status='PENDING'
+           AND (NOT ${managed} OR (error_code=${SEND_PROVIDER_STARTED} AND NOT EXISTS (
+             SELECT 1 FROM auction_lot_dispatch_attempts newer
+              WHERE newer.tenant_id=${tenantId}::uuid AND newer.dispatch_id=${row.dispatch_id}::uuid
+                AND newer.attempt_no > (SELECT attempt_no FROM auction_lot_dispatch_attempts
+                                         WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid)
+           )))
+      `;
+      if (managed && written !== 1) throw new Error("lot_send_attempt_changed");
     } else {
-      await tx.$executeRaw`UPDATE auction_lot_dispatch_attempts SET status='FAILED',error_code=${outcome.errorCode ?? "mail_failed"},completed_at=now() WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid AND status='PENDING'`;
+      const written = await tx.$executeRaw`
+        UPDATE auction_lot_dispatch_attempts SET status='FAILED',error_code=${outcome.errorCode ?? "mail_failed"},completed_at=now()
+         WHERE tenant_id=${tenantId}::uuid AND id=${row.attempt_id}::uuid AND status='PENDING'
+           AND (NOT ${managed} OR error_code IS NULL)
+      `;
+      if (managed && written !== 1) throw new Error("lot_send_attempt_changed");
       await tx.$executeRaw`UPDATE auction_lot_dispatch_tokens SET revoked_at=now() WHERE tenant_id=${tenantId}::uuid AND attempt_id=${row.attempt_id}::uuid AND revoked_at IS NULL`;
     }
     await tx.$executeRaw`
@@ -389,6 +415,7 @@ async function markOutcome(client: PrismaClient, tenantId: string, row: SendRow,
 export function createAuctionLotDispatchSendJobHandler(dependencies?: {
   client: PrismaClient;
   mailer: { send(message: ReturnType<typeof buildLotMail>): Promise<{ messageId: string }> };
+  reserveDelivery?: (tenantId: string, outboxId: string, dispatchId: string, attemptId: string) => Promise<boolean>;
 }) {
   return async (payload: JobPayload, job: JobEnvelope): Promise<void> => {
     const tenantId = job.tenantId;
@@ -396,14 +423,15 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
     if (!tenantId || !attemptId) throw new Error("lot_send_job_context_required");
     // O handler registrado sem provedor também precisa preservar os pedidos pendentes.
     if (!dependencies || dependencies.mailer instanceof DisabledAuctionLotMailer) return;
-    const { client: prisma, mailer } = dependencies;
+    const { client: prisma, mailer, reserveDelivery } = dependencies;
+    const managed = reserveDelivery !== undefined;
     const row = await loadSend(prisma, tenantId, attemptId);
     if (row === null) return;
     if (row.has_withdrawn_lot) {
-      await markOutcome(prisma, tenantId, row, { errorCode: "lot_changed_before_send" });
+      await markOutcome(prisma, tenantId, row, { errorCode: "lot_changed_before_send" }, managed);
       return;
     }
-    // A retentativa repete o e-mail inteiro: a URL-base usada na primeira emissão viaja com a cópia protegida dos links.
+    // Uma retomada anterior ao provedor reaproveita os links persistidos.
     let accepted: { messageId: string };
     try {
       const links = await loadRetryLinks(prisma, tenantId, row, (env.PORTAL_CORS_ORIGINS[0] ?? "").replace(/\/$/, ""));
@@ -411,13 +439,16 @@ export function createAuctionLotDispatchSendJobHandler(dependencies?: {
         from: row.sender_email, to: row.recipient_email, cc: row.cc_emails, subject: row.subject,
         text: `O lote está disponível por 7 dias.\nDownload: ${links.base}/portal/v1/auctioneer/links/${links.download}\nConfirmação: ${links.base}/portal/v1/auctioneer/links/${links.confirm}`,
       });
+      // A reserva deve estar durável antes da chamada externa. Uma resposta incerta exige conferência.
+      if (reserveDelivery && !await reserveDelivery(tenantId, job.id, row.dispatch_id, attemptId)) return;
       accepted = await mailer.send(message);
+      if (!accepted?.messageId?.trim()) throw new Error("lot_send_missing_provider_receipt");
     } catch (error) {
-      if (job.attempts + 1 >= job.maxAttempts) {
+      if (!managed && job.attempts + 1 >= job.maxAttempts) {
         await markOutcome(prisma, tenantId, row, { errorCode: error instanceof Error ? error.message.slice(0, 80) : "mail_failed" });
       }
       throw error;
     }
-    await markOutcome(prisma, tenantId, row, accepted);
+    await markOutcome(prisma, tenantId, row, accepted, managed);
   };
 }

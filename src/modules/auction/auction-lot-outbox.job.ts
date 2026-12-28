@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { getDefaultJobQueue } from "../../infra/jobs/job.queue.js";
@@ -15,6 +15,8 @@ const BATCH_SIZE = 10;
 const RETRY_DELAY_MS = 60_000;
 const PREPARE_EVENT = "auction.lot_dispatch.created";
 const SEND_EVENT = "auction.lot_dispatch.send_requested";
+export const SEND_PROVIDER_STARTED = "lot_send_provider_started";
+const SEND_REQUIRES_REVIEW = "lot_send_requires_review";
 const logger = createLogger();
 
 export type AuctionLotOutboxEntry = {
@@ -45,7 +47,7 @@ export interface AuctionLotOutboxRepository {
   claim(tenantId: string, now: Date, sendEnabled: boolean): Promise<AuctionLotOutboxClaim | undefined>;
   renew(claim: AuctionLotOutboxClaim, now: Date, leaseUntil: Date): Promise<boolean>;
   readOutcome(claim: AuctionLotOutboxClaim): Promise<AuctionLotOutboxOutcome | undefined>;
-  finish(claim: AuctionLotOutboxClaim, progress: AuctionLotOutboxProgress): Promise<void>;
+  finish(claim: AuctionLotOutboxClaim, finishedAt: Date): Promise<void>;
 }
 
 export function isAuctionLotOutboxDue(entry: Pick<AuctionLotOutboxEntry, "nextAttemptAt" | "createdAt">, now: Date): boolean {
@@ -92,45 +94,147 @@ export class PrismaAuctionLotOutboxRepository implements AuctionLotOutboxReposit
     return count === 1;
   }
 
-  async readOutcome(claim: AuctionLotOutboxClaim): Promise<AuctionLotOutboxOutcome | undefined> {
-    return withTenantRls(this.client, claim.tenantId, async (tx) => {
-      const [row] = await tx.$queryRaw<Array<{
-        dispatchStatus: string; prepared: boolean; attemptStatus: string | null;
-      }>>`
-        SELECT d.status AS "dispatchStatus", (d.artifact_ref IS NOT NULL) AS prepared, a.status AS "attemptStatus"
-          FROM auction_lot_dispatches d
-          LEFT JOIN auction_lot_dispatch_attempts a ON a.tenant_id=d.tenant_id AND a.dispatch_id=d.id
-            AND a.id::text=${claim.attemptId}::text
-         WHERE d.tenant_id=${claim.tenantId}::uuid AND d.id=${claim.dispatchId}::uuid
+  async reserveDelivery(tenantId: string, outboxId: string, dispatchId: string, attemptId: string): Promise<boolean> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const [dispatch] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM auction_lot_dispatches
+         WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='SENDING'
+         FOR NO KEY UPDATE
       `;
-      if (!row) return { status: "FAILED", errorCode: "lot_dispatch_unavailable" };
-      if (claim.eventType === PREPARE_EVENT) {
-        if (row.prepared) return { status: "COMPLETED" };
-        if (row.dispatchStatus === "FAILED") return { status: "FAILED", errorCode: "lot_prepare_failed" };
-      } else {
-        if (row.attemptStatus === "SENT") return { status: "COMPLETED" };
-        if (row.attemptStatus === "FAILED") return { status: "FAILED", errorCode: "lot_send_failed" };
-        if (row.attemptStatus === null) return { status: "FAILED", errorCode: "lot_send_attempt_unavailable" };
-      }
-      if (row.dispatchStatus === "SUPERSEDED") return { status: "FAILED", errorCode: "lot_dispatch_superseded" };
-      return undefined;
+      if (!dispatch) return false;
+      const changed = await tx.$executeRaw`
+        UPDATE auction_lot_dispatch_attempts a SET error_code=${SEND_PROVIDER_STARTED}
+         WHERE a.tenant_id=${tenantId}::uuid AND a.dispatch_id=${dispatchId}::uuid AND a.id=${attemptId}::uuid
+           AND a.status='PENDING' AND a.error_code IS NULL
+           AND EXISTS (SELECT 1 FROM auction_lot_dispatch_outboxes o
+             WHERE o.tenant_id=a.tenant_id AND o.dispatch_id=a.dispatch_id AND o.id=${outboxId}::uuid
+               AND o.event_type=${SEND_EVENT} AND o.payload->>'attempt_id'=a.id::text AND o.status='PENDING')
+      `;
+      return changed === 1;
     });
   }
 
-  async finish(claim: AuctionLotOutboxClaim, progress: AuctionLotOutboxProgress): Promise<void> {
-    await withTenantRls(this.client, claim.tenantId, (tx) =>
-      tx.auctionLotDispatchOutbox.updateMany({
-        where: {
-          tenant_id: claim.tenantId, id: claim.id, status: "PENDING",
-          next_attempt_at: claim.leaseUntil, processed_at: null,
-        },
+  async readOutcome(claim: AuctionLotOutboxClaim): Promise<AuctionLotOutboxOutcome | undefined> {
+    return withTenantRls(this.client, claim.tenantId, (tx) => this.readPersistedOutcome(tx, claim));
+  }
+
+  private async readPersistedOutcome(tx: Prisma.TransactionClient, claim: AuctionLotOutboxClaim): Promise<AuctionLotOutboxOutcome | undefined> {
+    const [row] = await tx.$queryRaw<Array<{
+      dispatchStatus: string; prepared: boolean; attemptStatus: string | null; attemptError: string | null;
+    }>>`
+      SELECT d.status AS "dispatchStatus", (d.artifact_ref IS NOT NULL) AS prepared,
+             a.status AS "attemptStatus", a.error_code AS "attemptError"
+        FROM auction_lot_dispatches d
+        LEFT JOIN auction_lot_dispatch_attempts a ON a.tenant_id=d.tenant_id AND a.dispatch_id=d.id
+          AND a.id::text=${claim.attemptId}::text
+       WHERE d.tenant_id=${claim.tenantId}::uuid AND d.id=${claim.dispatchId}::uuid
+    `;
+    if (!row) return { status: "FAILED", errorCode: "lot_dispatch_unavailable" };
+    if (claim.eventType === PREPARE_EVENT) {
+      if (row.prepared) return { status: "COMPLETED" };
+      if (row.dispatchStatus === "FAILED") return { status: "FAILED", errorCode: "lot_prepare_failed" };
+    } else {
+      if (row.attemptStatus === "SENT") return { status: "COMPLETED" };
+      if (row.attemptStatus === "FAILED") return { status: "FAILED", errorCode: row.attemptError ?? "lot_send_failed" };
+      if (row.attemptStatus === null) return { status: "FAILED", errorCode: "lot_send_attempt_unavailable" };
+      if (row.attemptError === SEND_PROVIDER_STARTED || row.attemptError === SEND_REQUIRES_REVIEW) {
+        return { status: "FAILED", errorCode: SEND_REQUIRES_REVIEW };
+      }
+    }
+    if (row.dispatchStatus === "SUPERSEDED") return { status: "FAILED", errorCode: "lot_dispatch_superseded" };
+    if (row.dispatchStatus !== (claim.eventType === PREPARE_EVENT ? "PREPARING" : "SENDING")) {
+      return { status: "FAILED", errorCode: "lot_dispatch_unavailable" };
+    }
+    return undefined;
+  }
+
+  async finish(claim: AuctionLotOutboxClaim, finishedAt: Date): Promise<void> {
+    const needsReview = await withTenantRls(this.client, claim.tenantId, async (tx) => {
+      // Mesma ordem do handler: reserva o despacho antes de atualizar a tentativa e a outbox.
+      await tx.$queryRaw`
+        SELECT id FROM auction_lot_dispatches
+         WHERE tenant_id=${claim.tenantId}::uuid AND id=${claim.dispatchId}::uuid FOR NO KEY UPDATE
+      `;
+      const [reserved] = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM auction_lot_dispatch_outboxes
+         WHERE tenant_id=${claim.tenantId}::uuid AND id=${claim.id}::uuid AND status='PENDING'
+           AND next_attempt_at=${claim.leaseUntil}::timestamptz AND processed_at IS NULL
+         FOR UPDATE
+      `;
+      if (!reserved) return false;
+      const outcome = await this.readPersistedOutcome(tx, claim);
+      const progress = getAuctionLotOutboxProgress(claim, finishedAt, outcome);
+      const needsReview = progress.lastErrorCode === SEND_REQUIRES_REVIEW;
+      if (needsReview) {
+        // O destinatário ainda pode usar os links se o provedor tiver aceitado o envio.
+        const { count } = await tx.auctionLotDispatchAttempt.updateMany({
+          where: { tenant_id: claim.tenantId, dispatch_id: claim.dispatchId, id: claim.attemptId!, status: "PENDING" },
+          data: { error_code: SEND_REQUIRES_REVIEW },
+        });
+        if (count !== 1) throw new Error("lot_send_attempt_changed");
+      } else if (!outcome && progress.status === "FAILED") {
+        await this.failBeforeCompletion(tx, claim, finishedAt, progress.lastErrorCode!);
+      }
+      await tx.auctionLotDispatchOutbox.update({
+        where: { tenant_id_id: { tenant_id: claim.tenantId, id: claim.id } },
         data: {
           status: progress.status, attempts: progress.attempts,
           next_attempt_at: progress.nextAttemptAt, processed_at: progress.processedAt,
           last_error_code: progress.lastErrorCode,
         },
-      }));
+      });
+      return needsReview;
+    });
+    if (needsReview) logger.warn({ outboxId: claim.id, dispatchId: claim.dispatchId }, "Conferir entrega com o provedor antes de liberar o reenvio do lote.");
   }
+
+  private async failBeforeCompletion(
+    tx: Prisma.TransactionClient, claim: AuctionLotOutboxClaim, finishedAt: Date, reason: string,
+  ): Promise<void> {
+    const preparing = claim.eventType === PREPARE_EVENT;
+    const { count } = await tx.auctionLotDispatch.updateMany({
+      where: { tenant_id: claim.tenantId, id: claim.dispatchId, status: preparing ? "PREPARING" : "SENDING" },
+      data: { status: "FAILED" },
+    });
+    if (count !== 1) throw new Error("lot_dispatch_state_changed");
+    if (preparing) {
+      await tx.$executeRaw`
+        UPDATE auction_lot_dispatch_outboxes
+           SET payload=coalesce(payload,'{}'::jsonb) || jsonb_build_object('prepare_error',${reason}::text,'prepare_attempts',${claim.attempts + 1}::int)
+         WHERE tenant_id=${claim.tenantId}::uuid AND id=${claim.id}::uuid
+      `;
+      return;
+    }
+    const attempt = { tenant_id: claim.tenantId, dispatch_id: claim.dispatchId, id: claim.attemptId! };
+    const { count: changed } = await tx.auctionLotDispatchAttempt.updateMany({
+      where: { ...attempt, status: "PENDING", error_code: null },
+      data: { status: "FAILED", error_code: reason, completed_at: finishedAt },
+    });
+    if (changed !== 1) throw new Error("lot_send_attempt_changed");
+    await tx.auctionLotDispatchToken.updateMany({
+      where: { tenant_id: attempt.tenant_id, dispatch_id: attempt.dispatch_id, attempt_id: attempt.id, revoked_at: null },
+      data: { revoked_at: finishedAt },
+    });
+    await tx.$executeRaw`
+      UPDATE auction_lot_dispatch_outboxes SET payload=payload-'protected_links'
+       WHERE tenant_id=${claim.tenantId}::uuid AND id=${claim.id}::uuid
+    `;
+  }
+}
+
+export function getAuctionLotOutboxProgress(
+  claim: AuctionLotOutboxClaim, finishedAt: Date, outcome?: AuctionLotOutboxOutcome,
+): AuctionLotOutboxProgress {
+  const errorCode = claim.eventType === PREPARE_EVENT ? "lot_prepare_failed" : "lot_send_failed";
+  const attempts = claim.attempts + 1;
+  const terminal = outcome !== undefined || attempts >= AUCTION_LOT_OUTBOX_MAX_ATTEMPTS;
+  return {
+    status: outcome?.status ?? (terminal ? "FAILED" : "PENDING"),
+    attempts,
+    nextAttemptAt: terminal ? null : new Date(finishedAt.getTime() + RETRY_DELAY_MS * 2 ** (attempts - 1)),
+    processedAt: terminal ? finishedAt : null,
+    lastErrorCode: outcome?.status === "COMPLETED" ? null : outcome?.errorCode ?? errorCode,
+  };
 }
 
 type ConsumerPorts = {
@@ -160,12 +264,8 @@ export function createAuctionLotOutboxConsumer({ repository, prepare, send, now 
     timer.unref();
 
     const preparing = claim.eventType === PREPARE_EVENT;
-    const errorCode = preparing ? "lot_prepare_failed" : "lot_send_failed";
-    const attempts = claim.attempts + 1;
-    let outcome: AuctionLotOutboxOutcome | undefined;
     try {
-      outcome = await repository.readOutcome(claim);
-      if (!outcome) {
+      if (!await repository.readOutcome(claim)) {
         const payload = preparing ? { dispatch_id: claim.dispatchId } : { attempt_id: claim.attemptId };
         const job: JobEnvelope = {
           id: claim.id, correlationId: claim.id, tenantId: claim.tenantId,
@@ -175,28 +275,15 @@ export function createAuctionLotOutboxConsumer({ repository, prepare, send, now 
           runAfter: (claim.nextAttemptAt ?? claim.createdAt).toISOString(),
           createdAt: claim.createdAt.toISOString(), updatedAt: now().toISOString(),
         };
-        try {
-          await handler(payload, job);
-        } catch {
-          // O handler pode ter gravado uma falha terminal antes de lançar.
-        }
-        outcome = await repository.readOutcome(claim);
+        await handler(payload, job);
       }
+    } catch {
+      // O checkpoint decide pela situação persistida, inclusive quando a leitura inicial falha.
     } finally {
       clearInterval(timer);
       await renewal;
     }
-    const finishedAt = now();
-    if (!outcome && attempts >= AUCTION_LOT_OUTBOX_MAX_ATTEMPTS) {
-      outcome = { status: "FAILED", errorCode };
-    }
-    await repository.finish(claim, {
-      status: outcome?.status ?? "PENDING",
-      attempts,
-      nextAttemptAt: outcome ? null : new Date(finishedAt.getTime() + RETRY_DELAY_MS * 2 ** (attempts - 1)),
-      processedAt: outcome ? finishedAt : null,
-      lastErrorCode: outcome?.status === "COMPLETED" ? null : outcome?.errorCode ?? errorCode,
-    });
+    await repository.finish(claim, now());
   }
 
   return async (tenantId: string): Promise<void> => {
@@ -220,12 +307,13 @@ export function createAuctionLotOutboxScanJobHandler(mailer?: AuctionLotMailer):
     const [{ prisma }, { createAuctionLotDispatchPrepareJobHandler, createAuctionLotDispatchSendJobHandler }] =
       await Promise.all([import("../../database/prisma.js"), import("./auction-lot-send.job.js")]);
     const tenants = await prisma.tenant.findMany({ where: { status: "active" }, select: { id: true } });
+    const repository = new PrismaAuctionLotOutboxRepository(prisma);
     const consume = createAuctionLotOutboxConsumer({
-      repository: new PrismaAuctionLotOutboxRepository(prisma),
+      repository,
       prepare: createAuctionLotDispatchPrepareJobHandler(),
       // O runtime do leilão tem providerAvailable=false. A porta de envio só pode vir da composição autorizada.
       send: mailer && !(mailer instanceof DisabledAuctionLotMailer)
-        ? createAuctionLotDispatchSendJobHandler({ client: prisma, mailer })
+        ? createAuctionLotDispatchSendJobHandler({ client: prisma, mailer, reserveDelivery: repository.reserveDelivery.bind(repository) })
         : undefined,
     });
     for (const tenant of tenants) {

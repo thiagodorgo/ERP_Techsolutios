@@ -67,21 +67,27 @@ test("T-P10 · fila: preparo e envio uma vez, com retomada após o efeito persis
       },
     });
     const mailer = new FakeAuctionLotMailer();
-    let failFirstDelivery = true;
+    const outbox = new PrismaAuctionLotOutboxRepository(client);
+    let failNextReservation = true;
+    let loseProviderResponse = false;
     const send = createAuctionLotDispatchSendJobHandler({
       client,
+      async reserveDelivery(...args) {
+        if (failNextReservation) {
+          failNextReservation = false;
+          throw new Error("falha antes do provedor");
+        }
+        return outbox.reserveDelivery(...args);
+      },
       mailer: {
         async send(message) {
-          if (failFirstDelivery) {
-            failFirstDelivery = false;
-            throw new Error("falha temporária de teste");
-          }
-          return mailer.send(message);
+          const receipt = await mailer.send(message);
+          if (loseProviderResponse) throw new Error("resposta do provedor perdida");
+          return receipt;
         },
       },
     });
     const ports = { now: () => now, prepare };
-    const outbox = new PrismaAuctionLotOutboxRepository(client);
     const worker = createAuctionLotOutboxConsumer({ ...ports, repository: outbox });
     const interrupted = createAuctionLotOutboxConsumer({
       ...ports,
@@ -164,6 +170,50 @@ test("T-P10 · fila: preparo e envio uma vez, com retomada após o efeito persis
     assert.deepEqual(sent.processed_at, now);
     assert.equal(sent.next_attempt_at, null);
     assert.equal(sent.last_error_code, null);
+
+    const failBeforeProvider = await service.send(org, eventId, dispatch.id, {}, true);
+    const findAttempt = (id: string) => withTenantRls(client, tenantId, (tx) => tx.auctionLotDispatchAttempt.findUniqueOrThrow({
+      where: { tenant_id_id: { tenant_id: tenantId, id } },
+    }));
+    const findRequest = async (id: string) => (await readOutbox()).find((row) =>
+      row.event_type === "auction.lot_dispatch.send_requested" &&
+      (row.payload as { attempt_id?: string } | null)?.attempt_id === id,
+    )!;
+    const last = await findRequest(failBeforeProvider.attemptId);
+    await withTenantRls(client, tenantId, (tx) => tx.auctionLotDispatchOutbox.update({
+      where: { tenant_id_id: { tenant_id: tenantId, id: last.id } },
+      data: { attempts: 2 },
+    }));
+    now = new Date(Math.max(now.getTime(), last.created_at.getTime() + 1));
+    failNextReservation = true;
+    await enabled(tenantId);
+    assert.equal((await readDispatch()).status, "FAILED");
+    const failed = await findRequest(failBeforeProvider.attemptId);
+    assert.equal(failed.status, "FAILED");
+    assert.equal(failed.attempts, 3);
+    assert.equal(failed.last_error_code, "lot_send_failed");
+    assert.equal((await findAttempt(failBeforeProvider.attemptId)).status, "FAILED");
+    assert.equal(mailer.messages.length, 1);
+
+    const uncertain = await service.send(org, eventId, dispatch.id, {}, true);
+    const request = await findRequest(uncertain.attemptId);
+    now = new Date(Math.max(now.getTime(), request.created_at.getTime() + 1));
+    loseProviderResponse = true;
+    await enabled(tenantId);
+    assert.equal((await readDispatch()).status, "SENDING");
+    assert.equal((await findRequest(uncertain.attemptId)).status, "FAILED");
+    assert.equal((await findRequest(uncertain.attemptId)).last_error_code, "lot_send_requires_review");
+    assert.equal((await findAttempt(uncertain.attemptId)).status, "PENDING");
+    assert.equal((await findAttempt(uncertain.attemptId)).error_code, "lot_send_requires_review");
+    assert.equal(await withTenantRls(client, tenantId, (tx) => tx.auctionLotDispatchToken.count({
+      where: { tenant_id: tenantId, attempt_id: uncertain.attemptId, revoked_at: null },
+    })), 2);
+    await assert.rejects(() => service.send(org, eventId, dispatch.id), { reason: "lot_dispatch_not_ready" });
+    await assert.rejects(() => service.send(org, eventId, dispatch.id, {}, true), { reason: "lot_dispatch_not_sent" });
+    now = new Date(now.getTime() + AUCTION_LOT_OUTBOX_LEASE_MS);
+    await enabled(tenantId);
+    assert.equal(mailer.messages.length, 2, "o e-mail com resposta perdida foi aceito uma única vez");
+
   });
 });
 
