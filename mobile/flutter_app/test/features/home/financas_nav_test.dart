@@ -38,7 +38,7 @@ void main() {
       final session = BootstrapSession(
         activeTenant: const TenantContext(tenantId: 't', displayName: 'Teste'),
         enabledModules: const [],
-        permissions: PermissionSet({if (permission != null) permission}),
+        permissions: PermissionSet({?permission}),
       );
       final router = GoRouter(
         routes: [

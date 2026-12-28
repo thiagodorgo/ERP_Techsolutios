@@ -73,18 +73,17 @@ test("T-P09 projeta o e-mail somente para quem pode editar a linha", async (t) =
   await withServer(async (baseUrl) => {
     const url = `${baseUrl}/api/v1/letter-cadastros/auctioneers`;
     const fullEditor = requests[3];
-    const fixtures = [
-      { name: "Leiloeiro da filial", branch_id: branchId, email: "filial@example.test" },
-      { name: "Leiloeiro global", email: "global@example.test" },
-    ];
-    const auctioneers: { id: string; email: string; name: string }[] = [];
-    for (const fixture of fixtures) {
-      const created = await fetch(url, { method: "POST", headers: fullEditor, body: JSON.stringify(fixture) });
-      assert.equal(created.status, 201);
-      const { data } = await created.json() as { data: { id: string; email: string; name: string } };
-      assert.equal(data.email, fixture.email);
-      auctioneers.push(data);
-    }
+    const fixture = { name: "Leiloeiro da filial", branch_id: branchId, registration_number: "REG-P09", email: "filial@example.test" };
+    const created = await fetch(url, { method: "POST", headers: fullEditor, body: JSON.stringify(fixture) });
+    assert.equal(created.status, 201);
+    const { data: local } = await created.json() as { data: { id: string; email: string; name: string } };
+    assert.equal(local.email, fixture.email);
+    // Leiloeiro sem filial só existe como registro anterior aos critérios de cadastro: nasce pelo repositório.
+    const legacy = await getMemoryLetterCadastrosRepositoryForTests().createAuctioneer({
+      tenantId, actorUserId: randomUUID(), branchId: null, name: "Leiloeiro global", registrationNumber: null,
+      email: "global@example.test", status: "ACTIVE",
+    });
+    const auctioneers = [local, { id: legacy.id, email: "global@example.test", name: legacy.name }];
 
     for (const [index, actor] of actors.entries()) {
       await t.test(actor.description, async () => {

@@ -296,9 +296,11 @@ test("M05-08: a procedência da importação nunca vem do corpo do pedido", asyn
     assert.equal((await call("POST", `${path}/${act}`, headers, { ...forged, occurredAt: "2026-12-26T11:00:00Z", reason: "Sem comprovante" })).status, 400, act);
   }
   await openAndManual("correção, baixa e anulação");
-  // O repositório da operação não conhece as colunas de procedência; só a importação as grava.
+  // O repositório da operação não grava as colunas de procedência; só as usa na junção que lê o arquivo histórico.
+  const historicalJoin = /LEFT JOIN historical_records archive\s+ON archive\.tenant_id = p\.tenant_id AND p\.origin = 'LEGACY_IMPORT'\s+AND archive\.source_table = 'veiculos_apresentar' AND archive\.source_key = p\.legacy_source_key\s+AND archive\.integrity_sha256 = p\.legacy_payload_hash/;
   const operation = readFileSync("src/modules/impound/impound.presentation-prisma.repository.ts", "utf8");
-  assert.doesNotMatch(operation, /legacy_source_key|legacy_payload_hash|LEGACY_IMPORT|\borigin\b/);
+  assert.match(operation, historicalJoin);
+  assert.doesNotMatch(operation.replace(historicalJoin, ""), /legacy_source_key|legacy_payload_hash|LEGACY_IMPORT|\borigin\b/);
 });
 
 test("M05-08a T-E14-02: baixa exige comprovante da obrigação e o histórico T-A09 o recupera", async () => {
