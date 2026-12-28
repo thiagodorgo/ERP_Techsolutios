@@ -111,6 +111,37 @@ const _fieldPaths = [
 ];
 
 void main() {
+  testWidgets('botões da autoridade web têm um único nome acessível', (
+    tester,
+  ) async {
+    final page = AuthorityWebPage(tester);
+    await page.open();
+
+    final login = find.byKey(const Key('entrar-botao'));
+    expect(
+      tester.getSemantics(login),
+      isSemantics(label: 'Entrar', isButton: true, hasTapAction: true),
+    );
+
+    page.tab.network.emit(NetworkStatus.offline);
+    await page.settle();
+    expect(
+      tester.getSemantics(login),
+      isSemantics(label: 'Entrar', isButton: true, isEnabled: false),
+    );
+    page.tab.network.emit(NetworkStatus.online);
+    await page.settle();
+
+    await page.enter();
+    await page.address('/authority/profile');
+    final logout = find.widgetWithText(PsSecondaryButton, 'Sair');
+    expect(
+      tester.getSemantics(logout),
+      isSemantics(label: 'Sair', isButton: true, hasTapAction: true),
+    );
+    await page.close();
+  });
+
   testWidgets(
     'só as telas da autoridade existem, e sem sessão tudo leva a entrar',
     (tester) async {
