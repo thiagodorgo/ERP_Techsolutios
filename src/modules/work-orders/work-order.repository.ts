@@ -36,7 +36,7 @@ import { WorkOrderCreateAlreadyClaimedError, type WorkOrderCreateReceipt, type W
 import { assertCheckinVerdictForStatus } from "./work-order.checkin.js";
 import type { ChangeWorkOrderYardUnit, ChangeWorkOrderYardUnitInput } from "./work-order-yard-change.js";
 import { hasInvoicedItemsError, matchesAssignedToActor, towIntakePayloadMismatch, WorkOrderError } from "./work-order.types.js";
-import { WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
+import { isFirstCompletion, WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
 import {
   assertChecklistRemovalHasActor,
   checklistRoleRank,
@@ -522,7 +522,8 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
       updatedAt: now,
       arrivedAt: input.status === "on_site" ? now : current.arrivedAt,
       startedAt: input.status === "in_progress" && !current.startedAt ? now : current.startedAt,
-      completedAt: input.status === "completed" ? now : current.completedAt,
+      completedAt: isFirstCompletion(input) ? now : current.completedAt,
+      completedBy: isFirstCompletion(input) ? input.actorUserId : current.completedBy,
       cancelledAt: input.status === "cancelled" ? now : current.cancelledAt,
     };
     // B-APROVACOES-DURAVEIS — o pedido da conclusão no MESMO tique do status: o corpo síncrono do `request` da memória
@@ -573,7 +574,7 @@ export class InMemoryWorkOrderRepository implements WorkOrderRepository {
     const updated: WorkOrder = {
       ...current,
       status: "completed",
-      completedAt: now,
+      ...(isFirstCompletion({ status: "completed", expectedStatus: fromStatus }) ? { completedAt: now, completedBy: input.actorUserId } : {}),
       serviceDetails: {
         ...(current.serviceDetails ?? {}),
         tow_intake_v1: {

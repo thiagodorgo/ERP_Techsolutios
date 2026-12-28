@@ -99,6 +99,7 @@ import type {
   ImpoundProcessExitResult,
   ImpoundExitAggregateQuery,
   ImpoundExitAggregates,
+  ImpoundProcessDelivery,
   ImpoundProcessListRow,
   JudicialExitInput,
   ProcessExit,
@@ -956,6 +957,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       }
       return this.activeRestrictionProcessIdsByType(input.tenantId, new Date()).get(input.restrictionType) ?? new Set<string>();
     })();
+    const deliveredIds = input.delivered === true ? await this.deliveredProcessIds(input.tenantId) : undefined;
     const filtered = [...this.processes.values()]
       .filter((process) => process.tenantId === input.tenantId)
       .filter((process) => input.statuses === undefined || (input.statuses as readonly string[]).includes(process.status))
@@ -968,6 +970,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.financed === undefined || (process.financialInstitutionId !== undefined) === input.financed)
       .filter((process) => restrictionProcessIds === undefined || restrictionProcessIds.has(process.id))
       .filter((process) => input.personGap === undefined || this.personGapMatches(process, input.personGap))
+      .filter((process) => deliveredIds === undefined || deliveredIds.has(process.id))
       .filter(
         (process) =>
           input.allowedYardIds === undefined ||
@@ -1055,6 +1058,21 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     return byType;
   }
 
+  private async deliveredProcessIds(tenantId: string): Promise<ReadonlySet<string>> {
+    const own = [...this.processes.values()].filter((process) => process.tenantId === tenantId);
+    const deliveries = await Promise.all(own.map((process) => this.deliveryOf(process)));
+    return new Set(own.filter((_, index) => deliveries[index] !== undefined).map((process) => process.id));
+  }
+
+  // FP-5a — a entrega é a conclusão da OS vinculada, espelho do mapDelivery (Prisma).
+  private async deliveryOf(process: ImpoundProcess): Promise<ImpoundProcessDelivery | undefined> {
+    if (!process.serviceOrderId) return undefined;
+    const { getMemoryWorkOrderRepositoryForTests } = await import("../work-orders/work-order.service.js");
+    const order = getMemoryWorkOrderRepositoryForTests().liveWorkOrder(process.tenantId, process.serviceOrderId);
+    if (order?.status !== "completed") return undefined;
+    return { deliveredAt: order.completedAt, deliveredBy: order.completedBy };
+  }
+
   // B-LEG-M08-03b — predicado de lacuna de pessoa, espelho do buildWhere (Prisma).
   private personGapMatches(process: ImpoundProcess, gap: PersonGap): boolean {
     const rolesByParty = this.processPartyRoles.get(process.id);
@@ -1104,7 +1122,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       ? await this.vehicleTypeNameLookup(process.tenantId, process.vehicleTypeId)
       : null;
     const activeAuctionEvent = this.auctionEventLookup ? this.auctionEventLookup(process.tenantId, process.id) : null;
-    return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary, termIssued: exitSummary.termIssued } : {}) };
+    const delivery = await this.deliveryOf(process);
+    return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(delivery ? { delivery } : {}), ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary, termIssued: exitSummary.termIssued } : {}) };
   }
 
   async findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined> {

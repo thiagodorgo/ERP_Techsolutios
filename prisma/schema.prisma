@@ -551,6 +551,7 @@ model User {
   assigned_work_orders             WorkOrder[]                @relation("WorkOrderAssignedUser")
   created_work_orders              WorkOrder[]                @relation("WorkOrderCreatedBy")
   updated_work_orders              WorkOrder[]                @relation("WorkOrderUpdatedBy")
+  completed_work_orders            WorkOrder[]                @relation("WorkOrderCompletedBy")
   work_order_assignments           WorkOrderAssignment[]      @relation("WorkOrderAssignmentUser")
   work_order_events                WorkOrderEvent[]           @relation("WorkOrderEventActor")
   requested_operational_approvals  OperationalApproval[]      @relation("OperationalApprovalRequestedBy")
@@ -4255,6 +4256,8 @@ model WorkOrder {
   started_at                      DateTime?                 @db.Timestamptz(6)
   arrived_at                      DateTime?                 @db.Timestamptz(6)
   completed_at                    DateTime?                 @db.Timestamptz(6)
+  // B-APP-PONTA-A-PONTA FP-5a — quem concluiu, gravado no MESMO UPDATE do completed_at. NULL = OS concluída antes da coluna.
+  completed_by                    String?                   @db.Uuid
   cancelled_at                    DateTime?                 @db.Timestamptz(6)
   cancellation_reason             String?
   // Ω3F-6 (D-Ω3F-6-CANCEL) — decisão financeira do cancelamento: keep | keep_unpaid | zero. Validada na
@@ -4319,6 +4322,7 @@ model WorkOrder {
   // Metadata-only (nenhuma coluna nova em work_orders); a FK vive na tabela da solicitação.
   authority_removal_requests      AuthorityRemovalRequest[]
   tenant                          Tenant                    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  completed_by_user               User?                     @relation("WorkOrderCompletedBy", fields: [tenant_id, completed_by], references: [tenant_id, id], onDelete: Restrict)
   updated_by_user                 User?                     @relation("WorkOrderUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict)
   // B-LEG-M09-01 — unidade da autoridade solicitante do chamado (FK composta tenant-first).
   authority_unit                  AuthorityUnit?            @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
