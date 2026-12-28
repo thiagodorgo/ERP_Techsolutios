@@ -2903,6 +2903,8 @@ no corpo é recusado. Sem credencial a base responde 403 `tenant_required`; toke
 
 `GET /api/v1/users/personal-data-status` exige `users.read`. Retorna `{ data: [{ userId, falta, prazoEm, bloqueado }] }` para pendências legadas ainda abertas e pessoas que o ator pode ler. Uma pendência sem primeiro login ainda não tem prazo.
 
+O gestor pode completar a pendência pelo `PATCH /api/v1/users/:userId/personal-data` com sessão JWT plena e `users.manage`. O servidor verifica o alcance e a gestão do alvo na organização autenticada. Alvo ausente ou fora da vista retorna 404 `user_not_found`; alvo visível sem direito de gestão retorna 403 `target_not_manageable`. A resposta 200 traz o estado da completação e usa `Cache-Control: no-store`.
+
 Para origem `legacy`, o primeiro login inicia prazo de 48 horas. O login e `GET /api/v1/me` devolvem `personalData` com a lista, prazo e bloqueio; vencido e incompleto, o token só acessa o PATCH próprio. A renovação e o portão de autenticação conferem o prazo no servidor; se o portão não conseguir conferir, responde 503 `session_check_unavailable` e a rota não roda. A senha provisória mantém prioridade quando também houver essa exigência.
 
 # Minha conta: preferências e apelido — B-CONFIGURACOES-USUARIO (F1)

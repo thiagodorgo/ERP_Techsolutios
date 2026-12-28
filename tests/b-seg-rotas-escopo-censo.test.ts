@@ -112,6 +112,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
   });
   const rotasPatioDosTrens = [
+    // W: edição de dados pessoais exige alcance e gestão efetiva do alvo.
+    "PATCH /api/v1/users/:userId/personal-data",
     // V: o acervo recorta as fontes de vistoria e financeiro por organização, filial e pátio.
     "GET /api/v1/legacy-archive/export",
     "GET /api/v1/legacy-archive/records",
