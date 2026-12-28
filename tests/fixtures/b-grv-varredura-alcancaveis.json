@@ -154,6 +154,7 @@
     "GET /api/v1/reference-documents/:documentId",
     "GET /api/v1/reports/process-movements",
     "GET /api/v1/reports/removals",
+    "GET /api/v1/reports/scopes",
     "GET /api/v1/suppliers",
     "GET /api/v1/suppliers/:supplierId",
     "GET /api/v1/teams",
