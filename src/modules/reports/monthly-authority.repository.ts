@@ -6,9 +6,11 @@ import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-s
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { IMPOUND_EXIT_KINDS } from "../impound/impound.types.js";
 import {
-  PROMOTION_LINK_RELATION,
-  PROMOTION_TARGET_ENTITY_TYPE,
-} from "../legacy-archive/legacy-archive-promotion.types.js";
+  composeMonthlyAuthorityCustody,
+  matchesPreviousAgreement,
+  readMonthlyAuthorityHistory,
+  type MonthlyAuthorityHistoricalRecord,
+} from "./monthly-authority.history.js";
 import { resolveMonthlyCustody } from "./monthly-authority.custody.js";
 import type {
   MonthlyCustodyEvent,
@@ -23,6 +25,7 @@ import type { ReportActor } from "./report.types.js";
 
 export type MonthlyAuthorityCustody = {
   readonly processId: string;
+  readonly historicalRecordId?: string;
   readonly transferredFromPreviousAgreement: boolean | null;
   readonly position: MonthlyCustodyPosition;
 };
@@ -35,7 +38,7 @@ export function projectMonthlyAuthorityCustody(
   page?: Page,
 ) {
   const marker = filters.transferredFromPreviousAgreement;
-  const custodies = candidates.filter((row) => marker === undefined || row.transferredFromPreviousAgreement === marker);
+  const custodies = candidates.filter((row) => matchesPreviousAgreement(row, marker));
   const totals = { recolhidos: 0, liberados: 0, emPatio: 0 };
   const movements: MonthlyAuthorityCustody[] = [];
   for (const row of custodies) {
@@ -110,51 +113,6 @@ function receivedTransfer(row: {
   return [{ id: row.id, fromYardId: row.from_yard_id, toYardId: row.to_yard_id, status: "RECEIVED", closedAt: row.closed_at }];
 }
 
-async function previousAgreementMarkers(tx: Prisma.TransactionClient, tenantId: string, processIds: string[]) {
-  if (processIds.length === 0) return new Map<string, boolean>();
-  const matches = await tx.$queryRaw<Array<{ process_id: string; marker: boolean }>>`
-    WITH candidates AS (
-      SELECT hr.id, m.target_id AS process_id
-      FROM legacy_record_maps m
-      JOIN historical_records hr ON hr.tenant_id = m.tenant_id AND hr.source_system = m.source_system
-        AND hr.source_table = m.source_table AND hr.source_key = m.source_key
-      WHERE m.tenant_id = ${tenantId}::uuid AND m.source_table = 'veiculos'
-        AND m.target_model = 'ImpoundProcess' AND m.relation_type = '1:1'
-        AND m.target_id = ANY(${processIds}::uuid[])
-      UNION
-      SELECT hr.id, l.target_entity_id
-      FROM historical_links l
-      JOIN historical_records hr ON hr.tenant_id = l.tenant_id AND hr.id = l.historical_record_id
-      WHERE l.tenant_id = ${tenantId}::uuid AND l.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
-        AND l.relation = ${PROMOTION_LINK_RELATION} AND l.match_confidence = 'exact'
-        AND l.target_entity_id = ANY(${processIds}::uuid[]) AND hr.source_table = 'veiculos'
-    ), unique_candidates AS (
-      SELECT process_id, min(id::text)::uuid AS historical_id
-      FROM candidates
-      GROUP BY process_id
-      HAVING count(*) = 1
-    )
-    SELECT u.process_id, (hr.payload->>'ve_trans_conv_ant' = 'S') AS marker
-    FROM unique_candidates u
-    JOIN historical_records hr ON hr.tenant_id = ${tenantId}::uuid AND hr.id = u.historical_id
-    WHERE hr.record_class IN ('work', 'historical', 'both') AND hr.payload->>'ve_apagado' = 'N'
-      AND hr.payload->>'ve_trans_conv_ant' IN ('S', 'N')
-      AND NOT EXISTS (
-        SELECT 1 FROM legacy_record_maps m
-        WHERE m.tenant_id = hr.tenant_id AND m.source_system = hr.source_system
-          AND m.source_table = hr.source_table AND m.source_key = hr.source_key
-          AND m.target_model = 'ImpoundProcess' AND m.target_id <> u.process_id
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM historical_links l
-        WHERE l.tenant_id = hr.tenant_id AND l.historical_record_id = hr.id
-          AND l.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
-          AND l.relation = ${PROMOTION_LINK_RELATION} AND l.target_entity_id <> u.process_id
-      )
-  `;
-  return new Map(matches.map((row) => [row.process_id, row.marker]));
-}
-
 export type MonthlyAuthorityAccess =
   | { readonly kind: "console"; readonly actor: ReportActor }
   | { readonly kind: "portal"; readonly tenantId: string; readonly context: AuthorityReadContext };
@@ -176,7 +134,9 @@ export class PrismaMonthlyAuthorityRepository {
 
   private async read(access: MonthlyAuthorityAccess, filters: MonthlyAuthorityFilters, page?: Page) {
     const request = await this.prepareRead(access, filters);
-    if (request.unitIds?.length === 0) return projectMonthlyAuthorityCustody([], filters, page);
+    if (request.unitIds?.length === 0) {
+      return { ...projectMonthlyAuthorityCustody([], filters, page), history: [] as MonthlyAuthorityHistoricalRecord[] };
+    }
     return withTenantRls(this.client, request.tenantId, (tx) => this.readInSnapshot(tx, request, page), {
       isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
     });
@@ -188,14 +148,15 @@ export class PrismaMonthlyAuthorityRepository {
     if (access.kind === "portal" && access.context.unitIds.length === 0) {
       return { access, tenantId, filters, window: null, unitIds: [] };
     }
-    const window = monthlyAuthorityWindow(filters, await this.timezone(tenantId));
+    const timeZone = await this.timezone(tenantId);
+    const window = monthlyAuthorityWindow(filters, timeZone);
     const selectedUnits = filters.authorityUnitId === undefined
       ? undefined
       : await new PrismaAuthorityUnitRepository(this.client).descendantUnitIds(tenantId, filters.authorityUnitId);
     const unitIds = access.kind === "console"
       ? selectedUnits
       : access.context.unitIds.filter((id) => selectedUnits === undefined || selectedUnits.includes(id));
-    return { access, tenantId, filters, window, unitIds };
+    return { access, tenantId, filters, window, unitIds, timeZone };
   }
 
   // Composition may supply its tenant-bound transaction so custody, history,
@@ -205,8 +166,8 @@ export class PrismaMonthlyAuthorityRepository {
     request: Awaited<ReturnType<PrismaMonthlyAuthorityRepository["prepareRead"]>>,
     page?: Page,
   ) {
-    const { access, tenantId, filters, window, unitIds } = request;
-    const empty = () => projectMonthlyAuthorityCustody([], filters, page);
+    const { access, tenantId, filters, window, unitIds, timeZone } = request;
+    const empty = () => ({ ...projectMonthlyAuthorityCustody([], filters, page), history: [] as MonthlyAuthorityHistoricalRecord[] });
     if (window === null || unitIds?.length === 0) return empty();
 
     const reach = access.kind === "console" ? await resolveActorAccessScope({
@@ -286,10 +247,13 @@ export class PrismaMonthlyAuthorityRepository {
       if (position.entry === null && position.exit === null && position.inYardId === null) return [];
       return [{ processId: process.id, position }];
     });
-    const markers = await previousAgreementMarkers(tx, tenantId, visible.map(({ processId }) => processId));
-    return projectMonthlyAuthorityCustody(visible.map((row) => ({
-      ...row,
-      transferredFromPreviousAgreement: markers.get(row.processId) ?? null,
-    })), filters, page);
+    const history = await readMonthlyAuthorityHistory(
+      tx, { tenantId, window, timeZone, allowedYardIds, unitIds, filters }, visible.map(({ processId }) => processId),
+    );
+    const custody = projectMonthlyAuthorityCustody(composeMonthlyAuthorityCustody(visible, history), filters, page);
+    return {
+      ...custody,
+      history: history.filter((row) => matchesPreviousAgreement(row, filters.transferredFromPreviousAgreement)),
+    };
   }
 }
