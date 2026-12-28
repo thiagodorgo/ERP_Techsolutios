@@ -19,7 +19,7 @@ export class PriceTableController {
 
   async create(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const item = await service.create(actor, request.body ?? {});
+    const item = await service.create(actor, request.body ?? {}, { requireCreationCriteria: true });
     await recordRequestAuditBestEffort(request, {
       action: "price_table.created",
       resourceType: "price_table",

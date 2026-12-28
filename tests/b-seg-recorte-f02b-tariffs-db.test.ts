@@ -278,7 +278,18 @@ if (!connectionString) {
   const cases = [
     { name: "tariff-create", write: () => post(branch, x.table), grants: () => [grantY()], status: 400, reason: "invalid_price_table_reference" },
     { name: "tariff-update", write: () => call(branch, "PATCH", tariffUrl(x.tariff), { unit_price: 23 }), grants: () => [grantYard()], status: 403, reason: "branch_scope_forbidden" },
-    { name: "table-create", write: () => call(branch, "POST", "/price-tables", { name: "Nova aguardando", branch_id: branchX }), grants: () => [grantYard()], status: 403, reason: "branch_scope_forbidden" },
+    {
+      name: "table-create",
+      write: () => call(branch, "POST", "/price-tables", {
+        name: "Nova aguardando",
+        branch_id: branchX,
+        valid_from: "2027-01-01",
+        scope: "PRIVATE_CONTRACT",
+      }),
+      grants: () => [grantYard()],
+      status: 403,
+      reason: "branch_scope_forbidden",
+    },
     { name: "table-update", write: () => call(branch, "PATCH", tableUrl(x.table), { name: "Edição aguardando" }), grants: () => [grantY()], status: 404, reason: "not_found" },
     { name: "table-move", write: () => call(branch, "PATCH", tableUrl(x.table), { branch_id: branchY }), grants: () => [grantX()], status: 403, reason: "branch_scope_forbidden" },
   ];

@@ -174,6 +174,8 @@ export function validarFixture(f) {
   const servicos = nomes("servicos");
   for (const [i, x] of lista(f.tabelas).entries()) {
     exige(texto(x?.nome) && texto(x?.moeda), `tabelas[${i}]`);
+    exige(texto(x?.vigencia_inicio), `tabelas[${i}].vigencia_inicio`);
+    exige(["PUBLIC_AGREEMENT", "PRIVATE_CONTRACT"].includes(x?.escopo), `tabelas[${i}].escopo`);
     for (const [j, t] of lista(x?.tarifas).entries()) {
       exige(texto(t?.nome) && servicos.has(t?.servico) && texto(t?.origem), `tabelas[${i}].tarifas[${j}]`);
       dinheiro(t?.valor, `tabelas[${i}].tarifas[${j}].valor`);
@@ -568,7 +570,12 @@ async function et3(ctx) {
     const { item: tabela } = await garantir(
       contagem,
       async () => (await buscar("/price-tables", x.nome)).find((i) => i.name === x.nome),
-      criador(ctx, admin, "/price-tables", { name: x.nome, currency: x.moeda }, "ET3"),
+      criador(ctx, admin, "/price-tables", {
+        name: x.nome,
+        currency: x.moeda,
+        valid_from: x.vigencia_inicio,
+        scope: x.escopo,
+      }, "ET3"),
     );
     for (const t of x.tarifas ?? []) {
       const servicoId = ctx.ids.servicos[t.servico];
