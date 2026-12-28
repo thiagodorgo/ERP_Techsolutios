@@ -86,6 +86,16 @@ export class AuctionEventController {
     const result = await (await this.resolveService()).listEligible(actor, readRouteParam(request.params.eventId), query);
     return { body: result };
   }
+  async previewLots(request: Request) {
+    const actor = requireTenantContext(request);
+    try {
+      const result = await (await this.resolveService()).previewLots(actor, readRouteParam(request.params.eventId), request.body ?? {});
+      return { body: result };
+    } catch (error) {
+      return auctionReadinessResponse(error);
+    }
+  }
+
   // B-LEG-M06-02 — POST /auction-events/:eventId/lots (batch)
   async addLots(request: Request) {
     const actor = requireTenantContext(request);
