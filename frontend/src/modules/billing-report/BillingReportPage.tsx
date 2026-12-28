@@ -2,10 +2,13 @@ import { CarFront, FilePenLine, HandCoins, RefreshCw, Scale } from "lucide-react
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { canReadBillingReport } from "../../../../src/modules/reports/billing/billing.access";
 import { ColumnBars } from "../../components/charts/DayBars";
 import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
 import { Skeleton } from "../../components/ui";
+import { canAccessBillingReport } from "../../layouts/appSidebarNav";
+import { useAuth } from "../../providers/AuthProvider";
 import { usePermissions } from "../../providers/PermissionProvider";
 import { formatMoney as formatCurrency } from "../patios/charges/charges.adapter";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
@@ -22,6 +25,11 @@ type FilterPatch = Partial<Omit<BillingFilters, "limit" | "offset">>;
 
 export function BillingReportPage() {
   const [params] = useSearchParams();
+  const { session } = useAuth();
+  const { permissions } = usePermissions();
+  if (!canReadBillingReport(session?.user.backendRoles) || !canAccessBillingReport(permissions)) {
+    return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o faturamento." />;
+  }
   return params.get("visao") === "servicos" ? <BillingServicesPage /> : <BillingVehiclesPage />;
 }
 

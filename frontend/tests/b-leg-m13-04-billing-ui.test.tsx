@@ -82,7 +82,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
 
 async function mount({ permissions = ALL, url = PATH }: { readonly permissions?: readonly string[]; readonly url?: string } = {}) {
   dom.storage.clear(); tab.clear(); calls = [];
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], backendRoles: ["manager"], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["finance"], scope: "tenant" }));
   const root = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const app = createRoot(root as unknown as Element);

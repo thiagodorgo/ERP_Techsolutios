@@ -81,9 +81,11 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   return answer;
 }) as typeof fetch;
 
-async function mount({ permissions = ALL, url = `${PATH}?visao=servicos` }: { readonly permissions?: readonly string[]; readonly url?: string } = {}) {
+async function mount({ permissions = ALL, url = `${PATH}?visao=servicos`, backendRole = "manager" }: {
+  readonly permissions?: readonly string[]; readonly url?: string; readonly backendRole?: string;
+} = {}) {
   dom.storage.clear(); tab.clear(); calls = []; prints = 0;
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", name: "Ana", roles: ["manager" as never], backendRoles: [backendRole], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["finance"], scope: "tenant" }));
   const root = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const app = createRoot(root as unknown as Element);
@@ -103,7 +105,7 @@ const details = (root: MiniDomNode) => elements(root, (el) => el.getAttribute("d
 const cards = (root: MiniDomNode) => all(root, "button", (el) => /\bpat-kpi\b/.test(el.getAttribute("class") ?? ""));
 const pressed = (root: MiniDomNode) => cards(root).filter((el) => el.getAttribute("aria-pressed") === "true").map((el) => (el.getAttribute("aria-label") ?? "").split(":")[0]);
 async function press(el: MiniDomElement | undefined, what: string) { assert.ok(el, `não achei: ${what}`); await act(async () => (propsOf(el).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} })); await idle(); }
-async function key(el: MiniDomElement | undefined, name: string) { assert.ok(el, "linha"); await act(async () => (propsOf(el).onKeyDown as (event: unknown) => void)({ key: name, preventDefault() {} })); await idle(); }
+async function key(el: MiniDomElement | undefined, name: string) { assert.ok(el, "linha"); await act(async () => (propsOf(el).onKeyDown as (event: unknown) => void)({ key: name, preventDefault() {}, stopPropagation() {} })); await idle(); }
 const queryOf = (call: string) => Object.fromEntries(new URL(call, "http://x").searchParams);
 const serviceCalls = () => calls.filter((call) => call.startsWith("/reports/billing?view=services"));
 const tabButton = (root: MiniDomNode, label: string) => all(root, "button", (el) => el.getAttribute("role") === "tab" && plain(el) === label)[0];
@@ -112,9 +114,10 @@ const select = (root: MiniDomNode, id: string) => elements(root, (el) => el.loca
 async function choose(el: MiniDomElement | undefined, value: string) { assert.ok(el, "lista"); await act(async () => (propsOf(el).onChange as (event: unknown) => void)({ target: { value } })); await idle(); }
 const CHOSEN = `${PATH}?visao=servicos&servico=${TOWING}`;
 
-test("escolher o serviço: a lista vem do servidor, com o total de cada um, e nada é consultado antes da escolha", async () => {
+test("escolher o serviço: a lista vem do servidor, com o total de cada um, e nada é consultado antes da escolha", async (t) => {
   billing = normal;
-  const page = await mount();
+  const page = await mount({ permissions: [...ALL, "impound:read"] });
+  t.after(page.close);
   assert.deepEqual(serviceCalls(), []);
   const asked = queryOf(calls.find((call) => call.startsWith("/reports/billing?"))!);
   assert.deepEqual([asked.view, asked.group_by, asked.order_by, asked.from, asked.to], ["vehicles", "item", "payment", defaultPeriod(TODAY).from, TODAY]);
@@ -133,11 +136,16 @@ test("escolher o serviço: a lista vem do servidor, com o total de cada um, e na
   await key(lines(page.root)[0], "Enter");
   assert.equal(details(page.root).length, 1);
   assert.match(plain(details(page.root)[0]!), /Recebimento.*Reboque/);
-  await key(lines(page.root)[0], "Escape");
+  const opener = lines(page.root)[0]!;
+  const detailCell = all(page.root, "td", (el) => el.getAttribute("class") === "pat-ab-detail-cell")[0]!;
+  const processLink = all(detailCell, "a")[0]!;
+  processLink.focus();
+  assert.equal(dom.doc.activeElement, processLink);
+  await key(detailCell, "Escape");
   assert.equal(details(page.root).length, 0);
+  assert.equal(dom.doc.activeElement, opener, "fechar o detalhe devolve o foco à linha");
   await choose(select(page.root, "fat-servico"), DAILY);
   assert.equal(queryOf(serviceCalls().at(-1)!).service_catalog_id, DAILY);
-  await page.close();
 });
 
 test("abas e atalho: período e pátio acompanham; o item cobrado leva aos veículos daquele serviço", async () => {
@@ -153,6 +161,21 @@ test("abas e atalho: período e pátio acompanham; o item cobrado leva aos veíc
   assert.equal(page.address().get("visao"), "servicos");
   assert.equal(page.address().get("patio"), YARD);
   await page.close();
+});
+
+test("G-01: perfil inelegível não vê aba ou atalho e não consulta Faturamento", async () => {
+  billing = normal;
+  for (const url of [`${PATH}?ver=item`, CHOSEN]) {
+    const page = await mount({ url, backendRole: "platform_admin" });
+    try {
+      assert.ok(!tabButton(page.root, "Serviços por veículo"), "aba de serviços oculta");
+      assert.equal(button(page.root, /Ver os veículos deste serviço/), undefined);
+      assert.match(stateText(page.root, "forbidden"), /Acesso não permitido/);
+      assert.equal(calls.some((call) => call.startsWith("/reports/billing")), false);
+    } finally {
+      await page.close();
+    }
+  }
 });
 
 test("cartões filtram e o filtro sai num clique; o mês do gráfico filtra o período", async () => {
