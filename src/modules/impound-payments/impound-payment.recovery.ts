@@ -2,6 +2,7 @@ export const RECOVERY_PER_TENANT = 5;
 export const RECOVERY_PER_TICK = 20;
 export const RECOVERY_PAGES_PER_CLAIM = 5;
 export const RECOVERY_TICK_BUDGET_MS = 90_000;
+export const RECOVERY_FINAL_RETRIES = 2;
 export const RECOVERY_LEASE_MS = 120_000;
 export const RECOVERY_WINDOW_MS = 30 * 24 * 60 * 60_000;
 
@@ -62,10 +63,11 @@ export type RecoveryClaim = RecoveryCandidate & Readonly<{
   scan: RecoveryScan | null;
 }>;
 
-export type RecoveryReviewReason = "event_unproven" | "event_outside_retention" | "fee_incomplete";
+export type RecoveryReviewReason = "event_unproven" | "event_outside_retention" | "provider_unavailable" | "fee_incomplete";
 
 export type RecoveryOutcome =
-  | Readonly<{ kind: "retry"; retryAfterMs?: number; scan?: RecoveryScan }>
+  | Readonly<{ kind: "retry"; retryAfterMs?: number; scan?: RecoveryScan; scanPhase?: "watch" | "final" }>
+  | Readonly<{ kind: "rescan"; retryAfterMs?: number }>
   | Readonly<{ kind: "page"; scan: RecoveryScan }>
   | Readonly<{ kind: "close" }>
   | Readonly<{ kind: "review"; reason: RecoveryReviewReason }>
@@ -87,18 +89,22 @@ export interface RecoveryRepository {
 
 export function recoverySchedule(outcome: RecoveryOutcome, attempts: number, now: Date, watchUntil: Date) {
   const empty = { attempts, nextCheckAt: null, scan: null, closedAt: null, reviewReason: null };
+  const after = "retryAfterMs" in outcome ? outcome.retryAfterMs ?? 0 : 0;
+  const retryAfter = Number.isFinite(after) && after > 0 ? after : 0;
   switch (outcome.kind) {
+    case "rescan": return { ...empty, nextCheckAt: new Date(+now + retryAfter) };
     case "release": return empty;
     case "handoff": return { ...empty, nextCheckAt: now, scan: { ...outcome.completed, cursor: RECOVERY_SCAN_COMPLETE } };
     case "page": return { ...empty, scan: outcome.scan, nextCheckAt: new Date(+now + RETRY_MINUTES[0] * 60_000) };
     case "close": return { ...empty, closedAt: now };
     case "review": return { ...empty, closedAt: now, reviewReason: outcome.reason };
     case "retry": {
-      if (now >= watchUntil) return { ...empty, closedAt: now, reviewReason: "event_unproven" as const };
+      if (!outcome.scanPhase && now >= watchUntil) {
+        return { ...empty, closedAt: now, reviewReason: "event_unproven" as const };
+      }
       const backoff = RETRY_MINUTES[Math.min(attempts, RETRY_MINUTES.length - 1)]! * 60_000;
-      const after = outcome.retryAfterMs ?? 0;
-      const retryAfter = Number.isFinite(after) && after > 0 ? after : 0;
-      const next = Math.max(Math.min(+now + backoff, +watchUntil), +now + retryAfter);
+      const due = outcome.scanPhase === "final" ? +now + backoff : Math.min(+now + backoff, +watchUntil);
+      const next = Math.max(due, +now + retryAfter);
       return { ...empty, attempts: attempts + 1, nextCheckAt: new Date(next), scan: outcome.scan ?? null };
     }
   }

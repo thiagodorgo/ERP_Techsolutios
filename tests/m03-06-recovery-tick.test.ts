@@ -6,7 +6,7 @@ import {
   RECOVERY_PER_TENANT, RECOVERY_PER_TICK, RECOVERY_SCAN_COMPLETE, RECOVERY_SCAN_START, RECOVERY_TICK_BUDGET_MS, RECOVERY_WINDOW_MS, recoveryCandidate, recoverySchedule,
   type RecoveryClaim, type RecoveryOutcome, type RecoveryScan,
 } from "../src/modules/impound-payments/impound-payment.recovery.js";
-import { ProviderRateLimitedError } from "../src/modules/subscription-billing/providers/http/billing-errors.js";
+import { ProviderRateLimitedError, ProviderTimeoutError } from "../src/modules/subscription-billing/providers/http/billing-errors.js";
 import type { PatioProviderEvent } from "../src/modules/subscription-billing/providers/payment/payment-provider.port.js";
 import { createBillingPollPendingJobHandler } from "../src/modules/subscription-billing/subscription-billing.jobs.js";
 import * as jobs from "../src/modules/subscription-billing/outbox/channel.jobs.js";
@@ -42,7 +42,7 @@ function event(claim: RecoveryClaim, eventId: string, offset: number): PatioProv
 
 function fixture(claims: readonly RecoveryClaim[]) {
   let now = start;
-  const rows = claims.map(claim => ({ claim, scan: claim.scan, due: start as Date | null, leaseUntil: null as Date | null }));
+  const rows = claims.map(claim => ({ claim, attempts: claim.attempts, scan: claim.scan, due: start as Date | null, leaseUntil: null as Date | null }));
   const finishes: Array<[string, RecoveryOutcome]> = [];
   const visits: string[] = [];
   const deps: PatioRecoveryTickDeps = {
@@ -54,11 +54,12 @@ function fixture(claims: readonly RecoveryClaim[]) {
           (!item.leaseUntil || item.leaseUntil <= now) && item.due && item.due <= now);
         if (!row) return null;
         row.leaseUntil = new Date(+now + 120_000);
-        return { ...row.claim, scan: row.scan, leaseUntil: row.leaseUntil };
+        return { ...row.claim, attempts: row.attempts, scan: row.scan, leaseUntil: row.leaseUntil };
       },
       async checkpointPage(claim, scan: RecoveryScan, after) {
         const row = rows.find(item => item.claim.intentId === claim.intentId)!;
         assert.equal(row.scan?.cursor ?? null, after);
+        if (after === null && scan.cursor === RECOVERY_SCAN_START && scan.through >= claim.watchUntil) row.attempts = 0;
         row.scan = scan;
         return true;
       },
@@ -68,6 +69,7 @@ function fixture(claims: readonly RecoveryClaim[]) {
         row.leaseUntil = null;
         if (outcome.kind !== "release") {
           const schedule = recoverySchedule(outcome, claim.attempts, now, claim.watchUntil);
+          row.attempts = schedule.attempts;
           row.scan = schedule.scan;
           row.due = schedule.nextCheckAt;
         }
@@ -137,7 +139,7 @@ test("E1 · B vencida recebe backoff, A seguinte entra e Retry-After protege sua
     },
   }, ["org-a"]);
   assert.equal(result.claims, 2);
-  assert.deepEqual(f.finishes, [["b", { kind: "retry" }], ["a", { kind: "retry", retryAfterMs: 35 * minute }]]);
+  assert.deepEqual(f.finishes, [["b", { kind: "retry" }], ["a", { kind: "retry", retryAfterMs: 35 * minute, scanPhase: "watch" }]]);
   assert.deepEqual(f.rows.map(row => row.due), [new Date(+start + 15 * minute), new Date(+start + 35 * minute)]);
 });
 
@@ -232,7 +234,7 @@ test("CA-5 · arranque pelo prazo mais antigo e retomada do cursor A após 429",
   };
   await runPatioRecoveryTick(deps, ["a", "b"]);
   assert.deepEqual(f.visits, ["b", "a"]);
-  assert.deepEqual(f.finishes[0], ["b", { kind: "retry", retryAfterMs: 30 * minute, scan }]);
+  assert.deepEqual(f.finishes[0], ["b", { kind: "retry", retryAfterMs: 30 * minute, scan, scanPhase: "watch" }]);
   assert.deepEqual(f.rows[1]?.scan, scan);
 });
 
@@ -334,3 +336,118 @@ for (const failedPage of [1, 2, 3]) {
     }
   }
 }
+
+for (const offset of [-1, 0, 1]) {
+  for (const retained of [true, false]) {
+    for (const available of [true, false]) {
+      for (const pages of [1, 2]) {
+        test(`G2 · prazo ${offset}, evento retido ${retained}, provedor responde ${available}, páginas ${pages}`, async () => {
+          const day = 24 * 60 * minute;
+          const a = {
+            ...candidate("org-a", "a"), attempts: 20, createdAt: new Date(+start - 32 * day), watchUntil: start,
+          };
+          const f = fixture([a]);
+          const fact = event(a, "evt_capture", -(retained ? 29 : 31) * day);
+          const fetched: Array<string | undefined> = [];
+          const windows: Date[] = [];
+          const applied: string[] = [];
+          const firstCursor = "evt_page_one";
+          const deps: PatioRecoveryTickDeps = {
+            ...f.deps,
+            async listEvents({ cursor, from, through }) {
+              fetched.push(cursor);
+              windows.push(through);
+              if (pages === 2 && !cursor) return { events: [], nextCursor: firstCursor };
+              if (!available) throw new ProviderTimeoutError("listPatioEvents");
+              const occurredAt = Date.parse(fact.occurredAt);
+              return { events: occurredAt >= Math.max(+from, +deps.now() - RECOVERY_WINDOW_MS) && occurredAt <= +through ? [fact] : [] };
+            },
+            async reconcile({ externalEventId }) { applied.push(externalEventId); return "settled"; },
+            async readIntent() { return { status: applied.length ? "settled" : "pending", feeConfirmed: true }; },
+          };
+
+          // A primeira execução pode ocorrer no último milissegundo antes do limite.
+          // A fixture torna a referência elegível nesse instante.
+          f.rows[0]!.due = new Date(+start + offset);
+          f.setTime(f.rows[0]!.due!);
+          await runPatioRecoveryTick(deps, ["org-a"]);
+          assert.deepEqual(fetched, pages === 1 ? [undefined] : [undefined, firstCursor],
+            "M-G2: vencer o prazo deve consultar todas as páginas disponíveis");
+          if (offset < 0 && (!retained || !available)) {
+            assert.equal(f.finishes.at(-1)?.[1].kind, "retry");
+            assert.equal(+f.rows[0]!.due!, +start);
+          }
+          if (offset >= 0 && !available) {
+            assert.equal(f.finishes.at(-1)?.[1].kind, "retry", "a primeira falha final ainda permite retentativa");
+          }
+
+          for (let retry = 0; retry < 4 && f.rows[0]!.due; retry++) {
+            const next = f.rows[0]!.due!;
+            if (f.finishes.at(-1)?.[1].kind === "retry") {
+              assert.ok(next > deps.now(), "a retentativa do provedor usa backoff");
+            }
+            f.setTime(next);
+            await runPatioRecoveryTick(deps, ["org-a"]);
+          }
+
+          if (available && retained) {
+            assert.deepEqual(applied, [fact.eventId]);
+            assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
+          } else {
+            assert.deepEqual(applied, []);
+            assert.deepEqual(f.finishes.at(-1)?.[1], {
+              kind: "review", reason: available ? "event_outside_retention" : "provider_unavailable",
+            });
+            assert.ok(windows.at(-1)! >= start);
+          }
+          assert.equal(f.rows[0]!.due, null);
+          if (pages === 2 && !available && offset >= 0) {
+            assert.deepEqual(fetched.slice(2), [firstCursor, firstCursor], "a retentativa preserva o checkpoint da última página");
+          }
+        });
+      }
+    }
+  }
+}
+
+test("G2 · paginação antiga termina após o prazo e inicia a leitura final", async () => {
+  const a = { ...candidate("org-a", "a"), watchUntil: new Date(+start + 1) };
+  const f = fixture([a]);
+  const requests: Array<[string | undefined, number]> = [];
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    async listEvents({ cursor, through }) {
+      requests.push([cursor, +through]);
+      if (requests.length === 1) {
+        f.setTime(a.watchUntil);
+        return { events: [], nextCursor: "evt_cursor" };
+      }
+      return { events: [] };
+    },
+  };
+  await runPatioRecoveryTick(deps, ["org-a"]);
+  assert.deepEqual(requests, [[undefined, +start], ["evt_cursor", +start], [undefined, +a.watchUntil]]);
+  assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "review", reason: "event_unproven" });
+});
+
+test("G2 · Retry-After da leitura final preserva a janela e permite confirmar", async () => {
+  const a = { ...candidate("org-a", "a"), watchUntil: start };
+  const f = fixture([a]);
+  const fact = event(a, "evt_capture", -minute);
+  const requests: Date[] = [];
+  const deps: PatioRecoveryTickDeps = {
+    ...f.deps,
+    async listEvents({ through }) {
+      requests.push(through);
+      if (requests.length === 1) throw new ProviderRateLimitedError(35 * minute);
+      return { events: [fact] };
+    },
+    async readIntent() { return { status: "settled", feeConfirmed: true }; },
+  };
+  await runPatioRecoveryTick(deps, ["org-a"]);
+  assert.equal(+f.rows[0]!.due!, +start + 35 * minute);
+  f.setTime(f.rows[0]!.due!);
+  await runPatioRecoveryTick(deps, ["org-a"]);
+  assert.deepEqual(requests, [start, start]);
+  assert.deepEqual(f.finishes.at(-1)?.[1], { kind: "close" });
+});

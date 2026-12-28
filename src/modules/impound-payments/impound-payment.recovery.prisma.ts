@@ -195,7 +195,8 @@ export class PrismaImpoundPaymentRecoveryRepository implements RecoveryRepositor
       const count = await tx.$executeRaw`
         UPDATE impound_payment_refs
         SET recovery_cursor = ${scan.cursor}, recovery_scan_target = ${target},
-            recovery_scan_from = ${scan.from}, recovery_scan_through = ${scan.through}, updated_at = ${now}
+            recovery_scan_from = ${scan.from}, recovery_scan_through = ${scan.through}, updated_at = ${now},
+            recovery_attempts = CASE WHEN ${startsReading && scan.through >= claim.watchUntil} THEN 0 ELSE recovery_attempts END
         WHERE tenant_id = ${claim.tenantId}::uuid AND intent_id = ${claim.intentId}::uuid
           AND recovery_claim_token = ${claim.token}::uuid AND recovery_claim_until > ${now}
           AND recovery_cursor IS NOT DISTINCT FROM ${after}::text
