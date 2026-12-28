@@ -89,6 +89,79 @@ test("F2 parte 2: o pátio escolhido recorta o histórico e o movimento, com tot
   }
 });
 
+test("Conserto J2-1 · CA-06: atualização do histórico que falha mantém o resumo com aviso de desatualizado e tenta de novo só a leitura", async () => {
+  const toReviewAntigo = { count: 2, short: "999.00", over: "0.00" };
+  let failed = false;
+  const original = window.setInterval;
+  let tick: (() => void) | undefined;
+  (window as unknown as { setInterval: unknown }).setInterval = (callback: () => void, delay?: number) => {
+    if (delay === 30_000) tick = callback;
+    return original.call(window, callback, delay);
+  };
+  let unmount: (() => Promise<void>) | undefined;
+  try {
+    const view = await mountPage({ routes: {
+      [historyPath]: () => (failed ? refusal(500, "history_failure") : ok({ total: 0, items: [], people: [], toReview: toReviewAntigo })),
+      [movementsPath]: () => ok(todayReport()),
+    } });
+    unmount = view.unmount;
+    assert.match(plain(view.container), /Diferenças a conferir.*Faltou R\$ 999,00/);
+    assert.equal(typeof tick, "function", "a auto-atualização de 30 s ficou registrada");
+    const before = callsTo(historyPath).length;
+    failed = true;
+    await act(async () => tick!());
+    await idle();
+    assert.equal(callsTo(historyPath).length, before + 1, "a atualização em segundo plano repetiu a leitura do histórico");
+    const said = plain(view.container);
+    assert.match(said, /EXE1A11/, "o movimento do dia continua visível durante a falha do histórico");
+    assert.match(said, /Dados desatualizados — última atualização às \d{2}:\d{2}/, "o resumo em cache avisa que está desatualizado, com a hora da última leitura boa");
+    assert.match(said, /Diferenças a conferir.{0,45}Faltou R\$ 999,00/, "o cartão mantém o valor da última leitura boa");
+    // A faixa repete SÓ a leitura do histórico: o movimento do dia não é relido pelo retry (o tick de 30 s é outra coisa).
+    const reads = callsTo(movementsPath).length;
+    await press(button(view.container, /^Tentar novamente$/), "tentar de novo só o histórico");
+    assert.equal(callsTo(historyPath).length, before + 2, "a faixa repete apenas a leitura do histórico");
+    assert.equal(callsTo(movementsPath).length, reads, "a faixa não relê o movimento do dia");
+  } finally {
+    (window as unknown as { setInterval: unknown }).setInterval = original;
+    await unmount?.();
+  }
+});
+
+test("Conserto J2-1 · CA-06: recusa 401/403 na atualização do histórico tira o resumo em cache da tela", async () => {
+  for (const status of [401, 403] as const) {
+    const toReviewAntigo = { count: 2, short: "999.00", over: "0.00" };
+    let refused = false;
+    const original = window.setInterval;
+    let tick: (() => void) | undefined;
+    (window as unknown as { setInterval: unknown }).setInterval = (callback: () => void, delay?: number) => {
+      if (delay === 30_000) tick = callback;
+      return original.call(window, callback, delay);
+    };
+    let unmount: (() => Promise<void>) | undefined;
+    try {
+      const view = await mountPage({ routes: {
+        [historyPath]: () => (refused ? refusal(status, status === 401 ? "unauthorized" : "forbidden") : ok({ total: 0, items: [], people: [], toReview: toReviewAntigo })),
+        [movementsPath]: () => ok(todayReport()),
+      } });
+      unmount = view.unmount;
+      assert.match(plain(view.container), /Faltou R\$ 999,00/);
+      refused = true;
+      await act(async () => tick!());
+      await idle();
+      const said = plain(view.container);
+      assert.ok(!said.includes("999,00"), `${status}: o resumo recusado sai da tela`);
+      assert.doesNotMatch(said, /Dados desatualizados/, `${status}: recusa não é resumo desatualizado`);
+      if (status === 403) {
+        assert.match(said, /EXE1A11/, "403: o movimento do dia continua visível");
+      }
+      // No 401 o cliente limpa a sessão e a página inteira sai do ar (deslogue limpo); o resumo some junto, que é o exigido.
+    } finally {
+      (window as unknown as { setInterval: unknown }).setInterval = original;
+      await unmount?.();
+    }
+  }
+});
+
 test("F2 parte 2: falha no histórico tem tentativa própria e mantém o movimento do dia", async () => {
   const { container, unmount } = await mountPage({ routes: {
     [historyPath]: () => refusal(500, "history_failure"),

@@ -294,8 +294,13 @@ export function CaixaContent(props: CaixaContentProps) {
           ) : (
             <CaixaBlocos lines={lines} line={line} totals={totals} review={review} method={filters.method} now={now} boardAt={board.updatedAt} onOpenCash={openCash} onMethod={props.onMethod} />
           )}
-          {activeTab !== "anteriores" && props.history.failed && !review ? (
-            <p className="cx-falha" role="status">Não foi possível carregar as diferenças a conferir. <button type="button" className="pat-link" onClick={props.onRetryHistory}>Tentar de novo</button></p>
+          {activeTab !== "anteriores" && props.history.failed ? (
+            review ? (
+              // O cartão acima segue exibindo o resumo da última leitura boa; a faixa avisa que está desatualizado e repete SÓ o histórico.
+              <StaleDataBanner lastUpdatedAt={props.history.updatedAt} onRetry={props.onRetryHistory} />
+            ) : (
+              <p className="cx-falha" role="status">Não foi possível carregar as diferenças a conferir. <button type="button" className="pat-link" onClick={props.onRetryHistory}>Tentar de novo</button></p>
+            )
           ) : null}
           {activeTab === "hoje" && totals ? <FaixaPorForma totals={totals} now={now} method={filters.method} onMethod={props.onMethod} /> : null}
           {props.pending ? <PendenciasAutorizacao source={props.pending} lines={lines ?? []} yardNames={yardNames} showYard={line === null && (lines?.length ?? 0) > 1} context={props.context} userName={props.userName} now={now} onDecided={(answer) => props.onDecided(answer.entryId)} onRetry={onRetry} /> : null}

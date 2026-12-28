@@ -31,7 +31,8 @@ function useSource<T>(key: string, read: () => Promise<T>, enabled = true) {
       setFailure(null);
     } catch (cause) {
       if (mine !== sequence.current) return;
-      setFailure({ key, forbidden: cause instanceof ApiError && cause.status === 403 });
+      // Recusa 401/403 não é "desatualizado": é protegido. O dado some da tela em vez de ficar como resumo antigo.
+      setFailure({ key, forbidden: cause instanceof ApiError && (cause.status === 401 || cause.status === 403) });
     }
   }, [key, enabled]);
   useEffect(() => {
