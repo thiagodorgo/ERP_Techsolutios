@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import { isLegacyPaymentCredential } from "../card-screening.mjs";
-import { M03_CATALOG_DELETION_MARK } from "../contracts/legacy-deletion-marks.js";
+import { LEGACY_DELETION_MARKS, M03_CATALOG_DELETION_MARK } from "../contracts/legacy-deletion-marks.js";
 import type { LegacyColumnDestination, LegacyColumnInventoryRow, LegacyColumnPlan } from "../legacy-column-plan.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import type { LegacyHistoricalRecordInput } from "../legacy-import.types.js";
@@ -236,6 +236,10 @@ export function hasM03YardCarrier(source: string): boolean {
     && M03_YARD_CARRIERS[source as M03SourceTable].kind !== "organization";
 }
 
+export const M03_TARIFF_DELETION_MARK = LEGACY_DELETION_MARKS.find(
+  (mark) => mark.table === "itens_planilha_setor" && mark.importer === "m03",
+)!;
+
 export type M03WorkDestination =
   | Exclude<M03Destination, "work">
   | "catalog"
@@ -256,6 +260,11 @@ export function classifyM03WorkRow(
   if (row.sourceTable === M03_CATALOG_DELETION_MARK.table) {
     const mark = row.payload?.[M03_CATALOG_DELETION_MARK.column];
     return M03_CATALOG_DELETION_MARK.alive.some((alive) => mark === alive) ? "catalog" : "archive";
+  }
+  if (row.sourceTable === M03_TARIFF_DELETION_MARK.table && row.payload) {
+    const mark = row.payload[M03_TARIFF_DELETION_MARK.column];
+    return row.periodState !== "closed" && row.periodState !== "historical"
+      && M03_TARIFF_DELETION_MARK.alive.some((alive) => mark === alive) ? "tariff" : "archive";
   }
   if (destination !== "work") return destination;
 

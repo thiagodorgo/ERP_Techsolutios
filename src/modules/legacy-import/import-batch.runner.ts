@@ -5,8 +5,8 @@ import { compileLegacyM08ColumnPlan, LEGACY_M08_TABLES } from "./importers/m08.j
 import { partitionRowsByOrganization } from "./importers/m08.import.js";
 import { createHash } from "node:crypto";
 import {
-  composeM03Archive, composeM03CatalogWork, m03Cursor, m03SourceKey,
-  type M03ArchiveCheckpoint, type M03ArchiveSource, type M03CatalogCriteria, type M03WorkCheckpoint,
+  composeM03Archive, composeM03CatalogWork, composeM03TariffWork, m03Cursor, m03SourceKey,
+  type M03ArchiveCheckpoint, type M03ArchiveSource, type M03CatalogCriteria, type M03TariffCriteria, type M03WorkCheckpoint,
 } from "./importers/m03.import.js";
 import { M03_ARCHIVE_FINANCIAL_SOURCES } from "./importers/m03.js";
 import { assertM04Manifest } from "./importers/m04.import.js";
@@ -114,6 +114,7 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & Pick<CreateLegacy
   readonly m03Projection?: M03ArchiveSource & {
     /** Critérios aprovados por chave física exata de itens_planilha. */
     readonly catalogCriteria?: ReadonlyMap<string, M03CatalogCriteria>;
+    readonly tariffCriteria?: M03TariffCriteria;
   };
   readonly m03ConferenceProjection?: Omit<import("./importers/m03-conference-evidence.import.js").M03ConferenceProjectionInput, "sourceSystem" | "importBatchId" | "actorUserId">;
   /** B-LEG-M14-PROJETOR-M01 — de-paras aprovados; a data de corte vem somente da configuração. */
@@ -184,7 +185,9 @@ export class LegacyImportBatchRunner {
     assertGeographicProjectionChannel(safeInput);
     if (safeInput.m03Projection && !this.repository.projectM03Archive) throw new Error("legacy_m03_archive_target_missing");
     const m03 = prepareM03(safeInput);
-    if (m03?.workRows.length && !this.repository.projectM03Work) throw new Error("legacy_m03_work_target_missing");
+    if (m03 && (m03.workRows.length || m03.tariff.rows.length) && !this.repository.projectM03Work) {
+      throw new Error("legacy_m03_work_target_missing");
+    }
     if (safeInput.geographicProjection && !this.repository.projectGeographicCatalog) {
       throw new Error("legacy_geographic_projector_missing");
     }
@@ -313,7 +316,9 @@ export class LegacyImportBatchRunner {
         let work = m03WorkCheckpointOf(batch.checkpoint);
         if (work && work.identity !== m03.workIdentity) throw new Error("legacy_m03_work_snapshot_mismatch");
         const lastWork = work ? m03.workRows.findIndex(({ record }) => record.sourceKey === work?.lastKey) : -1;
-        if (work && lastWork < 0) throw new Error("legacy_m03_work_cursor_missing");
+        if (work && lastWork < 0 && !(work.complete && work.lastKey === "" && m03.workRows.length === 0)) {
+          throw new Error("legacy_m03_work_cursor_missing");
+        }
         for (let index = lastWork + 1; index < m03.workRows.length && !work?.complete; index++) {
           batch = await this.repository.projectM03Work!(safeInput.tenantId, {
             sourceSnapshot: safeInput.sourceSnapshot,
@@ -353,6 +358,34 @@ export class LegacyImportBatchRunner {
       }
       await this.projectBranches(safeInput, batch.id, lease);
       await this.projectYards(safeInput, safeInput.tables, batch.id, lease);
+      if (m03) {
+        let work = m03WorkCheckpointOf(batch.checkpoint);
+        const tariff = work?.tariff;
+        if (tariff && tariff.identity !== m03.tariffIdentity) throw new Error("legacy_m03_tariff_snapshot_mismatch");
+        const lastTariff = tariff ? m03.tariff.rows.findIndex(({ record }) => record.sourceKey === tariff.lastKey) : -1;
+        if (tariff && lastTariff < 0) throw new Error("legacy_m03_tariff_cursor_missing");
+        for (let index = lastTariff + 1; index < m03.tariff.rows.length && !work?.tariff?.complete; index++) {
+          batch = await this.repository.projectM03Work!(safeInput.tenantId, {
+            sourceSnapshot: safeInput.sourceSnapshot,
+            extractorVersion: safeInput.extractorVersion,
+            transformerVersion: safeInput.transformerVersion,
+            dictionaryVersion: safeInput.dictionaryVersion,
+            scope: safeInput.scope,
+            sourceSystem: safeInput.sourceSystem,
+            actorUserId: safeInput.actorUserId,
+            importBatchId: batch.id,
+            archiveIdentity: m03.identity,
+            identity: m03.tariffIdentity,
+            catalogIdentity: m03.workIdentity,
+            expected: work,
+            phase: "tariff",
+            row: m03.tariff.rows[index]!,
+            complete: index + 1 === m03.tariff.rows.length,
+          }, lease);
+          work = m03WorkCheckpointOf(batch.checkpoint);
+          if (!work?.tariff) throw new Error("legacy_m03_tariff_checkpoint_missing");
+        }
+      }
       const previousGeographic = geographicCheckpointOf(batch.checkpoint);
       const geographicResult = await this.projectGeographicCatalog(safeInput, batch.id, lease);
       if (geographicResult) {
@@ -1079,5 +1112,17 @@ function prepareM03(input: RunLegacyImportInput) {
     archive: identity,
     criteria: workRows.map(({ sourceKey, criteria }) => [sourceKey, criteria]),
   }), "utf8").digest("hex");
-  return { rows, identity, includesCoreRow, workRows, workIdentity };
+  const yardSnapshot = projection.tariffCriteria?.yardSnapshot;
+  const patios = input.tables.find((table) => table.name === "patios")?.rows
+    ?? (yardSnapshot && yardSnapshot.declaredRows === yardSnapshot.rows.length ? yardSnapshot.rows : []);
+  const tariff = composeM03TariffWork(rows, patios, input.sourceOrganizationMap ?? {}, projection.tariffCriteria);
+  const tariffIdentity = createHash("sha256").update(JSON.stringify({
+    archive: identity,
+    yards: tariff.yards,
+    candidates: tariff.candidates.map(({ sourceKey, category, branchId, price }) => [
+      sourceKey, category, branchId, price,
+    ]),
+    evidence: [...(projection.tariffCriteria?.evidence ?? [])].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+  }), "utf8").digest("hex");
+  return { rows, identity, includesCoreRow, workRows, workIdentity, tariff, tariffIdentity };
 }

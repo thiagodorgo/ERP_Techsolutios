@@ -1,7 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
-import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   canReadBranchResource,
   canWriteBranchResource,
@@ -29,7 +28,6 @@ import {
   type TariffRepository,
 } from "./tariff.repository.js";
 import type {
-  CreateTariffInput,
   Tariff,
   TariffActorContext,
   ListTariffInput,
@@ -38,6 +36,7 @@ import type {
 } from "./tariff.types.js";
 import { TariffError } from "./tariff.types.js";
 import {
+  parseTariffCreation,
   parseCurrency,
   parseLimit,
   parseOffset,
@@ -51,7 +50,6 @@ import {
   parseOptionalUuid,
   parseOrigin,
   parseRequiredUuid,
-  parseUnitPrice,
   readOptionalBoolean,
 } from "./tariff.validators.js";
 
@@ -107,42 +105,8 @@ export class TariffService {
     if (!this.reachReaders || (!(this.repository instanceof InMemoryTariffRepository) && !this.repository.createInBranchScope)) {
       throw scopeReaderUnavailable();
     }
-    const priceTableId = parseRequiredUuid(body.price_table_id ?? body.priceTableId, "priceTableId");
-    const billingMode = parseOptionalBillingMode(body.billing_mode ?? body.billingMode);
-    if (!billingMode) {
-      throw new TariffError(422, "TARIFF_INVALID", "billing_mode_required_on_create", "billingMode is required.");
-    }
-    const validFrom = parseOptionalDate(body.valid_from ?? body.validFrom, "validFrom");
-    if (!validFrom) {
-      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "validFrom is required.");
-    }
-    const serviceCatalogId = parseOptionalUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId");
-    const appliesToAllServices = readOptionalBoolean(body.applies_to_all_services ?? body.appliesToAllServices) ?? false;
-    if ((!serviceCatalogId && !appliesToAllServices) || (serviceCatalogId && appliesToAllServices)) {
-      throw new TariffError(422, "TARIFF_INVALID", "tariff_incomplete", "Choose a service or explicitly select all services.");
-    }
-    assertCreationRequirements("tariff", { price_table_id: priceTableId, billing_mode: billingMode, valid_from: validFrom, service_scope: serviceCatalogId ?? appliesToAllServices });
-    const customerId = parseOptionalUuid(body.customer_id ?? body.customerId, "customerId");
-    const input: CreateTariffInput = {
-      tenantId: actor.tenantId,
-      priceTableId,
-      serviceCatalogId,
-      appliesToAllServices,
-      customerId,
-      name: parseOptionalName(body.name),
-      unitPrice: parseUnitPrice(body.unit_price ?? body.unitPrice),
-      currency: parseCurrency(body.currency),
-      origin: parseOrigin(body.origin),
-      rule: parseOptionalRule(body.rule),
-      billingMode,
-      validFrom,
-      validTo: parseOptionalDate(body.valid_to ?? body.validTo, "validTo"),
-      // Sem máquina de estado (RN-CAD-009): status é campo livre; default "active".
-      status: parseOptionalStatus(body.status) ?? "active",
-      isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
-      createdBy: actor.userId,
-      updatedBy: actor.userId,
-    };
+    const input = parseTariffCreation(actor, body);
+    const { priceTableId, serviceCatalogId, customerId } = input;
     const reach = await this.resolveReach(actor);
     const branchId = await this.readableTableBranch(actor, priceTableId, reach);
     if (branchId === undefined) throw invalidPriceTableReference();
