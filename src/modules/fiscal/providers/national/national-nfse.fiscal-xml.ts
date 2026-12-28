@@ -18,6 +18,13 @@ export interface NationalFiscalIdentity {
   readonly originalIssuer: NationalQueryIssuer;
 }
 
+type NationalDpsEnvironment = "1" | "2";
+type NationalIssueIdentity = {
+  readonly accessKey: string;
+  readonly dpsId: string;
+  readonly environment: NationalDpsEnvironment;
+};
+
 type DanfseAddress = {
   readonly street: string;
   readonly number: string;
@@ -174,13 +181,20 @@ function child(parent: XmlElement, name: string, namespace = NFS_E_NATIONAL_V102
   return element;
 }
 
-/** Lê o identificador do XML que será enviado, sem reconstruir a DPS assinada. */
-export function readNationalDpsXmlId(xml: string): string {
+function readDpsEnvironment(dps: XmlElement): NationalDpsEnvironment {
+  const environment = fiscalText(dps, "tpAmb");
+  return environment === "1" || environment === "2" ? environment : invalidXml();
+}
+
+/** Lê a identidade fiscal do pedido sem reconstruir a DPS assinada. */
+export function readNationalDpsXmlIdentity(xml: string): { id: string; environment: NationalDpsEnvironment } {
   assertSupportedContractDocument(xml);
   const root = readXmlRoot(xml);
   if (root.name !== "DPS" || root.namespace !== NFS_E_NATIONAL_V102_NAMESPACE) return invalidXml();
-  const id = requiredChild(root, "infDPS").attributes.get("Id");
-  return id || invalidXml();
+  const dps = requiredChild(root, "infDPS");
+  const id = dps.attributes.get("Id");
+  if (!id) return invalidXml();
+  return { id, environment: readDpsEnvironment(dps) };
 }
 
 function requiredChild(parent: XmlElement, name: string, namespace?: string): XmlElement {
@@ -312,7 +326,7 @@ function assertExpectedIssuer(issuer: XmlElement, dps: XmlElement, originalIssue
 /** Lê os bytes fiscais v1.02 para a consulta e a projeção do DANFSe. */
 export function readNationalFiscalXml(
   xmlBytes: Uint8Array,
-  expectedIdentity?: NationalFiscalIdentity | { readonly accessKey: string; readonly dpsId: string },
+  expectedIdentity?: NationalFiscalIdentity | NationalIssueIdentity,
 ): { readonly xml: string; readonly fiscal: NationalNfseFiscalFields } {
   try {
     if (xmlBytes.byteLength > NATIONAL_MAX_REQUEST_BODY_BYTES) return invalidXml();
@@ -336,7 +350,8 @@ export function readNationalFiscalXml(
     if (expectedIdentity) {
       assertNfseIdentity(nfse, id, expectedIdentity.accessKey);
       if ("dpsId" in expectedIdentity) {
-        if (!expectedIdentity.dpsId || dps.attributes.get("Id") !== expectedIdentity.dpsId) return invalidXml();
+        if (dps.attributes.get("Id") !== expectedIdentity.dpsId ||
+            readDpsEnvironment(dps) !== expectedIdentity.environment) return invalidXml();
       } else {
         assertExpectedIssuer(issuer, dps, expectedIdentity.originalIssuer);
       }

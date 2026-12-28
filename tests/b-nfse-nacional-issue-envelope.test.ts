@@ -24,6 +24,7 @@ const accessKey = "355030820" + "00000000000001" + "0000000000042" + "000000000"
 const dps = {
   dpsId: id,
   xml: `<DPS xmlns="${ns}" versao="1.02"><infDPS Id="${id}">
+    <tpAmb>1</tpAmb>
     <dhEmi>2026-12-28T07:00:00-03:00</dhEmi><dCompet>2026-12-28</dCompet>
     <prest><CNPJ>00000000000001</CNPJ></prest>
     <serv><locPrest><cLocPrestacao>3550308</cLocPrestacao></locPrest>
@@ -32,23 +33,28 @@ const dps = {
     </infDPS>${signed}</DPS>`,
 };
 const xml = `<NFSe xmlns="${ns}" versao="1.02"><infNFSe Id="NFS${accessKey}">
-  <xLocPrestacao>São Paulo</xLocPrestacao><nNFSe>42</nNFSe><xTribNac>Serviço</xTribNac>
+  <xLocEmi>São Paulo</xLocEmi><xLocPrestacao>São Paulo</xLocPrestacao><nNFSe>42</nNFSe><xTribNac>Serviço</xTribNac>
   <cStat>100</cStat><dhProc>2026-12-28T07:00:01-03:00</dhProc>
   <emit><CNPJ>00000000000001</CNPJ><xNome>Emitente sintético</xNome><enderNac>
   <xLgr>Rua sintética</xLgr><nro>1</nro><xBairro>Bairro</xBairro><cMun>3550308</cMun><CEP>00000000</CEP>
   </enderNac></emit><valores><vLiq>10.00</vLiq></valores>${dps.xml}</infNFSe>${signed}</NFSe>`;
-const metadata = { tipoAmbiente: 2, versaoAplicativo: "fixture", dataHoraProcessamento: "2026-12-28T10:00:01Z" };
+const metadata = { tipoAmbiente: 1, versaoAplicativo: "fixture", dataHoraProcessamento: "2026-12-28T10:00:01Z" };
 const success = {
   ...metadata, idDps: id, chaveAcesso: accessKey, nfseXmlGZipB64: gzipSync(xml).toString("base64"),
 };
 const refusal = (...codes: string[]) => ({ ...metadata, idDPS: id, erros: codes.map((codigo) => ({ codigo })) });
 const unknown = { kind: "unknown", code: NATIONAL_ERROR_CODE_UNKNOWN } as const;
+const reconcile = { ...unknown, reason: "reconciliation_required" } as const;
 
-async function issue(status: number, response: unknown) {
+function issue(status: number, response: unknown) {
+  return issueRaw(status, JSON.stringify(response));
+}
+
+async function issueRaw(status: number, body: string) {
   const calls: { method: string; url: string; body?: string }[] = [];
-  const client = new NationalNfseHttpClient(async ({ method, url, body }) => {
-    calls.push({ method, url, body });
-    return new Response(JSON.stringify(response), { status });
+  const client = new NationalNfseHttpClient(async (request) => {
+    calls.push(request);
+    return new Response(body, { status });
   });
   const result = await new NationalNfseAdapter(client).issue(dps);
   assert.equal(calls.length, 1);
@@ -62,12 +68,15 @@ async function issue(status: number, response: unknown) {
 }
 
 test("confirma nota vinculada à DPS assinada, chave e número do XML", async () => {
-  assert.deepEqual(await issue(201, success), { kind: "confirmed", accessKey, number: "42", xml });
+  const confirmed = { kind: "confirmed", accessKey, number: "42", xml };
+  assert.deepEqual(await issue(201, success), confirmed);
+  const alertas = [{ codigo: "A0001", descricao: 'Texto com { "codigo": "A0002" }' }, { codigo: "A0002" }];
+  assert.deepEqual(await issue(201, { ...success, alertas }), confirmed);
 });
 
 test("E0014 exige conciliação obrigatória", async () => {
   for (const error of [refusal("E0014"), refusal("E0001", "E0014")]) {
-    assert.deepEqual(await issue(400, error), { ...unknown, reason: "reconciliation_required" });
+    assert.deepEqual(await issue(400, error), reconcile);
   }
 });
 
@@ -76,8 +85,8 @@ test("E0001 correlacionado é recusa definitiva documentada", async () => {
 });
 
 test("código fora da lista ou recusa sem vínculo permanece unknown", async () => {
-  assert.deepEqual(await issue(400, refusal("E0001", "X9999")), unknown);
-  assert.deepEqual(await issue(400, { ...refusal("E0001"), idDPS: otherId }), unknown);
+  assert.deepEqual(await issue(400, refusal("E0001", "X9999")), reconcile);
+  assert.deepEqual(await issue(400, { ...refusal("E0001"), idDPS: otherId }), reconcile);
 });
 
 test("HTTP 5xx permanece unknown mesmo com recusa conhecida", async () => {
@@ -89,17 +98,83 @@ test("GZip truncado ou acima do limite descomprimido permanece unknown", async (
     gzipSync(xml).subarray(0, -4),
     gzipSync(xml + " ".repeat(NATIONAL_MAX_REQUEST_BODY_BYTES)),
   ]) {
-    assert.deepEqual(await issue(201, { ...success, nfseXmlGZipB64: bytes.toString("base64") }), unknown);
+    assert.deepEqual(await issue(201, { ...success, nfseXmlGZipB64: bytes.toString("base64") }), reconcile);
   }
 });
 
 test("DPS diferente no XML ou no envelope permanece unknown", async () => {
   const differentXml = gzipSync(xml.replace(id, otherId)).toString("base64");
-  assert.deepEqual(await issue(201, { ...success, nfseXmlGZipB64: differentXml }), unknown);
-  assert.deepEqual(await issue(201, { ...success, idDps: otherId }), unknown);
+  assert.deepEqual(await issue(201, { ...success, nfseXmlGZipB64: differentXml }), reconcile);
+  assert.deepEqual(await issue(201, { ...success, idDps: otherId }), reconcile);
 });
 
 test("controle de vínculo: nota válida de outra DPS nunca confirma a DPS enviada", async () => {
   const differentXml = gzipSync(xml.replace(id, otherId)).toString("base64");
-  assert.deepEqual(await issue(201, { ...success, idDps: otherId, nfseXmlGZipB64: differentXml }), unknown);
+  assert.deepEqual(await issue(201, { ...success, idDps: otherId, nfseXmlGZipB64: differentXml }), reconcile);
+});
+
+const refusalBody = refusal("E0001");
+const fieldCases = [
+  { status: 201, body: success, fields: {
+    tipoAmbiente: 2, versaoAplicativo: "", dataHoraProcessamento: "ontem",
+    idDps: otherId, chaveAcesso: "9".repeat(50), nfseXmlGZipB64: "inválido",
+  } },
+  { status: 400, body: refusalBody, fields: {
+    tipoAmbiente: 2, versaoAplicativo: "", dataHoraProcessamento: "ontem",
+    idDPS: otherId, erros: [],
+  } },
+];
+
+for (const { status, body, fields } of fieldCases) {
+  for (const [field, different] of Object.entries(fields)) {
+    test(`HTTP ${status} exige ${field} válido, presente e único`, async () => {
+      const missing: Record<string, unknown> = { ...body };
+      delete missing[field];
+      const duplicate = `{${JSON.stringify(field)}:${JSON.stringify(different)},${JSON.stringify(body).slice(1)}`;
+      for (const [label, raw] of [
+        ["alterado", JSON.stringify({ ...body, [field]: different })],
+        ["ausente", JSON.stringify(missing)],
+        ["repetido", duplicate],
+      ]) {
+        assert.deepEqual(await issueRaw(status, raw), reconcile, label);
+      }
+    });
+  }
+}
+
+test("HTTP 201 exige tpAmb válido, presente e único na DPS incorporada", async () => {
+  const tpAmb = "<tpAmb>1</tpAmb>";
+  for (const replacement of ["<tpAmb>2</tpAmb>", "", tpAmb + tpAmb, "<tpAmb>3</tpAmb>"]) {
+    const nfseXmlGZipB64 = gzipSync(xml.replace(tpAmb, replacement)).toString("base64");
+    assert.deepEqual(await issue(201, { ...success, nfseXmlGZipB64 }), reconcile, replacement);
+  }
+  const homologation = gzipSync(xml.replace(tpAmb, "<tpAmb>2</tpAmb>")).toString("base64");
+  assert.deepEqual(await issue(201, { ...success, tipoAmbiente: 2, nfseXmlGZipB64: homologation }), reconcile);
+});
+
+test("HTTP 201 exige número fiscal que corresponda à chave da nota", async () => {
+  const number = "<nNFSe>42</nNFSe>";
+  for (const replacement of ["<nNFSe>43</nNFSe>", "", number + number]) {
+    const nfseXmlGZipB64 = gzipSync(xml.replace(number, replacement)).toString("base64");
+    assert.deepEqual(await issue(201, { ...success, nfseXmlGZipB64 }), reconcile, replacement);
+  }
+});
+
+test("HTTP 400 exige codigo válido, presente e único em cada erro", async () => {
+  const { erros: _erros, ...fields } = refusalBody;
+  const fieldsJson = JSON.stringify(fields).slice(1, -1);
+  for (const errors of [
+    '[{"codigo":"E0001"},{"codigo":"X9999"}]',
+    '[{"codigo":"E0001"},{}]',
+    '[{"codigo":"E0014","codi\\u0067o":"E0001"}]',
+    '[{"codigo":"E0001","codigo":"E0001"}]',
+    '[{"codigo":"E0001","descricao":{"aninhado":1,"aninhado":2}}]',
+  ]) {
+    assert.deepEqual(await issueRaw(400, `{${fieldsJson},"erros":${errors}}`), reconcile, errors);
+  }
+});
+
+test("HTTP 201 e 400 rejeitam envelopes que misturam os campos das duas formas", async () => {
+  assert.deepEqual(await issue(201, { ...success, idDPS: otherId }), reconcile);
+  assert.deepEqual(await issue(400, { ...refusalBody, idDps: otherId }), reconcile);
 });
