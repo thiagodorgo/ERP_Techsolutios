@@ -149,12 +149,26 @@ final entryChargeRepositoryProvider = Provider<EntryChargeRepository>(
 );
 
 final entryChargeSyncReplayServiceProvider =
-    Provider<EntryChargeSyncReplayService>(
-      (ref) => EntryChargeSyncReplayService(
+    Provider<EntryChargeSyncReplayService>((ref) {
+      final queue = ref.watch(syncQueueRepositoryProvider);
+      return EntryChargeSyncReplayService(
+        beginSession: () {
+          if (!ref.mounted) return () => false;
+          final epoch = ref.read(authStateProvider.notifier).epoch;
+          if (!ref.mounted) return () => false;
+          final owner = ref.read(syncQueueOwnerIdProvider);
+          return () =>
+              owner != null &&
+              ref.mounted &&
+              ref.read(authStateProvider.notifier).epoch == epoch &&
+              ref.mounted &&
+              ref.read(syncQueueOwnerIdProvider) == owner;
+        },
+        recoveryQueue: queue,
         queue: ref.watch(replaySyncQueueRepositoryProvider),
         api: ref.watch(entryChargeRemoteApiProvider),
-      ),
-    );
+      );
+    });
 
 final expenseSyncApiProvider = Provider<ExpenseSyncApi>(
   (ref) => MockExpenseSyncApi(SyncApiResult.success),
