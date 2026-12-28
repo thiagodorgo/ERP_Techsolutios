@@ -150,6 +150,7 @@ test("operacionais: cabeçalho, ordem dos blocos, linha que abre o detalhe por c
   assert.equal(tela.byClass("pat-page-header").length, 1);
   tela.ordem("pat-kpi-row--5", "ui-proportion-bars", "pat-ab-table");
   assert.equal(tela.rows().length, 3);
+  assert.equal(tela.card("Publicados").getAttribute("aria-pressed"), "true");
   assert.ok(tela.rows().every((row) => elements(row, (el) => el.localName === "button").length === 0));
   assert.equal(tela.botao("Iniciar execução"), undefined);
   await tela.clicar(tela.row("a1"));
