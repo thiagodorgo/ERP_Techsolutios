@@ -224,29 +224,91 @@ for (const { rule, source, field, good, bad, goodKey = accessKey, badKey, sent =
   });
 }
 
+// Anexo I v1.02, RN 54–66. Cada linha usa uma nota completa, inclusive quando o valor é zero.
+const valueRules = [
+  { field: "vBC", rule: "E1295", required: "apuração normal", forbidden: "RN 54–57",
+    expected: "10.00", changed: "9.00", sent: taxable, good: xml.replace(dps.xml, taxable.xml) },
+  { field: "pAliqAplic", rule: "LEIAUTE-47", required: "apuração normal com pAliq", forbidden: "RN 54–57",
+    expected: "5.00", changed: "4.00", sent: retained, good: retainedXml },
+  { field: "vISSQN", rule: "E1289", required: "base e alíquota na operação tributada", forbidden: "RN 54–57",
+    expected: "0.50", changed: "0.40", sent: taxable, good: xml.replace(dps.xml, taxable.xml) },
+  { field: "vTotalRet", rule: "E1506", required: "retenção positiva", forbidden: "RN 54–57",
+    expected: "0.50", changed: "0.00", sent: retained, good: retainedXml },
+  { field: "vLiq", rule: "E1508", required: "sempre", forbidden: "segunda ocorrência",
+    expected: "9.50", changed: "10.00", sent: retained, good: retainedXml },
+] as const;
+
+for (const { field, rule, required, forbidden, expected, changed, sent, good } of valueRules) {
+  test(`J1-7 ${rule} ${field} · ${required} · ${forbidden}`, async () => {
+    const element = `<${field}>${expected}</${field}>`;
+    assert.ok(good.includes(element));
+    assert.deepEqual(await issueWithNfse(good, accessKey, sent), {
+      kind: "confirmed", accessKey, number: "42", xml: good,
+    });
+    const wrong = good.replace(element, `<${field}>${changed}</${field}>`);
+    assert.deepEqual(await issueWithNfse(wrong, accessKey, sent), ruleReconciliation(rule), "trocado");
+    assert.deepEqual(await issueWithNfse(good.replace(element, ""), accessKey, sent), ruleReconciliation(rule), "ausente");
+    if (field === "vLiq") {
+      assertReconciliation(await issueWithNfse(good.replace(element, element + element), accessKey, sent));
+    } else {
+      const prohibited = exemptXml.replace("<vLiq>", element + "<vLiq>");
+      assert.deepEqual(await issueWithNfse(prohibited, accessKey, exempt), ruleReconciliation("E1303"));
+    }
+  });
+}
+
+test("J1-7 admite ausência de vTotalRet sem retenção e exige alíquota mesmo sem pAliq na DPS", async () => {
+  const noRetention = xml.replace(dps.xml, taxable.xml).replace("<vTotalRet>0.00</vTotalRet>", "");
+  assert.deepEqual(await issueWithNfse(noRetention, accessKey, taxable), {
+    kind: "confirmed", accessKey, number: "42", xml: noRetention,
+  });
+  const zero = noRetention.replace("<pAliqAplic>5.00", "<pAliqAplic>0.00").replace("<vISSQN>0.50", "<vISSQN>0.00");
+  assert.deepEqual(await issueWithNfse(zero, accessKey, taxable), {
+    kind: "confirmed", accessKey, number: "42", xml: zero,
+  });
+  assert.deepEqual(await issueWithNfse(zero.replace("<vISSQN>0.00</vISSQN>", ""), accessKey, taxable),
+    ruleReconciliation("E1289"));
+  const noRate = noRetention.replace("<pAliqAplic>5.00</pAliqAplic>", "");
+  assert.deepEqual(await issueWithNfse(noRate, accessKey, taxable), ruleReconciliation("E1289"));
+});
+
+test("J1-7 exige incidência e descrição separadamente na operação tributável", async () => {
+  const good = xml.replace(dps.xml, taxable.xml);
+  for (const field of ["cLocIncid", "xLocIncid"]) {
+    const element = new RegExp(`<${field}>[^<]+</${field}>`);
+    assert.deepEqual(await issueWithNfse(good.replace(element, ""), accessKey, taxable), ruleReconciliation("E1305"), field);
+    const present = good.match(element);
+    assert.ok(present);
+    const prohibited = exemptXml.replace("<xTribNac>", present[0] + "<xTribNac>");
+    assert.deepEqual(await issueWithNfse(prohibited, accessKey, exempt), ruleReconciliation("E1301"));
+  }
+});
+
 // Anexo I 10/12, LEIAUTE DPS_NFS-e 1.02, linhas 4–105. Só o trecho anterior à DPS é alterado.
 const envelopeXml = xml.slice(0, xml.indexOf(dps.xml));
+// Condições da presença no fluxo de emissão. Nos campos sempre obrigatórios,
+// a forma proibida é uma segunda ocorrência. Valores têm tabela específica acima.
 const checkedLeaves = [
   ["xLocEmi", "São Paulo", "Campinas"],
   ["xLocPrestacao", "São Paulo", "Campinas"],
   ["nNFSe", "42", "43"],
-  ["cLocIncid", "3550308", "3509502"],
-  ["xLocIncid", "São Paulo", "Campinas"],
+  ["cLocIncid", "3550308", "3509502", "tributável", "imune, exportação ou não incidência"],
+  ["xLocIncid", "São Paulo", "Campinas", "com cLocIncid", "sem cLocIncid"],
   ["ambGer", "2", "1"],
   ["tpEmis", "1", "2"],
-  ["procEmi", "1", "2"],
+  ["procEmi", "1", "2", "opcional", "fora da API"],
   ["cStat", "100", "101"],
-  ["emit/CNPJ", "00000000000001", "00000000000009"],
-  ["emit/IM", "12345", "98765"],
+  ["emit/CNPJ", "00000000000001", "00000000000009", "prestador CNPJ", "prestador CPF"],
+  ["emit/IM", "12345", "98765", "com IM na DPS", "sem IM na DPS"],
   ["emit/xNome", "Emitente sintético", "Outro emitente"],
   ["emit/enderNac/xLgr", "Rua sintética", "Outra rua"],
   ["emit/enderNac/nro", "1", "2"],
-  ["emit/enderNac/xCpl", "Sala 1", "Sala 2"],
+  ["emit/enderNac/xCpl", "Sala 1", "Sala 2", "com xCpl na DPS", "sem xCpl na DPS"],
   ["emit/enderNac/xBairro", "Bairro", "Outro bairro"],
   ["emit/enderNac/cMun", "3550308", "3509502"],
   ["emit/enderNac/CEP", "00000000", "00000100"],
-  ["emit/fone", "11900000000", "11911111111"],
-  ["emit/email", "fiscal@example.invalid", "outro@example.invalid"],
+  ["emit/fone", "11900000000", "11911111111", "com fone na DPS", "sem fone na DPS"],
+  ["emit/email", "fiscal@example.invalid", "outro@example.invalid", "com email na DPS", "sem email na DPS"],
   ["valores/vBC", "10.00", "9.00"],
   ["valores/pAliqAplic", "5.00", "4.00"],
   ["valores/vISSQN", "0.50", "0.40"],
@@ -254,18 +316,68 @@ const checkedLeaves = [
   ["valores/vLiq", "10.00", "9.00"],
 ] as const;
 
-for (const [path, original, changed] of checkedLeaves) {
-  test(`CA-02 confere NFS-e/${path}`, async () => {
+// Leiaute 5–50. Os campos do provedor sem equivalente na DPS têm validação própria.
+const providerOnly = ["xTribNac", "verAplic", "dhProc", "nDFSe", "UF"];
+test("J1-7 toda folha vinculada da fixture tem linha na tabela", () => {
+  const fields = [...envelopeXml.matchAll(/<(\w+)>[^<]+<\/\1>/g)].map((match) => match[1]);
+  const covered = checkedLeaves.map(([path]) => path.split("/").at(-1));
+  assert.deepEqual(fields.sort(), [...covered, ...providerOnly].sort());
+  assert.deepEqual(valueRules.map(({ field }) => field).sort(),
+    checkedLeaves.filter(([path]) => path.startsWith("valores/")).map(([path]) => path.split("/")[1]).sort());
+});
+
+for (const [path, original, changed, required = "sempre", forbidden = "segunda ocorrência"] of checkedLeaves) {
+  test(`CA-02 confere NFS-e/${path} · ${required} · ${forbidden}`, async () => {
     const name = path.split("/").at(-1);
     const element = `<${name}>${original}</${name}>`;
     assert.ok(envelopeXml.includes(element));
     const replacements = [`<${name}>${changed}</${name}>`, element + element];
+    // procEmi é opcional. A retenção positiva é exercitada na tabela de valores.
+    if (required !== "opcional" && path !== "valores/vTotalRet") replacements.push("");
     for (const replacement of replacements) {
       const returnedXml = envelopeXml.replace(element, replacement) + xml.slice(envelopeXml.length);
       assertReconciliation(await issueWithNfse(returnedXml), replacement);
     }
   });
 }
+
+test("J1-7 proíbe informação opcional do emitente sem origem na DPS", async () => {
+  for (const [path, value, , , forbidden] of checkedLeaves) {
+    if (!forbidden?.endsWith("na DPS")) continue;
+    const name = path.split("/").at(-1);
+    const element = `<${name}>${value}</${name}>`;
+    const sent = { ...dps, xml: dps.xml.replace(element, "") };
+    const prohibited = xml.replace(dps.xml, sent.xml);
+    const good = prohibited.replace(element, "");
+    assert.deepEqual(await issueWithNfse(good, accessKey, sent), {
+      kind: "confirmed", accessKey, number: "42", xml: good,
+    });
+    assertReconciliation(await issueWithNfse(prohibited, accessKey, sent), name);
+  }
+});
+
+test("J1-7 não aceita descrição municipal ou NBS sem código correspondente", async () => {
+  for (const [field, code] of [["xTribMun", "cTribMun"], ["xNBS", "cNBS"]]) {
+    const description = `<${field}>Descrição</${field}>`;
+    const prohibited = xml.replace("</xTribNac>", "</xTribNac>" + description);
+    assertReconciliation(await issueWithNfse(prohibited), field);
+    const value = code === "cTribMun" ? "001" : "123456789";
+    const sent = { ...dps, xml: dps.xml.replace("<xDescServ>", `<${code}>${value}</${code}><xDescServ>`) };
+    const good = prohibited.replace(dps.xml, sent.xml);
+    assert.deepEqual(await issueWithNfse(good, accessKey, sent), {
+      kind: "confirmed", accessKey, number: "42", xml: good,
+    });
+    assertReconciliation(await issueWithNfse(good.replace(description, ""), accessKey, sent), field);
+    assertReconciliation(await issueWithNfse(good.replace(description, description + description), accessKey, sent), field);
+  }
+});
+
+test("J1-7 valida o par local e descrição mesmo sem tribMun na DPS", async () => {
+  for (const [field, rule] of [["cLocIncid", "E1329"], ["xLocIncid", "E1327"]]) {
+    const missing = xml.replace(new RegExp(`<${field}>[^<]+</${field}>`), "");
+    assert.deepEqual(await issueWithNfse(missing), ruleReconciliation(rule));
+  }
+});
 
 const keyParts = [
   ["município", 0, "3509502"],
@@ -275,12 +387,18 @@ const keyParts = [
   ["número da nota", 23, "0000000000043"],
   ["ano e mês de emissão", 36, "2611"],
   ["série da DPS", 40, "00002"],
+  ["código alfanumérico", 45, "A001"],
+  ["DV", 49, "6"],
 ] as const;
 
 for (const [part, start, changed] of keyParts) {
   test(`CA-02 confere chave por ${part} mesmo quando o Id XML usa a mesma chave`, async () => {
     const otherKey = accessKey.slice(0, start) + changed + accessKey.slice(start + changed.length);
     assertReconciliation(await issueWithNfse(xml.replace(accessKey, otherKey), otherKey));
+    const missing = accessKey.slice(0, start) + accessKey.slice(start + changed.length);
+    assertReconciliation(await issueWithNfse(xml.replace(accessKey, missing), missing));
+    const duplicated = accessKey.slice(0, start) + changed + accessKey.slice(start);
+    assertReconciliation(await issueWithNfse(xml.replace(accessKey, duplicated), duplicated));
   });
 }
 
@@ -301,6 +419,11 @@ test("CA-02 confere CPF e preenchimento da inscrição federal na chave", async 
   assert.deepEqual(await issueWithNfse(cpfNfse, cpfKey, cpfDps), {
     kind: "confirmed", accessKey: cpfKey, number: "42", xml: cpfNfse,
   });
+  for (const replacement of ["", cpfField + cnpjField]) {
+    assertReconciliation(await issueWithNfse(cpfNfse.replace(cpfField, replacement), cpfKey, cpfDps));
+  }
+  assertReconciliation(await issueWithNfse(cpfNfse.replace(cpfField, cnpjField), cpfKey, cpfDps));
+  assertReconciliation(await issueWithNfse(xml.replace(cnpjField, cnpjField + cpfField)));
   const changed = cpfNfse.replace(cpfField, "<CPF>00000000019</CPF>");
   assert.deepEqual(await issueWithNfse(changed, cpfKey, cpfDps), reconcile);
 });
@@ -365,6 +488,7 @@ for (const leaf of unsignedDps.matchAll(/<([A-Za-z][A-Za-z0-9]*)>([^<]+)<\/\1>/g
     const changed = replaceLeaf(`<${name}>${changedValue}</${name}>`);
     assertReconciliation(await issue(201, replyWithDps(changed).body), "folha alterada");
     assertReconciliation(await issue(201, replyWithDps(replaceLeaf("")).body), "folha ausente");
+    assertReconciliation(await issue(201, replyWithDps(replaceLeaf(element + element)).body), "folha repetida");
   });
 }
 
@@ -391,7 +515,7 @@ test("CA-02 exige a mesma estrutura e os mesmos atributos da DPS", async () => {
 });
 
 test("CA-02 exige série, número, município emissor, prestador e tomador nas duas DPS", async () => {
-  for (const field of ["serie", "nDPS", "cLocEmi", "prest", "toma"]) {
+  for (const field of ["serie", "nDPS", "dCompet", "cLocEmi", "prest", "toma", "cTribNac", "xDescServ", "vServ"]) {
     const incomplete = dps.xml.replace(new RegExp(`<${field}>[^]*?</${field}>`), "");
     const { body } = replyWithDps(incomplete);
     assertReconciliation(await issueRaw(201, JSON.stringify(body), { ...dps, xml: incomplete }), field);

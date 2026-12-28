@@ -434,7 +434,7 @@ function assertIssueFields(
 function assertRepeatedFields(note: XmlElement, sent: XmlElement, fields: readonly string[]): void {
   for (const field of fields) {
     const value = optionalText(sent, field);
-    if (value !== null && optionalText(note, field) !== value) return invalidXml();
+    if (optionalText(note, field) !== value) return invalidXml();
   }
 }
 
@@ -449,7 +449,8 @@ function assertIssueIssuer(
   if (identification.type !== document.type || identification.value !== document.value ||
       optionalText(issuer, "IM") !== optionalText(provider, "IM") ||
       requiredText(issuerAddress, "cMun") !== municipality) return invalidXml();
-  assertRepeatedFields(issuer, provider, ["xNome", "fone", "email"]);
+  if (optionalText(provider, "xNome") !== null) assertRepeatedFields(issuer, provider, ["xNome"]);
+  assertRepeatedFields(issuer, provider, ["fone", "email"]);
   const address = child(provider, "end");
   if (address) {
     assertRepeatedFields(issuerAddress, address, ["xLgr", "nro", "xCpl", "xBairro"]);
@@ -508,11 +509,16 @@ function assertIssueValues(values: XmlElement, dps: XmlElement): void {
   const federal = trib && child(trib, "tribFed");
   const taxation = local ? requiredText(local, "tribISSQN") : null;
   const onlyNet = values.children.every((value) => value.name === "vLiq");
-  assertIssueRule("E1303", taxation === null || taxation === "1" || onlyNet);
   const regime = requiredChild(requiredChild(dps, "prest"), "regTrib");
-  assertIssueRule("E1302", requiredText(regime, "opSimpNac") !== "2" || onlyNet);
-  assertIssueRule("E1307", requiredText(regime, "regEspTrib") === "0" || onlyNet);
-  assertIssueRule("E1311", !(local && child(local, "exigSusp")) || onlyNet);
+  // RN 54–57. A mesma condição decide a proibição e a obrigatoriedade dos valores.
+  const exemptions = [
+    ["E1303", taxation !== null && taxation !== "1"],
+    ["E1302", requiredText(regime, "opSimpNac") === "2"],
+    ["E1307", requiredText(regime, "regEspTrib") !== "0"],
+    ["E1311", !!local && !!child(local, "exigSusp")],
+  ] as const;
+  for (const [rule, applies] of exemptions) assertIssueRule(rule, !applies || onlyNet);
+  const calculatesIss = !exemptions.some(([, applies]) => applies);
   assertIssueFields(values, ["vBC", "pAliqAplic", "vISSQN", "vTotalRet", "vLiq"], []);
   if (child(sentValues, "vAjusteBC") || (local && child(local, "BM")) ||
       (federal && child(federal, "piscofins"))) return invalidXml();
@@ -521,18 +527,20 @@ function assertIssueValues(values: XmlElement, dps: XmlElement): void {
   const rate = issueCents(values, "pAliqAplic", RATE);
   const declaredRate = issueCents(local, "pAliq", RATE);
   const iss = issueCents(values, "vISSQN");
-  assertIssueRule("E1295", base === null || base === service - unconditional);
+  // A apuração exige os três componentes mesmo quando o resultado é zero.
+  assertIssueRule("E1295", !calculatesIss || base === service - unconditional);
   assertIssueRule("E1300", rate === null || rate <= 500n);
-  assertIssueRule("LEIAUTE-47", rate === null || declaredRate === null || rate === declaredRate);
-  // Alíquota em centésimos de ponto percentual. O resultado fica em centavos, arredondado ao centavo.
-  assertIssueRule("E1289", iss === null || (base !== null && rate !== null && iss === (base * rate + 5000n) / 10000n));
-
+  assertIssueRule("LEIAUTE-47", !calculatesIss || declaredRate === null || rate === declaredRate);
   const retentionType = local ? requiredText(local, "tpRetISSQN") : "1";
   assertIssueRule("E1506", ["1", "2", "3"].includes(retentionType) && (retentionType === "1" || iss !== null));
+  // Alíquota em centésimos de ponto percentual. O resultado fica em centavos, arredondado ao centavo.
+  assertIssueRule("E1289", !calculatesIss ||
+    (base !== null && rate !== null && iss === (base * rate + 5000n) / 10000n));
   const retained = (issueCents(federal, "vRetCP") ?? 0n) +
     (issueCents(federal, "vRetIRRF") ?? 0n) + (issueCents(federal, "vRetCSLL") ?? 0n) +
     (retentionType === "1" ? 0n : iss ?? 0n);
-  assertIssueRule("E1506", (issueCents(values, "vTotalRet") ?? 0n) === retained);
+  const totalRetained = issueCents(values, "vTotalRet");
+  assertIssueRule("E1506", totalRetained === retained || (totalRetained === null && retained === 0n));
   assertIssueRule("E1508", issueCents(values, "vLiq") === service - unconditional - conditional - retained);
 }
 
@@ -601,11 +609,12 @@ function assertIssueEnvelope(nfse: XmlElement, dps: XmlElement, issuer: XmlEleme
     const expected = issueIncidence(dps, requiredText(serviceCode, "cTribNac"), provision, municipality);
     assertIssueRule(expected.ruleCode, incidence === expected.municipality);
   }
-  if ((incidence === null) !== (incidenceLocality === null) ||
-      (incidence === municipality && incidenceLocality !== issuerLocality) ||
+  assertIssueRule("E1327", incidence === null || incidenceLocality !== null);
+  assertIssueRule("E1329", incidence !== null || incidenceLocality === null);
+  if ((incidence === municipality && incidenceLocality !== issuerLocality) ||
       (incidence !== null && incidence === provision && incidenceLocality !== serviceLocality) ||
-      (optionalText(nfse, "xTribMun") !== null && optionalText(serviceCode, "cTribMun") === null) ||
-      (optionalText(nfse, "xNBS") !== null && optionalText(serviceCode, "cNBS") === null)) return invalidXml();
+      (optionalText(nfse, "xTribMun") === null) !== (optionalText(serviceCode, "cTribMun") === null) ||
+      (optionalText(nfse, "xNBS") === null) !== (optionalText(serviceCode, "cNBS") === null)) return invalidXml();
 
   const provider = requiredChild(dps, "prest");
   const document = readIdentification(provider, ["CNPJ", "CPF"]);
