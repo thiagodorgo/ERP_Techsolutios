@@ -5,7 +5,7 @@
 const SENTENCES: Readonly<Record<string, string>> = {
   first_organization_required: "Escolha a primeira organização do grupo.",
   invalid_tenant_ids: "Escolha a primeira organização do grupo.",
-  first_account_required: "Um grupo novo precisa do administrador da primeira organização.",
+  first_account_required: "Informe o nome e o e-mail do primeiro administrador da organização.",
   group_without_account: "A primeira organização ainda não tem nenhuma conta. Crie o administrador dela primeiro.",
   first_account_inactive: "A primeira conta desta organização está inativa. Reative a conta ou escolha outra organização.",
   first_account_not_admin: "A primeira conta desta organização não é de administrador. Escolha outra organização.",

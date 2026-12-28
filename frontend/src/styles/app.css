@@ -9656,8 +9656,8 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 .exit-process-miolo { display: grid; gap: 8px; padding: 8px 0; }
 /* Erro de campo com a cor de erro (não a cinza de ajuda): borda e mensagem ficam na cor crítica quando o campo é
    inválido (aria-invalid). Escopado à janela de saída para não mudar o resto do sistema. */
-[data-modal="registrar-saida"] .ui-field .ui-input[aria-invalid="true"] { border-color: var(--border-critical); }
-[data-modal="registrar-saida"] .ui-field .ui-input[aria-invalid="true"] ~ small { color: var(--color-status-danger); }
+[data-modal="registrar-saida"] .ui-field .ui-input[aria-invalid="true"], [data-modal="nova-organizacao"] .ui-field .ui-input[aria-invalid="true"] { border-color: var(--border-critical); }
+[data-modal="registrar-saida"] .ui-field .ui-input[aria-invalid="true"] ~ small, [data-modal="nova-organizacao"] .ui-field .ui-input[aria-invalid="true"] ~ small { color: var(--color-status-danger); }
 @media (max-width: 1100px) {
   .exit-process-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

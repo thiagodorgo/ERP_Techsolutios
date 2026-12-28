@@ -83,9 +83,9 @@ export function NewOrganizationDialog({ onClose, onCreated, groups: suppliedGrou
   const [groupName, setGroupName] = useState("");
   const [name, setName] = useState("");
   const [planCode, setPlanCode] = useState<PlatformPlan | "">("");
-  const [withAdmin, setWithAdmin] = useState(false);
   const [adminName, setAdminName] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
+  const [adminChecked, setAdminChecked] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CreatePlatformOrganizationResult | null>(null);
@@ -98,24 +98,28 @@ export function NewOrganizationDialog({ onClose, onCreated, groups: suppliedGrou
   const validGroup = groupMode === "existing" ? Boolean(groupId) : Boolean(groupName.trim());
   const canCreateGroup = permissions.includes(CREATE_ADMIN);
   const newGroup = groupMode === "new";
-  const sendsAdmin = newGroup || withAdmin;
   // Em tela baixa os campos da última etapa ficariam atrás do rodapé fixo: ao chegar nela, eles vêm para o meio da janela.
   const adminFields = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (step === 3 && sendsAdmin) adminFields.current?.scrollIntoView?.({ block: "center" });
-  }, [step, sendsAdmin]);
-  const validAdmin = !sendsAdmin || (Boolean(adminName.trim()) && Boolean(adminEmail.trim()));
-  const canSubmit = validGroup && Boolean(name.trim()) && validAdmin && !sending;
+    if (step === 3) adminFields.current?.scrollIntoView?.({ block: "center" });
+  }, [step]);
+  // A primeira conta é obrigatória em toda organização nova; o que falta aparece no próprio campo ao tentar criar.
+  const nameProblem = adminName.trim() ? null : "Informe o nome do administrador.";
+  const emailProblem = !adminEmail.trim() ? "Informe o e-mail do administrador." : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail.trim()) ? null : "Digite um e-mail válido.";
+  const nameField = useRef<HTMLInputElement | null>(null);
+  const emailField = useRef<HTMLInputElement | null>(null);
+  const canSubmit = validGroup && Boolean(name.trim()) && !sending;
   const canEditSteps = !sending;
   const input = useMemo<CreateTenantInput | null>(() => canSubmit ? {
     name: name.trim(),
     group: groupMode === "existing" ? { id: groupId } : { name: groupName.trim() },
     ...(planCode ? { plan: { code: planCode } } : {}),
-    ...(sendsAdmin ? { admin: { name: adminName.trim(), email: adminEmail.trim() } } : {}),
-  } : null, [adminEmail, adminName, canSubmit, groupId, groupMode, groupName, name, planCode, sendsAdmin]);
+    admin: { name: adminName.trim(), email: adminEmail.trim() },
+  } : null, [adminEmail, adminName, canSubmit, groupId, groupMode, groupName, name, planCode]);
 
   async function create() {
     if (!input || sending) return;
+    if (nameProblem || emailProblem) { setAdminChecked(true); (nameProblem ? nameField : emailField).current?.focus?.(); return; }
     setSending(true); setError(null);
     try { const created = await createPlatformTenant(input); setResult(created); onCreated(); }
     catch (item) { const refusal = creationRefusal(item); setError(refusal.message); setStep(refusal.step); setSending(false); }
@@ -128,16 +132,16 @@ export function NewOrganizationDialog({ onClose, onCreated, groups: suppliedGrou
 
   const stepNames = ["Grupo (matriz)", "Filial", "Plano", "Administrador"] as const;
   const stepBodies = [
-    <section key="group"><p>Obrigatório.</p><h3>Grupo obrigatório</h3><label><input type="radio" checked={groupMode === "existing"} onChange={() => setGroupMode("existing")} />Grupo existente</label>{canCreateGroup ? <label><input type="radio" checked={newGroup} onChange={() => setGroupMode("new")} />Novo grupo</label> : <p>Seu perfil não cria administradores, por isso só pode usar um grupo existente.</p>}{groupMode === "existing" ? <label className="ui-field"><span>Grupo</span><select className="ui-input" value={groupId} onChange={(event) => setGroupId(event.currentTarget.value)} disabled={groupState !== "ready"}><option value="">Selecione</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label> : <label className="ui-field"><span>Nome do novo grupo</span><input className="ui-input" value={groupName} onChange={(event) => setGroupName(event.currentTarget.value)} maxLength={120} /><small>O grupo novo nasce com o administrador desta organização, pedido na etapa 4.</small></label>}{groupState === "loading" ? <p>Carregando grupos…</p> : groupState === "forbidden" ? <p>Seu perfil não consulta grupos existentes.{canCreateGroup ? " Ainda é possível criar um novo grupo." : ""}</p> : groupState === "error" ? <p>Não foi possível carregar os grupos.</p> : groups.length === 0 ? <p>Nenhum grupo existente.</p> : null}</section>,
+    <section key="group"><p>Obrigatório.</p><h3>Grupo obrigatório</h3><label><input type="radio" checked={groupMode === "existing"} onChange={() => setGroupMode("existing")} />Grupo existente</label>{canCreateGroup ? <label><input type="radio" checked={newGroup} onChange={() => setGroupMode("new")} />Novo grupo</label> : <p>Seu perfil não pode criar grupo novo. Use um grupo existente.</p>}{groupMode === "existing" ? <label className="ui-field"><span>Grupo</span><select className="ui-input" value={groupId} onChange={(event) => setGroupId(event.currentTarget.value)} disabled={groupState !== "ready"}><option value="">Selecione</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label> : <label className="ui-field"><span>Nome do novo grupo</span><input className="ui-input" value={groupName} onChange={(event) => setGroupName(event.currentTarget.value)} maxLength={120} /><small>O grupo novo nasce com o administrador desta organização, pedido na etapa 4.</small></label>}{groupState === "loading" ? <p>Carregando grupos…</p> : groupState === "forbidden" ? <p>Seu perfil não consulta grupos existentes.{canCreateGroup ? " Ainda é possível criar um novo grupo." : ""}</p> : groupState === "error" ? <p>Não foi possível carregar os grupos.</p> : groups.length === 0 ? <p>Nenhum grupo existente.</p> : null}</section>,
     <section key="organization"><p>Obrigatório.</p><h3>Organização</h3><label className="ui-field"><span>Nome da organização</span><input className="ui-input" value={name} onChange={(event) => setName(event.currentTarget.value)} maxLength={160} /></label><p>O nome precisa ser único somente dentro do grupo escolhido.</p></section>,
     <section key="plan"><h3>Plano opcional</h3><label className="ui-field"><span>Plano</span><select className="ui-input" value={planCode} onChange={(event) => setPlanCode(event.currentTarget.value as PlatformPlan | "")} disabled={planState !== "ready"}><option value="">Concluir depois</option>{plans.map((plan) => <option key={plan.id} value={plan.code}>{plan.name}</option>)}</select></label>{planState === "loading" ? <p>Carregando planos…</p> : planState === "forbidden" ? <p>Seu perfil não consulta planos. A organização pode ser criada sem plano.</p> : planState === "error" ? <p>Não foi possível carregar os planos. A organização pode ser criada sem plano.</p> : plans.length === 0 ? <p>Nenhum plano ativo disponível.</p> : null}</section>,
-    <section key="admin">{newGroup ? <p>Obrigatório em grupo novo: esta primeira conta vira a gestora do grupo.</p> : <h3>Administrador</h3>}{newGroup ? null : <label><input type="checkbox" checked={withAdmin} onChange={(event) => setWithAdmin(event.currentTarget.checked)} />Criar já com o perfil Administrador</label>}{sendsAdmin ? <div className="exit-process-fields" ref={adminFields}><label className="ui-field"><span>Nome</span><input className="ui-input" value={adminName} onChange={(event) => setAdminName(event.currentTarget.value)} /></label><label className="ui-field"><span>E-mail</span><input className="ui-input" type="email" value={adminEmail} onChange={(event) => setAdminEmail(event.currentTarget.value)} /></label></div> : <p>O administrador pode ser criado depois.</p>}</section>,
+    <section key="admin"><h3>Administrador</h3><p>{newGroup ? "Obrigatório em grupo novo: esta primeira conta vira a gestora do grupo." : "Obrigatório: esta é a primeira conta da organização, com o perfil Administrador."}</p><div className="exit-process-fields" data-modal="nova-organizacao" ref={adminFields}><label className="ui-field"><span>Nome</span><input className="ui-input" ref={nameField} required aria-invalid={adminChecked && nameProblem ? true : undefined} value={adminName} onChange={(event) => setAdminName(event.currentTarget.value)} />{adminChecked && nameProblem ? <small role="alert">{nameProblem}</small> : null}</label><label className="ui-field"><span>E-mail</span><input className="ui-input" ref={emailField} type="email" required aria-invalid={adminChecked && emailProblem ? true : undefined} value={adminEmail} onChange={(event) => setAdminEmail(event.currentTarget.value)} />{adminChecked && emailProblem ? <small role="alert">{emailProblem}</small> : null}</label></div></section>,
   ] as const;
   const stepSummaries = [
     groupMode === "existing" ? groups.find((group) => group.id === groupId)?.name ?? "Grupo não selecionado" : groupName.trim(),
     name.trim(),
     plans.find((plan) => plan.code === planCode)?.name ?? "Concluir depois",
-    sendsAdmin ? `${adminName.trim()} · ${adminEmail.trim()}` : "Criar depois",
+    `${adminName.trim()} · ${adminEmail.trim()}`,
   ] as const;
 
   return <Modal title="Nova organização" open onClose={onClose} size="lg">
@@ -147,7 +151,7 @@ export function NewOrganizationDialog({ onClose, onCreated, groups: suppliedGrou
         state: index < step ? "done" : index === step ? "current" : "future",
         heading: `Etapa ${index + 1} de 4 · ${name}`,
         doneLabel: index < step ? "feito" : undefined,
-        futureNote: index === 3 && newGroup ? "obrigatório em grupo novo" : index >= 2 ? "pode ficar para depois" : undefined,
+        futureNote: index === 3 ? "obrigatório" : index === 2 ? "pode ficar para depois" : undefined,
         futureTitle: name,
         action: index < step ? <button type="button" className="ui-steps__action" disabled={!canEditSteps} onClick={() => goToStep(index)}>Alterar</button> : undefined,
         children: index < step ? <p className="ui-steps__resumo">{stepSummaries[index]}</p> : stepBodies[index],
