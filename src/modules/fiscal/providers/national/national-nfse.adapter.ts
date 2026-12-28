@@ -5,6 +5,7 @@ import {
   assertValidAccessKey,
 } from "./national-nfse.contract.js";
 import type { NationalNfseHttpClient, NationalNfseHttpResult } from "./national-nfse.http-client.js";
+import { nationalNfseIssueEnvelope } from "./national-nfse.issue-envelope.js";
 import { decodeNationalNfseQuery, type NationalQueryIssuer } from "./national-nfse.query-envelope.js";
 
 export type PreparedNationalDps = {
@@ -23,18 +24,23 @@ export type NationalNfseQueryResult =
   | Confirmation
   | { readonly kind: "unknown"; readonly code: typeof NATIONAL_ERROR_CODE_UNKNOWN };
 
+type IssueConfirmation = Confirmation & { readonly dpsId?: string };
+type IssueUnknown =
+  | { readonly kind: "unknown"; readonly reason?: undefined; readonly ruleCode?: never }
+  | { readonly kind: "unknown"; readonly reason: "reconciliation_required"; readonly ruleCode?: string };
+
 export type NationalNfseIssueResult =
   | Confirmation
   | { readonly kind: "rejected"; readonly code: typeof NATIONAL_ERROR_CODE_REJECTED }
-  | { readonly kind: "unknown"; readonly code: typeof NATIONAL_ERROR_CODE_UNKNOWN };
+  | (IssueUnknown & { readonly code: typeof NATIONAL_ERROR_CODE_UNKNOWN });
 
 export interface NationalNfseIssueEnvelope {
   encode(dps: PreparedNationalDps): string;
   // Só uma rejeição definitiva do emissor pode ser classificada como rejected.
-  decode(response: Extract<NationalNfseHttpResult, { kind: "response" }>):
-    Confirmation | { readonly kind: "rejected" } | { readonly kind: "unknown" };
+  decode(response: Extract<NationalNfseHttpResult, { kind: "response" }>, dps: PreparedNationalDps):
+    IssueConfirmation | { readonly kind: "rejected" } | IssueUnknown;
   // A F0 verifica a abertura da raiz. O verificador confere o documento inteiro e o vínculo com a DPS.
-  verifyConfirmation(dps: PreparedNationalDps, confirmation: Confirmation): boolean;
+  verifyConfirmation(dps: PreparedNationalDps, confirmation: IssueConfirmation): boolean;
 }
 
 const UNKNOWN = Object.freeze({ kind: "unknown", code: NATIONAL_ERROR_CODE_UNKNOWN });
@@ -44,7 +50,7 @@ export class NationalNfseAdapter {
   constructor(
     private readonly client: Pick<NationalNfseHttpClient, "issue"> &
       Partial<Pick<NationalNfseHttpClient, "lookupByAccessKey">>,
-    private readonly envelope: NationalNfseIssueEnvelope,
+    private readonly envelope: NationalNfseIssueEnvelope = nationalNfseIssueEnvelope,
   ) {}
 
   async issue(dps: PreparedNationalDps): Promise<NationalNfseIssueResult> {
@@ -53,9 +59,10 @@ export class NationalNfseAdapter {
       const response = await this.client.issue(this.envelope.encode(dps));
       if (response.kind === "unknown" || !response.body.trim()) return UNKNOWN;
 
-      const result = this.envelope.decode(response);
+      const result = this.envelope.decode(response, dps);
+      if (result.kind === "unknown") return { ...result, code: NATIONAL_ERROR_CODE_UNKNOWN };
       if (result.kind === "rejected") return REJECTED;
-      if (result.kind !== "confirmed" || response.status < 200 || response.status >= 300) return UNKNOWN;
+      if (response.status < 200 || response.status >= 300) return UNKNOWN;
 
       const { accessKey, number, xml } = result;
       assertValidAccessKey(accessKey);
@@ -63,7 +70,7 @@ export class NationalNfseAdapter {
       assertSupportedContractDocument(xml);
 
       const confirmation: Confirmation = { kind: "confirmed", accessKey, number, xml };
-      return this.envelope.verifyConfirmation(dps, confirmation) === true ? confirmation : UNKNOWN;
+      return this.envelope.verifyConfirmation(dps, result) === true ? confirmation : UNKNOWN;
     } catch {
       // A emissão pode ter ocorrido. O chamador deve reconciliar a DPS antes de qualquer reenvio.
       return UNKNOWN;
