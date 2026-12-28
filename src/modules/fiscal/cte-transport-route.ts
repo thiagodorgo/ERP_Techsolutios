@@ -1,8 +1,11 @@
 import { classifyConfirmedCteTransportRoute, FiscalDocumentError, type CTeMunicipality } from "./fiscal-document.types.js";
 
-export interface CTeTransportRouteIdentity {
+export interface CTeTransportRouteScope {
   readonly tenantId: string;
   readonly processId: string;
+}
+
+export interface CTeTransportRouteIdentity extends CTeTransportRouteScope {
   readonly confirmationVersion: string;
 }
 
@@ -44,4 +47,50 @@ export function resolveConfirmedCteTransportRoute(
   }
 
   return { route, documentType: classifyConfirmedCteTransportRoute(route.origin, route.destination) };
+}
+
+export interface CTeTransportRouteConfirmationInput extends CTeTransportRouteScope {
+  readonly confirmedByUserId: string;
+  readonly confirmedAt: Date;
+  readonly origin: CTeMunicipality;
+  readonly destination: CTeMunicipality;
+}
+
+export interface StoredCteTransportRoute extends CTeTransportRouteConfirmationInput {
+  readonly version: number;
+}
+
+// Todas as operações usam a mesma transação READ COMMITTED e o contexto de organização do chamador.
+export interface CTeTransportRouteRepository {
+  lockProcess(scope: CTeTransportRouteScope): Promise<void>;
+  findLatest(scope: CTeTransportRouteScope): Promise<StoredCteTransportRoute | null>;
+  insert(confirmation: StoredCteTransportRoute): Promise<void>;
+}
+
+function toConfirmedRoute(confirmation: StoredCteTransportRoute) {
+  const { tenantId, processId, version, confirmedAt, origin, destination } = confirmation;
+  return { tenantId, processId, confirmationVersion: String(version), confirmedAt, origin, destination };
+}
+
+export async function confirmCteTransportRoute(
+  repository: CTeTransportRouteRepository,
+  input: CTeTransportRouteConfirmationInput,
+) {
+  await repository.lockProcess(input);
+  const previous = await repository.findLatest(input);
+  const confirmation = { ...input, version: (previous?.version ?? 0) + 1 };
+  const route = toConfirmedRoute(confirmation);
+  const result = resolveConfirmedCteTransportRoute(route, route);
+  await repository.insert(confirmation);
+  return result;
+}
+
+// Use na unidade de escrita do ato. A trava permanece até o término da transação do chamador.
+export async function resolveCteTransportRouteForUse(
+  repository: CTeTransportRouteRepository,
+  expected: CTeTransportRouteIdentity,
+) {
+  await repository.lockProcess(expected);
+  const latest = await repository.findLatest(expected);
+  return resolveConfirmedCteTransportRoute(expected, latest && toConfirmedRoute(latest));
 }

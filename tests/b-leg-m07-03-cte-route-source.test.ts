@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  confirmCteTransportRoute,
+  resolveCteTransportRouteForUse,
   resolveConfirmedCteTransportRoute,
+  type CTeTransportRouteRepository,
   type ConfirmedCteTransportRoute,
+  type StoredCteTransportRoute,
 } from "../src/modules/fiscal/cte-transport-route.js";
 
 const context = { tenantId: "tenant-1", processId: "process-1", confirmationVersion: "v2" };
@@ -60,4 +64,46 @@ test("T-03b recusa IBGE7 ausente ou inválido em qualquer extremo", () => {
       }, JSON.stringify({ endpoint, municipality }));
     }
   }
+});
+
+test("T-CV-01 confirma duas versões, classifica por IBGE e recusa a anterior para uso", async () => {
+  const stored: StoredCteTransportRoute[] = [];
+  const repository: CTeTransportRouteRepository = {
+    async lockProcess(scope) {
+      assert.equal(scope.tenantId, context.tenantId);
+      assert.equal(scope.processId, context.processId);
+    },
+    async findLatest({ tenantId, processId }) {
+      return stored.findLast((row) => row.tenantId === tenantId && row.processId === processId) ?? null;
+    },
+    async insert(confirmation) {
+      stored.push(structuredClone(confirmation));
+    },
+  };
+  const input = {
+    tenantId: context.tenantId,
+    processId: context.processId,
+    confirmedByUserId: "user-1",
+    confirmedAt: confirmedRoute.confirmedAt,
+    origin: confirmedRoute.origin,
+    destination: confirmedRoute.destination,
+  };
+  await assert.rejects(resolveCteTransportRouteForUse(repository, { ...context, confirmationVersion: "1" }), {
+    reason: "cte_route_confirmation_required",
+  });
+
+  const first = await confirmCteTransportRoute(repository, input);
+  assert.equal(first.route.confirmationVersion, "1");
+  assert.equal(first.documentType, "CTE");
+  assert.deepEqual(await resolveCteTransportRouteForUse(repository, first.route), first);
+
+  const correction = { ...input, destination: { ...input.origin, city: "BOM JESUS" } };
+  const current = await confirmCteTransportRoute(repository, correction);
+  assert.equal(current.route.confirmationVersion, "2");
+  assert.equal(current.documentType, "NFSE");
+  assert.deepEqual(stored, [{ ...input, version: 1 }, { ...correction, version: 2 }]);
+  await assert.rejects(resolveCteTransportRouteForUse(repository, first.route), {
+    reason: "cte_route_confirmation_mismatch",
+  });
+  assert.deepEqual(await resolveCteTransportRouteForUse(repository, current.route), current);
 });

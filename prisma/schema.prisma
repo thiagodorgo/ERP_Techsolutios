@@ -5786,7 +5786,27 @@ model ExternalLookupCall {
   @@map("external_lookup_calls")
 }
 
+model FiscalCteTransportConfirmation {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  process_id           String   @db.Uuid
+  version              Int
+  confirmed_by_user_id String   @db.Uuid
+  confirmed_at         DateTime @db.Timestamptz(6)
+  origin_city          String
+  origin_uf            String
+  origin_ibge          String
+  destination_city     String
+  destination_uf       String
+  destination_ibge     String
+  process              ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "fiscal_cte_transport_confirmations_process_fkey")
+
+  @@unique([tenant_id, process_id, version], map: "fiscal_cte_transport_confirmations_process_version_key")
+  @@map("fiscal_cte_transport_confirmations")
+}
+
 model ImpoundProcess {
+  fiscal_cte_transport_confirmations FiscalCteTransportConfirmation[]
   reception_document_confirmation ReceptionDocumentConfirmation?
   legacy_inspection_confirmation LegacyInspectionConfirmation?
   auction_same_person_exceptions AuctionSamePersonException[]
