@@ -221,6 +221,7 @@ async function mount(child: React.ReactElement, permissions: readonly string[] =
   await settle();
   return {
     container,
+    navigateNow: (url: string) => navigate(url),
     navigate: async (url: string) => { await act(async () => navigate(url)); await settle(); },
     unmount: async () => {
       await act(async () => root.unmount());
@@ -242,6 +243,21 @@ test("[CA-2] T-2: URL fiscal filtra, recarrega, muda e recusa parâmetros invál
       assert.equal(new URL(`http://x${listCalls()[0]!.url}`).searchParams.get("processId"), a);
       assert.ok(row(mounted.container, "doc-a"));
       assert.equal(row(mounted.container, "doc-b"), undefined);
+      let release: (() => void) | undefined;
+      const blocked = new Promise<void>((resolve) => { release = resolve; });
+      override = async (call) => {
+        if (call.url.startsWith("/fiscal/documents?") && new URL(`http://x${call.url}`).searchParams.get("processId") === b) {
+          await blocked;
+          return json(200, listBody(call.url));
+        }
+        return null;
+      };
+      await act(async () => { mounted.navigateNow(path(`?processId=${b}`)); });
+      assert.equal(row(mounted.container, "doc-a"), undefined, "contexto anterior não aparece durante a leitura");
+      await act(async () => { release!(); });
+      await settle();
+      override = undefined;
+      await mounted.navigate(path(`?processId=${a}`));
       for (const appearance of ["A", "B", "C"] as const) {
         await act(async () => { writeScreenAppearance(appearanceStorageKey(TENANT_ID, mockSession.user.id), "documentos-fiscais", appearance); });
         await mounted.navigate(path(`?processId=${b}`));
