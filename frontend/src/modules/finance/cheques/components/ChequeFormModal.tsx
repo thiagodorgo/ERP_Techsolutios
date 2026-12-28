@@ -5,6 +5,7 @@ import { parseMoneyInput, titleOpenBalance } from "../../entries/useFinanceActio
 import { useFinancialTitles } from "../../titles/useFinancialTitles";
 import { directionLabel } from "../cheque-actions";
 import type { ChequeErrorField } from "../cheque-errors";
+import { formatBRL } from "../../titles/financial-titles.adapter";
 import { formatMoney } from "../cheque-cash-impact";
 import type { Cheque, ChequeDirection, EditChequePayload, RegisterChequePayload } from "../cheques.types";
 
@@ -223,13 +224,14 @@ export function ChequeFormModal({
               const next = event.currentTarget.value;
               setTitleId(next);
               const chosen = openTitles.find((title) => title.id === next);
-              if (chosen && !editing) setAmount(String(titleOpenBalance(chosen)).replace(".", ","));
+              const balance = chosen ? titleOpenBalance(chosen) : null;
+              if (balance !== null && !editing) setAmount(String(balance).replace(".", ","));
             }}
           >
             <option value="">Sem título</option>
             {openTitles.map((title) => (
               <option key={title.id} value={title.id}>
-                {`${title.document ?? "sem documento"} · ${title.partyName} · em aberto ${formatMoney(titleOpenBalance(title))}`}
+                {`${title.document ?? "sem documento"} · ${title.partyName} · em aberto ${formatBRL(titleOpenBalance(title))}`}
               </option>
             ))}
           </select>

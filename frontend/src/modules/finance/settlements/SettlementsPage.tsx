@@ -15,6 +15,7 @@ import { paymentMethodLabel, useFinanceActions } from "../entries/useFinanceActi
 import { accountDayHref } from "../pages/financeiro.state";
 import { FilterChips, type FilterChipItem } from "../pages/views/FinanceiroViewA";
 import { formatBRL } from "../titles/financial-titles.adapter";
+import { useLastPage } from "../useLastPage";
 import { useServerRead } from "../useServerRead";
 import { PeriodFields, periodProblem } from "../yard-stamps/YardStampsFilters";
 import { EmptyRows, LoadFailed, LoadingRows } from "../yard-stamps/YardStampsParts";
@@ -108,6 +109,7 @@ function SettlementsContent({ view, partyId, accounts }: { readonly view: Settle
   const totals = useServerRead(`totais|${view}`, () =>
     Promise.all(periods.map((period) => listSettlements(context, view, { from: period.from, to: period.to }, { limit: 1, offset: 0 }))),
   );
+  const pastEnd = useLastPage(page, list.data?.count, setPage);
   const refreshList = list.refresh;
   const refreshTotals = totals.refresh;
   const refreshAll = async () => {
@@ -233,7 +235,7 @@ function SettlementsContent({ view, partyId, accounts }: { readonly view: Settle
           <p className="pat-banner pat-banner--error" role="alert">
             {problem}
           </p>
-        ) : list.status === "loading" ? (
+        ) : list.status === "loading" || pastEnd ? (
           <LoadingRows />
         ) : list.status === "error" || !data ? (
           <LoadFailed what={`os ${copy.many}`} onRetry={() => void refreshAll()} />

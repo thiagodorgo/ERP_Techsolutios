@@ -82,6 +82,7 @@ const TITLE = {
   issueDate: null,
   dueDate: "2026-10-10",
   paidAmount: 500,
+  openBalance: 1000,
   status: "partially_paid",
   competencia: "2026-10",
   accountId: null,

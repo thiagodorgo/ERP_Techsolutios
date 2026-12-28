@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { Alert, Modal } from "../../../components/ui";
@@ -351,17 +351,25 @@ function FinanceiroTabs() {
     }
   }
 
+  // Só a última edição pedida abre: a resposta atrasada de outro título não troca o formulário nem apaga o digitado.
+  const editRequest = useRef(0);
   // A lista não traz a descrição: o formulário abre com o título relido, nunca com campo vazio que o servidor tem preenchido.
   async function openTitleEditor(title: FinancialTitle) {
+    const mine = ++editRequest.current;
     setEntryMessage(null);
     try {
-      setEditTitle(await actions.rereadTitle(title.id));
+      const fresh = await actions.rereadTitle(title.id);
+      if (mine === editRequest.current) setEditTitle(fresh);
     } catch (error) {
+      if (mine !== editRequest.current) return;
       setEntryMessage({ entryId: `title:${title.id}`, text: financeErrorMessage(error) });
     }
   }
 
-  const closeEditTitle = () => setEditTitle(null);
+  const closeEditTitle = () => {
+    ++editRequest.current;
+    setEditTitle(null);
+  };
   const editTitleForm = editTitle ? (
     <EditTitleForm
       key={editTitle.id}

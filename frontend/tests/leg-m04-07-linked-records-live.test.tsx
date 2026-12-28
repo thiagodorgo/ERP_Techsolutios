@@ -50,7 +50,7 @@ test("07e cadastros ligados exibem financeiro literal sem duplicar cálculo", as
     await unmount();
 
     // Sem a lista ou sem o saldo da linha a resposta é falha, nunca "nada em aberto" nem R$ 0,00.
-    for (const items of [undefined, [title({ id: uuid(11) })]]) {
+    for (const items of [undefined, [title({ id: uuid(11), openBalanceCents: null })]]) {
       const odd = await mount(item.page, { url: item.path, permissions: [...FINANCE, ...item.permissions], respond: (call) => (call.path === "/financial-titles" && call.query.get("view") ? json(200, { items, aggregate: { count: 0, balanceCents: 0 } }) : registry(item.path)(call)) });
       await press(row(odd.container, ID));
       assert.match(plain(details(odd.container)[0]), new RegExp(`${item.open}.*não foi possível carregar`));

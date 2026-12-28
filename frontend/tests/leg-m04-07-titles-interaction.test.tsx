@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { ACC_BANCO, all, button, calls, details, dialog, field, FINANCE, json, key, link, mount, plain, press, refuse, release, row, rows, submit, title, TITLES, type, uuid, writes, type Call } from "./helpers/finance-live";
+import { propsOf } from "./helpers/mini-dom";
 
 // B-LEG-M04-07 (07b) — agir sobre o título e sobre o que já foi recebido ou pago.
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
@@ -91,7 +92,8 @@ test("07b abatimento só vai quando quita o título e com motivo; o corpo leva o
   await submit(form());
   assert.match(plain(form()), /precisa fechar o saldo em aberto/);
   assert.equal(writes().length, 0);
-  await type(field(form(), "abatimento"), "100,00");
+  assert.equal(writes().length, 0);
+  await press(button(form(), "Usar R$ 900,00"));
   await submit(form());
   assert.equal(writes().length, 1);
   assert.deepEqual([writes()[0].body.amount, writes()[0].body.abatement_amount, writes()[0].body.abatement_reason], [900, 100, "Desconto combinado"]);
@@ -129,9 +131,82 @@ test("07b emissão e histórico vêm do servidor quando a pessoa pede, sem expor
   assert.equal(historyChangesText({ kind: "updated", changes: { segredo: { from: "a", to: "b" } } }), "", "campo desconhecido não aparece");
 });
 
-test("07b saldo em aberto desconta o abatimento e nunca fica negativo", () => {
-  assert.equal(titleOpenBalance({ amount: 500, paidAmount: 100, abatementAmount: 50 }), 350);
-  assert.equal(titleOpenBalance({ amount: 500, paidAmount: 500, abatementAmount: 50 }), 0);
-  assert.equal(titleOpenBalance({ amount: 0.3, paidAmount: 0.1 }), 0.2);
+test("07b saldo em aberto é o que o servidor mandou, nunca conta da tela", async () => {
+  assert.equal(titleOpenBalance({ openBalance: 350 }), 350);
+  assert.equal(titleOpenBalance({}), null);
+  for (const [openBalanceCents, shown] of [[12345, /Saldo em abertoR\$ 123,45/], [null, /Saldo em abertoIndisponível/]] as const) {
+    const one = title({ openBalanceCents });
+    const { container, unmount } = await mount(FinanceiroPage, { url: "/finance?aba=rec", respond: (call) => (call.path === "/financial-titles" ? json(200, { items: [one], pagination: { limit: 100, offset: 0, total: 1 } }) : null) });
+    await press(rows(container).find((el) => plain(el).includes("Cliente Alfa")));
+    assert.match(plain(details(container)[0]), shown);
+    await press(button(container, "Registrar recebimento"));
+    assert.equal((propsOf(field(dialog(container)!, "valor")!) as { value?: string }).value, openBalanceCents === null ? "" : "123,45");
+    await unmount();
+  }
   assert.equal(TITLES.length, 3);
+});
+
+test("07b abatimento não troca o valor que a pessoa digitou: avisa e só troca no clique", async () => {
+  const { container, unmount } = await mount(FinanceiroPage, { url: "/finance?aba=rec" });
+  await press(rows(container).find((el) => plain(el).includes("Cliente Alfa")));
+  await press(button(container, "Registrar recebimento"));
+  const form = () => all(dialog(container)!, "form")[0];
+  const amount = () => (propsOf(field(form(), "valor")!) as { value?: string }).value;
+  await type(field(form(), "abatimento"), "50,00");
+  assert.equal(amount(), "950,00", "sem valor digitado, a sugestão acompanha");
+  assert.match(plain(form()), /Ajustado: o saldo em aberto menos o abatimento\./);
+  await type(field(form(), "valor"), "600,00");
+  await type(field(form(), "abatimento"), "100,00");
+  assert.equal(amount(), "600,00");
+  assert.match(plain(form()), /O valor digitado foi mantido\. Com o abatimento, para quitar o título faltam R\$ 900,00\./);
+  await press(button(form(), "Usar R$ 900,00"));
+  assert.equal(amount(), "900,00");
+  assert.doesNotMatch(plain(form()), /O valor digitado foi mantido/);
+  await unmount();
+});
+
+test("07b resposta atrasada da primeira edição não troca o segundo formulário nem apaga o digitado", async () => {
+  let answer: (response: Response) => void = () => undefined;
+  const { container, unmount } = await mount(FinanceiroPage, {
+    url: "/finance?aba=rec",
+    respond: (call) => (call.path === `/financial-titles/${uuid(1)}` ? new Promise<Response>((resolve) => (answer = resolve)) : null),
+  });
+  const edit = async (name: string) => {
+    await press(rows(container).find((el) => plain(el).includes(name)));
+    await press(button(container, "Editar"));
+  };
+  await edit("Cliente Alfa");
+  await edit("Cliente Beta");
+  await type(field(container, "document"), "RASCUNHO");
+  await release(() => answer(json(200, { data: title() })));
+  const draft = field(container, "document");
+  assert.ok(draft, "o formulário continua aberto");
+  assert.equal((propsOf(draft) as { value?: string }).value, "RASCUNHO");
+  await unmount();
+});
+
+test("07b estornar a única linha da última página volta para a última que existe", async () => {
+  let left = 21;
+  const { container, unmount } = await mount(FinanceiroPage, {
+    url: "/finance?aba=recebidos",
+    respond: (call) => {
+      if (call.method === "POST") {
+        left = 20;
+        return json(201, { data: { id: uuid(99), accountId: ACC_BANCO, titleId: uuid(1), direction: "out", amount: 450, currency: "BRL", paymentMethod: "pix", occurredAt: "2026-12-11T12:00:00.000Z", competencia: "2026-12", reversalOf: uuid(120), reconciled: false, active: true, createdAt: "2026-12-11T12:00:00.000Z", updatedAt: "2026-12-11T12:00:00.000Z" } });
+      }
+      if (call.path !== "/financial-settlements") return null;
+      const offset = Number(call.query.get("offset"));
+      const items = Array.from({ length: left }, (_, index) => item(uuid(100 + index), `Cliente ${index + 1}`)).slice(offset, offset + Number(call.query.get("limit")));
+      return json(200, { items, aggregate: { count: left, amountCents: left * 45000 }, limit: 20, offset });
+    },
+  });
+  await press(all(container, "button").find((el) => /próxima/i.test(`${el.getAttribute("aria-label")}${plain(el)}`)));
+  assert.match(plain(container), /21–21 de 21/);
+  await press(row(container, uuid(120)));
+  await press(button(container, "Estornar"));
+  await press(button(container, "Confirmar estorno"));
+  assert.match(plain(container), /1–20 de 20/);
+  assert.match(plain(container), /20 recebimentos neste filtro · total R\$ 9\.000,00/);
+  assert.doesNotMatch(plain(container), /Nenhum recebimento/);
+  await unmount();
 });

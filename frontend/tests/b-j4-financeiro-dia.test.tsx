@@ -55,6 +55,7 @@ const TITLE: FinancialTitle = {
   issueDate: null,
   dueDate: "2026-10-10",
   paidAmount: 0,
+  openBalance: 1500,
   status: "open",
   competencia: "2026-10",
   accountId: null,

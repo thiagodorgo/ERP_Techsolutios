@@ -38,6 +38,7 @@ export function toFinancialTitleDto(title: FinancialTitle) {
     dueDate: title.dueDate.toISOString(),
     paidAmount: title.paidAmount,
     abatementAmount: title.abatementAmount,
+    openBalanceCents: titleOpenBalanceCents(title), // o mesmo saldo da lista: a tela mostra, não calcula
     status: title.status,
     competencia: title.competencia,
     accountId: title.accountId ?? null,

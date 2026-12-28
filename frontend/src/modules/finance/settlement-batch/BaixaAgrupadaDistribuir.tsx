@@ -78,7 +78,7 @@ export function BaixaAgrupadaDistribuir({
   };
   const columns: readonly DenseColumn<FinancialTitle>[] = [
     { key: "parcela", header: "PARCELA", width: "38%", render: titleLabel },
-    { key: "saldo", header: "SALDO", width: "16%", align: "right", tabular: true, render: (title) => formatBRL(titleBalance(title)) },
+    { key: "saldo", header: "SALDO", width: "16%", align: "right", tabular: true, render: (title) => formatBRL(title.openBalance) },
     { key: "meio", header: "COMO PAGA", width: "20%", render: howPaid },
     {
       key: "situacao",

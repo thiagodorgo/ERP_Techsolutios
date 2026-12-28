@@ -7,7 +7,7 @@ import test from "node:test";
 // (critrepl-claude-2155): a lista ganha EXATAMENTE `sourceType` e `sourceId` — nenhum outro campo (allowlist §2.8:
 // nada de tenant_id, deleted_at, autor nem segredo). O DTO é função pura: sem banco, sem env.
 
-import { toFinancialTitleListDto } from "../src/modules/financial-titles/financial-title.dto.js";
+import { toFinancialTitleDto, toFinancialTitleListDto } from "../src/modules/financial-titles/financial-title.dto.js";
 import type { FinancialTitle } from "../src/modules/financial-titles/financial-title.types.js";
 
 const SETTLEMENT_ID = "6f1c2a4e-8b7d-4e21-9c3a-1d2e3f4a5b6c";
@@ -93,4 +93,5 @@ test("a lista traz o saldo em aberto da linha, em centavos exatos", () => {
   assert.equal(balance({ amount: 500, paidAmount: 100, abatementAmount: 50 }), 35000);
   assert.equal(balance({ amount: 0.3, paidAmount: 0.1, abatementAmount: 0 }), 20);
   assert.equal(balance({ amount: 150, paidAmount: 150, abatementAmount: 0 }), 0);
+  assert.equal(toFinancialTitleDto(title({ amount: 500, paidAmount: 100, abatementAmount: 50 })).openBalanceCents, 35000, "o detalhe manda o mesmo saldo");
 });

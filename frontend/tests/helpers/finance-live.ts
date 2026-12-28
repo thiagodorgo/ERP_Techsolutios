@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./mini-dom";
+import { withOpenBalance } from "./title-wire";
 
 // B-LEG-M04-07 — monta uma tela do Financeiro com os provedores e os serviços reais. A rede é o único dublê: cada teste diz
 // o que o servidor responde, e o padrão abaixo cobre o que a página do Financeiro sempre lê.
@@ -57,7 +58,7 @@ export const FINANCE = [
 export type Call = { readonly method: string; readonly path: string; readonly query: URLSearchParams; readonly body: any };
 export type Respond = (call: Call) => Response | Promise<Response> | null | undefined;
 export const calls: Call[] = [];
-export const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+export const json = (status: number, body: unknown) => new Response(JSON.stringify(withOpenBalance(body)), { status, headers: { "content-type": "application/json" } });
 export const refuse = (status: number, reason: string) => json(status, { error: { code: "REFUSED", reason, message: "corpo cru do servidor" } });
 export const writes = () => calls.filter((call) => call.method !== "GET");
 
@@ -95,7 +96,7 @@ export const TITLES = [
 const account = (id: string, name: string, kind: string) => ({ id, name, kind, currency: "BRL", openingBalance: 0, bankName: kind === "bank" ? "Banco Um" : null, agency: kind === "bank" ? "0001" : null, accountNumber: kind === "bank" ? "12345-6" : null, active: true, createdAt: "2026-01-01T00:00:00.000Z" });
 export const ACCOUNTS = [account(ACC_BANCO, "Banco Um Matriz", "bank"), account(ACC_CAIXA, "Caixa da sede", "cash")];
 const side = { openAmount: 1350, openCount: 2, overdueAmount: 0, overdueCount: 0, inDisputeCount: 0 };
-const SUMMARY = {
+export const SUMMARY = {
   receivable: side,
   payable: { ...side, openAmount: 320, openCount: 1 },
   settledThisMonth: { competencia: "2026-12", inflow: 0, outflow: 0 },

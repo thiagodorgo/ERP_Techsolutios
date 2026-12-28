@@ -63,7 +63,7 @@ export function TitleDetail({
           <Field label={receivable ? "Já recebido" : "Já pago"}>{formatBRL(title.paidAmount)}</Field>
           {(title.abatementAmount ?? 0) > 0 ? <Field label="Abatimento">{formatBRL(title.abatementAmount ?? 0)}</Field> : null}
           <Field label="Saldo em aberto">
-            <b style={{ color: open > 0 ? "#0F172A" : "#059669" }}>{formatBRL(open)}</b>
+            <b style={{ color: open === 0 ? "#059669" : "#0F172A" }}>{open === null ? "Indisponível" : formatBRL(open)}</b>
           </Field>
         </div>
       </div>

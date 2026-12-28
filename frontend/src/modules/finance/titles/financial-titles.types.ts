@@ -28,6 +28,8 @@ export type FinancialTitle = {
   readonly paidAmount: number;
   /** Abatimento concedido (servidor); opcional para quem monta título à mão. */
   readonly abatementAmount?: number;
+  /** Saldo em aberto somado pelo servidor; null (ou ausente) = o servidor não informou, e a tela não calcula. */
+  readonly openBalance?: number | null;
   /** Parcela do lançamento ("02/05"), derivada no servidor; null = título sem parcelas. */
   readonly installmentLabel?: string | null;
   /** Pátio dono do título; null = título sem pátio. */

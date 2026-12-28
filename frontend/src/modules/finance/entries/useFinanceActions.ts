@@ -53,9 +53,16 @@ export function formatMoneyInput(value: number): string {
   return value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-/** Saldo em aberto do título: valor − já pago − abatimento, todos do servidor; arredondado ao centavo. */
-export function titleOpenBalance(title: Pick<FinancialTitle, "amount" | "paidAmount" | "abatementAmount">): number {
-  return Math.max(0, Math.round((title.amount - title.paidAmount - (title.abatementAmount ?? 0)) * 100) / 100);
+/** Saldo em aberto do título, como o servidor somou; null quando ele não informou. */
+export function titleOpenBalance(title: Pick<FinancialTitle, "openBalance">): number | null {
+  return title.openBalance ?? null;
+}
+
+/** Sugestão para o campo Valor: o saldo do servidor menos o abatimento digitado. O servidor confere a soma ao receber. */
+export function suggestedAmount(openBalance: number | null, abatementText: string): number | null {
+  const abatement = abatementText.trim() ? parseMoneyInput(abatementText) : 0;
+  if (openBalance === null || !Number.isFinite(abatement) || abatement >= openBalance) return openBalance;
+  return Math.round((openBalance - abatement) * 100) / 100;
 }
 
 export type BaixaFields = {
@@ -85,11 +92,12 @@ export function payPayloadFor(fields: BaixaFields, clientActionId: string): PayF
 }
 
 /** Por que o abatimento digitado não pode ir ao servidor, ou null. Ele só vale quando quita o título (regra do servidor). */
-export function abatementProblem(fields: Pick<BaixaFields, "amountText" | "abatementText" | "abatementReason">, openBalance: number): string | null {
+export function abatementProblem(fields: Pick<BaixaFields, "amountText" | "abatementText" | "abatementReason">, openBalance: number | null): string | null {
   if (!fields.abatementText?.trim()) return null;
   const abatement = parseMoneyInput(fields.abatementText);
   if (!Number.isFinite(abatement)) return "Informe um abatimento válido ou deixe o campo vazio.";
   if (abatement === 0) return null;
+  if (openBalance === null) return "O saldo em aberto não pôde ser lido. Feche e abra de novo antes de dar abatimento.";
   const amount = parseMoneyInput(fields.amountText);
   if (!Number.isFinite(amount) || amount <= 0) return "O abatimento acompanha um valor recebido ou pago maior que zero.";
   if (Math.round(amount * 100) + Math.round(abatement * 100) !== Math.round(openBalance * 100)) return "Com abatimento, o valor somado ao abatimento precisa fechar o saldo em aberto.";
