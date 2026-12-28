@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiData, apiRequest } from "../../../services/api/client";
+import { apiData, ApiError, apiRequest } from "../../../services/api/client";
 import { adaptTeamResponse, adaptTeamsResponse, adaptTenantUsersResponse } from "./teams.adapter";
 import type {
   Team,
@@ -23,8 +23,10 @@ export async function listTeamsFromApi(context: TeamsApiContext, params: Partial
   try {
     const response = await apiRequest<unknown>(`/teams${buildQuery(params)}`, context);
     return adaptTeamsResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
+      // 401/403 é recusa do servidor, não queda: a tela tira o que mostrava.
+      ...(error instanceof ApiError && (error.status === 401 || error.status === 403) ? { refused: true } : {}),
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",

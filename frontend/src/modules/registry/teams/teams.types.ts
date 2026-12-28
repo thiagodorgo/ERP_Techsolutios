@@ -30,6 +30,8 @@ export type TeamsPagination = {
 export type TeamsSource = "api" | "mock" | "fallback";
 
 export type TeamsData = {
+  /** O servidor recusou a leitura (401/403). */
+  readonly refused?: boolean;
   readonly items: Team[];
   readonly pagination: TeamsPagination;
   readonly source: TeamsSource;
