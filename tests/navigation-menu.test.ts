@@ -234,3 +234,15 @@ test("T-ST-36 (B-ASS-04): Minha assinatura aparece com billing:read, sem exigir 
   });
   assert.equal(platform.some((entry) => entry.id === "tenant.billing"), false, "ator de plataforma não é cliente");
 });
+
+test("acervo no menu aceita concessão individual completa ou leitura do pátio", () => {
+  const keys = ["legacy_archive:read", "legacy_archive:read_people", "users.read"];
+  const visible = (permissions: string[]) => getMenuForCurrentUser({
+    userId: "usr-archive", tenantId: "ten-a", roles: ["operator"],
+    permissions, enabledModules: ["patios"],
+  }).some((item) => item.id === "tenant.legacyArchive");
+  assert.equal(visible(keys), true);
+  assert.equal(visible(["legacy_archive:read_yard"]), true);
+  assert.equal(visible([]), false);
+  for (const key of keys) assert.equal(visible(keys.filter((value) => value !== key)), false, key);
+});

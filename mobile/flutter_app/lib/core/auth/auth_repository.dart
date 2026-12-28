@@ -485,6 +485,21 @@ ApiError mapLoginError(DioException e) {
         : SecondFactorEnrollmentRequiredError(challenge);
   }
 
+  if (status == 403 && error is Map && error['reason'] == 'tenant_suspended') {
+    return const ApiServerError(
+      statusCode: 403,
+      safeMessage:
+          'O acesso da sua organização está suspenso. Fale com o administrador da sua organização.',
+    );
+  }
+
+  if (status == 403 && error is Map && error['reason'] == 'user_inactive') {
+    return const ApiServerError(
+      statusCode: 403,
+      safeMessage:
+          'Seu acesso está desativado. Fale com o administrador da sua organização.',
+    );
+  }
   if (status == 409 && errorCode == 'TENANT_SELECTION_REQUIRED') {
     final tenants = _tenantChoicesFrom(error);
     // dart format off
