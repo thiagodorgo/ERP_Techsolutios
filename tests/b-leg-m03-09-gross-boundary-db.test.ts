@@ -104,13 +104,19 @@ async function fixture(t: TestContext) {
 
   // Restringe a enumeração global à fixture sem substituir o claim, o lease
   // ou as escritas transacionais do repositório.
-  const queryRaw = dispatchDb.$queryRaw.bind(dispatchDb);
-  t.mock.method(dispatchDb, "$queryRaw", async (query: TemplateStringsArray, ...values: unknown[]) => {
-    assert.match(query.join(""), /SELECT DISTINCT tenant_id FROM patio_charge_outbox/);
-    const candidates = await queryRaw<Array<{ tenant_id: string }>>(query, ...values);
-    return candidates.filter(candidate => candidate.tenant_id === tenantId);
+  const scopedDispatchDb = new Proxy(dispatchDb, {
+    get(target, key) {
+      const value = Reflect.get(target, key) as unknown;
+      if (typeof value !== "function") return value;
+      if (key !== "$queryRaw") return value.bind(target);
+      return async (query: TemplateStringsArray, ...values: unknown[]) => {
+        assert.match(query.join(""), /SELECT DISTINCT tenant_id FROM patio_charge_outbox/);
+        const candidates = await target.$queryRaw<Array<{ tenant_id: string }>>(query, ...values);
+        return candidates.filter(candidate => candidate.tenant_id === tenantId);
+      };
+    },
   });
-  const repo = new PrismaPatioChargeRepository(dispatchDb);
+  const repo = new PrismaPatioChargeRepository(scopedDispatchDb);
   const intents = new RlsPrismaImpoundPaymentRepository(db);
   const consumer = composePatioSettlement({
     runner: new PrismaSettlementUnitRunner(db),
