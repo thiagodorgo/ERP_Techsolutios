@@ -331,6 +331,8 @@ test("T-12 — os cabeçalhos saem do servidor de verdade", { timeout: 90_000 },
       return [...initial, updated];
     });
     assert.deepEqual(autocomplete, ["off", "off", "off"], "autocomplete de editor novo ou reconfigurado");
+    await expect(page.getByLabel(/^Usuário/).and(page.locator("textarea"))).toHaveAttribute("autocomplete", "off");
+    await expect(page.getByLabel(/^Senha/).and(page.locator('input[type="password"]'))).toHaveAttribute("autocomplete", "off");
     const transfer = await page.evaluate(() =>
       [...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")]
         .reduce((bytes, entry) => bytes + entry.transferSize, 0));
@@ -383,7 +385,7 @@ async function checkStorage(context, page) {
 async function findProfileMarkers(profile) {
   const matches = [];
   const markers = Object.entries({
-    lista: listMarker, rascunho: draft, token, placa: plate,
+    lista: listMarker, rascunho: draft, token, placa: plate, usuario: username, senha: password,
   }).map(([name, value]) => [name, [Buffer.from(value), Buffer.from(value, "utf16le")]]);
   for (const entry of await readdir(profile, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
