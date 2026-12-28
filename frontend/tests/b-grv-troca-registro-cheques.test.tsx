@@ -72,6 +72,8 @@ type Call = { readonly method: string; readonly url: string };
 type Held = { readonly url: string; readonly resolve: (response: Response) => void };
 const calls: Call[] = [];
 let held: { A: Held[]; B: Held[] } = { A: [], B: [] };
+/** G1 (voto j1 c1): a recarga capturada sob o filtro A — a forma do `afterWrite` que `ChequesPage.tsx:101` captura no clique. */
+let reloadCapturadoEmA: (() => Promise<void>) | null = null;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function sideOf(url: string): "A" | "B" | null {
@@ -136,6 +138,16 @@ function Probe() {
   return h(
     "div",
     null,
+    // "Iniciar a gravação de A": captura os `refresh` deste render (filtro A) — o que o clique em "Confirmar" faz com o
+    // `afterWrite` na tela real (`ChequesPage.tsx:101–107` → `refreshAll(true)` → `refreshList(true)`, `refreshCounts()`,
+    // `refreshAccountCounts()`, linhas 64–74). A conclusão da gravação chama o trio capturado.
+    h("button", {
+      onClick: () => {
+        reloadCapturadoEmA = async () => {
+          await Promise.all([cheques.refresh(true), counts.refresh(), third.refresh()]);
+        };
+      },
+    }, "GravarA"),
     h("button", { onClick: () => setScope("B") }, "IrB"),
     h("output", { "data-probe": "estado" }, JSON.stringify({ items: cheques.list.items.map((cheque) => cheque.id), total: cheques.list.total, loading: cheques.list.loading, failed: cheques.list.failed, stale: cheques.list.stale, lastUpdatedAt: cheques.list.lastUpdatedAt, counts: counts.counts, countsLoading: counts.loading, countsStale: counts.stale, third: third.counts })),
   );
@@ -144,6 +156,7 @@ function Probe() {
 async function mountProbe() {
   seed();
   installFetch();
+  reloadCapturadoEmA = null;
   dom.intervals.length = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
@@ -232,4 +245,56 @@ test("T-10 resposta atrasada de um filtro não substitui a do filtro atual (CA-0
       await unmount();
     }
   });
+});
+
+/** "Abrir A e iniciar a gravação": o clique que captura a recarga sob o filtro A (o `afterWrite` de `ChequesPage.tsx:101`). */
+async function pressGravarA(container: MiniDomNode) {
+  const button = elements(container, (item) => item.localName === "button" && text(item).trim() === "GravarA")[0];
+  assert.ok(button, "o botão de iniciar a gravação existe");
+  await act(async () => {
+    button.click();
+  });
+  await settle();
+}
+
+// G1 (voto j1nchequesatrasados-2712-c1 · J3-2/CA-09) — a recarga pós-gravação tem de usar o filtro ATUAL: a conclusão da
+// gravação pode acontecer DEPOIS de o usuário já ter trocado o filtro, e o `refresh` capturado no clique (fechamento
+// antigo, a forma do `afterWrite` de `ChequesPage.tsx:101`) não pode reler o filtro anterior e sobrescrever a lista, as
+// contagens e os pendentes do filtro atual; resposta antiga nunca sobrescreve a nova. Ordem literal da sonda do voto:
+// abrir A, trocar para B, concluir A — a tela continua em B (lista chq-b1/total 1/contagens 7, nunca chq-a1+chq-a2/2/9).
+test("G1 conclusão tardia da gravação de A: a recarga usa o filtro atual e a tela continua em B (CA-09)", async () => {
+  const { container, unmount } = await mountProbe();
+  try {
+    // "Abrir A": o lado A resolve e a gravação é iniciada sob o filtro A (a recarga fica capturada neste render).
+    await resolveSide("A");
+    await pressGravarA(container);
+    assert.ok(reloadCapturadoEmA, "a recarga foi capturada sob o filtro A");
+    // "Trocar para B": o filtro muda, as leituras de B resolvem e a tela fica em B.
+    await pressIrB(container);
+    await resolveSide("B");
+    const stateB = probeState(container);
+    assertSideB(stateB, stateB.lastUpdatedAt, "antes de a gravação de A terminar");
+    // "Concluir A": a gravação resolve tarde e dispara a recarga capturada — a forma exata do `afterWrite` da tela.
+    let done: Promise<void> | undefined;
+    await act(() => {
+      done = reloadCapturadoEmA?.();
+    });
+    assert.ok(done, "a recarga capturada foi acionada");
+    const fim: Promise<void> = done;
+    const tardiosA = held.A.length;
+    const tardiosB = held.B.length;
+    assert.equal(tardiosA + tardiosB, 8, "a recarga pós-gravação dispara 1 lista + 5 contagens + 2 contas");
+    if (tardiosA > 0) await resolveSide("A");
+    if (tardiosB > 0) await resolveSide("B");
+    await act(async () => {
+      await fim;
+    });
+    // A tela continua em B: a recarga da gravação de A não substitui lista, contagens nem terceiro hook.
+    const final = probeState(container);
+    assertSideB(final, final.lastUpdatedAt, "depois da recarga disparada pela gravação concluída sob o filtro A");
+    assert.equal(tardiosA, 0, "a recarga pós-gravação não pede o filtro anterior (A)");
+    assert.equal(tardiosB, 8, "a recarga pós-gravação pede o filtro atual (B)");
+  } finally {
+    await unmount();
+  }
 });

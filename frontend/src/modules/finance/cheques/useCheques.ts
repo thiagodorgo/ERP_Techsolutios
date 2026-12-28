@@ -69,6 +69,11 @@ export function useCheques(filter: ChequeListFilter, page: { readonly offset: nu
   // altera lista, erro, data, aviso de desatualização nem carregamento; perder o contexto invalida o que está em voo.
   const listGate = useRef(createLatestRequestGate()).current;
   const key = JSON.stringify({ filter, page });
+  // G1 (voto j1 c1, CA-09): a recarga relê o recorte ATUAL na hora da chamada — a conclusão de uma gravação pode
+  // acontecer depois de o filtro já ter trocado, e o `refresh` capturado por um fechamento antigo (a recarga
+  // pós-escrita da tela, `ChequesPage.afterWrite`) não pode reler o filtro anterior e sobrescrever a lista atual;
+  // a resposta atrasada de verdade segue barrada pelo `listGate`. O efeito de cada commit grava a ref e relê.
+  const keyRef = useRef(key);
 
   const refresh = useCallback(
     async (background = false) => {
@@ -79,7 +84,7 @@ export function useCheques(filter: ChequeListFilter, page: { readonly offset: nu
       }
       const ticket = listGate.begin();
       if (!background) setLoading(true);
-      const { filter: f, page: p } = JSON.parse(key) as { filter: ChequeListFilter; page: { offset: number; limit: number } };
+      const { filter: f, page: p } = JSON.parse(keyRef.current) as { filter: ChequeListFilter; page: { offset: number; limit: number } };
       let next: Loaded | null = null;
       let failedWith: ChequesData | null = null;
       if (f.status === "pending") {
@@ -117,12 +122,13 @@ export function useCheques(filter: ChequeListFilter, page: { readonly offset: nu
       }
       setLoading(false);
     },
-    [context, listGate, ready, options.enabled, key],
+    [context, listGate, ready, options.enabled],
   );
 
   useEffect(() => {
+    keyRef.current = key;
     void refresh();
-  }, [refresh]);
+  }, [key, refresh]);
 
   const replaceItem = useCallback((cheque: Cheque) => {
     setData((current) => ({ ...current, items: current.items.map((item) => (item.id === cheque.id ? cheque : item)) }));
@@ -159,33 +165,37 @@ export function useChequeCounts(direction: ChequeDirection | null, accountId: st
   // B-GRV-TELA-TROCA-DE-REGISTRO (F2, CA-09): uma senha de leitura por hook — a contagem atrasada do recorte anterior
   // não substitui a do recorte atual nem liga o aviso de desatualização; perder o contexto invalida o que está em voo.
   const countsGate = useRef(createLatestRequestGate()).current;
+  // G1 (voto j1 c1, CA-09): como na lista — o `refresh` capturado por fechamento antigo relê o recorte ATUAL.
+  const scopeRef = useRef({ direction, accountId, scope });
   const refresh = useCallback(async () => {
     if (!ready || !options.enabled) {
       countsGate.invalidate();
       setLoading(false);
       return;
     }
+    const { direction: d, accountId: a, scope: s } = scopeRef.current;
     const ticket = countsGate.begin();
-    if (loadedScope.current !== scope) setLoading(true);
+    if (loadedScope.current !== s) setLoading(true);
     const results = await Promise.all(
       CHEQUE_STATUSES.map((status) =>
-        listCheques(context, { status, limit: 1, ...(direction ? { direction } : {}), ...(accountId ? { accountId } : {}) }),
+        listCheques(context, { status, limit: 1, ...(d ? { direction: d } : {}), ...(a ? { accountId: a } : {}) }),
       ),
     );
     if (!countsGate.isLatest(ticket)) return;
-    const sameScope = loadedScope.current === scope;
+    const sameScope = loadedScope.current === s;
     setCounts((current) =>
       Object.fromEntries(
         CHEQUE_STATUSES.map((status, index) => [status, results[index].source === "fallback" ? (sameScope ? current[status] : null) : results[index].pagination.total]),
       ) as ChequeCounts,
     );
     setStale(sameScope && results.some((result) => result.source === "fallback"));
-    loadedScope.current = scope;
+    loadedScope.current = s;
     setLoading(false);
-  }, [context, countsGate, ready, options.enabled, direction, accountId, scope]);
+  }, [context, countsGate, ready, options.enabled]);
   useEffect(() => {
+    scopeRef.current = { direction, accountId, scope };
     void refresh();
-  }, [refresh]);
+  }, [direction, accountId, scope, refresh]);
   return { counts, loading, stale, refresh };
 }
 
@@ -200,14 +210,16 @@ export function useChequeAccountCounts(accountIds: readonly string[], options: {
   // B-GRV-TELA-TROCA-DE-REGISTRO (F2, CA-09): os pendentes por conta seguem a mesma guarda — a resposta do conjunto de
   // contas anterior não substitui a do atual; perder o contexto (ou a lista de contas) invalida o que está em voo.
   const accountsGate = useRef(createLatestRequestGate()).current;
+  // G1 (voto j1 c1, CA-09): como na lista — o `refresh` capturado por fechamento antigo relê as contas ATUAIS.
+  const idsRef = useRef(ids);
   const refresh = useCallback(async () => {
-    if (!ready || !options.enabled || ids.length === 0) {
+    if (!ready || !options.enabled || idsRef.current.length === 0) {
       accountsGate.invalidate();
       return;
     }
     const ticket = accountsGate.begin();
     const pairs = await Promise.all(
-      ids.map(async (accountId) => {
+      idsRef.current.map(async (accountId) => {
         const [registered, deposited] = await Promise.all([
           listCheques(context, { accountId, status: "registered", limit: 1 }),
           listCheques(context, { accountId, status: "deposited", limit: 1 }),
@@ -223,9 +235,10 @@ export function useChequeAccountCounts(accountIds: readonly string[], options: {
     );
     if (!accountsGate.isLatest(ticket)) return;
     setCounts(Object.fromEntries(pairs));
-  }, [context, accountsGate, ready, options.enabled, ids]);
+  }, [context, accountsGate, ready, options.enabled]);
   useEffect(() => {
+    idsRef.current = ids;
     void refresh();
-  }, [refresh]);
+  }, [ids, refresh]);
   return { counts, refresh };
 }
