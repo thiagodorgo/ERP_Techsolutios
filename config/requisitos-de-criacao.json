@@ -1434,6 +1434,19 @@
       "falta": null,
       "motivo": "Lê a projeção do veículo em uma OS já atribuída ao técnico da sessão, após validar o código da etiqueta."
     },
+    "auctionLotDispatchOutbox": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "dispatch_id", "idempotency_key", "event_type", "status", "payload"],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-lot-restriction-outbox.ts",
+        "funcao": "enqueueAuctionLotRestrictionNotice"
+      },
+      "tela": null,
+      "teste": "tests/leilao-aviso-restricao-atomic-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Enfileira o aviso para um despacho de leilão existente na mesma transação em que a restrição é gravada."
+    },
     "auction_sale_winners": {
       "classe": "INTERNO",
       "exige": ["tenant_id", "sale_id", "name", "document_type", "document_number", "recorded_by"],
@@ -2925,7 +2938,6 @@
     "TABELA auction_events",
     "TABELA auction_lot_dispatch_attempts",
     "TABELA auction_lot_dispatch_items",
-    "TABELA auction_lot_dispatch_outboxes",
     "TABELA auction_lot_dispatch_tokens",
     "TABELA auction_lot_dispatches",
     "TABELA authority_credentials",
