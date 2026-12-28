@@ -2,7 +2,7 @@ import { deriveBusinessDate, parseBusinessDate } from "../../config/business-tim
 import { FinancialCashSessionError } from "./financial-cash-session.service.js";
 import type { CashSessionTransaction } from "./financial-cash-session.repository.js";
 import { mayReverseCashIn } from "./cash-in.service.js";
-import type { CashInDisplay, CashInMovement, FinancialCashSessionActor, YardCashMovementKind } from "./financial-cash-session.types.js";
+import type { CashDifferenceReview, CashInDisplay, CashInMovement, FinancialCashSessionActor, YardCashMovementKind } from "./financial-cash-session.types.js";
 
 /**
  * B-PAGINA-DO-CAIXA F1 — leitura do pedido e montagem da resposta das duas rotas do dia (movimento e histórico).
@@ -139,7 +139,17 @@ export type YardCashHistoryResponse = {
   readonly items: readonly YardCashHistoryItem[];
 };
 
+export function reviewDto(review: CashDifferenceReview, names: ReadonlyMap<string, string>) {
+  return {
+    label: "Conferida",
+    by: names.get(review.by) ?? REMOVED_USER_LABEL,
+    at: review.at.toISOString(),
+    note: review.note,
+  };
+}
+
 export type YardCashHistoryItem = {
+  readonly review: ReturnType<typeof reviewDto> | null;
   readonly id: string;
   readonly yardId: string;
   readonly yardName: string;
@@ -247,7 +257,7 @@ export async function mountHistory(
   ]);
   const names = await ctx.findUserNames(
     actor.tenantId,
-    page.rows.flatMap((row) => [row.openedBy, row.closedBy ?? ""]),
+    page.rows.flatMap((row) => [row.openedBy, row.closedBy ?? "", row.review?.by ?? ""]),
   );
   return {
     total: page.total,
@@ -268,6 +278,7 @@ export async function mountHistory(
         counted: row.countedCents === null ? null : money(row.countedCents),
         difference: row.differenceCents === null ? null : money(row.differenceCents),
         differenceJustification: row.differenceJustification,
+        review: row.review ? reviewDto(row.review, names) : null,
         openedBy: names.get(row.openedBy) ?? REMOVED_USER_LABEL,
         openedAt: row.openedAt.toISOString(),
         closedBy: row.closedBy === null ? null : (names.get(row.closedBy) ?? REMOVED_USER_LABEL),

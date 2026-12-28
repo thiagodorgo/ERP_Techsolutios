@@ -41,6 +41,13 @@ export class YardCashSessionController {
     return { data: await (await this.resolveService()).history(actor, request.query) };
   }
 
+  async review(request: Request) {
+    const actor = requireTenantContext(request);
+    return {
+      data: await (await this.resolveService()).review(actor, readRouteParam(request.params.cashSessionId), request.body),
+    };
+  }
+
   async open(request: Request) {
     const actor = requireTenantContext(request);
     const item = await (await this.resolveService()).open(actor, (request.body ?? {}) as Record<string, unknown>);
