@@ -21,7 +21,8 @@ import { withChargeCatalogNames } from "./charge.names.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
 import { getMemoryPriceTableRepositoryForTests } from "../price-tables/price-table.service.js";
 import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
-import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
+import { NO_CURRENT_TARIFF_WARNING, NO_DAILY_SERVICE_WARNING, type EntryTariffWarning } from "./charge.types.js";
+import { createMemoryResolveTariff, resolveDailyTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
 import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
 import { ChargeEntryItemError, canonicalEntryRequestHash, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
@@ -337,22 +338,18 @@ export class ChargeService {
     tenantId: string,
     processId: string,
     at: Date = new Date(),
-  ): Promise<{ readonly code: "NO_CURRENT_TARIFF"; readonly message: string } | undefined> {
+  ): Promise<EntryTariffWarning | undefined> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
-    if (!ctx?.dailyServiceCatalogId) {
-      return { code: "NO_CURRENT_TARIFF", message: "Não há tarifa vigente para a filial e a categoria do veículo." };
-    }
-    const tariff = await this.resolveTariff({
+    if (!ctx?.dailyServiceCatalogId) return NO_DAILY_SERVICE_WARNING;
+    const tariff = await resolveDailyTariff(this.resolveTariff, {
       tenantId,
-      serviceCatalogId: ctx.dailyServiceCatalogId,
+      dailyServiceCatalogId: ctx.dailyServiceCatalogId,
       scope: ctx.scope,
       branchId: entryBranchForAccrual(ctx),
       vehicleCategory: ctx.vehicleCategory,
       date: ctx.enteredAt ?? at,
     });
-    return tariff
-      ? undefined
-      : { code: "NO_CURRENT_TARIFF", message: "Não há tarifa vigente para a filial e a categoria do veículo." };
+    return tariff ? undefined : NO_CURRENT_TARIFF_WARNING;
   }
 
   // GET /impound-processes/:id/charges — o ledger (charging:read).
@@ -778,10 +775,11 @@ export class ChargeService {
     if (pending.length === 0) {
       return { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
     }
-    if (!ctx.dailyServiceCatalogId || !ctx.enteredAt) return blocked;
-    const tariff = await this.resolveTariff({
+    if (!ctx.dailyServiceCatalogId) return { ...blocked, blockedBy: "no_daily_service" };
+    if (!ctx.enteredAt) return blocked;
+    const tariff = await resolveDailyTariff(this.resolveTariff, {
       tenantId,
-      serviceCatalogId: ctx.dailyServiceCatalogId,
+      dailyServiceCatalogId: ctx.dailyServiceCatalogId,
       scope: ctx.scope,
       branchId: entryBranchForAccrual(ctx),
       vehicleCategory: ctx.vehicleCategory,
@@ -1281,9 +1279,9 @@ export class ChargeService {
         logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.reconcile-earlier-daily: fail-closed (sem serviço-diária)");
         break;
       }
-      const tariff = await this.resolveTariff({
+      const tariff = await resolveDailyTariff(this.resolveTariff, {
         tenantId,
-        serviceCatalogId: ctx.dailyServiceCatalogId,
+        dailyServiceCatalogId: ctx.dailyServiceCatalogId,
         scope: ctx.scope,
         branchId: entryBranchForAccrual(ctx),
         vehicleCategory: ctx.vehicleCategory,
@@ -1344,15 +1342,15 @@ export class ChargeService {
         warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.accrue-daily: fail-closed (sem serviço-diária); diária NÃO acumulada");
         break;
       }
-      const tariff = await this.resolveTariff({
+      const tariff = await resolveDailyTariff(this.resolveTariff, {
         tenantId,
-        serviceCatalogId: ctx.dailyServiceCatalogId,
+        dailyServiceCatalogId: ctx.dailyServiceCatalogId,
         scope: ctx.scope,
         branchId: entryBranchForAccrual(ctx),
         vehicleCategory: ctx.vehicleCategory,
         // Decisão do dono: o processo conserva a tarifa vigente na entrada; mudança futura não reprecifica
         // automaticamente o veículo que já está no pátio.
-        date: ctx.enteredAt,
+        date: ctx.enteredAt, // diária: preço da entrada
       });
       // FAIL-CLOSED: sem tarifa vigente na refDate ⇒ NÃO cobra 0; PARA e sinaliza (catch-up quando publicada).
       if (!tariff) {

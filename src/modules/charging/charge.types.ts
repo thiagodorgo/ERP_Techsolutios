@@ -211,6 +211,18 @@ export type ChargeStatementAsOfSource = "now" | "frozen" | "requested";
 
 // Contexto de acumulação de um processo (juntando impound_processes + jurisdiction_profiles + yards.timezone).
 // enteredAt undefined ⇒ processo ainda não entrou (t0 ausente) → nada acumula. frozenAt ⇒ T_stop.
+export const NO_CURRENT_TARIFF_WARNING = {
+  code: "NO_CURRENT_TARIFF",
+  message: "Não há tarifa vigente para a filial e a categoria do veículo.",
+} as const;
+
+export const NO_DAILY_SERVICE_WARNING = {
+  code: "NO_DAILY_SERVICE",
+  message: "O perfil deste convênio não tem serviço de diária. As diárias não estão sendo lançadas e o carro não sai até o cadastro ser completado.",
+} as const;
+
+export type EntryTariffWarning = typeof NO_CURRENT_TARIFF_WARNING | typeof NO_DAILY_SERVICE_WARNING;
+
 export type AccrualContext = {
   readonly tenantId: string;
   readonly processId: string;
@@ -285,7 +297,7 @@ export type ChargeStatement = {
     readonly blocked?: "no_current_tariff";
     // B-LEG-M03-CONFERENCIA-PERIODO — a causa, quando é a conferência do sistema antigo. Fica num campo próprio porque o
     // leilão só recusa o lote ao ler o valor conhecido de `blocked`: um valor novo ali passaria com saldo incompleto.
-    readonly blockedBy?: "legacy_billed_period_unconfirmed";
+    readonly blockedBy?: "legacy_billed_period_unconfirmed" | "no_daily_service";
   };
   readonly cap?: ChargeStatementCap; // ausente se não há t0 (processo não entrou)
   readonly asOf: string; // ISO — instante da projeção (min(now, frozen_at))

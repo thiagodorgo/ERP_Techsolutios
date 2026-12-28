@@ -3,7 +3,7 @@ import { createLogger } from "../../infra/logging/logger.js";
 import { impoundChargeProcessReader, assertChargeProcessInScope, chargeProcessNotFoundError, type ChargeProcessReader } from "../charging/charge.process-access.js";
 import type { AccrualContext, AccrueProcessResult, ChargeActorContext } from "../charging/charge.types.js";
 import { resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
-import type { TariffResolver } from "../tariffs/tariff-resolution.js";
+import { resolveDailyTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import {
   notMappedError,
   type LegacyCheckQueueFilter,
@@ -73,11 +73,11 @@ export class LegacyBilledPeriodCheckService {
     // Só o limite de datas: a revisão mostra o efeito do adiantado antes de a pessoa escrever o motivo.
     if (through !== null) assertLegacyThroughDay({ prepaid: true }, through, "", days);
     const tariff = context.dailyServiceCatalogId
-      ? await this.ports.resolveTariff({
+      ? await resolveDailyTariff(this.ports.resolveTariff, {
         tenantId: actor.tenantId,
-        serviceCatalogId: context.dailyServiceCatalogId,
+        dailyServiceCatalogId: context.dailyServiceCatalogId,
         scope: context.scope,
-        branchId: context.branchId,
+        branchId: context.entryBranchId === undefined ? context.branchId : context.entryBranchId ?? undefined,
         vehicleCategory: context.vehicleCategory,
         date: context.enteredAt, // a mesma data que o motor usa: a tarifa vigente na entrada
       })
