@@ -6,7 +6,7 @@ import { Alert, Button, Select, Skeleton } from "../../../../../components/ui";
 import { fetchBranchLogoObjectUrl } from "../../../../registry/branches/branches.service";
 import { decodeImageInBrowser, useDecodedLogo, type IssuingLogoState } from "../../../../registry/branches/useIssuingBranch";
 import { EXIT_DOCUMENT_LABELS, isVersionedExitDocument } from "../../exit-documents.adapter";
-import { ExitDocumentError, issueAndPrintExitDocument } from "../../exit-documents.service";
+import { ExitDocumentError, issueAndPrintExitDocument, registerPrint } from "../../exit-documents.service";
 import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../../exit-documents.types";
 import { formatDateTime } from "../../processes.adapter";
 import { useExitDocumentLoad } from "../../useExitDocuments";
@@ -76,19 +76,21 @@ export function ExitDocumentSheet({ payload, logoUrl }: { readonly payload: Exit
 export function ExitDocumentPrint({
   processId,
   documentType,
+  canVersionTransport,
   context,
   onClose,
   onPrinted,
 }: {
   readonly processId: string;
   readonly documentType: ExitDocumentType;
+  readonly canVersionTransport: boolean;
   readonly context: ExitDocumentsApiContext | undefined;
   readonly onClose: () => void;
   /** Chamado depois do registro e da impressão (o painel relê a lista). */
   readonly onPrinted?: (record: ExitDocumentPrintRecord) => void;
 }) {
-  const { load, retry } = useExitDocumentLoad(context, processId, documentType);
-  const versioned = isVersionedExitDocument(documentType);
+  const versioned = documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport;
+  const { load, retry } = useExitDocumentLoad(context, processId, documentType, versioned);
   const [returned, setReturned] = useState<readonly ExitDocumentIssue[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingPrint, setPendingPrint] = useState<ExitDocumentPrintRecord | null>(null);
@@ -121,10 +123,14 @@ export function ExitDocumentPrint({
     setRegistering(true);
     let record: ExitDocumentPrintRecord;
     try {
-      const issued = await issueAndPrintExitDocument(context, processId, documentType, reissue ? undefined : current?.documentId);
-      setReturned((list) => [issued.issue, ...list.filter((issue) => issue.documentId !== issued.issue.documentId)]);
-      setSelectedId(issued.issue.documentId);
-      record = issued.record;
+      if (versioned) {
+        const issued = await issueAndPrintExitDocument(context, processId, documentType, reissue ? undefined : current?.documentId);
+        setReturned((list) => [issued.issue, ...list.filter((issue) => issue.documentId !== issued.issue.documentId)]);
+        setSelectedId(issued.issue.documentId);
+        record = issued.record;
+      } else {
+        record = await registerPrint(context, processId, documentType);
+      }
     } catch (error) {
       setRegistering(false);
       setRegisterError(error instanceof ExitDocumentError ? error.message : "Não foi possível registrar a impressão. Tente de novo.");

@@ -242,7 +242,7 @@ function installFetch(server: Server) {
 }
 
 const printView = (documentType = "TRANSPORT_AUTHORIZATION", onPrinted?: (record: unknown) => void) =>
-  h(ExitDocumentPrint, { processId: PID, documentType: documentType as never, context: {}, onClose: () => undefined, onPrinted });
+  h(ExitDocumentPrint, { processId: PID, documentType: documentType as never, canVersionTransport: true, context: {}, onClose: () => undefined, onPrinted });
 
 function seed(permissions: readonly string[]) {
   dom.storage.clear();
@@ -803,4 +803,69 @@ test("T-12D-03 resposta perdida relê emissão de transporte antes de repetir", 
   assert.equal(typeof (issueBodies[1] as { documentId?: string }).documentId, "string");
   assert.equal(timeline.includes(`POST ${BASE}/transport-authorization/prints`), false);
   await view.unmount();
+});
+
+test("CA-2812-M02-12D release sem chave de tela registra e imprime pela via legada", async () => {
+  seed(["impound:read", "release:process"]);
+  decodeGate = null;
+  const saved = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-guardado", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  installFetch({ document: [200], print: [201], list: [200], issued: [saved], issue: [403] });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    await press(byAria(view.container, "Emitir autorização de transporte"), "Emitir autorização de transporte");
+    const button = byAria(view.container, "Imprimir autorização de transporte");
+    await press(button, "Imprimir autorização de transporte");
+
+    assert.equal(printedSheets.length, 1, "o perfil histórico ainda imprime");
+    assert.doesNotMatch(printedSheets[0], /ANT1G00/);
+    assert.deepEqual(timeline.filter((entry) => entry.includes("/transport-authorization") || entry.includes(DOCUMENTS)), [
+      `GET ${BASE}/transport-authorization`,
+      `POST ${BASE}/transport-authorization/prints`,
+    ]);
+    assert.equal(byAria(view.container, "Emitir de novo autorização de transporte"), undefined);
+    assert.equal(all(view.container, (el) => el.localName === "select").length, 0);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("CA-2812-M02-12D perfil completo usa exclusivamente a via versionada", async () => {
+  seed(["impound:read", "release:process", "screen:patios:termos:imprimir"]);
+  decodeGate = null;
+  const saved = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-guardado", "ANT1G00", "2026-12-10T15:00:00.000Z");
+  installFetch({ document: [200], print: [201], list: [200], issued: [saved] });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    await press(byAria(view.container, "Emitir autorização de transporte"), "Emitir autorização de transporte");
+    await press(byAria(view.container, "Imprimir autorização de transporte"), "Imprimir autorização de transporte");
+
+    assert.equal(printedSheets.length, 1);
+    assert.match(printedSheets[0], /ANT1G00/);
+    assert.deepEqual(issueBodies, [{ documentId: "doc-guardado" }]);
+    assert.deepEqual(timeline.filter((entry) => entry.includes("/transport-authorization") || entry.includes(DOCUMENTS)), [
+      `GET ${DOCUMENTS}`,
+      PRINT_PATH,
+    ]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("CA-2812-M02-12D chave de tela sem release não mostra ação de transporte", async () => {
+  seed(["impound:read", "screen:patios:termos:imprimir"]);
+  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  const view = await mount(panelView());
+  try {
+    await openPanel(view);
+    assert.equal(byAria(view.container, "Emitir autorização de transporte"), undefined);
+    const [row] = all(view.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row");
+    await press(row, "registro antigo de transporte");
+    assert.equal(buttonByText(view.container, "Imprimir de novo"), undefined);
+    assert.equal(printedSheets.length, 0);
+    assert.equal(timeline.some((entry) => entry.includes("/transport-authorization") || entry.includes(DOCUMENTS)), false);
+  } finally {
+    await view.unmount();
+  }
 });

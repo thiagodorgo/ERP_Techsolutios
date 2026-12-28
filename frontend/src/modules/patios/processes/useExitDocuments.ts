@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { isVersionedExitDocument } from "./exit-documents.adapter";
 import { ExitDocumentError, getExitDocument, listExitDocumentPrints, listIssuedExitDocuments } from "./exit-documents.service";
 import type { ExitDocumentIssue, ExitDocumentPayload, ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "./exit-documents.types";
 
@@ -52,14 +51,14 @@ export type ExitDocumentLoad =
   | { readonly status: "error"; readonly message: string };
 
 /** Termo já emitido → o retrato guardado, sem ler os dados de hoje. Ainda não emitido → a prévia. */
-async function loadExitDocument(context: ExitDocumentsApiContext, processId: string, documentType: ExitDocumentType) {
-  const issues = isVersionedExitDocument(documentType) ? await listIssuedExitDocuments(context, processId, documentType) : [];
+async function loadExitDocument(context: ExitDocumentsApiContext, processId: string, documentType: ExitDocumentType, versioned: boolean) {
+  const issues = versioned ? await listIssuedExitDocuments(context, processId, documentType) : [];
   const payload = issues.length > 0 ? issues[0].payload : await getExitDocument(context, processId, documentType);
   return payload ? { payload, issues } : null;
 }
 
 /** A carga de um documento de saída (o que a folha imprime). */
-export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType) {
+export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType, versioned: boolean) {
   const [load, setLoad] = useState<ExitDocumentLoad>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -70,7 +69,7 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
     }
     let cancelled = false;
     setLoad({ status: "loading" });
-    loadExitDocument(context, processId, documentType)
+    loadExitDocument(context, processId, documentType, versioned)
       .then((loaded) => {
         if (cancelled) return;
         setLoad(loaded ? { status: "ready", ...loaded } : { status: "error", message: "O documento não está disponível neste ambiente." });
@@ -88,7 +87,7 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
     return () => {
       cancelled = true;
     };
-  }, [context, processId, documentType, attempt]);
+  }, [context, processId, documentType, versioned, attempt]);
 
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
   return { load, retry };
