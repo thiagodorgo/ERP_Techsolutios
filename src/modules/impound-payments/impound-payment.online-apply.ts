@@ -155,7 +155,14 @@ export function sameAccount(left: IntentAccount, right: IntentAccount): boolean 
     : right.scope === "group" && left.groupId === right.groupId && left.groupConnectionId === right.groupConnectionId;
 }
 
-export function bindingMatches(read: OnlinePaymentReading, input: OnlinePaymentIdentity): boolean {
+export function bindingMatches(
+  read: {
+    readonly intent: Pick<ImpoundPaymentIntent, "id" | "externalChargeId" | "provider" | "account">;
+    readonly ref: OnlinePaymentReading["ref"];
+    readonly receipts: OnlinePaymentReading["receipts"];
+  },
+  input: Omit<OnlinePaymentIdentity, "method">,
+): boolean {
   const { intent, ref } = read;
   const original = intent.externalChargeId || ref?.externalChargeId;
   return !!ref && input.reference === "patio:" + intent.id &&
