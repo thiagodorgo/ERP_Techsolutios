@@ -132,6 +132,21 @@
     "timezone": "Fuso horário"
   },
   "cadastros": {
+    "platformPayoutShareRate": {
+      "classe": "CADASTRO",
+      "exige": [
+        "rate_percent",
+        "reason"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/platform/platform-payout-share.controller.ts",
+        "funcao": "parsePlatformPayoutShareVersionCreateBody"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-platform-share-input.test.ts",
+      "rotas": [],
+      "falta": null
+    },
     "providerConnection": {
       "classe": "CADASTRO",
       "exige": ["kind", "provider", "environment", "label"],
@@ -1392,6 +1407,76 @@
     }
   },
   "internos": {
+    "platformPayoutShareActionReceipt": {
+      "classe": "INTERNO",
+      "exige": [
+        "tenant_id",
+        "actor_user_id",
+        "client_action_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/platform/platform-payout-share.service.ts",
+        "funcao": "createPlatformPayoutShareVersion"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-01-platform-share-create.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Recibo gravado pelo servidor na mesma transação da versão da taxa, para o reenvio da mesma ação devolver o mesmo resultado. Ninguém o cadastra."
+    },
+    "payoutObligationReceipt": {
+      "classe": "INTERNO",
+      "exige": [
+        "tenant_id",
+        "yard_id",
+        "process_id",
+        "obligation_key",
+        "payment_ref"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout-obligation-prisma.repository.ts",
+        "funcao": "save"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-settlement-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Registro gravado pelo servidor quando um pagamento confirmado chega a uma obrigação de repasse que já existe. Ninguém o cadastra."
+    },
+    "duplicatePaymentRefundCase": {
+      "classe": "INTERNO",
+      "exige": [
+        "tenant_id",
+        "receipt_id"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout-obligation-prisma.repository.ts",
+        "funcao": "save"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-settlement-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Caso de devolução aberto pelo servidor junto do recibo de um pagamento em duplicidade, sempre ligado a esse recibo. Ninguém o cadastra."
+    },
+    "legacyImportRun": {
+      "classe": "INTERNO",
+      "exige": [
+        "targetYardLegacyId",
+        "dryRun"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/legacy-import-run-input.ts",
+        "funcao": "parseLegacyImportRunInput"
+      },
+      "tela": null,
+      "teste": "tests/b-cad-virada-run-app.test.ts",
+      "rotas": [
+        "POST /api/v1/legacy-import/run"
+      ],
+      "falta": null,
+      "motivo": "Executa a carga de um pátio a partir da fonte aprovada. O pátio criado por ela segue os critérios do cadastro de pátio; sem eles, fica em espera."
+    },
     "fiscalCteProfile": {
       "classe": "INTERNO",
       "exige": ["issuerSettingId", "model", "uf", "cfop", "nature", "series", "environment", "sourceRef", "createdBy"],
