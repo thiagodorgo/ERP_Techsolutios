@@ -100,9 +100,9 @@ export function UserAsTowDriverDialog({ user, context, onClose, onLinked }: {
           {listsFailed ? (
             <div role="alert">
               <Alert title="Não foi possível carregar as opções" tone="danger">
-                {suppliers.error ? "A lista de prestadores não carregou. " : ""}
-                {yards.error ? "A lista de pátios não carregou. " : ""}
-                Feche e abra de novo para tentar.
+                {suppliers.error ? `${suppliers.error} ` : ""}
+                {yards.error ? `${yards.error} ` : ""}
+                Confira seu acesso com o administrador ou tente novamente.
               </Alert>
             </div>
           ) : null}

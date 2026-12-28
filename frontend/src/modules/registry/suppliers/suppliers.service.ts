@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptSupplierResponse, adaptSuppliersResponse } from "./suppliers.adapter";
 import type {
   SupplierCreatePayload,
@@ -21,12 +21,12 @@ export async function listSuppliersFromApi(context: SuppliersApiContext, params:
   try {
     const response = await apiRequest<unknown>(`/suppliers${buildQuery(params)}`, context);
     return adaptSuppliersResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
-      fallbackReason: "Não foi possível consultar os Fornecedores.",
+      fallbackReason: error instanceof ApiError && error.status === 403 ? "Falta acesso ao catálogo de prestadores." : "Não foi possível consultar os Fornecedores.",
     };
   }
 }

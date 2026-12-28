@@ -50,12 +50,12 @@ export async function listYardsFromApi(context: YardsApiContext, params: Partial
   try {
     const response = await apiRequest<unknown>(`/yards${buildQuery(params)}`, context);
     return adaptYardsResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
-      fallbackReason: "Não foi possível consultar os Pátios.",
+      fallbackReason: error instanceof ApiError && error.status === 403 ? "Falta acesso ao catálogo de pátios." : "Não foi possível consultar os Pátios.",
     };
   }
 }

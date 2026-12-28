@@ -295,7 +295,7 @@ export function UsersPage() {
   // B-LEG-M09-06d — "Usar como guincheiro": a rota exige criar guincheiro e só grava para quem vê a empresa inteira
   // (mesma régua da tela Guincheiros). A resposta de outra organização nunca vale; quem decide é o servidor.
   const navigate = useNavigate();
-  const canCreateTowDriver = can("tow_drivers:create");
+  const canCreateTowDriver = can("tow_drivers:create") && can("suppliers:read") && can("yard:read");
   const [wholeCompany, setWholeCompany] = useState<{ readonly tenantId: string; readonly value: boolean } | null>(null);
   useEffect(() => {
     if (!activeContext || !canCreateTowDriver) return;
@@ -902,7 +902,7 @@ export function UsersPage() {
 
       {towTarget && activeContext && canUseAsTowDriver ? (
         <UserAsTowDriverDialog key={`${activeContext.tenantId}:${towTarget.id}`} user={towTarget} context={context}
-          onClose={() => setTowTargetId(null)} onLinked={() => { setTowTargetId(null); navigate("/cadastros/guincheiros"); }} />
+          onClose={() => setTowTargetId(null)} onLinked={() => { setTowTargetId(null); if (can("tow_drivers:read")) navigate("/cadastros/guincheiros"); else setNotice("Guincheiro registrado com sucesso."); }} />
       ) : null}
 
       {viewTarget ? (

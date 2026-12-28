@@ -14,6 +14,7 @@ Object.assign(globalThis, { HTMLElement: MiniDomElement });
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes } = await import("react-router-dom");
+const { PermissionGuard } = await import("../src/guards/PermissionGuard");
 const { UsersPage } = await import("../src/modules/users/pages/UsersPage");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -36,10 +37,10 @@ const USERS = [
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const list = (items: unknown[]) => json(200, { items, pagination: { limit: 100, offset: 0, total: items.length } });
 
-type Scenario = { permissions?: string[]; wholeCompany?: boolean; refuse?: { status: number; reason: string } };
+type Scenario = { catalog403?: boolean; permissions?: string[]; wholeCompany?: boolean; refuse?: { status: number; reason: string } };
 
 async function mount(scenario: Scenario = {}) {
-  const permissions = scenario.permissions ?? ["users.read", "tow_drivers:read", "tow_drivers:create"];
+  const permissions = scenario.permissions ?? ["users.read", "tow_drivers:read", "tow_drivers:create", "suppliers:read", "yard:read"];
   const posts: unknown[] = [];
   dom.storage.clear();
   setStoredAuthSession({ ...session, user: { ...session.user, permissions } });
@@ -54,6 +55,7 @@ async function mount(scenario: Scenario = {}) {
     }
     if (url === "/me") return json(200, { data: { accessScope: { organizationWide: scenario.wholeCompany ?? true } } });
     if (/^\/users(\?|$)/.test(url)) return list(USERS);
+    if (scenario.catalog403 && (url.startsWith("/suppliers") || url.startsWith("/yards"))) return json(403, { error: { code: "FORBIDDEN", reason: "permission_denied", message: "Recusado" } });
     if (url.startsWith("/suppliers")) return list([{ id: "sup-1", name: "Prestador Um", isActive: true }, { id: "sup-2", name: "Prestador Dois", isActive: true }]);
     if (url.startsWith("/yards")) return list([{ id: "yard-1", name: "Pátio Central", isActive: true }]);
     if (url.startsWith("/provider-vehicles")) return list([{ id: "veh-1", plate: "AAA1A11", kind: "RAMPA", supplierId: "sup-1", isActive: true }, { id: "veh-2", plate: "BBB2B22", kind: "MUNK", supplierId: "sup-2", isActive: true }]);
@@ -68,7 +70,7 @@ async function mount(scenario: Scenario = {}) {
         h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null,
           h(Routes, null,
             h(Route, { path: "/users", element: h(UsersPage) }),
-            h(Route, { path: "/cadastros/guincheiros", element: h("p", null, "TELA GUINCHEIROS") })))))),
+            h(Route, { path: "/cadastros/guincheiros", element: h(PermissionGuard, { permissions: ["tow_drivers:read"], children: h("p", null, "TELA GUINCHEIROS") }) })))))),
     );
   });
   await settle();
@@ -104,6 +106,9 @@ test("a ação segue a permissão de criar guincheiro e o alcance da empresa int
     [{}, true],
     [{ permissions: ["users.read", "tow_drivers:read"] }, false],
     [{ wholeCompany: false }, false],
+    [{ permissions: ["users.read", "tow_drivers:create", "yard:read"] }, false],
+    [{ permissions: ["users.read", "tow_drivers:create", "suppliers:read"] }, false],
+    [{ permissions: ["users.read", "tow_drivers:create", "tow_drivers:read"] }, false],
   ] as const) {
     const page = await mount(scenario as Scenario);
     try {
@@ -189,4 +194,30 @@ test("cada recusa do servidor tem mensagem própria e a janela fica aberta", asy
       assert.doesNotMatch(page.content(), /TELA GUINCHEIROS/);
     } finally { await page.unmount(); }
   }
+});
+
+
+test("catálogo recusado depois de abrir informa falta de acesso", async () => {
+  const page = await mount({ catalog403: true });
+  try {
+    await page.openRow("Ana Ativa");
+    await page.fire(page.button(ACTION), "onClick");
+    assert.match(page.content(), /Falta acesso ao catálogo de prestadores/i);
+    assert.match(page.content(), /Falta acesso ao catálogo de pátios/i);
+    assert.equal(page.posts.length, 0);
+  } finally { await page.unmount(); }
+});
+
+test("sem leitura de guincheiros confirma e permanece em Usuários", async () => {
+  const page = await mount({ permissions: ["users.read", "tow_drivers:create", "suppliers:read", "yard:read"] });
+  try {
+    await page.openRow("Ana Ativa");
+    await page.fire(page.button(ACTION), "onClick");
+    await page.change("tow-user-supplier", "sup-1");
+    await page.change("tow-user-yard", "yard-1");
+    await page.submit();
+    assert.equal(page.posts.length, 1);
+    assert.match(page.content(), /guincheiro.*registrado/i);
+    assert.doesNotMatch(page.content(), /Acesso não autorizado|TELA GUINCHEIROS/);
+  } finally { await page.unmount(); }
 });
