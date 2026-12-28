@@ -163,6 +163,7 @@ export type CreateDocumentActAuditInput = {
 export type IssuedDocumentPrint = {
   readonly document: ImpoundProcessDocument;
   readonly print: ProcessDocumentPrintRecord;
+  readonly qrCode?: string;
 };
 
 // Transação opaca da emissão: snapshot (versão), impressão e log de PII sob o MESMO cliente transacional.
