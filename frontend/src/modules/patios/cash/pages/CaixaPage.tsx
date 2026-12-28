@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { useSearchParams } from "react-router-dom";
 
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Skeleton } from "../../../../components/ui";
+import { Skeleton, Tabs } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -14,18 +14,21 @@ import { formatMoney } from "../../charges/charges.adapter";
 import { ReciboQuitacao } from "../../release/components/ReciboQuitacao";
 import type { ReleaseApiContext } from "../../release/release.types";
 import { attemptsKey, readAttempts, type CashAttempt } from "../cash-attempts";
-import { cashToday, isSamePerson } from "../cash-page.adapter";
+import { cashToday, isSamePerson, pastCashDay } from "../cash-page.adapter";
 import { cashFiltersFromSearch, searchFromCashFilters } from "../cash-page.service";
-import type { CashDayReport, CashDayTotals, CashFilters, CashMovement, CashSource, CashToReview, DrawerKind, PendingCashOuts } from "../cash-page.types";
+import type { CashDayReport, CashDayTotals, CashFilters, CashHistory, CashHistoryFilters, CashMovement, CashSource, CashToReview, DrawerKind, PendingCashOuts } from "../cash-page.types";
 import { CaixaAcoes } from "../components/CaixaAcoes";
+import { CaixasAnteriores, DEFAULT_CASH_HISTORY } from "../components/CaixasAnteriores";
 import { CaixaBlocos, FaixaPorForma } from "../components/CaixaBlocos";
 import { EstornoSaidaModal } from "../components/EstornoSaidaModal";
 import { LimiteSaidaCaixa } from "../components/LimiteSaidaCaixa";
 import { MovimentoDoDia, type MovimentoDoDiaProps } from "../components/MovimentoDoDia";
 import { CASH_OUT_LABELS, PendenciasAutorizacao } from "../components/PendenciasAutorizacao";
+import { PatioPorPatio } from "../components/PatioPorPatio";
 import { ReceberPorPlaca } from "../components/ReceberPorPlaca";
 import { SaidaCaixaModal } from "../components/SaidaCaixaModal";
 import { useCashPage } from "../useCashPage";
+
 
 // B-PAGINA-DO-CAIXA F2 — "Caixa", no menu Pátios: o dia do caixa do pátio. Telas-modelo: `WorkOrdersPage` (blocos que
 // filtram e linha que abre o detalhe) e `StockCustodyPage` (dados do servidor). Abrir e fechar usam a mesma janela de
@@ -50,6 +53,8 @@ export function CaixaPage() {
 }
 
 /** A linha que acabou de nascer no servidor e deve aparecer aberta: a do veículo recebido, a da saída paga ou a da entrada avulsa. */
+type CashTab = "hoje" | "anteriores" | "patios";
+
 type Awaited = { readonly since: string; readonly processId?: string; readonly entryId?: string };
 
 function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
@@ -57,6 +62,10 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   const { can } = usePermissions();
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => cashFiltersFromSearch(params), [params]);
+  const tabParam = params.get("aba");
+  const tab = tabParam === "anteriores" || tabParam === "patios" ? tabParam : "hoje";
+  const [historyState, setHistoryState] = useState<{ readonly yardId: string | undefined; readonly filters: CashHistoryFilters } | null>(null);
+  const historyFilters = historyState && historyState.yardId === filters.yardId ? historyState.filters : DEFAULT_CASH_HISTORY;
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [opened, setOpened] = useState<YardCashLine | null>(null);
   const [receipt, setReceipt] = useState<{ readonly processId: string; readonly receiptId: string } | null>(null);
@@ -67,14 +76,21 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   useEffect(() => setAttempts(readAttempts(attemptsAt)), [attemptsAt]);
   const [reversing, setReversing] = useState<CashMovement | null>(null);
   const [awaited, setAwaited] = useState<Awaited | null>(null);
-  const compact = useNarrowScreen();
+  const compact = useNarrowScreen("(max-width: 1180px)");
+  const mobile = useNarrowScreen("(max-width: 600px)");
   useDayTurn();
   const canPayOut = can("charging:cash_out"); // CASH_OUT_GATE
   const canCashIn = canPayOut && can("charging:settle") && can("screen:impound_settlement"); // CASH_IN_GATE
   const canApprove = can("charging:cash_out_approve");
-  const { board, day, review, pending, limit, totals, refresh } = useCashPage(context, filters, canApprove);
+  const { board, day, history, review, reviewUpdatedAt, pending, limit, totals, refresh, refreshBoard, refreshDay, refreshHistory } = useCashPage(context, filters, historyFilters, canApprove);
 
-  const go = useCallback((next: CashFilters) => { setExpandedId(null); setParams(searchFromCashFilters(next), { replace: true }); }, [setParams]);
+  const go = useCallback((next: CashFilters, nextTab: CashTab = tab) => {
+    if (next.yardId !== filters.yardId) setHistoryState(null);
+    setExpandedId(null);
+    const search = searchFromCashFilters(next);
+    if (nextTab !== "hoje") search.set("aba", nextTab);
+    setParams(search, { replace: true });
+  }, [filters.yardId, setParams, tab]);
   // O pátio do endereço saiu do alcance (link antigo, outra organização): volta a todos.
   const unknownYard = board.data !== null && filters.yardId !== undefined && !board.data.some((line) => line.yardId === filters.yardId);
   useEffect(() => { if (unknownYard) go({ ...filters, yardId: undefined, offset: 0 }); }, [unknownYard, filters, go]);
@@ -82,9 +98,9 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
   const showNewRow = useCallback((row: Omit<Awaited, "since">) => {
     setAwaited({ ...row, since: new Date().toISOString() });
     // A linha nova está no começo do dia, sem filtro: um filtro de antes a esconderia.
-    if (filters.method !== undefined || filters.plate !== undefined || filters.offset > 0) go({ ...filters, method: undefined, plate: undefined, offset: 0 });
+    if (tab !== "hoje" || filters.method !== undefined || filters.plate !== undefined || filters.offset > 0) go({ ...filters, method: undefined, plate: undefined, offset: 0 }, "hoje");
     void refresh();
-  }, [filters, go, refresh]);
+  }, [filters, go, refresh, tab]);
   // Só uma leitura feita depois do registro serve: a de antes pode trazer outro pagamento do mesmo veículo.
   useEffect(() => {
     if (!awaited || !day.data || day.updatedAt === null || day.updatedAt < awaited.since) return;
@@ -116,7 +132,12 @@ function CaixaViva({ context }: { readonly context: ReleaseApiContext }) {
       <CaixaContent
         canReceive={can("impound:read")} canPayOut={canPayOut} canCashIn={canCashIn} onReceive={() => setReceiving(true)} onDrawer={openDrawer} attempts={canPayOut ? attempts : []} onResolve={resolveAttempt} userName={session?.user.name} reverseOf={canPayOut ? reverseOf : undefined}
         pending={canApprove ? pending : null} limit={canApprove ? limit : null} context={context} onDecided={(entryId) => (entryId ? showNewRow({ entryId }) : void refresh())}
-        board={board} day={day} review={review} totals={totals} filters={filters} expandedId={expandedId} compact={compact} now={new Date()}
+        board={board} day={day} review={review} reviewUpdatedAt={reviewUpdatedAt} totals={totals} filters={filters} expandedId={expandedId} compact={compact} mobile={mobile} now={new Date()}
+        tab={tab} history={history} historyFilters={historyFilters}
+        onTab={(next) => go(filters, next)} onHistoryFilters={(next) => setHistoryState({ yardId: filters.yardId, filters: next })}
+        onRetryBoard={() => void refreshBoard()} onRetryDay={() => void refreshDay()} onRetryHistory={() => void refreshHistory()}
+        onSelectYard={(yardId) => go({ ...filters, yardId, offset: 0 }, "hoje")}
+        onMethod={(method) => go({ ...filters, method, offset: 0 }, "hoje")}
         canSeeReceipt={can("screen:financial_receipt_detail")} canOpenProcess={can("impound:read")}
         onFilters={(change) => go({ ...filters, ...change, offset: 0 })} onPage={(offset) => go({ ...filters, offset })}
         onExpand={(id) => setExpandedId((current) => (current === id ? null : id))} onRetry={() => void refresh()} onOpenCash={setOpened}
@@ -145,30 +166,40 @@ function useDayTurn(): void {
   }, []);
 }
 
-const NARROW = "(max-width: 1180px)";
-
-function useNarrowScreen(): boolean {
-  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(NARROW).matches);
+function useNarrowScreen(media: string): boolean {
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(media).matches);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return undefined;
-    const query = window.matchMedia(NARROW);
+    const query = window.matchMedia(media);
     const update = () => setNarrow(query.matches);
     update();
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
-  }, []);
+  }, [media]);
   return narrow;
 }
 
 export type CaixaContentProps = {
   readonly board: CashSource<readonly YardCashLine[]>;
   readonly day: CashSource<CashDayReport>;
-  readonly review: CashSource<CashToReview>;
+  readonly review: CashToReview | null;
+  readonly reviewUpdatedAt: string | null;
+  readonly history: CashSource<CashHistory>;
+  readonly historyFilters: CashHistoryFilters;
+  readonly tab: CashTab;
+  readonly onTab: (tab: CashTab) => void;
+  readonly onHistoryFilters: (filters: CashHistoryFilters) => void;
+  readonly onRetryBoard: () => void;
+  readonly onRetryDay: () => void;
+  readonly onRetryHistory: () => void;
+  readonly onSelectYard: (yardId: string) => void;
+  readonly onMethod: (method: CashFilters["method"]) => void;
   /** Totais do dia do pátio escolhido; continuam na tela enquanto a lista troca de filtro. */
   readonly totals: CashDayTotals | null;
   readonly filters: CashFilters;
   readonly expandedId: string | null;
   readonly compact?: boolean;
+  readonly mobile: boolean;
   readonly now: Date;
   readonly canSeeReceipt: boolean;
   readonly canOpenProcess: boolean;
@@ -206,7 +237,14 @@ export function CaixaContent(props: CaixaContentProps) {
   const offline = board.failed;
   const canUseCash = line !== null && !offline && (line.current !== null || line.problem === null);
   const openCash = canUseCash ? () => props.onOpenCash(line) : undefined;
-  const stale = [board, day, review].filter((source) => source.data !== null && source.failed);
+  const multiYard = (lines?.length ?? 0) > 1;
+  const activeTab = props.tab === "patios" && !multiYard ? "hoje" : props.tab;
+  const past = pastCashDay(day.data?.totals.day, now);
+  const tabs = [
+    { id: "hoje", label: past ? `Movimento de ${past}` : "Movimento de hoje" },
+    { id: "anteriores", label: "Caixas anteriores" },
+  ];
+  if (multiYard) tabs.push({ id: "patios", label: "Pátio por pátio" });
   const yardNames = useMemo(() => new Map((lines ?? []).map((item) => [item.yardId, item.yardName])), [lines]);
 
   const actions = lines && lines.length > 0 && !forbidden ? (
@@ -237,12 +275,12 @@ export function CaixaContent(props: CaixaContentProps) {
         <StatePanel tone="empty" title="Nenhum pátio no seu acesso" detail="Peça ao gestor para incluir o seu pátio." />
       ) : (
         <>
-          {stale.length > 0 ? <StaleDataBanner lastUpdatedAt={stale.map((source) => source.updatedAt ?? "").sort()[0] || null} onRetry={onRetry} /> : null}
+          {board.failed && lines ? <StaleDataBanner lastUpdatedAt={board.updatedAt} onRetry={props.onRetryBoard} /> : null}
           {board.failed && !lines ? (
             <div role="alert" className="pat-banner pat-banner--error">
               <AlertTriangle size={14} aria-hidden="true" />
               <span>Não dá para dizer se há caixa aberto. O servidor não respondeu como esperado.</span>
-              <button type="button" className="pat-link" onClick={onRetry}>Tentar de novo</button>
+              <button type="button" className="pat-link" onClick={props.onRetryBoard}>Tentar de novo</button>
             </div>
           ) : null}
           {props.attempts.map((attempt) => (
@@ -255,18 +293,39 @@ export function CaixaContent(props: CaixaContentProps) {
           {!lines && !board.failed ? (
             <div className="cx-blocos" aria-busy="true">{[0, 1, 2, 3].map((item) => <div key={item} className="pat-kpi pat-skel"><Skeleton lines={3} /></div>)}</div>
           ) : (
-            <CaixaBlocos lines={lines} line={line} totals={totals} review={review.data} method={filters.method} now={now} boardAt={board.updatedAt} onOpenCash={openCash} onMethod={(method) => onFilters({ method })} />
+            <CaixaBlocos lines={lines} line={line} totals={totals} review={review} method={filters.method} now={now} boardAt={board.updatedAt} onOpenCash={openCash} onMethod={props.onMethod} />
           )}
-          {review.failed && !review.data ? (
-            <p className="cx-falha" role="status">Não foi possível carregar as diferenças a conferir. <button type="button" className="pat-link" onClick={onRetry}>Tentar de novo</button></p>
+          {props.history.failed && (activeTab !== "anteriores" || (review && !props.history.data)) ? (
+            review ? (
+              // O cartão acima segue exibindo o resumo da última leitura boa; a faixa avisa que está desatualizado e repete SÓ o histórico.
+              <StaleDataBanner lastUpdatedAt={props.reviewUpdatedAt} onRetry={props.onRetryHistory} />
+            ) : (
+              <p className="cx-falha" role="status">Não foi possível carregar as diferenças a conferir. <button type="button" className="pat-link" onClick={props.onRetryHistory}>Tentar de novo</button></p>
+            )
           ) : null}
-          {totals ? <FaixaPorForma totals={totals} now={now} method={filters.method} onMethod={(method) => onFilters({ method })} /> : null}
+          {activeTab === "hoje" && totals ? <FaixaPorForma totals={totals} now={now} method={filters.method} onMethod={props.onMethod} /> : null}
           {props.pending ? <PendenciasAutorizacao source={props.pending} lines={lines ?? []} yardNames={yardNames} showYard={line === null && (lines?.length ?? 0) > 1} context={props.context} userName={props.userName} now={now} onDecided={(answer) => props.onDecided(answer.entryId)} onRetry={onRetry} /> : null}
-          <MovimentoDoDia
-            reverseOf={props.reverseOf}
-            report={day.data} now={now} failed={day.failed} filters={filters} yardNames={yardNames} showYard={line === null && (lines?.length ?? 0) > 1} compact={props.compact} expandedId={props.expandedId}
-            canSeeReceipt={props.canSeeReceipt} canOpenProcess={props.canOpenProcess} onFilters={onFilters} onPage={props.onPage} onExpand={props.onExpand} onRetry={onRetry} onReceipt={props.onReceipt}
-          />
+          <div className="ui-card" style={{ minWidth: 0 }}>
+            <div className="cx-movimento__barra">
+              <Tabs tabs={tabs} active={activeTab} onChange={(id) => props.onTab(id as CashTab)} />
+            </div>
+            {activeTab === "anteriores" && (
+              <CaixasAnteriores key={filters.yardId ?? ""} source={props.history} filters={props.historyFilters} showYard={line === null} compact={props.compact ?? false} mobile={props.mobile}
+                context={props.context} onFilters={props.onHistoryFilters} onRetry={props.onRetryHistory} />
+            )}
+            {(activeTab === "hoje" || (activeTab === "anteriores" && props.history.failed && (!props.history.data || props.history.forbidden))) && (
+              <>
+                {day.failed && day.data ? <StaleDataBanner lastUpdatedAt={day.updatedAt} onRetry={props.onRetryDay} /> : null}
+                <MovimentoDoDia
+                  reverseOf={props.reverseOf}
+                  report={day.data} now={now} failed={day.failed} filters={filters} yardNames={yardNames} showYard={line === null && multiYard} compact={props.compact} expandedId={props.expandedId}
+                  canSeeReceipt={props.canSeeReceipt} canOpenProcess={props.canOpenProcess} onFilters={onFilters} onPage={props.onPage} onExpand={props.onExpand} onRetry={props.onRetryDay} onReceipt={props.onReceipt}
+                />
+              </>
+            )}
+            {activeTab === "patios" && lines ? <PatioPorPatio lines={lines} offline={offline} compact={props.compact ?? false} mobile={props.mobile} now={now} context={props.context}
+              onSelect={props.onSelectYard} onOpenCash={props.onOpenCash} /> : null}
+          </div>
           {props.limit ? <LimiteSaidaCaixa source={props.limit} context={props.context} onChanged={onRetry} /> : null}
         </>
       )}

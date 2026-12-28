@@ -3,8 +3,8 @@ import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
-// B-FECHA-BALCAO-QUITACAO-TELA (C1b) — o caixa do pátio em Liberações. Monta a PÁGINA real no DOM mínimo; o `fetch` é o
-// único dublê e responde com o contrato da C1a. Dados fictícios (repositório público).
+// B-FECHA-BALCAO-QUITACAO-TELA (C1b) — prova as janelas do caixa no componente original.
+// A página de Liberações é montada no caso que verifica a retirada do bloco.
 
 process.env.VITE_USE_MOCKS = "false";
 const dom = installMiniDom();
@@ -26,6 +26,7 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
+const { CaixaPatioBloco } = await import("../src/modules/patios/release/cash/CaixaPatioBloco");
 const { LiberacoesPage } = await import("../src/modules/patios/release/pages/LiberacoesPage");
 const { adaptYardCashBoard, adaptYardCashDetail, parseDrawerAmount } = await import("../src/modules/patios/release/cash/yard-cash-session.adapter");
 
@@ -80,7 +81,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return answer([{ status: 200, body: { data: [], items: [], pagination: { total: 0, limit: 100, offset: 0 } } }]);
 }) as typeof fetch;
 
-async function mountPage(permissions: readonly string[] = COUNTER) {
+async function mountPage(permissions: readonly string[] = COUNTER, Page = CaixaPatioBloco) {
   dom.storage.clear();
   calls = [];
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["manager" as never], permissions: [...permissions] as never } });
@@ -89,7 +90,7 @@ async function mountPage(permissions: readonly string[] = COUNTER) {
   }));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
-  await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(LiberacoesPage)))))));
+  await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Page)))))));
   await idle();
   return {
     container,
@@ -138,6 +139,17 @@ async function openWindow(yard = /Pátio Norte/) {
 const TECHNICAL = /[a-z]+_[a-z_]+|undefined|null|NaN|tenant|technical message|[0-9a-f]{8}-[0-9a-f]{4}/;
 const SAYS_OPEN = /Caixa aberto|abriu este caixa/;
 const SAYS_CLOSED = /Caixa fechado|fechou este caixa/;
+
+test("Liberações não monta o quadro duplicado nem consulta o caixa ao abrir a página", async () => {
+  boards = [ok([line()])];
+  const view = await mountPage(COUNTER, LiberacoesPage);
+  try {
+    assert.equal(block(view.container), undefined);
+    assert.deepEqual(cashCalls(), []);
+  } finally {
+    await view.unmount();
+  }
+});
 
 test("tela do caixa: abre, confere e fecha com o nome de cada um", async (t) => {
   await t.test("sem uma das chaves, nem bloco nem chamada", async () => {
