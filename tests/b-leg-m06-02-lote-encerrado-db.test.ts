@@ -41,6 +41,14 @@ test("T-P05-db: recusa do lote retirado preserva as linhas e permite outro event
     const entered_at = new Date(Date.now() - 90 * 86_400_000);
     const createProcess = () => tx.impoundProcess.create({ data: {
       tenant_id, profile_id: profile.id, origin_authority: "Autoridade",
+      regime_scope: profile.scope,
+      regime_owner_notif_days: profile.owner_notif_days,
+      regime_notice_edict_day: profile.notice_edict_day,
+      regime_auction_eligible_day: profile.auction_eligible_day,
+      regime_auction_edict_business_days: profile.auction_edict_business_days,
+      regime_daily_model: profile.daily_model,
+      regime_daily_cap: profile.daily_cap,
+      regime_release_requirements: profile.release_requirements,
       status: "AUCTION_ELIGIBLE", entered_at, vehicle_unidentified: true, unidentified_reason: "Identificação pendente",
     } });
     const auction_on = new Date(Date.now() + 30 * 86_400_000);
