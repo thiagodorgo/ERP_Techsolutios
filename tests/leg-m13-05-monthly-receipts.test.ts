@@ -159,9 +159,9 @@ test("T-MO-13 R8: corte exclusivo à meia-noite de São Paulo usa paid_at", () =
 test("T-MO-13 ORQ-3 R9: ato on-line ligado ao primeiro ingresso conserva pátio A após troca para B", () => {
   const transferAt = new Date("2026-11-20T15:00:00Z");
   const firstAt = new Date("2026-11-15T15:00:00Z");
-  const first = { ...event("capture", "first", firstAt, 4_000n), yardId: yardA };
-  const later = { ...event("capture", "later", transferAt, 1_000n), yardId: yardB };
-  const firstAct = { ...act("first", 4_000n, { paidAt: firstAt, createdAt: firstAt }), entryId: "first-entry" };
+  const first = { ...event("capture", "first", firstAt, 4_000n), yardId: yardA, entryId: "first-entry" };
+  const later = { ...event("capture", "later", transferAt, 1_000n), yardId: yardA, entryId: "later-entry" };
+  const firstAct = { ...act("first", 4_000n, { paidAt: firstAt, createdAt: firstAt }), entryId: first.entryId };
   const moved = {
     ...receipt({ appliedServiceCents: 4_000n, events: [later, first], acts: [firstAct] }),
     currentYardId: yardB,
