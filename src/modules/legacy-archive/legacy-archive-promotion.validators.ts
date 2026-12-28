@@ -1,6 +1,7 @@
 // B-LEG-M14-03P — validação fail-closed do pedido de promoção. Os campos do processo novo reusam os
 // MESMOS validadores do domínio vivo (impound), para que a promoção não crie um segundo contrato de
 // lançamento: placa/chassi/Renavam normalizados, identidade mínima e perfil/pátio por UUID.
+import { localDateStr } from "../../utils/local-calendar.js";
 import { ImpoundError } from "../impound/impound.types.js";
 import {
   assertIdentity,
@@ -15,9 +16,53 @@ import {
   readOptionalBoolean,
 } from "../impound/impound.validators.js";
 import { parseOptionalVehicleCategory } from "../price-tables/price-table.validators.js";
-import { PROMOTION_SCREEN, type LegacyPromotionRequest, type LegacyPromotionTarget } from "./legacy-archive-promotion.types.js";
+import {
+  PROMOTION_SCREEN,
+  type LegacyIncludeInYardRequest,
+  type LegacyPromotionRequest,
+  type LegacyPromotionTarget,
+} from "./legacy-archive-promotion.types.js";
 
 export function parseLegacyPromotionRequest(body: Record<string, unknown>): LegacyPromotionRequest {
+  if (body.mode !== undefined && body.mode !== "closed_record") {
+    throw new LegacyArchivePromotionValidationError("mode_invalid");
+  }
+  return parseLegacyPromotionFields(body);
+}
+
+export function parseLegacyIncludeInYardRequest(
+  body: Record<string, unknown>,
+  { yardTimeZone, now = new Date() }: { readonly yardTimeZone: string; readonly now?: Date },
+): LegacyIncludeInYardRequest {
+  if (body.mode !== "include_in_yard") throw new LegacyArchivePromotionValidationError("mode_invalid");
+  const { motivo, target } = parseLegacyPromotionFields(body);
+  const { yardId } = target;
+  if (!yardId) throw new LegacyArchivePromotionValidationError("yard_id_required");
+  if (!target.vehiclePlate && !target.vehicleChassis && !target.vehicleRenavam) {
+    throw new LegacyArchivePromotionValidationError("vehicle_identifier_required");
+  }
+
+  const entryDate = parseIncludeInYardEntryDate(body.entry_date, yardTimeZone, now);
+  return { mode: "include_in_yard", motivo, entryDate, target: { ...target, yardId } };
+}
+
+function parseIncludeInYardEntryDate(value: unknown, yardTimeZone: string, now: Date): string {
+  const entryDate = typeof value === "string" ? value.trim() : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(entryDate)) {
+    throw new LegacyArchivePromotionValidationError("entry_date_invalid", 422);
+  }
+  const calendarDate = new Date(entryDate);
+  if (!Number.isFinite(calendarDate.getTime()) || calendarDate.toISOString().slice(0, 10) !== entryDate) {
+    throw new LegacyArchivePromotionValidationError("entry_date_invalid", 422);
+  }
+  const today = localDateStr(now, yardTimeZone);
+  if (entryDate < "1990-01-01" || entryDate > today) {
+    throw new LegacyArchivePromotionValidationError("entry_date_out_of_range", 422);
+  }
+  return entryDate;
+}
+
+function parseLegacyPromotionFields(body: Record<string, unknown>): LegacyPromotionRequest {
   if (body.screen !== PROMOTION_SCREEN) throw new LegacyArchivePromotionValidationError("screen_invalid");
   const motivo = typeof body.motivo === "string" ? body.motivo.trim() : "";
   if (!motivo || motivo.length > 1000) throw new LegacyArchivePromotionValidationError("motivo_required");
@@ -83,9 +128,8 @@ export function parseLegacyPromotionTarget(value: unknown): LegacyPromotionTarge
 }
 
 export class LegacyArchivePromotionValidationError extends Error {
-  readonly statusCode = 400;
   readonly code = "LEGACY_ARCHIVE_PROMOTION_INVALID";
-  constructor(readonly reason: string) {
+  constructor(readonly reason: string, readonly statusCode: 400 | 422 = 400) {
     super("Os dados da promoção do registro antigo são inválidos.");
     this.name = "LegacyArchivePromotionValidationError";
   }
