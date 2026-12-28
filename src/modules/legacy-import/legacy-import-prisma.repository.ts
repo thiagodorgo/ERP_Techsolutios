@@ -29,6 +29,7 @@ import {
   type LegacyM01ProjectionCounters,
   type LegacyM09FoundationCounters,
   type ProjectLegacyBranchesInput,
+  type ProjectLegacyYardsInput,
   type ProjectLegacyDepartmentTeamsInput,
   type ProjectLegacyGeographicCatalogInput,
   type ProjectLegacyM02InspectionsInput,
@@ -141,14 +142,27 @@ export type LegacyM05TaxReader = {
 
 export const LEGACY_GEOGRAPHIC_TX_TIMEOUT_MS = 600_000;
 
+type LegacyYardWriter = (
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: ProjectLegacyYardsInput,
+) => Promise<ReadonlyMap<string, string | null>>;
+
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
+  readonly projectYards?: LegacyImportRepository["projectYards"];
+
   constructor(
     private readonly client: PrismaClient,
     private readonly clock: () => Date = () => new Date(),
     private readonly m05TaxReader?: LegacyM05TaxReader,
     private readonly geographicTxTimeoutMs = LEGACY_GEOGRAPHIC_TX_TIMEOUT_MS,
     private readonly legacySaleWriter: LegacySaleWriter = applyLegacySaleTx,
-  ) {}
+    yardWriter?: LegacyYardWriter,
+  ) {
+    if (yardWriter) {
+      this.projectYards = (tenantId, input, lease) => this.writeYards(tenantId, input, lease, yardWriter);
+    }
+  }
 
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
     assertIdentity(input);
@@ -989,6 +1003,19 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         existing: applied.members.length - applied.createdMembers,
         held,
       };
+    });
+  }
+
+  private writeYards(
+    tenantId: string,
+    input: ProjectLegacyYardsInput,
+    lease: LegacyImportLeaseIdentity,
+    writer: LegacyYardWriter,
+  ): Promise<ReadonlyMap<string, string | null>> {
+    if (lease.batchId !== input.importBatchId) throw new LegacyImportLeaseLostError();
+    return withTenantRlsBudget(this.client, tenantId, { maxWait: 5_000, timeout: 30_000 }, async (tx) => {
+      await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      return writer(tx, tenantId, input);
     });
   }
 
