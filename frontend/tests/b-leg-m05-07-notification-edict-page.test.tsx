@@ -177,7 +177,7 @@ test("T-14c resposta atrasada de outra organização ou pátio não aparece nem 
 test("T-15 incompletos bloqueiam o PDF, comparação e filtros clicáveis", async () => {
   answer = (url) => (url.includes("/pdf") ? json(422, { error: { code: "NOTICE_EDICT_INCOMPLETE", reason: "incomplete_rows", message: "x", incompleteRows: 1 } }) : json(200, preview("2026-11", [row(), INCOMPLETE])));
   const page = await mount();
-  assert.match(text(button(page.container, /^Mês anterior/)), /5 a menos/);
+  assert.match(text(button(page.container, /^No edital/)), /5 a menos que no mês anterior/);
   await click(button(page.container, /^Com dados faltando/));
   assert.equal(button(page.container, /^Com dados faltando/).getAttribute("aria-pressed"), "true");
   assert.deepEqual(rows(page.container).map((el) => /DEM0X33/.test(text(el))), [true]);

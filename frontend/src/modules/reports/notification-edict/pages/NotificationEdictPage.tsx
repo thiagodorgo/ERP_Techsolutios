@@ -56,6 +56,7 @@ function NotificationEdictReport() {
   return (
     <section className="page-stack process-reports-page" data-screen="notification-edict">
       <ProcessReportStyles />
+      <style>{`[data-screen="notification-edict"] .pat-btn:disabled { opacity: .55; cursor: not-allowed; }`}</style>
       <PageHeader kicker="RELATÓRIOS" title="Edital de notificação" subtitle="Veículos com notificação por edital que vence no mês escolhido." actions={actions} />
       {status === "forbidden" ? <Forbidden /> : (
         <>
@@ -108,11 +109,11 @@ function Indicators({ month, preview, view, onView, onMonth }: { readonly month:
   const before = previousMonth(month);
   const card = (target: EdictView) => ({ iconBg: "var(--surface-subtle)", pressed: view === target, border: view === target ? "var(--color-status-info)" : undefined, onClick: preview ? () => onView(target) : undefined });
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-12)" }}>
-      <KpiStatCard {...card("all")} icon={ScrollText} iconColor="var(--color-core-primary)" value={preview?.totalRecords ?? "—"} label="No edital" hint={monthLabel(month)} />
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(135px, 1fr))", gap: "var(--space-12)" }}>
+      <KpiStatCard {...card("all")} icon={ScrollText} iconColor="var(--color-core-primary)" value={preview?.totalRecords ?? "—"} label="No edital" hint={preview ? comparison(preview) : undefined} />
       <KpiStatCard {...card("incomplete")} icon={TriangleAlert} iconColor="var(--color-status-danger)" value={preview?.incompleteRows ?? "—"} label="Com dados faltando" hint="impedem o PDF" />
       <KpiStatCard {...card("complete")} icon={CheckCircle} iconColor="var(--color-status-success)" value={preview ? preview.totalRecords - preview.incompleteRows : "—"} label="Completos" hint="prontos para publicar" />
-      <KpiStatCard icon={CalendarClock} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)" value={preview?.previousMonthTotal ?? "—"} label="Mês anterior" hint={preview ? comparison(preview) : undefined} ariaLabel={`Mês anterior: ver o edital de ${monthLabel(before)}`} onClick={preview ? () => onMonth(before) : undefined} />
+      <KpiStatCard icon={CalendarClock} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)" value={preview?.previousMonthTotal ?? "—"} label="Mês anterior" hint={monthLabel(before)} ariaLabel={`Mês anterior: ver o edital de ${monthLabel(before)}`} onClick={preview ? () => onMonth(before) : undefined} />
     </div>
   );
 }
@@ -205,5 +206,5 @@ function viewLabel(view: EdictView): string | null {
 function comparison({ totalRecords, previousMonthTotal }: EdictPreview): string {
   const difference = totalRecords - previousMonthTotal;
   if (difference === 0) return "Mesma quantidade do mês anterior";
-  return `${Math.abs(difference)} a ${difference > 0 ? "mais" : "menos"} neste mês`;
+  return `${Math.abs(difference)} a ${difference > 0 ? "mais" : "menos"} que no mês anterior`;
 }

@@ -12,8 +12,9 @@ const STYLE = `.ui-modal--lg > .ui-modal__body:has(> .edital-janela) { display: 
 .edital-janela .pat-banner { flex: none; margin: 0; }
 .edital-janela__lista { flex: 0 1 auto; min-height: 90px; overflow: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-8); }
 .edital-janela__lista .ui-table { font-size: var(--text-xs); }
-.edital-janela__lista .ui-table :is(th, td) { padding: var(--space-8); overflow-wrap: anywhere; }
-.edital-janela__lista .ui-table th { position: sticky; top: 0; overflow-wrap: normal; }
+.edital-janela__lista .ui-table :is(th, td) { padding: var(--space-8); overflow-wrap: break-word; }
+.edital-janela__lista .ui-table th { position: sticky; top: 0; }
+.edital-janela__lista .ui-table td:is(:nth-child(4), :nth-child(5)) { white-space: nowrap; }
 .edital-janela__lista .ui-table tbody tr { cursor: default; }
 .edital-janela__lista .ui-table tfoot td { position: sticky; bottom: 0; border-top: 1px solid var(--border-subtle); background: var(--surface-panel-muted); color: var(--text-strong); font-weight: 700; }
 .edital-janela__falta { color: var(--color-status-danger); font-weight: 700; }
