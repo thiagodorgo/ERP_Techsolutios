@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 
-import { elements, installMiniDom, propsOf, serialize, text, type MiniDomElement } from "./helpers/mini-dom";
+import { elements, installMiniDom, MiniDomNode, propsOf, serialize, text, type MiniDomElement } from "./helpers/mini-dom";
 import { decodeQr, modulesFromPath } from "./helpers/qr-decode";
 
 // D-DONO-2812-QR-NO-MFA — o cadastro do segundo fator no login, montado de verdade no DOM mínimo. A chave é falsa.
@@ -11,7 +11,11 @@ import { decodeQr, modulesFromPath } from "./helpers/qr-decode";
 //   T-Q4 vencida, a tela explica como recomeçar; o aviso do servidor tem o mesmo efeito; envio em andamento não é cortado;
 //   T-Q5 código errado diz o que conferir e limpa o campo;
 //   T-Q6 os códigos de recuperação: Copiar e Baixar em texto, e só entra quem marcou que guardou;
-//   T-Q7 no login inteiro, o prazo e o motivo da recusa chegam à tela do cadastro.
+//   T-Q7 no login inteiro, o prazo e o motivo da recusa chegam à tela do cadastro;
+//   T-Q8 a chave sai também do ESTADO da página ao vencer, ao voltar e ao passar para os códigos de recuperação;
+//   T-Q9 o atalho do celular leva exatamente o endereço do servidor, só enquanto a etapa vale, e a chave não chega à URL
+//        da página nem ao armazenamento;
+//   T-Q10 o botão da alternativa anuncia se está aberta e vem antes do Copiar na ordem do Tab.
 process.env.VITE_USE_MOCKS = "false";
 process.env.VITE_API_BASE_URL = "/api/v1";
 
@@ -32,6 +36,14 @@ const settle = async () => {
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 const URI = `otpauth://totp/ERP%20Techsolutions%3Apessoa%40empresa.example?secret=${SECRET}&issuer=ERP%20Techsolutions&digits=6&period=30`;
 const CODES = Array.from({ length: 10 }, (_, index) => `FA15A-${index}0000-FA15A-0000${index}`);
+
+const CONFIRMED = {
+  authenticated: true, access_token: "a", refresh_token: "b", token_type: "Bearer", session_id: "s", must_change_password: false,
+  refresh_expires_at: "2026-12-29T00:00:00Z", expires_in: 900,
+  user: { id: "u", tenant_id: "t", email: "pessoa@empresa.example", name: "Pessoa", status: "active" },
+  tenant: { id: "t", name: "Org", status: "active" }, roles: [{ id: "r", key: "manager", name: "P" }], permissions: ["dashboard:read"],
+  recovery_codes: CODES,
+};
 
 type StepProps = Parameters<typeof SecondFactorEnrollmentStep>[0];
 let unmount: (() => Promise<void>) | null = null;
@@ -207,15 +219,43 @@ test("T-Q6 os códigos de recuperação: Copiar, Baixar em texto, e só entra qu
   }
 });
 
-test("T-Q7 no login inteiro, o prazo e o motivo da recusa chegam à tela; recomeçar volta ao login", async () => {
-  let confirmError = "invalid_mfa_code";
+/** Tudo o que os componentes montados guardam (props e estado), lido da árvore atual do React. */
+function retained(container: MiniDomElement): string {
+  type Fiber = { memoizedState?: unknown; memoizedProps?: unknown; child: Fiber | null; sibling: Fiber | null };
+  const key = Object.keys(container).find((name) => name.startsWith("__reactContainer$"));
+  assert.ok(key, "a raiz do React está no contêiner");
+  const root = (container as unknown as Record<string, { stateNode: { current: Fiber } }>)[key].stateNode.current;
+  const seen = new Set<unknown>();
+  const found: string[] = [];
+  const collect = (value: unknown, depth: number) => {
+    if (typeof value === "string") found.push(value);
+    if (!value || typeof value !== "object" || value instanceof MiniDomNode || seen.has(value) || depth > 40) return;
+    seen.add(value);
+    // `_owner` leva à árvore anterior, que o React guarda para reaproveitar: não é o estado da página.
+    for (const [name, item] of Object.entries(value)) if (name !== "_owner") collect(item, depth + 1);
+  };
+  const walk = (fiber: Fiber | null) => {
+    for (let current = fiber; current; current = current.sibling) {
+      collect(current.memoizedState, 0);
+      collect(current.memoizedProps, 0);
+      walk(current.child);
+    }
+  };
+  walk(root);
+  return found.join("\n");
+}
+
+/** O login inteiro, já na etapa do cadastro, com o servidor falso. */
+async function withLoginAtEnrollment(run: (container: MiniDomElement, server: { confirmError: string | null }) => Promise<void>) {
+  const server: { confirmError: string | null } = { confirmError: "invalid_mfa_code" };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
     if (path.endsWith("/auth/login")) return json(401, { error: { code: "MFA_ENROLLMENT_REQUIRED", challenge_token: "passe-falso", challenge_expires_in: 300, methods: ["totp"] } });
     if (path.endsWith("/challenge/enroll")) return json(200, { data: { secret: SECRET, otpauth_uri: URI } });
-    return json(401, { error: { code: confirmError } });
+    if (server.confirmError) return json(401, { error: { code: server.confirmError } });
+    return json(200, { data: CONFIRMED });
   }) as typeof fetch;
   try {
     const { container } = await mount(h(MemoryRouter, { initialEntries: ["/login"] }, h(AuthProvider, null, h(LoginPage))));
@@ -224,6 +264,14 @@ test("T-Q7 no login inteiro, o prazo e o motivo da recusa chegam à tela; recome
     await type(container, "login-password", "senha-falsa");
     await submit(container);
     await settle();
+    await run(container, server);
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+test("T-Q7 no login inteiro, o prazo e o motivo da recusa chegam à tela; recomeçar volta ao login", async () => {
+  await withLoginAtEnrollment(async (container, server) => {
     assert.match(text(container), /Esta tela vale por 5 minutos, até \d{2}:\d{2}\./);
 
     await type(container, "enroll-code", "123456");
@@ -231,7 +279,7 @@ test("T-Q7 no login inteiro, o prazo e o motivo da recusa chegam à tela; recome
     await settle();
     assert.match(text(container), /confira a hora do celular/);
 
-    confirmError = "invalid_or_expired_challenge";
+    server.confirmError = "invalid_or_expired_challenge";
     await type(container, "enroll-code", "123456");
     await submit(container);
     await settle();
@@ -239,7 +287,91 @@ test("T-Q7 no login inteiro, o prazo e o motivo da recusa chegam à tela; recome
     await click(button(container, "Entrar de novo"));
     assert.ok(byId(container, "login-password"), "de volta ao login");
     assert.doesNotMatch(text(container), /não confere|O tempo/, "sem recado velho");
+  });
+});
+
+test("T-Q8 vencida pelo relógio, a chave sai do estado da página e a explicação continua na tela", async () => {
+  await withLoginAtEnrollment(async (container) => {
+    assert.match(retained(container), /JBSW/, "controle: enquanto a etapa vale, o leitor acha a chave");
+    const now = Date.now;
+    try {
+      Date.now = () => now() + 301_000;
+      await act(async () => { for (const tick of dom.intervals) tick.fn?.(); });
+      await settle();
+    } finally {
+      Date.now = now;
+    }
+    assert.match(text(container), /O tempo acabou/);
+    assert.doesNotMatch(retained(container), /JBSW/);
+  });
+});
+
+test("T-Q8 vencida pelo servidor, ao voltar e nos códigos de recuperação, a chave também sai", async () => {
+  await withLoginAtEnrollment(async (container, server) => {
+    server.confirmError = "invalid_or_expired_challenge";
+    await type(container, "enroll-code", "123456");
+    await submit(container);
+    await settle();
+    assert.match(text(container), /O tempo acabou/);
+    assert.doesNotMatch(retained(container), /JBSW/, "vencida");
+  });
+  await unmount?.();
+  await withLoginAtEnrollment(async (container) => {
+    await click(button(container, "Voltar"));
+    assert.ok(byId(container, "login-password"));
+    assert.doesNotMatch(retained(container), /JBSW/, "voltar");
+  });
+  await unmount?.();
+  await withLoginAtEnrollment(async (container, server) => {
+    server.confirmError = null;
+    await type(container, "enroll-code", "123456");
+    await submit(container);
+    await settle();
+    assert.match(text(container), /Guarde seus códigos/);
+    assert.match(retained(container), /FA15A/, "controle: os códigos estão no estado");
+    assert.doesNotMatch(retained(container), /JBSW/, "códigos de recuperação");
+  });
+});
+
+test("T-Q9 o atalho do celular é o endereço do servidor, some com a etapa, e a chave não vai à URL nem ao armazenamento", async () => {
+  const links = (root: MiniDomElement) => elements(root, (el) => (el.getAttribute("href") ?? "").startsWith("otpauth:"));
+  const written: string[] = [];
+  const store = { getItem: () => null, setItem: (name: string, value: unknown) => void written.push(`${name}=${String(value)}`), removeItem() {}, clear() {} };
+  const { localStorage } = window;
+  Object.assign(window, { localStorage: store, sessionStorage: store });
+  try {
+    await withLoginAtEnrollment(async (container, server) => {
+      const pageUrl = window.location.href;
+      assert.equal(links(container).length, 0, "fechado, não existe");
+      await click(button(container, "Não consigo ler o QR"));
+      assert.equal(links(container).length, 1);
+      assert.equal(links(container)[0].getAttribute("href"), URI);
+      assert.equal(links(container)[0].getAttribute("rel"), "noreferrer");
+      assert.equal(window.location.href, pageUrl);
+      assert.doesNotMatch(String(window.location.href), /JBSW|otpauth/);
+      server.confirmError = "invalid_or_expired_challenge";
+      await type(container, "enroll-code", "123456");
+      await submit(container);
+      await settle();
+      assert.equal(links(container).length, 0, "vencida, não existe");
+      window.sessionStorage.setItem("controle", "1");
+      assert.deepEqual(written.filter((line) => line.startsWith("controle")), ["controle=1"], "controle: a gravação é vista");
+      assert.doesNotMatch(written.join("\n"), /JBSW|otpauth/);
+    });
   } finally {
-    globalThis.fetch = original;
+    Object.assign(window, { localStorage, sessionStorage: undefined });
   }
+});
+
+test("T-Q10 a alternativa ao QR anuncia aberta ou fechada, aponta o que abre e vem antes do Copiar", async () => {
+  const { container } = await mount(step());
+  const toggle = button(container, "Não consigo ler o QR");
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  const target = toggle.getAttribute("aria-controls")!;
+  assert.ok(byId(container, target), "o trecho apontado existe mesmo fechado");
+  await click(toggle);
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.match(text(byId(container, target)), /JBSW Y3DP/);
+  const order = elements(container, (el) => ["button", "a", "input"].includes(el.localName));
+  assert.equal(order[order.indexOf(toggle) + 1], button(container, "Copiar"), "o próximo Tab é o Copiar");
 });

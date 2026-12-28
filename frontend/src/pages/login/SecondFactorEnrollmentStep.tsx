@@ -8,7 +8,8 @@ import type { SecondFactorEnrollment } from "../../modules/auth/types";
 const CODE_LENGTH = 6;
 
 type Props = {
-  enrollment: SecondFactorEnrollment;
+  /** A chave e o endereço do QR code. Nulo quando a etapa já não precisa deles: vencida ou confirmada. */
+  enrollment: SecondFactorEnrollment | null;
   busy: boolean;
   error: string;
   /** O motivo da recusa: código errado e tempo vencido têm texto próprio nesta tela. */
@@ -19,17 +20,21 @@ type Props = {
   onConfirm: (code: string) => Promise<void>;
   onFinish: () => void;
   onBack: () => void;
+  /** A etapa venceu: quem guarda a chave a descarta. */
+  onExpired?: () => void;
 };
 
 export function SecondFactorEnrollmentStep(props: Props) {
   const timeIsUp = useTimeIsUp(props.expiresAt ?? null);
   if (props.recoveryCodes.length > 0) return <RecoveryCodes codes={props.recoveryCodes} onFinish={props.onFinish} />;
   // Um envio em andamento termina antes: a resposta do servidor é a que vale.
-  if (!props.busy && (timeIsUp || props.failure === "expired")) return <Expired onRestart={props.onBack} />;
-  return <EnrollmentForm {...props} />;
+  if (!props.enrollment || (!props.busy && (timeIsUp || props.failure === "expired"))) {
+    return <Expired onRestart={props.onBack} onExpired={props.onExpired} />;
+  }
+  return <EnrollmentForm {...props} enrollment={props.enrollment} />;
 }
 
-function EnrollmentForm({ enrollment, busy, error, failure, expiresAt, onConfirm, onBack }: Props) {
+function EnrollmentForm({ enrollment, busy, error, failure, expiresAt, onConfirm, onBack }: Props & { readonly enrollment: SecondFactorEnrollment }) {
   const [code, setCode] = useState("");
   const [showKey, setShowKey] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -61,19 +66,23 @@ function EnrollmentForm({ enrollment, busy, error, failure, expiresAt, onConfirm
           <li>Digite aqui os 6 números que aparecerem.</li>
         </ol>
         <div className="ps-login__qr">
-          {showKey ? (
-            <div className="ps-login__chave" id="enroll-key">
-              <p>Passe esta chave para o aplicativo:</p>
-              <code>{enrollment.secret.match(/.{1,4}/g)?.join(" ")}</code>
-              <CopyButton text={enrollment.secret} label="Copiar" />
-              <a className="ps-login__esqueci ps-login__abrir" href={enrollment.otpauthUri}>Abrir neste celular</a>
-            </div>
-          ) : (
+          {showKey ? null : (
             <QrCode className="ps-login__qr-desenho" value={enrollment.otpauthUri} label="QR code para cadastrar esta conta no aplicativo de códigos" />
           )}
-          <button type="button" className="ps-login__esqueci" onClick={() => setShowKey((value) => !value)}>
+          <button type="button" className="ps-login__esqueci" aria-expanded={showKey} aria-controls="enroll-key" onClick={() => setShowKey((value) => !value)}>
             {showKey ? "Mostrar o QR code" : "Não consigo ler o QR"}
           </button>
+          {/* Depois do botão que a abre, para o Tab seguir a leitura. Fechada, a chave não está na página. */}
+          <div id="enroll-key" hidden={!showKey}>
+            {showKey ? (
+              <div className="ps-login__chave">
+                <p>Passe esta chave para o aplicativo:</p>
+                <code>{enrollment.secret.match(/.{1,4}/g)?.join(" ")}</code>
+                <CopyButton text={enrollment.secret} label="Copiar" />
+                <a className="ps-login__esqueci ps-login__abrir" href={enrollment.otpauthUri} rel="noreferrer">Abrir neste celular</a>
+              </div>
+            ) : null}
+          </div>
         </div>
         <div className="ps-login__confirma">
           {error ? (
@@ -108,8 +117,10 @@ function EnrollmentForm({ enrollment, busy, error, failure, expiresAt, onConfirm
   );
 }
 
-function Expired({ onRestart }: { readonly onRestart: () => void }) {
+function Expired({ onRestart, onExpired }: { readonly onRestart: () => void; readonly onExpired?: () => void }) {
   const title = useFocusOnMount();
+  // Uma vez, ao vencer: a etapa não volta a valer sem um cadastro novo.
+  useEffect(() => onExpired?.(), []);
   return (
     <section>
       <h1 className="ps-login__titulo" ref={title} tabIndex={-1}>O tempo acabou</h1>

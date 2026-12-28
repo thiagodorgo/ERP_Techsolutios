@@ -63,7 +63,8 @@ O cadastro só é feito pela web. No aplicativo de campo, quem precisa cadastrar
 1. Entre com o e-mail e a senha.
 2. Digite os 6 números do aplicativo. Vale também no aplicativo de campo.
 
-O código muda a cada 30 segundos. O sistema aceita o atual, o anterior e o seguinte, e cada código serve uma vez só.
+O código muda a cada 30 segundos. O sistema aceita o atual, o anterior e o seguinte. Na entrada, cada código serve uma vez
+só. A confirmação do cadastro não conta como uso: o código digitado nela ainda serve na entrada seguinte, enquanto valer.
 Não existe a opção "lembrar deste aparelho": toda entrada nova pede o código. Enquanto a sessão continua aberta, ele não é
 pedido de novo.
 
@@ -133,8 +134,13 @@ auditoria (`user.second_factor_reset`).
 | Último código usado, erros e bloqueio | em `mfa_enrollments` |
 
 As tabelas são separadas por organização. A chave em claro sai do servidor uma única vez, na resposta do cadastro, com
-`Cache-Control: no-store`. O QR code é desenhado no navegador: a chave não vai a outro serviço, a endereço de página, a log
-nem ao armazenamento do navegador.
+`Cache-Control: no-store`; cada cadastro novo gera outra chave. O QR code é desenhado no navegador: a chave não vai a outro
+serviço, ao endereço da página, a log nem ao armazenamento do navegador. Ela fica na memória da página enquanto a tela do
+cadastro vale e é descartada quando a tela vence, quando a pessoa volta e quando aparecem os códigos de recuperação.
+
+A chave aparece num endereço só: o link **Abrir neste celular** (`otpauth://`), oferecido no celular dentro de **Não consigo
+ler o QR**. Ele tem o mesmo conteúdo do QR code, é entregue ao aplicativo de códigos do próprio aparelho e não passa pela
+rede. Quem copia esse link copia a chave.
 
 A auditoria registra o cadastro (`auth.mfa.activated`), o pedido do segundo fator na entrada
 (`auth.login.second_factor_required`) e a redefinição, sem chave nem código.
@@ -154,7 +160,7 @@ A auditoria registra o cadastro (`auth.mfa.activated`), o pedido do segundo fato
 |---|---|
 | "O código não confere" no cadastro | Digite os 6 números do aplicativo, não a chave. Com mais de uma entrada, use a mais nova. |
 | O código nunca confere | Ligue a hora automática no celular: mais de 30 segundos de diferença já pode recusar. |
-| O mesmo código foi recusado na segunda vez | Cada um serve uma vez. Espere o próximo. |
+| O mesmo código foi recusado na segunda entrada | Na entrada, cada um serve uma vez. Espere o próximo. |
 | "O tempo acabou" | Apague a entrada nova do aplicativo e entre de novo. |
 | "Muitas tentativas. Tente de novo em 15 minutos." | Espere os 15 minutos e confira a hora do celular antes: um erro novo bloqueia outra vez. |
 | "Muitas tentativas. Aguarde alguns minutos…" | É o limite por endereço, dividido por quem usa a mesma internet. Espere 5 minutos. |
@@ -166,6 +172,9 @@ A auditoria registra o cadastro (`auth.mfa.activated`), o pedido do segundo fato
 
 - Tela: `frontend/src/pages/login/SecondFactorEnrollmentStep.tsx` (cadastro) e `SecondFactorStep.tsx` (entrada).
 - QR code: `frontend/src/components/QrCode.tsx`, o componente único do sistema.
-- Rotas em `/api/v1/auth`: `mfa/challenge/enroll`, `mfa/challenge/confirm`, `mfa/verify`, `mfa/enroll`, `mfa/confirm` e
-  `users/:userId/reset-second-factor`. Contratos em `API_CONTRACTS.md`.
+- Rotas em `/api/v1/auth`: `mfa/challenge/enroll`, `mfa/challenge/confirm`, `mfa/verify`, `mfa/enroll` e `mfa/confirm`, com
+  contrato em `API_CONTRACTS.md`.
+- Redefinição: `users/:userId/reset-second-factor`, também em `/api/v1/auth`. Ainda não tem contrato próprio em
+  `API_CONTRACTS.md`, que só a cita na linha de `reset-password`, pela mesma regra de hierarquia. Até lá, vale o código:
+  `auth.routes.ts:1317` e `resetSecondFactorByAdmin` em `identity-link.service.ts`.
 - Regras: `second-factor-policy.ts`, `account-security.service.ts` e `account-security.crypto.ts`, em `src/modules/auth/services/`.

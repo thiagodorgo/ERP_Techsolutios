@@ -162,12 +162,19 @@ export function LoginPage() {
       const result = await confirmForcedEnrollment(challenge.challengeToken, code);
       setCompletedSession(result.session);
       setRecoveryCodes(result.recoveryCodes);
+      setEnrollment(null);
     } catch (currentError) {
       setFailure(currentError instanceof SecondFactorVerificationError ? currentError.failure : null);
       setError(currentError instanceof Error ? currentError.message : "Não foi possível confirmar agora. Tente de novo.");
     } finally {
       setLoading(false);
     }
+  }
+
+  /** Vencida a etapa, a chave não serve mais: sai da memória e a tela segue explicando como recomeçar. */
+  function expireEnrollment() {
+    setEnrollment(null);
+    setFailure("expired");
   }
 
   function resetSecondFactor() {
@@ -215,7 +222,7 @@ export function LoginPage() {
         <div className="ps-login__cartao">
           {challenge?.purpose === "verify" ? (
             <SecondFactorStep busy={loading} error={error} onConfirm={confirmSecondFactor} onBack={resetSecondFactor} />
-          ) : challenge?.purpose === "enroll" && enrollment ? (
+          ) : challenge?.purpose === "enroll" && (enrollment || recoveryCodes.length > 0 || failure === "expired") ? (
             <SecondFactorEnrollmentStep
               enrollment={enrollment}
               busy={loading}
@@ -225,6 +232,7 @@ export function LoginPage() {
               recoveryCodes={recoveryCodes}
               onConfirm={confirmEnrollment}
               onBack={resetSecondFactor}
+              onExpired={expireEnrollment}
               onFinish={() => {
                 if (!completedSession) return;
                 storeCompletedSecondFactorSession(completedSession);

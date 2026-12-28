@@ -402,7 +402,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   width: 216px;
   min-height: 216px;
   text-align: center;
