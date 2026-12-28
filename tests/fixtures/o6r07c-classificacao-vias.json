@@ -2263,6 +2263,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/users/:userId/personal-data": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/users/me/personal-data": {
   "classe": "N",
   "n": 1

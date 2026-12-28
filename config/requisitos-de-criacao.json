@@ -1260,7 +1260,7 @@
       ],
       "conferidoEm": {
         "arquivo": "src/modules/auction/auction.service.ts",
-        "funcao": "createEvent"
+        "funcao": "create"
       },
       "tela": null,
       "teste": "tests/b-cad-leilao-evento-criterio.test.ts",
