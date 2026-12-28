@@ -2,9 +2,6 @@ import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from 
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
 import { Alert, Button, Input, Modal, Select } from "../../../components/ui";
-import { canAccessExitQueue } from "../../../layouts/appSidebarNav";
-import { useAuth } from "../../../providers/AuthProvider";
-import { usePermissions } from "../../../providers/PermissionProvider";
 import { ApiError } from "../../../services/api/client";
 import { linkUserAsGuincheiro } from "../../fleet/guincheiros/guincheiros.service";
 import { getProviderVehicleKindLabel, type ReboquesFilters } from "../../fleet/reboques/reboques.types";
@@ -43,17 +40,13 @@ function refusalText(failure: unknown): string {
   return "Não foi possível cadastrar o guincheiro. Confira a conexão e tente novamente.";
 }
 
-export function UserAsTowDriverDialog({ user, context, onClose, onLinked }: {
+export function UserAsTowDriverDialog({ user, context, canReadVehicles, onClose, onLinked }: {
   readonly user: User;
   readonly context: UsersApiContext;
+  readonly canReadVehicles: boolean;
   readonly onClose: () => void;
   readonly onLinked: () => void;
 }) {
-  const { permissions } = usePermissions();
-  const { session } = useAuth();
-  const canReadVehicles = canAccessExitQueue(permissions, session?.user.backendRoles, ["provider_vehicles:read"], [
-    "screen:registry.providerVehicles", "screen:patios.yardDetail", "screen:patios.processDetail",
-  ]);
   const suppliers = useSuppliers(SUPPLIER_FILTERS);
   const yards = useYards(YARD_FILTERS);
   const vehicles = useReboques(VEHICLE_FILTERS, { enabled: canReadVehicles });

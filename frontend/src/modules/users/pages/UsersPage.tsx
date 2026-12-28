@@ -6,7 +6,6 @@ import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
 import { InitialsAvatar, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
 import { Button, Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
-import { canAccessExitQueue } from "../../../layouts/appSidebarNav";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -24,6 +23,7 @@ import { OrganizationViewBadge, OrganizationViewControl } from "../components/Or
 import { ResendInvitationFlow } from "../components/ResendInvitationFlow";
 import { TemporaryPasswordDialog } from "../components/TemporaryPasswordDialog";
 import { UserAsTowDriverDialog } from "../components/UserAsTowDriverDialog";
+import { hasTowDriverRequestModule, hasTowDriverRequestPermissions, USER_AS_TOW_DRIVER_REQUESTS } from "../user-as-tow-driver-access";
 import { UserFormModal } from "../components/UserFormModal";
 import {
   type ActiveFilterChip,
@@ -227,6 +227,8 @@ export function initialUsersSearch(search: string): string {
   return new URLSearchParams(search).get("q")?.trim() ?? "";
 }
 
+const requiredTowDriverRequests = Object.values(USER_AS_TOW_DRIVER_REQUESTS).filter((request) => request.required);
+
 export function UsersPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
@@ -297,21 +299,33 @@ export function UsersPage() {
   // B-LEG-M09-06d — "Usar como guincheiro": a rota exige criar guincheiro e só grava para quem vê a empresa inteira
   // (mesma régua da tela Guincheiros). A resposta de outra organização nunca vale; quem decide é o servidor.
   const navigate = useNavigate();
-  const canCreateTowDriver = canAccessExitQueue(permissions, session?.user.backendRoles, ["tow_drivers:create"], "screen:registry.guincheiros") && can("suppliers:read") && can("yard:read");
-  const [towDriverAccess, setTowDriverAccess] = useState<{ readonly context: typeof context; readonly allowed: boolean } | null>(null);
+  const backendRoles = session?.user.backendRoles;
+  const canCheckTowDriverAccess = requiredTowDriverRequests.every((request) =>
+    hasTowDriverRequestPermissions(request, permissions, backendRoles),
+  );
+  const [towDriverAccess, setTowDriverAccess] = useState<{
+    readonly context: typeof context;
+    readonly wholeCompany: boolean;
+    readonly enabledModules: readonly string[];
+  } | null>(null);
   useEffect(() => {
-    if (!activeContext || !canCreateTowDriver) return;
+    if (!activeContext || !canCheckTowDriverAccess) return;
     let alive = true;
     void Promise.all([readsWholeCompany(context), getNavigationMenu(undefined, context).catch(() => null)]).then(([wholeCompany, menu]) => {
-      // A entrada Pátios no menu do servidor exige exatamente patios e yard:read, já exigida acima.
+      // A entrada Pátios no menu do servidor exige patios e yard:read.
       const hasPatios = (menu?.data ?? menu?.items ?? []).some((item) => item.id === "patios.yards");
-      if (alive) setTowDriverAccess({ context, allowed: wholeCompany && hasPatios });
+      if (alive) setTowDriverAccess({ context, wholeCompany, enabledModules: hasPatios ? ["patios"] : [] });
     });
     return () => {
       alive = false;
     };
-  }, [activeContext, canCreateTowDriver, context]);
-  const canUseAsTowDriver = canCreateTowDriver && towDriverAccess?.context === context && towDriverAccess.allowed;
+  }, [activeContext, canCheckTowDriverAccess, context]);
+  const enabledTowDriverModules = towDriverAccess?.context === context ? towDriverAccess.enabledModules : [];
+  const canUseAsTowDriver = canCheckTowDriverAccess && towDriverAccess?.context === context && towDriverAccess.wholeCompany
+    && requiredTowDriverRequests.every((request) => hasTowDriverRequestModule(request, enabledTowDriverModules));
+  const equipmentRequest = USER_AS_TOW_DRIVER_REQUESTS["GET /provider-vehicles"];
+  const canReadTowDriverEquipment = hasTowDriverRequestModule(equipmentRequest, enabledTowDriverModules)
+    && hasTowDriverRequestPermissions(equipmentRequest, permissions, backendRoles);
   const [towTargetId, setTowTargetId] = useState<{ id: string; tenantId: string } | null>(null);
   const towTarget = towTargetId && towTargetId.tenantId === activeContext?.tenantId ? items.find((user) => user.id === towTargetId.id) ?? null : null;
 
@@ -904,7 +918,7 @@ export function UsersPage() {
       ) : null}
 
       {towTarget && activeContext && canUseAsTowDriver ? (
-        <UserAsTowDriverDialog key={`${activeContext.tenantId}:${towTarget.id}`} user={towTarget} context={context}
+        <UserAsTowDriverDialog key={`${activeContext.tenantId}:${towTarget.id}`} user={towTarget} context={context} canReadVehicles={canReadTowDriverEquipment}
           onClose={() => setTowTargetId(null)} onLinked={() => { setTowTargetId(null); if (can("tow_drivers:read")) navigate("/cadastros/guincheiros"); else setNotice("Guincheiro registrado com sucesso."); }} />
       ) : null}
 

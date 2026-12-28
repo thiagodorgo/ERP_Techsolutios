@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { classifyApiRoute } from "../../src/modules/navigation/route-modules";
 import { screensForOperation } from "../../src/modules/navigation/screen-access.registry";
+import { USER_AS_TOW_DRIVER_REQUESTS } from "../src/modules/users/user-as-tow-driver-access";
 
 import { elements, installMiniDom, propsOf, text, MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
@@ -39,23 +41,34 @@ const USERS = [
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const list = (items: unknown[]) => json(200, { items, pagination: { limit: 100, offset: 0, total: items.length } });
 
-type Scenario = { legacy?: boolean; catalog403?: boolean; permissions?: string[]; patios?: boolean; wholeCompany?: boolean; refuse?: { status: number; reason: string } };
+type Scenario = {
+  legacy?: boolean;
+  catalog403?: boolean;
+  permissions?: string[];
+  patios?: boolean;
+  wholeCompany?: boolean;
+  failedOpeningRequest?: "/me" | "/navigation/menu";
+  refuse?: { status: number; reason: string };
+};
 
 async function mount(scenario: Scenario = {}) {
   const permissions = scenario.permissions ?? ["users.read", "tow_drivers:read", "tow_drivers:create", "suppliers:read", "yard:read", "provider_vehicles:read"];
   const posts: unknown[] = [];
+  const requests: string[] = [];
   const vehicleRequests: string[] = [];
   dom.storage.clear();
   setStoredAuthSession({ ...session, user: { ...session.user, permissions, backendRoles: scenario.legacy ? ["legacy_operador"] : ["operator"] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: ORG, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["users"], scope: "tenant" }));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
+    requests.push(`${init?.method ?? "GET"} ${url.split("?")[0]}`);
     if (url === "/tow-drivers/from-user" && init?.method === "POST") {
       posts.push(JSON.parse(String(init.body)));
       const refuse = scenario.refuse;
       if (refuse) return json(refuse.status, { error: { code: "X", reason: refuse.reason, message: "recusa do servidor" } });
       return json(201, { data: { id: "td-1", fullName: "Ana Ativa", userId: "u-ana", supplierId: "sup-1", yardId: "yard-1", isActive: true, createdAt: "2026-12-28T00:00:00.000Z" } });
     }
+    if (url === scenario.failedOpeningRequest) return json(503, {});
     if (url === "/me") return json(200, { data: { accessScope: { organizationWide: scenario.wholeCompany ?? true } } });
     if (url === "/navigation/menu") {
       const yards = { id: "patios.yards", path: "/patios/patios", label: "Pátios", group: "tenant", status: "implemented", requiredModules: ["patios"], requiredPermissions: ["yard:read"] };
@@ -100,7 +113,7 @@ async function mount(scenario: Scenario = {}) {
   const dialog = () => elements(container, (el) => el.getAttribute("role") === "dialog")[0];
   const submit = () => fire(all("form")[0], "onSubmit");
   return {
-    posts, vehicleRequests, button, fire, openRow, field, change, dialog, submit,
+    posts, requests, vehicleRequests, button, fire, openRow, field, change, dialog, submit,
     content: () => text(container),
     unmount: async () => {
       await act(async () => root.unmount());
@@ -111,62 +124,124 @@ async function mount(scenario: Scenario = {}) {
 
 const ACTION = "Usar como guincheiro";
 
-// A tabela toma as telas do mesmo catálogo consultado pelo middleware do servidor.
-const postScreens = screensForOperation("POST", "/api/v1/tow-drivers/from-user", { routeTemplate: true }).map((screen) => screen.permission);
-const getScreens = screensForOperation("GET", "/api/v1/provider-vehicles", { routeTemplate: true }).map((screen) => screen.permission);
-const serverRoute = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-const postRoute = serverRoute("../../src/modules/tow-drivers/tow-driver.routes.ts");
-const getRoute = serverRoute("../../src/modules/provider-vehicles/provider-vehicle.routes.ts");
-const routeModules = serverRoute("../../src/modules/navigation/route-modules.ts");
-assert.match(routeModules, /"provider-vehicles": \["patios"\]/);
-assert.match(routeModules, /"tow-drivers": \["patios"\]/);
-assert.match(postRoute, /create: "tow_drivers:create"/);
-assert.match(postRoute, /"\/tow-drivers\/from-user",\s*requirePermission\(TOW_DRIVER_PERMISSIONS.create\)/);
-assert.match(getRoute, /read: "provider_vehicles:read"/);
-assert.match(getRoute, /"\/provider-vehicles",\s*requirePermission\(PROVIDER_VEHICLE_PERMISSIONS.read\)/);
-assert.deepEqual(postScreens, ["screen:registry.guincheiros"]);
-assert.deepEqual([...getScreens].sort(), ["screen:registry.providerVehicles", "screen:patios.yardDetail", "screen:patios.processDetail"].sort());
-const basePermissions = ["users.read", "tow_drivers:create", "suppliers:read", "yard:read", "provider_vehicles:read"];
+// O contrato esperado vem dos handlers e dos catálogos usados pelo servidor.
+const serverRequests = [
+  { method: "GET", path: "/me", required: true },
+  { method: "GET", path: "/navigation/menu", required: true },
+  { method: "GET", path: "/suppliers", required: true, permission: "suppliers:read", guard: "SUPPLIER_PERMISSIONS.read", route: "suppliers/supplier" },
+  { method: "GET", path: "/yards", required: true, permission: "yard:read", guard: "YARD_PERMISSIONS.read", route: "yard/yard" },
+  { method: "GET", path: "/provider-vehicles", required: false, permission: "provider_vehicles:read", guard: "PROVIDER_VEHICLE_PERMISSIONS.read", route: "provider-vehicles/provider-vehicle" },
+  { method: "POST", path: "/tow-drivers/from-user", required: true, permission: "tow_drivers:create", guard: "TOW_DRIVER_PERMISSIONS.create", route: "tow-drivers/tow-driver" },
+].map((entry) => {
+  const fullPath = `/api/v1${entry.path}`;
+  const classification = classifyApiRoute(entry.method, fullPath);
+  assert.ok(classification.kind === "NUCLEO" || classification.kind === "MODULO", fullPath);
+  return {
+    ...entry,
+    operation: `${entry.method} ${entry.path}`,
+    modules: classification.kind === "MODULO" ? classification.modules : [],
+    screens: screensForOperation(entry.method, fullPath, { routeTemplate: true }).map((screen) => screen.permission),
+  };
+});
+
+test("G5 a tabela de requisições acompanha a autorização do servidor", () => {
+  const expected = Object.fromEntries(serverRequests.map((entry) => {
+    if (entry.route && entry.guard && entry.permission) {
+      const file = new URL(`../../src/modules/${entry.route}.routes.ts`, import.meta.url);
+      const handler = readFileSync(file, "utf8").replace(/\s+/g, " ");
+      const guardMethod = entry.guard.split(".")[1];
+      assert.ok(handler.includes(`${guardMethod}: "${entry.permission}"`), entry.operation);
+      assert.ok(handler.includes(`router.${entry.method.toLowerCase()}( "${entry.path}", requirePermission(${entry.guard}),`), entry.operation);
+    }
+    return [entry.operation, {
+      required: entry.required,
+      anyOfModules: entry.modules,
+      allPermissions: entry.permission ? [entry.permission] : [],
+      anyOfLegacyScreens: entry.screens,
+    }];
+  }));
+  assert.deepEqual(USER_AS_TOW_DRIVER_REQUESTS, expected);
+});
+
+const equipmentRequest = serverRequests.find((entry) => !entry.required)!;
+const requestKeys = serverRequests.flatMap((entry) => entry.permission ? [entry.permission] : []);
+const screenKeys = serverRequests.flatMap((entry) => entry.screens);
 
 for (const legacy of [false, true]) {
-  const cases = [
-    { name: "todos", patios: true, operation: true, screens: postScreens, expected: true },
-    { name: "sem módulo", patios: false, operation: true, screens: postScreens, expected: false },
-    { name: "sem operação", patios: true, operation: false, screens: postScreens, expected: false },
-    { name: "sem tela", patios: true, operation: true, screens: [], expected: !legacy },
-  ];
-  test(`G3 tabela POST perfil ${legacy ? "legado" : "comum"}`, async () => {
-    for (const row of cases) {
-      const permissions = [...basePermissions.filter((key) => row.operation || key !== "tow_drivers:create"), ...row.screens];
-      const page = await mount({ legacy, patios: row.patios, permissions });
-      try { await page.openRow("Ana Ativa"); assert.equal(Boolean(page.button(ACTION)), row.expected, row.name); }
-      finally { await page.unmount(); }
-    }
-  });
-  test(`G4 tabela GET perfil ${legacy ? "legado" : "comum"}`, async () => {
-    const withoutModule = await mount({ legacy, patios: false, permissions: [...basePermissions, ...postScreens, ...getScreens] });
+  const profile = legacy ? "legado" : "comum";
+  const permissions = ["users.read", ...requestKeys, ...screenKeys];
+
+  test(`G5 ${profile} usa somente as rotas da tabela, da abertura ao envio`, async () => {
+    const page = await mount({ legacy, permissions: legacy ? permissions : ["users.read", ...requestKeys] });
     try {
-      await withoutModule.openRow("Ana Ativa");
-      assert.equal(Boolean(withoutModule.button(ACTION)), false, "sem módulo não abre o diálogo");
-      assert.equal(withoutModule.vehicleRequests.length, 0, "sem módulo não consulta equipamentos");
-    } finally { await withoutModule.unmount(); }
-    const rows = [
-      { name: "sem operação", operation: false, screens: getScreens, expected: false },
-      { name: "sem tela", operation: true, screens: [], expected: !legacy },
-      ...getScreens.map((screen) => ({ name: screen, operation: true, screens: [screen], expected: true })),
+      await page.openRow("Ana Ativa");
+      await page.fire(page.button(ACTION), "onClick");
+      await page.change("tow-user-supplier", "sup-1");
+      await page.change("tow-user-yard", "yard-1");
+      await page.change("tow-user-vehicle", "veh-1");
+      await page.submit();
+      assert.equal(page.posts.length, 1);
+      // GET /users abastece a tela hospedeira antes da abertura do detalhe.
+      const flowRequests = page.requests.filter((request) => request !== "GET /users");
+      assert.deepEqual([...new Set(flowRequests)].sort(), Object.keys(USER_AS_TOW_DRIVER_REQUESTS).sort());
+    } finally { await page.unmount(); }
+  });
+
+  for (const path of ["/me", "/navigation/menu"] as const) {
+    test(`G5 ${profile} oculta a ação sem resposta de GET ${path}`, async () => {
+      const page = await mount({ legacy, permissions, failedOpeningRequest: path });
+      try {
+        await page.openRow("Ana Ativa");
+        assert.ok(page.requests.includes(`GET ${path}`));
+        assert.equal(page.button(ACTION), undefined);
+      } finally { await page.unmount(); }
+    });
+  }
+
+  for (const request of serverRequests.filter((entry) => entry.required)) {
+    const missing: { name: string; keys: readonly string[]; visible: boolean; patios?: boolean }[] = [
+      ...(request.permission ? [{ name: request.permission, keys: [request.permission], visible: false }] : []),
+      ...(request.screens.length ? [{ name: "todas as telas aceitas", keys: request.screens, visible: !legacy }] : []),
+      ...request.modules.map((name) => ({ name, keys: [], visible: false, patios: false })),
     ];
-    for (const row of rows) {
-      const permissions = [...basePermissions.filter((key) => row.operation || key !== "provider_vehicles:read"), ...postScreens, ...row.screens];
-      const page = await mount({ legacy, permissions });
+    for (const requirement of missing) {
+      test(`G5 ${profile} ${request.operation} sem ${requirement.name}`, async () => {
+        const page = await mount({ legacy, patios: requirement.patios, permissions: permissions.filter((key) => !requirement.keys.includes(key)) });
+        try {
+          await page.openRow("Ana Ativa");
+          assert.equal(Boolean(page.button(ACTION)), requirement.visible);
+          assert.equal(page.vehicleRequests.length, 0);
+        } finally { await page.unmount(); }
+      });
+    }
+  }
+
+  const equipmentCases = [
+    { name: "sem permissão de operação", keys: equipmentRequest.screens, permitted: false, visible: false },
+    { name: "sem tela de equipamento", keys: [], permitted: true, visible: !legacy },
+    ...equipmentRequest.screens.map((key) => ({ name: key, keys: [key], permitted: true, visible: true })),
+  ];
+  for (const row of equipmentCases) {
+    test(`G5 equipamento ${profile} ${row.name}`, async () => {
+      const otherKeys = permissions.filter((key) => !equipmentRequest.screens.includes(key) && (row.permitted || key !== equipmentRequest.permission));
+      const page = await mount({ legacy, permissions: [...otherKeys, ...row.keys] });
       try {
         await page.openRow("Ana Ativa");
         await page.fire(page.button(ACTION), "onClick");
-        assert.deepEqual([Boolean(page.field("tow-user-vehicle")), page.vehicleRequests.length > 0], [row.expected, row.expected], row.name);
+        assert.ok(page.field("tow-user-supplier"));
+        assert.ok(page.field("tow-user-yard"));
+        assert.equal(Boolean(page.field("tow-user-vehicle")), row.visible);
+        assert.equal(page.vehicleRequests.length > 0, row.visible);
+        if (!row.visible) {
+          await page.change("tow-user-supplier", "sup-1");
+          await page.change("tow-user-yard", "yard-1");
+          await page.submit();
+          assert.deepEqual(page.posts, [{ userId: "u-ana", fullName: "Ana Ativa", supplierId: "sup-1", yardId: "yard-1" }]);
+        }
       } finally { await page.unmount(); }
-    }
-  });
+    });
+  }
 }
-
 
 test("G1: sem o módulo Pátios a ação fica oculta mesmo com as permissões", async () => {
   const page = await mount({ patios: false });
