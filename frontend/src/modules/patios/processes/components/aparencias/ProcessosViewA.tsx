@@ -42,6 +42,8 @@ export type ProcessosViewProps = {
   readonly stale: boolean;
   readonly lastUpdatedAt: string | null;
   readonly onRetry: () => void;
+  /** Sobe a cada releitura da lista: as contagens dos cartões são lidas de novo junto. */
+  readonly countsRevision?: number;
   readonly emptyTitle?: string;
   readonly emptyDetail: string;
   readonly columns: readonly DenseColumn<ProcessListItem>[];
@@ -163,7 +165,7 @@ export function ProcessosViewA(props: ProcessosViewProps) {
     const all = listIndicatorCounts(today);
     return { inYard: all.inYard, reception: all.reception, restricted: all.restricted, judicial: all.judicial, over30: all.over30 };
   }, [today]);
-  const { counts } = useProcessCounts(specs);
+  const { counts } = useProcessCounts(specs, true, props.countsRevision);
 
   return (
     <div data-aparencia="A">

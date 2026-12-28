@@ -57,7 +57,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
     for (const type of RESTRICTION_TYPE_OPTIONS) entries[`type:${type.value}`] = { queue: "in_yard", restrictionType: type.value };
     return entries;
   }, [today]);
-  const { counts } = useProcessCounts(specs);
+  const { counts } = useProcessCounts(specs, true, props.countsRevision);
 
   return (
     <div data-aparencia="B">

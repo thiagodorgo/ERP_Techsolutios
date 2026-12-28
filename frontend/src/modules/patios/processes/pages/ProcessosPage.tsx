@@ -1,11 +1,10 @@
 import { AlertTriangle, Landmark, PackageCheck, Plus, UserRoundX, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import {
   ColumnSelector,
-  DEFAULT_PAGE_SIZE,
   DenseListPagination,
   PAGE_SIZE_OPTIONS,
   columnPrefsStorageKey,
@@ -55,7 +54,6 @@ import {
   buildProcessListFilters,
   createdProcessPhotoTarget,
   daysSince,
-  queueFromSearchParam,
   receiptSection,
   restrictionFilterFromValue,
   showReleasedWindowNotice,
@@ -63,6 +61,8 @@ import {
 import { getProcessFiltersPreference, listProcessBranchOptions, saveProcessFiltersPreference } from "../processes.service";
 import type { ImpoundQueueFilter, PersonGap, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
 import { useProcessCounts, useProcesses } from "../useProcesses";
+import { focusFromCardKey, readProcessListUrl, writeProcessListUrl } from "../processes.url";
+import type { ProcessListUrlState } from "../processes.url";
 
 // Ω5P PR-08a — Processos de custódia ligada a GET /api/v1/impound-processes. B-LEG-M01-02: a busca multi-campo,
 // a fila, a situação, o pátio, a paginação (offset/limit) E a ordenação por coluna vão para o SERVIDOR — o total é o
@@ -85,37 +85,56 @@ export function ProcessosPage() {
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
   const { appearance } = useScreenAppearance("processos");
-  const [searchParams] = useSearchParams();
-  const [serverSearch, setServerSearch] = useState("");
-  const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>(() => queueFromSearchParam(searchParams.get("fila")));
-  const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>("all");
-  const [restrictionFilter, setRestrictionFilter] = useState<ProcessRestrictionFilter>("");
-  const [yardFilter, setYardFilter] = useState("");
-  const [sectorFilter, setSectorFilter] = useState("");
-  const [vehicleTypeFilter, setVehicleTypeFilter] = useState("");
-  const [financialInstitutionFilter, setFinancialInstitutionFilter] = useState(() => searchParams.get("financeira") ?? "");
-  const [financedOnly, setFinancedOnly] = useState(() => searchParams.get("financiado") === "sim" || Boolean(searchParams.get("financeira")));
-  const [authorityFilter, setAuthorityFilter] = useState("");
-  const [periodStart, setPeriodStart] = useState(() => searchParams.get("periodo_de") ?? "");
-  const [periodEnd, setPeriodEnd] = useState(() => searchParams.get("periodo_ate") ?? "");
-  const [missingRequiredEntryPhotos, setMissingRequiredEntryPhotos] = useState(false);
-  const [personGap, setPersonGap] = useState<PersonGap | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // "Hoje" fixo da montagem: as janelas de período das contagens não mudam a cada render.
+  const today = useMemo(() => new Date(), []);
+  // O que estava filtrado volta do endereço (volta da ficha, link direto, voltar do navegador).
+  const [initial] = useState(() => readProcessListUrl(searchParams));
+  const [serverSearch, setServerSearch] = useState(initial.search);
+  const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>(initial.queue);
+  const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>(initial.status);
+  const [restrictionFilter, setRestrictionFilter] = useState<ProcessRestrictionFilter>(initial.restriction);
+  const [yardFilter, setYardFilter] = useState(initial.yardId);
+  const [sectorFilter, setSectorFilter] = useState(initial.sectorId);
+  const [vehicleTypeFilter, setVehicleTypeFilter] = useState(initial.vehicleTypeId);
+  const [financialInstitutionFilter, setFinancialInstitutionFilter] = useState(initial.financialInstitutionId);
+  const [financedOnly, setFinancedOnly] = useState(initial.financed);
+  const [authorityFilter, setAuthorityFilter] = useState(initial.authority);
+  const [periodStart, setPeriodStart] = useState(initial.periodStart);
+  const [periodEnd, setPeriodEnd] = useState(initial.periodEnd);
+  const [missingRequiredEntryPhotos, setMissingRequiredEntryPhotos] = useState(initial.missingPhotos);
+  const [personGap, setPersonGap] = useState<PersonGap | null>(initial.personGap);
   const [personPreferenceError, setPersonPreferenceError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [createWarnings, setCreateWarnings] = useState<readonly ProcessCreateWarning[]>([]);
-  const [sort, setSort] = useState<DenseListSort | null>({ key: "enteredAt", dir: "desc" });
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [sort, setSort] = useState<DenseListSort | null>(initial.sort);
+  const [page, setPage] = useState(initial.page);
+  const [pageSize, setPageSize] = useState(initial.pageSize);
   // Indicador, bloco, barra ou pátio clicado: a lista mostra o universo da MESMA consulta que deu o número.
-  const [focus, setFocus] = useState<ListFocus | null>(() => panelFocusFromSearchParams(searchParams));
+  const [focus, setFocus] = useState<ListFocus | null>(() => panelFocusFromSearchParams(searchParams) ?? focusFromCardKey(searchParams.get("cartao"), today, appearance));
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
-  // "Hoje" fixo da montagem: as janelas de período das contagens não mudam a cada render.
-  const today = useMemo(() => new Date(), []);
 
-  // Filtro, foco ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página).
+  // Filtro, foco ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página). Na montagem
+  // nada foi trocado: a página que veio do endereço fica.
+  const querySignature = JSON.stringify([serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
+  const lastSignature = useRef(querySignature);
   useEffect(() => {
+    if (lastSignature.current === querySignature) return;
+    lastSignature.current = querySignature;
     setPage(1);
-  }, [serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
+  }, [querySignature]);
+
+  const urlState: ProcessListUrlState = {
+    search: serverSearch, queue: queueFilter, status: statusFilter, restriction: restrictionFilter, yardId: yardFilter, sectorId: sectorFilter,
+    vehicleTypeId: vehicleTypeFilter, financialInstitutionId: financialInstitutionFilter, financed: financedOnly, authority: authorityFilter,
+    periodStart, periodEnd, missingPhotos: missingRequiredEntryPhotos, personGap, sort, page, pageSize,
+  };
+  const listQuery = writeProcessListUrl(urlState, focus).toString();
+  useEffect(() => {
+    if (listQuery !== searchParams.toString()) setSearchParams(listQuery, { replace: true });
+  }, [listQuery, searchParams, setSearchParams]);
+  // A ficha recebe o endereço da lista para o "Voltar aos processos" devolver o que estava filtrado.
+  const backState = { lista: listQuery ? `?${listQuery}` : "" };
 
   // B-LEG-M01-02 — filtros, PAGINAÇÃO e ORDENAÇÃO vão para o servidor (processes.list.ts monta offset e sort_by).
   const filters = useMemo<ProcessesFilters>(
@@ -145,7 +164,16 @@ export function ProcessosPage() {
     [statusFilter, restrictionFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, page, pageSize, focus],
   );
   const { items, pagination, loading, error, denied, stale, lastUpdatedAt, refresh } = useProcesses(filters);
-  useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
+  // Os números dos cartões são relidos junto com a lista (chegada registrada, transferência, atualização sozinha).
+  const [countsRevision, setCountsRevision] = useState(0);
+  const reload = useCallback(
+    (background?: boolean) => {
+      setCountsRevision((current) => current + 1);
+      return refresh(background);
+    },
+    [refresh],
+  );
+  useAutoRefresh(reload, { enabled: Boolean(activeContext) });
 
   const [yards, setYards] = useState<YardItem[]>([]);
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
@@ -175,7 +203,8 @@ export function ProcessosPage() {
   );
 
   useEffect(() => {
-    if (!activeContext) return undefined;
+    // Endereço com filtro vence o filtro salvo (como em NotificacoesPage).
+    if (!activeContext || searchParams.size > 0) return undefined;
     let active = true;
     void getProcessFiltersPreference(context).then((preference) => {
       if (active) setPersonGap(preference.personGap || null);
@@ -392,6 +421,7 @@ export function ProcessosPage() {
       canUpdate={canUpdate}
       canAllocate={canAllocate}
       canReceive={canReceive}
+      backState={backState}
       extra={
         <>
           {extra}
@@ -509,15 +539,15 @@ export function ProcessosPage() {
 
   // FP-5b — a contagem da fila de recebimento e o foco da lista usam a mesma consulta do servidor.
   const receiptSpecs = useMemo(() => ({ awaitingReceipt: AWAITING_RECEIPT_FILTERS }), []);
-  const { counts: receiptCounts } = useProcessCounts(receiptSpecs);
+  const { counts: receiptCounts } = useProcessCounts(receiptSpecs, true, countsRevision);
   const onFocus = (next: ListFocus) => setFocus((current) => (current?.key === next.key ? null : next));
 
   // Indicador "Financiados" do B-LEG-M12-07b: o número e o foco da lista usam a mesma consulta do servidor.
   const financedSpecs = useMemo(() => ({ financed: { queue: "in_yard" as const, financed: true } }), []);
-  const { counts: financedCounts } = useProcessCounts(financedSpecs);
+  const { counts: financedCounts } = useProcessCounts(financedSpecs, true, countsRevision);
   const financedFocused = focus?.key === "financed";
   const personGapSpecs = useMemo(() => ({ missingOwner: { personGap: "missing_owner" as const }, ownerWithoutAddress: { personGap: "owner_missing_address" as const } }), []);
-  const { counts: personGapCounts } = useProcessCounts(personGapSpecs);
+  const { counts: personGapCounts } = useProcessCounts(personGapSpecs, true, countsRevision);
   const extraIndicator =
     <KpiStatCard
       icon={Landmark}
@@ -558,7 +588,7 @@ export function ProcessosPage() {
   const viewProps: ProcessosViewProps = {
     headerActions,
     filters: filterRow,
-    notices: <>{notices}<YardTransfersPanel context={context} onChanged={() => void refresh()} />{personGapPanel}</>,
+    notices: <>{notices}<YardTransfersPanel context={context} onChanged={() => void reload()} />{personGapPanel}</>,
     extraChips,
     // Trocar para a fila de recebimento não deixa as linhas da consulta anterior sob o filtro novo.
     items: awaitingReceipt && loading ? [] : items,
@@ -568,7 +598,8 @@ export function ProcessosPage() {
     denied,
     stale,
     lastUpdatedAt,
-    onRetry: () => void refresh(),
+    onRetry: () => void reload(),
+    countsRevision,
     emptyTitle: awaitingReceipt ? "Nenhum veículo aguardando recebimento" : undefined,
     emptyDetail: awaitingReceipt ? "O veículo aparece aqui quando o guincho conclui a entrega no pátio." : hasAnyFilter ? "Ajuste a busca, a situação ou o pátio para encontrar processos." : "Os processos nascem da solicitação de remoção da autoridade. Você também pode registrar um processo manualmente.",
     columns,
@@ -578,7 +609,7 @@ export function ProcessosPage() {
     onToggleRow: (process) => setExpandedKey((current) => (current === process.id ? null : process.id)),
     renderDetail,
     pager,
-    focus,
+    focus: focus?.key.startsWith("yard:") ? { ...focus, label: `Pátio ${yardNameById.get(focus.key.slice(5)) ?? ""}`.trim() } : focus,
     onFocus,
     onClearFocus: () => {
       if (focus?.key === "panel-deeplink") {
@@ -615,13 +646,13 @@ export function ProcessosPage() {
         <NovoProcessoModal
           context={context}
           userId={session?.user?.id}
-          onOpenProcess={(processId) => navigate(`/patios/processos/${encodeURIComponent(processId)}`)}
+          onOpenProcess={(processId) => navigate(`/patios/processos/${encodeURIComponent(processId)}`, { state: backState })}
           onClose={() => setModalOpen(false)}
           onCreated={(created, warnings) => {
             setModalOpen(false);
             setCreateWarnings(warnings);
-            if (created) navigate(createdProcessPhotoTarget(created.id));
-            else void refresh();
+            if (created) navigate(createdProcessPhotoTarget(created.id), { state: backState });
+            else void reload();
           }}
         />
       ) : null}
@@ -683,6 +714,7 @@ function ProcessRowDetail({
   canUpdate,
   canAllocate,
   canReceive,
+  backState,
   extra,
 }: {
   readonly process: ProcessListItem;
@@ -691,6 +723,7 @@ function ProcessRowDetail({
   readonly canUpdate: boolean;
   readonly canAllocate: boolean;
   readonly canReceive: boolean;
+  readonly backState: { readonly lista: string };
   readonly extra?: ReactNode;
 }) {
   const alerts = process.restrictionAlerts ?? [];
@@ -752,20 +785,20 @@ function ProcessRowDetail({
       {extra}
       <div className="pat-ab-detail-actions">
         {receive ? (
-          <Link to={`${base}?acao=receber`} className="pat-btn pat-btn--primary">
+          <Link to={`${base}?acao=receber`} state={backState} className="pat-btn pat-btn--primary">
             {process.status === "IN_REMOVAL" ? "Registrar chegada ao pátio" : "Continuar o recebimento"}
           </Link>
         ) : null}
-        <Link to={base} className={receive ? "pat-btn" : "pat-btn pat-btn--primary"}>
+        <Link to={base} state={backState} className={receive ? "pat-btn" : "pat-btn pat-btn--primary"}>
           Abrir ficha do processo
         </Link>
         {canAllocate ? (
-          <Link to={`${base}?acao=mover-vaga`} className="pat-btn">
+          <Link to={`${base}?acao=mover-vaga`} state={backState} className="pat-btn">
             Mover vaga
           </Link>
         ) : null}
         {canUpdate && process.status !== "IN_REMOVAL" ? (
-          <Link to={`${base}?acao=corrigir`} className="pat-btn">
+          <Link to={`${base}?acao=corrigir`} state={backState} className="pat-btn">
             Corrigir dados
           </Link>
         ) : null}

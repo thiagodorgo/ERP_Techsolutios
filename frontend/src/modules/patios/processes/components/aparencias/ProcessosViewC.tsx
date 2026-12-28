@@ -73,7 +73,7 @@ export function ProcessosViewC(props: ProcessosViewProps) {
     const all = listIndicatorCounts(today);
     return { reception: all.reception, restricted: all.restricted, judicial: all.judicial, auction: all.auction };
   }, [today]);
-  const { counts } = useProcessCounts(specs);
+  const { counts } = useProcessCounts(specs, true, props.countsRevision);
   const dashboard = usePatiosDashboardSummary();
 
   const visible = columns.filter((column) => !HIDDEN_COLUMNS.has(column.key));
