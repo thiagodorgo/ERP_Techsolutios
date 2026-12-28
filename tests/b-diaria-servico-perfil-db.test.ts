@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { CreateJurisdictionProfileInput } from "../src/modules/jurisdiction/jurisdiction.types.js";
 import type { TariffBillingMode } from "../src/modules/tariffs/tariff.types.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
@@ -384,7 +384,7 @@ test("varredura e liberação juntas lançam cada dia uma vez", { timeout: 30_00
     [1, 2, 3].map((seq) => [seq, original, "40.00"]));
 });
 
-async function dbSettlementFixture(priced: boolean) {
+async function dbSettlementFixture(priced: boolean, overdueDays = 3) {
   const org = await diaryTestOrg(h, "diaria-quitacao", "tenant_admin");
   const { tenantId, userId } = org;
   const call = await diaryApi(h, org);
@@ -396,7 +396,7 @@ async function dbSettlementFixture(priced: boolean) {
   await h.admin.yard.update({ where: { id: yard.id }, data: { financial_account_id: account.id } });
   const daily = await seedDbDailyPricing(h.admin, tenantId);
   const now = new Date();
-  const enteredAt = new Date(now.getTime() - 3 * DAY - 600_000);
+  const enteredAt = new Date(now.getTime() - overdueDays * DAY - 600_000);
   const setPrice = (is_active: boolean) => h.admin.tariff.updateMany({
     where: { tenant_id: tenantId, service_catalog_id: daily },
     data: { is_active, unit_price: "41.00", valid_from: enteredAt },
@@ -469,6 +469,41 @@ test("CA-1c: quitação com tarifa lança o atraso sem alterar recibo e para a c
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const charge = await createDefaultChargeService();
   assert.equal((await charge.accrueProcess(f.tenantId, f.process.id, new Date(f.now.getTime() + DAY))).accrued, 0);
+});
+
+test("N4: a unidade de quitação lança as diárias e seus eventos em lote", async () => {
+  const { PrismaSettlementUnitRunner } = await import("../src/modules/charging/charge-prisma.repository.js");
+  const f = await dbSettlementFixture(true, 12);
+  const writes = { charges: 0, chargeBatches: 0, eventBatches: 0, auditBatches: 0 };
+  const observed = h.client.$extends({ query: {
+    processCharge: {
+      create({ args, query }) { writes.charges++; return query(args); },
+      createMany({ args, query }) { writes.chargeBatches++; return query(args); },
+    },
+    custodyEvent: {
+      createMany({ args, query }) { writes.eventBatches++; return query(args); },
+    },
+    auditLog: {
+      createMany({ args, query }) { writes.auditBatches++; return query(args); },
+    },
+  } });
+  const runner = new PrismaSettlementUnitRunner(observed as unknown as PrismaClient);
+  const accrued = await runner.run(f.tenantId, (unit) => unit.postDueDailies(f.tenantId, f.process.id, f.now, f.userId));
+  assert.deepEqual(accrued, { examined: true, accrued: 12, errors: 0 });
+  assert.deepEqual(writes, { charges: 0, chargeBatches: 1, eventBatches: 1, auditBatches: 1 });
+  const lines = await f.dailyLines();
+  assert.deepEqual(lines.map((line) => line.period_seq).sort((a, b) => a! - b!), Array.from({ length: 12 }, (_, i) => i + 1));
+  const events = await h.admin.custodyEvent.findMany({
+    where: { tenant_id: f.tenantId, process_id: f.process.id }, orderBy: { seq: "asc" },
+  });
+  assert.deepEqual(events.map((event) => event.type), Array(12).fill("CHARGE_ACCRUAL"));
+  assert.deepEqual(events.slice(1).map((event) => event.prev_hash), events.slice(0, -1).map((event) => event.hash));
+  assert.equal(await h.admin.auditLog.count({
+    where: { tenant_id: f.tenantId, action: "impound.custody_event.appended", entity_id: { in: events.map((event) => event.id) } },
+  }), 12);
+  const head = await h.admin.impoundProcess.findUniqueOrThrow({ where: { id: f.process.id } });
+  assert.equal(head.custody_seq_head, 12);
+  assert.equal(head.custody_hash_head, events.at(-1)?.hash);
 });
 
 test("CA-2a a CA-2d: a rota de catálogo nomeia somente os perfis no alcance", async () => {

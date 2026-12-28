@@ -11,6 +11,7 @@ export async function closeDailiesInReleaseTransaction(
   input: Pick<ConsumeReleaseInput, "tenantId" | "processId" | "occurredAt" | "actorId">,
   client: Prisma.TransactionClient | PrismaClient,
   excludedDailyIds?: ReadonlySet<string>,
+  batchInSettlement = false,
 ): Promise<AccrueProcessResult> {
   const [
     { PrismaChargeRepository },
@@ -29,7 +30,8 @@ export async function closeDailiesInReleaseTransaction(
   ]);
   const tariffs = new PrismaTariffRepository(client);
   const priceTables = new PrismaPriceTableRepository(client);
-  const charges = new ChargeService(new PrismaChargeRepository(client), (tariffInput) =>
+  const repository = new PrismaChargeRepository(client);
+  const charges = new ChargeService(repository, (tariffInput) =>
     resolveTariff(
       tariffs,
       (scoped) => resolvePublishedPriceTableIdsScoped(priceTables, scoped),
@@ -43,6 +45,7 @@ export async function closeDailiesInReleaseTransaction(
     input.actorId,
     undefined,
     excludedDailyIds,
+    batchInSettlement ? (days) => repository.accrueDailyChargesInTransaction(days) : undefined,
   );
 }
 

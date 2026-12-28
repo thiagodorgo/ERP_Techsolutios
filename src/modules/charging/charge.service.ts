@@ -84,6 +84,7 @@ import {
   type ChargeStatement,
   type ChargeStatementCap,
   type DailyPoster,
+  type DueDailyChargeInput,
   type EstornoInstruction,
   type ManualSettlementReceipt,
   type ManualSettlementReceiptDetail,
@@ -1317,7 +1318,11 @@ export class ChargeService {
 
   // ── Motor de diárias (I4) — acumulação de UM processo. Usado pelo SWEEP e (futuro PR-10/14) pelo congelamento
   // com asOf=frozen_at. Idempotente/DST-safe/fail-closed. Recalculabilidade (RN-DIA-05): só CRIA faltantes.
-  async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string, warn: AccrualWarn = warnAccrual, excludedDailyIds?: ReadonlySet<string>): Promise<AccrueProcessResult> {
+  async accrueProcess(
+    tenantId: string, processId: string, now: Date, actorId?: string, warn: AccrualWarn = warnAccrual,
+    excludedDailyIds?: ReadonlySet<string>,
+    writeBatch?: (days: readonly DueDailyChargeInput[]) => Promise<number>,
+  ): Promise<AccrueProcessResult> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx) return { examined: false, accrued: 0, errors: 0 };
     // Do sistema antigo e ainda não "conferido": nada é lançado. É ERRO, e não "nada a fazer", porque é o erro que faz a
@@ -1338,6 +1343,8 @@ export class ChargeService {
 
     let accrued = 0;
     let errors = 0;
+    const batch: DueDailyChargeInput[] = [];
+    let batchTariff: Awaited<ReturnType<typeof resolveDailyTariff>>;
     for (const { period, occurrence } of withRefDateOccurrence(periods)) {
       if (!uncoveredPeriodSeqs.has(period.periodSeq)) continue;
       // FAIL-CLOSED (F7): sem serviço-diária configurado ⇒ NÃO cria diária de valor 0 em silêncio; PARA (mantém a
@@ -1347,7 +1354,7 @@ export class ChargeService {
         warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.accrue-daily: fail-closed (sem serviço-diária); diária NÃO acumulada");
         break;
       }
-      const tariff = await resolveDailyTariff(this.resolveTariff, {
+      const tariff = batchTariff ?? await resolveDailyTariff(this.resolveTariff, {
         tenantId,
         dailyServiceCatalogId: ctx.dailyServiceCatalogId,
         scope: ctx.scope,
@@ -1363,21 +1370,27 @@ export class ChargeService {
         warn({ tenantId, processId, periodSeq: period.periodSeq, refDate: period.refDate, reason: "no_tariff_for_ref_date" }, "charging.accrue-daily: fail-closed (sem tarifa vigente na data); diária NÃO acumulada");
         break;
       }
+      const input: DueDailyChargeInput = {
+        tenantId,
+        processId,
+        duePeriodSeq: period.periodSeq,
+        excludedDailyIds,
+        refDateOccurrence: occurrence,
+        refDate: period.refDate,
+        unitAmount: toMoneyString(tariff.unitPrice),
+        tariffId: tariff.id,
+        serviceCatalogId: ctx.dailyServiceCatalogId,
+        currency: tariff.currency ?? "BRL",
+        actorId,
+        occurredAt: now,
+      };
+      if (writeBatch) {
+        batchTariff = tariff;
+        batch.push(input);
+        continue;
+      }
       try {
-        const result = await this.repository.accrueDailyCharge({
-          tenantId,
-          processId,
-          duePeriodSeq: period.periodSeq,
-          excludedDailyIds,
-          refDateOccurrence: occurrence,
-          refDate: period.refDate,
-          unitAmount: toMoneyString(tariff.unitPrice),
-          tariffId: tariff.id,
-          serviceCatalogId: ctx.dailyServiceCatalogId,
-          currency: tariff.currency ?? "BRL",
-          actorId,
-          occurredAt: now,
-        });
+        const result = await this.repository.accrueDailyCharge(input);
         if (result.created) accrued += 1;
       } catch (error) {
         if (error instanceof ChargeError && (error.reason === "daily_not_due_under_lock" || error.reason === "legacy_billed_period_unconfirmed")) {
@@ -1386,6 +1399,16 @@ export class ChargeService {
           break;
         }
         throw error;
+      }
+    }
+    const first = batch[0];
+    if (writeBatch && first) {
+      try {
+        accrued = await writeBatch(batch);
+      } catch (error) {
+        if (!(error instanceof ChargeError) || (error.reason !== "daily_not_due_under_lock" && error.reason !== "legacy_billed_period_unconfirmed")) throw error;
+        errors += 1;
+        warn({ tenantId, processId, periodSeq: first.duePeriodSeq, reason: error.reason }, "charging.accrue-daily: lote recusado sob a trava");
       }
     }
     return { examined: true, accrued, errors };
