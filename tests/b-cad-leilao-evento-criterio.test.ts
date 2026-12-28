@@ -37,3 +37,31 @@ test("CA-F13-3: criação exige filial e data válida do edital", async () => {
 });
 
 // CA-F13-3: os critérios são exigidos apenas na criação de eventos novos.
+
+test("CA-F13-3: evento legado sem filial e edital continua editável", async () => {
+  const { app } = await import("../src/app.js");
+  const { getMemoryAuctionEventRepositoryForTests } = await import("../src/modules/auction/auction.service.js");
+  const tenantId = randomUUID();
+  const actorId = randomUUID();
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: actorId, actorUserId: actorId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+  const seeded = await getMemoryAuctionEventRepositoryForTests().create(tenantId, actorId, randomUUID(), {
+    branchId: null, name: "Legado", auctionOn: new Date("2099-06-30T00:00:00Z"), edictOn: null,
+    classification: null, legacyClassificationLabel: null,
+  });
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/auction-events/${seeded.event.id}`;
+    const headers = { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": actorId, "x-role": "tenant_admin", "x-permissions": "screen:patios.auctions,auction:manage,impound:read", "x-screen-path": "/patios/leiloes" };
+    const response = await fetch(url, { method: "PATCH", headers, body: JSON.stringify({ expectedVersion: 1, name: "Legado editado" }) });
+    assert.equal(response.status, 200, await response.text());
+    const read = await fetch(url, { headers });
+    assert.equal(read.status, 200);
+    const body = await read.json() as { name: string; branch_id: string | null; edict_on: string | null };
+    assert.equal(body.name, "Legado editado");
+    assert.equal(body.branch_id, null);
+    assert.equal(body.edict_on, null);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
