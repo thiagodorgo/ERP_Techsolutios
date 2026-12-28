@@ -195,6 +195,7 @@ export type ChequeTitleGuard = { readonly expectedTitleId: string | null };
 export type ListChequeInput = {
   readonly tenantId: string;
   readonly includeDeleted: boolean;
+  readonly missingSettlement?: boolean;
   readonly accountId?: string;
   readonly titleId?: string;
   readonly direction?: string;
