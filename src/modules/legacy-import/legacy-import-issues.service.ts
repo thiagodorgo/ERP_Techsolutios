@@ -5,6 +5,8 @@ import type { LegacyImportIssue, Prisma } from "@prisma/client";
 import { resolveReadableBranchResourceScope, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import { resolveEffectiveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { LEGACY_ISSUE_POLICY, issueSeverity } from "./contracts/legacy-issue-policy.js";
+import { LEGACY_M02_TABLE_SPECS } from "./importers/m02.js";
 import type {
   LegacyImportIssueListFilters,
   LegacyImportIssueRepository,
@@ -16,8 +18,9 @@ import { LegacyImportIssueRepositoryError } from "./legacy-import-issues.reposit
 import type {
   LegacyImportIssueDraft,
   LegacyImportIssueDto,
+  LegacyImportIssueSeverity,
 } from "./legacy-import-issues.types.js";
-import type { LegacyImportCounters } from "./legacy-import.types.js";
+import { M01_EXCLUDED_SIGNALS, type LegacyImportCounters } from "./legacy-import.types.js";
 
 // B-LEG-M05-05 F2a (EM-1130): a chave entra no catálogo na F3; até lá nenhum ator a tem e o portão fica fechado.
 const PAYOUTS_RECONCILE_PERMISSION = "payouts:reconcile";
@@ -152,6 +155,114 @@ export function classifyLegacyImportRow(input: LegacyRowClassificationInput): Le
 
 export function legacyIssueKeyRef(sourceSystem: string, sourceTable: string, sourceKey: string): string {
   return createHash("sha256").update(`${sourceSystem}\n${sourceTable}\n${sourceKey}`, "utf8").digest("hex");
+}
+
+type StoredIssueReason = Pick<LegacyImportIssue, "issue_code" | "severity" | "source_table" | "reason" | "state">;
+type BatchIssueReasonCount = {
+  readonly code: string;
+  readonly reason: string | null;
+  readonly severity: LegacyImportIssueSeverity;
+  count: number;
+};
+
+const issuePolicyOrigins = new Map(Object.entries(LEGACY_ISSUE_POLICY).flatMap(([origin, reasons]) =>
+  Object.entries(reasons).flatMap(([reason, codes]) =>
+    Object.keys(codes).map((code) => [JSON.stringify([code, reason]), origin] as const),
+  ),
+));
+const m02TableSpecs = new Map(LEGACY_M02_TABLE_SPECS.map((spec) => [spec.name, spec]));
+const m01ExcludedSignals = new Set<string>(M01_EXCLUDED_SIGNALS);
+const m08BuyerReportReason = "comprador_em_branco_leilao_com_saida_no_legado";
+const m08BuyerReportCode = "COMPRADOR_LEILAO_COM_SAIDA";
+
+function normalizedStoredReason(sourceTable: string, code: string, reason: string): string {
+  const spec = m02TableSpecs.get(sourceTable);
+  if (spec) {
+    const [column, detail] = reason.split(":");
+    if (code === "DATE_IMPOSSIBLE" && column === spec.dateColumn) return "data_vistoria_invalida";
+    if (code === "DATE_IMPOSSIBLE" && column === spec.timeColumn) return "hora_vistoria_invalida";
+    if (code === "ORPHAN_PARENT" && column === spec.vehicleColumn) {
+      if (detail === "absent") return "veiculo_ausente";
+      if (detail === "ambiguous_destination") return "veiculo_em_espera";
+      if (detail === "no_unique_destination") return "veiculo_inexistente";
+    }
+    if (code === "UNKNOWN_CODE" && column === spec.directionColumn) return "sentido_vistoria_invalido";
+    if (code === "UNKNOWN_CODE" && column === spec.kmColumn) return "quilometragem_invalida";
+    if (code === "UNKNOWN_CODE" && detail === "not_in_vocabulary" && column !== undefined && spec.columns.includes(column)) {
+      return "item_vistoria_fora_do_vocabulario";
+    }
+  }
+  if (sourceTable === "uf_atendida" && /^UF atendida "[\s\S]+" sem canônica no catálogo IBGE\.$/.test(reason)) {
+    return "UF atendida sem canônica no catálogo IBGE.";
+  }
+  if (code === "AMBIGUOUS_OPEN_STATE" && sourceTable === "veiculos" && reason === "excluido_no_antigo") {
+    return "excluido_com_dinheiro";
+  }
+  if (code === "MISSING_MEDIA" && (/^[^:]+:absent$/.test(reason) || /^[^:]+:stored_preserved:origin_absent$/.test(reason))) {
+    return "arquivo_ausente";
+  }
+  return reason.replace(/ \([a-z][a-z0-9_]*\)$/, "");
+}
+
+export function summarizeLegacyBatchIssues(rows: readonly StoredIssueReason[], buyerAuctionExited = 0) {
+  const reasons = new Map<string, BatchIssueReasonCount>();
+  let openBlocking = 0;
+  const add = (code: string, reason: string | null, severity: LegacyImportIssueSeverity, count = 1) => {
+    const key = JSON.stringify([code, reason, severity]);
+    const existing = reasons.get(key);
+    if (existing) existing.count += count;
+    else reasons.set(key, { code, reason, severity, count });
+  };
+  for (const { issue_code: code, source_table, reason, severity, state } of rows) {
+    if (severity !== "blocking" && severity !== "review" && severity !== "info") {
+      throw new Error("legacy_issue_severity_mismatch");
+    }
+    if (severity === "blocking" && state === "open") openBlocking += 1;
+    let hasUnlistedReason = false;
+    // O separador entre motivos gravados é ";" sem espaço. Alguns textos da política contêm "; ".
+    const observations = new Set(reason.split(/;(?! )/));
+    const hasExcludedMoney = code === "AMBIGUOUS_OPEN_STATE" && source_table === "veiculos" && observations.has("excluido_no_antigo");
+    for (const observation of observations) {
+      if (hasExcludedMoney && m01ExcludedSignals.has(observation)) continue;
+      // Em lotes anteriores, M08 gravava o rótulo de recusa para o caso de revisão sem de-para informado.
+      const normalized = code === "ORPHAN_PARENT" && severity === "review" && observation === "organizacao_sem_depara_aprovado"
+        ? "organizacao_sem_depara_informado"
+        : normalizedStoredReason(source_table, code, observation);
+      const origin = issuePolicyOrigins.get(JSON.stringify([code, normalized]));
+      if (!origin) {
+        hasUnlistedReason = true;
+        continue;
+      }
+      if (issueSeverity(origin, code, normalized) !== severity) {
+        throw new Error("legacy_issue_severity_mismatch");
+      }
+      add(code, normalized, severity);
+    }
+    // Pendências de outros blocos mantêm o código e a gravidade. Seu texto pode conter dado de origem.
+    if (hasUnlistedReason) add(code, null, severity);
+  }
+  if (Number.isSafeInteger(buyerAuctionExited) && buyerAuctionExited > 0) {
+    add(m08BuyerReportCode, m08BuyerReportReason, "info", buyerAuctionExited);
+  }
+  return {
+    openBlocking,
+    reasons: [...reasons.values()].sort((left, right) =>
+      left.code.localeCompare(right.code) || (left.reason ?? "").localeCompare(right.reason ?? "") ||
+      left.severity.localeCompare(right.severity)),
+  };
+}
+
+export async function readLegacyBatchIssueSummary(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  batchId: string,
+  buyerAuctionExited?: number,
+) {
+  const rows = await tx.legacyImportIssue.findMany({
+    where: { tenant_id: tenantId, import_batch_id: batchId },
+    select: { issue_code: true, severity: true, source_table: true, reason: true, state: true },
+  });
+  return summarizeLegacyBatchIssues(rows, buyerAuctionExited);
 }
 
 /**

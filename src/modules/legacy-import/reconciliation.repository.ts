@@ -5,6 +5,11 @@ import { LEGACY_RECONCILIATION_M06_VERSION, type LegacyReconciliationReport } fr
 
 export interface LegacyReconciliationRepository {
   payoutSummary?(tenantId: string, batchId: string): Promise<unknown>;
+  batchIssueReport?(tenantId: string, batchId: string): Promise<{
+    readonly complete: boolean;
+    readonly updatedAt: Date;
+    readonly summary: ReturnType<typeof import("./legacy-import-issues.service.js").summarizeLegacyBatchIssues>;
+  } | undefined>;
   geographicComparisons?(tenantId: string, batchId: string, projection?: import("./importers/geographic.js").LegacyGeographyProjection): Promise<NonNullable<import("./reconciliation.types.js").LegacyReconciliationSnapshot["geography"]>>;
   save(tenantId: string, actorUserId: string | null, report: LegacyReconciliationReport): Promise<void>;
   list(tenantId: string, batchId: string): Promise<readonly LegacyReconciliationResult[]>;

@@ -535,8 +535,13 @@ export class LegacyImportBatchRunner {
       }
 
       reconcileLegacyImportCounters(counters);
+      const issueSummary = await this.repository.readBatchIssueSummary?.(
+        safeInput.tenantId, batch.id, readM08Checkpoint(batch.checkpoint)?.buyerAuctionExited,
+      );
       const closingSnapshot = m01Result ? batch.source_snapshot : undefined;
-      if (await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id, closingSnapshot)) {
+      const openBlocking = await this.repository.countOpenBlockingIssues(safeInput.tenantId, batch.id, closingSnapshot)
+        || issueSummary?.openBlocking;
+      if (openBlocking) {
         throw new Error("legacy_import_blocking_issues_open");
       }
       if (m06Snapshot && m06Reconciliation) {
@@ -559,12 +564,14 @@ export class LegacyImportBatchRunner {
         m10?: LegacyM10ProjectionCounters;
         geographic?: LegacyGeographyCounters;
         departments?: LegacyDepartmentProjectionCounters;
+        issueSummary?: NonNullable<typeof issueSummary>;
       } = {
         ...checkpointData,
         nextTableIndex: safeInput.tables.length,
         complete: true,
       };
       const m03Checkpoint = m03CheckpointOf(batch.checkpoint);
+      if (issueSummary?.reasons.length) nextCheckpoint.issueSummary = issueSummary;
       if (m03Checkpoint) nextCheckpoint.m03 = m03Checkpoint;
       if (departmentResult) nextCheckpoint.departments = departmentResult;
       else if (previousDepartments) nextCheckpoint.departments = previousDepartments;

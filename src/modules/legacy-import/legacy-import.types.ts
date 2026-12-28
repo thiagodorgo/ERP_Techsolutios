@@ -88,6 +88,7 @@ export type LegacyM08Checkpoint = {
   readonly held: number;
   readonly skipped: number;
   readonly links: number;
+  readonly buyerAuctionExited?: number;
 };
 
 export function readM08Checkpoint(checkpoint: unknown): LegacyM08Checkpoint | undefined {
@@ -376,6 +377,8 @@ export interface LegacyImportRepository {
     sourceKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
   countOpenBlockingIssues(tenantId: string, batchId: string, sourceSnapshot?: string): Promise<number>;
+  readBatchIssueSummary?(tenantId: string, batchId: string, buyerAuctionExited?: number):
+    Promise<ReturnType<typeof import("./legacy-import-issues.service.js").summarizeLegacyBatchIssues>>;
   commitTable(
     tenantId: string,
     input: CommitLegacyImportTableInput,
