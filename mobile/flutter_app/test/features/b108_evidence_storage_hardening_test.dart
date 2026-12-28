@@ -73,6 +73,43 @@ void main() {
     }
   });
 
+  test('B-108 uploaded remove bytes e sincroniza registro', () async {
+    final fixture = await _fixture(Uint8List.fromList([22, 23, 24]));
+    final result = await EvidenceBinaryUploadService(
+      canUpload: (_) async => true,
+      store: fixture.store,
+      blobStore: fixture.blobStore,
+      api: _FakeEvidenceUploadApi(status: 'uploaded'),
+    ).uploadTenant(_tenantId);
+    final updated = await fixture.store.findEvidence(_localEvidenceId);
+
+    expect(await fixture.blobStore.load(fixture.blobRef), isNull);
+    expect(result.uploaded, hasLength(1));
+    expect(result.failed, isEmpty);
+    expect(updated!.uploadStatus, SyncStatus.synced);
+    expect(updated.uploadErrorCode, isNull);
+    expect(updated.uploadedAt, DateTime.utc(2026, 6, 18, 13));
+  });
+
+  test('B-108 timeout preserva bytes e registra erro de rede', () async {
+    final bytes = Uint8List.fromList([25, 26, 27]);
+    final fixture = await _fixture(bytes);
+    expect(await fixture.blobStore.load(fixture.blobRef), orderedEquals(bytes));
+    final result = await EvidenceBinaryUploadService(
+      canUpload: (_) async => true,
+      store: fixture.store,
+      blobStore: fixture.blobStore,
+      api: _FakeEvidenceUploadApi(error: const ApiTimeoutError()),
+    ).uploadTenant(_tenantId);
+    final updated = await fixture.store.findEvidence(_localEvidenceId);
+
+    expect(result.failed, hasLength(1));
+    expect(result.uploaded, isEmpty);
+    expect(updated!.uploadStatus, SyncStatus.failed);
+    expect(updated.uploadErrorCode, 'NETWORK_ERROR');
+    expect(await fixture.blobStore.load(fixture.blobRef), orderedEquals(bytes));
+  });
+
   test('B-108.3 rejected preserva evidencia local e falha segura', () async {
     final fixture = await _fixture(Uint8List.fromList([4, 5, 6]));
 
