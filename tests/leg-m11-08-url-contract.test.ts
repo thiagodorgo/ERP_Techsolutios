@@ -38,7 +38,7 @@ test("T-12 listas financeiras e yard do frontend coincidem com o backend sem dup
   const financial = arrayFrom(source, "LEGACY_FINANCIAL_SOURCES");
   const yardMatch = source.match(/LEGACY_SCREEN_SOURCES[\s\S]*?yard: \[([\s\S]*?)\]/);
   assert.ok(yardMatch);
-  const yard = [...yardMatch[1]!.matchAll(/"([a-z_]+)"/g)].map((item) => item[1]!);
+  const yard = [...yardMatch[1]!.matchAll(/"([a-z0-9_]+)"/g)].map((item) => item[1]!);
   const sameSet = (actual: string[], expected: readonly string[]) => {
     assert.equal(new Set(actual).size, actual.length, "sem duplicatas");
     assert.deepEqual([...actual].sort(), [...expected].sort());

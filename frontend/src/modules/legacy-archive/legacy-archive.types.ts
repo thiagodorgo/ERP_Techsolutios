@@ -14,6 +14,7 @@ export const LEGACY_SCREEN_LABELS: Readonly<Record<LegacyArchiveScreen, string>>
 
 export const LEGACY_SCREEN_SOURCES: Readonly<Record<LegacyArchiveScreen, readonly string[]>> = {
   yard: [
+    "vistoria", "vistoria1", "vistoriacarro", "vistoriamoto", "vistoriacaminhao", "vistoriareboque",
     "conferencia_evidencia", "bloqueios", "config", "conta_corrente", "duvidas", "feriados_municipais", "imobilizado_veiculos",
     "itens_planilha", "itens_planilha_setor_antiga", "marcas_fipe", "mensagens", "modelos_fipe",
     "notificacao", "origem_veiculos_uf", "ramos", "situacoes", "status_notificacao", "status_veiculos",
