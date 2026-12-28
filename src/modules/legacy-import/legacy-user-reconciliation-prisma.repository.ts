@@ -5,7 +5,13 @@ import { withTenantRls } from "../../database/rls.js";
 import { assertLegacyArchiveProjection, LEGACY_ARCHIVE_SOURCE_SYSTEM, payloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
 import { normalizeLegacySourceKey } from "./dictionaries/index.js";
 import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "./legacy-import-issues.service.js";
-import { decideCutoverUser, deterministicLegacyUserId, type LegacyUserDecision } from "./legacy-user-reconciliation.js";
+import {
+  decideCutoverUser,
+  deterministicLegacyUserId,
+  legacyUserPermissionReview,
+  legacyUserPermissionSheet,
+  type LegacyUserDecision,
+} from "./legacy-user-reconciliation.js";
 
 export type PersistLegacyUserDecisionInput = {
   readonly importBatchId: string;
@@ -322,7 +328,15 @@ async function findBlockingUserReview(
   const { sourceKey, normalizedEmail, historicalPayload } = input.decision;
   const sourceRef = cutoverHoldKey(tenantId, input).source_key_ref;
   const userCode = String(historicalPayload.us_cod ?? "").trim() || null;
-  const reviews = await tx.$queryRaw<Array<{ import_batch_id: string; reason: string }>>`
+  const reviews = await tx.$queryRaw<Array<{
+    import_batch_id: string;
+    reason: string;
+    source_key_ref: string;
+    state: string;
+    resolved_by: string | null;
+    resolved_at: Date | null;
+    permission_review: unknown;
+  }>>`
     WITH origin_maps AS (
       SELECT m.source_key, m.target_id, u.document_key
       FROM legacy_record_maps m
@@ -342,16 +356,18 @@ async function findBlockingUserReview(
         OR related.document_key = current_map.document_key
       WHERE current_map.source_key = ${sourceKey}
     )
-    SELECT i.import_batch_id, i.reason
-    FROM legacy_import_issues i
-    WHERE i.tenant_id = ${tenantId}::uuid AND i.source_table = 'usuarios'
-      AND i.issue_code = 'hold_missing_criteria' AND i.severity = 'review'
-      AND (i.state <> 'resolved' OR NOT EXISTS (
-        SELECT 1 FROM audit_logs a
+    SELECT i.import_batch_id, i.reason, i.source_key_ref, i.state, i.resolved_by, i.resolved_at,
+      (
+        SELECT a.metadata->'permission_review' FROM audit_logs a
         WHERE a.tenant_id = i.tenant_id AND a.entity = 'legacy_import_issue' AND a.entity_id = i.id::text
           AND a.action = 'legacy_import.issue.decided' AND a.actor_user_id = i.resolved_by
           AND a.metadata->>'next_state' = 'resolved'
-      ))
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT 1
+      ) AS permission_review
+    FROM legacy_import_issues i
+    WHERE i.tenant_id = ${tenantId}::uuid AND i.source_table = 'usuarios'
+      AND i.issue_code = 'hold_missing_criteria' AND i.severity = 'review'
       AND string_to_array(i.reason, ';') && ARRAY['authority_without_recent_proof', 'authority_requires_individual_review']
       AND (i.source_key_ref = ${sourceRef} OR i.source_key_ref IN (
         SELECT encode(sha256(convert_to(${LEGACY_ARCHIVE_SOURCE_SYSTEM}::text || chr(10) || 'usuarios' || chr(10) || source_key, 'UTF8')), 'hex')
@@ -360,8 +376,23 @@ async function findBlockingUserReview(
     ORDER BY i.created_at, i.id
     FOR UPDATE OF i
   `;
-  const review = reviews[0];
-  return review ? authorityReviewResult(review.import_batch_id, review.reason) : null;
+  const recordedReview = z.intersection(legacyUserPermissionReview, z.object({
+    source_key_ref: z.string(),
+    decided_at: z.string(),
+  }));
+  const sheet = legacyUserPermissionSheet(input.decision);
+  const currentPermissions = new Set(sheet.permissions);
+  const blockingReview = reviews.find((review) => {
+    if (review.state !== "resolved" || !review.resolved_by || !review.resolved_at) return true;
+    const recorded = recordedReview.safeParse(review.permission_review);
+    if (!recorded.success) return true;
+    const { source_key_ref, decided_at, sheet_version, permissions } = recorded.data;
+    return review.source_key_ref !== sourceRef || source_key_ref !== sourceRef ||
+      decided_at !== review.resolved_at.toISOString() || sheet_version !== sheet.version ||
+      permissions.length !== currentPermissions.size ||
+      permissions.some(({ key }) => !currentPermissions.has(key));
+  });
+  return blockingReview ? authorityReviewResult(blockingReview.import_batch_id, blockingReview.reason) : null;
 }
 
 async function closeCutoverHolds(

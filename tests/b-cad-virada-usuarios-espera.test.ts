@@ -10,6 +10,7 @@ import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-
 import {
   decideCutoverUser,
   deterministicLegacyUserId,
+  legacyUserPermissionSheet,
   LEGACY_USER_COLUMNS,
   LEGACY_USER_RECONCILIATION_STATUSES,
   reconcileLegacyUser,
@@ -176,8 +177,14 @@ function reconciliationStore(emailOwnerId?: string) {
       for (const row of mapRows) {
         if (row.target_model === "User" && linkedIds.has(row.target_id)) addOrigin(row.source_key);
       }
-      return issues.filter((issue) => issue.tenant_id === issueTenant && matching.has(issue.source_key_ref)
-        && (issue.state !== "resolved" || issue.resolved_by !== "reviewer") && isAuthorityReason(issue.reason));
+      return issues.filter((issue) => issue.tenant_id === issueTenant &&
+        matching.has(issue.source_key_ref) && isAuthorityReason(issue.reason)).map((issue) => {
+        const event = [...audit.rows].reverse().find((row) => row.tenant_id === issueTenant &&
+          row.entity === "legacy_import_issue" && row.entity_id === issue.id &&
+          row.action === "legacy_import.issue.decided" && row.actor_user_id === issue.resolved_by);
+        const metadata = event?.metadata as Record<string, unknown> | undefined;
+        return { ...issue, permission_review: metadata?.permission_review };
+      });
     },
     auditLog: audit.delegate,
     legacyImportBatch: {
@@ -785,6 +792,11 @@ for (const prior of ["nenhuma", "aberta", "aprovada", "recusada", "encerrada pel
             resolved_by: prior === "aprovada" || prior === "recusada" ? "reviewer" : null,
           });
         }
+        if (prior === "aprovada") {
+          const resolvedAt = new Date();
+          store.issues[0]!.resolved_at = resolvedAt;
+          seedPermissionReview(store, reviewMetadata(origin, resolvedAt));
+        }
         const initial = structuredClone(store.issues);
         const input = { ...origin, status, reason: status === "authority_review" ? authorityReason : "fixture_reason" };
         if (prior === "aberta" || prior === "recusada" || prior === "encerrada pela carga") {
@@ -814,5 +826,57 @@ for (const prior of ["nenhuma", "aberta", "aprovada", "recusada", "encerrada pel
         if (prior === "aprovada") assert.deepEqual(store.issues[0], initial[0]);
       });
     }
+  }
+}
+function reviewMetadata(origin: ReturnType<typeof decision>, date: Date) {
+  const sheet = legacyUserPermissionSheet(origin);
+  return {
+    sheet_version: sheet.version,
+    source_key_ref: legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", origin.sourceKey),
+    decided_at: date.toISOString(),
+    permissions: sheet.permissions.map((key) => ({ key, decision: "approved" })),
+  };
+}
+
+function seedPermissionReview(store: ReturnType<typeof reconciliationStore>, review?: ReturnType<typeof reviewMetadata>) {
+  store.auditRows.push({
+    tenant_id: tenantId, entity: "legacy_import_issue", entity_id: store.issues[0]!.id,
+    actor_user_id: "reviewer", action: "legacy_import.issue.decided",
+    metadata: { next_state: "resolved", ...(review && { permission_review: review }) },
+  });
+}
+
+for (const lot of ["common", "yard-b"]) {
+  for (const closure of ["genérico", "incompleto", "outra versão", "outra origem", "completo"]) {
+    test(`J1-2 07:57 · encerramento ${closure} · ${lot}`, async () => {
+      const store = reconciliationStore();
+      const origin = decision();
+      const review = await store.persist("yard-a", {
+        ...origin, status: "authority_review", reason: "authority_without_recent_proof",
+      });
+      const date = new Date();
+      const recorded = reviewMetadata(origin, date);
+      assert.ok(recorded.permissions.length > 0);
+      if (closure === "incompleto") recorded.permissions.pop();
+      if (closure === "outra versão") recorded.sheet_version = "f".repeat(64);
+      if (closure === "outra origem") recorded.source_key_ref = "outra-origem";
+      if (closure === "completo") recorded.permissions[0]!.decision = "denied";
+      Object.assign(store.issues[0]!, { state: "resolved", resolved_by: "reviewer", resolved_at: date });
+      seedPermissionReview(store, closure === "genérico" ? undefined : recorded);
+      const before = structuredClone(store.issues);
+
+      const outcome = await store.persist(lot, origin);
+      assert.deepEqual(await store.persist(lot, origin), outcome);
+      if (closure === "completo") {
+        assert.equal(outcome?.status, "awaiting_invitation");
+        assert.equal(store.users.length, 1);
+        assert.ok(store.maps.includes("User"));
+      } else {
+        assert.deepEqual(outcome, review);
+        assert.deepEqual(store.users, []);
+        assert.deepEqual(store.maps, ["HistoricalRecord"]);
+      }
+      assert.deepEqual(store.issues, before);
+    });
   }
 }

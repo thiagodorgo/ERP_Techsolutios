@@ -14,6 +14,7 @@ import {
 } from "./legacy-import-issues.repository.js";
 import { hasValidActivePayoutProfileInTransaction } from "./legacy-import-payout-gate.js";
 import type { LegacyImportIssueCode } from "./legacy-import-issues.types.js";
+import { isLegacyUserAuthorityReviewReason, legacyUserPermissionReview } from "./legacy-user-reconciliation.js";
 
 export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -52,14 +53,22 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
         ? (await queryScopedIssues<LegacyImportIssue>(tx, tenantId, {}, scope, Prisma.sql`SELECT * FROM scoped_issues`, issueId))[0]
         : await tx.legacyImportIssue.findFirst({ where: { tenant_id: tenantId, id: issueId } });
       if (!current) throw new LegacyImportIssueRepositoryError("issue_not_found");
-      if (current.state !== "open") throw new LegacyImportIssueRepositoryError("issue_already_decided");
+      const review = input.permissionReview === undefined ? null : legacyUserPermissionReview.parse(input.permissionReview);
+      if (review && (input.state !== "resolved" || current.source_table !== "usuarios" ||
+        current.issue_code !== "hold_missing_criteria" || current.severity !== "review" ||
+        !isLegacyUserAuthorityReviewReason(current.reason))) {
+        throw new LegacyImportIssueRepositoryError("permission_review_not_applicable");
+      }
+      if (current.state !== "open" && !(review && current.state === "resolved")) {
+        throw new LegacyImportIssueRepositoryError("issue_already_decided");
+      }
       assertLegacyImportIssueDecision(current.issue_code as LegacyImportIssueCode, input.state);
       // EM-1130: portão financeiro no MESMO tx que decide; o perfil fica travado (FOR SHARE) até o commit.
       await assertLegacyImportIssuePayoutGate(current.issue_code as LegacyImportIssueCode, input.canReconcilePayouts,
         () => hasValidActivePayoutProfileInTransaction(tx, tenantId, current));
       const resolvedAt = new Date();
       const changed = await tx.legacyImportIssue.updateMany({
-        where: { tenant_id: tenantId, id: issueId, state: "open" },
+        where: { tenant_id: tenantId, id: issueId, state: current.state, resolved_at: current.resolved_at },
         data: {
           state: input.state,
           resolution_note: input.resolutionNote,
@@ -80,6 +89,9 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
             issue_code: current.issue_code,
             previous_state: current.state,
             next_state: input.state,
+            ...(review && {
+              permission_review: { ...review, source_key_ref: current.source_key_ref, decided_at: resolvedAt.toISOString() },
+            }),
           },
         },
       });

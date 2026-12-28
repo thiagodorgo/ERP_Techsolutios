@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 
+import { LEGACY_ACCESS_ROLE_PERMISSIONS } from "../core-saas/permissions/legacy-access.catalog.js";
 import type { LegacyArchiveJsonValue } from "../legacy-archive/legacy-archive.types.js";
 import {
   isIssuedLegacyPermissionMapping,
@@ -55,6 +57,40 @@ export type LegacyUserDecision = {
   readonly isAuthority: boolean;
   readonly historicalPayload: Readonly<Record<string, LegacyArchiveJsonValue>>;
 };
+
+export const legacyUserPermissionReview = z.object({
+  sheet_version: z.string().regex(/^[a-f0-9]{64}$/),
+  permissions: z.array(z.object({
+    key: z.string().min(1),
+    decision: z.enum(["approved", "denied"]),
+  })),
+}).refine(({ permissions }) => new Set(permissions.map(({ key }) => key)).size === permissions.length);
+
+export type LegacyUserPermissionReview = z.infer<typeof legacyUserPermissionReview>;
+
+export function legacyUserPermissionSheet(origin: LegacyUserDecision) {
+  const permissions = [...new Set([
+    ...origin.mappedRoleKeys.flatMap((role) => LEGACY_ACCESS_ROLE_PERMISSIONS[role]),
+    ...origin.mappedPermissionKeys,
+  ])].sort();
+  const permissionSheet = {
+    sourceKey: origin.sourceKey,
+    email: origin.normalizedEmail,
+    organization: origin.organizationMappingVersion,
+    profile: origin.legacyProfileKey,
+    mapping: origin.permissionMappingVersion,
+    mappingIssue: origin.permissionMappingIssue,
+    roles: [...origin.mappedRoleKeys].sort(),
+    permissions,
+    withheld: [...origin.withheldCapabilities].sort(),
+  };
+  return { version: createHash("sha256").update(JSON.stringify(permissionSheet)).digest("hex"), permissions };
+}
+
+export function isLegacyUserAuthorityReviewReason(reason: string): boolean {
+  return reason.split(";").some((part) =>
+    part === "authority_without_recent_proof" || part === "authority_requires_individual_review");
+}
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const REDACTED = new Set<LegacyUserColumn>(["us_senha", "us_key", "us_recuperar_senha"]);

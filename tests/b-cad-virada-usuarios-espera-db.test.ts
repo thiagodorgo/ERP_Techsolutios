@@ -10,6 +10,8 @@ import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-is
 import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
 import {
+  legacyUserPermissionSheet,
+  legacyUserPermissionSheet,
   LEGACY_USER_COLUMNS,
   reconcileLegacyUser,
   type LegacyUserRow,
@@ -271,10 +273,36 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
     assert.deepEqual(await reviewEffects(), beforeReviewReplay);
     const reviewIssue = beforeReviewReplay.issues.find((issue) => issue.source_key_ref === ref("8"));
     assert.ok(reviewIssue);
-    const approved = await new PrismaLegacyImportIssueRepository(client).resolveIssue(tenant.id, reviewIssue.id, {
-      state: "resolved", resolutionNote: "Identidade e vínculo conferidos", actorUserId: existingUser.id, canReconcilePayouts: false,
-    });
-    assert.equal((await persist(aliasByCode, nextBatch.id))?.status, "awaiting_invitation");
+    const issueRepository = new PrismaLegacyImportIssueRepository(client);
+    const input = {
+      state: "resolved" as const, resolutionNote: "Identidade e vínculo conferidos",
+      actorUserId: existingUser.id, canReconcilePayouts: false,
+    };
+    const candidate = planUser("8");
+    const sheet = legacyUserPermissionSheet(candidate);
+    const permissionReview = {
+      sheet_version: sheet.version,
+      permissions: sheet.permissions.map((key) => ({ key, decision: "approved" as const })),
+    };
+    assert.ok(permissionReview.permissions.length > 0);
+    for (const review of [undefined, {
+      ...permissionReview, permissions: permissionReview.permissions.slice(1),
+    }, {
+      ...permissionReview, sheet_version: "f".repeat(64),
+    }]) {
+      await issueRepository.resolveIssue(tenant.id, reviewIssue.id, { ...input, permissionReview: review });
+      const before = await reviewEffects();
+      assert.deepEqual(await persist(candidate, nextBatch.id), openReview);
+      assert.deepEqual(await persist(candidate, commonBatch.id), openReview);
+      assert.deepEqual(await reviewEffects(), before);
+    }
+    const approved = await issueRepository.resolveIssue(tenant.id, reviewIssue.id, { ...input, permissionReview });
+    const beforeAlias = await reviewEffects();
+    assert.deepEqual(await persist(aliasByCode, nextBatch.id), openReview);
+    assert.deepEqual(await reviewEffects(), beforeAlias);
+    const eligible = await persist(candidate, nextBatch.id);
+    assert.equal(eligible?.status, "awaiting_invitation");
+    assert.deepEqual(await persist(candidate, nextBatch.id), eligible);
     assert.deepEqual((await reviewEffects()).issues.find((issue) => issue.id === reviewIssue.id), approved);
   } finally {
     await withTenantRls(client, tenant.id, async (tx) => {
