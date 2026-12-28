@@ -64,6 +64,7 @@ async function setup(options: { senders?: string[]; partial?: boolean; failDeliv
   const notifications = new NotificationService(new InMemoryNotificationRepository());
   const observedCommits: boolean[] = [];
   const warnings: string[] = [];
+  const deliveryFailures: Array<{ phase: unknown; codes: unknown }> = [];
   const senders = options.senders ?? [];
   const dispatchIds = senders.map(() => randomUUID());
   let committed = false;
@@ -76,10 +77,17 @@ async function setup(options: { senders?: string[]; partial?: boolean; failDeliv
       canNotify: async () => !options.denySender,
       createNotification: async (notice) => {
         observedCommits.push(committed);
-        if (options.failDelivery) throw new Error("notification offline");
+        if (options.failDelivery) {
+          throw Object.assign(new Error("notification offline"), { code: "P2028" });
+        }
         return notifications.createNotification(notice);
       },
-      warn: (_, message) => { warnings.push(message); },
+      warn: (fields, message) => {
+        warnings.push(message);
+        if (message === "auction.settled_notice.delivery_failed") {
+          deliveryFailures.push({ phase: fields.phase, codes: fields.codes });
+        }
+      },
     });
     publishAgain = publish;
     await publish();
@@ -131,7 +139,7 @@ async function setup(options: { senders?: string[]; partial?: boolean; failDeliv
     },
     publishAgain: () => publishAgain(),
     list: (userId: string) => notifications.listMyNotifications({ tenantId, userId, roles: [], permissions: [] }),
-    cashier: actor.userId, observedCommits, warnings,
+    cashier: actor.userId, observedCommits, warnings, deliveryFailures,
     activeLot: () => events.hasActiveLot(tenantId, process.id),
     ledger: () => charges.listCharges({ tenantId, processId: process.id }),
   };
@@ -174,6 +182,7 @@ test("T-04 erro no aviso preserva quitação e retirada e é registrado", async 
   assert.ok((await world.ledger()).every((line) => line.settledAt));
   assert.equal(await world.activeLot(), false);
   assert.deepEqual(world.warnings, ["auction.settled_notice.delivery_failed"]);
+  assert.deepEqual(world.deliveryFailures, [{ phase: "notification_write", codes: ["P2028"] }]);
 });
 
 test("T-05 quitação parcial mantém o lote e não avisa", async () => {

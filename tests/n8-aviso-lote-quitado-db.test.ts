@@ -110,10 +110,10 @@ test("T-DB-01 entregas do próprio tenant chegam ao remetente ativo com pátio; 
 
     const notifications = new NotificationService(new RlsPrismaNotificationRepository(admin));
     const warnings: string[] = [];
-    const warningSources: Array<{ lotId: unknown; message: string }> = [];
-    const notify = createPrismaSettledLotNotifier(admin, async () => notifications, ({ lotId }, message) => {
+    const warningSources: Array<{ lotId: unknown; message: string; phase: unknown; codes: unknown }> = [];
+    const notify = createPrismaSettledLotNotifier(admin, async () => notifications, ({ lotId, phase, codes }, message) => {
       warnings.push(message);
-      warningSources.push({ lotId, message });
+      warningSources.push({ lotId, message, phase, codes });
     });
     const inbox = (fixture: typeof a) => notifications.listMyNotifications({
       tenantId: fixture.tenantId, userId: fixture.userId, roles: [], permissions: [],
@@ -134,9 +134,11 @@ test("T-DB-01 entregas do próprio tenant chegam ao remetente ativo com pátio; 
     const missing = (["sent", "confirmed", "resent"] as const).filter((name) =>
       !delivered.has(lots[name].lotId),
     );
-    const diagnostics = warningSources.map(({ lotId, message }) => ({
+    const diagnostics = warningSources.map(({ lotId, message, phase, codes }) => ({
       lot: typeof lotId === "string" ? lotNames.get(lotId) : undefined,
       message,
+      phase,
+      codes,
     }));
     assert.equal(notices.length, 3, `ausentes: ${missing.join(", ")}; avisos de diagnóstico: ${JSON.stringify(diagnostics)}`);
     const expectedPlates = new Map([
@@ -149,7 +151,7 @@ test("T-DB-01 entregas do próprio tenant chegam ao remetente ativo com pátio; 
       assert.match(notice.message, new RegExp(expectedPlates.get(notice.sourceId!)!));
     }
     assert.equal((await inbox(b)).length, 0);
-    assert.deepEqual(warnings, []);
+    assert.deepEqual(warnings, [], JSON.stringify(diagnostics));
 
     const inputB = { tenantId: b.tenantId, lotIds: [foreignLot.lotId] };
     await withTenantRls(admin, b.tenantId, (tx) => tx.userAccessScope.deleteMany({ where: { tenant_id: b.tenantId, user_id: b.userId } }));
