@@ -7,6 +7,10 @@
          permissão de localização em segundo plano. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- Câmera: ler a etiqueta do veículo e tirar as fotos do atendimento. Só
+         é pedida na hora do uso; aparelho sem câmera continua atendido. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
         android:label="Pátio Sul"
