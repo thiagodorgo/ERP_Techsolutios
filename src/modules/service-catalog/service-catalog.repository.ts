@@ -98,7 +98,7 @@ export class InMemoryServiceCatalogRepository implements ServiceCatalogRepositor
     if (input.isActive === false || (input.status !== undefined && input.status !== "active")) {
       const { assertDailyServiceCanDeactivate } = await import("./service-catalog.service.js");
       const { getMemoryJurisdictionRepositoryForTests } = await import("../jurisdiction/jurisdiction.service.js");
-      assertDailyServiceCanDeactivate(getMemoryJurisdictionRepositoryForTests().profilesUsingDaily(input.tenantId, input.serviceId));
+      assertDailyServiceCanDeactivate(getMemoryJurisdictionRepositoryForTests().profilesUsingDaily(input.tenantId, input.serviceId), input.dailyProfileReach);
     }
 
     let custodyProfileName = current.custodyProfileName;

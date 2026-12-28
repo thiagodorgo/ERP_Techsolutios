@@ -131,13 +131,18 @@ export class PrismaServiceCatalogRepository implements ServiceCatalogRepository 
         `;
         if (!locked[0]) return undefined;
         const profiles = await this.client.$queryRaw<ProfileUsingDailyService[]>`
-          SELECT p.name, p.active FROM jurisdiction_profiles p
+          SELECT p.name, p.active, p.applies_to_all_yards AS "appliesToAllYards",
+            ARRAY(
+              SELECT y.yard_id::text FROM jurisdiction_profile_yards y
+              WHERE y.tenant_id = ${input.tenantId}::uuid AND y.profile_id = p.id
+            ) AS "yardIds"
+          FROM jurisdiction_profiles p
           JOIN service_catalog s ON s.tenant_id = p.tenant_id AND s.id = p.daily_service_catalog_id
           WHERE p.tenant_id = ${input.tenantId}::uuid AND s.id = ${input.serviceId}::uuid
           ORDER BY p.name, p.id
         `;
         const { assertDailyServiceCanDeactivate } = await import("./service-catalog.service.js");
-        assertDailyServiceCanDeactivate(profiles);
+        assertDailyServiceCanDeactivate(profiles, input.dailyProfileReach);
       }
       const current = await this.client.serviceCatalog.findFirst({
         where: { tenant_id: input.tenantId, id: input.serviceId },

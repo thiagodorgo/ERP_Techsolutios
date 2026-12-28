@@ -5,6 +5,7 @@ import { env } from "../../config/env.js";
 import {
   canAccessScopedResource,
   resolveActorAccessScope,
+  resolveEffectiveActorAccessScope,
   type EffectiveUserAccessScope,
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
@@ -146,7 +147,7 @@ export class JurisdictionService {
   async get(actor: JurisdictionActorContext, profileId: string, canEditProfiles?: boolean): Promise<JurisdictionProfile> {
     const profile = await this.repository.findProfileById(actor.tenantId, parseRequiredUuid(profileId, "profileId"));
     const reach = await this.resolveReadScope(actor);
-    if (!profile || (!reach.organizationWide && (reach.yardIds.size === 0 || (!profile.appliesToAllYards && !profile.yardIds.some((yard) => reach.yardIds.has(yard)))))) {
+    if (!profile || !reachesProfile(reach, profile)) {
       throw new JurisdictionError(404, "JURISDICTION_NOT_FOUND", "not_found", "Jurisdiction profile was not found.");
     }
     const visible = visibleApplication(profile, reach);
@@ -258,10 +259,7 @@ export class JurisdictionService {
 
   private async resolveReadScope(actor: JurisdictionActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) throw new JurisdictionError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
-    const reader = this.accessScopes as UserAccessScopeReader & { readEffectiveReachForTenant?: (userId: string, tenantId: string) => Promise<EffectiveUserAccessScope> };
-    return reader.readEffectiveReachForTenant
-      ? reader.readEffectiveReachForTenant(actor.userId, actor.tenantId)
-      : resolveActorAccessScope(reader, actor);
+    return resolveEffectiveActorAccessScope(this.accessScopes, actor);
   }
 }
 
@@ -322,6 +320,14 @@ async function withDailyRead(profile: JurisdictionProfile, pricing: DailyPricing
   return { ...profile, dailyServiceName: service.name, dailyCoverageGaps: coverage[0]?.gaps };
 }
 
+export function reachesProfile(
+  reach: EffectiveUserAccessScope,
+  profile: Pick<JurisdictionProfile, "appliesToAllYards" | "yardIds">,
+): boolean {
+  return reach.organizationWide ||
+    (reach.yardIds.size > 0 && (profile.appliesToAllYards || profile.yardIds.some((yard) => reach.yardIds.has(yard))));
+}
+
 function visibleApplication(profile: JurisdictionProfile, reach: EffectiveUserAccessScope): JurisdictionProfile {
   return reach.organizationWide ? profile : { ...profile, yardIds: profile.yardIds.filter((yard) => reach.yardIds.has(yard)) };
 }
@@ -332,7 +338,7 @@ export function buildPrismaJurisdictionService(client: PrismaClient): Jurisdicti
 }
 
 // O runtime em memória não persiste concessões: o alcance de organização é declarado aqui, nunca deduzido da falta de leitor.
-const memoryOrganizationScopeReader: UserAccessScopeReader = {
+export const memoryOrganizationScopeReader: UserAccessScopeReader = {
   listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
 };
 

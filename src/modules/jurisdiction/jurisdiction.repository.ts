@@ -45,7 +45,7 @@ export class InMemoryJurisdictionRepository implements JurisdictionRepository {
   profilesUsingDaily(tenantId: string, serviceId: string): ProfileUsingDailyService[] {
     return [...this.profiles.values()]
       .filter((profile) => profile.tenantId === tenantId && profile.dailyServiceCatalogId === serviceId)
-      .map(({ name, active }) => ({ name, active }))
+      .map(({ name, active, appliesToAllYards, yardIds }) => ({ name, active, appliesToAllYards, yardIds }))
       .sort((left, right) => left.name.localeCompare(right.name));
   }
 

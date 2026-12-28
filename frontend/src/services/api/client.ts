@@ -55,7 +55,7 @@ const OTHER_ORGANIZATION = "screen_organization_mismatch";
 const USED_AS_DAILY = "service_used_as_daily";
 const USED_AS_DAILY_SHOWN = 5;
 
-function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorCustodyLink, dailyProfiles: readonly string[] = []): string {
+function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorCustodyLink, dailyProfiles: readonly string[] = [], otherDailyProfiles = false): string {
   if (status === 403 && reason === SCREEN_REFUSED) return "O seu acesso não inclui esta parte do sistema. Peça ao administrador.";
   if (status === 401 || status === 403) return "Sessão expirada ou sem permissão.";
   if (status === 404) return "Recurso não encontrado.";
@@ -67,7 +67,9 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
   if (status === 409 && reason === USED_AS_DAILY) {
     const more = dailyProfiles.length - USED_AS_DAILY_SHOWN;
     const names = dailyProfiles.slice(0, USED_AS_DAILY_SHOWN).join(", ") + (more > 0 ? ` e mais ${more}` : "");
-    return `Este serviço cobra a diária ${names ? `destes perfis: ${names}` : "de um ou mais perfis"}. Troque antes o serviço de diária em cada perfil, inclusive nos inativos. Depois desative.`;
+    const visible = `Este serviço cobra a diária ${names ? `destes perfis: ${names}` : "de um ou mais perfis"}. Troque antes o serviço de diária em cada perfil, inclusive nos inativos. Depois desative.`;
+    const hidden = "Há perfil fora do seu alcance que usa este serviço. Peça a quem cuida dos cadastros da organização.";
+    return otherDailyProfiles ? (names ? `${visible} ${hidden}` : hidden) : visible;
   }
   if (status === 409) return "Conflito de dados. Recarregue e tente novamente.";
   if (status >= 500) return "Falha no servidor. Tente novamente em instantes.";
@@ -80,14 +82,14 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }): Promise<ApiError> {
-  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, dailyProfiles } = await readErrorEnvelope(response);
+  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, dailyProfiles, otherDailyProfiles } = await readErrorEnvelope(response);
   if (response.status === 403 && reason === SCREEN_REFUSED) {
     reportScreenRefusal(call);
   }
   if (response.status === 403 && code === "personal_data_restricted") {
     window.dispatchEvent(new Event(personalDataRestrictedEvent));
   }
-  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink, dailyProfiles), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard);
+  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink, dailyProfiles, otherDailyProfiles), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -219,6 +221,7 @@ async function readErrorEnvelope(response: Response): Promise<{
   mixedCharge?: ApiErrorMixedCharge;
   canManageSelectedYard?: boolean;
   dailyProfiles?: readonly string[];
+  otherDailyProfiles?: boolean;
 }> {
   try {
     const body: unknown = await response.json();
@@ -240,6 +243,8 @@ async function readErrorEnvelope(response: Response): Promise<{
           processes: readErrorProcesses(response.status, reason, details),
           custodyLink: readCustodyLinkConflict(reason, details),
           dailyProfiles: readDailyProfiles(response.status, reason, details),
+          otherDailyProfiles: response.status === 409 && reason === USED_AS_DAILY &&
+            (details as { otherProfiles?: unknown } | null | undefined)?.otherProfiles === true,
           releaseConflict: readReleaseConflict(response.status, reason, details),
           mixedCharge: readMixedCharge(response.status, reason, (error as { catalog_services?: unknown }).catalog_services),
           canManageSelectedYard: readCanManageSelectedYard(response.status, reason, (body as { data?: unknown }).data),

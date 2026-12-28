@@ -1,3 +1,4 @@
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 
 export type ServiceCatalogActorContext = {
@@ -86,12 +87,17 @@ export type UpdateServiceCatalogInput = Partial<
   readonly serviceId: string;
   // null = limpar a ligação ("Não abre custódia"); undefined = deixar como está; string = ligar ao perfil.
   readonly custodyProfileId?: string | null;
+  readonly dailyProfileReach?: EffectiveUserAccessScope;
 };
 
-export type ProfileUsingDailyService = { readonly name: string; readonly active: boolean };
+type DailyProfileSummary = { readonly name: string; readonly active: boolean };
+export type ProfileUsingDailyService = DailyProfileSummary & {
+  readonly appliesToAllYards: boolean;
+  readonly yardIds: readonly string[];
+};
 
 type ServiceCatalogErrorDetails = { readonly existingServiceName?: string }
-  | { readonly profiles: readonly ProfileUsingDailyService[] };
+  | { readonly profiles: readonly DailyProfileSummary[]; readonly otherProfiles?: true };
 
 export class ServiceCatalogError extends Error {
   constructor(

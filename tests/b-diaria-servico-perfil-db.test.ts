@@ -7,7 +7,7 @@ import type { TariffBillingMode } from "../src/modules/tariffs/tariff.types.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 import { seedDbDailyPricing } from "./helpers/daily-pricing.js";
 import { diaryApi, diaryTestOrg } from "./helpers/diaria-perfil-db.js";
-import { montarSessaoReal, desmontarSessaoReal, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+import { montarSessaoReal, desmontarSessaoReal, novoUsuario, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
 import { seedVehicleType } from "./helpers/tipo-de-veiculo-db.js";
 
 function deferred<T>() {
@@ -207,7 +207,8 @@ test("vincular e desativar ao mesmo tempo não deixa perfil sem serviço ativo",
       get(target, method, receiver) {
         if (method !== "$queryRaw") return Reflect.get(target, method, receiver);
         return async (query: TemplateStringsArray, ...values: unknown[]) => {
-          if (query.join("").includes("SELECT p.name, p.active FROM jurisdiction_profiles")) {
+          const sql = query.join("");
+          if (sql.includes("FROM jurisdiction_profiles p") && sql.includes("daily_service_catalog_id")) {
             lockedDisable.resolve();
             await finishDisable.promise;
           }
@@ -468,4 +469,53 @@ test("CA-1c: quitação com tarifa lança o atraso sem alterar recibo e para a c
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const charge = await createDefaultChargeService();
   assert.equal((await charge.accrueProcess(f.tenantId, f.process.id, new Date(f.now.getTime() + DAY))).accrued, 0);
+});
+
+test("CA-2a a CA-2d: a rota de catálogo nomeia somente os perfis no alcance", async () => {
+  const org = await diaryTestOrg(h, "diaria-alcance");
+  const { tenantId } = org;
+  const yardA = await yardFixture(tenantId);
+  const yardB = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio B", address: "Rua Dois", timezone: "UTC" } });
+  const daily = await seedDbDailyPricing(h.admin, tenantId);
+  const otherDaily = await seedDbDailyPricing(h.admin, tenantId);
+  const profile = async (name: string, serviceId: string, yardId?: string, active = true) => {
+    return h.admin.$transaction(async (tx) => {
+      const created = await tx.jurisdictionProfile.create({ data: {
+        tenant_id: tenantId, name, active, scope: "PUBLIC_AGREEMENT", daily_service_catalog_id: serviceId,
+        applies_to_all_yards: yardId === undefined,
+      } });
+      if (yardId) await tx.jurisdictionProfileYard.create({ data: { tenant_id: tenantId, yard_id: yardId, profile_id: created.id } });
+      return created;
+    });
+  };
+  const shown = await profile("Perfil visível", daily, yardA.id);
+  const all = await profile("Perfil geral", daily);
+  const hidden = await profile("Perfil reservado", daily, yardB.id, false);
+  await profile("Somente reservado", otherDaily, yardB.id);
+  const scoped = await novoUsuario(h, tenantId, "com-patio", "manager");
+  const noYard = await novoUsuario(h, tenantId, "sem-patio", "manager");
+  await h.admin.userAccessScope.create({ data: {
+    tenant_id: tenantId, user_id: scoped.userId, scope_type: "YARD", yard_id: yardA.id,
+    created_by: org.userId, updated_by: org.userId,
+  } });
+  const scopedCall = await diaryApi(h, { ...scoped, tenantId });
+  const noYardCall = await diaryApi(h, { ...noYard, tenantId });
+  const orgCall = await diaryApi(h, org);
+  const deactivate = async (call: typeof scopedCall, serviceId: string) => {
+    const result = await call("PATCH", `/service-catalog/${serviceId}`, { is_active: false });
+    assert.equal(result.status, 409, JSON.stringify(result.json));
+    assert.equal(result.json.error.reason, "service_used_as_daily");
+    return result.json;
+  };
+  const restricted = await deactivate(scopedCall, daily);
+  assert.deepEqual(restricted.error.details, {
+    profiles: [{ name: all.name, active: true }, { name: shown.name, active: true }], otherProfiles: true,
+  });
+  const raw = JSON.stringify(restricted);
+  for (const privateValue of [hidden.name, hidden.id, yardB.id]) assert.equal(raw.includes(privateValue), false);
+  assert.deepEqual((await deactivate(scopedCall, otherDaily)).error.details, { profiles: [], otherProfiles: true });
+  assert.deepEqual((await deactivate(noYardCall, daily)).error.details, { profiles: [], otherProfiles: true });
+  assert.deepEqual((await deactivate(orgCall, daily)).error.details, {
+    profiles: [{ name: all.name, active: true }, { name: hidden.name, active: false }, { name: shown.name, active: true }],
+  });
 });

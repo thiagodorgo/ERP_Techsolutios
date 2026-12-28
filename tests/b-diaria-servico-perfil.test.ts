@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
-import type { Request } from "express";
+import express, { type Request } from "express";
+import type { AddressInfo } from "node:net";
+import { once } from "node:events";
 import { describeCoverageGaps, matchesDailyFilter } from "../frontend/src/modules/patios/profiles/daily-service.js";
 import { adaptDailyServicesResponse, adaptProfileDetailResponse, adaptProfilesResponse } from "../frontend/src/modules/patios/profiles/profiles.adapter.js";
 import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
@@ -19,9 +21,10 @@ import { JurisdictionController } from "../src/modules/jurisdiction/jurisdiction
 import { createMemoryJurisdictionService, getMemoryJurisdictionRepositoryForTests, JurisdictionService } from "../src/modules/jurisdiction/jurisdiction.service.js";
 import type { JurisdictionActorContext } from "../src/modules/jurisdiction/jurisdiction.types.js";
 import { getMemoryPriceTableRepositoryForTests } from "../src/modules/price-tables/price-table.service.js";
-import { createMemoryServiceCatalogService, getMemoryServiceCatalogRepositoryForTests } from "../src/modules/service-catalog/service-catalog.service.js";
+import { createMemoryServiceCatalogService, getMemoryServiceCatalogRepositoryForTests, ServiceCatalogService } from "../src/modules/service-catalog/service-catalog.service.js";
 import { getMemoryTariffRepositoryForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { PriceTable } from "../src/modules/price-tables/price-table.types.js";
+import { createServiceCatalogRouter } from "../src/modules/service-catalog/service-catalog.routes.js";
 import { ServiceCatalogController } from "../src/modules/service-catalog/service-catalog.controller.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import type { TariffBillingMode } from "../src/modules/tariffs/tariff.types.js";
@@ -531,4 +534,58 @@ test("CA-1e: o miolo da baixa on-line aplica o dinheiro com tarifa desativada e 
   assert.equal(result.receipt.origin, "online");
   assert.ok((await f.lines()).find((line) => line.id === f.removal.id)?.settledAt);
   assert.equal((await f.context())?.dailyPaidStopAt, undefined);
+});
+
+test("CA-2a a CA-2d: a recusa de desativação nomeia só perfis no alcance", async () => {
+  const who = actor();
+  const daily = await service(who.tenantId, "Guarda");
+  await price(who.tenantId, daily.id, 41);
+  const yards = getMemoryYardRepositoryForTests();
+  const makeYard = (name: string) => yards.createYard({ tenantId: who.tenantId, name, address: "Rua Um", timezone: "UTC" });
+  const [yardA, yardB] = await Promise.all([makeYard("Pátio A"), makeYard("Pátio B")]);
+  const byYard = { ...profileBody, applies_to_all_yards: false };
+  const shown = await profiles.create(who, { ...byYard, name: "Perfil visível", yard_ids: [yardA.id] });
+  const all = await profiles.create(who, { ...profileBody, name: "Perfil geral" });
+  const hidden = await profiles.create(who, { ...byYard, name: "Perfil reservado", yard_ids: [yardB.id], active: false });
+  const onlyHidden = await service(who.tenantId, "Outra guarda");
+  await price(who.tenantId, onlyHidden.id, 42);
+  await profiles.create(who, { ...byYard, name: "Somente reservado", yard_ids: [yardB.id], daily_service_catalog_id: onlyHidden.id });
+  const noYardUser = randomUUID();
+  const reader = {
+    listByUserForTenant: async (id: string) => id === who.userId ? [{ scope_type: "YARD", yard_id: yardA.id }] : [],
+  };
+  const app = express();
+  app.use(express.json(), createServiceCatalogRouter(async () => new ServiceCatalogService(catalog, reader)));
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const deactivate = async (id: string, userId: string) => {
+      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/service-catalog/${id}`, {
+        method: "PATCH",
+        headers: { "x-tenant-id": who.tenantId, "x-user-id": userId, "x-role": "tenant_admin", "content-type": "application/json" },
+        body: JSON.stringify({ is_active: false }),
+      });
+      const raw = await response.text();
+      assert.equal(response.status, 409, raw);
+      const { error } = JSON.parse(raw);
+      assert.equal(error.reason, "service_used_as_daily");
+      return { raw, error };
+    };
+    const partial = await deactivate(daily.id, who.userId);
+    assert.deepEqual(partial.error.details, {
+      profiles: [{ name: all.name, active: true }, { name: shown.name, active: true }], otherProfiles: true,
+    });
+    for (const privateValue of [hidden.name, hidden.id, yardB.id]) assert.equal(partial.raw.includes(privateValue), false);
+    assert.deepEqual((await deactivate(onlyHidden.id, who.userId)).error.details, { profiles: [], otherProfiles: true });
+    assert.deepEqual((await deactivate(daily.id, noYardUser)).error.details, { profiles: [], otherProfiles: true });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+
+  const full = new ServiceCatalogController(async () => createMemoryServiceCatalogService());
+  const result = await full.update({ tenantContext: who, params: { serviceId: daily.id }, body: { is_active: false } } as unknown as Request);
+  assert.equal(result.status, 409);
+  assert.deepEqual(result.body?.error.details, {
+    profiles: [{ name: all.name, active: true }, { name: hidden.name, active: false }, { name: shown.name, active: true }],
+  });
 });
