@@ -555,6 +555,7 @@ export interface ImpoundRepository {
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]>;
   findExitSummary(tenantId: string, processId: string): Promise<ImpoundProcessExitSummary | undefined>;
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined>;
+  serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null>;
   listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]>;
   listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]>;
   createLegalRestriction(input: CreateLegalRestrictionInput): Promise<ProcessLegalRestriction>;
@@ -1215,6 +1216,11 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     const process = this.processes.get(processId);
     return process?.tenantId === tenantId ? process : undefined;
+  }
+
+  async serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
+    const process = this.processes.get(input.processId);
+    return process?.tenantId === input.tenantId ? process.serviceOrderId ?? null : null;
   }
 
   async listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]> {
