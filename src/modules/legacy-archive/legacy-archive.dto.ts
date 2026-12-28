@@ -48,7 +48,7 @@ export function toLegacyArchiveRecordDto(source: LegacyArchiveRecordDtoSource): 
   const expectedVersion = payloadSchemaVersion(sourceTable);
   const version = requireNonBlankString(source.payload_schema_version, "payload_schema_version_mismatch");
   const prior = sourceTable === "conta_corrente" && version === "conta_corrente@1"
-    || sourceTable === "itens_planilha" && version === "itens_planilha@1";
+    || sourceTable === "itens_planilha" && (version === "itens_planilha@1" || version === "itens_planilha@2");
   if (version !== expectedVersion && !prior) {
     throw new LegacyArchiveDtoError("payload_schema_version_mismatch");
   }
