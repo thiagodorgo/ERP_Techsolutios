@@ -145,7 +145,9 @@ class _RaceApi implements TelemetryApi {
     List<TelemetryEvent> events,
   ) async {
     calls++;
-    if (calls == 1 && splitBatch) throw const TelemetryUnidentifiedRefusal();
+    if (calls == 1 && splitBatch) {
+      throw const TelemetryUnidentifiedRefusal(isolateBatch: true);
+    }
     entered.complete();
     await release.future;
     throw const ApiServerError(statusCode: 503);

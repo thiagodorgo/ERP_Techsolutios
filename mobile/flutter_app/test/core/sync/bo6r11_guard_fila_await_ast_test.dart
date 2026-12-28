@@ -71,9 +71,12 @@ import 'package:flutter_test/flutter_test.dart';
 /// escapar da heurística do `update` — nos dois casos o número é revisto conscientemente.
 const _pisoDoCenso = 42;
 
-/// Herdeiros de widget que legitimamente vivem fora dos caminhos de UI (medido: exatamente estes
-/// quatro). Widget novo num arquivo de dados deixa o guard vermelho até ser declarado aqui.
+/// Herdeiros de widget que vivem fora dos caminhos convencionais de UI.
+/// Widget novo nesses caminhos muda o inventário e precisa ser declarado.
 const _uiPorHerancaDeclarada = <String>{
+  'lib/authority_web/authority_web_app.dart',
+  'lib/authority_web/authority_web_login_screen.dart',
+  'lib/authority_web/authority_web_router.dart',
   'lib/core/diagnostics/diagnostics_screen.dart',
   'lib/features/auth/change_password_screen.dart',
   'lib/features/auth/login_screen.dart',
