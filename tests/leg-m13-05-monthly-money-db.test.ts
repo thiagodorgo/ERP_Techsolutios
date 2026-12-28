@@ -372,6 +372,101 @@ async function seedArchive(tx: Prisma.TransactionClient, org: Organization, seed
   return { recordId: record.id, itemIds };
 }
 
+test("G2-mem · T-MO-07: uma decisão de acervo alimenta linha, rodapé e cobertura", async (t) => {
+  const processId = "processo";
+  const yardId = "patio";
+  const request: MonthlyMoneyReadRequest = {
+    tenantId: "org",
+    window: { from: date("2026-11-01T03:00:00Z"), toExclusive: r8At },
+    timeZone: zone,
+    allowedYardIds: [yardId],
+    unitIds: undefined,
+    filters: {},
+  };
+  const entry = (id: string, cents: bigint) => ({ id, yard_id: yardId, amount: { toFixed: () => decimal(cents) } });
+  const counter = (id: string, cents: bigint, paidAt = nov10, reversed = false) => ({
+    id, process_id: processId, paid_at: paidAt, amount: entry(id, cents).amount,
+    entry: entry(`entry-${id}`, cents), reversal: reversed ? { occurred_at: nov15 } : null,
+  });
+  const cases = [
+    { name: "mesma baixa por de-para em outra competência", cents: 10_000n, map: ["entry-balcao"], live: 0n, partial: false },
+    { name: "candidato de outra competência sem de-para", cents: 10_000n, later: true, live: 0n, partial: true },
+    { name: "distinta comprovada", cents: 3_000n, live: 10_000n, counted: 3_000n, partial: false },
+    { name: "igual ao total do ato", cents: 10_000n, allocations: [4_000n, 6_000n], live: 10_000n, partial: true },
+    { name: "igual a uma alocação", cents: 4_000n, allocations: [4_000n, 6_000n], live: 10_000n, partial: true },
+    { name: "igual à soma de duas alocações de um ato maior", cents: 10_000n, allocations: [4_000n, 6_000n, 8_000n], live: 18_000n, partial: true },
+    { name: "igual a um recibo", cents: 13_000n, allocations: [4_000n, 6_000n], live: 10_000n, partial: true },
+    { name: "igual a um lançamento", cents: 7_000n, allocations: [4_000n, 6_000n], live: 10_000n, partial: true },
+    { name: "sem data histórica", cents: 3_000n, noDate: true, live: 10_000n, partial: true },
+    { name: "sem identidade histórica", cents: 3_000n, noIdentity: true, live: 10_000n, partial: true },
+    { name: "estornada e refeita", cents: 10_000n, reversed: true, live: 8_000n, partial: true },
+  ];
+  for (const fixture of cases) {
+    await t.test(fixture.name, async () => {
+      const allocations = fixture.allocations ?? [];
+      const events = allocations.map((serviceCents, i) => ({
+        id: `capture-${i}`, kind: "capture", occurred_at: i === 0 ? nov10 : nov15, effective_at: i === 0 ? nov10 : nov15,
+        service_cents: serviceCents + 1_500n, gross_cents: serviceCents + 1_500n,
+        dispute_debit_event_id: null, entry: entry(`entry-${i}`, i === 0 ? 7_000n : serviceCents + 1_500n),
+      }));
+      const serviceCents = events.reduce((sum, event) => sum + event.service_cents, 0n);
+      const receiptRows = allocations.length === 0 ? [] : [{
+        id: "recibo", applied_service_cents: fixture.live, service_cents: serviceCents,
+        gross_cents: serviceCents, provider_paid_at: nov10,
+        is_duplicate: false, pending_code: null, intent: { tenant_id: request.tenantId, process_id: processId }, events,
+      }];
+      const actRows = allocations.length === 0 ? [] : [{
+        id: "ato", receipt_id: "recibo", act_n: 1, client_action_id: "online:receipt:ato",
+        paid_at: nov18, created_at: nov18, amount: entry("ato", fixture.live).amount, entry: events[0]?.entry,
+        online_allocations: allocations.map((service_cents, i) => ({ money_event_id: events[i]?.id, service_cents })),
+      }];
+      const counterRows = allocations.length > 0 ? [] : fixture.reversed
+        ? [counter("balcao", 10_000n, nov10, true), counter("novo", 8_000n, nov18)]
+        : [counter("balcao", 10_000n, (fixture.map || fixture.later) ? dec02 : nov10)];
+      const archiveRow = {
+        item_id: "item", item_key: "101", item_system: "synthetic", item_schema: "veiculos_itens@1",
+        item_class: "historical", item_period: "historical",
+        item_payload: {
+          ...(fixture.noIdentity ? {} : { vei_id: "101" }), vei_id_veic: "10", vei_empresa: "2", vei_apagado: "N",
+          vei_quant_cobrada: "1", vei_valunit: decimal(fixture.cents), vei_valtotal: decimal(fixture.cents),
+          vei_descricao: "Diária", vei_tipo_cobranca: "D", vei_selecionado: "S",
+        },
+        vehicle_id: "ficha", vehicle_schema: "veiculos@2", vehicle_class: "historical", vehicle_period: "historical",
+        vehicle_payload: { ve_id: "10", ve_empresa: "2", ve_apagado: "N", ...(fixture.noDate ? {} : { ve_data_pagto: "2026-11-20" }) },
+        mapped_ids: fixture.map ?? [],
+      };
+      const tx = {
+        impoundManualSettlement: { findMany: async ({ where }: { where: { origin?: string } }) =>
+          where.origin === "counter" ? counterRows : actRows },
+        impoundPaymentReceipt: { findMany: async () => receiptRows },
+        impoundOnlineSettlementUnlink: { findMany: async () => [] },
+        $queryRaw: async () => [archiveRow],
+      } as unknown as Prisma.TransactionClient;
+      const history: Parameters<typeof readMonthlyAuthorityMoney>[2] = [{
+        identity: {
+          tenantId: request.tenantId, recordId: "ficha", sourceSystem: "synthetic", sourceTable: "veiculos",
+          sourceKey: "10", companyKey: "2", yardId,
+        },
+        promotedProcessId: processId,
+        authorityUnitId: null, vehicleTypeId: null,
+        yardName: "Pátio", authorityUnitName: null, vehicleTypeName: null,
+        transferredFromPreviousAgreement: null,
+        position: { entry: null, exit: null, inYardId: null, recolhido: false, liberado: false, coverage: [] },
+        vehicle: {
+          plate: null, brand: null, model: null, drv: null, chassis: null, status: null,
+          calledTime: null, arrivalTime: null, traveledKm: null,
+        },
+      }];
+      const money = await readMonthlyAuthorityMoney(tx, request, history);
+      const expected = fixture.live + (fixture.counted ?? 0n);
+      assert.deepEqual(
+        { line: money.lines.find(({ key }) => key === processId)?.amountCents, total: money.totalCents, partial: money.coverage.partial },
+        { line: expected, total: expected, partial: fixture.partial },
+      );
+    });
+  }
+});
+
 test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competência, pátio e acervo", async (t) => {
   const url = process.env.DATABASE_URL;
   assert.ok(url, "DATABASE_URL do Postgres descartável migrado é obrigatória");
@@ -590,6 +685,24 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
       items: [{ key: "70041", valtotal: "100.00", valunit: "100.00", quant: "1", mapToEntryId: g1oActEntry.entry_id }],
     });
 
+    const g2 = await process("M-G2");
+    await seedOnline(tx, a, g2, {
+      appliedCents: 10_000n,
+      heldCents: 3_000n,
+      events: [
+        { label: "cap-1", kind: "capture", occurredAt: nov10, serviceCents: 5_500n, grossCents: 5_500n },
+        { label: "cap-2", kind: "capture", occurredAt: nov15, serviceCents: 7_500n, grossCents: 7_500n },
+      ],
+      acts: [{
+        actNumber: 1, paidAt: nov18,
+        allocations: [{ label: "cap-1", serviceCents: 4_000n }, { label: "cap-2", serviceCents: 6_000n }],
+      }],
+    });
+    await seedArchive(tx, a, {
+      vehicleKey: "7005", companyKey: "2", yardId: a.yardA.id, paidOn: "2026-11-20", promotedTo: g2,
+      items: [{ key: "70051", valtotal: "40.00", valunit: "40.00", quant: "1" }],
+    });
+
     // T-MO-09 na organização A.
     const t09 = await process("M-T09");
     await seedCounter(tx, a, { processId: t09, paidAt: nov20, amountCents: 6_000n });
@@ -801,6 +914,14 @@ test("T-MO-14, T-MO-04/07/09 e M-MO-08: leitura real do dinheiro por competênci
         `${origin}: a parcela de 10.000 conta uma vez nas duas janelas (sem o conserto: 20.000)`,
       );
     }
+  });
+
+  await t.test("G2 e T-MO-07: alocação ambígua não duplica a baixa na linha nem no rodapé", async () => {
+    const november = await read(a.actor, month("2026-11", "M-G2"));
+    assert.equal(lineOf(november.money, ids.get("M-G2")), 10_000n);
+    assert.equal(november.money.totalCents, 10_000n);
+    assert.deepEqual(november.money.coverage.archive, { ambiguous: 1, counted: 0, unproven: 0 });
+    assert.equal(november.money.coverage.partial, true);
   });
 
   await t.test("T-MO-04 rodapé: baixa de ficha sem linha visível entra no total; data/valor avulsos e intenção pendente não", async () => {
