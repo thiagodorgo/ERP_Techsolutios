@@ -32,6 +32,7 @@ import '../../features/checklists/data/entry_charge_sync_replay_service.dart';
 import 'sync_action_factory.dart';
 import 'sync_action_store.dart';
 import 'sync_engine.dart';
+import 'sync_interrupted_reclaim.dart';
 import 'sync_models.dart';
 import 'sync_queue_repository.dart';
 import 'sync_queue_reclaim_service.dart';
@@ -149,12 +150,43 @@ final entryChargeRepositoryProvider = Provider<EntryChargeRepository>(
 );
 
 final entryChargeSyncReplayServiceProvider =
-    Provider<EntryChargeSyncReplayService>(
-      (ref) => EntryChargeSyncReplayService(
+    Provider<EntryChargeSyncReplayService>((ref) {
+      final queue = ref.watch(syncQueueRepositoryProvider);
+      return EntryChargeSyncReplayService(
+        beginSession: () {
+          if (!ref.mounted) return () => false;
+          final epoch = ref.read(authStateProvider.notifier).epoch;
+          if (!ref.mounted) return () => false;
+          final owner = ref.read(syncQueueOwnerIdProvider);
+          return () =>
+              owner != null &&
+              ref.mounted &&
+              ref.read(authStateProvider.notifier).epoch == epoch &&
+              ref.mounted &&
+              ref.read(syncQueueOwnerIdProvider) == owner;
+        },
+        // A sessão nova pode ter recuperado a tentativa durante o POST.
+        // Só desfazemos a marca de envio da própria ação interrompida.
+        restoreInterrupted: (action) async {
+          final actions = await queue.actionsForTenant(action.tenantId);
+          for (final current in actions) {
+            if (current.clientActionId != action.clientActionId ||
+                current.userId != action.userId ||
+                current.type != action.type) {
+              continue;
+            }
+            if (current.status == SyncStatus.syncing ||
+                (current.status == SyncStatus.conflict &&
+                    current.lastErrorCode == syncInterruptedErrorCode)) {
+              await queue.update(action.copyWith(status: SyncStatus.pending));
+            }
+            return;
+          }
+        },
         queue: ref.watch(replaySyncQueueRepositoryProvider),
         api: ref.watch(entryChargeRemoteApiProvider),
-      ),
-    );
+      );
+    });
 
 final expenseSyncApiProvider = Provider<ExpenseSyncApi>(
   (ref) => MockExpenseSyncApi(SyncApiResult.success),
