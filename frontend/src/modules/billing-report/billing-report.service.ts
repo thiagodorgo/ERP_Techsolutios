@@ -1,7 +1,7 @@
-import { apiRequest } from "../../services/api/client";
+import { ApiError, apiRequest } from "../../services/api/client";
 import { downloadReportFile, fetchScopes, periodRange, type ReportFile } from "../process-reports/process-reports.service";
 import { adaptBillingReport, adaptBillingScopes } from "./billing-report.adapter";
-import type { BillingDateBasis, BillingFilters, BillingGroup, BillingReport, BillingScopes, BillingSituation } from "./billing-report.types";
+import type { BillingDateBasis, BillingFilters, BillingGroup, BillingItem, BillingReport, BillingScopes, BillingSituation } from "./billing-report.types";
 
 export const BILLING_API_PATH = "/reports/billing";
 export const BILLING_PAGE_SIZE = 50;
@@ -10,12 +10,64 @@ export type BillingApiContext = NonNullable<Parameters<typeof apiRequest>[1]>;
 
 /** Um construtor só: a lista e o arquivo mandam os mesmos filtros. */
 function filterQuery(filters: BillingFilters): URLSearchParams {
+  if (filters.serviceId) return serviceQuery(filters, filters.serviceId);
   const query = new URLSearchParams({ view: "vehicles", from: filters.from, to: filters.to, group_by: filters.groupBy, order_by: filters.orderBy });
   if (filters.situation) query.set("situation", filters.situation);
   if (filters.withAdjustment !== undefined) query.set("with_adjustment", String(filters.withAdjustment));
   if (filters.yardId) query.set("yard_id", filters.yardId);
   if (filters.branchId) query.set("branch_id", filters.branchId);
   return query;
+}
+
+function serviceQuery({ from, to, yardId, branchId }: BillingFilters, serviceId: string): URLSearchParams {
+  const query = new URLSearchParams({ view: "services", service_catalog_id: serviceId, from, to });
+  if (yardId) query.set("yard_id", yardId);
+  if (branchId) query.set("branch_id", branchId);
+  return query;
+}
+
+/** Os filtros da visão "Serviços por veículo" tirados do endereço: período, pátio, filial, página e o serviço. */
+export function serviceFiltersFromSearch(params: URLSearchParams, today: string): BillingFilters {
+  const { from, to, yardId, branchId, limit, offset } = filtersFromSearch(params, today);
+  const serviceId = params.get("servico");
+  return { from, to, yardId, branchId, limit, offset, groupBy: "vehicle", orderBy: "payment", ...(serviceId && UUID.test(serviceId) ? { serviceId } : {}) };
+}
+
+export function searchForServices(filters: BillingFilters, today: string): URLSearchParams {
+  const params = searchFromFilters({ ...filters, groupBy: "vehicle", orderBy: "payment", situation: undefined, withAdjustment: undefined }, today);
+  params.set("visao", "servicos");
+  if (filters.serviceId) params.set("servico", filters.serviceId);
+  return params;
+}
+
+export const SERVICE_PAGE_SIZE = 200;
+
+export type BillingServiceOption = { readonly id: string; readonly name: string; readonly amount: string; readonly currency: string | null };
+
+/**
+ * Os serviços do cadastro cobrados no período, pela mesma rota e com o mesmo acesso do Faturamento (visão por item cobrado).
+ * Não usa o cadastro de serviços: ele exige outra permissão, que nem todo perfil que lê o faturamento tem.
+ */
+export async function fetchBillingServices(filters: BillingFilters, context?: BillingApiContext): Promise<readonly BillingServiceOption[]> {
+  const base: BillingFilters = { from: filters.from, to: filters.to, yardId: filters.yardId, branchId: filters.branchId, groupBy: "item", orderBy: "payment", limit: SERVICE_PAGE_SIZE, offset: 0 };
+  const options: BillingServiceOption[] = [];
+  for (let offset = 0; ; offset += SERVICE_PAGE_SIZE) {
+    const page = await fetchBillingReport({ ...base, offset }, context);
+    for (const item of page.items) {
+      if (item.serviceCatalogId) options.push({ id: item.serviceCatalogId, name: item.description ?? "Sem descrição", amount: item.amount, currency: page.currency });
+    }
+    if (page.items.length === 0 || offset + page.items.length >= page.total) return options;
+  }
+}
+
+/** Todas as linhas do recorte, página a página: o papel leva o mesmo conjunto da tela. */
+export async function fetchAllBillingItems(filters: BillingFilters, context?: BillingApiContext): Promise<readonly BillingItem[]> {
+  const items: BillingItem[] = [];
+  for (let offset = 0; ; offset += SERVICE_PAGE_SIZE) {
+    const page = await fetchBillingReport({ ...filters, limit: SERVICE_PAGE_SIZE, offset }, context);
+    items.push(...page.items);
+    if (page.items.length === 0 || offset + page.items.length >= page.total) return items;
+  }
 }
 
 export function buildBillingPath(filters: BillingFilters): string {
@@ -75,6 +127,15 @@ export function monthPeriod(competence: string, today: string): { readonly from:
 export function defaultPeriod(today: string): { readonly from: string; readonly to: string } { return periodRange("month", today); }
 
 /** O dia civil da operação, o mesmo fuso em que o servidor fecha o período. */
+/** O servidor recusa somar o que não fecha; a tela diz o que fazer, sem código nem termo técnico. */
+export function refusalMessageFor(cause: unknown): string | null {
+  if (!(cause instanceof ApiError)) return null;
+  if (cause.reason === "mixed_currency") return "Os valores deste período estão em mais de uma moeda e não podem ser somados. Escolha um pátio ou um período menor.";
+  if (cause.reason === "billing_allocation_mismatch") return "Há um recebimento cujo valor não bate com os itens dele. O relatório não soma valores que não fecham: confira os recebimentos do período.";
+  if (cause.reason === "scope_not_found") return "O pátio ou a filial escolhida não está no seu acesso. Tire esse filtro para continuar.";
+  return null;
+}
+
 export function businessToday(now: Date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
