@@ -285,14 +285,17 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
         }
       }
       if (sameSet) return held;
+      const isActiveAdmin = people?.status === "active" && cargo.currentRoles.includes("tenant_admin");
+      // O reenvio de uma conta antiga sem linhas já retornou acima.
+      if (isActiveAdmin && input.scopes.length === 0) {
+        throw new CoreSaasError(422, "UNPROCESSABLE_ENTITY", "access_scope_required", "An active administrator must retain an explicit access scope.");
+      }
       // B-DEVADMUNICO-2412 (item 1-2) — a troca que tira do alvo o cargo de administrador ATIVO com a empresa inteira
       // só passa se sobrar OUTRO administrador ativo com a empresa inteira. Acontece antes do deleteMany: a recusa não
       // apaga o alcance vigente.
-      const targetRoles = (people?.role_assignments ?? []).map(({ role }) => role.key);
       const nextOrgWide = input.scopes.length === 0 || input.scopes.some((scope) => scope.scopeType === "ORGANIZATION");
       const removesOrgWideAdmin =
-        (people?.status ?? "active") === "active" &&
-        targetRoles.includes("tenant_admin") &&
+        isActiveAdmin &&
         reach !== undefined &&
         reach.target.organizationWide &&
         !nextOrgWide;
@@ -316,8 +319,7 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
           })),
         });
       }
-      // B-DEPLOY-ACESSOS-INICIAIS (F6) — lista vazia num administrador vale empresa inteira: quem decide é o alcance que
-      // sobrou, não o que foi pedido. A recusa desfaz o deleteMany.
+      // B-DEPLOY-ACESSOS-INICIAIS (F6) — conferir o alcance efetivo que sobrou, inclusive o da filial do cadastro.
       await assertWriterCoversTarget(tx, writerAndTarget);
       return tx.userAccessScope.findMany({
         where: { tenant_id: input.tenantId, user_id: input.userId },
