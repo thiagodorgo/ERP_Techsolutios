@@ -44,6 +44,7 @@ type AuthSessionTokenResult = {
 type RefreshSessionResult =
   | {
       readonly ok: true;
+      readonly personalData: PersonalDataStatus | null;
       readonly accessToken: string;
       readonly accessTokenExpiresIn: number;
       readonly refreshToken: string;
@@ -344,10 +345,13 @@ export class AuthSessionService {
         },
       });
       const linhas = credential ? [credential] : [];
+      const personalData = env.CORE_SAAS_PERSISTENCE === "prisma"
+        ? await personalDataStatusInTransaction(tx, { tenantId: payload.tenant_id, userId: payload.user_id }, new Date(), false)
+        : null;
       const tokenScope = resolveAccessTokenScope(
         linhas.some((linha) => linha.must_change_password === true),
         roleKeys,
-        env.CORE_SAAS_PERSISTENCE === "prisma" && !!(await personalDataStatusInTransaction(tx, { tenantId: payload.tenant_id, userId: payload.user_id }, new Date(), false))?.bloqueado,
+        !!personalData?.bloqueado,
       );
       const accessTokenExpiresIn = getAccessTokenExpiresInSeconds();
       // B-O6R-01 (§3.5) — o refresh é o segundo assinador: relê o vínculo do PAR (tenant GUC já
@@ -441,6 +445,7 @@ export class AuthSessionService {
 
       return {
         ok: true,
+        personalData,
         accessToken,
         accessTokenExpiresIn,
         refreshToken: nextRefreshToken,
