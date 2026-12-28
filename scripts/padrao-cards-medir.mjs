@@ -238,7 +238,8 @@ function medirGeometria(janelaLarga) {
   for (const linha of [...linhasDeCartoes].filter(visivel)) {
     const caixa = linha.getBoundingClientRect();
     const cartoes = [...linha.querySelectorAll(":scope > .pat-kpi")].filter(visivel);
-    if (linha.scrollWidth > linha.clientWidth + 1 || caixa.right > innerWidth + 1) falhas.push(`linha de cartões estoura (${linha.scrollWidth} > ${linha.clientWidth})`);
+    if (linha.scrollWidth > linha.clientWidth + 1) falhas.push(`linha de cartões estoura (${linha.scrollWidth} > ${linha.clientWidth})`);
+    if (caixa.right > innerWidth + 1) falhas.push(`linha de cartões passa da janela (${Math.round(caixa.right)} > ${innerWidth})`);
     for (const cartao of cartoes) {
       const r = cartao.getBoundingClientRect();
       if (r.right > caixa.right + 1 || r.left < caixa.left - 1) falhas.push(`cartão fora da linha: ${rotulo(cartao)}`);
