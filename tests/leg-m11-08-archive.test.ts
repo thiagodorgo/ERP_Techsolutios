@@ -7,8 +7,15 @@ import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
+import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { LEGACY_USER_COLUMNS, reconcileLegacyUser, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
+import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
 import { FakeLegacyArchiveRepository, historicalRecord, memoryApprovalService } from "./legacy-archive-test-support.js";
+
+const PROFILE_MAP = syntheticLegacyProfileMap(Array.from({ length: 13 }, (_, index) => ({
+  legacyProfileKey: "S" + String(index + 1).padStart(2, "0"),
+  categories: "CONS",
+})));
 
 async function serverFixture(role: "manager" | "tenant_admin" = "manager") {
   process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -147,12 +154,14 @@ function legacyLetterDecision(letter: string) {
     cutoverAt: new Date("2026-12-01T15:00:00.000Z"), businessTimeZone: "America/Sao_Paulo",
     activityEvidence: { occurredAt: new Date("2026-12-01T14:00:00.000Z"), sourceRef: "evento-sintetico", unambiguous: true },
     organizationMapping: { version: "mapa-v1", approvedByRole: "group_admin", bothCompaniesResolved: true },
-    permissionMappingResolved: true, operationalScopeResolved: true,
+    permissionMapping: resolveLegacyPermissionMapping(row, PROFILE_MAP), operationalScopeResolved: true,
   });
 }
 
 test("T-07 memória: S01–S13 preservam perfil e decisão sem capacidade", () => {
-  const keys = ["activitySourceRef", "cutoffAt", "historicalPayload", "lastActivityAt", "name", "nextAction", "normalizedEmail", "organizationMappingVersion", "reason", "sourceKey", "status"];
+  const keys = ["activitySourceRef", "cutoffAt", "historicalPayload", "lastActivityAt", "legacyProfileKey",
+    "mappedPermissionKeys", "mappedRoleKeys", "name", "nextAction", "normalizedEmail", "organizationMappingVersion",
+    "permissionMappingIssue", "permissionMappingVersion", "reason", "sourceKey", "status", "withheldCapabilities"];
   for (let n = 1; n <= 13; n++) {
     const letter = `S${String(n).padStart(2, "0")}`;
     const decision = legacyLetterDecision(letter);
