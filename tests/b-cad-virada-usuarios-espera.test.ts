@@ -60,6 +60,8 @@ const cases = [
   { name: "lote comum", input: decision({ hasYard: false }), target: null, status: "scope_pending" },
   { name: "histórico bloqueado", input: decision({ row: { us_status: "N" } }), status: "blocked_historical" },
   { name: "revisão de autoridade", input: decision({ row: { us_autoridade: "42" }, hasActivity: false }), status: "authority_review" },
+  { name: "M11 histórico bloqueado", input: decision({ row: { us_status: "N" } }), target: null, status: "blocked_historical" },
+  { name: "M11 revisão de autoridade", input: decision({ row: { us_autoridade: "42" }, hasActivity: false }), target: null, status: "authority_review" },
 ] as const;
 
 for (const scenario of cases) {
@@ -93,8 +95,10 @@ for (const scenario of cases) {
     const repo = new PrismaLegacyUserReconciliationRepository(client as unknown as PrismaClient);
     const saved = await repo.persist(tenantId, { importBatchId, businessTimeZone, decision: scenario.input });
 
-    assert.equal(saved.status, scenario.status);
-    assert.equal(saved.user_id, null);
+    const isCommonBatch = "target" in scenario && scenario.target === null;
+    assert.equal(saved?.status ?? null, isCommonBatch ? scenario.status : null);
+    assert.equal(saved?.user_id ?? null, null);
+    if (!("reason" in scenario)) assert.equal(scenario.input.status, scenario.status);
     assert.deepEqual(maps, ["HistoricalRecord"]);
     assert.deepEqual(issues, "reason" in scenario ? [{
       tenant_id: tenantId,
@@ -136,8 +140,15 @@ function reconciliationStore(emailOwnerId?: string) {
           savedDecision?.[key as keyof typeof savedDecision] === value) ? savedDecision : null,
       create: async ({ data }: { data: Prisma.LegacyUserReconciliationUncheckedCreateInput }) => {
         assert.equal(savedDecision, undefined, "a chave da reconciliação é única por origem");
-        savedDecision = data;
-        return data;
+        savedDecision = { ...data, id: "reconciliation" };
+        return savedDecision;
+      },
+      update: async ({ data, where }: Prisma.LegacyUserReconciliationUpdateArgs) => {
+        assert.equal(where.tenant_id_id?.id, savedDecision?.id);
+        assert.equal(where.tenant_id_id?.tenant_id, tenantId);
+        assert.ok(savedDecision);
+        savedDecision = { ...savedDecision, ...data } as typeof savedDecision;
+        return savedDecision;
       },
     },
     historicalRecord: { upsert: async () => ({ id: "historical" }) },
@@ -154,7 +165,7 @@ function reconciliationStore(emailOwnerId?: string) {
     },
     legacyRecordMap: {
       upsert: async ({ create }: Prisma.LegacyRecordMapUpsertArgs) => {
-        maps.push(create.target_model);
+        if (!maps.includes(create.target_model)) maps.push(create.target_model);
       },
     },
     legacyImportIssue: {
@@ -172,6 +183,21 @@ function reconciliationStore(emailOwnerId?: string) {
     issues,
     users,
     maps,
+    readDecision: () => savedDecision,
+    seedOldCutover: async (input: ReturnType<typeof decision>) => {
+      await tx.legacyUserReconciliation.create({ data: {
+        id: "reconciliation", tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM,
+        source_table: "usuarios", source_key: input.sourceKey, status: input.status, reason: input.reason,
+        next_action: input.nextAction, cutoff_at: input.cutoffAt, business_timezone: businessTimeZone,
+        historical_record_id: "historical", user_id: null, import_batch_id: "yard-a",
+      } });
+      maps.push("HistoricalRecord");
+      issues.push({
+        tenant_id: tenantId, import_batch_id: "yard-a", source_table: "usuarios",
+        source_key_ref: legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", input.sourceKey),
+        issue_code: "hold_missing_criteria", severity: "review", reason: input.reason,
+      });
+    },
     persist: (importBatchId: string, input: ReturnType<typeof decision>) =>
       repo.persist(tenantId, { importBatchId, businessTimeZone, decision: input }),
   };
@@ -197,9 +223,13 @@ for (const { name, batches, yardBatches } of batchSequences) {
 
     for (const importBatchId of batches) {
       const saved = await store.persist(importBatchId, pending);
-      assert.equal(saved.import_batch_id, batches[0]);
-      assert.equal(saved.status, "scope_pending");
-      assert.equal(saved.user_id, null);
+      if (importBatchId === "common") {
+        assert.equal(saved?.import_batch_id, "common");
+        assert.equal(saved?.status, "scope_pending");
+        assert.equal(saved?.user_id, null);
+      } else {
+        assert.equal(saved, null);
+      }
     }
 
     assert.deepEqual(issueRows(store.issues), yardBatches.map((batchId) =>
@@ -229,31 +259,44 @@ for (const m11 of m11Cases) {
       { name: "dois lotes", batches: [firstBatch, { id: "yard-b", ...differentCutover }] },
       { name: "repetição", batches: [firstBatch, firstBatch] },
     ];
-    for (const order of ["antes", "depois"] as const) {
+    for (const order of ["antes", "depois", "M11–virada–M11", "virada–M11–virada"] as const) {
       for (const mode of batchModes) {
         test(`J1-1 matriz: ${m11.name} ${order} · ${cutover.name} · ${mode.name}`, async () => {
           const store = reconciliationStore();
+          const isolated = reconciliationStore();
           const common = m11.input ? [{ id: "common", input: m11.input, reason: null }] : [];
-          const sequence = order === "antes" ? [...common, ...mode.batches] : [...mode.batches, ...common];
-          const first = sequence[0];
-          const userId = first.input.status === "awaiting_invitation"
-            ? deterministicLegacyUserId(tenantId, first.input.sourceKey)
-            : null;
-          let original: Awaited<ReturnType<typeof store.persist>> | undefined;
-          const expected = new Map<string, string[]>();
+          const isolatedM11 = m11.input ? await isolated.persist("common", m11.input) : null;
+          const sequence = {
+            antes: [...common, ...mode.batches],
+            depois: [...mode.batches, ...common],
+            "M11–virada–M11": [...common, ...mode.batches, ...common],
+            "virada–M11–virada": [firstBatch, ...common, ...mode.batches],
+          }[order];
+          const expectedIssues = new Map<string, string[]>();
+          let owner: Awaited<ReturnType<typeof store.persist>> = null;
 
           for (const { id, input, reason } of sequence) {
             const saved = await store.persist(id, input);
-            original ??= structuredClone(saved);
-            assert.deepEqual(saved, original);
-            assert.equal(saved.import_batch_id, first.id);
-            assert.equal(saved.status, first.input.status);
-            assert.equal(saved.reason, first.input.reason);
-            assert.equal(saved.user_id, userId);
-            if (reason !== null) expected.set(id, expectedIssue(id, input.sourceKey, reason));
-            assert.deepEqual(issueRows(store.issues), [...expected.values()], `após processar ${id}`);
-            assert.deepEqual(store.users, userId === null ? [] : [userId]);
-            assert.deepEqual(store.maps, userId === null ? ["HistoricalRecord"] : ["HistoricalRecord", "User"]);
+            if (reason !== null) {
+              expectedIssues.set(id, expectedIssue(id, input.sourceKey, reason));
+              assert.equal(saved, null, "uma espera não devolve uma decisão M11");
+            } else if (owner) {
+              assert.deepEqual(saved, owner, "uma decisão M11 já gravada fica intacta");
+            } else if (id === "common") {
+              assert.deepEqual(saved, isolatedM11, "M11 deve decidir como na execução isolada");
+              owner = isolatedM11;
+            } else {
+              assert.equal(saved?.import_batch_id, id);
+              assert.equal(saved?.status, "awaiting_invitation");
+              assert.equal(saved?.reason, "eligible_recent_activity");
+              assert.equal(saved?.user_id, deterministicLegacyUserId(tenantId, input.sourceKey));
+              owner = saved;
+            }
+
+            assert.deepEqual(issueRows(store.issues), [...expectedIssues.values()], `após processar ${id}`);
+            assert.deepEqual(store.readDecision() ?? null, owner, "a espera só ocupa a lista do lote");
+            assert.deepEqual(store.users, owner?.user_id ? [owner.user_id] : []);
+            assert.deepEqual(store.maps, owner?.user_id ? ["HistoricalRecord", "User"] : ["HistoricalRecord"]);
           }
         });
       }
@@ -268,7 +311,8 @@ test("J1-1: colisão atual de e-mail é avaliada na virada após M11", async () 
   const original = await store.persist("common", pending);
 
   for (const input of [ready, ready]) {
-    assert.deepEqual(await store.persist("yard-a", input), original);
+    assert.equal(await store.persist("yard-a", input), null);
+    assert.deepEqual(store.readDecision(), original);
     assert.deepEqual(issueRows(store.issues), [
       expectedIssue("yard-a", input.sourceKey, "email_conflicts_with_current_user"),
     ]);
@@ -277,7 +321,7 @@ test("J1-1: colisão atual de e-mail é avaliada na virada após M11", async () 
   assert.deepEqual(store.maps, ["HistoricalRecord"]);
 });
 
-test("J1-1: replay do lote que gravou a primeira decisão preserva a pendência", async () => {
+test("J1-1: replay com critério diferente preserva a espera original do lote", async () => {
   const store = reconciliationStore("current-user");
   const ready = decision();
   const original = await store.persist("yard-a", ready);
@@ -285,5 +329,25 @@ test("J1-1: replay do lote que gravou a primeira decisão preserva a pendência"
   assert.deepEqual(await store.persist("yard-a", decision({ hasProfile: false })), original);
   assert.deepEqual(issueRows(store.issues), [
     expectedIssue("yard-a", ready.sourceKey, "email_conflicts_with_current_user"),
+  ]);
+});
+
+test("J1-1: M11 recupera a chave ocupada por uma espera antiga da virada", async () => {
+  const store = reconciliationStore();
+  const isolated = reconciliationStore();
+  const pending = decision({ hasProfile: false });
+  const ready = decision();
+  await store.seedOldCutover(pending);
+
+  assert.equal(await store.persist("yard-a", pending), null);
+  const expected = await isolated.persist("common", ready);
+  assert.deepEqual(await store.persist("common", ready), expected);
+  assert.deepEqual(await store.persist("common", ready), expected);
+  assert.equal(await store.persist("yard-a", pending), null);
+  assert.deepEqual(store.readDecision(), expected);
+  assert.deepEqual(store.users, isolated.users);
+  assert.deepEqual(store.maps, isolated.maps);
+  assert.deepEqual(issueRows(store.issues), [
+    expectedIssue("yard-a", pending.sourceKey, "permission_mapping_unresolved"),
   ]);
 });

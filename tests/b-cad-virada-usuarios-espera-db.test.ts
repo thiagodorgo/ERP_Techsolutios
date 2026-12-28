@@ -73,20 +73,17 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
     const collision = planUser("1");
     assert.equal(collision.status, "awaiting_invitation");
     const cases = [
-      { decision: collision, status: "identity_pending", reason: "email_conflicts_with_current_user" },
-      { decision: planUser("2", { hasYard: false }), status: "scope_pending", reason: "operational_scope_unresolved" },
-      { decision: planUser("3", { hasProfile: false }), status: "permission_pending", reason: "permission_mapping_unresolved" },
+      { decision: collision, reason: "email_conflicts_with_current_user" },
+      { decision: planUser("2", { hasYard: false }), reason: "operational_scope_unresolved" },
+      { decision: planUser("3", { hasProfile: false }), reason: "permission_mapping_unresolved" },
     ] as const;
 
     for (const expected of cases) {
-      const saved = await persist(expected.decision);
-      assert.equal(saved.status, expected.status);
-      assert.equal(saved.reason, expected.reason);
-      assert.equal(saved.user_id, null);
-      assert.ok(saved.historical_record_id);
-      assert.deepEqual(await persist(expected.decision), saved);
+      assert.equal(await persist(expected.decision), null);
+      assert.equal(await persist(expected.decision), null);
     }
     const common = await persist(planUser("4", { hasYard: false }), commonBatch.id);
+    assert.ok(common);
     assert.equal(common.status, "scope_pending");
     assert.equal(common.user_id, null);
 
@@ -111,11 +108,14 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
     const savedIssues = await readIssues();
     const changedInput = planUser("1", { hasProfile: false });
     assert.equal(changedInput.status, "permission_pending");
-    assert.equal((await persist(changedInput)).status, "identity_pending");
+    assert.equal(await persist(changedInput), null);
+    assert.deepEqual(savedDecisions, [common]);
     assert.deepEqual(await readDecisions(), savedDecisions);
     assert.deepEqual(await readIssues(), savedIssues);
 
     await withTenantRls(client, tenant.id, async (tx) => {
+      const stored = await tx.legacyUserReconciliation.findMany({ where });
+      assert.deepEqual(stored, [common]);
       const history = await tx.historicalRecord.findMany({
         where,
         orderBy: { source_key: "asc" },
@@ -135,6 +135,17 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
       assert.deepEqual(await tx.user.findMany({ where, select: { id: true } }), [{ id: existingUser.id }]);
       assert.equal(await tx.userInvitation.count({ where }), 0);
     });
+
+    const readyForM11 = planUser("3");
+    const m11 = await persist(readyForM11, commonBatch.id);
+    assert.ok(m11);
+    assert.equal(m11.status, "awaiting_invitation");
+    assert.equal(m11.reason, "eligible_recent_activity");
+    assert.equal(m11.import_batch_id, commonBatch.id);
+    assert.ok(m11.user_id);
+    assert.deepEqual(await persist(readyForM11, commonBatch.id), m11);
+    assert.equal(await persist(cases[2].decision), null);
+    assert.deepEqual(await readIssues(), savedIssues);
   } finally {
     await withTenantRls(client, tenant.id, async (tx) => {
       await tx.legacyImportIssue.deleteMany({ where });
