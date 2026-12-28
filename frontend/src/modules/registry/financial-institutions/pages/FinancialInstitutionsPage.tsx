@@ -1,15 +1,16 @@
-import { Car, CheckCircle2, Landmark, Lock, Pencil, Plus, RefreshCw, Tags, X } from "lucide-react";
+import { Car, CheckCircle2, Landmark, Lock, Pencil, Plus, Tags } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
-import { DetailProp, KpiStatCard, PageHeader, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { useTenantContext } from "../../../../providers/TenantProvider";
 import { FinancialInstitutionFormModal } from "../components/FinancialInstitutionFormModal";
 import { describeFinancialInstitutionError } from "../financial-institutions.errors";
 import type { FinancialInstitutionItem } from "../financial-institutions.types";
@@ -19,14 +20,17 @@ import { useFinancialInstitutions } from "../useFinancialInstitutions";
 type KpiFilter = "active" | "inactive" | "aliases" | "global" | "financed";
 const labels: Record<KpiFilter, string> = { active: "Ativas", inactive: "Inativas", aliases: "Com outros nomes", global: "Comuns a todas", financed: "Com veículo em pátio" };
 const muted: CSSProperties = { color: "var(--text-secondary)" };
-const grid: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const mainColumn: CSSProperties = { flex: "2 1 560px", minWidth: 0 };
-const sideColumn: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
 
+// Trocar de organização (ou de filial) remonta a página: lista, filtro, detalhe e janela da anterior não aparecem na nova.
 export function FinancialInstitutionsPage() {
+  const { activeContext } = useTenantContext();
+  return <FinancialInstitutionsContent key={`${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
+}
+
+function FinancialInstitutionsContent() {
   const navigate = useNavigate();
   const { can } = usePermissions();
-  const { items, loading, error, stale, refresh, context } = useFinancialInstitutions();
+  const { items, refused, lastUpdatedAt, loading, error, refresh, context } = useFinancialInstitutions();
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
   const [filter, setFilter] = useState<KpiFilter | null>(null);
   const [status, setStatus] = useState<"all" | "active" | "inactive">("all");
@@ -34,8 +38,21 @@ export function FinancialInstitutionsPage() {
   const [editing, setEditing] = useState<FinancialInstitutionItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const canRead = can("financial_institutions:read");
+  const [institutionId, setInstitutionId] = useState<string | null>(null);
+  const canRead = can("financial_institutions:read") && !refused;
   const canManage = can("financial_institutions:manage");
+
+  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  useEffect(() => {
+    if (!refused) return;
+    setExpandedId(null);
+    setModalOpen(false);
+    setEditing(null);
+    setActionError(null);
+  }, [refused]);
+  // Sem leitura boa nenhuma: erro. Com leitura boa e falha depois: dados desatualizados.
+  const unavailable = Boolean(error) && !lastUpdatedAt;
+  const noData = unavailable || (loading && items.length === 0);
 
   const counts = useMemo(() => ({
     active: items.filter((item) => item.isActive).length,
@@ -44,9 +61,10 @@ export function FinancialInstitutionsPage() {
     global: items.filter((item) => item.isGlobal).length,
     financed: items.reduce((sum, item) => sum + item.processCount, 0),
   }), [items]);
-  // Sem dado (erro na primeira carga) o bloco mostra "—", nunca um zero fingido.
-  const shown = (value: number) => (error && items.length === 0 ? "—" : value);
+  // Sem dado (erro ou primeira carga) o bloco mostra "—", nunca um zero fingido.
+  const shown = (value: number) => (noData ? "—" : value);
   const baseItems = useMemo(() => items.filter((item) => {
+    if (institutionId && item.id !== institutionId) return false;
     if (status === "active" && !item.isActive) return false;
     if (status === "inactive" && item.isActive) return false;
     if (filter === "active") return item.isActive;
@@ -55,7 +73,7 @@ export function FinancialInstitutionsPage() {
     if (filter === "global") return item.isGlobal;
     if (filter === "financed") return item.processCount > 0;
     return true;
-  }), [filter, items, status]);
+  }), [filter, institutionId, items, status]);
 
   const columns: DenseColumn<FinancialInstitutionItem>[] = [
     { key: "name", header: "Nome", width: "35%", sortable: true, sortValue: (item) => item.name, render: (item) => <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-6)" }}><strong title={item.name}>{item.name}</strong>{item.isGlobal ? <StatusPill sm label="Comum" bg="var(--ps-superficie-2)" fg="var(--color-status-audit)" icon={<Lock size={10} />} /> : null}</span> },
@@ -69,9 +87,15 @@ export function FinancialInstitutionsPage() {
     setFilter((current) => current === next ? null : next);
     setExpandedId(null);
   }
+  function selectInstitution(id: string) {
+    setInstitutionId((current) => current === id ? null : id);
+    setExpandedId(null);
+    dense.setPage(1);
+  }
   function showInList(item: FinancialInstitutionItem) {
     setModalOpen(false);
     setFilter(null);
+    setInstitutionId(null);
     setStatus("all");
     dense.setSearch(item.name);
     setExpandedId(item.id);
@@ -88,12 +112,15 @@ export function FinancialInstitutionsPage() {
     }
   }
 
-  if (!canRead) return <section className="page-stack work-orders-page"><PageHeader kicker="Cadastros" title="Financeiras" subtitle="Bancos e financeiras credoras dos veículos financiados que entram no pátio." /><Alert title="Acesso não permitido" tone="warning">Seu perfil não tem acesso ao cadastro de financeiras. Peça ao administrador da organização.</Alert></section>;
+  if (!canRead) return <section className="page-stack work-orders-page"><PageHeader kicker="Cadastros" title="Financeiras" subtitle="Bancos e financeiras credoras dos veículos financiados que entram no pátio." /><StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso ao cadastro de financeiras. Peça ao administrador da organização." /></section>;
+
+  const financed = items.filter((item) => item.processCount > 0);
+  const chosen = items.find((item) => item.id === institutionId);
 
   return (
     <section className="page-stack work-orders-page">
       <PageHeader kicker="Cadastros" title="Financeiras" subtitle="Bancos e financeiras credoras dos veículos financiados que entram no pátio." actions={<><SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar pelo nome…" />{canManage ? <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}><Plus size={15} aria-hidden /> Nova financeira</button> : null}</>} />
-      {error ? <Alert title={stale ? "Dados desatualizados" : "Não foi possível carregar as financeiras"} tone="warning">{error} <Button size="sm" variant="secondary" onClick={() => void refresh()}><RefreshCw size={14} aria-hidden /> Tentar novamente</Button></Alert> : null}
+      {error && lastUpdatedAt ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
       {actionError ? <Alert title="Ação não concluída" tone="danger">{actionError}</Alert> : null}
 
       <div className="pat-kpi-row pat-kpi-row--5" aria-busy={loading || undefined}>
@@ -101,32 +128,33 @@ export function FinancialInstitutionsPage() {
         <KpiStatCard icon={Landmark} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown(counts.inactive)} label="Inativas" hint="guardadas, fora da escolha" pressed={filter === "inactive"} onClick={() => toggleFilter("inactive")} />
         <KpiStatCard icon={Tags} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(counts.aliases)} label="Com outros nomes" hint="nomes fundidos da migração" pressed={filter === "aliases"} onClick={() => toggleFilter("aliases")} />
         <KpiStatCard icon={Lock} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={shown(counts.global)} label="Comuns a todas" hint="catálogo da plataforma" pressed={filter === "global"} onClick={() => toggleFilter("global")} />
-        <KpiStatCard icon={Car} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(counts.financed)} label="Veículos financiados em pátio" hint={error && items.length === 0 ? "sem dado agora" : `em ${items.filter((item) => item.processCount > 0).length} financeiras`} pressed={filter === "financed"} onClick={() => toggleFilter("financed")} />
+        <KpiStatCard icon={Car} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(counts.financed)} label="Veículos financiados em pátio" hint={noData ? "sem dado agora" : `em ${financed.length} financeiras`} pressed={filter === "financed"} onClick={() => toggleFilter("financed")} />
       </div>
 
-      {filter ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{labels[filter]}<button type="button" aria-label={`Limpar o filtro ${labels[filter]}`} onClick={() => setFilter(null)}><X size={11} aria-hidden /></button></span></div> : null}
+      {!noData ? <Card title="Veículos financiados em pátio, por financeira">
+        {financed.length > 0 ? <><ProportionBars ariaLabel="Veículos financiados por financeira" pressedKey={institutionId} onSelect={selectInstitution} items={financed.map((item) => ({ key: item.id, label: item.name, value: item.processCount, displayValue: String(item.processCount), color: "var(--color-status-info)" }))} /><p style={muted}>Clique numa barra para filtrar a lista.</p></> : <p style={muted}>Nenhum veículo financiado em pátio. O gráfico aparece quando um processo em pátio estiver ligado a uma financeira.</p>}
+        <Alert title="Nomes parecidos" tone="info">Ao cadastrar, a tela avisa quando o nome lembra um que já existe (pelo nome ou pelos outros nomes), para não nascer duplicata.</Alert>
+      </Card> : null}
 
-      <div style={grid}>
-        <div style={mainColumn}><Card title="Financeiras cadastradas" action={<span>{dense.total} registro(s)</span>}>
+      <FilterChip label={filter ? labels[filter] : null} onClear={() => setFilter(null)} />
+      <FilterChip label={chosen ? chosen.name : null} onClear={() => setInstitutionId(null)} />
+
+      <Card title="Financeiras cadastradas" action={<span>{noData ? "—" : `${dense.total} registro(s)`}</span>}>
           <div className="pat-os-tabs" role="tablist" aria-label="Filtrar financeiras por situação">
             {(["all", "active", "inactive"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={status === value} className={status === value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => { setStatus(value); setExpandedId(null); }}>{value === "all" ? "Todas" : value === "active" ? "Ativas" : "Inativas"}</button>)}
           </div>
           {loading && items.length === 0 ? <Skeleton lines={7} /> : null}
-          {!loading && !error && dense.total === 0 ? <EmptyState title={filter || dense.search ? "Nenhuma financeira neste filtro" : "Nenhuma financeira cadastrada"} detail={filter || dense.search ? "Tire o filtro ou ajuste a busca para ver outras financeiras." : "Cadastre as financeiras usadas pelos veículos do pátio."} /> : null}
+          {!loading && unavailable ? <StatePanel embedded tone="error" title="Não foi possível carregar as financeiras" detail="Verifique a conexão e tente de novo." actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} /> : null}
+          {!loading && !unavailable && dense.total === 0 ? <StatePanel embedded tone="empty" title={filter || institutionId || dense.search ? "Nenhuma financeira neste filtro" : "Nenhuma financeira cadastrada"} detail={filter || institutionId || dense.search ? "Tire o filtro ou ajuste a busca para ver outras financeiras." : "Cadastre as financeiras usadas pelos veículos do pátio."} /> : null}
           {dense.total > 0 ? <><DenseTable rows={dense.visibleItems} keyForRow={(item) => item.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} onRowClick={(item) => setExpandedId((current) => current === item.id ? null : item.id)} expandedKey={expandedId} renderDetail={(item) => <Detail item={item} canManage={canManage} onEdit={() => openEdit(item)} onToggle={() => void toggleActive(item)} onProcesses={() => navigate(`/patios/processos?financeira=${item.id}`)} />} /><DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} /></> : null}
-        </Card></div>
-        <div style={sideColumn}><Card title="Veículos financiados em pátio, por financeira">
-          {items.some((item) => item.processCount > 0) ? <><ProportionBars ariaLabel="Veículos financiados por financeira" pressedKey={expandedId} onSelect={(key) => setExpandedId(key)} items={items.filter((item) => item.processCount > 0).map((item) => ({ key: item.id, label: item.name, value: item.processCount, displayValue: String(item.processCount), color: "var(--color-status-info)" }))} /><p style={muted}>Clique numa barra para abrir a financeira na lista.</p></> : <EmptyState title="Nenhum veículo financiado em pátio" detail="O gráfico aparece quando um processo em pátio estiver ligado a uma financeira." />}
-          <Alert title="Nomes parecidos" tone="info">Ao cadastrar, a tela avisa quando o nome lembra um que já existe (pelo nome ou pelos outros nomes), para não nascer duplicata.</Alert>
-        </Card></div>
-      </div>
+      </Card>
       {modalOpen ? <FinancialInstitutionFormModal institution={editing} context={context} suggestions={items} onClose={() => setModalOpen(false)} onUseExisting={showInList} onSaved={(saved) => { setModalOpen(false); setExpandedId(saved.id); void refresh(); }} /> : null}
     </section>
   );
 }
 
 function Detail({ item, canManage, onEdit, onToggle, onProcesses }: { readonly item: FinancialInstitutionItem; readonly canManage: boolean; readonly onEdit: () => void; readonly onToggle: () => void; readonly onProcesses: () => void }) {
-  return <div className="pat-ab-detail-content"><div className="pat-ab-detail-grid pat-ab-detail-grid--2"><div className="pat-ab-detail-col"><DetailProp label="Nome"><strong>{item.name}</strong></DetailProp><DetailProp label="Também conhecida como">{item.aliases.join(" · ") || "—"}</DetailProp><DetailProp label="Situação"><Chip tone={item.isActive ? "success" : "default"}>{item.isActive ? "Ativa" : "Inativa"}</Chip></DetailProp></div><div className="pat-ab-detail-col"><DetailProp label="Comum a todas as organizações">{item.isGlobal ? <span><Lock size={12} aria-hidden /> sim, não se edita aqui</span> : "não, só desta organização"}</DetailProp><DetailProp label="Veículos em pátio"><button type="button" className="pat-link" onClick={onProcesses}>{item.processCount} · ver os processos</button></DetailProp><DetailProp label="Cadastrada em">{formatDate(item.createdAt)} <span style={muted}>por {item.createdByName ?? "não informado"}</span></DetailProp></div></div><div className="pat-ab-detail-actions">{item.isGlobal ? <span style={muted}><Lock size={12} aria-hidden /> Financeira comum: só a plataforma altera.</span> : canManage ? <><Button type="button" size="sm" variant="secondary" onClick={onEdit}><Pencil size={14} aria-hidden /> Editar</Button><Button type="button" size="sm" variant={item.isActive ? "danger" : "secondary"} onClick={onToggle}>{item.isActive ? "Inativar" : "Reativar"}</Button></> : null}</div></div>;
+  return <div className="pat-ab-detail-content"><div className="pat-ab-detail-grid pat-ab-detail-grid--2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}><div className="pat-ab-detail-col"><DetailProp label="Nome"><strong>{item.name}</strong></DetailProp><DetailProp label="Também conhecida como">{item.aliases.join(" · ") || "—"}</DetailProp><DetailProp label="Situação"><Chip tone={item.isActive ? "success" : "default"}>{item.isActive ? "Ativa" : "Inativa"}</Chip></DetailProp></div><div className="pat-ab-detail-col"><DetailProp label="Comum a todas as organizações">{item.isGlobal ? <span><Lock size={12} aria-hidden /> sim, não se edita aqui</span> : "não, só desta organização"}</DetailProp><DetailProp label="Veículos em pátio"><button type="button" className="pat-link" onClick={onProcesses}>{item.processCount} · ver os processos</button></DetailProp><DetailProp label="Cadastrada em">{formatDate(item.createdAt)} <span style={muted}>por {item.createdByName ?? "não informado"}</span></DetailProp></div></div><div className="pat-ab-detail-actions">{item.isGlobal ? <span style={muted}><Lock size={12} aria-hidden /> Financeira comum: só a plataforma altera.</span> : canManage ? <><Button type="button" size="sm" variant="secondary" onClick={onEdit}><Pencil size={14} aria-hidden /> Editar</Button><Button type="button" size="sm" variant={item.isActive ? "danger" : "secondary"} onClick={onToggle}>{item.isActive ? "Inativar" : "Reativar"}</Button></> : null}</div></div>;
 }
 
 function filterItems(items: readonly FinancialInstitutionItem[], filters: { readonly search: string; readonly isActive: "all" | "active" | "inactive" }): FinancialInstitutionItem[] { const query = filters.search.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim(); return items.filter((item) => { const activeMatches = filters.isActive === "all" || (filters.isActive === "active" ? item.isActive : !item.isActive); return activeMatches && [item.name, ...item.aliases].join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(query); }); }
