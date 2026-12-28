@@ -31,6 +31,7 @@ import type {
   SettlementReceipt,
   SettlementReceiptListItem,
   SettlementReversal,
+  SettlementReversalBody,
   SettleResult,
   TransportInput,
   UndoApprovalInput,
@@ -344,7 +345,7 @@ export async function getSettlementReceipt(context: ReleaseApiContext, processId
 
 // B-LEG-M03-08c — POST …/reverse (`charging:reverse_settlement` + `screen:impound_settlement`). Repetir o mesmo corpo é
 // seguro: o servidor devolve o estorno já gravado.
-export async function reverseSettlement(context: ReleaseApiContext, processId: string, receiptId: string, body: { readonly client_action_id: string; readonly reason: string }): Promise<SettlementReversal> {
+export async function reverseSettlement(context: ReleaseApiContext, processId: string, receiptId: string, body: SettlementReversalBody): Promise<SettlementReversal> {
   try {
     const reversal = adaptSettlementReversal(await apiRequest<unknown>(`${receiptPath(processId, receiptId)}/reverse`, { ...context, method: "POST", body }));
     if (reversal.settlementId !== receiptId) throw new ReceiptContractError();

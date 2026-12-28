@@ -1054,9 +1054,10 @@ export function adaptSettlementReversal(response: unknown): SettlementReversal {
 
 // Lista do que PODE, a mesma de `REVERSIBLE_PROCESS_STATUSES` no servidor: situação nova nasce sem o botão.
 const REVERSIBLE_STATUSES: ReadonlySet<string> = new Set(["RECEPTION", "ACTIVE_CUSTODY", "JUDICIAL_HOLD", "RELEASE_IN_PROGRESS", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED"]);
-const LEFT_STATUSES: ReadonlySet<string> = new Set(["RELEASED", "RELEASED_FOR_REPAIR", "RELEASED_BY_COURT", "TRANSFERRED_OUT"]);
+const LEFT_STATUSES: ReadonlySet<string> = new Set(["RELEASED_FOR_REPAIR", "RELEASED_BY_COURT", "TRANSFERRED_OUT"]);
 export function settlementReversalPlace(status: string): SettlementReversalPlace {
   if (REVERSIBLE_STATUSES.has(status)) return "in_yard"; // REVERSAL_IN_YARD_ONLY
+  if (status === "RELEASED") return "released"; // REVERSAL_ASKS_LOCATION: a única saída que o servidor deixa estornar
   return LEFT_STATUSES.has(status) ? "left" : "blocked";
 }
 
@@ -1078,6 +1079,11 @@ export function settlementReversalRefusalMessage(reason: string | null | undefin
       return "Há diárias devidas que não puderam ser lançadas, por falta de serviço de diária ou de tarifa. Nada foi estornado. Peça ao gestor para configurar a tarifa e tente de novo.";
     case "reversal_not_allowed":
       return "O veículo não está mais no pátio ou o processo mudou de situação. Nada foi estornado.";
+    case "spot_not_available":
+    case "spot_not_free":
+      return "A vaga escolhida não está mais livre. Nada foi estornado. Escolha outra vaga.";
+    case "reversal_return_in_progress":
+      return "Este veículo já voltou em outro processo, e a saída deste não pode mais ser desfeita. Nada foi estornado. Se ele saiu mesmo por este processo, escolha “Já foi embora”.";
     case "online_settlement_refund_required":
       return "Este valor foi pago pela internet. A devolução é feita pela cobrança on-line, não por aqui.";
     case "duplicate_action":

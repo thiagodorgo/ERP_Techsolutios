@@ -412,5 +412,18 @@ export type SettlementReceipt = {
 // POST …/settlement-receipt/:id/reverse → { data } (toSettlementReversalDto). A tela só precisa saber que valeu e quando.
 export type SettlementReversal = { readonly settlementId: string; readonly reversedAt: string };
 
-/** Onde o veículo está para o estorno: no pátio (pode), já saiu, ou situação em que o balcão não estorna. */
-export type SettlementReversalPlace = "in_yard" | "left" | "blocked";
+/**
+ * Onde o veículo está para o estorno: no pátio (pode); saiu pela liberação (pode, dizendo onde ele está); saiu de outro
+ * jeito, ou situação em que o balcão não estorna (não pode).
+ */
+export type SettlementReversalPlace = "in_yard" | "released" | "left" | "blocked";
+
+/** Depois da saída: ainda no pátio (a saída também foi engano) ou já foi embora. São os valores que a rota aceita. */
+export type ReversalVehicleLocation = "IN_YARD" | "OUTSIDE";
+export type SettlementReversalBody = {
+  readonly client_action_id: string;
+  readonly reason: string;
+  readonly vehicle_location?: ReversalVehicleLocation;
+  /** Só com `IN_YARD`: a rota recusa a vaga nas outras escolhas. */
+  readonly spot_id?: string;
+};

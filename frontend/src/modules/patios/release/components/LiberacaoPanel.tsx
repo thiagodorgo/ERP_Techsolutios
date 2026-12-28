@@ -688,7 +688,7 @@ function ProcessReleasePanel({
       {settleOpen && canSettle ? (
         <QuitacaoModal process={process} context={context} canViewReceipt={canViewReceipt} canSeeOnlinePayment={canSeeOnlinePayment} onChanged={handleSettled} onClose={() => setSettleOpen(false)} />
       ) : null}
-      {openReceiptId && canPrintReceipt ? <ReciboQuitacao key={openReceiptId} processId={process.id} receiptId={openReceiptId} context={context} reversal={canReverseSettlement ? { place: settlementReversalPlace(process.status), onChanged: handleReversal } : undefined} onClose={() => setOpenReceiptId(null)} /> : null}
+      {openReceiptId && canPrintReceipt ? <ReciboQuitacao key={openReceiptId} processId={process.id} receiptId={openReceiptId} context={context} reversal={canReverseSettlement ? { place: settlementReversalPlace(process.status), yardId: process.yardId, onChanged: handleReversal } : undefined} onClose={() => setOpenReceiptId(null)} /> : null}
       {comprovanteOpen && release ? <ComprovanteLiberacao release={release} process={process} context={context} onClose={() => setComprovanteOpen(false)} /> : null}
     </div>
   );
