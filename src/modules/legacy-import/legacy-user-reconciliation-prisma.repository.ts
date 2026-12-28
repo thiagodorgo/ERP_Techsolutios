@@ -38,8 +38,8 @@ export class PrismaLegacyUserReconciliationRepository {
         where: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey },
       });
       if (cutover) return persistCutoverUser(tx, tenantId, input, existing?.user_id ?? null);
-      // A primeira decisão do M11 reaproveita a chave ocupada por versões anteriores da virada.
-      if (existing && !(await isCutoverBatch(tx, tenantId, existing.import_batch_id))) return existing;
+      // O M11 reaproveita apenas a chave de uma virada antiga sem usuário vinculado.
+      if (existing && (existing.user_id !== null || !(await isCutoverBatch(tx, tenantId, existing.import_batch_id)))) return existing;
 
       const { status, reason, nextAction, targetUserId } = await evaluateEmailOwnership(tx, tenantId, input.decision);
       const historicalId = await preserveHistoricalUser(tx, tenantId, input, targetUserId !== null);

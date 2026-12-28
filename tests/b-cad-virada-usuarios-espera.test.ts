@@ -8,6 +8,7 @@ import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-is
 import { resolveLegacyPermissionMapping } from "../src/modules/legacy-import/legacy-permission-mapping.js";
 import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
 import {
+  decideCutoverUser,
   deterministicLegacyUserId,
   LEGACY_USER_COLUMNS,
   reconcileLegacyUser,
@@ -126,6 +127,7 @@ type StoredIssue = Prisma.LegacyImportIssueUncheckedCreateInput & { id: string; 
 
 function reconciliationStore(emailOwnerId?: string) {
   let savedDecision: Prisma.LegacyUserReconciliationUncheckedCreateInput | undefined;
+  let reconciliationUpdates = 0;
   const issues: StoredIssue[] = [];
   const users: string[] = [];
   const maps: string[] = [];
@@ -156,6 +158,7 @@ function reconciliationStore(emailOwnerId?: string) {
         assert.equal(where.tenant_id_id?.id, savedDecision?.id);
         assert.equal(where.tenant_id_id?.tenant_id, tenantId);
         assert.ok(savedDecision);
+        reconciliationUpdates += 1;
         savedDecision = { ...savedDecision, ...data } as typeof savedDecision;
         return savedDecision;
       },
@@ -208,17 +211,24 @@ function reconciliationStore(emailOwnerId?: string) {
     users,
     maps,
     readDecision: () => savedDecision,
+    reconciliationUpdates: () => reconciliationUpdates,
     listM11: () => repo.listByTenant(tenantId),
     addUser: (id: string) => { users.push(id); },
     mapUser: (id: string) => { mappedUserId = id; },
-    seedOldCutover: async (input: ReturnType<typeof decision>) => {
+    seedOldCutover: async (input: ReturnType<typeof decision>, userId: string | null = null) => {
       await tx.legacyUserReconciliation.create({ data: {
         id: "reconciliation", tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM,
         source_table: "usuarios", source_key: input.sourceKey, status: input.status, reason: input.reason,
         next_action: input.nextAction, cutoff_at: input.cutoffAt, business_timezone: businessTimeZone,
-        historical_record_id: "historical", user_id: null, import_batch_id: "yard-a",
+        historical_record_id: "historical", user_id: userId, import_batch_id: "yard-a",
       } });
       maps.push("HistoricalRecord");
+      if (userId !== null) {
+        users.push(userId);
+        maps.push("User");
+        mappedUserId = userId;
+        return;
+      }
       issues.push({
         id: "old-issue", state: "open",
         tenant_id: tenantId, import_batch_id: "yard-a", source_table: "usuarios",
@@ -447,4 +457,68 @@ test("J1-1: a listagem M11 oculta a decisão antiga de uma virada pendente", asy
 
   const common = await store.persist("common", pending);
   assert.equal((await store.listM11())[0]?.id, common?.id);
+});
+
+for (const origin of ["virada antiga", "M11 anterior"] as const) {
+  for (const linked of [false, true]) {
+    for (const currentBatch of ["common", "yard-b"] as const) {
+      test(`J1-4: ${origin} · ${linked ? "com usuário" : "sem usuário"} · lote atual ${currentBatch}`, async () => {
+        const store = reconciliationStore();
+        const pending = decision({ hasYard: false });
+        const previous = linked ? decision() : decision({ hasProfile: false });
+        const userId = linked ? deterministicLegacyUserId(tenantId, previous.sourceKey) : null;
+
+        if (origin === "virada antiga") await store.seedOldCutover(previous, userId);
+        else await store.persist("common", previous);
+        const original = store.readDecision();
+        assert.ok(original);
+        assert.equal(original.user_id, userId);
+        const snapshot = { ...original };
+
+        const result = await store.persist(currentBatch, pending);
+        if (currentBatch === "common") {
+          if (origin === "virada antiga" && !linked) {
+            assert.equal(store.reconciliationUpdates(), 1);
+            assert.equal(result?.id, snapshot.id);
+            assert.equal(result?.import_batch_id, "common");
+            assert.equal(result?.status, "scope_pending");
+            assert.equal(result?.reason, "operational_scope_unresolved");
+            assert.equal(result?.user_id, null);
+          } else {
+            assert.deepEqual(result, snapshot);
+            assert.equal(store.reconciliationUpdates(), 0);
+            assert.deepEqual(store.readDecision(), snapshot);
+          }
+        } else {
+          assert.equal(store.reconciliationUpdates(), 0);
+          assert.deepEqual(store.readDecision(), snapshot);
+          if (linked) {
+            assert.equal(result?.status, "awaiting_invitation");
+            assert.equal(result?.user_id, userId);
+            assert.deepEqual(issueRows(store.issues), []);
+          } else {
+            assert.equal(result, null);
+            assert.deepEqual(issueRows(store.issues.filter((issue) => issue.import_batch_id === currentBatch)), [
+              expectedIssue(currentBatch, pending.sourceKey, "operational_scope_unresolved"),
+            ]);
+          }
+        }
+      });
+    }
+  }
+}
+
+test("J1-4: a decisão pura preserva o usuário vinculado mesmo com pátio pendente e espera anterior", () => {
+  const origin = decision({ hasYard: false });
+  const input = {
+    origin,
+    targetUserId: deterministicLegacyUserId(tenantId, origin.sourceKey),
+    emailOwnerId: null,
+  };
+  assert.deepEqual(decideCutoverUser({
+    ...input, existingUserId: "usuario-vinculado", previousHoldReason: "permission_mapping_unresolved",
+  }), { kind: "existing_user", userId: "usuario-vinculado" });
+  assert.deepEqual(decideCutoverUser({
+    ...input, existingUserId: null, previousHoldReason: null,
+  }), { kind: "hold", reason: "operational_scope_unresolved" });
 });
