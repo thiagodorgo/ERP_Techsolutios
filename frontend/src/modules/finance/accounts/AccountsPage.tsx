@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 
 import { DenseTable } from "../../../components/dense-list";
 import type { DenseColumn } from "../../../components/dense-list/types";
-import { DetailProp, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatusPill, TablePager } from "../../../components/patterns";
+import { ActivePill, DetailProp, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, TablePager } from "../../../components/patterns";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
@@ -284,7 +284,7 @@ function AccountsContent() {
 const balanceText = ({ account, balance }: Row) => (balance ? formatBRL(balance.balance) : account.active ? "Indisponível" : "—");
 
 function AccountStatus({ active }: { readonly active: boolean }) {
-  return active ? <StatusPill label="Ativa" bg="#ECFDF5" fg="#059669" dot="#22C55E" /> : <StatusPill label="Desativada" bg="#F1F5F9" fg="#64748B" dot="#94A3B8" />;
+  return <ActivePill active={active} label={active ? "Ativa" : "Desativada"} />;
 }
 
 /** A lista não traz agência nem número: o detalhe lê a conta inteira ao abrir, e é dela que a edição parte. */
