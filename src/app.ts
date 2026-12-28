@@ -123,6 +123,7 @@ import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/lega
 import type { LegacyArchivePromotionServiceResolver } from "./modules/legacy-archive/legacy-archive-promotion.controller.js";
 import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
 import type { LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
+import type { PersistentAuthorizationResolver } from "./modules/core-saas/middleware/persistent-rbac-context.middleware.js";
 import { createLegacyMediaUploadRouter } from "./modules/legacy-import/index.js";
 import type { LegacyMediaUploadServiceResolver } from "./modules/legacy-import/legacy-media-upload.controller.js";
 import { createLegacyReconciliationRouter } from "./modules/legacy-import/reconciliation.routes.js";
@@ -140,6 +141,7 @@ export type CreateAppOptions = {
   readonly resolveLegacyArchiveService?: LegacyArchiveServiceResolver;
   readonly resolveLegacyArchivePromotionService?: LegacyArchivePromotionServiceResolver;
   readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
+  readonly resolveLegacyImportIssuesAuthorization?: PersistentAuthorizationResolver;
   readonly resolveLegacyMediaUploadService?: LegacyMediaUploadServiceResolver;
   readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
   readonly getAuthorityMobileAuthService?: (() => Promise<AuthorityMobileAuthService>) | undefined;
@@ -276,7 +278,10 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // módulo+tela continuam obrigatórios no router; identidades de plataforma são recusadas no serviço.
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(options.resolveLegacyArchiveService, options.resolveLegacyArchivePromotionService));
   app.use("/api/v1", attachAuthenticatedActor(), createReportRouter(undefined, undefined, undefined, options.resolveBillingReportService));
-  app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(options.resolveLegacyImportIssuesService));
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(
+    options.resolveLegacyImportIssuesService,
+    options.resolveLegacyImportIssuesAuthorization,
+  ));
   // B-GRV-MIGRACAO-MIDIA — envio da virada por link temporário multipart; só tenant_admin (decisoes-dono.md:1742).
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyMediaUploadRouter(options.resolveLegacyMediaUploadService));
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyReconciliationRouter(options.resolveLegacyReconciliationService));

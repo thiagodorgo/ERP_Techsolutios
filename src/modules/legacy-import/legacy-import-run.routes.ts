@@ -25,7 +25,7 @@ const requirePlatformKey = requirePermission(platformPermission);
 const requireOrganizationRole = requireRole("tenant_admin");
 const requireOrganizationKey = requirePermission("legacy_import:run");
 
-function requireLegacyImportRun(request: Request, response: Response, next: NextFunction) {
+export function requireLegacyImportRun(request: Request, response: Response, next: NextFunction) {
   const context = request.tenantContext;
   if (getAuthenticatedActor(request) && context?.tenantId) {
     // Perfis acumulados podem satisfazer a autorização por qualquer um dos dois ramos.
