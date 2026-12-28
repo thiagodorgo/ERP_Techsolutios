@@ -1,6 +1,6 @@
 import { ArrowDownRight, ArrowUpRight, CalendarDays, CalendarRange, ExternalLink, History, Landmark, Receipt, Search, Undo2 } from "lucide-react";
 import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 import { DenseTable } from "../../../components/dense-list";
 import type { DenseColumn } from "../../../components/dense-list/types";
@@ -39,17 +39,24 @@ export function settlementViewOf(search: string): SettlementView | null {
   return tab === "recebidos" ? "received" : tab === "pagos" ? "paid" : null;
 }
 
+/** `&pessoa=<cadastro>`: chega do detalhe do cliente ou do fornecedor. Endereço inválido não filtra nem consulta. */
+function settlementPartyOf(search: string): string | undefined {
+  const value = new URLSearchParams(search).get("pessoa") ?? "";
+  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : undefined;
+}
+
 const day = (iso: string) => (saoPauloDay(iso) ?? "").split("-").reverse().join("/") || "—";
 const plural = (count: number, one: string, many: string) => `${count.toLocaleString("pt-BR")} ${count === 1 ? one : many}`;
 
 export function SettlementsPage({ view }: { readonly view: SettlementView }) {
   const { can } = usePermissions();
   const { session } = useAuth();
+  const partyId = settlementPartyOf(useLocation().search);
   const accounts = useFinancialAccounts({ enabled: can("financial_accounts:read") });
   const side = view === "received" ? "financial_receivables:read" : "financial_payables:read";
   if (!can("financial_entries:read") || !(can("financial_titles:read") || can(side))) return <Forbidden view={view} />;
   // Trocar de organização ou de lado recomeça a tela: nenhum filtro nem linha passa de um para o outro.
-  return <SettlementsContent key={`${accounts.context.tenantId}|${session?.user.id}|${view}`} view={view} accounts={accounts} />;
+  return <SettlementsContent key={`${accounts.context.tenantId}|${session?.user.id}|${view}|${partyId}`} view={view} partyId={partyId} accounts={accounts} />;
 }
 
 function Header({ view }: { readonly view: SettlementView }) {
@@ -84,12 +91,12 @@ function Forbidden({ view }: { readonly view: SettlementView }) {
   );
 }
 
-function SettlementsContent({ view, accounts }: { readonly view: SettlementView; readonly accounts: ReturnType<typeof useFinancialAccounts> }) {
+function SettlementsContent({ view, partyId, accounts }: { readonly view: SettlementView; readonly partyId: string | undefined; readonly accounts: ReturnType<typeof useFinancialAccounts> }) {
   const copy = COPY[view];
   const { can } = usePermissions();
   const context = accounts.context;
   const actions = useFinanceActions(context);
-  const [filters, setFilters] = useState<SettlementFilters>({});
+  const [filters, setFilters] = useState<SettlementFilters>({ partyId });
   const [searchText, setSearchText] = useState("");
   const [page, setPage] = useState({ size: 20, offset: 0 });
   const [open, setOpen] = useState<string | null>(null);
@@ -128,6 +135,7 @@ function SettlementsContent({ view, accounts }: { readonly view: SettlementView;
   }
   if (filters.paymentMethod) chips.push({ key: "meio", label: paymentMethodLabel(filters.paymentMethod), clearLabel: "Limpar o meio de pagamento", onClear: () => filter({ paymentMethod: undefined }) });
   if (filters.accountId) chips.push({ key: "conta", label: accountName(filters.accountId) ?? "Conta selecionada", clearLabel: "Limpar a conta", onClear: () => filter({ accountId: undefined }) });
+  if (filters.partyId) chips.push({ key: "pessoa", label: list.data?.items[0]?.partyName ?? `${copy.party} escolhido`, clearLabel: `Limpar o ${copy.party.toLocaleLowerCase("pt-BR")}`, onClear: () => filter({ partyId: undefined }) });
   if (filters.search)
     chips.push({
       key: "busca",

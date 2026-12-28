@@ -11,6 +11,7 @@ import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { PartyFinance } from "../../../finance/linked-records/PartyFinance";
 import { SupplierFormModal } from "../components/SupplierFormModal";
 import { filterSuppliers, formatSupplierContact, getSupplierStatusLabel, supplierMissingListFields } from "../suppliers.adapter";
 import { getSupplier } from "../suppliers.service";
@@ -421,6 +422,7 @@ function SupplierDetail({
           {missing.length > 0 ? <DetailProp label="Falta completar">{missing.join(", ")}</DetailProp> : null}
         </div>
       </div>
+      <PartyFinance party="supplier" partyId={supplier.id} />
       {canUpdate ? (
         <div className="pat-ab-detail-actions">
           <Button type="button" size="sm" variant="secondary" disabled={opening} aria-label={`Editar fornecedor ${supplier.name}`} onClick={onEdit}>
