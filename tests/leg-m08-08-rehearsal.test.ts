@@ -9,6 +9,7 @@ import {
   type M08ProjectionTarget,
   type M08ProjectionTargetTx,
 } from "../src/modules/legacy-import/importers/m08.import.js";
+import { addressKey } from "../src/modules/parties/merge/party-dedup.js";
 import { buildLegM0808Fixture } from "./helpers/leg-m08-08-fixture.js";
 
 function recordingHarness() {
@@ -193,16 +194,31 @@ test("T-R4 linha sem destino recusa a tabela antes do checkpoint", async () => {
   assert.equal(harness.checkpoints.filter((checkpoint) => checkpoint.table === "pessoas").length, 0);
 });
 
-test("T-R5 medicao misturada aparece no relatorio sem cidade", async () => {
+test("T-R5 observacao e cidade originais ficam no acervo sem gerar espera", async () => {
   const fixture = buildLegM0808Fixture({ organizations: ["EMP1"] });
-  const vehicle = { ...fixture.rows.veiculos![0]!, ve_obs_entrada: "valor deslocado", ve_proc_cidade: "CIDADE-SENTINELA-0808F3" };
+  const vehicle = {
+    ...fixture.rows.veiculos![0]!,
+    ve_obs_entrada: "valor deslocado",
+    ve_tem_procurador: "S",
+    ve_proc_nome: "Procurador Sintético",
+    ve_proc_cpfcnpj: "52998224725",
+    ve_proc_cep: "01001000",
+    ve_proc_end_num: "5",
+    ve_proc_cidade: "CIDADE-SENTINELA-0808F3",
+  };
   const harness = recordingHarness();
   const result = await applyLegacyM08People({
     sourceSystem: "patio_legacy", importBatchId: "batch-t-r5", inventory: inventoryRows(),
     sourceOrganizationMap: { EMP1: "branch-1" }, rows: { veiculos: [vehicle] }, target: harness.target,
   });
-  assert.equal(result.byOrganization.EMP1?.byReason.MEDICAO_MISTURADA, 1);
-  assert.ok(harness.contacts.every((contact) => contact.city !== "CIDADE-SENTINELA-0808F3"));
+  assert.equal(result.byOrganization.EMP1?.byReason.MEDICAO_MISTURADA, undefined);
+  assert.ok(!harness.holds.some((hold) => hold.issueCode === "MEDICAO_MISTURADA"));
+  assert.equal(harness.archives.length, 1);
+  assert.equal(harness.archives[0]!.payload.ve_obs_entrada, vehicle.ve_obs_entrada);
+  assert.equal(harness.archives[0]!.payload.ve_proc_cidade, vehicle.ve_proc_cidade);
+  const address = harness.contacts.find((contact) => contact.kind === "ADDRESS" && contact.normalizedKey === addressKey("01001000", "5"));
+  assert.ok(address);
+  assert.equal(address.city, null);
 });
 
 test("T-R7 conta corrente aguarda a decisao P-D3 e aparece no relatorio", async () => {

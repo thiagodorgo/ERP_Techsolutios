@@ -229,7 +229,7 @@ test("T-P12 condutor e destinatario tem provas separadas", () => {
   assert.ok(!ambRoles.includes("RECIPIENT"));
 });
 
-test("T-P13 cidade medida misturada nao e carregada", () => {
+test("T-P13 observacao de entrada nao gera espera nem contamina a cidade do procurador", () => {
   assert.equal(LEGACY_VE_PROC_CIDADE_REMEDIADA, false);
   const mixed = planLegacyEntryParties([
     entryRow({
@@ -238,8 +238,11 @@ test("T-P13 cidade medida misturada nao e carregada", () => {
       ve_obs_entrada: "observação que desloca o leitor",
     }),
   ]);
-  assert.ok(mixed.holds.some((h) => h.code === "MEDICAO_MISTURADA"));
-  const procAddress = mixed.parties.flatMap((p) => p.contacts).find((c) => c.kind === "ADDRESS" && c.normalizedKey === addressKey("01001000", "5"));
+  assert.ok(!mixed.holds.some((h) => h.code === "MEDICAO_MISTURADA"));
+  const attorney = mixed.parties.find((party) => party.roles.some((role) => role.role === "ATTORNEY"));
+  assert.ok(attorney);
+  assert.equal(attorney.document.documentKey, CPF_VALID_2);
+  const procAddress = attorney.contacts.find((c) => c.kind === "ADDRESS" && c.normalizedKey === addressKey("01001000", "5"));
   assert.ok(procAddress);
   assert.equal(procAddress!.city, null);
   const clean = planLegacyEntryParties([

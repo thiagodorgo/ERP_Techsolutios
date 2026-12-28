@@ -335,11 +335,21 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       const plan = planFor(table, projectedRows.filter((row) => !isClosedEntry(table, row)), vehicleIndex);
       organization.plannedParties.push(...plan.parties);
       organization.suggestions = summarizePartyDeduplication(organization.plannedParties).suggestions;
-      const mappedBranchId = branchCode ? organizationMap[branchCode] ?? null : null;
+      const isZeroOrganization = branchCode === "0";
+      const mappedBranchId = branchCode && !isZeroOrganization ? organizationMap[branchCode] ?? null : null;
       const branchId = mappedBranchId ? await input.target.resolveBranchId(mappedBranchId) : null;
-      if (branchCode && branchId === null) {
-        classifyHold("ORPHAN_PARENT", "organizacao_sem_depara_aprovado");
-      }
+      const organizationIssueCode = "ORPHAN_PARENT" as const;
+      const persistedOrganizationReason = "organizacao_sem_depara_aprovado";
+      // O código zero e a ausência de de-para vão à conferência. Um de-para fornecido
+      // cuja filial não resolve mantém a recusa antes de abrir a partição.
+      const organizationReason = isZeroOrganization
+        ? "organizacao_codigo_zero"
+        : mappedBranchId ? persistedOrganizationReason : "organizacao_sem_depara_informado";
+      const organizationHold = branchCode && branchId === null ? {
+        issueCode: organizationIssueCode,
+        severity: classifyHold(organizationIssueCode, organizationReason),
+        reason: isZeroOrganization ? organizationReason : persistedOrganizationReason,
+      } : null;
       // Valide a ficha inteira antes da escrita. A coluna só compõe o texto exibido.
       const classifiedHolds = plan.holds.map((hold) => ({
         sourceTable: hold.sourceTable,
@@ -386,14 +396,20 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       }
       // `autoridades` e `motoristas` são arquivadas pelo M09: a linha excluída já tem destino, só não cria pessoa.
       for (const row of partitionRows) if (isLegacyRowDeleted(table, row)) mark(ledger, sourceKey(table, row), "historico");
-      for (const party of plan.parties) {
-        const persisted = await projectParty(txTarget, party, result, mode);
-        organization.partyIds.add(persisted.id);
-        if (persisted.created) organization.partiesCreated += 1;
-        else organization.partiesReused += 1;
-        const mergedByDocument = (party.document.documentKey !== null ? party.snapshots.length - 1 : 0) + (persisted.reusedBy === "document" ? 1 : 0);
-        organization.autoMerges += mergedByDocument;
-        for (const key of party.sourceKeys) mark(ledger, key, "trabalho");
+      if (organizationHold !== null) {
+        for (const row of partitionRows) {
+          await writeRowHold(ctx, { ...organizationHold, sourceTable: table, sourceKey: sourceKey(table, row) });
+        }
+      } else {
+        for (const party of plan.parties) {
+          const persisted = await projectParty(txTarget, party, result, mode);
+          organization.partyIds.add(persisted.id);
+          if (persisted.created) organization.partiesCreated += 1;
+          else organization.partiesReused += 1;
+          const mergedByDocument = (party.document.documentKey !== null ? party.snapshots.length - 1 : 0) + (persisted.reusedBy === "document" ? 1 : 0);
+          organization.autoMerges += mergedByDocument;
+          for (const key of party.sourceKeys) mark(ledger, key, "trabalho");
+        }
       }
       for (const hold of classifiedHolds) await writeRowHold(ctx, hold);
       // CA-46 — caso só contado no relatório por organização e motivo (comprador em branco que foi a

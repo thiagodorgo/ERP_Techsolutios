@@ -88,14 +88,13 @@ function recordingTarget(
   };
 }
 
-async function importEntryHolds(actions: string[], row: Record<string, unknown>, mapped = true) {
-  const target = recordingTarget(actions);
+async function importEntryHolds(actions: string[], row: Record<string, unknown>, target = recordingTarget(actions)) {
   const issues: Array<Parameters<M08ProjectionTargetTx["hold"]>[0]> = [];
   await applyLegacyM08People({
     sourceSystem: SOURCE_SYSTEM,
     importBatchId: "batch-classes",
     inventory: inventoryRows(),
-    sourceOrganizationMap: mapped ? { EMP1: "branch-1" } : {},
+    sourceOrganizationMap: { EMP1: "branch-1" },
     rows: { veiculos: [{ ...syntheticRow("veiculos", csvColumns("veiculos")), ve_empresa: "EMP1",
       ve_data_saida: "", ve_prop_nome: "", ve_prop_cpfcnpj: "52998224725", ve_pagador_nome: "", ve_prop_fone: "", ve_prop_email: "",
       ve_condutor_nome: "", ve_tem_procurador: "S", ve_proc_nome: "", ...row }] },
@@ -135,10 +134,27 @@ test("T-48 M08 recusa motivo sem classe antes do primeiro hold", async () => {
   assert.equal(actions.includes("hold"), false);
 });
 
-test("T-46 M08 recusa empresa sem depara antes do hold", async () => {
+test("T-46 M08 recusa de-para que aponta para filial inexistente antes de escrever", async () => {
   const actions: string[] = [];
-  await assert.rejects(importEntryHolds(actions, {}, false), { message: "legacy_issue_rejected" });
-  assert.equal(actions.includes("hold"), false);
+  const target: M08ProjectionTarget = {
+    ...recordingTarget(actions),
+    async resolveBranchId() { return null; },
+  };
+  await assert.rejects(importEntryHolds(actions, {}, target), { message: "legacy_issue_rejected" });
+  assert.deepEqual(actions, []);
+});
+
+test("T-46 M08 grava empresa zero para conferencia sem projetar pessoa", async () => {
+  const actions: string[] = [];
+  const issues = await importEntryHolds(actions, {
+    ve_empresa: 0, ve_prop_nome: "Proprietário Sintético", ve_tem_procurador: "N",
+  });
+  assert.deepEqual(issues.map(({ issueCode, severity, reason }) => [issueCode, severity, reason]), [
+    ["ORPHAN_PARENT", "review", "organizacao_codigo_zero"],
+  ]);
+  assert.ok(actions.includes("archive"));
+  assert.ok(actions.includes("checkpoint"));
+  assert.ok(!actions.includes("party"));
 });
 
 test("T-I1 dezenove tabelas geram contagens fixas", async () => {
