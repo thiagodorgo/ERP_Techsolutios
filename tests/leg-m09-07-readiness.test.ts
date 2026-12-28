@@ -21,7 +21,18 @@ function uniqueExact(actual: string[], wanted: string[]) {
 
 test("T-07A-01 censo M09 expande 61 linhas-fonte para 151 itens únicos", () => {
   const data = rows(); assert.equal(data.length, 61);
-  for (const row of data) { assert.ok(row[1] && row[2] && row[3] && row[4] && row[5]); assert.ok(["pendente", "comprovado"].includes(row[5]!)); }
+  for (const row of data) {
+    assert.ok(row[1] && row[2] && row[3] && row[4] && row[5]);
+    assert.ok(["pendente", "comprovado"].includes(row[5]!));
+    if (row[5] === "comprovado") {
+      for (const ref of row[3]!.split("|")) {
+        const match = /^(.*):(\d+)$/.exec(ref);
+        assert.ok(match, `${row[0]}: evidência precisa de arquivo:linha`);
+        const line = Number(match[2]);
+        assert.ok(line > 0 && line <= read(match[1]!).length, `${row[0]}: linha de evidência inválida`);
+      }
+    }
+  }
   const inventory = read("docs/migracao-legado/inventario-esquema-m09.csv").slice(1).map((l) => l.split(";")[0]!);
   assert.equal(inventory.length, 92); uniqueExact(inventory, inventory);
   const markers = data.filter((r) => r[0]!.endsWith(".*")).map((r) => r[0]!);
