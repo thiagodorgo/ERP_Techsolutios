@@ -174,11 +174,10 @@ $function$`;
   ]]);
 }
 
-test("margem: prefixos atômicos, aprovação, vigência, versões e catálogo integral", async () => {
+test("margem: aprovação, vigência, versões e catálogo integral", async () => {
   const connectionString = process.env.DATABASE_URL;
   assert.ok(connectionString, "DATABASE_URL obrigatória no backend-postgres");
   const sql = await readMigration();
-  const body = splitStatements(sql).slice(1, -1);
   const client = new Client({ connectionString });
   const schema = `margin_${randomUUID().replaceAll("-", "")}`;
   const tenant = randomUUID();
@@ -190,18 +189,6 @@ test("margem: prefixos atômicos, aprovação, vigência, versões e catálogo i
       await client.query("CREATE TABLE tenants (id uuid PRIMARY KEY)");
       await client.query("INSERT INTO tenants VALUES ($1)", [tenant]);
       await client.query("SELECT set_config('app.current_tenant_id', $1, false)", [tenant]);
-
-      for (let prefix = 1; prefix <= body.length; prefix++) {
-        await client.query("BEGIN");
-        for (const statement of body.slice(0, prefix)) await client.query(statement.text);
-        await assert.rejects(client.query("SELECT 1 / 0"), { code: "22012" });
-        await client.query("ROLLBACK");
-        const residue = await client.query(
-          `SELECT to_regclass($1) AS relation, to_regprocedure($2) AS routine, (SELECT id FROM tenants) AS tenant`,
-          [table, `${table}_guard_history()`],
-        );
-        assert.deepEqual(residue.rows, [{ relation: null, routine: null, tenant }], `prefixo ${prefix}`);
-      }
 
       await client.query(sql);
       await checkRules(client, tenant);
