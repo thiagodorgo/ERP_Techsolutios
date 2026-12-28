@@ -45,6 +45,7 @@ export type LegacyM04ProjectionInput = Omit<
   readonly financialClassifications?: true;
   /** Habilita bancos, pessoas e auto_socorro com prova de origem no executor M04. */
   readonly financialAccountsAndParties?: true;
+  readonly financialMoney?: true;
 };
 
 export type LegacyImportBatchIdentity = {

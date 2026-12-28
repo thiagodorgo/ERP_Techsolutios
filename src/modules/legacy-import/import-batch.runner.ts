@@ -211,6 +211,13 @@ export class LegacyImportBatchRunner {
       }
       input = { ...input, actorUserId: actor.userId };
     }
+    if (input.m04Projection?.financialMoney) {
+      if (!actor?.userId || !actor.permissions.includes("platform:legacy-import:run")
+        || !actor.roles.some((role) => role === "platform_admin" || role === "super_admin")) {
+        throw new Error("legacy_m04_financial_operator_required");
+      }
+      input = { ...input, actorUserId: actor.userId };
+    }
     const existing = input.existingBatchId ? await this.requireBatch(input.tenantId, input.existingBatchId) : undefined;
     if (existing && input.m08People && existing.operator_id !== actor?.userId) {
       throw new Error("legacy_m08_batch_actor_mismatch");
