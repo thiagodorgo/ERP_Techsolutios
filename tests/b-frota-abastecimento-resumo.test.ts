@@ -60,10 +60,10 @@ async function readSummary(response: Response): Promise<FuelLogSummary> {
   return body.data;
 }
 
-const onAccount = { totalValueCents: 205080, liters: 410, averagePricePerLiter: 2050.8 / 410 };
-const fleetCard = { totalValueCents: 738040, liters: 1230, averagePricePerLiter: 7380.4 / 1230 };
-const legacy = { totalValueCents: 400440, liters: 805, averagePricePerLiter: 4004.4 / 805 };
-const july = { totalValueCents: 943120, liters: 1640, averagePricePerLiter: 9431.2 / 1640 };
+const onAccount = { totalValueCents: 205080, liters: 410, averagePricePerLiter: 5 };
+const fleetCard = { totalValueCents: 738040, liters: 1230, averagePricePerLiter: 6 };
+const legacy = { totalValueCents: 400440, liters: 805, averagePricePerLiter: 4.97 };
+const july = { totalValueCents: 943120, liters: 1640, averagePricePerLiter: 5.75 };
 
 test("[FI-10] resumo soma os 120 abastecimentos fora da página e das páginas vazias", async () => {
   const tenantId = randomUUID();
@@ -79,8 +79,7 @@ test("[FI-10] resumo soma os 120 abastecimentos fora da página e das páginas v
     const summary = await readSummary(await get("/summary?limit=20"));
     assert.equal(summary.totalValueCents, 1343560);
     assert.equal(summary.liters, 2445);
-    assert.ok(summary.averagePricePerLiter !== null);
-    assert.ok(Math.abs(summary.averagePricePerLiter - 13435.6 / 2445) < 1e-12);
+    assert.equal(summary.averagePricePerLiter, 5.5);
     assert.deepEqual(summary.byMonth, [
       { month: "2026-07", ...july },
       { month: "2026-08", ...legacy },
@@ -116,6 +115,40 @@ test("[FI-10] resumo soma os 120 abastecimentos fora da página e das páginas v
       totalValueCents: 0, liters: 0, averagePricePerLiter: null,
       byMonth: [], byVehicle: [], byStation: [], byPaymentMode: [],
     });
+  });
+});
+
+function fractionalCentLog(tenantId: string) {
+  return {
+    tenantId,
+    vehicleId: vehicleA,
+    fueledAt: new Date("2026-08-01T03:00:00Z"),
+    fuelType: "diesel",
+    odometer: 1000,
+    stationType: "external",
+    station: "Posto Fracionado",
+    paymentMode: "fleet_card",
+    liters: 0.1,
+    totalValue: 10.004,
+  } satisfies CreateFuelLogInput;
+}
+
+const fractionalCentTotals = { totalValueCents: 1000, liters: 0.1, averagePricePerLiter: 100.04 };
+const fractionalCentSummary: FuelLogSummary = {
+  ...fractionalCentTotals,
+  byMonth: [{ month: "2026-08", ...fractionalCentTotals }],
+  byVehicle: [{ vehicleId: vehicleA, ...fractionalCentTotals }],
+  byStation: [{ station: "Posto Fracionado", ...fractionalCentTotals }],
+  byPaymentMode: [{ paymentMode: "fleet_card", ...fractionalCentTotals }],
+};
+
+test("[FI-10 G-1] preço médio usa o valor exato antes do arredondamento", async () => {
+  const tenantId = randomUUID();
+  const repo = new InMemoryFuelLogRepository();
+  await repo.create(fractionalCentLog(tenantId));
+
+  await withFuelApi(new FuelLogService(repo), tenantId, async (get) => {
+    assert.deepEqual(await readSummary(await get("/summary")), fractionalCentSummary);
   });
 });
 
@@ -182,6 +215,14 @@ if (process.env.GITHUB_ACTIONS === "true") {
         ]) {
           assert.deepEqual(await prismaService.summary(actor, query), await memoryService.summary(actor, query));
         }
+
+        const row = fractionalCentLog(tenantId);
+        await memoryRepo.create(row);
+        await prismaRepo.create(row);
+        const query = { search: row.station };
+        const memorySummary = await memoryService.summary(actor, query);
+        assert.deepEqual(memorySummary, fractionalCentSummary);
+        assert.deepEqual(await prismaService.summary(actor, query), memorySummary);
       } finally {
         await withTenantRls(db, tenantId, async (tx) => {
           await tx.fuelLog.deleteMany({ where: { tenant_id: tenantId } });

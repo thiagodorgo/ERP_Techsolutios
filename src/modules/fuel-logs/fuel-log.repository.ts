@@ -187,11 +187,12 @@ function addGroup<K>(groups: Map<K, Amounts>, key: K, cents: Prisma.Decimal, lit
 }
 
 function toTotals(total: Amounts): FuelLogTotals {
-  const cents = total.cents.toDecimalPlaces(0);
   return {
-    totalValueCents: cents.toNumber(),
+    totalValueCents: total.cents.toDecimalPlaces(0).toNumber(),
     liters: total.liters.toNumber(),
-    averagePricePerLiter: total.liters.isZero() ? null : cents.div(100).div(total.liters).toNumber(),
+    averagePricePerLiter: total.liters.isZero()
+      ? null
+      : total.cents.div(100).div(total.liters).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toNumber(),
   };
 }
 
