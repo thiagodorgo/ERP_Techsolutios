@@ -972,7 +972,8 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       const processes = await Promise.all(processesByYard.flatMap(({ yard, processes }) => processes.map(async ({ id }) => {
         const [ledger, release, events] = await Promise.all([
           charges.listCharges({ tenantId, processId: id }),
-          list ? undefined : releases.findLatestReleaseByProcess(tenantId, id),
+          releases.findLatestReleaseByProcess(tenantId, id),
+          impound.listEvents(tenantId, id),
         ]);
         const rows = ledger.map(toFiscalLedgerCharge);
         const classifications = await classify(yard, rows);
@@ -993,7 +994,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
           processId: id,
           yardId: yard.id,
           releasedAt: release?.status === "COMPLETED" ? release.releasedAt ?? null : null,
-          charges: rows.map((charge, index) => ({ charge, isCte: classifications[index]!.isCte })),
+          charges: rows.map((charge, index) => ({ charge, isCte: classifications[index]!.isCte })).filter(({ charge }) => documented.has(charge.id) || pending.some((line) => line.chargeId === charge.id)),
           documents: (documentsByProcess.get(id) ?? []).map((document) => ({
             id: document.id, chargeId: document.chargeId, status: document.status, dispatchState: document.dispatchState,
             createdAt: document.createdAt, issuedAt: document.issuedAt ?? null, archivedAt: document.archivedAt ?? null,

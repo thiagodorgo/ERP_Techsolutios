@@ -1065,7 +1065,9 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           processId: process.id,
           yardId: yard.id,
           releasedAt: release?.status === "COMPLETED" ? release.released_at : null,
-          charges: charges.map((charge, index) => ({ charge, isCte: classifications[index]!.isCte })),
+          charges: charges.map((charge, index) => ({ charge, isCte: classifications[index]!.isCte }))
+            .filter(({ charge }) => pending.some((line) => line.processId === process.id && line.chargeId === charge.id)
+              || documentsByProcess.get(process.id)?.some((doc) => doc.chargeId === charge.id)),
           documents: documentsByProcess.get(process.id) ?? [],
         };
       }));

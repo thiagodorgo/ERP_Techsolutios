@@ -175,6 +175,7 @@ export function buildNfseSummary(source: NfseSummarySource, now: Date) {
   let monthReleases = 0;
   let monthReleasesWithNote = 0;
 
+  const pendingCharges = new Set(source.pending.map(({ processId, chargeId }) => `${processId}:${chargeId}`));
   for (const process of source.processes) {
     const { processId, yardId, releasedAt, documents } = process;
     const documentsByCharge = new Map<string, NfseSummaryDocument[]>();
@@ -186,6 +187,7 @@ export function buildNfseSummary(source: NfseSummarySource, now: Date) {
     const currentLines: NfseKpiProcess["lines"][number][] = [];
     const historicalLines: (typeof history)[number]["lines"][number][] = [];
     for (const { charge, isCte, input, document: selected } of currentNfseProcessLines(process, now)) {
+      if (!documentsByCharge.has(charge.id) && !pendingCharges.has(`${processId}:${charge.id}`)) continue;
       currentLines.push({ ...input, confirmedAt: selected?.confirmedAt ?? null });
       const attempts = documentsByCharge.get(charge.id) ?? [];
       historicalLines.push({
