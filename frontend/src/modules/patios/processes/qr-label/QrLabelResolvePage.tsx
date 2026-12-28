@@ -55,10 +55,12 @@ export function QrLabelResolvePage() {
   }
   if (state === "unavailable") {
     return (
-      <Alert title="Não foi possível localizar o processo" tone="danger">
-        <p>Confira a conexão e tente de novo.</p>
+      <div>
+        <Alert title="Não foi possível localizar o processo" tone="danger">
+          Confira a conexão e tente de novo.
+        </Alert>
         <Button type="button" onClick={() => setAttempt((previous) => previous + 1)}>Tentar de novo</Button>
-      </Alert>
+      </div>
     );
   }
   return <p role="status" aria-busy="true">Localizando processo…</p>;

@@ -4,9 +4,9 @@ import test, { type TestContext } from "node:test";
 import { elements, installMiniDom, propsOf, serialize } from "./helpers/mini-dom";
 
 const browser = installMiniDom();
-const { act, useLayoutEffect } = await import("react");
+const { default: React, act, useLayoutEffect } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, useLocation, useNavigate } = await import("react-router-dom");
+const { MemoryRouter, useLocation, useNavigate, useNavigationType } = await import("react-router-dom");
 const { App } = await import("../src/App");
 
 const qrPath = "/patios/processos/qr/etiqueta-opaca";
@@ -62,15 +62,18 @@ async function mountApp(t: TestContext, permissions = readPermission) {
   const container = browser.doc.body.appendChild(browser.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   const locations: string[] = [];
+  const navigationTypes: string[] = [];
   let navigate: ReturnType<typeof useNavigate>;
   function ObserveLocation() {
     const { pathname } = useLocation();
     const routerNavigate = useNavigate();
+    const navigationType = useNavigationType();
     useLayoutEffect(() => {
       navigate = routerNavigate;
       browser.win.location.pathname = pathname;
       locations.push(pathname);
-    }, [pathname, routerNavigate]);
+      navigationTypes.push(navigationType);
+    }, [navigationType, pathname, routerNavigate]);
     return null;
   }
 
@@ -82,7 +85,7 @@ async function mountApp(t: TestContext, permissions = readPermission) {
   });
   await act(async () => {
     root.render(
-      <MemoryRouter initialEntries={["/patios/processos/qr/etiqueta-opaca"]}>
+      <MemoryRouter initialEntries={["/patios/processos/qr/etiqueta-opaca"]} useTransitions={false}>
         <ObserveLocation />
         <App />
       </MemoryRouter>,
@@ -90,7 +93,7 @@ async function mountApp(t: TestContext, permissions = readPermission) {
   });
 
   return {
-    requests, locations, container,
+    requests, locations, navigationTypes, container,
     changeCode: () => act(() => navigate(nextQrPath)),
     changeContext: () => act(() => {
       const newValue = storageFor("org-b");
@@ -101,7 +104,7 @@ async function mountApp(t: TestContext, permissions = readPermission) {
 }
 
 test("T-06 · resolve pela URL literal com sessão e abre o dossiê após retentar a conexão", async (t) => {
-  const { requests, locations, container } = await mountApp(t);
+  const { requests, locations, navigationTypes, container } = await mountApp(t);
   assert.deepEqual(requests.map(({ path }) => path), ["/api/v1/impound-qr/etiqueta-opaca"]);
   assert.equal(requests[0].method, "GET");
   assert.equal(requests[0].headers.get("authorization"), "Bearer sessao-de-teste");
@@ -118,8 +121,12 @@ test("T-06 · resolve pela URL literal com sessão e abre o dossiê após retent
   assert.equal(requests[1].path, requests[0].path);
   assert.match(container.textContent, /Localizando processo/);
 
-  await act(() => requests[1].respond(json({ data: { processId } })));
+  await act(async () => {
+    requests[1].respond(json({ data: { processId } }));
+    await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
+  });
   assert.equal(locations.at(-1), `/patios/processos/${processId}`);
+  assert.equal(navigationTypes.at(-1), "REPLACE");
   assert.doesNotMatch(JSON.stringify([...browser.storage]), /etiqueta-opaca/);
 });
 
