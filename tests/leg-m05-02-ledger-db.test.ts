@@ -59,16 +59,17 @@ async function seedBase() {
     },
   });
   const process = await createProcess();
-  const intent = await admin.impoundPaymentIntent.create({
+  const createIntent = (processId: string) => admin.impoundPaymentIntent.create({
     data: {
-      tenant_id: tenantId, process_id: process.id, amount: "100.00", methods: ["pix"],
+      tenant_id: tenantId, process_id: processId, amount: "100.00", methods: ["pix"],
       payer_name: "Pagador sintético", payer_document: "00000000000", provider: "asaas",
       payment_connection_id: randomUUID(), expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
     },
   });
+  const intent = await createIntent(process.id);
   return {
     tenantId, yardId, actorId, chargeId: randomUUID(), intentId: intent.id, processId: process.id,
-    createProcess,
+    createProcess, createIntent,
   };
 }
 
@@ -273,9 +274,29 @@ test("T-18 · pátio obrigatório só em YARD e os leitores do pátio só retorn
 test("T-23-db · FK composta rejeita intenção de outro processo da mesma organização", async () => {
   const base = await seedBase();
   const anotherProcess = await base.createProcess("ABC1D24");
+  await base.createIntent(anotherProcess.id);
+
+  const constraints = await admin.$queryRaw<Array<{ name: string; definition: string }>>`
+    SELECT conname AS name, pg_get_constraintdef(oid) AS definition
+    FROM pg_constraint
+    WHERE (conrelid = 'public.impound_payment_intents'::regclass AND conname = 'impound_payment_intents_tenant_id_process_key')
+       OR (conrelid = 'public.payout_charges'::regclass AND conname = 'payout_charges_intent_process_fkey')
+    ORDER BY conname
+  `;
+  assert.deepEqual(constraints.map(({ name, definition }) => ({ name, definition: definition.replace(/\s+/g, " ").trim() })), [
+    {
+      name: "impound_payment_intents_tenant_id_process_key",
+      definition: "UNIQUE (tenant_id, id, process_id)",
+    },
+    {
+      name: "payout_charges_intent_process_fkey",
+      definition: "FOREIGN KEY (tenant_id, intent_id, process_id) REFERENCES impound_payment_intents(tenant_id, id, process_id) ON DELETE RESTRICT",
+    },
+  ]);
   await assert.rejects(asTenant(base.tenantId, (tx) =>
     createCharge(tx, { ...base, processId: anotherProcess.id }),
   ), /payout_charges_intent_process_fkey/);
+  assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
 });
 
 test("T-33-db · uma RULE e duas reservas distintas fecham no COMMIT, sem duplicata nem destino em comum", async () => {
@@ -367,12 +388,16 @@ test("G1 · perfil com todos os valores em reserva confere cada sócio até o ce
   assert.equal(await admin.payoutHold.count({ where: partKey(base) }), 3);
 });
 
-async function expectBeneficiaryRejection(base: Base, write: (tx: Prisma.TransactionClient) => Promise<void>) {
+async function expectCommitRejection(
+  base: Base,
+  write: (tx: Prisma.TransactionClient) => Promise<void>,
+  expectedError = /payout_charge_beneficiary_unbalanced/,
+) {
   let reachedCommit = false;
   await assert.rejects(asTenant(base.tenantId, async (tx) => {
     await write(tx);
     reachedCommit = true;
-  }), /payout_charge_beneficiary_unbalanced/);
+  }), expectedError);
   assert.equal(reachedCommit, true);
   assert.equal(await admin.payoutCharge.count({ where: { id: base.chargeId } }), 0);
 }
@@ -391,7 +416,7 @@ for (const yardActive of [true, false]) {
         amount: 93, remaining_amount: 93,
       } });
     };
-    await expectBeneficiaryRejection(base, reserve(other.id));
+    await expectCommitRejection(base, reserve(other.id));
     await asTenant(base.tenantId, reserve(due.id));
   });
 }
@@ -429,31 +454,36 @@ for (const path of ["RULE", "PENDING_ACCOUNT", "YARD_INACTIVE"] as const) {
         } });
       }
     };
-    await expectBeneficiaryRejection(base, write(other.id));
+    await expectCommitRejection(base, write(other.id));
     await asTenant(base.tenantId, write(due.id));
   });
 }
 
-test("G1 · perfil misto recusa RULE ou reserva de recebedor fora do perfil", async () => {
+test("G1 · perfil misto valida os destinos no COMMIT e o saldo de cada sócio", async () => {
   const base = await seedBase();
   const { profile, rule, shares: [partnerA, partnerB, partnerC] } = await seedProfile(base);
   const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
   const other = await admin.payoutRecipient.create({ data: recipientData(base, "YARD", base.yardId, "Outro") });
-  const write = (ruleRecipientId: string, heldRecipientId: string) => async (tx: Prisma.TransactionClient) => {
+  const write = (
+    ruleRecipientId: string,
+    heldRecipientId: string,
+    holdAmounts: readonly [number, number] = [27.90, 18.60],
+  ) => async (tx: Prisma.TransactionClient) => {
     await createCharge(tx, base, { profile_id: profile.id, rule_id: rule.id });
     await tx.payoutAllocation.createMany({ data: [
       residual(base, org.id, 7),
       { ...partKey(base), kind: "RULE", recipient_id: ruleRecipientId, amount: 46.50, rate: 50,
         rule_id: rule.id, rule_version: rule.version, profile_id: profile.id, profile_version: profile.version },
     ] });
-    const held = [[heldRecipientId, 27.90], [partnerC.recipient_id, 18.60]] as const;
-    await tx.payoutHold.createMany({ data: held.map(([recipientId, amount]) => ({
+    const heldRecipients = [heldRecipientId, partnerC.recipient_id] as const;
+    await tx.payoutHold.createMany({ data: heldRecipients.map((recipientId, index) => ({
       ...partKey(base), due_recipient_id: recipientId, reason: "PENDING_ACCOUNT",
-      amount, remaining_amount: amount,
+      amount: holdAmounts[index]!, remaining_amount: holdAmounts[index]!,
     })) });
   };
-  await expectBeneficiaryRejection(base, write(other.id, partnerB.recipient_id));
-  await expectBeneficiaryRejection(base, write(partnerA.recipient_id, other.id));
+  await expectCommitRejection(base, write(other.id, partnerB.recipient_id));
+  await expectCommitRejection(base, write(partnerA.recipient_id, other.id), /payout_rule_hold_incoherent/);
+  await expectCommitRejection(base, write(partnerA.recipient_id, partnerB.recipient_id, [27.89, 18.61]));
   await asTenant(base.tenantId, write(partnerA.recipient_id, partnerB.recipient_id));
 });
 
