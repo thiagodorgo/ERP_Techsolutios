@@ -1,3 +1,5 @@
+import { createHmac, hkdfSync } from "node:crypto";
+
 import { openSecret, sealSecret, type SealedSecret, type VaultKey } from "../subscription-billing/vault/vault.crypto.js";
 
 export type ProviderCredentialScope = {
@@ -27,4 +29,37 @@ export function sealProviderCredential(plaintext: string, key: VaultKey, scope: 
 
 export function openProviderCredential(sealed: SealedSecret, key: VaultKey, scope: ProviderCredentialScope) {
   return openSecret(sealed, key, aad(scope));
+}
+
+export type PendingProviderValueScope = {
+  readonly tenantId: string;
+  readonly requestId: string;
+  readonly connectionId: string;
+  readonly credentialKind: "api_token" | "webhook_secret";
+};
+
+function pendingAad(scope: PendingProviderValueScope): string {
+  return `pchg:${scope.tenantId}:${scope.requestId}:${scope.connectionId}:${scope.credentialKind}`;
+}
+
+export function sealPendingProviderValue(plaintext: string, key: VaultKey, scope: PendingProviderValueScope): SealedSecret {
+  return sealSecret(plaintext, key, pendingAad(scope));
+}
+
+export function openPendingProviderValue(sealed: SealedSecret, key: VaultKey, scope: PendingProviderValueScope) {
+  return openSecret(sealed, key, pendingAad(scope));
+}
+
+export type PendingValueBinding = {
+  readonly tenantId: string;
+  readonly proposedBy: string;
+  readonly clientActionId: string;
+  readonly connectionId: string;
+  readonly credentialKind: "api_token" | "webhook_secret";
+};
+
+export function pendingValueMac(key: VaultKey, binding: PendingValueBinding, plaintext: string): Buffer {
+  const macKey = Buffer.from(hkdfSync("sha256", key.key, "", "erp-provider-change-value-mac-v1", 32)); // pendingValueMac
+  const frame = JSON.stringify([binding.tenantId, binding.proposedBy, binding.clientActionId, binding.connectionId, binding.credentialKind, plaintext]);
+  return createHmac("sha256", macKey).update(frame, "utf8").digest(); // pendingValueMac
 }
