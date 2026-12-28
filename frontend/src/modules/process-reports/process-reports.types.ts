@@ -35,7 +35,11 @@ export type ProcessMovementsReport = {
   readonly totalVehicles: number;
 };
 
+/** Total de cada delegacia no recorte, contado no servidor. `id: null` = remoção sem delegacia informada. */
+export type RemovalAuthorityTotal = { readonly id: string | null; readonly label: string; readonly total: number };
+
 export type RemovalsReport = {
+  readonly byAuthority?: readonly RemovalAuthorityTotal[];
   readonly items: readonly ProcessReportRow[];
   readonly pagination: ProcessReportPagination;
   readonly totalVehicles: number;
@@ -52,11 +56,15 @@ export type RemovalFilters = Omit<ProcessMovementFilters, "group" | "status" | "
 
 /** Listas do servidor para os filtros, já no alcance de quem consulta. */
 export type ReportScopeChoice = { readonly id: string; readonly label: string };
-export type ReportScopes = { readonly branches: readonly ReportScopeChoice[]; readonly yards: readonly ReportScopeChoice[]; readonly authorities: readonly ReportScopeChoice[] };
+export type ReportScopes = { readonly branches: readonly ReportScopeChoice[]; readonly yards: readonly ReportScopeChoice[]; readonly authorities: readonly ReportScopeChoice[];
+  readonly uops: readonly ReportScopeChoice[]; readonly vehicleTypes: readonly ReportScopeChoice[]; readonly origins: readonly ReportScopeChoice[];
+  /** `false` = o servidor conta só os pátios liberados para a pessoa; `null` = ele não disse. */
+  readonly organizationWide: boolean | null;
+};
 /** Setor e pátio não vão juntos: o servidor recusa os dois na mesma consulta. */
-export type RemovalScope = { readonly branchId: string | null; readonly yardId: string | null; readonly profileId: string | null };
-/** Total do servidor de cada delegacia; `null` = o servidor não respondeu. */
-export type AuthorityCount = ReportScopeChoice & { readonly total: number | null };
+export type RemovalScope = { readonly branchId: string | null; readonly yardId: string | null; readonly profileId: string | null; readonly uopId: string | null; readonly vehicleTypeId: string | null; readonly origin: string | null };
+/** Comparação entre as delegacias: as barras que filtram e, à parte, o que não tem delegacia para filtrar. */
+export type AuthorityComparison = { readonly items: readonly (ReportScopeChoice & { readonly total: number | null })[]; readonly unassigned: number };
 
 /** Período do relatório: atalho do cabeçalho (referência A) ou intervalo escolhido no Filtrar. Dias civis `YYYY-MM-DD`. */
 export type PeriodPreset = "30d" | "7d" | "month" | "lastMonth" | "custom";

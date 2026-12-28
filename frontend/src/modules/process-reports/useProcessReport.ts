@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError } from "../../services/api/client";
 import { downloadExport, fetchAllProcessMovements, fetchAllRemovals, fetchProcessMovements, fetchRemovals, fetchScopes, saveReportFile } from "./process-reports.service";
-import type { AuthorityCount, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, ProcessReportStatus, RemovalFilters, RemovalsReport, ReportActionState, ReportScopeChoice, ReportScopes } from "./process-reports.types";
+import type { AuthorityComparison, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, ProcessReportStatus, RemovalAuthorityTotal, RemovalFilters, RemovalsReport, ReportActionState, ReportScopes } from "./process-reports.types";
 
 export function useProcessMovements(filters: ProcessMovementFilters) {
   return useReport<ProcessMovementsReport>(() => fetchProcessMovements(filters), filters);
 }
 
 export function useRemovals(filters: RemovalFilters) {
-  return useReport<RemovalsReport>(() => fetchRemovals(filters), filters);
+  return useReport<RemovalsAnswer>(async () => ({ ...(await fetchRemovals(filters)), request: filters }), filters);
 }
+
+/** A resposta da lista com o pedido que a gerou: os totais dela só valem para aquele recorte. */
+export type RemovalsAnswer = RemovalsReport & { readonly request: RemovalFilters };
 
 /** As listas de setor, pátio e delegacia. Quem não pode ler as listas (`enabled` falso ou 403) fica sem esses filtros. */
 export function useReportScopes(enabled: boolean) {
@@ -32,24 +35,43 @@ export function useReportScopes(enabled: boolean) {
   return { scopes, failed, refresh };
 }
 
-/** Quantas delegacias o gráfico compara: o servidor só devolve o total de uma por vez, então cada barra é uma consulta. */
+/** Quantas delegacias o gráfico compara, das maiores para as menores. */
 export const AUTHORITY_CHART_LIMIT = 8;
 
-/** Total de cada delegacia, contado no servidor com os MESMOS filtros da lista (menos a própria delegacia). */
-export function useRemovalsByAuthority(filters: Omit<RemovalFilters, "limit" | "offset" | "profileId">, authorities: readonly ReportScopeChoice[] | undefined): readonly AuthorityCount[] | null {
-  const [counts, setCounts] = useState<readonly AuthorityCount[] | null>(null);
+/**
+ * Total de cada delegacia, contado no servidor com os MESMOS filtros da lista (menos a própria delegacia). Sem delegacia
+ * escolhida, a resposta da lista já traz os totais; com uma escolhida, a comparação vem de uma consulta só.
+ */
+export function useRemovalsByAuthority(slice: RemovalSlice, profileId: string | null, answer: RemovalsAnswer | null, scopes: ReportScopes | null): AuthorityComparison | null {
+  const key = JSON.stringify(slice);
+  const [known, setKnown] = useState<{ readonly key: string; readonly groups: readonly RemovalAuthorityTotal[] | null } | null>(null);
   useEffect(() => {
+    if (answer && !answer.request.profileId) setKnown({ key: sliceKey(answer.request), groups: answer.byAuthority ?? null });
+  }, [answer]);
+  const missing = profileId !== null && known?.key !== key;
+  useEffect(() => {
+    if (!missing) return undefined;
     let active = true;
-    setCounts(null);
-    if (!authorities || authorities.length === 0) return undefined;
-    void Promise.all(authorities.slice(0, AUTHORITY_CHART_LIMIT).map(async (item): Promise<AuthorityCount> => {
-      try { return { ...item, total: (await fetchRemovals({ ...filters, profileId: item.id, limit: 1, offset: 0 })).totalVehicles }; }
-      catch { return { ...item, total: null }; }
-    })).then((next) => { if (active) setCounts(next); });
+    const request = JSON.parse(key) as RemovalSlice;
+    void fetchRemovals({ ...request, limit: 1, offset: 0 }).then((next) => next.byAuthority ?? null, () => null)
+      .then((groups) => { if (active) setKnown({ key, groups }); });
     return () => { active = false; };
-  }, [authorities, filters]);
-  return counts;
+  }, [key, missing]);
+  return useMemo(() => {
+    if (known?.key !== key) return null;
+    const { groups } = known;
+    const counted = (groups ?? []).flatMap((group) => (group.id === null ? [] : [{ id: group.id, label: group.label, total: group.total }]));
+    // Delegacia sem remoção no recorte vale 0; se o servidor não contou, o total dela não se sabe.
+    const others = (scopes?.authorities ?? []).filter((item) => !counted.some((group) => group.id === item.id)).map((item) => ({ ...item, total: groups ? 0 : null }));
+    const items = [...counted, ...others];
+    const unassigned = (groups ?? []).reduce((sum, group) => sum + (group.id === null ? group.total : 0), 0);
+    return items.length === 0 && unassigned === 0 ? null : { items, unassigned };
+  }, [key, known, scopes]);
 }
+
+/** O recorte sem a delegacia e sem a página. */
+export type RemovalSlice = Omit<RemovalFilters, "limit" | "offset" | "profileId">;
+function sliceKey({ limit: _limit, offset: _offset, profileId: _profileId, ...slice }: RemovalFilters): string { return JSON.stringify(slice); }
 
 // Dados desatualizados (§7) = há uma lista na tela e a última atualização falhou. Resposta descartada por uma busca mais
 // nova NÃO é desatualização (a mais nova vai chegar), e erro ou acesso não permitido nunca vêm com a faixa (achado S2).

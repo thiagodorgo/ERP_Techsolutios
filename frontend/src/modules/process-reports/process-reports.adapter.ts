@@ -1,4 +1,4 @@
-import type { ProcessMovementsReport, ProcessReportPagination, ProcessReportRow, RemovalsReport, ReportScopeChoice, ReportScopes, VehicleTypeSummary } from "./process-reports.types";
+import type { ProcessMovementsReport, ProcessReportPagination, ProcessReportRow, RemovalAuthorityTotal, RemovalsReport, ReportScopeChoice, ReportScopes, VehicleTypeSummary } from "./process-reports.types";
 
 type UnknownRecord = Record<string, unknown>;
 const record = (value: unknown): UnknownRecord | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as UnknownRecord : null;
@@ -21,14 +21,26 @@ export function adaptProcessMovements(input: unknown): ProcessMovementsReport {
 export function adaptRemovals(input: unknown): RemovalsReport {
   const raw = unwrap(input);
   if (!Array.isArray(raw.items)) throw new Error("Relatório de remoções inválido.");
-  return { items: raw.items.map(adaptRow).filter((item): item is ProcessReportRow => item !== null), pagination: adaptPagination(raw.pagination), totalVehicles: requiredNumber(raw.totalVehicles) };
+  return { items: raw.items.map(adaptRow).filter((item): item is ProcessReportRow => item !== null), pagination: adaptPagination(raw.pagination), totalVehicles: requiredNumber(raw.totalVehicles), ...(Array.isArray(raw.byAuthority) ? { byAuthority: raw.byAuthority.map(adaptAuthorityTotal) } : {}) };
+}
+
+function adaptAuthorityTotal(value: unknown): RemovalAuthorityTotal {
+  const raw = record(value);
+  if (!raw || typeof raw.label !== "string") throw new Error("Totais por delegacia inválidos.");
+  return { id: text(raw.id), label: raw.label, total: requiredNumber(raw.total) };
 }
 
 export function adaptScopes(input: unknown): ReportScopes {
   const raw = unwrap(input);
-  if (!Array.isArray(raw.branches) || !Array.isArray(raw.yards) || !Array.isArray(raw.authorities)) throw new Error("Listas de filtro inválidas.");
-  return { branches: raw.branches.flatMap(adaptChoice), yards: raw.yards.flatMap(adaptChoice), authorities: raw.authorities.flatMap(adaptChoice) };
+  // Quem só tem o relatório de remoções recebe só UOP, tipo de veículo e origem; os outros filtros dele não aparecem.
+  if (![raw.branches, raw.yards, raw.authorities].every(Array.isArray) && ![raw.uops, raw.vehicleTypes, raw.origins].every(Array.isArray)) throw new Error("Listas de filtro inválidas.");
+  return { branches: adaptChoices(raw.branches), yards: adaptChoices(raw.yards), authorities: adaptChoices(raw.authorities),
+    uops: adaptChoices(raw.uops), vehicleTypes: adaptChoices(raw.vehicleTypes), origins: adaptChoices(raw.origins), organizationWide: typeof raw.organizationWide === "boolean" ? raw.organizationWide : null,
+  };
 }
+
+/** Lista que o servidor não manda fica vazia, e o filtro dela não aparece. */
+function adaptChoices(value: unknown): ReportScopeChoice[] { return Array.isArray(value) ? value.flatMap(adaptChoice) : []; }
 
 function adaptChoice(value: unknown): ReportScopeChoice[] {
   const raw = record(value);
