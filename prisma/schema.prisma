@@ -7,6 +7,7 @@ datasource db {
 }
 
 model Tenant {
+  payout_obligation_receipts PayoutObligationReceipt[]
   reception_document_confirmations ReceptionDocumentConfirmation[]
   financial_title_classification_actions FinancialTitleClassificationAction[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
@@ -4944,6 +4945,7 @@ model MobileEvidence {
 // `capacity_hint` é advisory — a capacidade REAL é COUNT(spots). Enums validados na APP (sem CHECK de enum
 // no banco). tenant_id 1º em todo índice; RLS ENABLE+FORCE+policy na migração.
 model Yard {
+  payout_obligation_receipts PayoutObligationReceipt[]
   provider_assignments YardProviderAssignment[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   fiscal_charge_service_links FiscalChargeServiceLink[]
@@ -5227,6 +5229,47 @@ model PlatformPayoutShareRate {
   @@unique([tenant_id, id], map: "platform_payout_share_rates_tenant_id_id_key")
   @@index([tenant_id, status, effective_from], map: "platform_payout_share_rates_tenant_status_effective_idx")
   @@map("platform_payout_share_rates")
+}
+
+model PayoutObligationReceipt {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String   @db.Uuid
+  yard_id           String   @db.Uuid
+  process_id        String   @db.Uuid
+  obligation_key    String
+  channel           String
+  payment_ref       String
+  kind              String
+  payout            String
+  expected_cents    BigInt
+  accumulated_cents BigInt
+  currency          String
+  confirmed_at      String
+  evidence_ref      String
+  recipient_credits Json
+  created_at        DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant      Tenant                      @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "payout_receipt_tenant_fk")
+  yard        Yard                        @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_receipt_yard_fk")
+  process     ImpoundProcess              @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "payout_receipt_process_fk")
+  refund_case DuplicatePaymentRefundCase?
+
+  @@unique([tenant_id, id], map: "payout_receipt_tenant_id_key")
+  @@unique([tenant_id, channel, payment_ref], map: "payout_receipt_idempotency_key")
+  @@map("payout_obligation_receipts")
+}
+
+model DuplicatePaymentRefundCase {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  receipt_id String   @db.Uuid
+  status     String
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  receipt PayoutObligationReceipt @relation(fields: [tenant_id, receipt_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "duplicate_payment_case_receipt_fk")
+
+  @@unique([tenant_id, receipt_id], map: "duplicate_payment_case_receipt_key")
+  @@map("duplicate_payment_refund_cases")
 }
 
 model PlatformPayoutShareActionReceipt {
@@ -5876,6 +5919,7 @@ model FiscalCteTransportConfirmation {
 }
 
 model ImpoundProcess {
+  payout_obligation_receipts PayoutObligationReceipt[]
   fiscal_cte_transport_confirmations FiscalCteTransportConfirmation[]
   reception_document_confirmation ReceptionDocumentConfirmation?
   legacy_inspection_confirmation LegacyInspectionConfirmation?

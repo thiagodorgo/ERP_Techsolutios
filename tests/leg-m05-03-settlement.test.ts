@@ -9,7 +9,7 @@ import type {
   PayoutObligationReceipt,
   PayoutObligationReceiptReader,
 } from "../src/modules/payouts/payout-obligation.types.js";
-import { decidePayoutObligationReceipt } from "../src/modules/payouts/payout-settlement.service.js";
+import { persistPayoutObligationReceipt } from "../src/modules/payouts/payout-settlement.service.js";
 
 const obligation = {
   tenantId: "tenant-fixture",
@@ -86,12 +86,22 @@ function settlementFixture(options: { withLegacyEvidence?: boolean; credited?: b
     payment: PayoutObligationPaymentConfirmation,
     legacyChargePosition?: LegacyChargePosition,
   ) {
-    const result = await decidePayoutObligationReceipt(
+    return persistPayoutObligationReceipt(
       { payment, legacyChargePosition },
-      { receipts: reader, legacyConfirmation: legacyConfirmationDouble },
+      {
+        receipts: {
+          ...reader,
+          async lockObligation(scope) {
+            assert.deepEqual(scope, obligation);
+            return true;
+          },
+          async save(decision) {
+            receipts.push(decision.receipt);
+          },
+        },
+        legacyConfirmation: legacyConfirmationDouble,
+      },
     );
-    if (result.status === "NEW_RECEIPT") receipts.push(result.receipt);
-    return result;
   }
   return { confirm, receipts, legacyLookups };
 }
