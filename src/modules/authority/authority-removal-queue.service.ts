@@ -2,6 +2,8 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
+import { createDefaultTenantSettingService } from "../tenant-settings/tenant-setting.service.js";
+import { TenantSettingError, type TenantSettingActorContext } from "../tenant-settings/tenant-setting.types.js";
 import { PrismaAuthorityRemovalQueueRepository } from "./authority-removal-queue.repository.js";
 import {
   AuthorityRemovalQueueError,
@@ -13,9 +15,26 @@ import {
   type AuthorityRemovalQueueFilter,
   type AuthorityRemovalQueuePage,
   type AuthorityRemovalTriagePatch,
+  type RemovalAssignmentMode,
 } from "./authority-removal-queue.types.js";
 import { AuthorityRemovalTriageService } from "./authority-removal-triage.service.js";
 import { authorityRemovalReachYards } from "./authority-removal.types.js";
+
+const removalAssignmentModeKey = "dispatch.removal.assignment_mode";
+const defaultRemovalAssignmentMode: RemovalAssignmentMode = "ASSIGN";
+
+export async function readRemovalAssignmentMode(actor: TenantSettingActorContext): Promise<RemovalAssignmentMode> {
+  const settings = await createDefaultTenantSettingService();
+  try {
+    const setting = await settings.get(actor, removalAssignmentModeKey);
+    return setting.value === "CLAIM" ? "CLAIM" : defaultRemovalAssignmentMode;
+  } catch (error) {
+    if (error instanceof TenantSettingError && error.statusCode === 404 && error.code === "TENANT_SETTING_NOT_FOUND") {
+      return defaultRemovalAssignmentMode;
+    }
+    throw error;
+  }
+}
 
 // Trava o processo e depois os pátios do chamado, do processo e da escrita (`alsoLock`), em ordem de id.
 // O alcance vem do pátio explícito do chamado ativo quando ele já tem pátio.
