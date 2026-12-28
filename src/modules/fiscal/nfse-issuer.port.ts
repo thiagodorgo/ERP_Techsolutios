@@ -3,7 +3,7 @@
 // um dublê; em produção o emissor padrão permanece FECHADO até regra/credencial aprovadas (M07-01 é DRAFT na
 // main) e até a resposta de P3 (despacho parado). Nenhum segredo viaja em log: credentialSecretRef é referência
 // opaca resolvida pelo emissor, nunca exposta em resposta pública.
-import type { FiscalDocumentRecipient, FiscalDocumentServiceSnapshot } from "./fiscal-document.types.js";
+import type { FiscalDocument, FiscalDocumentRecipient, FiscalDocumentServiceSnapshot } from "./fiscal-document.types.js";
 
 export type NfseIssueRequest = {
   readonly stableKey: string;
@@ -16,7 +16,7 @@ export type NfseIssueRequest = {
   readonly service: FiscalDocumentServiceSnapshot & { readonly municipalServiceCode: string };
 };
 
-export type NfseIssuerContext = NfseIssueRequest["issuer"] & { readonly issuerSettingId: string };
+export type NfseIssuerContext = NfseIssueRequest["issuer"] & { readonly issuerSettingId: string; readonly tenantId?: string };
 
 export type NfseStatusTarget = { readonly externalId: string } | { readonly stableKey: string };
 
@@ -24,7 +24,7 @@ export type NfseStatusResult =
   | { readonly kind: "processing" }
   | { readonly kind: "confirmed"; readonly number: string; readonly accessKey?: string }
   | { readonly kind: "rejected"; readonly message: string; readonly code?: string }
-  | { readonly kind: "cancelled" }
+  | { readonly kind: "cancelled"; readonly providerEventId?: string }
   | { readonly kind: "cancel_refused"; readonly code: string }
   | { readonly kind: "other"; readonly text: string };
 
@@ -36,12 +36,12 @@ export type NfseCancelRequest = {
 };
 
 export type NfseCancelOutcome =
-  | { readonly kind: "accepted" }
+  | { readonly kind: "accepted"; readonly providerEventId?: string }
   | { readonly kind: "rejected"; readonly code: string }
   | { readonly kind: "unknown" };
 
 export type NfseCancelLookupResult =
-  | { readonly found: true; readonly outcome: "accepted" | "rejected"; readonly code?: string }
+  | { readonly found: true; readonly outcome: "accepted" | "rejected"; readonly code?: string; readonly providerEventId?: string }
   | { readonly found: false };
 
 /** Confirmação cujo XML, dados fiscais e vínculo com a DPS foram validados pelo emissor nacional. */
@@ -79,13 +79,13 @@ export type NfsePdfResult = { readonly bytes: Uint8Array };
 
 export interface NfseIssuerPort {
   readonly cancelIdempotent?: boolean;
-  issue(request: NfseIssueRequest): Promise<NfseIssueOutcome>;
+  issue(request: NfseIssueRequest, nationalDocument?: FiscalDocument): Promise<NfseIssueOutcome>;
   lookup(stableKey: string): Promise<NfseLookupResult>;
   // Só not_found confirma a ausência da DPS consultada e permite reenvio nacional.
-  lookupNationalDps?(dpsId: string): Promise<NfseNationalLookupResult>;
+  lookupNationalDps?(dpsId: string, document?: FiscalDocument): Promise<NfseNationalLookupResult>;
   queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget): Promise<NfseStatusResult>;
   cancel?(request: NfseCancelRequest): Promise<NfseCancelOutcome>;
-  lookupCancel?(context: NfseIssuerContext, stableKey: string): Promise<NfseCancelLookupResult>;
+  lookupCancel?(context: NfseIssuerContext, stableKey: string, target?: NfseStatusTarget): Promise<NfseCancelLookupResult>;
   fetchPdf(request: NfsePdfRequest): Promise<NfsePdfResult>;
 }
 

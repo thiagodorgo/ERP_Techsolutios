@@ -1,6 +1,6 @@
-const CANCELLATION_EVENT_TYPE = "101101";
-const CANCELLATION_EVENT_SEQUENCE = "001";
-const ACCESS_KEY_PATTERN = /^[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]$/;
+export const CANCELLATION_EVENT_TYPE = "101101";
+export const CANCELLATION_EVENT_SEQUENCE = "001";
+export const CANCELLATION_ACCESS_KEY_PATTERN = /^[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]$/;
 
 type NationalCancelRequestIdentity = {
   readonly accessKey: string;
@@ -16,11 +16,16 @@ export type DecodedNationalCancelEvidence = NationalCancelRequestIdentity & (
 
 export type NationalCancelEvidenceDecision = "accepted" | "rejected" | "unknown";
 
+export function isNationalCancellationEventId(accessKey: unknown, eventId: unknown): eventId is string {
+  return typeof accessKey === "string" && CANCELLATION_ACCESS_KEY_PATTERN.test(accessKey) &&
+    eventId === "EVT" + accessKey + CANCELLATION_EVENT_TYPE + CANCELLATION_EVENT_SEQUENCE;
+}
+
 export function reconcileNationalCancelEvidence(
   accessKey: string,
   evidence: readonly DecodedNationalCancelEvidence[],
 ): NationalCancelEvidenceDecision {
-  if (!ACCESS_KEY_PATTERN.test(accessKey)) return "unknown";
+  if (!CANCELLATION_ACCESS_KEY_PATTERN.test(accessKey)) return "unknown";
 
   let decision: NationalCancelEvidenceDecision = "unknown";
   for (const record of evidence) {
@@ -33,7 +38,7 @@ export function reconcileNationalCancelEvidence(
     if (
       record.kind === "accepted" &&
       (record.sequence !== CANCELLATION_EVENT_SEQUENCE ||
-        record.eventId !== `EVT${identity}${CANCELLATION_EVENT_SEQUENCE}`)
+        !isNationalCancellationEventId(accessKey, record.eventId))
     ) continue;
 
     if (decision !== "unknown" && decision !== record.kind) return "unknown";

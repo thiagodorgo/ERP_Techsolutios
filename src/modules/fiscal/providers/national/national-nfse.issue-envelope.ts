@@ -26,13 +26,13 @@ const refusalFields = new Set([...metadataFields, "idDPS", "erros"]);
 const messageFields = new Set(["codigo", "descricao", "complemento"]);
 const processingTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
 }
 
-function parseUniqueJson(body: string): unknown {
+export function parseUniqueJson(body: string): unknown {
   const value: unknown = JSON.parse(body);
   // Com a sintaxe validada, toda string seguida de ":" é uma chave do objeto atual.
   // Decodificar a chave também detecta duplicatas escritas com escapes Unicode.

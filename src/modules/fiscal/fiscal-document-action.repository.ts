@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import { InMemoryFiscalDocumentRepository } from "./fiscal-document.repository.js";
+import { isNationalCancellationEventId } from "./providers/national/national-nfse.cancel-evidence.js";
 import { FiscalDocumentError, stableNfseCancelKey, type FiscalDocument } from "./fiscal-document.types.js";
 
 export type FiscalActionKind = "cancel" | "archive";
@@ -41,8 +42,21 @@ export type CompleteFiscalDocumentActionInput = {
   readonly generation: number;
   readonly outcome: "accepted" | "rejected" | "unknown";
   readonly code?: string;
+  readonly providerEventId?: string;
   readonly now: Date;
 };
+export function fiscalCancelCompletion(
+  providerCode: string | null | undefined,
+  accessKey: string | null | undefined,
+  input: CompleteFiscalDocumentActionInput,
+) {
+  const national = providerCode === "NATIONAL";
+  const providerEventId = national && isNationalCancellationEventId(accessKey, input.providerEventId)
+    ? input.providerEventId : undefined;
+  const outcome = national && input.outcome === "accepted" && !providerEventId ? "unknown" : input.outcome;
+  return { outcome, acceptedStatus: national ? "CANCELLED" : "CANCELLING", providerEventId } as const;
+}
+
 export type ClaimedFiscalCancel = { readonly action: FiscalDocumentAction; readonly document: FiscalDocument };
 
 export interface FiscalDocumentActionRepository {
@@ -91,7 +105,9 @@ export class InMemoryFiscalDocumentActionRepository implements FiscalDocumentAct
         (current) => current.status === "CONFIRMED" && !current.archivedAt &&
           ["NONE", "FAILED"].includes(current.cancelDispatchState ?? "NONE") &&
           !current.refreshLeaseUntil && !["PENDING", "LEASED", "SENT"].includes(current.dispatchState),
-        (current) => ({ ...current, cancelDispatchState: "SENT", cancelReason: input.reason,
+        (current) => ({ ...current, status: current.providerCode === "NATIONAL" ? "CANCELLING" : current.status,
+          cancelDispatchState: "SENT", cancelReason: input.reason,
+          cancelFailureCode: current.providerCode === "NATIONAL" ? null : current.cancelFailureCode,
           cancelRequestedAt: input.now, cancelLeaseUntil: new Date(input.now.getTime() + input.leaseMs),
           cancelActionId: id, cancelGeneration: generation, updatedAt: input.now }));
       if (!reserved) throw actionConflict("cancel_in_progress");
@@ -121,20 +137,26 @@ export class InMemoryFiscalDocumentActionRepository implements FiscalDocumentAct
     const [key, action] = entry;
     if (action.state === "COMPLETED") return action.result ?? undefined;
     if (action.generation !== input.generation) return undefined;
+    const document = await this.documents.findById(input.tenantId, action.documentId);
+    if (!document) return undefined;
+    const { outcome, acceptedStatus, providerEventId } = fiscalCancelCompletion(document.providerCode, document.accessKey, input);
     const next = this.documents.applyActionAtomically(input.tenantId, action.documentId,
-      (current) => current.status === "CONFIRMED" && current.cancelDispatchState === "SENT" &&
+      (current) => (current.status === "CONFIRMED" ||
+          (current.providerCode === "NATIONAL" && current.status === "CANCELLING")) && current.cancelDispatchState === "SENT" &&
         current.cancelGeneration === input.generation && current.cancelActionId === action.id,
-      (current) => input.outcome === "accepted"
-        ? { ...current, status: "CANCELLING", cancelDispatchState: "DONE", cancelLeaseUntil: null, updatedAt: input.now }
-        : input.outcome === "rejected"
-          ? { ...current, cancelDispatchState: "FAILED", cancelReason: null, cancelRequestedAt: null,
+      (current) => outcome === "accepted"
+        ? { ...current, status: acceptedStatus, cancelledAt: acceptedStatus === "CANCELLED" ? input.now : current.cancelledAt,
+            cancelDispatchState: "DONE", cancelLeaseUntil: null, updatedAt: input.now }
+        : outcome === "rejected"
+          ? { ...current, status: "CONFIRMED", cancelDispatchState: "FAILED", cancelReason: null, cancelRequestedAt: null,
             cancelActionId: null, cancelLeaseUntil: null, cancelFailureCode: input.code ?? "cancel_refused", updatedAt: input.now }
-          : { ...current, cancelDispatchState: "UNKNOWN", cancelLeaseUntil: new Date(input.now.getTime() + 60_000), updatedAt: input.now },
-      input.outcome === "accepted" ? { action: "cancel", actorId: action.actorId, fromStatus: "CONFIRMED",
-        toStatus: "CANCELLING", reasonCode: "accepted", occurredAt: input.now } : undefined);
+          : { ...current, status: current.providerCode === "NATIONAL" ? "CANCELLING" : current.status,
+              cancelDispatchState: "UNKNOWN", cancelLeaseUntil: new Date(input.now.getTime() + 60_000), updatedAt: input.now },
+      outcome === "accepted" ? { action: "cancel", actorId: action.actorId, fromStatus: document.status,
+        toStatus: acceptedStatus, providerReference: providerEventId, reasonCode: "accepted", occurredAt: input.now } : undefined);
     if (!next) return undefined;
-    this.actions.set(key, { ...action, state: input.outcome === "unknown" ? "PENDING" : "COMPLETED",
-      result: input.outcome === "unknown" ? null : next });
+    this.actions.set(key, { ...action, state: outcome === "unknown" ? "PENDING" : "COMPLETED",
+      result: outcome === "unknown" ? null : next });
     return next;
   }
 

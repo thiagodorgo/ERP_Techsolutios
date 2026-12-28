@@ -153,6 +153,12 @@ export function stableNfseDispatchKey(documentId: string): string {
   return `nfse-${documentId}`;
 }
 
+/** A confirmação nacional grava accessKey. Emissor legado usa o identificador da integração. */
+export function fiscalStatusTarget(document: FiscalDocument) {
+  const externalId = document.providerCode === "NATIONAL" ? document.accessKey : document.externalId;
+  return externalId ? { externalId } as const : { stableKey: stableNfseDispatchKey(document.id) } as const;
+}
+
 export function stableNfseCancelKey(documentId: string): string {
   return `nfse-cancel-${documentId}`;
 }
