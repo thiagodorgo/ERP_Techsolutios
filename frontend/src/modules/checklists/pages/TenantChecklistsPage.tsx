@@ -397,17 +397,15 @@ export function TenantChecklistsPage({
         );
       },
     },
-    { key: "content", header: "Conteúdo", render: (checklist) => summarizeChecklistComponents(orderedComponents(checklist)) },
     { key: "type", header: "Tipo", sortable: true, width: 140, sortValue: (checklist) => checklistTypeLabel[checklist.type], render: (checklist) => checklistTypeLabel[checklist.type] },
     {
       key: "status",
       header: "Situação",
       sortable: true,
-      width: 110,
+      width: 108,
       sortValue: (checklist) => checklistStatusLabel[checklist.status],
       render: (checklist) => <StatusPill sm label={checklistStatusLabel[checklist.status]} {...STATUS_PILL[checklist.status]} />,
     },
-    { key: "version", header: "Versão", sortable: true, align: "right", tabular: true, width: 76, sortValue: (checklist) => checklist.version, render: (checklist) => `v${checklist.version}` },
     { key: "updated", header: "Atualizado", sortable: true, tabular: true, width: 100, sortValue: (checklist) => Date.parse(checklist.updatedAt) || 0, render: (checklist) => formatChecklistUpdatedAt(checklist.updatedAt) },
   ];
   const dense = useDenseList<TenantChecklist>({ items: filteredChecklists, columns, filter: keepAll });
@@ -560,9 +558,7 @@ export function TenantChecklistsPage({
                       columns={columns}
                       sort={dense.sort}
                       onSort={dense.toggleSort}
-                      cellTitle={(checklist, key) =>
-                        key === "name" ? checklist.name : key === "content" ? summarizeChecklistComponents(orderedComponents(checklist)) : undefined
-                      }
+                      cellTitle={(checklist, key) => (key === "name" ? checklist.name : undefined)}
                       onRowClick={(checklist) => setExpandedId((current) => (current === checklist.id ? null : checklist.id))}
                       expandedKey={expandedId}
                       renderDetail={renderChecklistDetail}

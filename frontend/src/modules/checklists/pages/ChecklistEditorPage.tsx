@@ -1073,6 +1073,7 @@ export function ChecklistEditorPage({
       {/* B-SAN3-22 — aparência B: os três blocos clicáveis com números reais (resposta do dono à Q5). */}
       {appearance === "B" && knownLock && canUpdate && tab === "estrutura" ? (
         <EditorLockKpis
+          key={checklist?.id}
           lock={knownLock}
           checklist={checklist}
           fieldCount={draft.components.length}

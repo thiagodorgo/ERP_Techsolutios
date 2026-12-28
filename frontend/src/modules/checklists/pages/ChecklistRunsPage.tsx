@@ -55,7 +55,10 @@ export function ChecklistRunsPage() {
     async (background = false) => {
       if (!context) return;
       const mine = ++request.current;
-      if (!background) setLoading(true);
+      if (!background) {
+        setRefused(false);
+        setLoading(true);
+      }
       try {
         const available = await listAvailableChecklists(context);
         if (request.current !== mine) return;
