@@ -7,8 +7,7 @@ import { StaleDataBanner } from "../../../../components/patterns";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
-import { useScreenAppearance } from "../../../appearance";
-import { canOpenFinanceStatement, financeReadAccess } from "../../../finance/pages/financeiro.access";
+import { useFinanceStatementAccess } from "../../../finance/pages/financeiro.access";
 import { OnlinePaymentPanel } from "../../payments/OnlinePaymentPanel";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
@@ -121,7 +120,7 @@ function ProcessReleasePanel({
   returnProcessId = null,
 }: LiberacaoPanelProps) {
   const { can, permissions } = usePermissions();
-  const { appearance: financeAppearance } = useScreenAppearance("financeiro");
+  const canOpenStatement = useFinanceStatementAccess();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { release, checks, loading, error, denied, deniedDetail, stale, lastUpdatedAt, loaded, reload, applyCheck, applyRelease } = useRelease(process.id);
@@ -637,7 +636,7 @@ function ProcessReleasePanel({
           <div style={twoColumns}>
             {/* Dinheiro: o pop-up de quitação (B-FECHA-BALCAO-QUITACAO-TELA) abre deste cartão, sem mudar o lugar dele. */}
             <div data-liberacao-secao="quitacao" className="page-stack" style={fitColumn}>
-              <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} canOpenStatement={canOpenFinanceStatement(financeAppearance, financeReadAccess(can))} canSeeAmounts={canSeeAmounts && can("screen:impound_charges")} unanswered={settleUnanswered} busy={busy} onSettle={() => setSettleOpen(true)} />
+              <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} canOpenStatement={canOpenStatement} canSeeAmounts={canSeeAmounts && can("screen:impound_charges")} unanswered={settleUnanswered} busy={busy} onSettle={() => setSettleOpen(true)} />
               {canSeeOnlinePayment ? <OnlinePaymentPanel processId={process.id} /> : null}
             </div>
             <div data-liberacao-secao="autoridade" className="page-stack" style={fitColumn}>
@@ -689,7 +688,7 @@ function ProcessReleasePanel({
       ) : null}
 
       {settleOpen && canSettle ? (
-        <QuitacaoModal process={process} context={context} canViewReceipt={canViewReceipt} canSeeOnlinePayment={canSeeOnlinePayment} onChanged={handleSettled} onClose={() => setSettleOpen(false)} />
+        <QuitacaoModal process={process} context={context} canOpenStatement={canOpenStatement} canViewReceipt={canViewReceipt} canSeeOnlinePayment={canSeeOnlinePayment} onChanged={handleSettled} onClose={() => setSettleOpen(false)} />
       ) : null}
       {openReceiptId && canPrintReceipt ? <ReciboQuitacao key={openReceiptId} processId={process.id} receiptId={openReceiptId} context={context} reversal={canReverseSettlement ? { place: settlementReversalPlace(process.status), yardId: process.yardId, onChanged: handleReversal } : undefined} onClose={() => setOpenReceiptId(null)} /> : null}
       {comprovanteOpen && release ? <ComprovanteLiberacao release={release} process={process} context={context} onClose={() => setComprovanteOpen(false)} /> : null}

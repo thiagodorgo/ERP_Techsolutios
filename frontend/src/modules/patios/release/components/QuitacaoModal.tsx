@@ -5,8 +5,6 @@ import { Link } from "react-router-dom";
 import { ApiError } from "../../../../services/api/client";
 import { Alert, Button, EmptyState, Modal, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { useScreenAppearance } from "../../../appearance";
-import { canOpenFinanceStatement, financeReadAccess } from "../../../finance/pages/financeiro.access";
 import { accountDayHref, titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney, formatRefDate } from "../../charges/charges.adapter";
 import { useImpoundPayment } from "../../payments/useImpoundPayment";
@@ -63,6 +61,7 @@ function openAfter(preview: SettlementPreview): string {
 export function QuitacaoModal({
   process,
   context,
+  canOpenStatement,
   canViewReceipt,
   canSeeOnlinePayment,
   onChanged,
@@ -70,6 +69,7 @@ export function QuitacaoModal({
 }: {
   readonly process: ProcessDetail;
   readonly context: ReleaseApiContext;
+  readonly canOpenStatement: boolean;
   readonly canViewReceipt: boolean;
   readonly canSeeOnlinePayment: boolean;
   readonly onChanged: (result: RegisteredSettlement | null) => void;
@@ -84,7 +84,6 @@ export function QuitacaoModal({
   const rootRef = useRef<HTMLDivElement>(null);
   // O recibo também toma o lugar desta janela. As duas chaves são as da rota do recibo, as mesmas do painel de Liberação.
   const { can } = usePermissions();
-  const { appearance } = useScreenAppearance("financeiro");
   const canPrintReceipt = can("impound:read") && can("screen:financial_receipt_detail");
   const [receiptOpen, setReceiptOpen] = useState(false);
   const receiptId = phase.name === "done" && canPrintReceipt ? phase.result.settlementId : null;
@@ -252,7 +251,7 @@ export function QuitacaoModal({
       const currency = preview?.currency ?? "BRL";
       const method = methodOf(sent.payment_method);
       const receiptHref = canViewReceipt ? titleFocusHref(result.titleId) : null;
-      const statementHref = canOpenFinanceStatement(appearance, financeReadAccess(can)) ? accountDayHref(result.accountId, result.paidOn, result.entryId) : null;
+      const statementHref = canOpenStatement ? accountDayHref(result.accountId, result.paidOn, result.entryId) : null;
       return (
         <>
           <p className="quitacao__registrada" role="status">

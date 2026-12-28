@@ -1,5 +1,5 @@
 // B-APARENCIA-USUARIO — aparência pessoal por tela (D-APARENCIA-POR-USUARIO, D-APARENCIA-RESPOSTAS).
-export { useScreenAppearance } from "./useScreenAppearance";
+export { useScreenAppearance, useScreenAppearanceValue } from "./useScreenAppearance";
 export type { ScreenAppearance } from "./useScreenAppearance";
 export {
   APPEARANCES,

@@ -54,6 +54,7 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionGuard } = await import("../src/guards/PermissionGuard");
 const { emptyFinancialSummary } = await import("../src/modules/finance/dashboard/financial-summary.types");
 const { FinanceiroPage } = await import("../src/modules/finance/pages/FinanceiroPage");
+const { useFinanceStatementAccess } = await import("../src/modules/finance/pages/financeiro.access");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
@@ -152,10 +153,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 /** Uma página com o botão que abre a janela, como no cartão Quitação. */
 function Page() {
+  const canOpenStatement = useFinanceStatementAccess();
   const [open, setOpen] = React.useState(false);
   return h(React.Fragment, null,
     h("button", { type: "button", "data-abre": "", onClick: () => setOpen(true) }, "Registrar quitação"),
-    open ? h(QuitacaoModal, { process: PROCESS as never, context: {}, canViewReceipt: false, canSeeOnlinePayment: false, onChanged: () => undefined, onClose: () => setOpen(false) }) : null);
+    open ? h(QuitacaoModal, { process: PROCESS as never, context: {}, canOpenStatement, canViewReceipt: false, canSeeOnlinePayment: false, onChanged: () => undefined, onClose: () => setOpen(false) }) : null);
 }
 
 /** O painel de Liberação de verdade, com as portas dele. */
