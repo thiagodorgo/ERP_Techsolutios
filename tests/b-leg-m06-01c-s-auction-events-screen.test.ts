@@ -47,6 +47,10 @@ async function withApp(run: (base: string) => Promise<void>): Promise<void> {
 // `permissionList = null` omite x-permissions: o papel decide pelo catálogo real.
 async function request(base: string, method: string, path: string, tenantId: string, actorId: string,
   body?: unknown, permissionList: string | null = permissions, role = "tenant_admin"): Promise<Reply> {
+  if (method === "POST" && path === "" && body && typeof body === "object") {
+    const branch = await getMemoryBranchRepositoryForTests().create({ tenantId, name: "Filial", code: randomUUID(), kind: "FILIAL", status: "active" });
+    body = { branch_id: branch.id, edict_on: futureDate(1), ...body };
+  }
   const response = await fetch(`${base}/api/v1/auction-events${path}`, {
     method,
     headers: {
