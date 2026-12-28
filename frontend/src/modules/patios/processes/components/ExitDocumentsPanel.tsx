@@ -5,7 +5,7 @@ import { DenseExpandableRow } from "../../../../components/dense-list/DenseExpan
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { EXIT_DOCUMENT_LABELS, EXIT_DOCUMENT_TYPES } from "../exit-documents.adapter";
+import { EXIT_DOCUMENT_LABELS, EXIT_DOCUMENT_TYPES, exitDocumentOffered } from "../exit-documents.adapter";
 import type { ExitDocumentPrintRecord, ExitDocumentType, ExitDocumentsApiContext } from "../exit-documents.types";
 import { formatDateTime } from "../processes.adapter";
 import { useExitDocumentPrints } from "../useExitDocuments";
@@ -17,7 +17,7 @@ import { ExitDocumentPrint } from "./documents/ExitDocumentPrint";
 // botão); a lista é leitura do processo. Lista no padrão D-PADRAO-BLOCOS-CLICAVEIS (`DenseExpandableRow`): linha de uma
 // altura, sem botão, clique/Enter/Espaço abrem o detalhe logo abaixo, um aberto por vez.
 
-export function ExitDocumentsPanel({ processId, context }: { readonly processId: string; readonly context: ExitDocumentsApiContext | undefined }) {
+export function ExitDocumentsPanel({ processId, processStatus, context }: { readonly processId: string; readonly processStatus: string; readonly context: ExitDocumentsApiContext | undefined }) {
   const { permissions } = usePermissions();
   const { session } = useAuth();
   const canIssue = permissions.includes("release:process");
@@ -47,7 +47,7 @@ export function ExitDocumentsPanel({ processId, context }: { readonly processId:
         <div className="page-stack" data-exit-documents-panel="">
           {canIssue ? (
             <div className="work-orders-actions" data-acoes="documentos-de-saida">
-              {EXIT_DOCUMENT_TYPES.map((type) => (
+              {EXIT_DOCUMENT_TYPES.filter((type) => exitDocumentOffered(type, processStatus)).map((type) => (
                 <Button key={type} type="button" variant="secondary" size="sm" onClick={() => setPrinting(type)} aria-label={`Emitir ${EXIT_DOCUMENT_LABELS[type].toLowerCase()}`}>
                   <Printer size={14} aria-hidden /> {EXIT_DOCUMENT_LABELS[type]}
                 </Button>
@@ -125,7 +125,7 @@ export function ExitDocumentsPanel({ processId, context }: { readonly processId:
                             <dd>{record.withPersonalData ? "Sim" : "Não — os campos de pessoa saem em branco"}</dd>
                           </div>
                         </dl>
-                        {canIssue ? (
+                        {canIssue && exitDocumentOffered(record.documentType, processStatus) ? (
                           <Button type="button" variant="secondary" size="sm" onClick={() => setPrinting(record.documentType)}>
                             <Printer size={14} aria-hidden /> Imprimir de novo
                           </Button>
@@ -140,7 +140,7 @@ export function ExitDocumentsPanel({ processId, context }: { readonly processId:
         </div>
       )}
 
-      {printing && canIssue ? (
+      {printing && canIssue && exitDocumentOffered(printing, processStatus) ? (
         <ExitDocumentPrint
           key={`${printing}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
           processId={processId}

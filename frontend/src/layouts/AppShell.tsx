@@ -15,7 +15,7 @@ import { listAllPendingApprovals } from "../modules/work-orders/approval.service
 import { useAuth } from "../providers/AuthProvider";
 import { usePermissions } from "../providers/PermissionProvider";
 import { useTenantContext } from "../providers/TenantProvider";
-import { ROLE_SUBTITLE, buildSidebarNav, computeHiddenNavPaths, roleKindFor } from "./appSidebarNav";
+import { buildSidebarNav, computeHiddenNavPaths, roleSubtitleFor } from "./appSidebarNav";
 
 // B-MARCA-LOGIN-SIDEBAR (fatia S1) — o shell da organização com a sidebar da marca Pátio Sul ERP (components/shell/Sidebar),
 // no modelo aprovado (docs/claude-code-handoff/screen-refs/sidebar-patiosul.reference.html). Sem barra de cima (sb-04): a busca
@@ -35,7 +35,6 @@ export function AppShell() {
   // Paleta de comandos (Ctrl+K / ⌘K) — destinos filtrados pela permissão do papel.
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
 
-  const roleKind = useMemo(() => roleKindFor(session?.user?.roles ?? []), [session?.user?.roles]);
   // Navegação vem de GET /api/v1/navigation/menu (mock atrás do flag; fallback local),
   // usada para ocultar itens marcados "planned"; a allowlist MVP garante o escopo (§4.3).
   const menu = useNavigationMenu();
@@ -148,7 +147,7 @@ export function AppShell() {
           userName={nickname ?? session?.user?.name}
           photoUrl={photoUrl}
           settingsHref={ACCOUNT_PATH}
-          roleLabel={ROLE_SUBTITLE[roleKind]}
+          roleLabel={roleSubtitleFor(session?.user?.roles ?? [])}
           collapsed={collapsed}
           onToggleCollapsed={() => setCollapsed((value) => !value)}
           onSignOut={() => {

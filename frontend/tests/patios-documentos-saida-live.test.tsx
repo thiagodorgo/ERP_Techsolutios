@@ -276,8 +276,8 @@ function seed(permissions: readonly string[]) {
   );
 }
 
-const panelView = () =>
-  h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ExitDocumentsPanel, { processId: PID, context: {} })))));
+const panelView = (processStatus = "ACTIVE_CUSTODY") =>
+  h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ExitDocumentsPanel, { processId: PID, processStatus, context: {} })))));
 
 async function openPanel(view: { container: MiniDomNode }) {
   await press(buttonByText(view.container, "Abrir documentos"), "Abrir documentos");
@@ -548,7 +548,7 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   assert.ok(release >= 0 && auction > release, "a seção de liberação existe");
   const section = page.slice(release, auction);
   const liberacao = section.indexOf("<LiberacaoPanel");
-  const saida = section.indexOf("<ExitDocumentsPanel processId={process.id} context={context} />");
+  const saida = section.indexOf("<ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />");
   assert.ok(liberacao >= 0 && saida > liberacao, "Documentos de saída vem depois da Liberação, na mesma seção");
 
   const emitir = ["Emitir autorização de transporte", "Emitir termo do condutor", "Emitir termo da oficina"];
@@ -585,6 +585,16 @@ test("T-F8 painel no dossiê respeita permissão", async () => {
   await press(driverRow, "linha do termo do condutor");
   assert.ok(buttonByText(withIt.container, "Imprimir de novo"), "release:process habilita a reimpressão do termo");
   await withIt.unmount();
+
+  // Veículo liberado: o servidor recusa os dois termos (409), então só a autorização de transporte é oferecida.
+  installFetch({ document: [200], print: [201], list: [200], listItems: ITEMS });
+  const released = await mount(panelView("RELEASED"));
+  await settle();
+  await openPanel(released);
+  assert.deepEqual(emitir.map((label) => Boolean(byAria(released.container, label))), [true, false, false]);
+  await press(all(released.container, (el) => el.localName === "tr" && el.getAttribute("class") === "pat-ab-row")[1], "linha do termo do condutor");
+  assert.equal(buttonByText(released.container, "Imprimir de novo"), undefined, "o termo já impresso também não é reoferecido");
+  await released.unmount();
 });
 
 // ================================================ B-LEG-M02-12 ================================================

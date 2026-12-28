@@ -256,6 +256,8 @@ export type ReleaseGatePrecondition = {
   readonly label: string;
   readonly detail: string;
   readonly satisfied: boolean;
+  /** O perfil não vê os valores: não dá para dizer se está atendida nem se está pendente. */
+  readonly hidden?: boolean;
 };
 
 export type ReleaseApiContext = {

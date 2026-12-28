@@ -8,7 +8,7 @@ import { useLocation } from "react-router-dom";
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Modal, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
-import { ROLE_SUBTITLE, roleKindFor } from "../../../layouts/appSidebarNav";
+import { roleSubtitleFor } from "../../../layouts/appSidebarNav";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
@@ -215,7 +215,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
                   account={account}
                   photoUrl={photoUrl}
                   context={context}
-                  roleLabel={scope === "platform" ? "Admin Plataforma" : ROLE_SUBTITLE[roleKindFor(session?.user?.roles ?? [])]}
+                  roleLabel={scope === "platform" ? "Admin Plataforma" : roleSubtitleFor(session?.user?.roles ?? [])}
                   showYards={scope !== "platform"}
                   nickname={nickname}
                   nicknameError={nicknameError}

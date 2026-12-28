@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { resolveFrontendRoles } from "../src/modules/auth/auth.adapter";
-import { buildSidebarNav, NAV_BY_ROLE, roleKindFor, ROLE_SUBTITLE } from "../src/layouts/appSidebarNav";
+import { buildSidebarNav, NAV_BY_ROLE, roleKindFor, ROLE_SUBTITLE, roleSubtitleFor } from "../src/layouts/appSidebarNav";
 
 // B-SAN3-04a — T5 (item 38 + P1/P2 no menu): o papel `inventory` ganha rótulo "Estoque" na união `UserRole`, RoleKind
 // próprio e menu próprio; o Financeiro passa a ver OS, Clientes, Serviços e Checklists e deixa de ver Auditoria.
@@ -37,6 +37,14 @@ test("[item 38] roleKindFor: Estoque → inventory; Financeiro vence Estoque (pr
 test("[item 38 · §3] ROLE_SUBTITLE.inventory = \"Estoque\" — rótulo de negócio, sem termo técnico", () => {
   assert.equal(ROLE_SUBTITLE.inventory, "Estoque");
   for (const subtitle of Object.values(ROLE_SUBTITLE)) assert.doesNotMatch(subtitle, /tenant|inventory|rbac/i, subtitle);
+});
+
+test("o auditor usa o menu do gestor, mas o subtítulo diz Auditor", () => {
+  assert.equal(roleKindFor(["Auditor"]), "gestor");
+  assert.equal(roleSubtitleFor(["Auditor"]), "Auditor");
+  assert.equal(roleSubtitleFor(["Gestor Operacional", "Auditor"]), "Gestor de operações");
+  assert.equal(roleSubtitleFor(["Financeiro", "Auditor"]), "Financeiro");
+  assert.equal(roleSubtitleFor([]), "Gestor de operações");
 });
 
 test("[item 38] buildSidebarNav([\"Estoque\"], hidden={/dashboard}) = grupos e itens EXATOS do §4.5", () => {
