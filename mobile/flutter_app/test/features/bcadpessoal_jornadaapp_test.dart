@@ -49,6 +49,7 @@ import '../support/location_gate_test_support.dart';
 
 const _loginPath = '/api/v1/auth/login';
 const _patchPath = '/api/v1/users/me/personal-data';
+const _refreshPath = '/api/v1/auth/refresh';
 
 const _email = 'pessoa.exemplo@teste.local';
 const _outraEmail = 'outra.pessoa@teste.local';
@@ -843,6 +844,217 @@ void main() {
       expect(h.auth.status, AuthStatus.authenticated);
       expect(h.auth.session!.user.permissions, contains('users.manage'));
       expect(h.path, '/');
+    },
+    timeout: const Timeout(Duration(seconds: 35)),
+  );
+
+  // ── CONSERTO J1-1: o token vencido no salvamento dos dados pessoais ──────
+  // O PATCH de complementação segue o mesmo caminho de renovação das outras
+  // chamadas autenticadas (AuthRefreshInterceptor / renewAfterUnauthorized):
+  // 401 → renova UMA vez na porta do app inteiro → repete com o token novo;
+  // renovação recusada → volta ao login; nunca duas renovações em paralelo.
+
+  testWidgets(
+    'J1-1 · token vencido renovável: o salvamento renova uma vez, repete com '
+    'o token novo e segue para o app',
+    (tester) async {
+      final item = _pendente('offline-1');
+      final h = await _pumpApp(
+        tester,
+        fila: [item],
+        handle: (options) {
+          if (options.path == _loginPath) {
+            return _Reply(
+              200,
+              _loginJson(
+                accessToken: 'acc-1',
+                personalData: _progressoJson(
+                  falta: const ['cpf', 'phone'],
+                  bloqueado: true,
+                ),
+              ),
+            );
+          }
+          if (options.path == _refreshPath) {
+            return const _Reply(200, {
+              'data': {
+                'accessToken': 'acc-2',
+                'refreshToken': 'ref-acc-2',
+                'expiresIn': 900,
+              },
+            });
+          }
+          if (options.path == _patchPath) {
+            if (options.headers['Authorization'] != 'Bearer acc-2') {
+              return const _Reply(401, {}); // token de acesso vencido
+            }
+            return _Reply(
+              200,
+              _patchJson(
+                completed: true,
+                personalData: _progressoJson(falta: const [], bloqueado: false),
+                sessao: _sessaoEmitidaJson(accessToken: 'acc-novo'),
+              ),
+            );
+          }
+          return const _Reply(404, {});
+        },
+      );
+
+      await _entrar(tester, h);
+      expect(h.path, '/personal-data');
+      await tester.enterText(
+        find.byKey(PersonalDataScreen.fieldKey('cpf')),
+        _cpf,
+      );
+      await tester.enterText(
+        find.byKey(PersonalDataScreen.fieldKey('phone')),
+        _fone,
+      );
+      await tester.tap(find.byKey(PersonalDataScreen.saveButtonKey));
+      await tester.pumpAndSettle();
+
+      // Renovou UMA vez e repetiu o PATCH com o token novo.
+      expect(h.adapter.count(_refreshPath), 1);
+      expect(h.adapter.count(_patchPath), 2);
+      final patches = h.adapter.requests.where((r) => r.path == _patchPath);
+      expect(patches.first.headers['Authorization'], 'Bearer acc-1');
+      expect(patches.last.headers['Authorization'], 'Bearer acc-2');
+      // A repetição leva o mesmo corpo: só os campos faltantes preenchidos.
+      expect(h.patchBodies.map((b) => Map<String, Object?>.from(b! as Map)), [
+        {'cpf': _cpf, 'phone': _fone},
+        {'cpf': _cpf, 'phone': _fone},
+      ]);
+
+      // Completou e seguiu: a sessão emitida aplicada sobre a renovada.
+      expect(h.auth.status, AuthStatus.authenticated);
+      expect(h.auth.session!.tokens.accessToken, 'acc-novo');
+      expect(h.auth.session!.tokens.refreshToken, 'ref-acc-2');
+      expect(h.path, '/');
+      expect(find.byType(PersonalDataReminderDialog), findsNothing);
+      expect(await h.fila(), [item]);
+    },
+    timeout: const Timeout(Duration(seconds: 35)),
+  );
+
+  testWidgets(
+    'J1-1 · renovação recusada: não repete o token vencido e volta ao login '
+    'com a fila intacta',
+    (tester) async {
+      final item = _pendente('offline-1');
+      final h = await _pumpApp(
+        tester,
+        fila: [item],
+        handle: (options) {
+          if (options.path == _loginPath) {
+            return _Reply(
+              200,
+              _loginJson(
+                accessToken: 'acc-1',
+                personalData: _progressoJson(
+                  falta: const ['cpf'],
+                  bloqueado: true,
+                ),
+              ),
+            );
+          }
+          if (options.path == _refreshPath) {
+            return const _Reply(401, {}); // o servidor recusa a renovação
+          }
+          if (options.path == _patchPath) {
+            return const _Reply(401, {}); // token de acesso vencido
+          }
+          return const _Reply(404, {});
+        },
+      );
+
+      await _entrar(tester, h);
+      expect(h.path, '/personal-data');
+      await tester.enterText(
+        find.byKey(PersonalDataScreen.fieldKey('cpf')),
+        _cpf,
+      );
+      await tester.tap(find.byKey(PersonalDataScreen.saveButtonKey));
+      await tester.pumpAndSettle();
+
+      // Uma renovação só, e nenhum segundo PATCH com o token morto.
+      expect(h.adapter.count(_refreshPath), 1);
+      expect(h.adapter.count(_patchPath), 1);
+      // Renovação recusada: sai para o login, sem descartar a fila.
+      expect(h.auth.status, AuthStatus.expired);
+      expect(h.path, '/login');
+      expect(await h.fila(), [item]);
+    },
+    timeout: const Timeout(Duration(seconds: 35)),
+  );
+
+  testWidgets(
+    'J1-1 · nunca duas renovações em paralelo: dois salvamentos com 401 '
+    'compartilham a mesma renovação',
+    (tester) async {
+      final h = await _pumpApp(
+        tester,
+        handle: (options) {
+          if (options.path == _loginPath) {
+            return _Reply(
+              200,
+              _loginJson(
+                accessToken: 'acc-1',
+                personalData: _progressoJson(
+                  falta: const ['cpf', 'phone'],
+                  bloqueado: true,
+                ),
+              ),
+            );
+          }
+          if (options.path == _refreshPath) {
+            return const _Reply(200, {
+              'data': {
+                'accessToken': 'acc-2',
+                'refreshToken': 'ref-acc-2',
+                'expiresIn': 900,
+              },
+            });
+          }
+          if (options.path == _patchPath) {
+            if (options.headers['Authorization'] != 'Bearer acc-2') {
+              return const _Reply(401, {});
+            }
+            return _Reply(
+              200,
+              _patchJson(
+                completed: false,
+                personalData: _progressoJson(
+                  falta: const ['phone'],
+                  bloqueado: true,
+                ),
+              ),
+            );
+          }
+          return const _Reply(404, {});
+        },
+      );
+
+      await _entrar(tester, h);
+      expect(h.path, '/personal-data');
+      final notifier = h.container.read(authStateProvider.notifier);
+      List<PersonalDataSaveStatus>? results;
+      final both = Future.wait([
+        notifier.savePersonalData(cpf: _cpf),
+        notifier.savePersonalData(phone: _fone),
+      ]).then((r) => results = r);
+      await tester.pumpAndSettle();
+      await both;
+
+      // Uma renovação só para os dois 401; os dois PATCHes repetidos.
+      expect(h.adapter.count(_refreshPath), 1);
+      expect(h.adapter.count(_patchPath), 4);
+      expect(results, [
+        PersonalDataSaveStatus.partial,
+        PersonalDataSaveStatus.partial,
+      ]);
+      expect(h.auth.session!.tokens.accessToken, 'acc-2');
+      expect(h.auth.status, AuthStatus.personalDataRestricted);
     },
     timeout: const Timeout(Duration(seconds: 35)),
   );
