@@ -72,9 +72,14 @@ test("T-22 aplicativo completo mantém a Frota fechada para operador", async () 
     const token = await signAccessToken({ user_id: person.id, tenant_id: tenant.id, email, roles: ["operator"] });
     const auth = { authorization: `Bearer ${token}` };
     try {
+      const mixedEmail = `${randomUUID()}@example.test`;
+      const mixed = core.createUser({ tenantId: tenant.id, name: "Perfis combinados", email: mixedEmail, roles: ["operator", "legacy_yard_operator"] });
+      const mixedToken = await signAccessToken({ user_id: mixed.id, tenant_id: tenant.id, email: mixedEmail, roles: ["operator", "legacy_yard_operator"] });
+      const mixedResult = await fetch(`${url}/work-orders/vehicle-options`, { headers: { authorization: `Bearer ${mixedToken}` } });
+      assert.equal(mixedResult.status, 200, "operador combinado com perfil antigo");
       const options = await fetch(`${url}/work-orders/vehicle-options`, { headers: auth });
       assert.equal(options.status, 200);
-      for (const path of ["/vehicles", "/vehicles/00000000-0000-4000-8000-000000000001", "/fuel-logs", "/maintenance-orders", "/fines", "/insurance-policies", "/damages", "/purchase-orders"]) {
+      for (const path of ["/vehicles", "/vehicles/00000000-0000-4000-8000-000000000001", "/fuel-logs", "/maintenance-orders", "/fines", "/insurance-policies", "/damages", "/purchase-orders", "/professional-statements"]) {
         const response = await fetch(`${url}${path}`, { headers: auth });
         assert.equal(response.status, 403, path);
       }
