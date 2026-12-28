@@ -46,7 +46,16 @@ test("T-52: vinculo unidade-patio preserva chaves, indices e politica tenant", a
     await db.query("INSERT INTO yards VALUES ($1, $2)", [tenantA, yard]);
     await db.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantA]);
     await db.query("INSERT INTO authority_unit_yards (tenant_id, unit_id, yard_id) VALUES ($1, $2, $3)", [tenantA, unit, yard]);
-    for (const values of [[tenantB, unit, yard], [tenantA, randomUUID(), yard], [tenantA, unit, randomUUID()]]) {
+    const foreignUnit = randomUUID();
+    const foreignYard = randomUUID();
+    await db.query("INSERT INTO authority_units VALUES ($1, $2)", [tenantB, foreignUnit]);
+    await db.query("INSERT INTO yards VALUES ($1, $2)", [tenantB, foreignYard]);
+    const inserted = await db.query("SELECT is_active, created_at IS NOT NULL AS created, updated_at IS NOT NULL AS updated FROM authority_unit_yards WHERE tenant_id = $1", [tenantA]);
+    assert.deepEqual(inserted.rows[0], { is_active: true, created: true, updated: true });
+    await db.query("SAVEPOINT duplicate_check");
+    await assert.rejects(db.query("INSERT INTO authority_unit_yards (tenant_id, unit_id, yard_id) VALUES ($1, $2, $3)", [tenantA, unit, yard]), (e: any) => e.code === "23505");
+    await db.query("ROLLBACK TO SAVEPOINT duplicate_check");
+    for (const values of [[tenantA, foreignUnit, yard], [tenantA, unit, foreignYard], [tenantA, randomUUID(), yard], [tenantA, unit, randomUUID()]]) {
       await db.query("SAVEPOINT fk_check");
       await assert.rejects(db.query("INSERT INTO authority_unit_yards (tenant_id, unit_id, yard_id) VALUES ($1, $2, $3)", values), (e: any) => e.code === "23503");
       await db.query("ROLLBACK TO SAVEPOINT fk_check");
