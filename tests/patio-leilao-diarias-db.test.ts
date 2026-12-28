@@ -1809,7 +1809,8 @@ ${thaw.out}`;
     const charge = await createDefaultChargeService();
     const withdrawAt = new Date(ctx.enteredAt.getTime() + 90 * MS_PER_DAY);
     await charge.accrueProcess(ctx.tenantId, ctx.processId, withdrawAt, ctx.userId);
-    await quitFullDb(charge, ctx, actor(ctx), "quitado no balcão");
+    // A quitação no balcão lança o atraso. Prepare o livro quitado no dia 90 para testar a retirada manual.
+    await stampSettledDb(ctx);
     await auctionRepo.withdrawSettledAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_ELIGIBLE", actorId: ctx.userId, occurredAt: withdrawAt });
     await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     assert.deepEqual({ diarias: await count(ctx, "DAILY"), periodos: (await suspensionsOfDb(ctx)).length }, { diarias: 92, periodos: 0 });

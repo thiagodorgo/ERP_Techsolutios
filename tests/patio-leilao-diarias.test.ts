@@ -1120,7 +1120,8 @@ test("S8b · (E11.1-E) controle: retirada do quitado a partir de AUCTION_ELIGIBL
   const charge = createMemoryChargeService();
   const withdrawAt = new Date(Date.now() - 2 * MS_PER_DAY);
   await charge.accrueProcess(ctx.tenantId, ctx.processId, withdrawAt, ctx.userId);
-  await quitFull(charge, ctx.tenantId, ctx.processId, who(ctx), "quitado no balcão");
+  // Como em S8, a retirada manual parte do livro quitado sem parar a contagem das diárias.
+  await stampSettled(ctx);
   await getMemoryAuctionRepositoryForTests().withdrawSettledAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "AUCTION_ELIGIBLE", actorId: ctx.userId, occurredAt: withdrawAt });
   await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
   assert.deepEqual(
