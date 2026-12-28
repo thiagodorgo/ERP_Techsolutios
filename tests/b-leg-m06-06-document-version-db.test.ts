@@ -462,4 +462,79 @@ if (!connectionString) {
     assert.equal(headOk.body.data.payload.winnerRef, "Arrematante 01");
     assert.equal(await partyLogs(chefe.userId), baseParty + 1);
   });
+
+  // ── 06b: o leitor da versão EXATA (GET …/versions/:version) ──────────────────────────────────────────────
+  const exact = (processId: string, documentId: string, version: number | string) => `${doc(processId, documentId)}/versions/${version}`;
+  const NOT_FOUND = { code: "IMPOUND_DOCUMENT_NOT_FOUND", reason: "document_not_found" };
+
+  async function twoVersions(): Promise<{ documentId: string; v1: any; v2: any }> {
+    const v1 = await call(chefe, "POST", docs(procA), { documentType: "AUCTION_COMMITMENT_TERM", title: COMMITMENT_TITLE });
+    assert.equal(v1.status, 201, JSON.stringify(v1.body));
+    const documentId = v1.body.data.documentId as string;
+    const v2 = await call(chefe, "POST", `${doc(procA, documentId)}/versions`, { reason: "Correção posterior" });
+    assert.equal(v2.status, 201, JSON.stringify(v2.body));
+    return { documentId, v1: v1.body.data, v2: v2.body.data };
+  }
+
+  test("T-BDB01: versão exata é tenant-first e outra organização recebe 404", async () => {
+    const { documentId, v1 } = await twoVersions();
+    const own = await call(chefe, "GET", exact(procA, documentId, 1));
+    assert.equal(own.status, 200, JSON.stringify(own.body));
+    assert.equal(own.body.data.id, v1.id);
+
+    const mine = tenantId;
+    let other: Person;
+    try {
+      tenantId = await one(`INSERT INTO tenants (name, slug, modules) VALUES ($1, $1, ARRAY['patios']) RETURNING id`, `outra-${randomUUID().slice(0, 8)}`);
+      other = await person("Chefe Outra", ["tenant_admin"]);
+    } finally {
+      tenantId = mine;
+    }
+    const foreign = await call(other!, "GET", exact(procA, documentId, 1));
+    assert.equal(foreign.status, 404, JSON.stringify(foreign.body));
+    assert.ok(!JSON.stringify(foreign.body).includes("Arrematante"), "a recusa não carrega conteúdo");
+
+    // Mesma organização, processo errado ou versão que não existe: o mesmo 404, nunca a última versão.
+    for (const route of [exact(procB, documentId, 1), exact(procA, documentId, 3)]) {
+      const missing = await call(chefe, "GET", route);
+      assert.equal(missing.status, 404, JSON.stringify(missing.body));
+      assert.equal(missing.body.error.code, NOT_FOUND.code);
+      assert.equal(missing.body.error.reason, NOT_FOUND.reason);
+    }
+    for (const negado of [semPessoal, semDinheiro]) {
+      const before = await partyLogs(negado.userId);
+      const refused = await call(negado, "GET", exact(procA, documentId, 1));
+      assert.equal(refused.status, 403, `${negado.name}: ${JSON.stringify(refused.body)}`);
+      assert.equal(await partyLogs(negado.userId), before, `${negado.name}: recusa não trilha`);
+    }
+  });
+
+  test("T-BDB02: UPDATE e DELETE da versão congelada continuam recusados", async () => {
+    const { documentId } = await twoVersions();
+    const where = `WHERE tenant_id = $1::uuid AND document_id = $2::uuid AND version = 1`;
+    await assert.rejects(run(`UPDATE impound_process_documents SET payload = '{}'::jsonb ${where}`, tenantId, documentId), /append-only/);
+    await assert.rejects(run(`DELETE FROM impound_process_documents ${where}`, tenantId, documentId), /append-only/);
+  });
+
+  test("T-BDB03: impressão não cria versão nem altera o ato", async () => {
+    const { documentId } = await twoVersions();
+    const state = () => query(
+      `SELECT (SELECT count(*)::int FROM impound_process_documents WHERE tenant_id = $1::uuid AND process_id = $2::uuid) AS docs,
+              (SELECT md5(string_agg(a::text, '|' ORDER BY a.id)) FROM auction_attempts a WHERE tenant_id = $1::uuid AND process_id = $2::uuid) AS act,
+              (SELECT md5(string_agg(p::text, '|' ORDER BY p.id)) FROM auction_pickup_authorizations p WHERE tenant_id = $1::uuid AND process_id = $2::uuid) AS pickup`,
+      tenantId, procA);
+    const before = await state();
+    const trail = await partyLogs(chefe.userId);
+    for (let print = 0; print < 2; print += 1) assert.equal((await call(chefe, "GET", exact(procA, documentId, 1))).status, 200);
+    assert.deepEqual(await state(), before);
+    assert.equal(await partyLogs(chefe.userId), trail + 2, "cada reimpressão é leitura com trilha");
+  });
+
+  test("T-BDB04: a versão 1 continua exata depois da versão 2", async () => {
+    const { documentId, v1, v2 } = await twoVersions();
+    const first = await call(chefe, "GET", exact(procA, documentId, 1));
+    const second = await call(chefe, "GET", exact(procA, documentId, 2));
+    assert.deepEqual([first.body.data.id, first.body.data.version, first.body.data.payload], [v1.id, 1, v1.payload]);
+    assert.deepEqual([second.body.data.id, second.body.data.version], [v2.id, 2]);
+  });
 }

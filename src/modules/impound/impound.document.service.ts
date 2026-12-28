@@ -123,6 +123,25 @@ export class ImpoundDocumentService {
     const validProcessId = await this.requireProcess(actor, processId);
     const validDocumentId = parseRequiredUuid(documentId, "documentId");
     const document = await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
+    return this.deliverDocument(actor, validProcessId, document);
+  }
+
+  // B-LEG-M06-06 (06b) — a versão EXATA presa ao ato: a reimpressão nunca troca o retrato pelo da correção posterior.
+  // Mesmas portas e mesma trilha de `getDocument`; versão que não existe responde o mesmo 404. Só lê.
+  async getDocumentVersion(actor: ImpoundActorContext, processId: string, documentId: string, version: string): Promise<ImpoundProcessDocument> {
+    const validProcessId = await this.requireProcess(actor, processId);
+    const validDocumentId = parseRequiredUuid(documentId, "documentId");
+    const validVersion = parseDocumentVersion(version);
+    const document = await this.repository.findByDocumentIdAndVersion(actor.tenantId, validProcessId, validDocumentId, validVersion);
+    return this.deliverDocument(actor, validProcessId, document);
+  }
+
+  /** Porta única da entrega de UM documento: existência, perfil, chaves do tipo e trilha ANTES de devolver. */
+  private async deliverDocument(
+    actor: ImpoundActorContext,
+    validProcessId: string,
+    document: ImpoundProcessDocument | undefined,
+  ): Promise<ImpoundProcessDocument> {
     if (!document) {
       throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
     }
@@ -626,6 +645,15 @@ async function resolveDefaultResponsibleAgentIdentity(
     }
     throw error;
   }
+}
+
+// Inteiro positivo no limite da coluna (int4): "1", nunca "01", "1.0", "-1" ou "última".
+function parseDocumentVersion(value: string): number {
+  const version = /^[1-9]\d{0,9}$/.test(value) ? Number(value) : 0;
+  if (version < 1 || version > 2_147_483_647) {
+    throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_VERSION_INVALID", "invalid_document_version", "Document version must be a positive integer.");
+  }
+  return version;
 }
 
 function parseDocumentType(value: unknown) {
