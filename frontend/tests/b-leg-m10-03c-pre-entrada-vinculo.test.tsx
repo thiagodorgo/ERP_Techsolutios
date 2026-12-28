@@ -153,7 +153,7 @@ const linkModal = (open = true) => (
 const filled = { ...EMPTY_PROCESS_DRAFT, plate: "TST0A00", vehicleTypeId: TYPE, brand: "Fabricante", model: "Modelo", color: "Cor", ownerName: "Proprietário Sintético", yardId: YARD, profileId: PROFILE, originAuthority: "Autoridade Sintética", removalDocumentNumber: "REM-1" };
 const preentryEvents: string[] = [];
 const preentryModal = () => (
-  <PreEntradaModal context={{ tenantId: ORG }} userId="ana" onClose={() => void preentryEvents.push("fechou")} onCreated={(id) => void preentryEvents.push(`criou:${id}`)} onOpenProcess={(id) => void preentryEvents.push(`abriu:${id}`)} />
+  <PreEntradaModal context={{ tenantId: ORG }} userId="ana" canOpenProcess={true} onClose={() => void preentryEvents.push("fechou")} onCreated={(id) => void preentryEvents.push(`criou:${id}`)} onOpenProcess={(id) => void preentryEvents.push(`abriu:${id}`)} />
 );
 
 test("pré-entrada: sem os dados mínimos nada é enviado e cada campo diz o que falta", async () => {
@@ -369,6 +369,22 @@ for (const literal of [false, true]) for (const target of ["modal", "ficha"]) {
       await act(async () => (propsOf(submit).onClick as () => void)());
       await settle();
       assert.equal(links().length, literal ? 1 : 0, "atalho da ficha vinculada");
+    } finally { await m.unmount(); }
+  });
+}
+
+// Cobertura de permissão do atalho de conflito da pré-entrada.
+
+for (const allowed of [false, true]) {
+  test(`conflito pré-entrada: leitura ${allowed}`, async () => {
+    reset();
+    writeProcessDraft(preentryDraftKey(ORG, "ana"), filled);
+    posts = [refusal(409, "client_action_conflict", { details: { processId: PID } })];
+    const m = await mount(<PreEntradaModal context={{ tenantId: ORG }} userId="ana" canOpenProcess={allowed} onClose={() => {}} onCreated={() => {}} onOpenProcess={() => {}} />);
+    try {
+      await save(m);
+      says(m, "Este envio já abriu um processo, com outros dados.");
+      assert.equal(buttons(m, "Abrir o processo").length, allowed ? 1 : 0);
     } finally { await m.unmount(); }
   });
 }

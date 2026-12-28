@@ -28,6 +28,7 @@ export function PreEntradaModal({
   onClose,
   onCreated,
   onOpenProcess,
+  canOpenProcess,
 }: {
   readonly context: ProcessesApiContext;
   readonly userId?: string;
@@ -35,6 +36,7 @@ export function PreEntradaModal({
   /** Sem número de processo na resposta, a lista só é relida. */
   readonly onCreated: (processId: string | null) => void;
   readonly onOpenProcess: (processId: string) => void;
+  readonly canOpenProcess: boolean;
 }) {
   const draftKey = preentryDraftKey(context.tenantId, userId);
   const [form, setForm] = useState<ProcessDraft>(() => {
@@ -198,7 +200,7 @@ export function PreEntradaModal({
         </div>
         {notice ? (
           <div role="alert">
-            <OpenNoticeAlert notice={notice} saving={saving} onOpenProcess={onOpenProcess} onSendAsNew={sendAsNew} onConfirm={() => undefined} />
+            <OpenNoticeAlert notice={notice} saving={saving} onOpenProcess={canOpenProcess ? onOpenProcess : undefined} onSendAsNew={sendAsNew} onConfirm={() => undefined} />
           </div>
         ) : null}
         <footer className="exit-process-footer" style={footerStyle}>

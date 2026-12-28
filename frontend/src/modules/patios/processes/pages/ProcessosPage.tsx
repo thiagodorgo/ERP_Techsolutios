@@ -603,6 +603,7 @@ export function ProcessosPage() {
 
       {preentryOpen && canPreentry ? (
         <PreEntradaModal
+          canOpenProcess={permissions.includes("impound:read")}
           key={context.tenantId}
           context={context}
           userId={session?.user?.id}
@@ -610,7 +611,7 @@ export function ProcessosPage() {
           onOpenProcess={(processId) => navigate(`/patios/processos/${encodeURIComponent(processId)}`)}
           onCreated={(processId) => {
             setPreentryOpen(false);
-            if (processId) navigate(`/patios/processos/${encodeURIComponent(processId)}`);
+            if (processId && permissions.includes("impound:read")) navigate(`/patios/processos/${encodeURIComponent(processId)}`);
             else void refresh();
           }}
         />
