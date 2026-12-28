@@ -32,6 +32,10 @@ export function toChecklistRunSummaryListDto(runs: readonly ChecklistRunSummary[
       reopenedFromRunId: run.reopenedFromRunId ?? null,
       supersededByRunId: run.supersededByRunId ?? null,
       currentRunId: run.currentRunId ?? null,
+      // B-LEG-M02-15 15cb — a tela esconde o botão de reabrir na vistoria histórica SEM depender da
+      // leitura do acervo: o servidor já sabe (mesma regra do 409, o mapa do importador) e materializa
+      // o booleano — nunca ausente, para a tela não tratar `undefined` como "pode reabrir".
+      historical: run.historical === true,
     })),
   };
 }

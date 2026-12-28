@@ -244,6 +244,11 @@ function fakePrismaClient(runs: readonly FakeRunRecord[], linkedRunIds: readonly
           .map((run) => ({ id: run.id, reopened_from_run_id: run.reopened_from_run_id }));
       },
     },
+    // B-LEG-M02-15 15cb — a lista agora consulta o mapa do importador para marcar `historical`
+    // (a mesma regra do 409). Nenhum run deste mundo é histórico: o mapa devolve vazio.
+    legacyInspectionMap: {
+      findMany: async () => [],
+    },
   };
   return { client, chainQueries };
 }
