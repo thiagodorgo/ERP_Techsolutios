@@ -122,8 +122,23 @@ const kSessionChangedMessage = 'A organização mudou. Nada foi enviado; o que f
 
 /// Herda direto de [ApiError], nunca de [ApiUnauthorizedError]: um
 /// `on ApiUnauthorizedError` leva a ação a `conflict` ou manda ao login.
-final class ApiSessionChangedError extends ApiError {
+sealed class ApiReplayDeferredError extends ApiError {
+  const ApiReplayDeferredError(super.safeMessage);
+}
+
+final class ApiSessionChangedError extends ApiReplayDeferredError {
   const ApiSessionChangedError() : super(kSessionChangedMessage);
+}
+
+bool isPersonalDataRestriction(int? statusCode, Object? body) {
+  if (statusCode != 403) return false;
+  final envelope = body is Map ? body['error'] : null;
+  return envelope is Map && envelope['code'] == 'personal_data_restricted';
+}
+
+final class ApiPersonalDataRestrictedError extends ApiReplayDeferredError {
+  const ApiPersonalDataRestrictedError()
+    : super('Complete seus dados pessoais para continuar.');
 }
 
 /// Thrown by Pending* stubs when the remote integration is not yet active.

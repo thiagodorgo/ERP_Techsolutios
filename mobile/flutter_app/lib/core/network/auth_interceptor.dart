@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../auth/session_renewal.dart';
+import 'api_error.dart';
 
 /// B-APP-SESSAO-RENOVA (D4) — a porta da renovação em cada cliente autenticado.
 ///
@@ -25,6 +26,8 @@ class AuthRefreshInterceptor extends Interceptor {
     required this.currentEpoch,
     this.boundSessionKey,
     this.currentSessionKey = _noLiveSessionKey,
+    this.personalDataRestricted,
+    this.restrictPersonalData,
   });
 
   final Dio client;
@@ -50,6 +53,9 @@ class AuthRefreshInterceptor extends Interceptor {
 
   /// T-b: a chave da sessão viva de agora (`null` sem sessão autenticada).
   final String? Function() currentSessionKey;
+  final bool Function()? personalDataRestricted;
+  final Future<void> Function(String? accessToken, int epoch)?
+  restrictPersonalData;
 
   static String? _noLiveSessionKey() => null;
 
@@ -77,6 +83,15 @@ class AuthRefreshInterceptor extends Interceptor {
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     if (!_isAuthPath(options.path)) {
+      if (personalDataRestricted?.call() == true) {
+        return handler.reject(
+          DioException(
+            requestOptions: options,
+            type: DioExceptionType.cancel,
+            error: const ApiPersonalDataRestrictedError(),
+          ),
+        );
+      }
       // dart format off
       if (_sessionChanged()) return handler.reject(_sessionChangedRequest(options)); // T-b: cliente de outra sessão
       // dart format on
@@ -94,10 +109,16 @@ class AuthRefreshInterceptor extends Interceptor {
     DioException err,
     ErrorInterceptorHandler handler,
   ) async {
-    if (err.response?.statusCode != 401) return handler.next(err);
     if (_isAuthPath(err.requestOptions.path)) return handler.next(err);
-
     final epoch = err.requestOptions.extra['_authEpoch'] as int? ?? -1;
+    if (isPersonalDataRestriction(
+      err.response?.statusCode,
+      err.response?.data,
+    )) {
+      await restrictPersonalData?.call(_bearer(err.requestOptions), epoch);
+      return handler.next(err);
+    }
+    if (err.response?.statusCode != 401) return handler.next(err);
     // dart format off
     if (err.requestOptions.extra['_authRetry'] == true) { // repetido: não renova de novo
       // dart format on

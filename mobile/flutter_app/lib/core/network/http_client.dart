@@ -74,6 +74,8 @@ Dio createAuthenticatedHttpClient(
   required int Function() currentEpoch,
   String? boundSessionKey,
   String? Function()? currentSessionKey,
+  bool Function()? personalDataRestricted,
+  Future<void> Function(String? accessToken, int epoch)? restrictPersonalData,
 }) {
   final dio = createExpenseHttpClient(config);
   dio.interceptors.add(
@@ -85,6 +87,8 @@ Dio createAuthenticatedHttpClient(
       currentEpoch: currentEpoch,
       boundSessionKey: boundSessionKey,
       currentSessionKey: currentSessionKey ?? _noLiveSessionKey,
+      personalDataRestricted: personalDataRestricted,
+      restrictPersonalData: restrictPersonalData,
     ),
   );
   return dio;
@@ -108,6 +112,10 @@ final _kReasonShape = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
 // Converts a DioException to a typed ApiError.
 // Never includes response body, URLs with private parameters, or tokens.
 ApiError mapDioError(DioException e) {
+  if (e.error is ApiPersonalDataRestrictedError ||
+      isPersonalDataRestriction(e.response?.statusCode, e.response?.data)) {
+    return const ApiPersonalDataRestrictedError();
+  }
   // dart format off
   if (e.error is SessionChangedLocalError) return const ApiSessionChangedError(); // T-b: não tentou
   if (e.error is SessionRenewalLocalError) return const ApiServerError(statusCode: 0, safeMessage: kSessionCheckFailedMessage);

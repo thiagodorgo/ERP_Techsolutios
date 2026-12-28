@@ -124,14 +124,15 @@ class DioExpenseReceiptUploadApi implements ExpenseReceiptUploadApi {
       return ExpenseReceiptUploadResponse.fromBody(response.data);
     } on DioException catch (error) {
       final status = error.response?.statusCode;
-      // (e) O `mapDioError` compartilhado junta 401 e 403; o upload os separa pelo status.
+      final mapped = mapDioError(error);
+      if (mapped is ApiPersonalDataRestrictedError) throw mapped;
       if (status == 403) throw const ExpenseReceiptForbidden();
       // (c)4 e §12.9 — 422 e 400 com motivo são recusa de domínio: o motivo sai do corpo.
       final reason = _receiptErrorReason(error.response?.data);
       if (reason != null && (status == 422 || status == 400)) {
         throw ExpenseReceiptRefusal(status!, reason);
       }
-      throw mapDioError(error);
+      throw mapped;
     }
   }
 }
@@ -402,11 +403,9 @@ class ExpenseReceiptSyncService {
             );
             conflicts.add(next);
           }
-          // dart format off
-        } on ApiSessionChangedError { // sessão trocou: comprovante
-          // dart format on
+        } on ApiReplayDeferredError catch (error) {
           // Não tentou: nada sobe, nada vai a `busy` nem a `failed`; o laço para.
-          await record(backToPendingSessionChanged(syncing));
+          await record(backToPendingDeferred(syncing, error));
           await _repository.markReceiptUploadStatus(
             reportLocalId,
             receiptLocalId,

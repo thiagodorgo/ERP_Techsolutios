@@ -140,22 +140,19 @@ class DioInventorySyncBatchApi implements InventorySyncBatchApi {
   final InventorySyncCodec _codec;
 
   @override
-  Future<List<SyncActionResult>> sendBatch(List<SyncAction> actions) async {
-    final results = <SyncActionResult>[];
-    for (var start = 0; start < actions.length; start += batchSize) {
-      final end = (start + batchSize).clamp(0, actions.length);
-      final chunk = actions.sublist(start, end);
-      try {
-        final response = await _client.post(
-          InventoryApiEndpoints.sync,
-          data: _codec.encodeRequest(chunk),
-        );
-        results.addAll(_codec.decodeResponse(response.data));
-      } on DioException catch (error) {
-        throw mapDioError(error);
-      }
+  Future<List<SyncActionResult>> sendBatch(List<SyncAction> actions) =>
+      sendSyncChunks(actions, batchSize, _sendChunk);
+
+  Future<List<SyncActionResult>> _sendChunk(List<SyncAction> actions) async {
+    try {
+      final response = await _client.post(
+        InventoryApiEndpoints.sync,
+        data: _codec.encodeRequest(actions),
+      );
+      return _codec.decodeResponse(response.data);
+    } on DioException catch (error) {
+      throw mapDioError(error);
     }
-    return results;
   }
 }
 
@@ -260,11 +257,7 @@ class InventorySyncReplayService {
 
     List<SyncActionResult> results;
     try {
-      results = <SyncActionResult>[];
-      for (var start = 0; start < syncing.length; start += 50) {
-        final end = (start + 50).clamp(0, syncing.length);
-        results.addAll(await _api.sendBatch(syncing.sublist(start, end)));
-      }
+      results = await sendSyncChunks(syncing, 50, _api.sendBatch);
       // dart format off
     } on ApiSessionExpiredError { // sessão morta: lote de estoque
       // dart format on
@@ -276,11 +269,9 @@ class InventorySyncReplayService {
         failed: failed,
         conflicts: conflicts,
       );
-      // dart format off
-    } on ApiSessionChangedError { // sessão trocou: lote de estoque
-      // dart format on
+    } on ApiReplayDeferredError catch (error) {
       for (final action in syncing) {
-        await _queue.update(backToPendingSessionChanged(action));
+        await _queue.update(backToPendingDeferred(action, error));
       }
       return SyncReplayResult(
         synced: synced,
@@ -328,8 +319,16 @@ class InventorySyncReplayService {
     }
 
     final byId = {for (final result in results) result.clientActionId: result};
+    if (results.any((result) => result.deferredByPersonalData)) {
+      for (final action in pending) {
+        if (byId[action.clientActionId]?.deferredByPersonalData == true) {
+          await _queue.update(action.copyWith(status: SyncStatus.pending));
+        }
+      }
+    }
     for (final action in syncing) {
       final result = byId[action.clientActionId];
+      if (result?.deferredByPersonalData == true) continue;
       if (result == null) {
         final next = _failed(
           action,
