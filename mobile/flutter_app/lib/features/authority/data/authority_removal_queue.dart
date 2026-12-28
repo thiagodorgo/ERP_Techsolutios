@@ -248,6 +248,8 @@ class AuthorityRemovalQueue {
               action.payload['content_type'] as String,
             ),
           );
+        } on ApiReplayDeferredError {
+          return null;
         } on AuthoritySendError catch (error) {
           if (error.failure != AuthoritySendFailure.rejected) {
             return error.failure;
