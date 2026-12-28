@@ -65,7 +65,7 @@ if (!connectionString) {
     const w3 = randomUUID(); // EM ANDAMENTO, pátio 1, sem título → fora do corte (não é concluída)
     const w4 = randomUUID(); // concluída, pátio 1, título CANCELLED → not_invoiced (mandato: cancelado não conta)
     const w5 = randomUUID(); // concluída, pátio 2, sem título → not_invoiced (prova o recorte de pátio no total)
-    const wB = randomUUID(); // concluída da organização B, sem título → nunca aparece para A
+    const wB = randomUUID(); // concluída da organização B, título OPEN → nunca aparece para A
     const titleW2 = randomUUID();
     const titleW4 = randomUUID();
 
@@ -117,6 +117,7 @@ if (!connectionString) {
     };
     await seedTitle(titleW2, tenantA, w2, "open");
     await seedTitle(titleW4, tenantA, w4, "cancelled");
+    await seedTitle(randomUUID(), tenantB, wB, "open");
 
     const seedItem = async (workOrderId: string, total: number, extra: "" | "stamped" | "deleted") => {
       await admin.$executeRawUnsafe(
@@ -153,6 +154,7 @@ if (!connectionString) {
       await h.admin.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = $1::uuid`, h.tenantA);
       await h.admin.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = $1::uuid`, h.tenantA);
       await h.admin.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, h.tenantA);
+      await h.admin.$executeRawUnsafe(`DELETE FROM financial_titles WHERE tenant_id = $1::uuid`, h.tenantB);
       await h.admin.$executeRawUnsafe(`DELETE FROM work_orders WHERE tenant_id = $1::uuid`, h.tenantB);
       await h.admin.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, h.tenantB);
     } finally {
@@ -161,13 +163,19 @@ if (!connectionString) {
     }
   });
 
-  test("D1+D2 · filtro not_invoiced no banco: só concluída sem título válido; total = Σ dos itens faturáveis do recorte inteiro", async () => {
+  test("D1 · filtro not_invoiced no banco: só concluídas sem título válido", async () => {
     const h = await harness();
-    const result = await h.repository.list({ tenantId: h.tenantA, limit: 1, offset: 0, billingNotInvoicedOnly: true });
+    const result = await h.repository.list({ tenantId: h.tenantA, limit: 50, offset: 0, billingNotInvoicedOnly: true });
     const ids = result.items.map((item) => item.id).sort();
     assert.deepEqual(ids, [h.w1, h.w4, h.w5].sort(), "faturada (título open), em andamento e a OS da organização B ficam fora");
+  });
+
+  test("D2 · limit 1 devolve uma OS e os totais do recorte inteiro", async () => {
+    const h = await harness();
+    const result = await h.repository.list({ tenantId: h.tenantA, limit: 1, offset: 0, billingNotInvoicedOnly: true });
+    assert.equal(result.items.length, 1);
     assert.equal(result.total, 3);
-    // A página tem 1 OS (limit=1), mas o total cobre o conjunto inteiro: 200 (w1) + 30 (w4) + 70 (w5).
+    // Itens faturáveis: 200 (w1) + 30 (w4) + 70 (w5).
     assert.deepEqual(result.billingTotals, { count: 3, byCurrency: [{ currency: "BRL", amount: 300 }] });
   });
 
