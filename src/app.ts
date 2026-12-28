@@ -197,6 +197,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   const strictJson = express.json({ limit: "2mb" });
   const groupManagerJson = express.json({ limit: "2mb", strict: false });
   function parseRequestJson(request: Request, response: Response, next: NextFunction) {
+    if (/^\/api\/v1\/auth\/login\/?$/i.test(request.path)) response.setHeader("Cache-Control", "private, no-store");
     const isGroupManagerPost = request.method === "POST"
       && /^\/api\/v1\/platform\/billing\/economic-groups\/[^/]+\/managers\/?$/i.test(request.path);
     return (isGroupManagerPost ? groupManagerJson : strictJson)(request, response, next);
