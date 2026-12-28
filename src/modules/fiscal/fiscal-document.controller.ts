@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { toFiscalDocumentDto, toIssuedNfseDto, toFiscalDocumentReadDto, toFiscalDocumentListDto, toFiscalDocumentPageItemDto } from "./fiscal.dto.js";
+import { safeAmountCents } from "./fiscal-document.repository.js";
 import type { FiscalDocumentService } from "./fiscal-document.service.js";
 
 export type FiscalDocumentServiceResolver = () => Promise<FiscalDocumentService>;
@@ -80,6 +81,22 @@ export class FiscalDocumentController {
     const result = await service.fetchPdf(actor, this.target(request));
     await this.audit(request, "fiscal.document.print_requested", result.document.id, { status: result.document.status });
     return result;
+  }
+
+  async printById(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.fetchPdfById(actor, String(request.params.id));
+    await this.audit(request, "fiscal.document.print_requested", result.document.id, { status: result.document.status });
+    return result;
+  }
+
+  async report(request: Request) {
+    const [service, actor] = await this.context(request);
+    const page = await service.reportFiscalDocuments(actor, request.query ?? {});
+    const filterNames = ["status", "issued_from", "issued_to", "q", "sort", "yard_id", "yardId", "branch_id", "jurisdiction_profile_id", "processId", "archived"];
+    const filters = Object.fromEntries(filterNames.flatMap((key) => typeof request.query[key] === "string" ? [[key, request.query[key]]] : []));
+    await this.audit(request, "fiscal.document.report", "report", { count: page.pagination.totalItems, format: "data" });
+    return { status: 200, data: { filters, generated_at: new Date().toISOString(), items: page.items.map((item) => ({ ...toFiscalDocumentPageItemDto(item), amount_cents: safeAmountCents(item.totalAmount) })), total_amount_cents: page.totalAmountCents, total_items: page.pagination.totalItems } };
   }
 
   async listForProcess(request: Request) {

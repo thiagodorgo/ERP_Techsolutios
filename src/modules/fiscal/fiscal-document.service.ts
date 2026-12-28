@@ -477,6 +477,16 @@ export class FiscalDocumentService {
   async fetchPdf(actor: FiscalActor, target: NfseIssueTarget): Promise<{ document: FiscalDocument; file: VerifiedFileToSend }> {
     if (!UUID.test(target.processId) || !UUID.test(target.chargeId)) throw processNotFound();
     const document = await this.loadDocumentForPrint(actor, target).catch(uniformReadNotFound);
+    return this.renderDocumentPdf(actor, document);
+  }
+
+  async fetchPdfById(actor: FiscalActor, documentId: string): Promise<{ document: FiscalDocument; file: VerifiedFileToSend }> {
+    if (!UUID.test(documentId)) throw fiscalDocumentNotFound();
+    const document = await this.loadDocumentInScope(actor, documentId, "read").catch(uniformReadNotFound);
+    return this.renderDocumentPdf(actor, document);
+  }
+
+  private async renderDocumentPdf(actor: FiscalActor, document: FiscalDocument): Promise<{ document: FiscalDocument; file: VerifiedFileToSend }> {
     if (!(PRINTABLE_FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(document.status)) {
       throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_not_printable", "The fiscal document is not printable.");
     }

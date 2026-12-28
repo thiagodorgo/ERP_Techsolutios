@@ -69,7 +69,30 @@ export function createFiscalRouter(
   router.get(
     "/fiscal/documents",
     requirePermission(FISCAL_PERMISSIONS.read),
+    requirePermission("screen:finance.fiscalDocuments"),
     handleAsyncRoute(async (request, response) => send(response, await documentController.list(request))),
+  );
+  router.get(
+    "/fiscal/documents/report",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    requirePermission("screen:finance.fiscalDocuments"),
+    requirePermission("reports:read"),
+    requirePermission("reports:money:read"),
+    requirePermission("reports:export"),
+    handleAsyncRoute(async (request, response) => {
+      response.setHeader("Cache-Control", "private, no-store");
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      send(response, await documentController.report(request));
+    }),
+  );
+  router.get(
+    "/fiscal/documents/:id/print",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    requirePermission("screen:finance.fiscalDocuments"),
+    handleAsyncRoute(async (request, response) => {
+      response.setHeader("Cache-Control", "private, no-store");
+      await sendVerifiedFile(response, (await documentController.printById(request)).file);
+    }),
   );
   router.get(
     "/fiscal/documents/:documentId",

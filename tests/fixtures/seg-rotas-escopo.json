@@ -139,6 +139,8 @@
   "GET /api/v1/fiscal/configuration": {"escopo":"PATIO","prova":"src/modules/fiscal/fiscal.service.ts#canAccessScopedResource"},
   "GET /api/v1/fiscal/documents": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/fiscal/documents/:documentId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/fiscal/documents/:id/print": {"escopo":"PATIO","prova":"src/modules/fiscal/fiscal.service.ts#canAccessScopedResource"},
+  "GET /api/v1/fiscal/documents/report": {"escopo":"PATIO","prova":"src/modules/fiscal/fiscal.service.ts#resolveActorAccessScope"},
   "GET /api/v1/fiscal/process-summaries": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/fiscal/yards/:yardId/charge-service-links": {"escopo":"PATIO","prova":"src/modules/fiscal/fiscal-charge-link.ts#canAccessScopedResource"},
   "GET /api/v1/fuel-logs": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
