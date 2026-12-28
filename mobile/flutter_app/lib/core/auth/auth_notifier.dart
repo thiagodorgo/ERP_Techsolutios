@@ -117,6 +117,13 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   /// ou `null` sem sessão autenticada. O cliente HTTP guarda a do nascimento.
   String? get liveSessionKey => _sessionKey(state.asData?.value);
 
+  /// O dono da sessão de agora (`sessionOwnerOf`), autenticada ou restrita; ou
+  /// `null` sem sessão.
+  String? get sessionOwner {
+    final session = state.asData?.value.session;
+    return session == null ? null : sessionOwnerOf(session);
+  }
+
   bool get isPersonalDataRestricted =>
       state.asData?.value.isPersonalDataRestricted ?? false;
 
@@ -427,22 +434,41 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     if (challenge == null || challenge.purpose != SecondFactorPurpose.verify) {
       return;
     }
+    // A tentativa só vale para a época em que começou: outro login, a
+    // desistência ou a própria conclusão a superam, e ela não grava nem publica.
+    final attempt = _epoch;
+    bool isCurrentAttempt() => ref.mounted && attempt == _epoch;
     final repository = ref.read(authRepositoryProvider);
     try {
       final session = await repository.verifySecondFactor(
         challengeToken: challenge.token,
         code: code,
       );
-      final next = AuthState.forSession(session);
-      if (next.isAuthenticated) {
-        unawaited(
-          ref
-              .read(telemetryRetryGateProvider)
-              .reset(session.user.tenantId, session.user.sub),
-        );
+      final release = await _enterSessionLock();
+      try {
+        if (!isCurrentAttempt()) return;
+        await repository.commitRefreshed(session);
+        if (!isCurrentAttempt()) {
+          // Superada durante a gravação: quem a superou espera a trava e pode
+          // não gravar nada (login recusado). A sessão de A não fica guardada.
+          await repository.clearSession();
+          return;
+        }
+        _bumpEpoch(); // ciclo: segundo fator confirmado
+        final next = AuthState.forSession(session);
+        if (next.isAuthenticated) {
+          unawaited(
+            ref
+                .read(telemetryRetryGateProvider)
+                .reset(session.user.tenantId, session.user.sub),
+          );
+        }
+        state = AsyncValue.data(next);
+      } finally {
+        release();
       }
-      state = AsyncValue.data(next);
     } on ApiError catch (error) {
+      if (!isCurrentAttempt()) return;
       state = AsyncValue.data(
         AuthState.awaitingSecondFactor(
           challenge,
@@ -452,6 +478,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
   }
 
   void dismissSecondFactor() {
+    _bumpEpoch(); // ciclo: desistiu do segundo fator
     state = const AsyncValue.data(
       AuthState(status: AuthStatus.unauthenticated),
     );
@@ -654,7 +681,7 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     // dart format off
     if (failedAccessToken != null && current != failedAccessToken) { // outro pedido já renovou
       // dart format on
-      return Future.value(SessionRenewed(current));
+      return Future.value(SessionRenewed(current, owner: sessionOwner));
     }
     final inFlight = _inFlight;
     if (inFlight != null) return inFlight; // uma renovação por vez
@@ -718,7 +745,10 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
       // dart format off
       unawaited(ref.read(pendingRevocationsProvider).drain()); // renovou: o servidor responde, esvazia a fila
       // dart format on
-      return SessionRenewed(fresh.tokens.accessToken);
+      return SessionRenewed(
+        fresh.tokens.accessToken,
+        owner: sessionOwnerOf(fresh),
+      );
     } finally {
       release();
     }

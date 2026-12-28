@@ -404,13 +404,16 @@ Future<ProviderContainer> pumpGateApp(
   WidgetTester tester,
   GateWorld world, {
   void Function()? eachFrame,
+  List<Override> extraOverrides = const [],
 }) async {
   tester.view.physicalSize = const Size(1170, 2436);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
 
-  final container = ProviderContainer(overrides: world.overrides);
+  final container = ProviderContainer(
+    overrides: [...world.overrides, ...extraOverrides],
+  );
   addTearDown(container.dispose);
   await tester.pumpWidget(
     UncontrolledProviderScope(

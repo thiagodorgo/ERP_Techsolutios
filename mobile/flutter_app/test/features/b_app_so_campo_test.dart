@@ -18,7 +18,10 @@ import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/auth/ui/web_only_screen.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_store.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/data/yard_entry_photo_upload.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/domain/yard_entry_photo.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
@@ -166,6 +169,7 @@ Future<_Run> _open(
   List<WorkOrderEvidence> evidence = const [],
   List<SyncAction> receipts = const [],
   List<MobileChecklistAttachmentMetadata> attachments = const [],
+  List<YardEntryPhotoDraft> entryPhotos = const [],
 }) async {
   final world = GateWorld(accepted: true);
   world.signIn();
@@ -187,7 +191,12 @@ Future<_Run> _open(
       await checklists.saveAttachment(item);
     }
   }
+  final photoStore = InMemoryYardEntryPhotoStore();
+  for (final photo in entryPhotos) {
+    await photoStore.add(photo);
+  }
   final overrides = <Override>[
+    yardEntryPhotoStoreProvider.overrideWithValue(photoStore),
     // A posição 1 do mundo é o bootstrap fixo: aqui ele vem do guardado, como
     // no app, ou do servidor.
     ...(world.overrides..removeAt(_worldWorkOrderStore))
@@ -472,6 +481,49 @@ void main() {
     final run = await _openSharedDevice(tester);
     final pending = await run.container.read(unsentProvider(gateTenant).future);
     expect(pending.count, 1);
+  });
+
+  testWidgets('fotos da entrada do pátio entram em "a enviar": só as desta '
+      'pessoa, nesta organização, que ainda podem sair', (tester) async {
+    YardEntryPhotoDraft foto(
+      String chave,
+      YardEntryPhotoStatus status, {
+      String tenant = gateTenant,
+      String user = gateUser,
+      String? ref = 'evidence-blob:12345678',
+    }) => YardEntryPhotoDraft(
+      owner: (tenantId: tenant, userId: user),
+      processId: 'processo-1',
+      clientActionId: chave,
+      position: 'FRONT',
+      fileName: 'frente.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 2,
+      sha256: '',
+      capturedAt: DateTime.utc(2026, 12, 28),
+      localBlobRef: ref,
+      status: status,
+    );
+    final run = await _open(
+      tester,
+      repo: _Repo(cached: _boot(allowed: false).withOwnerKey(_owner())),
+      queued: 0,
+      offline: true,
+      entryPhotos: [
+        foto('a', YardEntryPhotoStatus.pending),
+        foto('b', YardEntryPhotoStatus.forbidden),
+        foto('c', YardEntryPhotoStatus.stored, ref: null),
+        foto('d', YardEntryPhotoStatus.conflict),
+        foto('e', YardEntryPhotoStatus.pending, user: 'outra-pessoa'),
+        foto('f', YardEntryPhotoStatus.pending, tenant: 'outra-organizacao'),
+      ],
+    );
+    expect((await run.container.read(webOnlyPendingProvider.future)).photos, 2);
+    expect(
+      (await run.container.read(unsentProvider(gateTenant).future)).count,
+      2,
+    );
+    expect(find.text('2 itens ainda a enviar'), findsOneWidget);
   });
 
   testWidgets('N2 recibo antigo sem dono mantém a foto de OS na contagem', (

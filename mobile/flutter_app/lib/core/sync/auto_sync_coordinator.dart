@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../features/auth/auth_models.dart';
 import '../../features/checklists/data/checklist_attachment_upload.dart';
 import '../../features/checklists/data/checklist_repository.dart';
+import '../../features/checklists/data/yard_entry_photo_upload.dart';
 import '../../features/work_orders/data/field_dispatch_repository.dart';
 import '../auth/auth_notifier.dart';
 import '../bootstrap/bootstrap_repository.dart';
@@ -237,6 +238,13 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         ref.read(currentSyncUserIdProvider),
       ).mine.isNotEmpty;
     } catch (_) {}
+    if (!pending && ref.mounted) {
+      try {
+        pending = await ref
+            .read(yardEntryPhotoServiceProvider)
+            .hasPendingUpload(tenantId);
+      } catch (_) {}
+    }
     if (!pending && positions && ref.mounted) {
       final userId = ref.read(currentSyncUserIdProvider);
       if (userId == null) return;
@@ -472,6 +480,13 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
             .uploadTenant(tenantId);
       } catch (_) {
         // Falha isolada do upload de foto nao bloqueia os demais dominios.
+      }
+      if (superseded()) return;
+      // B-FECHA-VISTORIA-FOTOS — as fotos da entrada no pátio, por posição.
+      try {
+        await ref.read(yardEntryPhotoServiceProvider).uploadTenant(tenantId);
+      } catch (_) {
+        // Falha isolada: as fotos continuam guardadas para a próxima passada.
       }
       if (superseded()) return;
       // Evidence metadata sync

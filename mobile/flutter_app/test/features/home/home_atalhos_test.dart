@@ -237,6 +237,7 @@ void main() {
             '/work-orders/${os.first.localId}/execute',
             '/work-orders/${os.last.localId}',
             '/expenses',
+            '/yard-processes',
             '/profile',
           ]),
         );

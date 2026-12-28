@@ -148,10 +148,14 @@ class _BlobStore extends InMemoryEvidenceBlobStore {
   int saved = 0;
 
   @override
-  Future<String> save(Uint8List bytes, {required String contentType}) async {
+  Future<String> save(
+    Uint8List bytes, {
+    required String contentType,
+    String? ref,
+  }) async {
     if (failSave) throw const FileSystemException('Blob indisponível');
     saved++;
-    return super.save(bytes, contentType: contentType);
+    return super.save(bytes, contentType: contentType, ref: ref);
   }
 
   @override
