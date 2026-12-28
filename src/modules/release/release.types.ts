@@ -235,6 +235,7 @@ export type ReleaseChargeBasis = {
 
 // ── Inputs de repositório ─────────────────────────────────────────────────────────────────────────────────────
 export type StartReleaseInput = RecipientContactFields & {
+  readonly recipientRegistration?: RecipientRegistration;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // ACTIVE_CUSTODY (guarda de corrida sob lock)
@@ -253,6 +254,7 @@ export type StartReleaseInput = RecipientContactFields & {
 // Ω5P PR-10b — cria o dossiê FOR_REPAIR (IN_PROGRESS) SEM transicionar o processo (montar). Sem checklist (o
 // FOR_REPAIR não exige requisitos — art. 271 §2º ≠ §1º). O partial-unique barra 2 liberações em curso.
 export type StartForRepairInput = RecipientContactFields & {
+  readonly recipientRegistration?: RecipientRegistration;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedStatus: ImpoundStatus; // ACTIVE_CUSTODY (defensivo, evita dossiê órfão)

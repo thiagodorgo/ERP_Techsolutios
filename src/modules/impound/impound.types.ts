@@ -773,9 +773,12 @@ export type LegalRestrictionAlert = {
   readonly reason: string;
 };
 
+export type ActiveAuctionLot = { readonly id: string; readonly name: string; readonly lotId: string };
+
 // Dossiê (GET /impound-processes/:processId): processo + restrições + perfil operacional (A5).
 export type ImpoundProcessDetail = {
   readonly process: ImpoundProcess;
+  readonly activeAuctionEvent: ActiveAuctionLot | null;
   readonly legalRestrictions: readonly ProcessLegalRestriction[];
   readonly operationalProfile?: ProcessOperationalProfile;
   /** Ausente = quem lê não registra saída (ou o veículo não está no pátio). */

@@ -349,9 +349,7 @@ export class ReleaseService {
       if (!authorization) {
         throw new ReleaseError(422, "RELEASE_INVALID", "third_party_authorization_required", "A recipient outside the process people requires an explicit authorization.");
       }
-      // F1 — o registro do terceiro NÃO acontece aqui: o serviço entrega os DADOS (pessoa, retrato, origem) à
-      // gravação, que os registra dentro da transação, depois da conferência da versão. A abertura e a montagem
-      // do reparo registram logo depois de resolver, como hoje (via registerNow).
+      // O serviço entrega pessoa, retrato e origem. A gravação vincula o terceiro após as guardas do ato.
       relationship = "THIRD_PARTY";
       return {
         recipientName: party.displayName,
@@ -493,6 +491,7 @@ export class ReleaseService {
     resolveTransition(process, "RELEASE_IN_PROGRESS", { releaseStart: { alreadyInProgress, freezeRetroactive: false } });
     await this.assertNoActiveRenajud(actor.tenantId, normalizedId); // start
     await this.assertLegacyBilledPeriodConfirmed(actor.tenantId, normalizedId);
+    await this.repository.assertNoActiveAuctionLot(actor.tenantId, normalizedId);
     const resolved = await this.resolveRecipientFields(actor, normalizedId, body);
     const contacts = await this.resolveRecipientContacts(actor.tenantId, parseRecipientContacts(body), resolved.recipientPartyId, false);
     const required = {
@@ -533,16 +532,13 @@ export class ReleaseService {
 
     const startFrozenAt = process.frozenAt ?? occurredAt;
     const requirements = (await this.repository.loadReleaseRequirements(actor.tenantId, normalizedId)) ?? [];
-    // A abertura registra o terceiro logo depois de resolver, como hoje (o 409 da abertura desfaz tudo na mesma tx).
-    await this.registerNow(actor, resolved.recipientRegistration);
-    const { recipientRegistration: _registration, ...startFields } = resolved;
     return this.repository.startReleaseAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
       expectedFrom: decision.from,
       kind: "STANDARD", // PR-10a: caminho padrão. FOR_REPAIR = PR-10b.
       requirements,
-      ...startFields,
+      ...resolved,
       ...contacts,
       actorId: actor.userId,
       occurredAt,
@@ -552,22 +548,6 @@ export class ReleaseService {
         frozenAt: startFrozenAt,
       },
     });
-  }
-
-  // A abertura e a montagem do reparo registram o terceiro imediatamente; a troca em setRecipient entrega os DADOS
-  // à gravação (o repositório os registra dentro da transação, depois da conferência da versão). Grava e devolve undefined.
-  private async registerNow(actor: { tenantId: string; userId?: string }, recipientRegistration?: RecipientRegistration): Promise<undefined> {
-    if (recipientRegistration) {
-      await this.parties!.registerRecipient({
-        tenantId: actor.tenantId,
-        processId: recipientRegistration.processId,
-        partyId: recipientRegistration.partyId,
-        snapshot: recipientRegistration.snapshot,
-        source: recipientRegistration.source,
-        actorId: actor.userId,
-      });
-    }
-    return undefined;
   }
 
   // POST /impound-processes/:id/release/recipient — quem retira (release:process).
@@ -966,14 +946,12 @@ export class ReleaseService {
       if (process.status !== "ACTIVE_CUSTODY") {
         throw new ReleaseError(409, "RELEASE_TRANSITION_INVALID", "invalid_transition", `Cannot start a repair release from status ${process.status}.`);
       }
+      await this.repository.assertNoActiveAuctionLot(actor.tenantId, normalizedId);
       const repairDeadline = parseRepairDeadline(body.repair_deadline ?? body.repairDeadline);
       const transport = parseTransport(body);
       const explicit = parseRecipientContacts(body);
       const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
       const fields = await this.resolveRecipientFields(actor, normalizedId, body);
-      // A montagem do reparo registra o terceiro logo depois de resolver, como hoje.
-      await this.registerNow(actor, fields.recipientRegistration);
-      const { recipientRegistration: _registration, ...startFields } = fields;
       const view = await this.repository.startForRepairDossier({
         tenantId: actor.tenantId,
         processId: normalizedId,
@@ -981,8 +959,8 @@ export class ReleaseService {
         repairDeadline,
         ...transport,
         releaseDateInformed,
-        ...startFields,
-        ...(await this.resolveRecipientContacts(actor.tenantId, explicit, startFields.recipientPartyId, false)),
+        ...fields,
+        ...(await this.resolveRecipientContacts(actor.tenantId, explicit, fields.recipientPartyId, false)),
         actorId: actor.userId,
       });
       return { view, transitioned: false };

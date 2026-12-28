@@ -502,6 +502,7 @@ export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options:
     ...toExitViewDto(detail, options),
     ...(detail.yardTransfer ? { yardTransfer: toYardTransferViewDto(detail.yardTransfer) } : {}),
     ...toImpoundProcessDto(detail.process),
+    activeAuctionEvent: detail.activeAuctionEvent,
     legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
     operationalProfile: toOperationalProfileDto(detail.operationalProfile, options),
     regimeEntryCompositionRequired: detail.process.regime?.entryCompositionRequired === true, // M03-03e-b F-4
