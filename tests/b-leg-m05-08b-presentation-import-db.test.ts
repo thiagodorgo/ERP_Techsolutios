@@ -11,6 +11,7 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import { transformLegacyRow } from "../src/modules/legacy-import/legacy-row.transformer.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL?.trim();
@@ -43,6 +44,7 @@ if (!connectionString) {
     const tenantB = randomUUID();
     const batchA = randomUUID();
     const batchB = randomUUID();
+    const siblingBatch = randomUUID();
     const processA = randomUUID();
     const releaseA = randomUUID();
     const profileA = randomUUID();
@@ -52,7 +54,15 @@ if (!connectionString) {
     const profileB = randomUUID();
     const yardB = randomUUID();
 
-    const seedOrg = async (tenantId: string, profileId: string, yardId: string, processId: string, releaseId: string, plate: string, batchId: string) => {
+    const seedBatch = async (tenantId: string, batchId: string) => {
+      await admin.$executeRawUnsafe(
+        `INSERT INTO legacy_import_batches (id, tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
+         VALUES ($1::uuid, $2::uuid, 'synthetic', '1', '1', '1', 'people')`,
+        batchId, tenantId,
+      );
+    };
+
+    const seedOrg = async (tenantId: string, profileId: string, yardId: string, plate: string) => {
       await admin.$executeRawUnsafe(
         "INSERT INTO tenants (id, name, slug) VALUES ($1::uuid, $2, $3)",
         tenantId, `Organização ${plate}`, `m0508b-${plate.toLowerCase()}-${tenantId.slice(0, 8)}`,
@@ -65,6 +75,9 @@ if (!connectionString) {
         "INSERT INTO yards (id, tenant_id, name, address) VALUES ($1::uuid, $2::uuid, $3, $4)",
         yardId, tenantId, `Pátio ${plate}`, `Endereço ${plate}`,
       );
+    };
+
+    const seedRelease = async (tenantId: string, profileId: string, yardId: string, processId: string, releaseId: string, plate: string) => {
       await admin.$executeRawUnsafe(
         `INSERT INTO impound_processes
            (id, tenant_id, profile_id, yard_id, vehicle_plate, vehicle_brand, vehicle_model, vehicle_color,
@@ -79,11 +92,6 @@ if (!connectionString) {
         releaseId, tenantId, processId,
         new Date("2026-12-05T14:00:00.000Z"), new Date("2027-01-15T14:00:00.000Z"),
       );
-      await admin.$executeRawUnsafe(
-        `INSERT INTO legacy_import_batches (id, tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
-         VALUES ($1::uuid, $2::uuid, 'synthetic', '1', '1', '1', 'people')`,
-        batchId, tenantId,
-      );
     };
 
     const seedArchive = async (tenantId: string, batchId: string, sourceKey: string, payload: Record<string, string | null>, hash: string) => {
@@ -95,6 +103,7 @@ if (!connectionString) {
                  'veiculos_apresentar@1', $4, $5::uuid)`,
         tenantId, sourceKey, JSON.stringify(payload), hash, batchId,
       );
+      return { sourceKey, integritySha256: hash };
     };
 
     try {
@@ -103,20 +112,57 @@ if (!connectionString) {
       );
       assert.deepEqual({ su, bypass }, { su: false, bypass: false }, "sessão NOSUPERUSER NOBYPASSRLS");
 
-      await seedOrg(tenantA, profileA, yardA, processA, releaseA, "AAA1A11", batchA);
-      await seedOrg(tenantB, profileB, yardB, processB, releaseB, "AAA1A11", batchB);
-      // Arquivos distintos por organização, MESMA placa e MESMA chave de origem: o isolamento é o que separa.
-      await seedArchive(tenantA, batchA, "9001", payload29({ ve_id: "9001", ve_veic_placa: "AAA1A11", ve_data_saida: "2026-12-05" }), "a".repeat(64));
-      await seedArchive(tenantB, batchB, "9001", payload29({ ve_id: "9001", ve_veic_placa: "AAA1A11", ve_data_saida: "2026-12-05" }), "b".repeat(64));
-
+      await seedOrg(tenantA, profileA, yardA, "AAA1A11");
+      await seedOrg(tenantB, profileB, yardB, "AAA1A11");
+      await seedRelease(tenantA, profileA, yardA, processA, releaseA, "AAA1A11");
+      await seedRelease(tenantB, profileB, yardB, processB, releaseB, "AAA1A11");
+      await seedBatch(tenantA, batchA);
+      await seedBatch(tenantB, batchB);
       const repository = new PrismaLegacyImportRepository(role.client as never);
+      const payloadA = payload29({ ve_id: "9001", ve_veic_placa: "AAA1A11", ve_data_saida: "2026-12-05" });
+      const table = "veiculos_apresentar";
+      const { record } = transformLegacyRow({
+        table, sourceSystem: "legacy-erp", keyColumns: ["ve_id"],
+        columns: PAYLOAD_KEYS.map((column) => ({
+          table, column, itemId: `${table}.${column}`, description: "", usage: "", destination: "historical_record",
+        })),
+      }, payloadA);
+      const commitA = (batchId: string) => repository.commitTable(tenantA, {
+        batchId, table, nextTableIndex: 1, records: [record], issues: [],
+        sourceSnapshot: "synthetic", extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: "people",
+        counters: { rowsRead: 1n, rowsWritten: 1n, rowsHeld: 0n, rowsSkippedStructureOnly: 0n },
+      });
+      const first = await commitA(batchA);
+      const sourceA = { sourceKey: record.sourceKey, integritySha256: record.integritySha256 };
+      const inputA = { sourceSystem: "legacy-erp", importBatchId: batchA, sourceRecords: [sourceA], actorUserId: null };
+      // Mesma placa e chave na outra organização.
+      await seedArchive(tenantB, batchB, "9001", payloadA, "b".repeat(64));
+
+      // A14.2 — segundo lote na mesma organização, com obrigação própria ainda por projetar.
+      const siblingProcess = randomUUID();
+      await seedBatch(tenantA, siblingBatch);
+      await seedRelease(tenantA, profileA, yardA, siblingProcess, randomUUID(), "BBB2B22");
+      const sibling = await seedArchive(tenantA, siblingBatch, "9002",
+        payload29({ ve_id: "9002", ve_veic_placa: "BBB2B22", ve_data_saida: "2026-12-05" }), "e".repeat(64));
+      const siblingState = async () => ({
+        batch: await admin.legacyImportBatch.findUniqueOrThrow({
+          where: { tenant_id_id: { tenant_id: tenantA, id: siblingBatch } },
+        }),
+        reports: await admin.legacyReconciliationResult.findMany({
+          where: { tenant_id: tenantA, import_batch_id: siblingBatch }, orderBy: { dimension: "asc" },
+        }),
+        obligations: await admin.impoundPresentation.findMany({
+          where: { tenant_id: tenantA, process_id: siblingProcess },
+        }),
+      });
+      const beforeA = await siblingState();
 
       // T-BD01 — projeção de A não cruza para B (RLS sem bypass): nem leitura do arquivo de B, nem escrita.
-      const countersA = await repository.projectM05Presentations(tenantA, {
-        sourceSystem: "legacy-erp", importBatchId: batchA, actorUserId: null,
-      });
+      const countersA = await repository.projectM05Presentations(tenantA, inputA);
       assert.equal(countersA.read, 1, "só o arquivo de A é lido sob RLS");
       assert.equal(countersA.projected, 1);
+      assert.deepEqual(countersA.tables[0]!.sourceKeys, ["9001"]);
+      assert.deepEqual(await siblingState(), beforeA, "A preserva contadores, reconciliação e obrigações do lote irmão");
       const rowsA = await admin.$queryRawUnsafe<Array<{ id: string; processId: string; origin: string; sourceKey: string }>>(
         `SELECT id::text, process_id::text AS "processId", origin, legacy_source_key AS "sourceKey"
            FROM impound_presentations WHERE tenant_id = $1::uuid`, tenantA,
@@ -139,90 +185,70 @@ if (!connectionString) {
       assert.equal(reconciliation[0]!.status, "ready");
       assert.match(JSON.stringify(reconciliation[0]!.result), /"closed":true/);
 
-      // T-BD03 — replay idêntico grava ZERO: mesmos IDs, mesma cardinalidade, contadores de repetição.
-      const replay = await repository.projectM05Presentations(tenantA, {
-        sourceSystem: "legacy-erp", importBatchId: batchA, actorUserId: null,
+      const countersSibling = await repository.projectM05Presentations(tenantA, {
+        ...inputA, importBatchId: siblingBatch, sourceRecords: [sibling],
       });
+      assert.equal(countersSibling.read, 1);
+      assert.equal(countersSibling.projected, 1);
+      const projectedSibling = await siblingState();
+      assert.equal(projectedSibling.obligations.length, 1);
+      assert.equal(projectedSibling.obligations[0]!.legacy_source_key, "9002");
+
+      // T-BD03 — replay idêntico grava ZERO: mesmos IDs, mesma cardinalidade, contadores de repetição.
+      const replay = await repository.projectM05Presentations(tenantA, inputA);
+      assert.equal(replay.read, 1);
       assert.equal(replay.projected, 0);
       assert.equal(replay.replayed, 1);
+      assert.deepEqual(replay.tables[0]!.sourceKeys, ["9001"]);
+      assert.deepEqual(await siblingState(), projectedSibling);
       const afterReplay = await admin.$queryRawUnsafe<Array<{ n: number }>>(
         "SELECT count(*)::int AS n FROM impound_presentations WHERE tenant_id = $1::uuid", tenantA,
       );
-      assert.equal(afterReplay[0]!.n, 1);
+      assert.equal(afterReplay[0]!.n, 2);
+      const sameObligation = await admin.impoundPresentation.findFirstOrThrow({
+        where: { tenant_id: tenantA, process_id: processA },
+      });
+      assert.equal(sameObligation.id, rowsA[0]!.id);
       const mapsAfterReplay = await admin.$queryRawUnsafe<Array<{ n: number }>>(
         `SELECT count(*)::int AS n FROM legacy_record_maps
           WHERE tenant_id = $1::uuid AND source_table = 'veiculos_apresentar' AND target_model = 'ImpoundPresentation'`, tenantA,
       );
-      assert.equal(mapsAfterReplay[0]!.n, 1);
+      assert.equal(mapsAfterReplay[0]!.n, 2);
 
       // Replay concorrente: duas projeções ao mesmo tempo gravam UMA projeção (unique tenant+legacy_source_key).
       const batchC = randomUUID();
-      await admin.$executeRawUnsafe(
-        `INSERT INTO legacy_import_batches (id, tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
-         VALUES ($1::uuid, $2::uuid, 'synthetic', '1', '1', '1', 'people')`, batchC, tenantA,
-      );
+      await seedBatch(tenantA, batchC);
+      const repeated = await commitA(batchC);
+      assert.equal(repeated.records[0]!.id, first.records[0]!.id);
+      assert.equal(repeated.records[0]!.import_batch_id, batchA);
+      assert.equal(repeated.records[0]!.integrity_sha256, sourceA.integritySha256);
+      const inputC = { ...inputA, importBatchId: batchC };
       const concurrent = await Promise.allSettled([
-        repository.projectM05Presentations(tenantA, { sourceSystem: "legacy-erp", importBatchId: batchC, actorUserId: null }),
-        repository.projectM05Presentations(tenantA, { sourceSystem: "legacy-erp", importBatchId: batchC, actorUserId: null }),
+        repository.projectM05Presentations(tenantA, inputC),
+        repository.projectM05Presentations(tenantA, inputC),
       ]);
       const fulfilled = concurrent.filter((result) => result.status === "fulfilled");
       assert.ok(fulfilled.length >= 1, "ao menos uma ponta confirma");
+      for (const result of fulfilled) {
+        assert.equal(result.value.read, 1);
+        assert.equal(result.value.replayed, 1);
+        assert.equal(result.value.projected, 0);
+      }
       const afterConcurrent = await admin.$queryRawUnsafe<Array<{ n: number }>>(
         "SELECT count(*)::int AS n FROM impound_presentations WHERE tenant_id = $1::uuid", tenantA,
       );
-      assert.equal(afterConcurrent[0]!.n, 1, "replay concorrente grava uma projeção");
+      assert.equal(afterConcurrent[0]!.n, 2, "replay concorrente preserva as duas projeções");
 
-      // T-BD02/T-E15-02 — erro técnico no fim reverte TUDO: a segunda linha colide com a liberação já ocupada
-      // (unique tenant+release), e a primeira linha projetada no mesmo tx não sobrevive; o arquivo original
-      // (historical_records) já confirmado permanece íntegro nas quatro saídas.
+      // T-BD02/T-E15-02 — a divergência de hash da segunda linha reverte a primeira projeção
+      // no mesmo tx. O arquivo M14 confirmado e as obrigações preexistentes permanecem íntegros.
       const batchD = randomUUID();
-      await admin.$executeRawUnsafe(
-        `INSERT INTO legacy_import_batches (id, tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
-         VALUES ($1::uuid, $2::uuid, 'synthetic', '1', '1', '1', 'people')`, batchD, tenantA,
-      );
-      const processA2 = randomUUID();
-      const releaseA2 = randomUUID();
-      await admin.$executeRawUnsafe(
-        `INSERT INTO impound_processes
-           (id, tenant_id, profile_id, yard_id, vehicle_plate, vehicle_brand, vehicle_model, vehicle_color,
-            origin_authority, vehicle_unidentified, status, entered_at)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'CCC3C33', 'Marca', 'Modelo', 'Cinza',
-                 'Autoridade de teste', false, 'RELEASED_FOR_REPAIR', $5::timestamptz)`,
-        processA2, tenantA, profileA, yardA, new Date("2026-12-01T12:00:00.000Z"),
-      );
-      await admin.$executeRawUnsafe(
-        `INSERT INTO impound_releases (id, tenant_id, process_id, kind, status, released_at, repair_deadline)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, 'FOR_REPAIR', 'AUTHORIZED', $4::timestamptz, $5::timestamptz)`,
-        releaseA2, tenantA, processA2, new Date("2026-12-05T14:00:00.000Z"), new Date("2027-01-15T14:00:00.000Z"),
-      );
-      // 9000 vem antes na ordem da projeção e projeta normal; 9001 (arquivo antigo, chave nova no mapa por lote) colide no unique da liberação.
-      await seedArchive(tenantA, batchD, "9000", payload29({ ve_id: "9000", ve_veic_placa: "CCC3C33", ve_data_saida: "2026-12-05" }), "c".repeat(64));
-      await admin.$executeRawUnsafe(
-        `INSERT INTO historical_records
-           (tenant_id, source_system, source_table, source_key, record_class, period_state, payload,
-            payload_schema_version, integrity_sha256, import_batch_id)
-         VALUES ($1::uuid, 'legacy-erp', 'veiculos_apresentar', '9001', 'historical', 'historical', $2::jsonb,
-                 'veiculos_apresentar@1', $3, $4::uuid)
-         ON CONFLICT (tenant_id, source_table, source_key) DO UPDATE SET integrity_sha256 = EXCLUDED.integrity_sha256`,
-        tenantA, JSON.stringify(payload29({ ve_id: "9001", ve_veic_placa: "AAA1A11", ve_data_saida: "2026-12-05" })), "a".repeat(64), batchD,
-      );
-      // O replay de 9001 é idêntico (mesmo hash) → não colide; para forçar o erro técnico no FIM, semeia uma
-      // linha NOVA cuja liberação já está ocupada por obrigação operacional existente.
+      await seedBatch(tenantA, batchD);
+      await seedRelease(tenantA, profileA, yardA, randomUUID(), randomUUID(), "CCC3C33");
+      const sourceD = await seedArchive(tenantA, batchD, "9000",
+        payload29({ ve_id: "9000", ve_veic_placa: "CCC3C33", ve_data_saida: "2026-12-05" }), "c".repeat(64));
       const occupiedRelease = randomUUID();
-      const processA3 = randomUUID(); // processo próprio: impound_releases_active_release_key só admite uma liberação em curso por processo
-      await admin.$executeRawUnsafe(
-        `INSERT INTO impound_processes
-           (id, tenant_id, profile_id, yard_id, vehicle_plate, vehicle_brand, vehicle_model, vehicle_color,
-            origin_authority, vehicle_unidentified, status, entered_at)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'EEE5E55', 'Marca', 'Modelo', 'Cinza',
-                 'Autoridade de teste', false, 'RELEASED_FOR_REPAIR', $5::timestamptz)`,
-        processA3, tenantA, profileA, yardA, new Date("2026-12-01T12:00:00.000Z"),
-      );
-      await admin.$executeRawUnsafe(
-        `INSERT INTO impound_releases (id, tenant_id, process_id, kind, status, released_at, repair_deadline)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, 'FOR_REPAIR', 'AUTHORIZED', $4::timestamptz, $5::timestamptz)`,
-        occupiedRelease, tenantA, processA3, new Date("2026-12-05T14:00:00.000Z"), new Date("2027-01-15T14:00:00.000Z"),
-      );
+      const processA3 = randomUUID();
+      await seedRelease(tenantA, profileA, yardA, processA3, occupiedRelease, "EEE5E55");
       await admin.$executeRawUnsafe(
         `INSERT INTO impound_presentations (tenant_id, process_id, release_id, due_at)
          VALUES ($1::uuid, $2::uuid, $3::uuid, $4::timestamptz)`,
@@ -239,12 +265,16 @@ if (!connectionString) {
             "d".repeat(64), tenantA,
           );
           try {
-            await repository.projectM05Presentations(tenantA, { sourceSystem: "legacy-erp", importBatchId: batchD, actorUserId: null });
+            // 9000 projeta primeiro. O hash atual de 9001 diverge do hash da obrigação confirmada.
+            await repository.projectM05Presentations(tenantA, {
+              ...inputA, importBatchId: batchD,
+              sourceRecords: [sourceD, { sourceKey: "9001", integritySha256: "d".repeat(64) }],
+            });
           } finally {
             await admin.$executeRawUnsafe(
               `UPDATE historical_records SET integrity_sha256 = $1
                 WHERE tenant_id = $2::uuid AND source_table = 'veiculos_apresentar' AND source_key = '9001'`,
-              "a".repeat(64), tenantA,
+              sourceA.integritySha256, tenantA,
             );
           }
         },
@@ -255,7 +285,7 @@ if (!connectionString) {
       const afterFailure = await admin.$queryRawUnsafe<Array<{ n: number }>>(
         "SELECT count(*)::int AS n FROM impound_presentations WHERE tenant_id = $1::uuid", tenantA,
       );
-      assert.equal(afterFailure[0]!.n, 2, "só a obrigação antiga + a projetada antes da falha");
+      assert.equal(afterFailure[0]!.n, 3, "somente as duas projeções confirmadas e a obrigação operacional");
       const mapsFor9000 = await admin.$queryRawUnsafe<Array<{ n: number }>>(
         `SELECT count(*)::int AS n FROM legacy_record_maps
           WHERE tenant_id = $1::uuid AND source_table = 'veiculos_apresentar' AND source_key = '9000'`, tenantA,
@@ -268,7 +298,7 @@ if (!connectionString) {
       assert.equal(issuesFor9000[0]!.n, 0, "espera de domínio também não confirma em tx abortado");
       const archiveIntact = await admin.$queryRawUnsafe<Array<{ n: number }>>(
         `SELECT count(*)::int AS n FROM historical_records
-          WHERE tenant_id = $1::uuid AND source_table = 'veiculos_apresentar' AND integrity_sha256 = $2`, tenantA, "a".repeat(64),
+          WHERE tenant_id = $1::uuid AND source_table = 'veiculos_apresentar' AND integrity_sha256 = $2`, tenantA, sourceA.integritySha256,
       );
       assert.equal(archiveIntact[0]!.n, 1, "o arquivo M14 confirmado permanece íntegro");
     } finally {

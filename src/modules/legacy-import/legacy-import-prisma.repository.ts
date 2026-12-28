@@ -527,7 +527,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       const updated = await tx.legacyImportBatch.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: input.batchId } },
         data: {
-          checkpoint: checkpointAfterTable(batch.checkpoint, input.nextTableIndex, input.table),
+          checkpoint: checkpointAfterTable(batch.checkpoint, input.nextTableIndex, input.table, input.m05PresentationDigest),
           rows_read: input.counters.rowsRead,
           rows_written: input.counters.rowsWritten,
           rows_held: input.counters.rowsHeld,
@@ -1479,12 +1479,31 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     return withTenantRls(this.client, tenantId, async (tx) => {
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const actor = input.actorUserId ?? null;
-      // A14.2: só o target interno recebe o HistoricalRecord do lote — projeta do arquivo já persistido.
-      const archived = await tx.historicalRecord.findMany({
-        where: { tenant_id: tenantId, source_table: LEGACY_M05_PRESENTATION_SOURCE_TABLE },
-        orderBy: { source_key: "asc" },
-        select: { source_key: true, integrity_sha256: true, payload: true },
-      });
+      // A14.2: import_batch_id identifica a primeira gravação. O manifesto do lote atual
+      // também autoriza o replay exato de uma origem já arquivada.
+      const sourceKeys = [...new Set(input.sourceRecords.map(({ sourceKey }) => sourceKey))].sort();
+      const archived: Pick<HistoricalRecord, "source_key" | "integrity_sha256" | "payload">[] = [];
+      // Limita os parâmetros da consulta sem dividir a transação da projeção.
+      const pageSize = 10_000;
+      for (let offset = 0; offset < sourceKeys.length; offset += pageSize) {
+        const page = await tx.historicalRecord.findMany({
+          where: {
+            tenant_id: tenantId,
+            source_system: input.sourceSystem,
+            source_table: LEGACY_M05_PRESENTATION_SOURCE_TABLE,
+            source_key: { in: sourceKeys.slice(offset, offset + pageSize) },
+          },
+          orderBy: { source_key: "asc" },
+          select: { source_key: true, integrity_sha256: true, payload: true },
+        });
+        archived.push(...page);
+      }
+      const hashes = new Map(archived.map((row) => [row.source_key, row.integrity_sha256]));
+      for (const { sourceKey, integritySha256 } of input.sourceRecords) {
+        if (hashes.get(sourceKey) !== integritySha256) {
+          throw new Error(`legacy_m05_presentation_projection_failed:source_record_changed:${sourceKey}`);
+        }
+      }
       const target: LegacyM05PresentationTarget = {
         findExistingProjection: async (sourceKey) => {
           const map = await tx.legacyRecordMap.findFirst({
@@ -2432,10 +2451,11 @@ async function requireLockedLegacyImportBatch(tx: Prisma.TransactionClient, tena
   return batch;
 }
 
-function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: number, lastTable: string): Prisma.InputJsonValue {
+function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: number, lastTable: string, m05PresentationDigest?: string): Prisma.InputJsonValue {
   const previous = checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint) ? checkpoint : {};
   return {
-    ...(previous.m03 ? previous : {}),
+    ...(previous.m03 || previous.m05PresentationDigest ? previous : {}),
+    ...(m05PresentationDigest ? { m05PresentationDigest } : {}),
     nextTableIndex,
     lastTable,
   };

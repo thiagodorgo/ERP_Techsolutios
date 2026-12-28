@@ -121,6 +121,7 @@ export type CommitLegacyImportTableInput = LegacyImportBatchIdentity & {
   readonly batchId: string;
   readonly table: string;
   readonly nextTableIndex: number;
+  readonly m05PresentationDigest?: string;
   readonly records: readonly LegacyHistoricalRecordInput[];
   readonly issues: readonly LegacyImportIssueDraft[];
   readonly counters: LegacyImportCounters;
@@ -263,6 +264,8 @@ export type LegacyM01ProjectionCounters = {
 export type ProjectLegacyM05PresentationsInput = {
   readonly sourceSystem: string;
   readonly importBatchId: string;
+  /** Identidades da tabela no manifesto atual, inclusive quando o M14 reutilizou um arquivo anterior. */
+  readonly sourceRecords: readonly Pick<LegacyHistoricalRecordInput, "sourceKey" | "integritySha256">[];
   readonly actorUserId?: string | null;
   /** Padrão true: grava a reconciliação da projeção (dimensão counts) na mesma transação. */
   readonly saveReconciliation?: boolean;

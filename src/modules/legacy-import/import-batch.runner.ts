@@ -3,6 +3,7 @@ import type { LegacyImportBatch } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { composeM03Archive, m03Cursor, m03SourceKey, type M03ArchiveCheckpoint, type M03ArchiveSource } from "./importers/m03.import.js";
 import { M03_ARCHIVE_FINANCIAL_SOURCES } from "./importers/m03.js";
+import { LEGACY_M05_PRESENTATION_SOURCE_TABLE } from "./importers/m05.presentations.js";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
@@ -139,6 +140,8 @@ export class LegacyImportBatchRunner {
       }
     }
     const safeInput = screenLegacyImportInput(input, LEGACY_CARD_POLICY);
+    const presentationTables = safeInput.tables.filter(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
+    if (presentationTables.length > 1) throw new Error("legacy_m05_presentation_source_mismatch");
     assertManifest(safeInput.columns, safeInput.tables, safeInput.manifest);
     assertGeographicProjectionChannel(safeInput);
     if (safeInput.m03Projection && !this.repository.projectM03Archive) throw new Error("legacy_m03_archive_target_missing");
@@ -184,6 +187,14 @@ export class LegacyImportBatchRunner {
     let finished: LegacyImportBatch;
     try {
       const checkpoint = checkpointIndex(batch.checkpoint);
+      const presentations = safeInput.tables.findIndex(table => table.name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
+      const saved = checkpointFields(batch.checkpoint).m05PresentationDigest;
+      const archived = presentations >= 0 && presentations < checkpoint;
+      if (safeInput.m05PresentationsProjection && (saved !== undefined || archived)) {
+        if (!archived || saved !== presentationDigest(this.presentationSources(safeInput))) {
+          throw new Error("legacy_m05_presentation_source_mismatch");
+        }
+      }
       let counters = countersFromBatch(batch);
 
       for (let tableIndex = checkpoint; tableIndex < safeInput.tables.length; tableIndex += 1) {
@@ -218,6 +229,9 @@ export class LegacyImportBatchRunner {
           batchId: batch.id,
           table: table.name,
           nextTableIndex: tableIndex + 1,
+          ...(tableIndex === presentations
+            ? { m05PresentationDigest: presentationDigest(transformed.map(item => item.record)) }
+            : {}),
           records: transformed.map((item) => item.record),
           issues: transformed.flatMap((item) => item.issues),
           counters,
@@ -499,12 +513,33 @@ export class LegacyImportBatchRunner {
   ): Promise<void> {
     if (!input.m05PresentationsProjection) return;
     if (!this.repository.projectM05Presentations) throw new Error("legacy_m05_presentation_target_missing");
+    const sourceRecords = this.presentationSources(input);
     await this.repository.projectM05Presentations(input.tenantId, {
       sourceSystem: input.sourceSystem,
       importBatchId,
+      sourceRecords,
       actorUserId: input.actorUserId,
       saveReconciliation: input.m05PresentationsProjection.saveReconciliation,
     }, lease);
+  }
+
+  private presentationSources(input: RunLegacyImportInput) {
+    // Na retomada o checkpoint pode ter pulado o commitTable. A mesma transformação do M14
+    // recupera as identidades do manifesto, inclusive de arquivos deduplicados em outro lote.
+    const table = input.tables.find(({ name }) => name === LEGACY_M05_PRESENTATION_SOURCE_TABLE);
+    if (!table) throw new Error("legacy_m05_presentation_source_missing");
+    const plan = {
+      sourceSystem: input.sourceSystem,
+      table: table.name,
+      keyColumns: table.keyColumns,
+      businessDateColumn: table.businessDateColumn,
+      cleanup: table.cleanup,
+      columns: input.columns.filter((column) => column.table === table.name),
+    };
+    return table.rows.map((row) => {
+      const { sourceKey, integritySha256 } = transformLegacyRow(plan, row).record;
+      return { sourceKey, integritySha256 };
+    });
   }
 
   private async projectM03ConferenceEvidence(
@@ -664,6 +699,12 @@ export class LegacyImportBatchRunner {
       // Best-effort: nunca mascarar o erro primário da carga.
     }
   }
+}
+
+// Ordenar mantém a multiplicidade e permite replay em outra ordem.
+function presentationDigest(records: readonly { sourceKey: string; integritySha256: string }[]): string {
+  const identities = records.map(({ sourceKey, integritySha256 }) => JSON.stringify([sourceKey, integritySha256]));
+  return createHash("sha256").update(JSON.stringify(identities.sort())).digest("hex");
 }
 
 function checkpointIndex(value: unknown): number {
