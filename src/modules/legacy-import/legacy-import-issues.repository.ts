@@ -24,6 +24,7 @@ export type LegacyImportIssueSummary = {
 };
 
 export type ResolveLegacyImportIssueInput = {
+  readonly permissionReview?: import("./legacy-user-reconciliation.js").LegacyUserPermissionReview;
   readonly state: Extract<LegacyImportIssueState, "resolved" | "accepted">;
   readonly resolutionNote: string;
   readonly actorUserId: string;
@@ -63,6 +64,7 @@ export class LegacyImportIssueRepositoryError extends Error {
   constructor(readonly reason:
     | "issue_not_found"
     | "issue_already_decided"
+    | "permission_review_not_applicable"
     | "money_unexplained_cannot_be_accepted"
     | "payouts_reconcile_required"
     | "test_recipient_decision_pending"

@@ -22,6 +22,7 @@ import { LegacyImportIssueError } from "./legacy-import-issues.service.js";
 import { completeLegacyYardInTransaction } from "./legacy-import-yard-completion-prisma.js";
 import { hasValidActivePayoutProfileInTransaction } from "./legacy-import-payout-gate.js";
 import type { LegacyImportIssueCode } from "./legacy-import-issues.types.js";
+import { isLegacyUserAuthorityReviewReason, legacyUserPermissionReview, legacyUserReviewState } from "./legacy-user-reconciliation.js";
 
 export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -95,17 +96,37 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
 
   resolveIssue(tenantId: string, issueId: string, input: ResolveLegacyImportIssueInput, scope?: LegacyImportIssueScope) {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      const review = input.permissionReview === undefined ? null : legacyUserPermissionReview.parse(input.permissionReview);
+      if (review) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`legacy_user_review:${tenantId}`}, 0))`;
+      }
       // segrecorte:F13:resolve predicate
       const current = await findIssueForDecisionInTransaction(tx, tenantId, issueId, scope);
       if (!current) throw new LegacyImportIssueRepositoryError("issue_not_found");
-      if (current.state !== "open") throw new LegacyImportIssueRepositoryError("issue_already_decided");
+      if (review && (input.state !== "resolved" || current.source_table !== "usuarios" ||
+        current.issue_code !== "hold_missing_criteria" || current.severity !== "review" ||
+        !isLegacyUserAuthorityReviewReason(current.reason))) {
+        throw new LegacyImportIssueRepositoryError("permission_review_not_applicable");
+      }
+      // A resolução registra a deliberação. O importador valida a ficha corrente ao reaplicar a decisão.
+      const canRecordReview = review && legacyUserReviewState({
+        sheet: null,
+        sourceRef: current.source_key_ref,
+        decisions: [],
+        requiresReview: true,
+        issueState: current.state,
+        linked: false,
+      }).queue === "reopen";
+      if (current.state !== "open" && !canRecordReview) {
+        throw new LegacyImportIssueRepositoryError("issue_already_decided");
+      }
       assertLegacyImportIssueDecision(current.issue_code as LegacyImportIssueCode, input.state);
       // EM-1130: portão financeiro no MESMO tx que decide; o perfil fica travado (FOR SHARE) até o commit.
       await assertLegacyImportIssuePayoutGate(current.issue_code as LegacyImportIssueCode, input.canReconcilePayouts,
         () => hasValidActivePayoutProfileInTransaction(tx, tenantId, current));
       const resolvedAt = new Date();
       const changed = await tx.legacyImportIssue.updateMany({
-        where: { tenant_id: tenantId, id: issueId, state: "open" },
+        where: { tenant_id: tenantId, id: issueId, state: current.state, resolved_at: current.resolved_at },
         data: {
           state: input.state,
           resolution_note: input.resolutionNote,
@@ -126,6 +147,9 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
             issue_code: current.issue_code,
             previous_state: current.state,
             next_state: input.state,
+            ...(review && {
+              permission_review: { ...review, source_key_ref: current.source_key_ref, decided_at: resolvedAt.toISOString() },
+            }),
           },
         },
       });
