@@ -24,6 +24,9 @@ import {
   type ReadableRemovalNoticesResolver,
 } from "./notification.removal-visibility.js";
 
+/** F6 — lê os assuntos que a própria pessoa silenciou na conta dela (lista já normalizada e fechada). */
+export type MutedSubjectsReader = (actor: { readonly tenantId: string; readonly userId: string }) => Promise<readonly string[]>;
+
 export class NotificationService {
   constructor(
     private readonly repository: NotificationRepository,
@@ -31,6 +34,8 @@ export class NotificationService {
     // B-SEG-OS-PATIO — montado só na raiz com banco; em memória não há alcance gravado.
     private readonly readableWorkOrders?: ReadableWorkOrdersResolver,
     private readonly readableRemovalNotices?: ReadableRemovalNoticesResolver,
+    // B-CONFIGURACOES-USUARIO (F6) — sem leitor, ninguém silencia (serviço em memória padrão).
+    private readonly readMutedSubjects?: MutedSubjectsReader,
   ) {}
 
   async createNotification(input: CreateNotificationInput): Promise<Notification> {
@@ -60,15 +65,23 @@ export class NotificationService {
   }
 
   async listMyNotifications(actor: NotificationActorContext, filters: ListNotificationFilters = {}): Promise<readonly Notification[]> {
+    // F6 — padrão do sino: exclui os assuntos silenciados pela pessoa (crítico nunca sai). `only` é o filtro
+    // "Silenciadas" da central e `include` traz tudo (nada se perde). O MESMO recorte vale para a contagem.
+    const mutedMode = filters.muted ?? "exclude";
+    const mutedTypes = mutedMode === "include" ? [] : await this.readMutedSubjectsSafe(actor);
     const notifications = await this.repository.listByRecipient({
       ...await this.inboxScope(actor, filters.status),
+      ...(mutedMode === "only" ? { onlyMutedTypes: mutedTypes } : { hiddenMutedTypes: mutedTypes }),
       filters,
     });
     return hideUnreadableRemovalNotices(this.readableRemovalNotices, actor, await hideUnreadableWorkOrders(this.readableWorkOrders, actor, notifications));
   }
 
   async countUnread(actor: NotificationActorContext): Promise<number> {
-    return this.repository.countUnread(await this.inboxScope(actor, "unread"));
+    return this.repository.countUnread({
+      ...await this.inboxScope(actor, "unread"),
+      hiddenMutedTypes: await this.readMutedSubjectsSafe(actor),
+    });
   }
 
   async markAsRead(actor: NotificationActorContext, notificationId: string): Promise<Notification> {
@@ -81,7 +94,21 @@ export class NotificationService {
   }
 
   async markAllAsRead(actor: NotificationActorContext): Promise<number> {
-    return this.repository.markAllAsRead(await this.inboxScope(actor, "unread"));
+    // F6 — "marcar todas" age sobre o que o sino mostra: as silenciadas seguem não lidas (nada se perde).
+    return this.repository.markAllAsRead({
+      ...await this.inboxScope(actor, "unread"),
+      hiddenMutedTypes: await this.readMutedSubjectsSafe(actor),
+    });
+  }
+
+  private async readMutedSubjectsSafe(actor: { readonly tenantId: string; readonly userId: string }): Promise<readonly string[]> {
+    if (!this.readMutedSubjects) return [];
+    try {
+      return await this.readMutedSubjects(actor);
+    } catch {
+      // Na dúvida, não silencia: falha ao ler a preferência deixa o sino mostrar tudo (fail-open; nada se perde).
+      return [];
+    }
   }
 
   async archiveNotification(actor: NotificationActorContext, notificationId: string): Promise<Notification> {
@@ -318,8 +345,19 @@ async function createPrismaNotificationService(): Promise<NotificationService> {
   const repository = await createPrismaNotificationRepository();
 
   // Import preguiçoso: work-orders já importa este módulo.
-  return new NotificationService(repository, undefined, async (actor, workOrderIds) =>
-    (await (await import("../work-orders/work-order.service.js")).createDefaultWorkOrderService()).readableWorkOrderIds(actor, workOrderIds),
+  return new NotificationService(
+    repository,
+    undefined,
+    async (actor, workOrderIds) =>
+      (await (await import("../work-orders/work-order.service.js")).createDefaultWorkOrderService()).readableWorkOrderIds(actor, workOrderIds),
     removalNoticeResolver(prisma),
+    // F6 — os assuntos silenciados moram nas preferências da conta da própria pessoa (users.ui_preferences →
+    // account.mutedNotifications), já normalizados pela lista fechada. Import preguiçoso: account importa os
+    // tipos deste módulo; sem ciclo. Falha na leitura ⇒ nada silenciado (fail-open, o sino mostra tudo).
+    async (actor) => {
+      const { getAccountService } = await import("../account/account.service.js");
+      const preferences = await (await getAccountService()).getPreferences({ tenantId: actor.tenantId, userId: actor.userId, roles: [] }, undefined);
+      return preferences.mutedNotifications ?? [];
+    },
   );
 }

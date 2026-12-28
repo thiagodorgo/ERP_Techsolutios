@@ -385,3 +385,178 @@ test("B-CONFIG F6 T-F6-COLUNAS-6: repetidas são deduplicadas e a ordem enviada 
     ctx.server.close();
   }
 });
+
+// ========================================================= ITEM 3 — mutedNotifications (preferência)
+
+test("B-CONFIG F6 T-F6-AVISOS-1: os sete assuntos do plano :74 são silenciáveis e o GET devolve", async () => {
+  const ctx = await montar();
+  try {
+    const sete = ["fine.due", "insurance.renewal", "maintenance.due", "inventory.reorder_point", "approval.approved", "checklist_run.completed", "checklist_run.acknowledgement_created"];
+    const patched = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { mutedNotifications: sete });
+    assert.equal(patched.status, 200);
+    assert.deepEqual([...patched.json.data.mutedNotifications].sort(), [...sete].sort());
+    const read = await ctx.call(ctx.ana, "GET", "/me/preferences");
+    assert.deepEqual([...read.json.data.mutedNotifications].sort(), [...sete].sort());
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-AVISOS-2: assunto que NUNCA se silencia dá 422 e nada muda", async () => {
+  const ctx = await montar();
+  try {
+    await ctx.call(ctx.ana, "PATCH", "/me/preferences", { mutedNotifications: ["fine.due"] });
+    for (const never of ["approval.rejected", "scheduled.notification", "scheduled.reminder", "impound.payment_review", "work_order.unable_to_start", "field_dispatch.checklist_run_failed", "checklist_run.divergence_reported", "authority.removal_requested", "release.same_person_approval", "impound_exit.same_person", "auction.lot_settled"]) {
+      const patched = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { mutedNotifications: [never] });
+      assert.equal(patched.status, 422, `${never} nunca se silencia`);
+      assert.equal(patched.json.error?.reason ?? patched.json.reason, "invalid_preference");
+      const misto = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { mutedNotifications: ["maintenance.due", never] });
+      assert.equal(misto.status, 422, `lista mista com ${never} também dá 422`);
+    }
+    const read = await ctx.call(ctx.ana, "GET", "/me/preferences");
+    assert.deepEqual(read.json.data.mutedNotifications, ["fine.due"], "nada mudou");
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-AVISOS-3: formatos inválidos dão 422; leitura sanitiza; null reseta", async () => {
+  const ctx = await montar();
+  try {
+    for (const bad of ["fine.due", { 0: "fine.due" }, ["fine.due", 42], ["nao.existe"]]) {
+      const patched = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { mutedNotifications: bad });
+      assert.equal(patched.status, 422, `mutedNotifications ${JSON.stringify(bad)} deve dar 422`);
+    }
+    ctx.ana.account.mutedNotifications = ["fine.due", "approval.rejected", "lixo", "fine.due"];
+    const read = await ctx.call(ctx.ana, "GET", "/me/preferences");
+    assert.deepEqual(read.json.data.mutedNotifications, ["fine.due"], "só silenciáveis, sem repetição");
+    const reset = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { mutedNotifications: null });
+    assert.equal(reset.status, 200);
+    assert.equal(reset.json.data.mutedNotifications, undefined);
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-AVISOS-4: a lista fechada cobre TODOS os tipos: sete mutáveis, o resto nunca", async () => {
+  const { MUTABLE_NOTIFICATION_SUBJECTS, NEVER_MUTED_NOTIFICATION_SUBJECTS } = await import("../src/modules/account/account-preferences.js");
+  const { NOTIFICATION_TYPES } = await import("../src/modules/notifications/notification.types.js");
+  assert.equal(MUTABLE_NOTIFICATION_SUBJECTS.length, 7);
+  const uniao = new Set<string>([...MUTABLE_NOTIFICATION_SUBJECTS, ...NEVER_MUTED_NOTIFICATION_SUBJECTS]);
+  for (const tipo of NOTIFICATION_TYPES) assert.ok(uniao.has(tipo), `${tipo} precisa estar numa das duas listas`);
+  for (const mutavel of MUTABLE_NOTIFICATION_SUBJECTS) assert.ok(!NEVER_MUTED_NOTIFICATION_SUBJECTS.includes(mutavel));
+  // Os "não se desligam" nomeados no plano :74 estão na lista nunca.
+  for (const never of ["work_order.unable_to_start", "field_dispatch.checklist_run_failed", "checklist_run.divergence_reported", "approval.rejected", "scheduled.reminder", "scheduled.notification"]) {
+    assert.ok(NEVER_MUTED_NOTIFICATION_SUBJECTS.includes(never), `${never} nunca se silencia`);
+  }
+});
+
+// ============================================== ITEM 3 — respeito pelo sino, contagem e central
+
+async function semearAvisos(ctx: Ctx) {
+  // Ana silencia fine.due e approval.approved pelas rotas de preferência (a central lê a mesma conta gravada).
+  const patched = await ctx.call(ctx.ana, "PATCH", "/me/preferences", { mutedNotifications: ["fine.due", "approval.approved"] });
+  assert.equal(patched.status, 200);
+  const base = { tenantId: ctx.tenantA, recipientUserId: ctx.ana.id };
+  const criada = async (input: { type: Parameters<Ctx["notifications"]["create"]>[0]["type"]; title: string; severity?: "info" | "critical" }) =>
+    ctx.notifications.create({ ...base, message: input.title, ...input });
+  const multaInfo = await criada({ type: "fine.due", title: "Multa a vencer (info)", severity: "info" });
+  const multaCritica = await criada({ type: "fine.due", title: "Multa a vencer (crítica)", severity: "critical" });
+  const aprovacaoConcedida = await criada({ type: "approval.approved", title: "Aprovação concedida" });
+  const aprovacaoReprovada = await criada({ type: "approval.rejected", title: "Aprovação reprovada" });
+  const manutencao = await criada({ type: "maintenance.due", title: "Manutenção próxima" });
+  return { multaInfo, multaCritica, aprovacaoConcedida, aprovacaoReprovada, manutencao };
+}
+
+function actorDe(ctx: Ctx) {
+  return { tenantId: ctx.tenantA, userId: ctx.ana.id, roles: [], permissions: [] } as never;
+}
+
+test("B-CONFIG F6 T-F6-AVISOS-5: o SINO (lista padrão) e a CONTAGEM excluem silenciadas; crítico nunca sai", async () => {
+  const ctx = await montar();
+  try {
+    const { multaInfo, multaCritica, aprovacaoConcedida, aprovacaoReprovada, manutencao } = await semearAvisos(ctx);
+    const lista = await ctx.notifService.listMyNotifications(actorDe(ctx));
+    const ids = lista.map((n: { id: string }) => n.id);
+    assert.ok(!ids.includes(multaInfo.id), "fine.due info silenciada sai do sino");
+    assert.ok(!ids.includes(aprovacaoConcedida.id), "approval.approved silenciada sai do sino");
+    assert.ok(ids.includes(multaCritica.id), "aviso crítico NUNCA sai do sino");
+    assert.ok(ids.includes(aprovacaoReprovada.id), "não-silenciável segue no sino");
+    assert.ok(ids.includes(manutencao.id), "assunto não silenciado segue no sino");
+    const contagem = await ctx.notifController.countUnread(ctx.notifRequest(ctx.ana));
+    assert.equal(contagem.data.count, 3, "contagem usa o MESMO filtro da lista (5 − 2 silenciadas)");
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-AVISOS-6: a CENTRAL nada perde — muted=include traz tudo, muted=only lista as silenciadas", async () => {
+  const ctx = await montar();
+  try {
+    const semeados = await semearAvisos(ctx);
+    const tudo = await ctx.notifController.listMyNotifications(ctx.notifRequest(ctx.ana, { muted: "include" }));
+    assert.equal(tudo.data.length, 5, "include: nada se perde");
+    const soSilenciadas = await ctx.notifController.listMyNotifications(ctx.notifRequest(ctx.ana, { muted: "only" }));
+    const idsOnly = soSilenciadas.data.map((n: { id: string }) => n.id);
+    assert.deepEqual(new Set(idsOnly), new Set([semeados.multaInfo.id, semeados.aprovacaoConcedida.id]), "only: as escondidas do sino (crítica não é 'silenciada')");
+    const padrao = await ctx.notifController.listMyNotifications(ctx.notifRequest(ctx.ana));
+    assert.equal(padrao.data.length, 3, "padrão = exclude (sino)");
+    const invalido = ctx.notifController.listMyNotifications(ctx.notifRequest(ctx.ana, { muted: "xyz" }));
+    await assert.rejects(invalido, (erro: { statusCode?: number; reason?: string }) => erro.statusCode === 400 && erro.reason === "invalid_filter");
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-AVISOS-7: read-all marca só o que o sino mostra; silenciada segue não lida e a central age nela por id", async () => {
+  const ctx = await montar();
+  try {
+    const { multaInfo } = await semearAvisos(ctx);
+    const resultado = await ctx.notifController.markAllAsRead(ctx.notifRequest(ctx.ana));
+    assert.equal(resultado.data.updated, 3, "marca as 3 do sino");
+    const stillUnread = await ctx.notifService.listMyNotifications(actorDe(ctx), { muted: "only", status: "unread" });
+    assert.equal(stillUnread.length, 2, "as silenciadas seguem não lidas (nada se perde)");
+    // A central marca uma silenciada por id (ela está visível no filtro Silenciadas).
+    const marcada = await ctx.notifService.markAsRead(actorDe(ctx), multaInfo.id);
+    assert.equal(marcada.status, "read");
+    const arquivada = await ctx.notifService.archiveNotification(actorDe(ctx), multaInfo.id);
+    assert.equal(arquivada.status, "archived");
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-AVISOS-8: sem resolver (serviço padrão em memória) nada muda; sem preferência nada se silencia", async () => {
+  const ctx = await montar();
+  try {
+    const { notifications } = ctx;
+    const { NotificationService } = await import("../src/modules/notifications/notification.service.js");
+    const servicoSemResolver = new NotificationService(notifications);
+    await notifications.create({ tenantId: ctx.tenantA, recipientUserId: ctx.ana.id, type: "fine.due", title: "Multa", message: "m" });
+    const lista = await servicoSemResolver.listMyNotifications(actorDe(ctx));
+    assert.equal(lista.length, 1, "sem resolver ninguém silencia");
+    const comResolverSemPreferencia = await ctx.notifService.listMyNotifications(actorDe(ctx));
+    assert.equal(comResolverSemPreferencia.length, 1, "resolver com conta sem mutedNotifications não esconde nada");
+    const contagem = await ctx.notifService.countUnread(actorDe(ctx));
+    assert.equal(contagem, 1);
+  } finally {
+    ctx.server.close();
+  }
+});
+
+test("B-CONFIG F6 T-F6-AVISOS-9: outra pessoa e outra organização não herdam o silêncio", async () => {
+  const ctx = await montar();
+  try {
+    await semearAvisos(ctx);
+    // Bruno (mesma organização) não silenciou nada: vê tudo que é dele. Ele não é destinatário dos avisos da Ana.
+    const brunoLista = await ctx.notifService.listMyNotifications({ tenantId: ctx.tenantA, userId: ctx.bruno.id, roles: [], permissions: [] } as never);
+    assert.equal(brunoLista.length, 0);
+    await ctx.notifications.create({ tenantId: ctx.tenantA, recipientUserId: ctx.bruno.id, type: "fine.due", title: "Multa do Bruno", message: "m" });
+    const brunoLista2 = await ctx.notifService.listMyNotifications({ tenantId: ctx.tenantA, userId: ctx.bruno.id, roles: [], permissions: [] } as never);
+    assert.equal(brunoLista2.length, 1, "o silêncio é da conta de Ana, não da organização");
+    const contagemBruno = await ctx.notifService.countUnread({ tenantId: ctx.tenantA, userId: ctx.bruno.id, roles: [], permissions: [] } as never);
+    assert.equal(contagemBruno, 1);
+  } finally {
+    ctx.server.close();
+  }
+});

@@ -3,6 +3,13 @@ import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 export const NOTIFICATION_STATUSES = ["unread", "read", "archived"] as const;
 export const NOTIFICATION_SEVERITIES = ["info", "success", "warning", "critical"] as const;
 
+// B-CONFIGURACOES-USUARIO (F6) — o que a lista faz com os assuntos que a própria pessoa silenciou
+// (/me/preferences `mutedNotifications`): `exclude` = sino e contagem (padrão); `only` = o filtro "Silenciadas" da
+// central; `include` = tudo (nada se perde). Aviso crítico nunca sai do sino, mesmo com o assunto silenciado.
+export const NOTIFICATION_MUTED_FILTERS = ["exclude", "only", "include"] as const;
+
+export type NotificationMutedFilter = (typeof NOTIFICATION_MUTED_FILTERS)[number];
+
 export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number];
 export type NotificationSeverity = (typeof NOTIFICATION_SEVERITIES)[number];
 
@@ -102,6 +109,7 @@ export type ListNotificationFilters = {
   readonly type?: string;
   readonly sourceType?: string;
   readonly limit?: number;
+  readonly muted?: NotificationMutedFilter;
 };
 
 export class NotificationError extends Error {

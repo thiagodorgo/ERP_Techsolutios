@@ -1,6 +1,7 @@
 // B-CONFIGURACOES-USUARIO (F1) — preferências pessoais da conta, guardadas em `User.ui_preferences`, chave `account`.
 // Sem migração. Lista fechada: chave desconhecida ou valor fora da lista dá 422 e nada muda (CA-01).
 
+import { NOTIFICATION_TYPES } from "../notifications/notification.types.js";
 import { isNicknameAllowed, normalizeNickname } from "./nickname.rules.js";
 
 export const ACCOUNT_COLOR_SCHEMES = ["grafite", "branca", "preta", "azul"] as const;
@@ -8,7 +9,7 @@ export const ACCOUNT_SIDEBAR_STARTS = ["open", "collapsed"] as const;
 export const ACCOUNT_PAGE_SIZES = [20, 50, 100] as const;
 export const ACCOUNT_LANGUAGES = ["pt-BR", "es", "en"] as const;
 export const ACCOUNT_LIST_DENSITIES = ["compact", "comfortable"] as const;
-export const ACCOUNT_PREFERENCE_KEYS = ["nickname", "colorScheme", "sidebarStart", "startPage", "pageSize", "language", "listDensity", "defaultYard", "listColumns"] as const;
+export const ACCOUNT_PREFERENCE_KEYS = ["nickname", "colorScheme", "sidebarStart", "startPage", "pageSize", "language", "listDensity", "defaultYard", "listColumns", "mutedNotifications"] as const;
 
 export type AccountPreferenceKey = (typeof ACCOUNT_PREFERENCE_KEYS)[number];
 
@@ -33,6 +34,25 @@ export type AccountListColumns = Readonly<Record<string, readonly string[]>>;
 /** Tamanho máximo de entradas por lista (antes da deduplicação). */
 export const ACCOUNT_LIST_COLUMNS_MAX_PER_LIST = 24;
 
+// F6 (avisos silenciados) — política fechada do plano (planos/plano-B-CONFIGURACOES-USUARIO.md:74, aplicada pela
+// emenda-B-CONFIGURACOES-USUARIO-2812 item 3): SÓ estes sete assuntos podem ser silenciados. Tudo o mais
+// (segurança da conta, aviso escrito pela gestão, OS não iniciada, falha de checklist, divergência, aprovação
+// reprovada, dinheiro, autoridade, remoção, leilão…) NUNCA se silencia, e nenhum aviso crítico sai do sino.
+export const MUTABLE_NOTIFICATION_SUBJECTS = [
+  "fine.due",
+  "insurance.renewal",
+  "maintenance.due",
+  "inventory.reorder_point",
+  "approval.approved",
+  "checklist_run.completed",
+  "checklist_run.acknowledgement_created",
+] as const;
+
+/** Complemento fechado: todo tipo de aviso conhecido que NÃO está entre os sete silenciáveis. */
+export const NEVER_MUTED_NOTIFICATION_SUBJECTS: readonly string[] = NOTIFICATION_TYPES.filter(
+  (type) => !(MUTABLE_NOTIFICATION_SUBJECTS as readonly string[]).includes(type),
+);
+
 export type AccountPreferences = {
   readonly nickname?: string;
   readonly colorScheme?: (typeof ACCOUNT_COLOR_SCHEMES)[number];
@@ -45,6 +65,8 @@ export type AccountPreferences = {
   readonly defaultYard?: string;
   /** Colunas visíveis por lista; nomes de lista e de coluna em lista fechada. */
   readonly listColumns?: AccountListColumns;
+  /** Assuntos silenciados (só os sete mutáveis); o sino e a contagem excluem, a central preserva. */
+  readonly mutedNotifications?: readonly string[];
 };
 
 export type AccountPreferencesPatch = {
@@ -112,6 +134,17 @@ function parseListColumnsValue(key: string, raw: unknown): AccountListColumns {
   return result;
 }
 
+/** Avisos silenciados: só os sete assuntos mutáveis; qualquer outro (nunca-silenciável) dá 422 (F6). */
+function parseMutedNotificationsValue(key: string, raw: unknown): readonly string[] {
+  if (!Array.isArray(raw)) throw invalidPreferenceValue(key);
+  const seen = new Set<string>();
+  for (const subject of raw) {
+    if (typeof subject !== "string" || !(MUTABLE_NOTIFICATION_SUBJECTS as readonly string[]).includes(subject)) throw invalidPreferenceValue(key);
+    seen.add(subject);
+  }
+  return [...seen];
+}
+
 /** Valida o corpo do PATCH. Só entra o que está na lista; `null` devolve a chave ao padrão. */
 export function parseAccountPreferencesPatch(body: unknown): AccountPreferencesPatch {
   if (!isPlainObject(body)) throw invalidPreferenceValue("body");
@@ -169,6 +202,9 @@ export function parseAccountPreferencesPatch(body: unknown): AccountPreferencesP
       case "listColumns":
         set[key] = parseListColumnsValue(key, raw);
         break;
+      case "mutedNotifications":
+        set[key] = parseMutedNotificationsValue(key, raw);
+        break;
     }
   }
 
@@ -189,6 +225,16 @@ function storedListColumns(stored: unknown): AccountListColumns | undefined {
     result[list] = [...seen].slice(0, ACCOUNT_LIST_COLUMNS_MAX_PER_LIST);
   }
   return result;
+}
+
+/** mutedNotifications guardado: só assuntos silenciáveis sobrevivem (nunca-silenciável editado à mão é ignorado) (F6). */
+function storedMutedNotifications(stored: unknown): readonly string[] | undefined {
+  if (!Array.isArray(stored)) return undefined;
+  const seen = new Set<string>();
+  for (const subject of stored) {
+    if (typeof subject === "string" && (MUTABLE_NOTIFICATION_SUBJECTS as readonly string[]).includes(subject)) seen.add(subject);
+  }
+  return [...seen];
 }
 
 /**
@@ -218,5 +264,7 @@ export function accountPreferencesFrom(stored: unknown): AccountPreferences {
   if (typeof stored.defaultYard === "string" && DEFAULT_YARD_SHAPE.test(stored.defaultYard)) result.defaultYard = stored.defaultYard;
   const listColumns = storedListColumns(stored.listColumns);
   if (listColumns !== undefined) result.listColumns = listColumns;
+  const mutedNotifications = storedMutedNotifications(stored.mutedNotifications);
+  if (mutedNotifications !== undefined) result.mutedNotifications = mutedNotifications;
   return result as AccountPreferences;
 }

@@ -8,6 +8,7 @@ import { hiddenFleetSources } from "./fleet-notice-access.js";
 import { toNotificationDto } from "./notification.dto.js";
 import type { NotificationService } from "./notification.service.js";
 import {
+  NOTIFICATION_MUTED_FILTERS,
   NOTIFICATION_SEVERITIES,
   NOTIFICATION_STATUSES,
   NotificationError,
@@ -127,6 +128,8 @@ function parseNotificationFilters(query: Request["query"]): ListNotificationFilt
     type: parseOptionalString(query.type),
     sourceType: parseOptionalString(query.sourceType),
     limit: parseLimit(query.limit),
+    // F6 — sino (padrão exclude), filtro "Silenciadas" da central (only) e nada-se-perde (include).
+    muted: parseEnum(query.muted, NOTIFICATION_MUTED_FILTERS, "muted"),
   };
 }
 

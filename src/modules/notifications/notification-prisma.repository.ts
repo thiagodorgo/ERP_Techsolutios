@@ -288,6 +288,15 @@ function inboxWhere(input: NotificationInboxScope): Prisma.NotificationWhereInpu
     AND: [
       { OR: [{ source_type: null }, { source_type: { notIn: [...input.hiddenSourceTypes] } }] },
       ...(input.hiddenNotificationIds?.length ? [{ id: { notIn: [...input.hiddenNotificationIds] } }] : []),
+      // F6 — silêncio da própria pessoa: o assunto silenciado sai do sino/contagem, mas critical nunca sai
+      // (MESMO predicado da lista em memória; a contagem usa este mesmo where).
+      ...(input.hiddenMutedTypes?.length
+        ? [{ OR: [{ type: { notIn: [...input.hiddenMutedTypes] } }, { severity: "critical" }] }]
+        : []),
+      // F6 — filtro "Silenciadas" da central: exatamente o complemento do que o sino esconde.
+      ...(input.onlyMutedTypes !== undefined
+        ? [{ type: { in: [...input.onlyMutedTypes] }, severity: { not: "critical" } }]
+        : []),
     ],
   };
 }

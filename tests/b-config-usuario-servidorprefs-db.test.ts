@@ -217,4 +217,46 @@ if (!url) {
     assert.equal((await stored(xR.id))?.account?.listColumns, undefined);
     assert.equal((await stored(xR.id))?.account?.defaultYard, yardX2, "null reseta só a chave pedida");
   });
+
+  test("B-CONFIG F6 T-F6-AVISOS-db: silenciadas saem do sino e da contagem no SQL; crítico nunca sai; read-all não toca nelas", async () => {
+    const { xR, xA } = people;
+    const gravou = await call(xR, "PATCH", "/me/preferences", { mutedNotifications: ["fine.due", "approval.approved"] });
+    assert.equal(gravou.status, 200);
+    assert.deepEqual((await stored(xR.id))?.account?.mutedNotifications, ["fine.due", "approval.approved"]);
+    const recusa = await call(xR, "PATCH", "/me/preferences", { mutedNotifications: ["fine.due", "approval.rejected"] });
+    assert.equal(recusa.status, 422, "aprovação reprovada nunca se silencia");
+    assert.deepEqual((await stored(xR.id))?.account?.mutedNotifications, ["fine.due", "approval.approved"], "recusado não muda o gravado");
+
+    const actor = { tenantId: xR.tenantId, userId: xR.id, roles: [], permissions: [] };
+    const base = { tenantId: xR.tenantId, recipientUserId: xR.id, message: "m" };
+    const multaInfo = await notifRepoCreate({ ...base, type: "fine.due", title: "Multa info", severity: "info" });
+    const multaCritica = await notifRepoCreate({ ...base, type: "fine.due", title: "Multa crítica", severity: "critical" });
+    const concedida = await notifRepoCreate({ ...base, type: "approval.approved", title: "Concedida", severity: "info" });
+    const reprovada = await notifRepoCreate({ ...base, type: "approval.rejected", title: "Reprovada", severity: "info" });
+
+    // SINO (padrão = exclude): mesmas regras da lista valem para a contagem (SQL: type notIn ∧ severity ≠ critical).
+    const sino = await notifService.listMyNotifications(actor);
+    const idsSino = sino.map((n) => n.id);
+    assert.ok(!idsSino.includes(multaInfo.id) && !idsSino.includes(concedida.id), "silenciadas saem do sino");
+    assert.ok(idsSino.includes(multaCritica.id), "crítica nunca sai do sino");
+    assert.ok(idsSino.includes(reprovada.id), "não-silenciável segue no sino");
+    assert.equal(await notifService.countUnread(actor), 2, "contagem = mesmo filtro da lista");
+
+    // CENTRAL: include não perde nada; only lista as silenciadas (filtro "Silenciadas").
+    const tudo = await notifService.listMyNotifications(actor, { muted: "include" });
+    assert.equal(tudo.length, 4);
+    const soSilenciadas = await notifService.listMyNotifications(actor, { muted: "only" });
+    assert.deepEqual(soSilenciadas.map((n) => n.id).sort(), [multaInfo.id, concedida.id].sort());
+
+    // read-all marca só o que o sino mostra; as silenciadas seguem unread (nada se perde).
+    assert.equal(await notifService.markAllAsRead(actor), 2);
+    const aindaUnread = await notifService.listMyNotifications(actor, { muted: "only", status: "unread" });
+    assert.equal(aindaUnread.length, 2);
+
+    // Outra pessoa da mesma organização não herda o silêncio.
+    await notifRepoCreate({ tenantId: xA.tenantId, recipientUserId: xA.id, type: "fine.due", title: "Multa da ampla", message: "m", severity: "info" });
+    const actorA = { tenantId: xA.tenantId, userId: xA.id, roles: [], permissions: [] };
+    assert.equal(await notifService.countUnread(actorA), 1);
+    assert.equal((await notifService.listMyNotifications(actorA)).length, 1);
+  });
 }
