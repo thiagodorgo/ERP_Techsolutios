@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import type { LegacyImportBatch } from "@prisma/client";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { archiveLegacyM06 } from "../src/modules/legacy-import/importers/m06.import.js";
+import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { projectLegacyM05Presentations } from "../src/modules/legacy-import/importers/m05.presentations.js";
 import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
 import type { LegacyHistoricalRecordInput, LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 import type { LegacyImportIssueDraft } from "../src/modules/legacy-import/legacy-import-issues.types.js";
@@ -132,6 +134,23 @@ test("M06 publica as quatro classes por fonte e mantém o retrato no replay", as
       batch = { ...batch, checkpoint: checkpoint as LegacyImportBatch["checkpoint"], state };
       return batch;
     },
+    projectM05Presentations: async (tenant, projection) => {
+      const counters = await projectLegacyM05Presentations({
+        ...projection,
+        records: projection.sourceRecords.map(({ sourceKey, integritySha256 }) => ({
+          id: sourceKey, sourceKey, payloadHash: integritySha256, payload: presentation,
+        })),
+      }, {
+        findExistingProjection: async () => null,
+        resolveCandidates: async () => [],
+        persist: async () => { throw new Error("a apresentação histórica não gera obrigação"); },
+        hold: async issue => { throw new Error(issue.issueCode); },
+      });
+      await reconciliation.generate(tenant, null, {
+        batchId: projection.importBatchId, tables: counters.tables, money: [], fiscal: [], media: [], parity: [],
+      });
+      return counters;
+    },
     projectM06Archive: async (_tenant, projection) => {
       const result = await archiveLegacyM06(projection, {
         archive: async ({ sourceKey }) => {
@@ -148,8 +167,6 @@ test("M06 publica as quatro classes por fonte e mantém o retrato no replay", as
     },
   } satisfies Partial<LegacyImportRepository>;
   const runner = new LegacyImportBatchRunner(repository as LegacyImportRepository);
-  await assert.rejects(runner.run({ ...input, m05PresentationsProjection: {} }),
-    /legacy_m06_reconciliation_requires_separate_batch/);
   assert.equal(records.size, 0);
   assert.deepEqual(await results.list(tenantId, batchId), []);
   assert.equal((await runner.run(input)).state, "done");
@@ -182,5 +199,29 @@ test("M06 publica as quatro classes por fonte e mantém o retrato no replay", as
 
   assert.equal((await runner.run({ ...input, existingBatchId: batchId })).state, "done");
   assert.equal(archived, 0);
+  assert.deepEqual(await results.list(tenantId, batchId), saved);
+
+  const presentationTable = "veiculos_apresentar";
+  const fields = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[presentationTable].payloadFields;
+  const presentation = { ...Object.fromEntries(fields.map(field => [field, null])), ve_id: "1", ve_apagado: "S" };
+  const replacedTable = tables.at(-1)!.name;
+  const combinedTables = [...tables.slice(0, -1), { name: presentationTable, keyColumns: ["ve_id"], rows: [presentation] }];
+  const combinedBatchId = "00000000-0000-4000-8000-000000000005";
+  batch = { ...batch, id: combinedBatchId, state: "planned", checkpoint: null };
+  assert.equal((await runner.run({
+    ...input,
+    columns: [...columns.filter(({ table }) => table !== replacedTable), ...fields.map(column => ({
+      itemId: `${presentationTable}.${column}`, description: "", usage: "", table: presentationTable, column, destination: "historical_record" as const,
+    }))],
+    tables: combinedTables,
+    manifest: Object.fromEntries(combinedTables.map(({ name, rows }) => [name, rows.length])),
+    m05PresentationsProjection: {},
+  })).state, "done");
+  const combinedReports = await results.list(tenantId, combinedBatchId);
+  assert.equal(combinedReports.length, 10);
+  assert.deepEqual(combinedReports.filter(({ dimension }) => dimension === "counts").map(({ report_version, result }) => [
+    report_version,
+    (result as typeof counts.result & { data: { tables: { sourceCount: number }[] } }).data.tables.reduce((sum, row) => sum + row.sourceCount, 0),
+  ]), [["legacy_reconciliation@1", 1], ["legacy_reconciliation_m06@1", 7]]);
   assert.deepEqual(await results.list(tenantId, batchId), saved);
 });
