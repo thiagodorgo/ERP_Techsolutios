@@ -778,18 +778,12 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-tabela-preco-criterio.test.ts",
       "rotas": [
         "POST /api/v1/price-tables"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "vigência + escopo (linha 25); ainda não cobrados pelo servidor: validity, scope"
-      },
-      "naoCobrados": [
-        "validity",
-        "scope"
-      ]
+      "falta": null,
+      "naoCobrados": []
     },
     "yardPriceSheet": {
       "classe": "FILHO",
@@ -1143,16 +1137,15 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-titulo-conta-prevista-db.test.ts",
       "rotas": [
         "POST /api/v1/financial-titles"
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "conta+categoria+centro ou não-se-aplica (linha 28); ainda não cobrados pelo servidor: account_id, category, cost_center"
+        "nota": "Categoria e centro ou não-se-aplica (linha 28); ainda não cobrados pelo servidor: category, cost_center"
       },
       "naoCobrados": [
-        "account_id",
         "category",
         "cost_center"
       ]
@@ -1183,17 +1176,12 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-dano-os-criterio-db.test.ts",
       "rotas": [
         "POST /api/v1/damages"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "responsável + OS (linha 41); ainda não cobrados pelo servidor: work_order_id"
-      },
-      "naoCobrados": [
-        "work_order_id"
-      ]
+      "falta": null,
+      "naoCobrados": []
     },
     "fuelLog": {
       "classe": "CADASTRO",
@@ -1206,16 +1194,15 @@
         "funcao": "create"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-abastecimento-operador.test.ts",
       "rotas": [
         "POST /api/v1/fuel-logs"
       ],
       "falta": {
         "bloco": "F13",
-        "nota": "operador + pátio; fornecedor externo (linha 32); ainda não cobrados pelo servidor: operator, yard_id"
+        "nota": "Pátio e fornecedor externo (linha 32); ainda não cobrado pelo servidor: yard_id"
       },
       "naoCobrados": [
-        "operator",
         "yard_id"
       ]
     },
@@ -1276,18 +1263,12 @@
         "funcao": "createEvent"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-leilao-evento-criterio.test.ts",
       "rotas": [
         "POST /api/v1/auction-events"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "filial + data do edital (linha 36); ainda não cobrados pelo servidor: branch_id, edict_date"
-      },
-      "naoCobrados": [
-        "branch_id",
-        "edict_date"
-      ]
+      "falta": null,
+      "naoCobrados": []
     },
     "auctionLot": {
       "classe": "FILHO",
