@@ -165,6 +165,44 @@ function describeContract() {
     assert.deepEqual(await snapshot(h, fixture), saved);
   });
 
+  test("G-01 chegada da OS sem recibo volátil preserva a primeira hora e o evento em dois reenvios simultâneos", async () => {
+    const { resetMobileWorkOrderSyncRuntimeForTests } = await import("../src/modules/mobile/mobile-work-order-sync.js");
+    const fixture = await seedDispatch(h, primary, "accepted");
+    await h.admin.workOrder.update({
+      where: { id: fixture.orderId },
+      data: { status: "on_route", service_details: { plate: "BRA2E19" } },
+    });
+    const action = {
+      client_action_id: randomUUID(), type: "work_order.status_change",
+      local_created_at: "2026-12-27T12:00:00Z",
+      payload: { work_order_id: fixture.orderId, status: "on_site", checkin_confirmation: { last_digits: "19" } },
+    };
+    const send = (request: typeof action) =>
+      post<MobileWorkOrderSyncResponse>(h, primary.technician, stageRoute, request);
+    const first = await send(action);
+    assert.equal(first.accepted.length, 1, JSON.stringify(first));
+    const saved = await snapshot(h, fixture);
+    assert.ok(saved.order.arrived_at);
+    assert.equal(saved.orderEvents.length, 1);
+    assert.equal(saved.orderEvents[0].actor_user_id, primary.technician.userId);
+
+    resetMobileWorkOrderSyncRuntimeForTests();
+    const replies = await Promise.all([
+      send(action),
+      send({ ...action, local_created_at: "2026-12-27T13:00:00Z" }),
+    ]);
+    const after = await snapshot(h, fixture);
+    assert.deepEqual(
+      { events: after.orderEvents.length, arrivedAt: after.order.arrived_at },
+      { events: 1, arrivedAt: saved.order.arrived_at },
+    );
+    assert.deepEqual(after, saved);
+    for (const reply of replies) {
+      assert.deepEqual(reply.accepted, []);
+      assert.deepEqual(reply.already_applied, [{ ...first.accepted[0], status: "already_applied" }]);
+    }
+  });
+
   test("T-07B-03 aceite é associado à sessão e mantém separados os recibos de três organizações e dois técnicos", async () => {
     const neighbor = await organization(h, "vizinha");
     const third = await organization(h, "terceira");

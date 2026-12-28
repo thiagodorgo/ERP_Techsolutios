@@ -417,7 +417,7 @@ async function processAction(
     requireActionPermission(actor, action, "work_orders:status");
     // B-SAN3-26 — a fila repassa a confirmação da placa e se declara `mobile_sync`: por aqui a base NÃO tem a isenção
     // da rota HTTP, e todo mundo confirma os dígitos.
-    const workOrder = await service.changeStatus(
+    const { workOrder, status } = await service.changeStatusWithOutcome(
       actor,
       parseRequiredString(action.payload.work_order_id, "work_order_id"),
       {
@@ -429,7 +429,7 @@ async function processAction(
       { entry: "mobile_sync" },
     );
 
-    return acceptedResult(action, workOrder);
+    return { ...acceptedResult(action, workOrder), status };
   } catch (error) {
     return actionErrorResult(action, error);
   }
