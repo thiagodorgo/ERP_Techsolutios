@@ -570,7 +570,6 @@ export class AuctionService {
     if (lotCustodyGap) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", lotCustodyGap, "Custody documentation is incomplete for auction lotting.");
     }
-    await this.assertDebtsNotSettled(actor.tenantId, normalizedId, "auction_debts_settled", actor.userId);
     const snapshot = await this.repository.lotAuctionAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
@@ -578,7 +577,7 @@ export class AuctionService {
       roundNumber,
       actorId: actor.userId,
       occurredAt: new Date(),
-    });
+    }, () => this.assertDebtsNotSettled(actor.tenantId, normalizedId, "auction_debts_settled", actor.userId));
     return this.toView(snapshot);
   }
 
@@ -657,6 +656,7 @@ export class AuctionService {
       saleStopAt,
       actorId: actor.userId,
       occurredAt: saleOccurredAt,
+      checkLegalRestrictions: eventId === undefined,
     }, this.closeDailies, (result) => {
       if (result.errors > 0) throw saleDailiesUnpostable();
     });

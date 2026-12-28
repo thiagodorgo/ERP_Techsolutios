@@ -305,8 +305,15 @@ test("T-P15: regua: furto bloqueio e processo judicial param em todo ato", async
       const lotted = await lot(saleId);
       assert.equal(lotted.status, 200, JSON.stringify(lotted));
       assert.equal((await state(saleId)).process.status, "LOTTED");
-      await restrict(saleId, type);
-      await t.test("venda reavalia a restrição posterior ao lote", () => refused(saleId, () => sell(saleId), 409, reason));
+      const saleRestriction = await restrict(saleId, type);
+      await t.test("venda reavalia a restrição posterior ao lote", async () => {
+        const activeRestrictions = await h.admin.processLegalRestriction.findMany({
+          where: { tenant_id: tenantId, process_id: saleId, valid_from: { lte: new Date() }, valid_to: null },
+          select: { id: true, type: true },
+        });
+        assert.deepEqual(activeRestrictions, [{ id: saleRestriction.id, type }]);
+        await refused(saleId, () => sell(saleId), 409, reason);
+      });
     });
   }
 

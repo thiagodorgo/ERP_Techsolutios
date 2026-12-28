@@ -8,6 +8,7 @@ import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn, type 
 import { randomUUID } from "node:crypto";
 import { canReadBranchResource, resolveReadableBranchResourceScope, type ReadableBranchResourceScope, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope, type ScopedResource, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { auctionRestrictionReasons } from "./auction.eligibility.js";
 import { MemoryAuctionWinnerRepository } from "./auction-winner.repository.js";
 import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
@@ -833,6 +834,14 @@ export function assertSaleDailiesAccrued(result: AccrueProcessResult): void {
 }
 
 export type AuctionSaleAccrualCheck = typeof assertSaleDailiesAccrued;
+export type AuctionSaleWriteInput = RecordSaleInput & { readonly checkLegalRestrictions?: boolean };
+
+export function assertAuctionRestrictions(restrictions: readonly { type: string }[]): void {
+  const [reason] = auctionRestrictionReasons(restrictions);
+  if (reason) {
+    throw new AuctionError(409, "AUCTION_GUARD_FAILED", reason, "An active legal restriction blocks this auction act.");
+  }
+}
 
 export function assertSaleChargeContext(context: AccrualContext | undefined): asserts context is AccrualContext {
   if (!context || context.legacyHold) {
@@ -851,7 +860,7 @@ export function saleDebtSnapshot(context: AccrualContext, book: readonly Process
 // auction encadeia o CustodyEvent na cadeia EXISTENTE via impound.appendEvent/applyTransition (reusa o código
 // probatório mergeado — NÃO duplica a lógica de hash).
 export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent"> & MemoryImpoundAuctionDep
-  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>
+  & Partial<Pick<ImpoundRepository, "listLegalRestrictions" | "listActiveLegalRestrictions">>
   & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer" | "runEntryCorrection">>;
 
 // Port da checagem de liberação em curso (dono = release), re-verificada sob o lock em markEligibleAtomic (anti-TOCTOU
@@ -893,10 +902,10 @@ export interface AuctionRepository {
   // CustodyEvent na MESMA tx). setAppraisal NÃO encadeia (sigilo art. 28).
   setAppraisalAtomic(input: SetAppraisalInput): Promise<AuctionEdict>;                 // UPDATE edital: appraisal+min_bid (sigilosos)
   prepareAuctionAtomic(input: PrepareAuctionInput): Promise<AuctionStateSnapshot>;     // AUCTION_ELIGIBLE→AUCTION_PREP
-  lotAuctionAtomic(input: LotAuctionInput): Promise<AuctionStateSnapshot>;             // AUCTION_PREP→LOTTED
+  lotAuctionAtomic(input: LotAuctionInput, checkDebts?: () => Promise<void>): Promise<AuctionStateSnapshot>;             // AUCTION_PREP→LOTTED
   recordSaleWinnerAtomic(input: RecordSaleWinnerInput): Promise<RecordSaleResult>;
   getSaleCalendar(tenantId: string, processId: string, eventId?: string): Promise<AuctionSaleCalendar>;
-  recordSaleAtomic(input: RecordSaleInput, accrue?: AuctionSaleAccrual, checkAccrual?: AuctionSaleAccrualCheck): Promise<RecordSaleResult>;                 // LOTTED→AUCTIONED (grava SOLD)
+  recordSaleAtomic(input: AuctionSaleWriteInput, accrue?: AuctionSaleAccrual, checkAccrual?: AuctionSaleAccrualCheck): Promise<RecordSaleResult>;                 // LOTTED→AUCTIONED (grava SOLD)
   closeAuctionAtomic(input: CloseAuctionInput): Promise<AuctionStateSnapshot>;         // AUCTIONED→AUCTION_CLOSED
   defaultAuctionAtomic(input: DefaultAuctionInput): Promise<DefaultAuctionResult>;     // AUCTIONED→LOTTED (NO_PAYMENT)
   desertAfterLotAtomic(input: DesertAfterLotInput): Promise<AuctionStateSnapshot>;     // LOTTED→ACTIVE_CUSTODY (DESERTED)
@@ -1548,8 +1557,12 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     return { status: "AUCTION_PREP", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
   }
 
+  private async assertProcessAuctionRestrictions({ tenantId, processId }: { tenantId: string; processId: string }): Promise<void> {
+    assertAuctionRestrictions(await this.impound.listActiveLegalRestrictions?.(tenantId, [processId]) ?? []);
+  }
+
   // LOTE (AUCTION_PREP→LOTTED): re-verifica sob o lock (edital COMPLETO + min_bid>0) + AUCTION_LOTTED.
-  async lotAuctionAtomic(input: LotAuctionInput): Promise<AuctionStateSnapshot> {
+  async lotAuctionAtomic(input: LotAuctionInput, checkDebts?: () => Promise<void>): Promise<AuctionStateSnapshot> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -1569,6 +1582,8 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (!isPositiveMoney(edict.minBidAmount)) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "lot_min_bid_missing", "Lotting requires the minimum bid amount (> 0, art. 28).");
     }
+    await this.assertProcessAuctionRestrictions(input);
+    await checkDebts?.();
     // CRÍTICO-1: marca ESTA rodada como LOTADA e demota qualquer outra LOTTED do processo (no máx. 1 LOTTED/processo —
     // a AMARRA que recordSale re-verifica). A reserva desta rodada fica congelada (MÉDIO-2).
     this.markLottedEdict(input.tenantId, input.processId, input.roundNumber);
@@ -1619,7 +1634,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     };
   }
 
-  async recordSaleAtomic(input: RecordSaleInput, accrue?: AuctionSaleAccrual, checkAccrual = assertSaleDailiesAccrued): Promise<RecordSaleResult> {
+  async recordSaleAtomic(input: AuctionSaleWriteInput, accrue?: AuctionSaleAccrual, checkAccrual = assertSaleDailiesAccrued): Promise<RecordSaleResult> {
     const work = () => this.recordSaleInMemory(input, accrue, checkAccrual);
     return this.impound.runEntryCorrection
       ? this.impound.runEntryCorrection(input.tenantId, input.processId, work)
@@ -1627,7 +1642,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   }
 
   private async recordSaleInMemory(
-    input: RecordSaleInput, accrue: AuctionSaleAccrual | undefined, checkAccrual: AuctionSaleAccrualCheck,
+    input: AuctionSaleWriteInput, accrue: AuctionSaleAccrual | undefined, checkAccrual: AuctionSaleAccrualCheck,
   ): Promise<RecordSaleResult> {
     if (input.winner && !input.actorId) throw new Error("auction_winner_author_required");
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
@@ -1678,6 +1693,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (!input.saleNoteReference) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_note_missing", "The sale requires the auction note reference (art. 34).");
     }
+    if (input.checkLegalRestrictions) await this.assertProcessAuctionRestrictions(input);
     const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict.eventId);
     const auctionedOn = requireAuctionOn(calendar, input.auctionOn, input.acceptAuctionDate, input.occurredAt);
     const saleStopAt = checkedSaleStop(input, auctionedOn, calendar.timezone);
