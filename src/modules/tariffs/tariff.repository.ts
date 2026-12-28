@@ -34,6 +34,7 @@ export interface TariffRepository {
     customerId: string | undefined,
     publishedPriceTableIds: ReadonlySet<string>,
     asOf?: Date,
+    billingMode?: "DAILY",
   ): Promise<Tariff | undefined>;
   reset?(): void;
 }
@@ -102,12 +103,10 @@ export class InMemoryTariffRepository implements TariffRepository {
     customerId: string | undefined,
     publishedPriceTableIds: ReadonlySet<string>,
     asOf?: Date,
+    billingMode?: "DAILY",
   ): Promise<Tariff | undefined> {
     const now = asOf ?? new Date();
-    const candidates = [...this.tariffs.values()].filter((tariff) =>
-      isApplicableCandidate(tariff, tenantId, serviceCatalogId, customerId, publishedPriceTableIds, now),
-    );
-    return pickApplicableTariff(candidates, customerId);
+    return findApplicableTariffIn(this.tariffs.values(), tenantId, serviceCatalogId, customerId, publishedPriceTableIds, now, billingMode);
   }
 
   async update(input: UpdateTariffInput): Promise<Tariff | undefined> {
@@ -175,6 +174,26 @@ export function tariffMatchesService(tariff: Pick<Tariff, "serviceCatalogId" | "
 
 // Ω3-a — candidato aplicável: ativo, tabela publicada, serviço exato, cliente-específico OU padrão
 // (customer NULL), e vigência cobrindo hoje (bordas ausentes = aberto). Compartilhado InMemory×Prisma.
+export function findApplicableTariffIn(
+  tariffs: Iterable<Tariff>,
+  tenantId: string,
+  serviceCatalogId: string,
+  customerId: string | undefined,
+  publishedPriceTableIds: ReadonlySet<string>,
+  now: Date,
+  billingMode?: "DAILY",
+): Tariff | undefined {
+  const candidates = [...tariffs].filter((tariff) => {
+    if (billingMode === "DAILY" && !isDailyTariffOf(tariff, serviceCatalogId)) return false;
+    return isApplicableCandidate(tariff, tenantId, serviceCatalogId, customerId, publishedPriceTableIds, now);
+  });
+  return pickApplicableTariff(candidates, customerId);
+}
+
+function isDailyTariffOf(tariff: Tariff, serviceCatalogId: string): boolean {
+  return tariff.billingMode === "DAILY" && tariff.serviceCatalogId === serviceCatalogId;
+}
+
 export function isApplicableCandidate(
   tariff: Tariff,
   tenantId: string,

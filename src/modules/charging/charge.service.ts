@@ -21,7 +21,8 @@ import { withChargeCatalogNames } from "./charge.names.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
 import { getMemoryPriceTableRepositoryForTests } from "../price-tables/price-table.service.js";
 import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
-import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
+import { NO_CURRENT_TARIFF_WARNING, NO_DAILY_SERVICE_WARNING, type EntryTariffWarning } from "./charge.types.js";
+import { createMemoryResolveTariff, resolveDailyTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
 import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
 import { ChargeEntryItemError, canonicalEntryRequestHash, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
@@ -31,6 +32,7 @@ import {
   computeReleaseChargeState,
   dueRefDates,
   postSettlementMoneyInUnit,
+  stopDailiesIfPostable,
   sumMoney,
   withdrawFromAuctionIfNothingDue,
   type MoneySettlementSelection,
@@ -82,6 +84,7 @@ import {
   type ChargeStatement,
   type ChargeStatementCap,
   type DailyPoster,
+  type DueDailyChargeInput,
   type EstornoInstruction,
   type ManualSettlementReceipt,
   type ManualSettlementReceiptDetail,
@@ -341,22 +344,18 @@ export class ChargeService {
     tenantId: string,
     processId: string,
     at: Date = new Date(),
-  ): Promise<{ readonly code: "NO_CURRENT_TARIFF"; readonly message: string } | undefined> {
+  ): Promise<EntryTariffWarning | undefined> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
-    if (!ctx?.dailyServiceCatalogId) {
-      return { code: "NO_CURRENT_TARIFF", message: "Não há tarifa vigente para a filial e a categoria do veículo." };
-    }
-    const tariff = await this.resolveTariff({
+    if (!ctx?.dailyServiceCatalogId) return NO_DAILY_SERVICE_WARNING;
+    const tariff = await resolveDailyTariff(this.resolveTariff, {
       tenantId,
-      serviceCatalogId: ctx.dailyServiceCatalogId,
+      dailyServiceCatalogId: ctx.dailyServiceCatalogId,
       scope: ctx.scope,
       branchId: entryBranchForAccrual(ctx),
       vehicleCategory: ctx.vehicleCategory,
       date: ctx.enteredAt ?? at,
     });
-    return tariff
-      ? undefined
-      : { code: "NO_CURRENT_TARIFF", message: "Não há tarifa vigente para a filial e a categoria do veículo." };
+    return tariff ? undefined : NO_CURRENT_TARIFF_WARNING;
   }
 
   // GET /impound-processes/:id/charges — o ledger (charging:read).
@@ -796,10 +795,11 @@ export class ChargeService {
     if (pending.length === 0) {
       return { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
     }
-    if (!ctx.dailyServiceCatalogId || !ctx.enteredAt) return blocked;
-    const tariff = await resolveTariff({
+    if (!ctx.dailyServiceCatalogId) return { ...blocked, blockedBy: "no_daily_service" };
+    if (!ctx.enteredAt) return blocked;
+    const tariff = await resolveDailyTariff(resolveTariff, {
       tenantId,
-      serviceCatalogId: ctx.dailyServiceCatalogId,
+      dailyServiceCatalogId: ctx.dailyServiceCatalogId,
       scope: ctx.scope,
       branchId: entryBranchForAccrual(ctx),
       vehicleCategory: ctx.vehicleCategory,
@@ -920,6 +920,9 @@ export class ChargeService {
     const runner = await this.resolveSettlementUnit(this.postDailies);
     const read = await runner.run(actor.tenantId, (unit) => readSettlementPreviewInUnit(unit, actor, normalizedId, now));
     const { state, ledger } = read;
+    const dailyPending = state.dailyShortfall > 0 // PREVIEW_DAILY_PENDING
+      ? (await this.getEntryTariffWarning(actor.tenantId, normalizedId, now)) ?? null
+      : null;
     const settleable = computeSettleable(state, ledger);
     const dueCents = settleable.totalDueCents; // PREVIEW_DUE
     const accountReader = await this.resolveAccountReader();
@@ -939,6 +942,7 @@ export class ChargeService {
       today,
       earliestPaidOn: read.frozenAt ? deriveBusinessDate(read.frozenAt) : today,
       cashSessionOpen: accountProblem === null ? read.cashSessionOpen : null,
+      dailyPending,
     };
   }
 
@@ -1324,9 +1328,9 @@ export class ChargeService {
         logger.warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.reconcile-earlier-daily: fail-closed (sem serviço-diária)");
         break;
       }
-      const tariff = await this.resolveTariff({
+      const tariff = await resolveDailyTariff(this.resolveTariff, {
         tenantId,
-        serviceCatalogId: ctx.dailyServiceCatalogId,
+        dailyServiceCatalogId: ctx.dailyServiceCatalogId,
         scope: ctx.scope,
         branchId: entryBranchForAccrual(ctx),
         vehicleCategory: ctx.vehicleCategory,
@@ -1357,7 +1361,11 @@ export class ChargeService {
 
   // ── Motor de diárias (I4) — acumulação de UM processo. Usado pelo SWEEP e (futuro PR-10/14) pelo congelamento
   // com asOf=frozen_at. Idempotente/DST-safe/fail-closed. Recalculabilidade (RN-DIA-05): só CRIA faltantes.
-  async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string, warn: AccrualWarn = warnAccrual, excludedDailyIds?: ReadonlySet<string>): Promise<AccrueProcessResult> {
+  async accrueProcess(
+    tenantId: string, processId: string, now: Date, actorId?: string, warn: AccrualWarn = warnAccrual,
+    excludedDailyIds?: ReadonlySet<string>,
+    writeBatch?: (days: readonly DueDailyChargeInput[]) => Promise<number>,
+  ): Promise<AccrueProcessResult> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx) return { examined: false, accrued: 0, errors: 0 };
     // Do sistema antigo e ainda não "conferido": nada é lançado. É ERRO, e não "nada a fazer", porque é o erro que faz a
@@ -1378,6 +1386,8 @@ export class ChargeService {
 
     let accrued = 0;
     let errors = 0;
+    const batch: DueDailyChargeInput[] = [];
+    let batchTariff: Awaited<ReturnType<typeof resolveDailyTariff>>;
     for (const { period, occurrence } of withRefDateOccurrence(periods)) {
       if (!uncoveredPeriodSeqs.has(period.periodSeq)) continue;
       // FAIL-CLOSED (F7): sem serviço-diária configurado ⇒ NÃO cria diária de valor 0 em silêncio; PARA (mantém a
@@ -1387,15 +1397,15 @@ export class ChargeService {
         warn({ tenantId, processId, periodSeq: period.periodSeq, reason: "no_daily_service_catalog" }, "charging.accrue-daily: fail-closed (sem serviço-diária); diária NÃO acumulada");
         break;
       }
-      const tariff = await this.resolveTariff({
+      const tariff = batchTariff ?? await resolveDailyTariff(this.resolveTariff, {
         tenantId,
-        serviceCatalogId: ctx.dailyServiceCatalogId,
+        dailyServiceCatalogId: ctx.dailyServiceCatalogId,
         scope: ctx.scope,
         branchId: entryBranchForAccrual(ctx),
         vehicleCategory: ctx.vehicleCategory,
         // Decisão do dono: o processo conserva a tarifa vigente na entrada; mudança futura não reprecifica
         // automaticamente o veículo que já está no pátio.
-        date: ctx.enteredAt,
+        date: ctx.enteredAt, // diária: preço da entrada
       });
       // FAIL-CLOSED: sem tarifa vigente na refDate ⇒ NÃO cobra 0; PARA e sinaliza (catch-up quando publicada).
       if (!tariff) {
@@ -1403,21 +1413,27 @@ export class ChargeService {
         warn({ tenantId, processId, periodSeq: period.periodSeq, refDate: period.refDate, reason: "no_tariff_for_ref_date" }, "charging.accrue-daily: fail-closed (sem tarifa vigente na data); diária NÃO acumulada");
         break;
       }
+      const input: DueDailyChargeInput = {
+        tenantId,
+        processId,
+        duePeriodSeq: period.periodSeq,
+        excludedDailyIds,
+        refDateOccurrence: occurrence,
+        refDate: period.refDate,
+        unitAmount: toMoneyString(tariff.unitPrice),
+        tariffId: tariff.id,
+        serviceCatalogId: ctx.dailyServiceCatalogId,
+        currency: tariff.currency ?? "BRL",
+        actorId,
+        occurredAt: now,
+      };
+      if (writeBatch) {
+        batchTariff = tariff;
+        batch.push(input);
+        continue;
+      }
       try {
-        const result = await this.repository.accrueDailyCharge({
-          tenantId,
-          processId,
-          duePeriodSeq: period.periodSeq,
-          excludedDailyIds,
-          refDateOccurrence: occurrence,
-          refDate: period.refDate,
-          unitAmount: toMoneyString(tariff.unitPrice),
-          tariffId: tariff.id,
-          serviceCatalogId: ctx.dailyServiceCatalogId,
-          currency: tariff.currency ?? "BRL",
-          actorId,
-          occurredAt: now,
-        });
+        const result = await this.repository.accrueDailyCharge(input);
         if (result.created) accrued += 1;
       } catch (error) {
         if (error instanceof ChargeError && (error.reason === "daily_not_due_under_lock" || error.reason === "legacy_billed_period_unconfirmed")) {
@@ -1426,6 +1442,16 @@ export class ChargeService {
           break;
         }
         throw error;
+      }
+    }
+    const first = batch[0];
+    if (writeBatch && first) {
+      try {
+        accrued = await writeBatch(batch);
+      } catch (error) {
+        if (!(error instanceof ChargeError) || (error.reason !== "daily_not_due_under_lock" && error.reason !== "legacy_billed_period_unconfirmed")) throw error;
+        errors += 1;
+        warn({ tenantId, processId, periodSeq: first.duePeriodSeq, reason: error.reason }, "charging.accrue-daily: lote recusado sob a trava");
       }
     }
     return { examined: true, accrued, errors };
@@ -1696,6 +1722,7 @@ export type SettlementPreview = {
   readonly earliestPaidOn: string;
   /** Há caixa aberto do pátio nesta conta? `null` quando não há conta para receber. */
   readonly cashSessionOpen: boolean | null;
+  readonly dailyPending: EntryTariffWarning | null;
 };
 
 type SettlementPreviewReading = {
@@ -2038,7 +2065,9 @@ async function runManualSettlementInUnit(
     });
     // Acerto de valor zero só para a conta se já entrou dinheiro neste processo: dispensar tudo não é pagar.
     const moneyAlreadyPaid = ledger.some((line) => line.settledAt !== undefined && dailyNetCents(line.id, ledger) > 0); // ZERO_ACT_NEEDS_MONEY
-    if (stoppedAt && moneyAlreadyPaid) await unit.charges.stopDailiesPaidInFull({ tenantId, processId, stoppedAt, recordedAt: new Date() });
+    if (moneyAlreadyPaid && stoppedAt) await stopDailiesIfPostable( // ZERO_ACT_STOP
+      unit, { tenantId, processId, stoppedAt, recordedAt: new Date(), actorId: actorUserId },
+    );
     // B-LEI-RETIRADA-QUITADO — acerto de valor zero só retira se já entrou dinheiro no processo (mesma condição da diária).
     // AUCTION_WITHDRAW_PAID_IN_FULL (acerto sem dinheiro): a condição exige `moneyAlreadyPaid`.
     const lotIds = moneyAlreadyPaid

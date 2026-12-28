@@ -83,7 +83,7 @@ if (!connectionString) {
     for (const n of [1, 2]) yards.push((await admin.yard.create({ data: { tenant_id, name: `Pátio ${n}`, address: "Rua Exemplo, 1", city_ibge_code: "3550308", financial_account_id: account.id } })).id);
     const service = await admin.serviceCatalog.create({ data: { tenant_id, name: "Diária" } });
     const table = await admin.priceTable.create({ data: { tenant_id, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
-    await admin.tariff.create({ data: { tenant_id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", unit_price: "50.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+    await admin.tariff.create({ data: { tenant_id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", billing_mode: "DAILY", unit_price: "50.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id, name: "Perfil", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: service.id, release_requirements: [] } });
     return { id: tenant_id, yards, accountId: account.id, profileId: profile.id };
   }

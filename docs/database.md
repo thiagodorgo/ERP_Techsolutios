@@ -72,7 +72,7 @@ O seed cria:
 - atribuicao persistente do papel `tenant_admin` ao admin demo
 - evento inicial de auditoria
 
-Recuperacao de acesso, MFA, OAuth/social login e politicas avancadas de senha continuam fora do escopo atual.
+OAuth/social login e politicas avancadas de senha continuam fora do escopo atual. Segundo fator: ver `docs/acesso-segundo-fator.md`.
 
 ## Atribuicao persistente de papeis
 

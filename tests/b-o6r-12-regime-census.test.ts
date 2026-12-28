@@ -51,6 +51,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     pendencia: null,
   },
   {
+    arquivo: "src/modules/charging/charge.repository.ts",
+    regra: "R4",
+    texto: "return getMemoryJurisdictionRepositoryForTests().findProfileById(tenantId, profileId);",
+    motivo: "cobrança em memória: retrato ausente na primeira leitura ou somente queda do ponteiro nulo da diária (A1)",
+    pendencia: null,
+  },
+  {
     arquivo: "src/modules/impound/impound-prisma.repository.ts",
     regra: "R2",
     texto: "this.client.jurisdictionProfile.findFirst({ where: { tenant_id: input.tenantId, id: input.profileId }, select: { id: true } }),",
@@ -150,6 +157,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     pendencia: null,
   },
   {
+    arquivo: "src/modules/impound/impound.repository.ts",
+    regra: "R4",
+    texto: "?? await getMemoryJurisdictionRepositoryForTests().findProfileById(tenantId, profileId);",
+    motivo: "prévia de entrada em memória lê o escopo e o serviço de diária do perfil escolhido antes da abertura",
+    pendencia: null,
+  },
+  {
     arquivo: "src/modules/suppliers/supplier-access-scope.repository.ts",
     regra: "R2",
     texto: "profiles.length ? this.tx.jurisdictionProfile.count({ where: { tenant_id: tenantId, id: { in: profiles } } }) : 0,",
@@ -168,6 +182,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     regra: "R2",
     texto: "const profile = await tx.jurisdictionProfile.findFirst({",
     motivo: "B-LEG-M14-14: o projetor M01 lê o perfil da própria organização (tenant_id + id) para copiar o retrato regime_* no create do processo, como createProcess",
+    pendencia: null,
+  },
+  {
+    arquivo: "src/modules/service-catalog/service-catalog-prisma.repository.ts",
+    regra: "R1",
+    texto: "FROM jurisdiction_profiles p",
+    motivo: "desativação de serviço consulta vínculos, atividade e alcance dos perfis atuais no cadastro; independe de processo",
     pendencia: null,
   },
   {

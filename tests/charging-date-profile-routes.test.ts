@@ -1,3 +1,4 @@
+import { seedMemoryDailyPricing } from "./helpers/daily-pricing.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -203,6 +204,8 @@ async function withProfileApi(callback: (context: ProfileApiContext) => Promise<
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const tenantA = core.createTenant({ name: "Organização M03 03a A", modules: ["dashboard"] });
   const tenantB = core.createTenant({ name: "Organização M03 03a B", modules: ["dashboard"] });
+  await seedMemoryDailyPricing(tenantA.id);
+  await seedMemoryDailyPricing(tenantB.id);
   const server = createApp(new MemoryCoreSaasAdapter(core)).listen(0);
 
   try {

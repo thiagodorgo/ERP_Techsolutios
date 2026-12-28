@@ -75,6 +75,7 @@ export class PrismaTariffRepository implements TariffRepository {
     customerId: string | undefined,
     publishedPriceTableIds: ReadonlySet<string>,
     asOf?: Date,
+    billingMode?: "DAILY",
   ): Promise<Tariff | undefined> {
     if (publishedPriceTableIds.size === 0) return undefined;
     const now = asOf ?? new Date();
@@ -85,6 +86,7 @@ export class PrismaTariffRepository implements TariffRepository {
         tenant_id: tenantId,
         is_active: true,
         price_table_id: { in: [...publishedPriceTableIds] },
+        ...(billingMode === "DAILY" ? { billing_mode: "DAILY", service_catalog_id: serviceCatalogId } : {}),
         OR: [{ customer_id: customerId ?? null }, { customer_id: null }],
         AND: [
           { OR: [{ service_catalog_id: serviceCatalogId }, { service_catalog_id: null, ...{ applies_to_all_services: true, legacy_all_services: false } }] },
@@ -205,9 +207,10 @@ export class RlsPrismaTariffRepository implements TariffRepository {
     customerId: string | undefined,
     publishedPriceTableIds: ReadonlySet<string>,
     asOf?: Date,
+    billingMode?: "DAILY",
   ): Promise<Tariff | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
-      new PrismaTariffRepository(tx).findApplicable(tenantId, serviceCatalogId, customerId, publishedPriceTableIds, asOf),
+      new PrismaTariffRepository(tx).findApplicable(tenantId, serviceCatalogId, customerId, publishedPriceTableIds, asOf, billingMode),
     );
   }
 
@@ -245,7 +248,7 @@ function buildWhere(input: ListTariffInput): Prisma.TariffWhereInput {
   } as Prisma.TariffWhereInput;
 }
 
-function mapTariffRecord(record: {
+export function mapTariffRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
   readonly price_table_id: string;

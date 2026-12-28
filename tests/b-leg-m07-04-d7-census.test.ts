@@ -92,7 +92,9 @@ test("T04C-15 C-1 — todo sítio que escreve process_charges está nos dois rep
   // `settled_*` em diária já zerada por `reverseDailyCharges` (que passa pela guarda D7); não cria linha nem muda valor.
   // 10º sítio de CH_PRISMA (B-LEG-M03-08a): `reopenSettledCharges`, que tira o carimbo das cobranças da quitação
   // estornada. A guarda D7 dele está no ato (charge.settlement-reversal.ts) e entra no ORDER do C-4.
-  assert.deepEqual(out, { [CH_PRISMA]: 10, [IMP_PRISMA]: 1 });
+  // 11º e 12º sítios de CH_PRISMA (B-DIARIA-SERVICO-DO-PERFIL N4): `accrueDailyChargesInTransaction` grava em lote, na
+  // quitação, as diárias atrasadas e o ajuste mantido de cada dia. O lote de ajuste passa antes por `assertFiscalRitoInTx`.
+  assert.deepEqual(out, { [CH_PRISMA]: 12, [IMP_PRISMA]: 1 });
 });
 
 // ------------------------------------------------------------------------------------------------- C-2
@@ -129,7 +131,7 @@ function adjustmentSites(file: string, source: string): number {
   return sites;
 }
 
-test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de cobrança (4 e 4)", () => {
+test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de cobrança (5 e 4)", () => {
   // Sem exceção para arquivo inteiro: uma projeção de charge.id em receiptLines não cria ProcessCharge.
   // Qualquer literal em contexto desconhecido entra no censo. Os filtros do faturamento ficam sob guarda de somente leitura.
   const billing = "src/modules/reports/billing/billing.repository.ts";
@@ -139,7 +141,8 @@ test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de
     const sites = adjustmentSites(file, source);
     if (sites > 0) out[file] = sites;
   }
-  assert.deepEqual(out, { [CH_PRISMA]: 4, [CH_MEMORY]: 4 });
+  // 5º do CH_PRISMA (N4): o ajuste mantido do lote de diárias da quitação, sob a mesma guarda fiscal do lançamento avulso.
+  assert.deepEqual(out, { [CH_PRISMA]: 5, [CH_MEMORY]: 4 });
   assert.equal(adjustmentSites(billing, FILES.get(billing)!), 2);
   assert.equal(count(FILES.get(billing)!, /(?<!auditLog)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(|\$executeRaw|INSERT INTO|UPDATE "/g), 0, "o faturamento só lê (a única gravação é a auditoria da consulta)");
 

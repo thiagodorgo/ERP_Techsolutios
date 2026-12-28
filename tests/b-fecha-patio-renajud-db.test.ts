@@ -279,7 +279,7 @@ if (!baseUrl) {
     const catalog = await admin.serviceCatalog.create({ data: { tenant_id: org.tenantId, name: "Diária" } });
     const table = await admin.priceTable.create({ data: { tenant_id: org.tenantId, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
     await admin.tariff.create({ data: {
-      tenant_id: org.tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diária", unit_price: "40.00", currency: "BRL",
+      tenant_id: org.tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diária", billing_mode: "DAILY", unit_price: "40.00", currency: "BRL",
       origin: "test", status: "active", is_active: true,
     } });
     await admin.jurisdictionProfile.update({ where: { id: org.profileId }, data: { daily_service_catalog_id: catalog.id } });
@@ -338,7 +338,7 @@ if (!baseUrl) {
       const catalog = await admin.serviceCatalog.create({ data: { tenant_id: org.tenantId, name: "Diária" } });
       const table = await admin.priceTable.create({ data: { tenant_id: org.tenantId, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
       await admin.tariff.create({ data: {
-        tenant_id: org.tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diária", unit_price: "40.00", currency: "BRL",
+        tenant_id: org.tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diária", billing_mode: "DAILY", unit_price: "40.00", currency: "BRL",
         origin: "test", status: "active", is_active: true,
       } });
       await admin.jurisdictionProfile.update({ where: { id: org.profileId }, data: { daily_service_catalog_id: catalog.id } });

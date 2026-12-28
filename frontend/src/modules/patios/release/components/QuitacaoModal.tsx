@@ -52,7 +52,8 @@ function Fact({ label, children }: { readonly label: string; readonly children: 
   );
 }
 
-function openAfter(preview: SettlementPreview): string {
+function openAfter(preview: SettlementPreview, dailyPending = preview.dailyPending): string {
+  if (preview.kind === "nothing_due" && dailyPending) return "Diárias pendentes de lançamento";
   if (preview.kind === "nothing_due") return `Nada, em ${formatRefDate(preview.today)}`;
   if (preview.kind === "reconciliation") return "Só um acerto, sem valor a receber";
   return `${formatMoney(preview.amount, preview.currency)}, em ${formatRefDate(preview.today)}`;
@@ -138,6 +139,7 @@ export function QuitacaoModal({
   }, []);
 
   const paying = preview?.kind === "payment";
+  const dailyPending = phase.name === "done" ? remaining?.dailyPending ?? preview?.dailyPending : preview?.dailyPending;
   const cashEnabled = preview !== null && preview.cashSessionOpen === true; // CASH_NEEDS_OPEN_SESSION
   // Dinheiro entra no caixa aberto agora: a data é a de hoje.
   const cash = form.paymentMethod === "cash";
@@ -281,7 +283,9 @@ export function QuitacaoModal({
             <section className="quitacao__coluna">
               <h3>Depois do registro</h3>
               <dl className="quitacao__fatos">
-                <Fact label="Fica em aberto">{remaining ? openAfter(remaining) : "Veja no cartão Quitação"}</Fact>
+                <Fact label={dailyPending ? "Cobranças lançadas em aberto" : "Fica em aberto"}>
+                  {remaining ? openAfter(remaining, dailyPending) : "Veja no cartão Quitação"}
+                </Fact>
               </dl>
             </section>
           </div>
@@ -313,7 +317,11 @@ export function QuitacaoModal({
       return (
         <>
           {notice ? <Notice notice={notice} /> : null}
-          <EmptyState title="Nada em aberto" detail={`Este veículo não tem valor a receber em ${formatRefDate(preview.today)}. Não há o que registrar.`} />
+          {dailyPending ? (
+            <EmptyState title="Sem cobrança lançada para quitar" detail="As diárias pendentes entram depois do cadastro." />
+          ) : (
+            <EmptyState title="Nada em aberto" detail={`Este veículo não tem valor a receber em ${formatRefDate(preview.today)}. Não há o que registrar.`} />
+          )}
           <footer className="quitacao__rodape">{footerClose}</footer>
         </>
       );
@@ -440,7 +448,11 @@ export function QuitacaoModal({
                   <Fact label="Data do pagamento">{validDate ? formatRefDate(form.occurredAt) : "Ainda não informada"}</Fact>
                 </>
               ) : null}
-              <Fact label="Fica em aberto">{`Nada do que é devido até ${formatRefDate(preview.today)}`}</Fact>
+              {dailyPending ? (
+                <Fact label="Depois do registro">As diárias pendentes serão cobradas após o cadastro.</Fact>
+              ) : (
+                <Fact label="Fica em aberto">{`Nada do que é devido até ${formatRefDate(preview.today)}`}</Fact>
+              )}
             </dl>
           </section>
         </div>
@@ -464,6 +476,13 @@ export function QuitacaoModal({
         <p className="quitacao__veiculo">
           Veículo <strong>{vehicle}</strong>
         </p>
+        {dailyPending ? (
+          <Notice notice={{
+            tone: "warning",
+            title: "Há diárias que ainda não foram lançadas.",
+            text: `${dailyPending.message} O pagamento de agora vale para as cobranças lançadas; as diárias entram depois do cadastro e serão cobradas.`,
+          }} />
+        ) : null}
         {body()}
       </div>
     </Modal>

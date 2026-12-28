@@ -75,7 +75,7 @@ if (!connectionString) {
     const service = await admin.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Diária ${randomUUID().slice(0, 6)}` } });
     await admin.$executeRawUnsafe("UPDATE jurisdiction_profiles SET daily_service_catalog_id = $1::uuid WHERE tenant_id = $2::uuid AND id = $3::uuid", service.id, tenant.id, ids.profileId);
     const table = await admin.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela ${randomUUID().slice(0, 6)}`, currency: "BRL", status: "published", is_active: true } });
-    await admin.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+    await admin.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", billing_mode: "DAILY", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
     return { tenantId: tenant.id, ...ids };
   }
 

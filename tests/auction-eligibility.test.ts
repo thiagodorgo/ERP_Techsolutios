@@ -89,7 +89,7 @@ async function seedTariff(tenantId: string, serviceCatalogId: string): Promise<v
     priceTableId: priceTable.id,
     serviceCatalogId,
     name: "Diária",
-    unitPrice: TARIFF,
+    billingMode: "DAILY", unitPrice: TARIFF,
     currency: "BRL",
     origin: "test",
     status: "active",

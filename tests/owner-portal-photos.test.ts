@@ -1,3 +1,4 @@
+import { seedMemoryDailyPricing } from "./helpers/daily-pricing.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
@@ -156,6 +157,7 @@ function buildHarness(
 // Seeds um processo com sessão (mesma receita do owner-portal-dossier.test.ts).
 async function seedProcessWithSession(input: { plate: string; renavam: string }): Promise<{ processId: string; session: string }> {
   const jurisdiction = createMemoryJurisdictionService();
+  await seedMemoryDailyPricing(actor().tenantId);
   const profile = await jurisdiction.create(actor(), {
     name: `Perfil ${input.plate}`,
     scope: "PUBLIC_AGREEMENT",

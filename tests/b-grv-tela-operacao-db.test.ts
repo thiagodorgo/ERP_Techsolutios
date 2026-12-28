@@ -133,7 +133,7 @@ if (!connectionString) {
     });
     const processo = await novoProcesso(h, org, { patio: patio.id, perfil: perfil.id });
     const tabela = await h.admin.priceTable.create({ data: { tenant_id: org, branch_id: filial, name: `Tabela ${letra}`, currency: "BRL", status: "published", is_active: true } });
-    const tarifa = await h.admin.tariff.create({ data: { tenant_id: org, price_table_id: tabela.id, service_catalog_id: diaria.id, unit_price: 100, currency: "BRL", origin: "manual", name: `Diária ${letra}`, status: "active", is_active: true } });
+    const tarifa = await h.admin.tariff.create({ data: { tenant_id: org, price_table_id: tabela.id, service_catalog_id: diaria.id, billing_mode: "DAILY", unit_price: 100, currency: "BRL", origin: "manual", name: `Diária ${letra}`, status: "active", is_active: true } });
     return { filial, conta: conta.id, grupo: grupo.id, patio: patio.id, area: area.id, vaga: vaga.id, perfil: perfil.id, processo, notificacao: await novaNotificacao(h, org, processo), tabela: tabela.id, tarifa: tarifa.id };
   }
 

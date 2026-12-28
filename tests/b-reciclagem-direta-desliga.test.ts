@@ -126,7 +126,7 @@ async function vehicle(tenantId: string, overrides: Partial<ImpoundProcess> = {}
   getMemoryAuctionRepositoryForTests().setAuctionProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
   const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: `Tabela ${id.slice(0, 6)}`, currency: "BRL", version: 1, status: "published" });
   await getMemoryTariffRepositoryForTests().create({
-    tenantId, priceTableId: table.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária", unitPrice: 40, currency: "BRL", origin: "test", status: "active",
+    tenantId, priceTableId: table.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice: 40, currency: "BRL", origin: "test", status: "active",
   });
   return id;
 }

@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { loadMemoryDailyPricing, type DailyPricing } from "../tariffs/daily-coverage.js";
+import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
+import type { ProfileUsingDailyService } from "../service-catalog/service-catalog.types.js";
 
 import type {
   CreateJurisdictionProfileInput,
@@ -12,11 +15,22 @@ import { computeProfileChanges, type ProfileChanges } from "./jurisdiction.audit
 
 export type ProfileUpdateResult = ProfileChanges & { readonly profile: JurisdictionProfile };
 
+export type DecideDailyLink = (
+  load: () => Promise<DailyPricing>,
+  current?: JurisdictionProfile,
+) => Promise<{ readonly serviceId?: string }>;
+
+export type PrepareProfileUpdate = (
+  current: JurisdictionProfile,
+  load: () => Promise<DailyPricing>,
+) => Promise<{ readonly input: UpdateJurisdictionProfileInput; readonly serviceId?: string }>;
+
 export interface JurisdictionRepository {
-  createProfile(input: CreateJurisdictionProfileInput): Promise<JurisdictionProfile>;
+  dailyPricing(tenantId: string): Promise<DailyPricing>;
+  createProfile(input: CreateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<JurisdictionProfile>;
   listProfiles(input: ListJurisdictionProfileInput): Promise<ListJurisdictionProfileResult>;
   findProfileById(tenantId: string, profileId: string): Promise<JurisdictionProfile | undefined>;
-  updateProfile(input: UpdateJurisdictionProfileInput): Promise<ProfileUpdateResult | undefined>;
+  updateProfile(input: UpdateJurisdictionProfileInput, prepare?: PrepareProfileUpdate): Promise<ProfileUpdateResult | undefined>;
 
   reset?(): void;
 }
@@ -24,16 +38,33 @@ export interface JurisdictionRepository {
 export class InMemoryJurisdictionRepository implements JurisdictionRepository {
   private readonly profiles = new Map<string, JurisdictionProfile>();
 
-  async createProfile(input: CreateJurisdictionProfileInput): Promise<JurisdictionProfile> {
+  dailyPricing(tenantId: string): Promise<DailyPricing> {
+    return loadMemoryDailyPricing(tenantId);
+  }
+
+  profilesUsingDaily(tenantId: string, serviceId: string): ProfileUsingDailyService[] {
+    return [...this.profiles.values()]
+      .filter((profile) => profile.tenantId === tenantId && profile.dailyServiceCatalogId === serviceId)
+      .map(({ name, active, appliesToAllYards, yardIds }) => ({ name, active, appliesToAllYards, yardIds }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }
+
+  async createProfile(input: CreateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<JurisdictionProfile> {
+    return getMemoryServiceCatalogRepositoryForTests().withTenantLock(input.tenantId, () => this.createLocked(input, decide));
+  }
+
+  private async createLocked(input: CreateJurisdictionProfileInput, decide?: DecideDailyLink): Promise<JurisdictionProfile> {
     // Chave natural (D-Ω5P-JUR-01): nome único por tenant. Guard app-level espelha o índice do Postgres.
     if (this.hasName(input.tenantId, input.name)) {
       throw new JurisdictionError(409, "JURISDICTION_CONFLICT", "duplicate_name", "A jurisdiction profile with this name already exists.");
     }
+    const link = await decide?.(() => this.dailyPricing(input.tenantId)) ?? {};
     const now = new Date();
     const profile: JurisdictionProfile = {
       appliesToAllYards: input.appliesToAllYards ?? true,
       yardIds: input.yardIds ?? [],
       id: randomUUID(),
+      dailyServiceCatalogId: link.serviceId,
       tenantId: input.tenantId,
       name: input.name,
       scope: input.scope,
@@ -80,9 +111,15 @@ export class InMemoryJurisdictionRepository implements JurisdictionRepository {
     return profile?.tenantId === tenantId ? profile : undefined;
   }
 
-  async updateProfile(input: UpdateJurisdictionProfileInput): Promise<ProfileUpdateResult | undefined> {
-    const current = await this.findProfileById(input.tenantId, input.profileId);
+  async updateProfile(input: UpdateJurisdictionProfileInput, prepare?: PrepareProfileUpdate): Promise<ProfileUpdateResult | undefined> {
+    return getMemoryServiceCatalogRepositoryForTests().withTenantLock(input.tenantId, () => this.updateLocked(input, prepare));
+  }
+
+  private async updateLocked(target: UpdateJurisdictionProfileInput, prepare?: PrepareProfileUpdate): Promise<ProfileUpdateResult | undefined> {
+    const current = await this.findProfileById(target.tenantId, target.profileId);
     if (!current) return undefined;
+    const prepared = await prepare?.(current, () => this.dailyPricing(target.tenantId));
+    const input = prepared?.input ?? target;
 
     if (input.name !== undefined && input.name !== current.name) {
       if (this.hasName(current.tenantId, input.name)) {
@@ -92,6 +129,7 @@ export class InMemoryJurisdictionRepository implements JurisdictionRepository {
 
     const updated: JurisdictionProfile = {
       ...current,
+      dailyServiceCatalogId: prepared?.serviceId ?? current.dailyServiceCatalogId,
       appliesToAllYards: input.appliesToAllYards ?? current.appliesToAllYards,
       yardIds: input.yardIds ?? current.yardIds,
       name: input.name ?? current.name,

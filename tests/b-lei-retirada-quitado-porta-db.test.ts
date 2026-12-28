@@ -53,7 +53,7 @@ if (!connectionString) {
     const catalogId = await one(`INSERT INTO service_catalog (tenant_id, name) VALUES ($1::uuid, 'Diária') RETURNING id`, tenantId);
     const tableId = await one(`INSERT INTO price_tables (tenant_id, name, status) VALUES ($1::uuid, 'Tabela', 'published') RETURNING id`, tenantId);
     await admin.$executeRawUnsafe(
-      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 50, 'test')`,
+      `INSERT INTO tariffs (tenant_id, price_table_id, service_catalog_id, name, unit_price, origin, billing_mode) VALUES ($1::uuid, $2::uuid, $3::uuid, 'Diária', 50, 'test', 'DAILY')`,
       tenantId, tableId, catalogId);
     const profile = (model: string) => one(
       `INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap, daily_service_catalog_id)
@@ -227,9 +227,19 @@ if (!connectionString) {
         kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "-50.00", adjustment_of_charge_id: line("DAILY"), description: "Dispensa autorizada",
       });
       const when = missingDay ? NOW : dayOne;
-      const act = await service.settle(world.operator, processId, { client_action_id: randomUUID(), amount: "0.00" }, when);
+      // Com preço disponível o acerto já lança o atraso. Neste ramo, o preço só volta antes da varredura.
+      const setDailyPriceActive = (is_active: boolean) => admin.tariff.updateMany({
+        where: { tenant_id: world.tenantId, billing_mode: "DAILY" },
+        data: { is_active },
+      });
+      if (missingDay) await setDailyPriceActive(false);
+      const act = await service.settle(world.operator, processId, { client_action_id: randomUUID(), amount: "0.00" }, when)
+        .finally(async () => {
+          if (missingDay) await setDailyPriceActive(true);
+        });
       assert.equal(act.kind, "reconciliation");
       assert.equal((await picture(processId)).withdrawn !== null, !missingDay);
+      if (missingDay) assert.equal((await picture(processId)).stop, null);
       assert.equal(await sweep(processId, when), missingDay ? 1 : 0);
       assert.equal(await due(processId, when), missingDay ? 5_000 : 0);
     });

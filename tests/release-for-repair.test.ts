@@ -154,7 +154,7 @@ async function seedMemoryTariff(tenantId: string, serviceCatalogId: string, unit
     priceTableId: priceTable.id,
     serviceCatalogId,
     name: "Diária",
-    unitPrice,
+    billingMode: "DAILY", unitPrice,
     currency: "BRL",
     origin: "test",
     status: "active",

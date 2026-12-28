@@ -43,6 +43,48 @@ test("B-O6R-12 C11: memória congela cobrança na primeira leitura e preserva ca
   assert.deepEqual(await charge.loadAccrualContext(tenantId, processId), chargeBefore);
 });
 
+test("B-O6R-12 C11: cobrança em memória usa o retrato da abertura e só busca o ponteiro ausente", async () => {
+  const liveService = "50000000-0000-4000-8000-000000000001";
+  const frozenService = "50000000-0000-4000-8000-000000000002";
+  const frozenRegime: NonNullable<ImpoundProcess["regime"]> = {
+    scope: "PUBLIC_AGREEMENT",
+    ownerNotifDays: 5,
+    noticeEdictDay: 10,
+    auctionEligibleDay: 60,
+    auctionEdictBusinessDays: 10,
+    dailyModel: "ROLLING_24H",
+    dailyCap: "SIX_MONTHS",
+    releaseRequirements: [],
+    dailyDateMidnightRule: true,
+    dailyDateOvernightRule: true,
+    dailyFreeAllowance: "1.5",
+    dailyQuantityCap: "8",
+  };
+  for (const dailyServiceCatalogId of [frozenService, undefined]) {
+    const charge = new InMemoryChargeRepository({
+      ...impound,
+      findProcessById: async () => ({ ...process, regime: { ...frozenRegime, dailyServiceCatalogId } }),
+    } as never);
+    charge.setProfileForTests(tenantId, profileId, {
+      scope: "PRIVATE_CONTRACT",
+      model: "CALENDAR",
+      cap: "UNLIMITED",
+      dailyServiceCatalogId: liveService,
+      dailyFreeAllowance: 99,
+      dailyItemCap: 100,
+    });
+    const context = await charge.loadAccrualContext(tenantId, processId);
+    assert.equal(context?.scope, "PUBLIC_AGREEMENT");
+    assert.equal(context?.model, "ROLLING_24H");
+    assert.equal(context?.cap, "SIX_MONTHS");
+    assert.equal(context?.dailyServiceCatalogId, dailyServiceCatalogId ?? liveService);
+    assert.equal(context?.dailyDateMidnightRule, true);
+    assert.equal(context?.dailyDateOvernightRule, true);
+    assert.equal(context?.dailyFreeAllowance, 1.5);
+    assert.equal(context?.dailyItemCap, 8);
+  }
+});
+
 test("B-O6R-12 C21a: memória congela notificações na primeira leitura", async () => {
   const notifications = new InMemoryNotificationRepository(impound as never);
   notifications.setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 5, noticeEdictDay: 10 });

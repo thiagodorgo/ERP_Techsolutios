@@ -28,9 +28,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # MATRIZ EM 4 FATIAS DO BACKEND (chore/ci-em-partes). O `npm test` (suíte inteira de ~14.500
-  # testes) rodava num job só e levava 68–89 min; as 4 fatias rodam em paralelo e o job `backend`
-  # (nome que a proteção da main exige) agrega: só fica verde se as 4 vierem verdes, com skip dentro
+  # MATRIZ EM 6 FATIAS DO BACKEND (chore/ci-em-partes). O `npm test` (suíte inteira de ~14.500
+  # testes) rodava num job só e levava 68–89 min; as fatias rodam em paralelo (eram 4 e encostavam no teto de 45 min; 6 desde 28/12) e o job `backend`
+  # (nome que a proteção da main exige) agrega: só fica verde se as 6 vierem verdes, com skip dentro
   # do orçamento e total idêntico ao da suíte inteira. Check/Build e os guards de carimbo/espelho
   # rodam UMA vez, no agregador. A fatia é determinística (scripts/partition-tests.mjs + pesos em
   # scripts/ci-test-weights.json); todo arquivo de teste entra em exatamente uma fatia.
@@ -38,12 +38,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     # B-CI-PSQL16 — imagem FIXADA. Em 2026-10-19 o rótulo `ubuntu-latest` passou de ubuntu-24.04
     # (psql 16) para ubuntu-26.04 (psql 18.6): run verde 39235996352 (10:14Z, ubuntu-24.04) × run
     # vermelho 39342033007 (23:30Z, ubuntu-26.04). O T14a/b de `tests/san3-05-runtime-role-guard-db.test.ts`
     # executa o CLIENTE `psql` do sistema e exige a versão 16 — o teste descreve o psql 16 e não se
-    # afrouxa. Essa suíte cai numa das 4 fatias desta matriz, por isso TODAS as fatias ficam fixadas
+    # afrouxa. Essa suíte cai numa das 6 fatias desta matriz, por isso TODAS as fatias ficam fixadas
     # em ubuntu-24.04 (psql 16).
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -109,7 +109,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
         run: |
           set -o pipefail
-          timeout 2700 node scripts/run-backend-tests.mjs --part ${{ matrix.part }}/4 2>&1 | tee backend-part-${{ matrix.part }}.tap
+          timeout 2700 node scripts/run-backend-tests.mjs --part ${{ matrix.part }}/6 2>&1 | tee backend-part-${{ matrix.part }}.tap
 
       # O TAP da fatia sobe SEMPRE (até com a fatia vermelha), para o agregador poder ler o total real.
       - name: Upload fatia TAP
@@ -194,15 +194,17 @@ jobs:
       # por fatia e na soma, sem exigir igualdade. Arquivo novo/removido não exige editar número nenhum.
       - name: Aggregar fatias + guard anti-verde-cego (cobertura por arquivo)
         run: |
-          for p in 1 2 3 4; do
+          for p in 1 2 3 4 5 6; do
             test -f "parts/backend-part-$p/backend-part-$p.tap" || { echo "fatia $p ausente (pulada/cancelada?) — tratando como vermelho"; exit 1; }
           done
           node scripts/verify-partition-summary.mjs \
-            --expected-parts 4 --discovery backend --skip-budget 2 \
+            --expected-parts 6 --discovery backend --skip-budget 2 \
             parts/backend-part-1/backend-part-1.tap \
             parts/backend-part-2/backend-part-2.tap \
             parts/backend-part-3/backend-part-3.tap \
-            parts/backend-part-4/backend-part-4.tap
+            parts/backend-part-4/backend-part-4.tap \
+            parts/backend-part-5/backend-part-5.tap \
+            parts/backend-part-6/backend-part-6.tap
 
   # CHECK P1 PR-03 — SUBCONJUNTO DE ROTA CONTRA O POSTGRES (autorização do dono).
   #
@@ -816,6 +818,12 @@ jobs:
             APP_VERSION=${{ github.sha }}
             GIT_COMMIT=${{ github.sha }}
           cache-from: type=gha
+
+      - name: Verify creation requirements inside built image
+        run: |
+          set -eo pipefail
+          docker run --rm erp-techsolutions-api:ci-smoke node --input-type=module -e \
+            "import { readCreationRequirements } from './dist/modules/creation-requirements/creation-requirements.js'; readCreationRequirements();"
 
       - name: Verify metering census inside built image
         run: |
