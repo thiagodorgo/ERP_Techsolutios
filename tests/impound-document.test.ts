@@ -12,10 +12,15 @@ import {
   resetImpoundDocumentRuntimeForTests,
 } from "../src/modules/impound/impound.document.service.js";
 import { InMemoryImpoundDocumentRepository } from "../src/modules/impound/impound.document.repository.js";
+import { MEMORY_DEFAULT_COMMITMENT_DAY } from "../src/modules/impound/impound.document-auction-term.js";
 import {
+  AUCTION_RELEASE_TERM_TITLE,
   ImpoundDocumentError,
   assertSafeDocumentPayload,
+  type AuctionCommitmentDayData,
   type AuctionDocumentSubject,
+  type AuctionReleaseAct,
+  type AuctionReleaseDayData,
   type ReleaseDocumentSubject,
 } from "../src/modules/impound/impound.document.types.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
@@ -246,12 +251,18 @@ test("documento: termo do arrematante deriva winnerRef/soldAmount do servidor (c
     payload: { winnerRef: "FALSO", soldAmount: "0.01" },
   });
 
-  assert.deepEqual(created.payload, {
+  // AJUSTE-PEQUENO-SEM-EMENDA (06b · retrato): a emissão do compromisso passou a gravar payload.snapshot com os
+  // dados do dia (comportamento autorizado pelo mandato — CA1); o teste antigo esperava o payload SEM o retrato.
+  // Os campos derivados continuam conferidos com deepEqual exato (nada afrouxado); o retrato é conferido à parte.
+  const { snapshot, ...derivado } = created.payload as { snapshot?: Record<string, unknown> } & Record<string, unknown>;
+  assert.deepEqual(derivado, {
     winnerRef: "ARR-001",
     soldAmount: "1500.00",
     roundNumber: 1,
     saleNoteReference: "NOTA-LEILAO-1",
   });
+  assert.ok(snapshot && typeof snapshot === "object", "compromisso grava o retrato do dia (06b)");
+  assert.equal(snapshot.legalName, MEMORY_DEFAULT_COMMITMENT_DAY.issuer.legalName, "retrato vem do dia, nunca do corpo do cliente");
 });
 
 test("documento: correção de versão também deriva do servidor (cliente não injeta valor)", async () => {
@@ -629,6 +640,262 @@ test("B-LEG-M06-06 T-B-VERSAO: outra organização recebe 404 e cada chave ausen
   assert.equal(repository.countDataAccessLogsForTests(), 0);
 });
 
+// ── B-LEG-M06-06 (06b · retrato) — o servidor grava o retrato dos dois termos no dia do ato ──────────
+// Dados do dia SINTÉTICOS (fixtures-oráculo, como nas transcrições da tela): o teste afirma o retrato gravado
+// campo a campo contra o literal esperado — o formato EXATO lido por auction-document.adapter.ts.
+
+const RETRATO_DIA_COMPROMISSO: AuctionCommitmentDayData = {
+  issuer: {
+    legalName: "Matriz Exemplo Guarda de Veículos Ltda.",
+    matrixDocument: "11222333000181",
+    address: "Avenida Matriz, 1000 - Centro - Cidade Exemplo - PR",
+    phone: "(41) 3000-0000",
+    email: "contato@example.invalid",
+    logo: { branchId: "00000000-0000-4000-8000-0000000000b1", attachmentId: "00000000-0000-4000-8000-0000000000a1" },
+    timeZone: "America/Sao_Paulo",
+  },
+  byProxy: false,
+  signer: {
+    name: "Arrematante Exemplo", document: "12345678901",
+    street: "Rua Exemplo", number: "42", complement: null, district: "Centro",
+    city: "Cidade Exemplo", state: "PR",
+  },
+  vehicle: { brand: "FIAT", model: "UNO 1.0", plate: "ABC1D23" },
+  yard: { city: "Cidade do Pátio", state: "PR" },
+};
+
+// O literal que a tela lê (adapter: required/recorded/flag): toda chave SEMPRE presente; ausência legítima = null.
+const ESPERADO_COMPROMISSO_SEM_SIGNED_AT = {
+  legalName: "Matriz Exemplo Guarda de Veículos Ltda.",
+  matrixDocument: "11222333000181",
+  address: "Avenida Matriz, 1000 - Centro - Cidade Exemplo - PR",
+  phone: "(41) 3000-0000",
+  email: "contato@example.invalid",
+  logo: { branchId: "00000000-0000-4000-8000-0000000000b1", attachmentId: "00000000-0000-4000-8000-0000000000a1" },
+  timeZone: "America/Sao_Paulo",
+  signer: {
+    name: "Arrematante Exemplo", document: "12345678901",
+    street: "Rua Exemplo", number: "42", complement: null, district: "Centro",
+    city: "Cidade Exemplo", state: "PR",
+  },
+  byProxy: false,
+  vehicle: { brand: "FIAT", model: "UNO 1.0", plate: "ABC1D23" },
+  yard: { city: "Cidade do Pátio", state: "PR" },
+};
+
+const RETRATO_DIA_LIBERACAO: AuctionReleaseDayData = {
+  issuer: RETRATO_DIA_COMPROMISSO.issuer,
+  auctioneerName: "Leiloeiro Exemplo",
+  retriever: { name: "Retirante Exemplo", document: "12345678901", foreign: false, phone: "41999990000" },
+  transport: { modality: "TOWED", plate: "XYZ9999", carrierName: null },
+  vehicle: {
+    enteredAt: new Date("2026-12-01T10:00:00.000Z"), origin: "Autoridade Exemplo", drv: "DRV-123",
+    type: "Automóvel", plate: "ABC1D23", brand: "FIAT", model: "UNO 1.0", color: "BRANCA",
+    chassis: "9BWZZZ000XX000000", renavam: "12345678901", ownerName: "Proprietário Exemplo", ownerDocument: null,
+  },
+  yard: { street: "Rodovia Exemplo", number: "500", complement: null, district: "Distrito", city: "Cidade do Pátio", state: "PR" },
+};
+
+const ATO_RETIRADA: { readonly pickedUpAt: Date } = { pickedUpAt: new Date("2026-12-20T14:30:00.000Z") };
+
+const ESPERADO_LIBERACAO = {
+  legalName: "Matriz Exemplo Guarda de Veículos Ltda.",
+  matrixDocument: "11222333000181",
+  address: "Avenida Matriz, 1000 - Centro - Cidade Exemplo - PR",
+  phone: "(41) 3000-0000",
+  email: "contato@example.invalid",
+  logo: { branchId: "00000000-0000-4000-8000-0000000000b1", attachmentId: "00000000-0000-4000-8000-0000000000a1" },
+  timeZone: "America/Sao_Paulo",
+  releasedAt: "2026-12-20T14:30:00.000Z",
+  auctioneerName: "Leiloeiro Exemplo",
+  retriever: { name: "Retirante Exemplo", document: "12345678901", foreign: false, phone: "41999990000" },
+  transport: { modality: "TOWED", plate: "XYZ9999", carrierName: null },
+  vehicle: {
+    enteredAt: "2026-12-01T10:00:00.000Z", origin: "Autoridade Exemplo", drv: "DRV-123",
+    type: "Automóvel", plate: "ABC1D23", brand: "FIAT", model: "UNO 1.0", color: "BRANCA",
+    chassis: "9BWZZZ000XX000000", renavam: "12345678901", ownerName: "Proprietário Exemplo", ownerDocument: null,
+  },
+  yard: { street: "Rodovia Exemplo", number: "500", complement: null, district: "Distrito", city: "Cidade do Pátio", state: "PR" },
+};
+
+function seedAuctionProcess(repository: InMemoryImpoundDocumentRepository, tenantId: string): string {
+  const processId = randomUUID();
+  repository.registerProcessForTests(tenantId, processId);
+  repository.registerEffectiveSaleForTests(tenantId, processId, effectiveSale());
+  return processId;
+}
+
+function atoRetirada(): AuctionReleaseAct {
+  return {
+    pickupId: randomUUID(), authorizationId: randomUUID(), collectorPartyId: randomUUID(),
+    roundNumber: 1, pickedUpAt: ATO_RETIRADA.pickedUpAt,
+  };
+}
+
+test("B-LEG-M06-06 T-R01: compromisso grava payload.snapshot no formato exato da tela, resolvido DENTRO da transação; obrigatório ausente recusa com a lista", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const processId = seedAuctionProcess(repository, base.tenantId);
+  repository.registerAuctionTermDayDataForTests(base.tenantId, processId, { commitment: RETRATO_DIA_COMPROMISSO });
+
+  const issued = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_COMMITMENT_TERM", {});
+  const snapshot = issued.document.payload.snapshot as { signedAt?: string } & Record<string, unknown>;
+  assert.equal(typeof snapshot.signedAt, "string", "signedAt gravado como ISO do instante da emissão");
+  assert.ok(!Number.isNaN(Date.parse(snapshot.signedAt as string)));
+  const { signedAt: _omitido, ...resto } = snapshot;
+  assert.deepEqual(resto, ESPERADO_COMPROMISSO_SEM_SIGNED_AT, "retrato campo a campo no formato lido pelo adaptador da tela");
+  // O payload base derivado do servidor continua presente (dinheiro lido, nunca recalculado).
+  assert.equal(issued.document.payload.winnerRef, "ARR-001");
+  assert.equal(issued.document.payload.soldAmount, "1500.00");
+  // CA1: o retrato é resolvido NA TRANSAÇÃO de emissão (âncora da mutação MU1: resolver fora inverte o contexto).
+  assert.deepEqual(repository.readAuctionTermSnapshotContextsForTests(), ["tx"], "retrato resolvido dentro da transação");
+  // CA3: imprimir deixa linha de impressão, como nos outros termos.
+  assert.equal(repository.countPrintsForTests(), 1, "impressão registrada");
+
+  // Dado OBRIGATÓRIO do molde ausente → recusa clara com a lista do que falta, nunca branco (CA1).
+  const outro = seedAuctionProcess(repository, base.tenantId);
+  repository.registerAuctionTermDayDataForTests(base.tenantId, outro, {
+    commitment: { ...RETRATO_DIA_COMPROMISSO, signer: { ...RETRATO_DIA_COMPROMISSO.signer, street: null, city: "   " } },
+  });
+  const versoesAntes = repository.countDocumentVersionsForTests();
+  await assert.rejects(
+    service.issueAndRegisterDocumentPrint(authorized, outro, "AUCTION_COMMITMENT_TERM", {}),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 409 &&
+      error.reason === "term_snapshot_incomplete" &&
+      error.message.includes("signer.street") && error.message.includes("signer.city") &&
+      !error.message.includes("signer.name"),
+    "recusa lista só os campos obrigatórios que faltam",
+  );
+  assert.equal(repository.countDocumentVersionsForTests(), versoesAntes, "recusa não cria documento");
+  assert.equal(repository.countPrintsForTests(), 1, "recusa não imprime");
+});
+
+test("B-LEG-M06-06 T-R02: termo de liberação nasce preso ao ato de retirada, com retrato, versão, trilha e impressão; mesmas chaves do compromisso", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const processId = seedAuctionProcess(repository, base.tenantId);
+
+  // Sem o ato de entrega ao arrematante, o termo não nasce: 409 na emissão, 400 no POST genérico.
+  await assert.rejects(
+    service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", {}),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "pickup_not_recorded",
+  );
+  await assert.rejects(
+    service.createDocument(authorized, processId, { documentType: "AUCTION_RELEASE_TERM", title: AUCTION_RELEASE_TERM_TITLE }),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 400 && error.reason === "pickup_act_required",
+  );
+  assert.equal(repository.countDocumentVersionsForTests(), 0, "sem ato, zero documento");
+
+  const act = atoRetirada();
+  repository.registerAuctionReleaseActForTests(base.tenantId, processId, act);
+  repository.registerAuctionTermDayDataForTests(base.tenantId, processId, { release: RETRATO_DIA_LIBERACAO });
+
+  // CA2: as MESMAS permissões do compromisso — sem as duas chaves, 403 antes do primeiro efeito.
+  const denied = await actorOn(base.tenantId, [...base.permissions, "parties:read_personal"]);
+  await assert.rejects(
+    service.issueAndRegisterDocumentPrint(denied, processId, "AUCTION_RELEASE_TERM", {}),
+    (error: unknown) => is403Compromisso(error),
+  );
+  await assert.rejects(
+    service.createDocument(denied, processId, { documentType: "AUCTION_RELEASE_TERM", title: AUCTION_RELEASE_TERM_TITLE }),
+    (error: unknown) => is403Compromisso(error),
+  );
+  assert.equal(repository.countDocumentVersionsForTests(), 0, "403 não cria documento");
+  assert.equal(repository.countPrintsForTests(), 0, "403 não imprime");
+  assert.equal(repository.countDataAccessLogsForTests(), 0, "403 não grava trilha");
+
+  const issued = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", {});
+  assert.equal(issued.document.documentType, "AUCTION_RELEASE_TERM", "CA2: tipo novo emitido no ato de entrega");
+  assert.equal(issued.document.version, 1, "numeração própria, versão 1");
+  assert.equal(issued.document.title, AUCTION_RELEASE_TERM_TITLE);
+  assert.deepEqual(issued.document.payload.snapshot, ESPERADO_LIBERACAO, "retrato exato, releasedAt = instante do ato");
+  assert.deepEqual(issued.document.payload.sourceAct, { kind: "AUCTION_PICKUP", id: act.pickupId }, "origem presa ao ato (id opaco)");
+  assert.equal(issued.document.payload.roundNumber, 1);
+  // CA3: impressão com o dado pessoal do retirante PRESO AO ATO.
+  assert.equal(repository.countPrintsForTests(), 1);
+  assert.equal(issued.print.withPersonalData, true);
+  assert.equal(issued.print.partyId, act.collectorPartyId);
+  // Trilha: log de PII da impressão + trilha de ato do termo (rodada sem vínculo a pessoa → fonte (b)).
+  assert.equal(repository.countDataAccessLogsForTests(), 1, "log de PII da impressão");
+  assert.equal(repository.countActAuditLogsForTests(), 1, "trilha de ato da emissão do termo");
+  assert.deepEqual(repository.readAuctionTermSnapshotContextsForTests(), ["tx"], "retrato resolvido dentro da transação");
+
+  // UM termo de liberação por processo: segundo documento solto é recusado; reimpressão é o caminho.
+  await assert.rejects(
+    service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", {}),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 409 && error.reason === "release_term_exists",
+  );
+  assert.equal(repository.countDocumentVersionsForTests(), 1, "segundo termo não nasce");
+});
+
+test("B-LEG-M06-06 T-R03: documento antigo sem retrato continua como está; reemissão gera versão nova e não muda a antiga (CA4)", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  // Documento ANTIGO: payload legado sem snapshot (como o semeado pelos testes anteriores a esta fatia).
+  const { processId, documentId } = await seedCommitmentProcess(repository, base.tenantId);
+  repository.registerAuctionTermDayDataForTests(base.tenantId, processId, { commitment: RETRATO_DIA_COMPROMISSO });
+
+  const head = await service.getDocument(authorized, processId, documentId);
+  assert.deepEqual(head.payload, { winnerRef: "ARR-001", soldAmount: "1500.00", roundNumber: 1 },
+    "leitura NÃO completa o documento antigo com o cadastro atual");
+
+  const reimpresso = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_COMMITMENT_TERM", { documentId });
+  assert.equal(reimpresso.document.version, 1);
+  assert.equal(reimpresso.document.payload.snapshot, undefined, "reimpressão do antigo serve o payload congelado, sem retrato novo");
+
+  // Reemissão: versão nova COM o retrato do dia; a antiga não muda.
+  const v2 = await service.createDocumentVersion(authorized, processId, documentId, { reason: "Retificação do arrematante" });
+  assert.equal(v2.version, 2);
+  const snapshotV2 = v2.payload.snapshot as { signedAt?: string } & Record<string, unknown>;
+  const { signedAt: _omitido, ...restoV2 } = snapshotV2;
+  assert.deepEqual(restoV2, ESPERADO_COMPROMISSO_SEM_SIGNED_AT, "versão nova ganha o retrato");
+  const versoes = await service.listDocumentVersions(authorized, processId, documentId);
+  const v1 = versoes.find((versao) => versao.version === 1);
+  assert.deepEqual(v1?.payload, { winnerRef: "ARR-001", soldAmount: "1500.00", roundNumber: 1 },
+    "V1 continua sem retrato — nada foi completado com o cadastro atual");
+});
+
+test("B-LEG-M06-06 T-R04: alterar o cadastro depois da emissão não muda o papel; reemissão lê o dia da reemissão (CA5, âncora da MU3)", async () => {
+  const { service, repository } = setup();
+  const base = await actor();
+  const authorized = await actorOn(base.tenantId, [...base.permissions, ...COMMITMENT_KEYS]);
+  const processId = seedAuctionProcess(repository, base.tenantId);
+  const act = atoRetirada();
+  repository.registerAuctionReleaseActForTests(base.tenantId, processId, act);
+  repository.registerAuctionTermDayDataForTests(base.tenantId, processId, { release: RETRATO_DIA_LIBERACAO });
+
+  const issued = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", {});
+  assert.deepEqual(issued.document.payload.snapshot, ESPERADO_LIBERACAO);
+
+  // O cadastro muda DEPOIS da emissão (leiloeiro, retirante e timbre retificados no dia seguinte).
+  repository.registerAuctionTermDayDataForTests(base.tenantId, processId, {
+    release: {
+      ...RETRATO_DIA_LIBERACAO,
+      auctioneerName: "Leiloeiro Retificado",
+      retriever: { ...RETRATO_DIA_LIBERACAO.retriever, name: "Retirante Retificado" },
+    },
+  });
+
+  // O papel impresso continua o retrato do dia do ato (âncora da MU3: reler o cadastro atual mata este teste).
+  const reimpresso = await service.issueAndRegisterDocumentPrint(authorized, processId, "AUCTION_RELEASE_TERM", { documentId: issued.document.documentId });
+  assert.deepEqual(reimpresso.document.payload.snapshot, ESPERADO_LIBERACAO, "reimpressão serve o retrato CONGELADO");
+  const head = await service.getDocument(authorized, processId, issued.document.documentId);
+  assert.deepEqual(head.payload.snapshot, ESPERADO_LIBERACAO, "leitura serve o retrato CONGELADO");
+
+  // Reemissão (nova versão) resolve o cadastro do dia DA REEMISSÃO; a V1 fica intacta.
+  const v2 = await service.createDocumentVersion(authorized, processId, issued.document.documentId, { reason: "Retificação do termo de liberação" });
+  assert.equal(v2.version, 2);
+  const snapshotV2 = v2.payload.snapshot as { auctioneerName?: string; retriever?: { name?: string }; releasedAt?: string };
+  assert.equal(snapshotV2.auctioneerName, "Leiloeiro Retificado", "versão nova lê o dia da reemissão");
+  assert.equal(snapshotV2.retriever?.name, "Retirante Retificado");
+  assert.equal(snapshotV2.releasedAt, "2026-12-20T14:30:00.000Z",
+    "releasedAt continua o instante do ATO, nunca o da reemissão");
+  const versoes = await service.listDocumentVersions(authorized, processId, issued.document.documentId);
+  assert.deepEqual(versoes.find((versao) => versao.version === 1)?.payload.snapshot, ESPERADO_LIBERACAO, "V1 intacta");
+});
 test("B-LEG-M06-06 T-BDB05-COMPROMISSO: falha da trilha não libera conteúdo nem deixa efeito (falha fechada)", async () => {
   const { service, repository } = setup();
   const base = await actor();
@@ -658,3 +925,4 @@ test("B-LEG-M06-06 T-BDB05-COMPROMISSO: falha da trilha não libera conteúdo ne
   assert.equal(repository.countPrintsForTests(), 0, "nenhuma impressão sem trilha");
   assert.equal(repository.countDataAccessLogsForTests(), 0, "transação abortada não grava trilha parcial");
 });
+

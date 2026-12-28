@@ -11,13 +11,19 @@ import { PrismaPresentationRepository } from "./impound.presentation-prisma.repo
 import { toPresentationActs } from "./impound.presentation.dto.js";
 import { entryCorrectedNotice } from "./impound-billing-entry.js";
 import { snapshotExitInspection, type ImpoundDocumentRepository } from "./impound.document.repository.js";
+import { buildAuctionCommitmentSnapshot, buildAuctionReleaseSnapshot } from "./impound.document-auction-term.js";
+import { ImpoundDocumentError } from "./impound.document.types.js";
 import type {
   AuctionDocumentSubject,
+  AuctionReleaseAct,
+  AuctionTermDocumentType,
+  AuctionTermIssuerDayData,
   CreateDocumentActAuditInput,
   CreateDocumentPrintInput,
   CreateImpoundDocumentInput,
   CreateImpoundDocumentVersionInput,
   CreatePersonalDataAccessLogInput,
+  DocumentPayload,
   ImpoundDocumentTransaction,
   ImpoundDocumentProcessScope,
   ImpoundDocumentType,
@@ -288,6 +294,215 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     return row?.winner_party_id;
   }
 
+  // B-LEG-M06-06 (06b · retrato) — o ato de entrega ao arrematante (retirada física, fatia 05): uma por
+  // processo, presa à autorização vigente e à rodada SOLD efetiva. Sem o ato, o termo de liberação não nasce.
+  async findAuctionReleaseAct(tenantId: string, processId: string): Promise<AuctionReleaseAct | undefined> {
+    const pickup = await this.client.auctionPickup.findFirst({
+      where: { tenant_id: tenantId, process_id: processId },
+      select: { id: true, authorization_id: true, picked_up_by_party_id: true, picked_up_at: true },
+    });
+    if (!pickup) return undefined;
+    const authorization = await this.client.auctionPickupAuthorization.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, id: pickup.authorization_id },
+      select: { sold_round: true },
+    });
+    if (!authorization) return undefined;
+    return {
+      pickupId: pickup.id,
+      authorizationId: pickup.authorization_id,
+      collectorPartyId: pickup.picked_up_by_party_id,
+      roundNumber: authorization.sold_round,
+      pickedUpAt: pickup.picked_up_at,
+    };
+  }
+
+  // B-LEG-M06-06 (06b · retrato) — os dados do DIA montados das tabelas, dentro da transação de emissão (mesmo
+  // lock/RLS). Dado obrigatório do molde ausente → o builder puro recusa com a lista (409), nunca branco. O
+  // timbre segue o envelope dos termos de saída (process-document.service readPrintEnvelope): razão social e
+  // CNPJ da pessoa jurídica da organização (matriz, decisão do dono decisoes-dono.md:594-597), endereço/telefone/
+  // e-mail/logo da filial do pátio (ausente → o próprio pátio), fuso do PÁTIO (Yard.timezone — a data/hora do
+  // papel são as do lugar do ato; o motor de diárias lê do mesmo campo).
+  async resolveAuctionTermSnapshot(tenantId: string, processId: string, documentType: AuctionTermDocumentType, issuedAt: Date): Promise<DocumentPayload> {
+    const process = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: tenantId, id: processId },
+      select: {
+        vehicle_plate: true, vehicle_brand: true, vehicle_model: true, vehicle_color: true,
+        vehicle_chassis: true, vehicle_renavam: true, entered_at: true, removal_document_number: true,
+        vehicle_type_id: true, owner_name: true, yard_id: true, uop_id: true,
+      },
+    });
+    if (!process) {
+      throw new ImpoundDocumentError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const yard = process.yard_id
+      ? await this.client.yard.findFirst({
+          where: { tenant_id: tenantId, id: process.yard_id },
+          select: { branch_id: true, timezone: true, street: true, address_number: true, address_complement: true, address_neighborhood: true, address_city: true, address_state: true },
+        })
+      : null;
+    const issuer = await this.resolveAuctionTermIssuer(tenantId, yard, process.yard_id);
+    if (documentType === "AUCTION_COMMITMENT_TERM") {
+      const sale = await this.findEffectiveSaleSubject(tenantId, processId);
+      if (!sale) {
+        throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "auction_not_sold", "Auction commitment term requires an effective sold round for this custody process.");
+      }
+      const signer = await this.resolveCommitmentSigner(tenantId, processId, sale.roundNumber);
+      return buildAuctionCommitmentSnapshot({
+        issuer,
+        // O compromisso é assinado pelo próprio arrematante; não há fonte de procurador no ato de venda.
+        byProxy: false,
+        signer,
+        vehicle: { brand: process.vehicle_brand, model: process.vehicle_model, plate: process.vehicle_plate },
+        yard: { city: yard?.address_city ?? null, state: yard?.address_state ?? null },
+      }, issuedAt);
+    }
+    const act = await this.findAuctionReleaseAct(tenantId, processId);
+    if (!act) {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "pickup_not_recorded", "Auction release term requires the recorded physical pickup act for this custody process.");
+    }
+    const authorization = await this.client.auctionPickupAuthorization.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, id: act.authorizationId },
+      select: { transport_snapshot: true, party_snapshot: true },
+    });
+    // O retirante e o transporte saem do retrato CONGELADO da autorização (o papel reimprime o ato, T-B02).
+    const collector = readPartySnapshotSlot(authorization?.party_snapshot, "collector");
+    const transport = (authorization?.transport_snapshot ?? {}) as Record<string, unknown>;
+    const [vehicleType, uop, auctioneerName, ownerDocument] = await Promise.all([
+      process.vehicle_type_id ? this.client.vehicleType.findFirst({ where: { tenant_id: tenantId, id: process.vehicle_type_id }, select: { name: true } }) : null,
+      process.uop_id ? this.client.branch.findFirst({ where: { tenant_id: tenantId, id: process.uop_id }, select: { name: true } }) : null,
+      this.resolveAuctioneerName(tenantId, processId, act.roundNumber),
+      this.resolveOwnerDocument(tenantId, processId, process.owner_name),
+    ]);
+    return buildAuctionReleaseSnapshot({
+      issuer,
+      auctioneerName,
+      retriever: {
+        name: jsonStr(collector?.displayName),
+        document: jsonStr(collector?.documentKey),
+        foreign: collector?.documentType === "FOREIGN",
+        phone: firstContactPhone(collector),
+      },
+      transport: { modality: jsonStr(transport.modality), plate: jsonStr(transport.plate), carrierName: jsonStr(transport.carrierName) },
+      vehicle: {
+        enteredAt: process.entered_at,
+        origin: uop?.name ?? null,
+        drv: process.removal_document_number,
+        type: vehicleType?.name ?? null,
+        plate: process.vehicle_plate,
+        brand: process.vehicle_brand,
+        model: process.vehicle_model,
+        color: process.vehicle_color,
+        chassis: process.vehicle_chassis,
+        renavam: process.vehicle_renavam,
+        ownerName: process.owner_name,
+        ownerDocument,
+      },
+      yard: {
+        street: yard?.street ?? null,
+        number: yard?.address_number ?? null,
+        complement: yard?.address_complement ?? null,
+        district: yard?.address_neighborhood ?? null,
+        city: yard?.address_city ?? null,
+        state: yard?.address_state ?? null,
+      },
+    }, act.pickedUpAt);
+  }
+
+  private async resolveAuctionTermIssuer(
+    tenantId: string,
+    yard: { branch_id: string | null; timezone: string; street: string | null; address_number: string | null; address_neighborhood: string | null; address_city: string | null; address_state: string | null } | null,
+    yardId: string | null,
+  ): Promise<AuctionTermIssuerDayData> {
+    void yardId;
+    const tenant = await this.client.tenant.findFirst({
+      where: { id: tenantId },
+      select: { legal_party: { select: { display_name: true, document_key: true } } },
+    });
+    const branch = yard?.branch_id
+      ? await this.client.branch.findFirst({
+          where: { tenant_id: tenantId, id: yard.branch_id },
+          select: { id: true, street: true, number: true, district: true, city: true, state: true, phone: true, company_email: true, logo_attachment_id: true },
+        })
+      : null;
+    const address = branch
+      ? joinTermAddress(branch.street, branch.number, branch.district, branch.city, branch.state)
+      : yard
+        ? joinTermAddress(yard.street, yard.address_number, yard.address_neighborhood, yard.address_city, yard.address_state)
+        : null;
+    return {
+      legalName: tenant?.legal_party?.display_name ?? null,
+      matrixDocument: tenant?.legal_party?.document_key ?? null,
+      address,
+      phone: branch?.phone ?? null,
+      email: branch?.company_email ?? null,
+      logo: branch?.logo_attachment_id ? { branchId: branch.id, attachmentId: branch.logo_attachment_id } : null,
+      // O fuso do PAPEL é o do pátio (frontend auction-document.types.ts: "Fuso do pátio: a data e a hora do
+      // papel são as do lugar do ato"); Yard.timezone é a fonte (o motor de diárias lê do mesmo lugar).
+      timeZone: yard?.timezone ?? null,
+    };
+  }
+
+  // Assinante do compromisso: o arrematante vinculado por autorização de retirada da MESMA rodada (pessoa viva
+  // do dia da emissão + contato vigente). Sem vínculo, resta o arrematante registrado na rodada (nome/documento);
+  // o endereço ausente entra na lista de recusa do builder — nunca branco.
+  private async resolveCommitmentSigner(tenantId: string, processId: string, roundNumber: number) {
+    const winnerPartyId = await this.findCommitmentWinnerParty(tenantId, processId, roundNumber);
+    if (winnerPartyId) {
+      const party = await this.client.party.findFirst({
+        where: { tenant_id: tenantId, id: winnerPartyId },
+        select: {
+          display_name: true, document_key: true,
+          contacts: { where: { is_current: true }, select: { street: true, number: true, complement: true, neighborhood: true, city: true, state: true } },
+        },
+      });
+      if (party) {
+        const address = party.contacts.find((contact) => contact.street !== null && contact.city !== null);
+        return {
+          name: party.display_name,
+          document: party.document_key,
+          street: address?.street ?? null,
+          number: address?.number ?? null,
+          complement: address?.complement ?? null,
+          district: address?.neighborhood ?? null,
+          city: address?.city ?? null,
+          state: address?.state ?? null,
+        };
+      }
+    }
+    const sold = await this.client.auctionAttempt.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, outcome: "SOLD", round_number: roundNumber },
+      select: { sale_winner: { select: { name: true, document_number: true } } },
+    });
+    return {
+      name: sold?.sale_winner?.name ?? null,
+      document: sold?.sale_winner?.document_number ?? null,
+      street: null, number: null, complement: null, district: null, city: null, state: null,
+    };
+  }
+
+  // Leiloeiro do edital da rodada vendida (edital único por processo/rodada; atribuição única por edital).
+  private async resolveAuctioneerName(tenantId: string, processId: string, roundNumber: number): Promise<string | null> {
+    const edict = await this.client.auctionEdict.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, round_number: roundNumber },
+      select: { official_auctioneer_assignments: { select: { official_auctioneer: { select: { name: true } } } } },
+    });
+    return edict?.official_auctioneer_assignments?.[0]?.official_auctioneer?.name ?? null;
+  }
+
+  // Documento do proprietário pela regra da 06a: papel OWNER vigente único cujo retrato confirma o nome do
+  // processo; sem confirmação exata, ausência legítima (campo recorded), nunca palpite.
+  private async resolveOwnerDocument(tenantId: string, processId: string, ownerName: string | null): Promise<string | null> {
+    if (!ownerName || ownerName.trim() === "") return null;
+    const roles = await this.client.processPartyRole.findMany({
+      where: { tenant_id: tenantId, process_id: processId, role: "OWNER", ended_at: null },
+      select: { party_id: true, snapshot: true },
+    });
+    const confirmed = roles.length === 1 && (roles[0].snapshot as { displayName?: unknown } | null)?.displayName === ownerName;
+    if (!confirmed) return null;
+    const party = await this.client.party.findFirst({ where: { tenant_id: tenantId, id: roles[0].party_id }, select: { document_key: true } });
+    return party?.document_key ?? null;
+  }
+
   // B-LEG-M06-06 — trilha de ato sem vínculo a pessoa (fonte (b)): audit_logs com autor, processo, documento
   // e motivo. Molde de appendReplacementAudit (auction-prisma): metadado só com ids opacos, sem nome/valor.
   async createActAuditLog(input: CreateDocumentActAuditInput): Promise<void> {
@@ -365,6 +580,17 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
 
   findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findJudicialReleaseSubject(tenantId, processId));
+  }
+
+  // B-LEG-M06-06 (06b · retrato) — o ato de entrega ao arrematante e a resolução do retrato, sob RLS forçado.
+  // O serviço resolve o retrato pela transação de emissão; estas delegações cobrem a leitura do ato (payload
+  // base da liberação e classificação de PII da impressão) e a simetria da interface.
+  findAuctionReleaseAct(tenantId: string, processId: string): Promise<AuctionReleaseAct | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findAuctionReleaseAct(tenantId, processId));
+  }
+
+  resolveAuctionTermSnapshot(tenantId: string, processId: string, documentType: AuctionTermDocumentType, issuedAt: Date): Promise<DocumentPayload> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).resolveAuctionTermSnapshot(tenantId, processId, documentType, issuedAt));
   }
 }
 
@@ -508,6 +734,9 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
     createPersonalDataAccessLog: (input) => repo.createPersonalDataAccessLog(input),
     findCommitmentWinnerParty: (tenantId, processId, soldRound) => repo.findCommitmentWinnerParty(tenantId, processId, soldRound),
     createActAuditLog: (input) => repo.createActAuditLog(input),
+    // B-LEG-M06-06 (06b · retrato) — o retrato é resolvido DENTRO da transação de emissão: as leituras do dia
+    // rodam no mesmo executor (RLS fixado, mesmo lock); fora daqui o retrato não vale (mutação MU1).
+    resolveAuctionTermSnapshot: (tenantId, processId, documentType, issuedAt) => repo.resolveAuctionTermSnapshot(tenantId, processId, documentType, issuedAt),
   };
 }
 
@@ -541,4 +770,42 @@ function mapPrint(record: {
     printedAt: record.printed_at,
     versionedDocumentId: record.versioned_document_id,
   };
+}
+
+// ── B-LEG-M06-06 (06b · retrato) — auxiliares PUROS da resolução Prisma ──
+/** String não vazia de um valor JSON desconhecido; o resto vira ausência legítima (null). */
+function jsonStr(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  return text === "" ? null : text;
+}
+
+/** Slot (winner/collector) do party_snapshot CONGELADO da autorização de retirada; nunca o cadastro vivo. */
+function readPartySnapshotSlot(
+  partySnapshot: unknown,
+  slot: "winner" | "collector",
+): { displayName?: unknown; documentType?: unknown; documentKey?: unknown; contacts?: unknown } | null {
+  if (partySnapshot === null || typeof partySnapshot !== "object" || Array.isArray(partySnapshot)) return null;
+  const value = (partySnapshot as Record<string, unknown>)[slot];
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as { displayName?: unknown; documentType?: unknown; documentKey?: unknown; contacts?: unknown };
+}
+
+/** Primeiro telefone vigente do retrato congelado da pessoa (contacts já filtrado por isCurrent no ato). */
+function firstContactPhone(collector: { contacts?: unknown } | null): string | null {
+  const contacts = collector?.contacts;
+  if (!Array.isArray(contacts)) return null;
+  for (const contact of contacts) {
+    if (contact === null || typeof contact !== "object") continue;
+    const phone = jsonStr((contact as Record<string, unknown>).phone);
+    if (phone !== null) return phone;
+  }
+  return null;
+}
+
+/** Endereço do timbre no formato do molde antigo: `logradouro, número - bairro - cidade - UF`, sem parte vazia. */
+function joinTermAddress(street: string | null, number: string | null, district: string | null, city: string | null, state: string | null): string | null {
+  const first = [street, number].map((part) => part?.trim() ?? "").filter((part) => part !== "").join(", ");
+  const parts = [first, district?.trim() ?? "", city?.trim() ?? "", state?.trim() ?? ""].filter((part) => part !== "");
+  return parts.length === 0 ? null : parts.join(" - ");
 }
