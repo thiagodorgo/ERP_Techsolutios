@@ -71,10 +71,10 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
  * SEM vazar corpo cru: a `safeMessage` exibível continua genérica por status. Corpo não-JSON/ausente → sem
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
-async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }, signal?: AbortSignal): Promise<ApiError> {
+async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string; readonly suppressScreenRefusal?: boolean }, signal?: AbortSignal): Promise<ApiError> {
   const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard } = await readErrorEnvelope(response);
   signal?.throwIfAborted();
-  if (response.status === 403 && reason === SCREEN_REFUSED) {
+  if (response.status === 403 && reason === SCREEN_REFUSED && !call.suppressScreenRefusal) {
     reportScreenRefusal(call);
   }
   if (response.status === 403 && code === "personal_data_restricted") {
@@ -231,7 +231,16 @@ async function readErrorEnvelope(response: Response): Promise<{
   return {};
 }
 
-type RequestOptions = {
+export type ApiReadOptions = {
+  /** Cancela a leitura em voo (atualização periódica que perdeu a vez ou troca de organização). */
+  signal?: AbortSignal;
+  /** A leitura é usada para confirmar a disponibilidade de uma parte da interface. */
+  expectedStatus?: 200;
+  /** A tela trata a recusa dessa leitura localmente. */
+  suppressScreenRefusal?: boolean;
+};
+
+type RequestOptions = ApiReadOptions & {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string;
@@ -243,12 +252,11 @@ type RequestOptions = {
   retryOnUnauthorized?: boolean;
   /** Notifica o chamador do 403 antes que o serviço possa convertê-lo em fallback. */
   onForbidden?: () => void;
-  /** Cancela a leitura em voo (atualização periódica que perdeu a vez ou troca de organização). */
-  signal?: AbortSignal;
 };
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const call = { method: options.method ?? "GET", path, page: currentPage() };
+  const method = options.method ?? "GET";
+  const call = { method, path, page: currentPage(), suppressScreenRefusal: method === "GET" && options.suppressScreenRefusal };
   const response = await fetchWithAuthRetry(path, options, (forceStoredToken) => ({
     method: options.method ?? "GET",
     headers: {
@@ -260,6 +268,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }));
 
   if (!response.ok) throw await buildApiError(response, call, options.signal);
+  if (options.expectedStatus !== undefined && response.status !== options.expectedStatus) {
+    throw new ApiError(response.status, safeMessageFor(response.status));
+  }
 
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
