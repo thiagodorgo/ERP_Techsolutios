@@ -585,6 +585,8 @@ function ProcessoDossiePageContent() {
           debtBalance={statement?.balance ?? null}
           currency={statement?.currency ?? "BRL"}
           appearance={appearance}
+          eventsUnread={eventsUnread}
+          onRetry={() => void reload(true)}
           onClose={() => setExitModalOpen(false)}
           onTransferStarted={async () => {
             setExitModalOpen(false);

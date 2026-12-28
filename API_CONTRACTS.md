@@ -2814,7 +2814,7 @@ Rotas tenant-scoped; a organização e o usuário vêm somente do ator autentica
 
 | Método | Caminho | Permissões | Descrição |
 |---|---|---|---|
-| GET | `/api/v1/reports/scopes` | `reports:read` | Opções de filial, pátio e autoridade já reduzidas ao escopo do usuário. |
+| GET | `/api/v1/reports/scopes` | `reports:read` ou `reports:yard_removals` | Opções dos filtros já reduzidas ao escopo do usuário: filial, pátio, autoridade, `uops`, `vehicleTypes`, `origins` e `organizationWide`. Quem só tem `reports:yard_removals` recebe apenas `uops`, `vehicleTypes` e `origins` dos pátios dele. |
 | GET | `/api/v1/reports/cash-flow-projection` | `reports:read` + `reports:money:read` | Série diária de fluxo de caixa previsto e realizado. |
 | GET | `/api/v1/reports/cash-flow-projection/items` | `reports:read` + `reports:money:read` | Itens paginados (lançamentos e títulos) que explicam a série do mesmo período, moeda e alcance. |
 | GET | `/api/v1/reports/financial-titles` | `reports:read` + `reports:money:read` | Lista paginada e totais das quatro visões (a receber, recebidas, a pagar, pagas). |

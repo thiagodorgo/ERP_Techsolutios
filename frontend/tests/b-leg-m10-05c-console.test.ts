@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
 
 import { propsOf, text } from "./helpers/mini-dom";
-import { all, assertSemErroNoConsole, calls, dom, h, montar, recusa, servidor, settle, type Call, type Reply } from "./helpers/pagina-viva";
+import { act, all, assertSemErroNoConsole, calls, dom, event, h, montar, recusa, servidor, settle, type Call, type Reply } from "./helpers/pagina-viva";
 
 // B-LEG-M10-05 (05c) — Processos, Ficha do processo e Notificações no padrão do console, com as páginas REAIS:
 //   T-05C-01 aparências registradas, a A de partida, mesmos dados e ações;
@@ -431,5 +431,34 @@ test("T-05C-08 Ficha: sem o histórico, transição, bloqueio e saída ficam tra
   assert.deepEqual(travados(), [false, false]);
   assert.deepEqual(fsm(), antes);
   assert.doesNotMatch(tela.text(), /Ações travadas/);
+  await tela.unmount();
+});
+
+test("T-05C-08 Ficha: a janela de saída já aberta trava o envio quando o histórico não se lê, sem perder o digitado", async () => {
+  let quebrado = false;
+  const base = ficha(() => ({ body: { data: detalhe({ status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa" }) } }));
+  servidor((call) => call.path !== `/impound-processes/${ID}/events` ? base(call) : quebrado ? recusa(500) : { body: { items: [] } });
+  const tela = await montar({ ...OPERADOR, permissions: [...OPERADOR.permissions, "impound:transition", "release:process", "release:approve"] });
+  await tela.press(tela.button("Registrar saída"), "Registrar saída");
+  const janela = () => tela.dialogs()[0]!;
+  const enviar = () => all(janela(), (el) => el.getAttribute("data-acao") === "registrar-saida")[0]!;
+  const motivo = () => all(janela(), (el) => el.localName === "textarea")[0]!;
+  await tela.change(motivo(), { value: "Leva para a oficina" });
+  assert.equal(propsOf(enviar()).disabled, false);
+  quebrado = true;
+  await tela.background();
+  assert.equal(propsOf(enviar()).disabled, true);
+  assert.match(text(janela()), /Ações travadas/);
+  assert.equal(propsOf(motivo()).value, "Leva para a oficina");
+  const antes = text(janela());
+  const form = all(janela(), (el) => el.localName === "form")[0]!;
+  await act(async () => (propsOf(form).onSubmit as (ev: unknown) => void)(event(form)));
+  await settle();
+  assert.equal(text(janela()), antes, "Enter no formulário também não envia nem confere");
+  assert.equal(calls.filter((call) => call.method === "POST").length, 0);
+  quebrado = false;
+  await tela.press(tela.button("Ler de novo para liberar as ações", janela()), "Ler de novo");
+  assert.equal(propsOf(enviar()).disabled, false);
+  assert.equal(propsOf(motivo()).value, "Leva para a oficina");
   await tela.unmount();
 });
