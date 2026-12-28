@@ -294,6 +294,83 @@ test("T-46 J1-G2 M08 confere cidade por coluna, preserva a ficha e continua a ca
   }
 });
 
+test("T-46 J1-G3 M08 grava todos os motivos do procurador da mesma ficha", async (t) => {
+  const inventory = inventoryRows();
+  const sourceSystem = "patio_legacy";
+  const fields = [
+    { suffix: "cpfcnpj", valid: "52998224725", invalid: "11111111111", code: "DOCUMENTO_INVALIDO", reason: "documento_invalido_no_legado" },
+    { suffix: "cidade", valid: "Campinas", invalid: 123456, code: "MEDICAO_MISTURADA", reason: "cidade_suspeita_no_legado" },
+    { suffix: "fone", valid: "11987654321", invalid: "telefone antigo", code: "FONE_COM_TEXTO", reason: "fone_com_texto_no_legado" },
+  ] as const;
+  type Field = typeof fields[number];
+  const combinations = fields.flatMap<{ first?: Field; second?: Field; secondValue?: string | number }>((first) => [
+    { first },
+    ...fields.filter((second) => second !== first).flatMap((second) => [
+      { first, second, secondValue: second.invalid },
+      { first, second, secondValue: "" },
+    ]),
+  ]);
+  const scenarios: typeof combinations = [{}, ...combinations];
+  const sources = [
+    { table: "veiculos", prefix: "ve_proc", flag: "ve_tem_procurador", keys: {
+      ve_id: "1", ve_empresa: "EMP1", ve_prop_nome: "Proprietário Sintético", ve_prop_cpfcnpj: "11144477735",
+    } },
+    { table: "veiculos_documentos", prefix: "vd_proc", flag: "vd_tem_procurador", keys: {
+      vd_id: "1", vd_empresa: "EMP1", vd_id_veiculo: "1",
+    } },
+  ] as const;
+
+  for (const { table, prefix, flag, keys } of sources) {
+    const defaults = Object.fromEntries(csvColumns(table).map((column) => [column, ""]));
+    for (const marked of [false, true]) {
+      for (const named of [false, true]) {
+        for (const { first, second, secondValue } of scenarios) {
+          const label = `${table} · marcado=${marked} · nome=${named} · ${first?.suffix ?? "campos válidos"}`
+            + (second ? ` + ${second.suffix} ${secondValue === "" ? "vazio" : "inválido"}` : "");
+          await t.test(label, async () => {
+            const values: Record<string, string | number> = Object.fromEntries(fields.map(({ suffix, valid }) => [`${prefix}_${suffix}`, valid]));
+            if (first) values[`${prefix}_${first.suffix}`] = first.invalid;
+            if (second && secondValue !== undefined) values[`${prefix}_${second.suffix}`] = secondValue;
+            const nameColumn = `${prefix}_nome`;
+            const source = { ...defaults, ...keys, ...values, [flag]: marked ? "S" : "N", [nameColumn]: named ? "Procurador Sintético" : "" };
+            const harness = recordingHarness();
+            const result = await applyLegacyM08People({
+              sourceSystem, importBatchId: "batch-t-46-motivos", inventory,
+              sourceOrganizationMap: { EMP1: "branch-1" }, rows: { [table]: [source] }, target: harness.target,
+            });
+            const expected: string[] = [];
+            if (first) expected.push(`${first.code} · ${first.reason} (${prefix}_${first.suffix})`);
+            if (second && secondValue !== "") {
+              expected.push(`${second.code} · ${second.reason} (${prefix}_${second.suffix})`);
+            }
+            if (second?.suffix === "cpfcnpj" && secondValue === "" && named) {
+              expected.push(`DOCUMENTO_INVALIDO · documento_invalido_no_legado (${prefix}_cpfcnpj)`);
+            }
+            if (marked && !named) {
+              expected.push(`PROCURADOR_SEM_DADOS · procurador_sem_dados_no_legado (${nameColumn})`);
+            }
+            const holds = harness.holds.filter(({ reason }) => reason.includes(`(${prefix}_`));
+            assert.deepEqual(holds.map(({ issueCode, reason }) => `${issueCode} · ${reason}`).sort(), expected.sort());
+            for (const hold of holds) {
+              assert.equal(hold.sourceTable, table);
+              assert.equal(hold.sourceKeyRef, legacyIssueKeyRef(sourceSystem, table, "1"));
+              assert.equal(hold.severity, "review");
+              assert.equal(result.byOrganization.EMP1?.byReason[hold.issueCode], 1);
+            }
+            assert.equal(harness.roles.some(({ role }) => role === "ATTORNEY"), marked && named);
+            for (const [column, value] of Object.entries(values)) {
+              assert.equal(harness.archives[0]!.payload[column], value);
+            }
+            assert.equal(harness.archives[0]!.payload[nameColumn], source[nameColumn]);
+            assert.equal(harness.checkpoints.length, 1);
+            assert.deepEqual(result.reconciliation, { rowsRead: 1, accounted: 1, closed: true });
+          });
+        }
+      }
+    }
+  }
+});
+
 test("T-R7 conta corrente aguarda a decisao P-D3 e aparece no relatorio", async () => {
   const fixture = buildLegM0808Fixture({ organizations: ["EMP1"] });
   const base = fixture.rows.conta_corrente![0]!;

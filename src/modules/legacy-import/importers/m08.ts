@@ -571,6 +571,37 @@ function personFromPrefix(
   return { candidate, holds };
 }
 
+function planLegacyAttorney(
+  row: LegacyM08Row,
+  sourceTable: "veiculos" | "veiculos_documentos",
+  organizationCode: string,
+  sourceKey: string,
+  recordedAt: Date | null,
+): { readonly candidate: RoleCandidate | null; readonly holds: readonly PlannedHold[] } {
+  const isEntry = sourceTable === "veiculos";
+  const prefix = isEntry ? "ve_proc" : "vd_proc";
+  const nameColumn = `${prefix}_nome`;
+  const docColumn = `${prefix}_cpfcnpj`;
+  const marked = row[isEntry ? "ve_tem_procurador" : "vd_tem_procurador"] === "S";
+  const hasName = hasText(row[nameColumn]);
+  const attorney = personFromPrefix(
+    row, prefix, docColumn, organizationCode, sourceTable, sourceKey, recordedAt,
+    "ATTORNEY", undefined, isEntry ? "ve_data_entrada" : "vd_data",
+  );
+
+  // Documento vazio só exige conferência quando há nome. Os valores informados
+  // são avaliados mesmo quando a ficha não permite criar o vínculo.
+  const holds = attorney.holds.filter((hold) => hold.column !== docColumn || hasName || hasText(row[docColumn]));
+  if (marked && !hasName) {
+    holds.push({
+      code: "PROCURADOR_SEM_DADOS", severity: "blocking", reason: "procurador_sem_dados_no_legado",
+      column: nameColumn, sourceTable, sourceKey,
+    });
+  }
+
+  return { candidate: marked && hasName ? attorney.candidate : null, holds };
+}
+
 function contactDedupKey(contact: PlannedContact): string {
   return `${contact.kind}|${contact.normalizedKey ?? ""}|${contact.phone ?? ""}|${contact.email ?? ""}|${contact.street ?? ""}|${contact.number ?? ""}|${contact.postalCode ?? ""}`;
 }
@@ -661,13 +692,9 @@ export function planLegacyEntryParties(rows: readonly LegacyM08Row[]): LegacyEnt
       candidates.push(driver.candidate);
       plan.holds.push(...driver.holds);
     }
-    if (row.ve_tem_procurador === "S" && row.ve_proc_nome) {
-      const attorney = personFromPrefix(row, "ve_proc", "ve_proc_cpfcnpj", organizationCode, "veiculos", sourceKey, recordedAt, "ATTORNEY");
-      candidates.push(attorney.candidate);
-      plan.holds.push(...attorney.holds);
-    } else if (row.ve_tem_procurador === "S") {
-      plan.holds.push({ code: "PROCURADOR_SEM_DADOS", severity: "blocking", reason: "procurador_sem_dados_no_legado", column: "ve_proc_nome", sourceTable: "veiculos", sourceKey });
-    }
+    const attorney = planLegacyAttorney(row, "veiculos", organizationCode, sourceKey, recordedAt);
+    plan.holds.push(...attorney.holds);
+    if (attorney.candidate) candidates.push(attorney.candidate);
     if (!hasText(row.ve_prop_nome)) {
       plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "ve_prop_nome", sourceTable: "veiculos", sourceKey });
     }
@@ -900,13 +927,9 @@ export function planLegacyDocumentParties(rows: readonly LegacyM08Row[]): Legacy
       }
     }
     // §3.6 regra 6 — procurador do documento (vd_tem_procurador S): ATTORNEY com nome; S sem nome → espera.
-    if (row.vd_tem_procurador === "S" && hasText(row.vd_proc_nome)) {
-      const attorney = personFromPrefix(row, "vd_proc", "vd_proc_cpfcnpj", organizationCode, "veiculos_documentos", sourceKey, recordedAt, "ATTORNEY", undefined, "vd_data");
-      candidates.push(attorney.candidate);
-      plan.holds.push(...attorney.holds);
-    } else if (row.vd_tem_procurador === "S") {
-      plan.holds.push({ code: "PROCURADOR_SEM_DADOS", severity: "blocking", reason: "procurador_sem_dados_no_legado", column: "vd_proc_nome", sourceTable: "veiculos_documentos", sourceKey });
-    }
+    const attorney = planLegacyAttorney(row, "veiculos_documentos", organizationCode, sourceKey, recordedAt);
+    plan.holds.push(...attorney.holds);
+    if (attorney.candidate) candidates.push(attorney.candidate);
     // §3.6 — oficina responsável SÓ na Autorização de Reparo (vd_resp_*).
     if (tipo === "Autorização de Reparo" && hasText(row.vd_resp_nome)) {
       const repair = personFromPrefix(row, "vd_resp", "vd_resp_cpf", organizationCode, "veiculos_documentos", sourceKey, recordedAt, "REPAIR_SHOP_CONTACT", undefined, "vd_data");

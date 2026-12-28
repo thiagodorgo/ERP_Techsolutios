@@ -97,7 +97,7 @@ async function importEntryHolds(actions: string[], row: Record<string, unknown>,
     sourceOrganizationMap: { EMP1: "branch-1" },
     rows: { veiculos: [{ ...syntheticRow("veiculos", csvColumns("veiculos")), ve_empresa: "EMP1",
       ve_data_saida: "", ve_prop_nome: "", ve_prop_cpfcnpj: "52998224725", ve_pagador_nome: "", ve_prop_fone: "", ve_prop_email: "",
-      ve_condutor_nome: "", ve_tem_procurador: "S", ve_proc_nome: "", ...row }] },
+      ve_condutor_nome: "", ve_tem_procurador: "S", ve_proc_nome: "", ve_proc_cpfcnpj: "", ve_proc_fone: "", ...row }] },
     target: {
       ...target,
       runTable: (table, context, work) => target.runTable(table, context, (tx) => work({
