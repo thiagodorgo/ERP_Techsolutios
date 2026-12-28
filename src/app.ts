@@ -121,7 +121,12 @@ import type { PayoutServiceResolver } from "./modules/payouts/payout.controller.
 import type { BillingReportServiceResolver } from "./modules/reports/billing/billing.controller.js";
 import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/legacy-archive.controller.js";
 import type { LegacyArchivePromotionServiceResolver } from "./modules/legacy-archive/legacy-archive-promotion.controller.js";
-import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
+import {
+  createLegacyImportIssuesRouter,
+  createLegacyImportRunOperation,
+  createLegacyImportRunRouter,
+  type LegacyImportRunDependencies,
+} from "./modules/legacy-import/index.js";
 import type { LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
 import type { PersistentAuthorizationResolver } from "./modules/core-saas/middleware/persistent-rbac-context.middleware.js";
 import { createLegacyMediaUploadRouter } from "./modules/legacy-import/index.js";
@@ -142,6 +147,8 @@ export type CreateAppOptions = {
   readonly resolveLegacyArchivePromotionService?: LegacyArchivePromotionServiceResolver;
   readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
   readonly resolveLegacyImportIssuesAuthorization?: PersistentAuthorizationResolver;
+  readonly legacyImportRun?: LegacyImportRunDependencies;
+  readonly resolveLegacyImportRunAuthorization?: PersistentAuthorizationResolver;
   readonly resolveLegacyMediaUploadService?: LegacyMediaUploadServiceResolver;
   readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
   readonly getAuthorityMobileAuthService?: (() => Promise<AuthorityMobileAuthService>) | undefined;
@@ -282,6 +289,10 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(
     options.resolveLegacyImportIssuesService,
     options.resolveLegacyImportIssuesAuthorization,
+  ));
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportRunRouter(
+    createLegacyImportRunOperation(options.legacyImportRun),
+    { resolveAuthorization: options.resolveLegacyImportRunAuthorization },
   ));
   // B-GRV-MIGRACAO-MIDIA — envio da virada por link temporário multipart; só tenant_admin (decisoes-dono.md:1742).
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyMediaUploadRouter(options.resolveLegacyMediaUploadService));

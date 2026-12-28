@@ -6,8 +6,11 @@ import type { LegacyImportRepository } from "./legacy-import.types.js";
 
 const BRANCH_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export async function assertAndClaimLegacyImportBranch(
-  repository: LegacyImportRepository,
+// Nome preservado para os chamadores de carga; a conferência em si só faz leituras.
+export const assertAndClaimLegacyImportBranch = assertLegacyImportBranch;
+
+export async function assertLegacyImportBranch(
+  repository: Pick<LegacyImportRepository, "listTenantBranches" | "readLegacyImportBranchBinding">,
   tenantId: string,
   sourceOrganizationMap: Readonly<Record<string, string>> | undefined,
   m01BranchMap?: ReadonlyMap<string, string>,

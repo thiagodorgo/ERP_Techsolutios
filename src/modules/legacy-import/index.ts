@@ -1,4 +1,7 @@
 export * from "./legacy-import-issues.routes.js";
+export * from "./legacy-import-approved-source.port.js";
+export * from "./legacy-import-run.routes.js";
+export * from "./legacy-import-run.runtime.js";
 export * from "./legacy-import-issues.service.js";
 export * from "./legacy-import-issues.types.js";
 export * from "./legacy-media-upload.routes.js";
