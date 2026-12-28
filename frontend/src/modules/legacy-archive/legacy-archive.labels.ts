@@ -187,6 +187,12 @@ export const LEGACY_SOURCE_LABELS: Readonly<Record<string, string>> = {
   veiculos_adicional: "Dados adicionais do veículo",
   veiculos_custo: "Custos de consulta por veículo",
   veiculos_itens: "Serviços cobrados por veículo",
+  vistoria: "Vistoria",
+  vistoria1: "Vistoria 1",
+  vistoriacaminhao: "Vistoria de caminhão",
+  vistoriacarro: "Vistoria de carro",
+  vistoriamoto: "Vistoria de moto",
+  vistoriareboque: "Vistoria de reboque",
 };
 
 export function legacySourceLabel(key: string): string {
