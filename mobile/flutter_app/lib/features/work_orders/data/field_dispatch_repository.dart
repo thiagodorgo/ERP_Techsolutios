@@ -163,36 +163,81 @@ class FieldDispatchRepository {
   /// As OS recebidas que esperam resposta, mais as que têm resposta guardada e ainda não confirmada.
   Future<List<FieldDispatchInboxItem>> loadInbox() async {
     final remote = _remote;
+    if (remote == null) return const [];
+
     final List<FieldDispatchSummary> dispatches;
-    if (remote == null) {
-      dispatches = const [];
-    } else {
+    try {
       dispatches = (await remote.fetchMine()).items;
-      for (final d in dispatches) {
-        _lastKnown[_key(d.id)] = d;
+    } on ApiError catch (error) {
+      final transient = switch (error) {
+        ApiNetworkError() || ApiTimeoutError() => true,
+        ApiServerError(:final statusCode) =>
+          statusCode >= 500 && statusCode < 600,
+        _ => false,
+      };
+      if (!transient) rethrow;
+
+      final actions = await _myActions(requireOwner: true);
+      final cached = <FieldDispatchSummary>[];
+      for (final entry in actions.entries) {
+        final action = entry.value;
+        final state = resolveFieldDispatchState(
+          dispatch: null,
+          action: action,
+          userId: userId,
+        );
+        if (!_isUnconfirmedInboxState(state)) continue;
+
+        final dispatch = _lastKnown[_key(entry.key)];
+        final workOrderId = _string(action.payload['work_order_id']);
+        if (dispatch == null ||
+            dispatch.operatorUserId != userId ||
+            workOrderId?.toLowerCase() != dispatch.workOrderId.toLowerCase()) {
+          rethrow;
+        }
+        cached.add(dispatch);
+      }
+      if (cached.isEmpty) rethrow;
+      return _inboxItems(cached, actions);
+    }
+
+    for (final dispatch in dispatches) {
+      if (dispatch.operatorUserId == userId) {
+        _lastKnown[_key(dispatch.id)] = dispatch;
       }
     }
-    final actions = await _myActions();
+    return _inboxItems(dispatches, await _myActions(requireOwner: true));
+  }
+
+  bool _isUnconfirmedInboxState(FieldDispatchViewState state) =>
+      state == FieldDispatchViewState.queued ||
+      state == FieldDispatchViewState.sending ||
+      state == FieldDispatchViewState.assignmentChangedPendingReview;
+
+  Future<List<FieldDispatchInboxItem>> _inboxItems(
+    List<FieldDispatchSummary> dispatches,
+    Map<String, SyncAction> actions,
+  ) async {
     final orders = await _ordersByServerId();
     final items = <FieldDispatchInboxItem>[];
     for (final dispatch in dispatches) {
+      if (dispatch.operatorUserId != userId) continue;
       final action = actions[dispatch.id.toLowerCase()];
       final state = resolveFieldDispatchState(
         dispatch: dispatch,
         action: action,
         userId: userId,
       );
-      final show =
-          state == FieldDispatchViewState.awaiting ||
-          state == FieldDispatchViewState.queued ||
-          state == FieldDispatchViewState.sending ||
-          state == FieldDispatchViewState.assignmentChangedPendingReview;
-      if (!show) continue;
+      if (state != FieldDispatchViewState.awaiting &&
+          !_isUnconfirmedInboxState(state)) {
+        continue;
+      }
+      final order = orders[dispatch.workOrderId.toLowerCase()];
       items.add(
         FieldDispatchInboxItem(
           dispatch: dispatch,
           state: state,
-          workOrder: orders[dispatch.workOrderId.toLowerCase()],
+          workOrder: order?.tenantId == tenantId ? order : null,
           action: action,
         ),
       );
@@ -296,11 +341,15 @@ class FieldDispatchRepository {
     return action;
   }
 
-  Future<Map<String, SyncAction>> _myActions() async {
+  Future<Map<String, SyncAction>> _myActions({
+    bool requireOwner = false,
+  }) async {
     final byDispatch = <String, SyncAction>{};
     for (final action in await _queue.actionsForTenant(tenantId)) {
       if (action.type != FieldDispatchSyncActionTypes.decision) continue;
-      if (action.userId != null && action.userId != userId) continue;
+      if (action.userId != userId && (requireOwner || action.userId != null)) {
+        continue;
+      }
       final id = _string(action.payload['dispatch_id'])?.toLowerCase();
       if (id == null) continue;
       final current = byDispatch[id];
