@@ -23,6 +23,8 @@ import { normalizeLegacySourceKey, type PersistLegacyDictionaryEntry } from "./d
 import {
   LegacyImportError,
   LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+  m08CounterDelta,
+  readM08Checkpoint,
   type CommitLegacyImportTableInput,
   type CreateLegacyImportBatchInput,
   type LegacyImportLeaseIdentity,
@@ -31,6 +33,7 @@ import {
   type LegacyM02InspectionCounters,
   type LegacyM01ProjectionCounters,
   type LegacyM01LinkPlan,
+  type LegacyM08Checkpoint,
   type ProjectLegacyM08PeopleInput,
   type LegacyM09FoundationCounters,
   type ProjectLegacyBranchesInput,
@@ -2075,14 +2078,51 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
 
   async projectM08People(tenantId: string, input: ProjectLegacyM08PeopleInput, lease: LegacyImportLeaseIdentity) {
     const target = await this.m08PeopleTarget(tenantId, input, lease);
-    return applyLegacyM08People({ ...input, actorUserId: input.actor.userId, mode: "primary-pass", target });
+    const result = await applyLegacyM08People({ ...input, actorUserId: input.actor.userId, mode: "primary-pass", target });
+    await this.confirmM08Pass(tenantId, input.actor.userId, lease, result.counters);
+    return result;
   }
 
   async linkM08ProcessRoles(
     tenantId: string, input: ProjectLegacyM08PeopleInput & { readonly plan: LegacyM01LinkPlan }, lease: LegacyImportLeaseIdentity,
   ) {
     const target = await this.m08PeopleTarget(tenantId, input, lease);
-    return persistM08ProcessRoles(input, target);
+    const result = await persistM08ProcessRoles(input, target);
+    await this.confirmM08Pass(tenantId, input.actor.userId, lease, { links: result.linked });
+    return result;
+  }
+
+  private confirmM08Pass(
+    tenantId: string, actorUserId: string, lease: LegacyImportLeaseIdentity,
+    progress: Omit<LegacyM08Checkpoint, "links"> | Pick<LegacyM08Checkpoint, "links">,
+  ): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const batch = await requireLockedLegacyImportBatch(tx, tenantId, lease.batchId);
+      const checkpoint = batch.checkpoint && typeof batch.checkpoint === "object" && !Array.isArray(batch.checkpoint)
+        ? batch.checkpoint : {};
+      const previous = readM08Checkpoint(checkpoint);
+      let m08: LegacyM08Checkpoint;
+      if ("links" in progress) {
+        if (!previous) throw new Error("legacy_m08_primary_checkpoint_missing");
+        m08 = { ...previous, links: progress.links };
+      } else {
+        m08 = { ...progress, links: previous?.links ?? 0 };
+      }
+      const delta = m08CounterDelta(m08, previous);
+      await tx.legacyImportBatch.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: lease.batchId } },
+        data: {
+          checkpoint: { ...checkpoint, m08 },
+          rows_read: { increment: delta.rowsRead },
+          rows_written: { increment: delta.rowsWritten },
+          rows_held: { increment: delta.rowsHeld },
+          rows_skipped_structure_only: { increment: delta.rowsSkippedStructureOnly },
+          updated_by: actorUserId,
+        },
+      });
+      await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+    });
   }
 
   private m08PeopleTarget(tenantId: string, input: ProjectLegacyM08PeopleInput, lease: LegacyImportLeaseIdentity) {
@@ -2481,7 +2521,7 @@ async function requireLockedLegacyImportBatch(tx: Prisma.TransactionClient, tena
 function checkpointAfterTable(checkpoint: Prisma.JsonValue, nextTableIndex: number, lastTable: string, m05PresentationDigest?: string): Prisma.InputJsonValue {
   const previous = checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint) ? checkpoint : {};
   return {
-    ...(previous.m03 || previous.m05PresentationDigest ? previous : {}),
+    ...(previous.m03 || previous.m05PresentationDigest || previous.m08 ? previous : {}),
     ...(m05PresentationDigest ? { m05PresentationDigest } : {}),
     nextTableIndex,
     lastTable,

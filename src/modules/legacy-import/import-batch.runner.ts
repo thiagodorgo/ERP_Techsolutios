@@ -11,6 +11,7 @@ import { LEGACY_M05_PRESENTATION_SOURCE_TABLE } from "./importers/m05.presentati
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
+import { m08CounterDelta, readM08Checkpoint } from "./legacy-import.types.js";
 import type {
   CreateLegacyImportBatchInput,
   LegacyImportBatchIdentity,
@@ -337,6 +338,7 @@ export class LegacyImportBatchRunner {
       }
 
       const previousM01 = m01CheckpointOf(batch.checkpoint);
+      const previousM08 = readM08Checkpoint(batch.checkpoint);
       const m01Result = await this.projectM01Processes(safeInput, actor, batch.id, cutoverDate, lease);
       if (m01Result) {
         counters = {
@@ -345,6 +347,19 @@ export class LegacyImportBatchRunner {
           rowsHeld: counters.rowsHeld + BigInt(m01Result.held - (previousM01?.held ?? 0)),
           rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
         };
+        // O repositório confirma as duas passadas M08 sob a lease. Releia o checkpoint
+        // persistido para preservar a confirmação e somar só a diferença desta execução.
+        batch = await this.requireBatch(safeInput.tenantId, batch.id);
+        const m08Result = readM08Checkpoint(batch.checkpoint);
+        if (m08Result) {
+          const delta = m08CounterDelta(m08Result, previousM08);
+          counters = {
+            rowsRead: counters.rowsRead + delta.rowsRead,
+            rowsWritten: counters.rowsWritten + delta.rowsWritten,
+            rowsHeld: counters.rowsHeld + delta.rowsHeld,
+            rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly + delta.rowsSkippedStructureOnly,
+          };
+        }
       }
 
       // B-LEG-M05-08b — projeção do acervo não toca os contadores genéricos: as linhas de veiculos_apresentar já

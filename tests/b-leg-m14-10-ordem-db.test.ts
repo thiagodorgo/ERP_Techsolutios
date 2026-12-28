@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
+import { planM01Projection } from "../src/modules/legacy-import/importers/m01-projection.js";
+import { cpfDeTeste } from "./helpers/cpf-de-teste.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
@@ -297,4 +300,122 @@ test("ordem: toda pessoa de aberto e ligada ou contada", async (t) => {
   const after = await readOrderState(h, world.c);
   assert.equal(after.roles.length, 0);
   assert.equal(after.batches.find((entry) => entry.source_snapshot === second.input.sourceSnapshot)?.state, "failed");
+});
+
+test("ordem: fatias e retomada dao o mesmo resultado", async (t) => {
+  const { h, a, b } = await createWorld(t);
+  const { admin } = h;
+  const documents = Array.from({ length: 100 }, cpfDeTeste);
+  async function runLoad(org: Organization, other: Organization, resume: boolean) {
+    const { tenantId, userId, batchId } = org;
+    const where = { tenant_id: tenantId };
+    const fixture = await prepareLoad(h, org, other);
+    const yardKey = [...org.yards.keys()][0]!;
+    const vehicle = { ...fixture.rows[0]!, ve_patio: "P1" };
+    const rows = Array.from({ length: 5_000 }, (_, index) => ({
+      ...vehicle, ve_id: String(index + 1), ve_prop_nome: `Titular sintético ${index % documents.length}`,
+      ve_prop_cpfcnpj: documents[index % documents.length]!,
+    }));
+    const m08People = m08Input({ veiculos: rows });
+    const initialCheckpoint = { nextTableIndex: fixture.input.tables.length, m02: { total: 0, projected: 0, held: 0 } };
+    await admin.legacyImportBatch.update({ where: { id: batchId }, data: { checkpoint: initialCheckpoint } });
+    // A projeção M01 tem ensaio próprio. Semeie seu resultado para medir as duas passadas M08 de verdade.
+    const processKeys = new Map<string, string>(rows.map(({ ve_id }) => [randomUUID(), ve_id]));
+    await admin.impoundProcess.createMany({ data: [...processKeys.keys()].map((id) => ({
+      ...where, id, profile_id: org.profiles.get(yardKey)!, vehicle_unidentified: true, unidentified_reason: "fixture",
+      status: "ACTIVE_CUSTODY", entered_at: new Date("2024-03-10T17:30:00Z"), origin_authority: "fixture",
+      regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30,
+      regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
+      regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+    })) });
+    await admin.legacyRecordMap.createMany({ data: [...processKeys].map(([id, key]) => ({
+      ...where, import_batch_id: batchId, source_system: sourceSystem, source_table: "veiculos",
+      source_key: key, source_key_normalized: key, target_model: "ImpoundProcess", target_id: id,
+      relation_type: "1:1", created_by: userId, updated_by: userId,
+    })) });
+
+    type Phase = "archive" | "people" | "links";
+    const interruption = new Error("interrupção dentro da fatia M08");
+    let stopIn: Phase | undefined;
+    let writes = 0;
+    function interrupt(phase: Phase) {
+      if (phase === stopIn && ++writes === 76) throw interruption;
+    }
+    const observed = h.client.$extends({ query: {
+      historicalRecord: { async create({ args, query }) { const row = await query(args); interrupt("archive"); return row; } },
+      party: { async create({ args, query }) { const row = await query(args); interrupt("people"); return row; } },
+      processPartyRole: { async create({ args, query }) { const row = await query(args); interrupt("links"); return row; } },
+    } });
+    const repository = new PrismaLegacyImportRepository(observed as unknown as PrismaClient);
+    const m01Projection = { ...fixture.input.m01Projection!, excludedSignals: new Map(),
+      yardMap: new Map([["P1", org.yards.get(yardKey)!]]), profileByYardMap: new Map([["P1", org.profiles.get(yardKey)!]]) };
+    const steps = planM01Projection(rows.map((row) => ({ ...row, sourceKey: row.ve_id })), {
+      ...m01Projection, actorTenantId: tenantId, cutoverDate: fixture.cutover,
+    });
+    assert.equal(steps.filter((step) => step.kind === "process").length, rows.length);
+    repository.projectM01Processes = async (_tenant, _input, _lease, onPlan) => {
+      onPlan?.({ steps, holds: new Map() });
+      return { total: rows.length, projected: rows.length, held: 0, alreadyLoaded: 0, excluded: 0,
+        pendingByReason: {}, excludedByReason: {}, noticesByReason: {} };
+    };
+    const runner = new LegacyImportBatchRunner(repository, () => fixture.cutover);
+    const run = (phase?: Phase) => {
+      stopIn = phase;
+      writes = 0;
+      return runner.run({ ...fixture.input, m02Projection: undefined, m08People, m01Projection }, fixture.actor);
+    };
+    const checkpoint = async () => (await admin.legacyImportBatch.findUniqueOrThrow({ where: { id: batchId } })).checkpoint;
+    if (resume) {
+      await assert.rejects(run("archive"), interruption);
+      assert.equal(await admin.historicalRecord.count({ where }), 50);
+      assert.equal(await admin.party.count({ where }), 0);
+      assert.deepEqual(await checkpoint(), initialCheckpoint);
+
+      await assert.rejects(run("people"), interruption);
+      assert.equal(await admin.historicalRecord.count({ where }), rows.length);
+      assert.equal(await admin.party.count({ where }), 50);
+      assert.deepEqual(await checkpoint(), initialCheckpoint);
+
+      await assert.rejects(run("links"), interruption);
+      assert.equal(await admin.party.count({ where }), documents.length);
+      assert.equal(await admin.processPartyRole.count({ where }), 50);
+      const confirmed = await checkpoint();
+      assert.ok(confirmed && typeof confirmed === "object" && "m08" in confirmed);
+      assert.deepEqual(confirmed.m08, { total: rows.length, written: rows.length, held: 0, skipped: 0, links: 0 });
+    }
+    const started = performance.now();
+    const result = await run();
+    t.diagnostic(`${resume ? "Retomada final" : "Execução limpa"}: ${Math.round(performance.now() - started)} ms para ${rows.length} linhas`);
+    const parties = await admin.party.findMany({ where, select: { id: true, display_name: true, document_key: true }, orderBy: { document_key: "asc" } });
+    const partyKeys = new Map(parties.map(({ id, document_key }) => [id, document_key]));
+    const historical = await admin.historicalRecord.findMany({ where, orderBy: { source_key: "asc" },
+      select: { id: true, source_key: true, payload: true, integrity_sha256: true, payload_schema_version: true } });
+    const archiveKeys = new Map(historical.map(({ id, source_key }) => [id, source_key]));
+    const resolveTarget = { Party: partyKeys, ImpoundProcess: processKeys, HistoricalRecord: archiveKeys };
+    const maps = await admin.legacyRecordMap.findMany({ where: { ...where, target_model: { not: "Yard" } },
+      orderBy: [{ source_table: "asc" }, { source_key: "asc" }, { target_model: "asc" }] });
+    const fiches = await admin.processPartyRole.findMany({ where });
+    assert.equal(fiches.length, rows.length);
+    assert.equal(historical.length, rows.length);
+    assert.equal(parties.length, documents.length);
+    assert.equal(result.rows_read, BigInt(rows.length * 2));
+    assert.deepEqual(result.checkpoint && (result.checkpoint as { m08?: unknown }).m08,
+      { total: rows.length, written: rows.length, held: 0, skipped: 0, links: rows.length });
+    return {
+      checkpoint: result.checkpoint, counters: [result.rows_read, result.rows_written, result.rows_held, result.rows_skipped_structure_only],
+      parties: parties.map(({ document_key, display_name }) => [document_key, display_name]),
+      historical: historical.map(({ id: _id, ...record }) => record),
+      maps: maps.map((map) => {
+        const key = resolveTarget[map.target_model as keyof typeof resolveTarget]?.get(map.target_id);
+        assert.ok(key, `mapa ${map.target_model} sem destino`);
+        return [map.source_table, map.source_key, map.target_model, key, map.relation_type];
+      }),
+      fiches: fiches.map((row) => ({ vehicle: processKeys.get(row.process_id), party: partyKeys.get(row.party_id),
+        role: row.role, snapshot: row.snapshot })).sort((a, b) => a.vehicle!.localeCompare(b.vehicle!)),
+    };
+  }
+
+  const clean = await runLoad(a, b, false);
+  const resumed = await runLoad(b, a, true);
+  assert.deepEqual(resumed, clean);
 });

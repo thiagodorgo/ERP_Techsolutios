@@ -65,6 +65,31 @@ export type LegacyImportCounters = {
   readonly rowsSkippedStructureOnly: bigint;
 };
 
+export type LegacyM08Checkpoint = {
+  readonly total: number;
+  readonly written: number;
+  readonly held: number;
+  readonly skipped: number;
+  readonly links: number;
+};
+
+export function readM08Checkpoint(checkpoint: unknown): LegacyM08Checkpoint | undefined {
+  if (!checkpoint || typeof checkpoint !== "object" || !("m08" in checkpoint)) return undefined;
+  return checkpoint.m08 as LegacyM08Checkpoint | undefined;
+}
+
+export function m08CounterDelta(
+  m08Result: LegacyM08Checkpoint,
+  previousM08: LegacyM08Checkpoint | undefined,
+): LegacyImportCounters {
+  return {
+    rowsRead: BigInt(m08Result.total - (previousM08?.total ?? 0)),
+    rowsWritten: BigInt(m08Result.written - (previousM08?.written ?? 0)),
+    rowsHeld: BigInt(m08Result.held - (previousM08?.held ?? 0)),
+    rowsSkippedStructureOnly: BigInt(m08Result.skipped - (previousM08?.skipped ?? 0)),
+  };
+}
+
 export type ResumeLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly checkpoint: Readonly<Record<string, unknown>>;
   readonly counters: LegacyImportCounters;
