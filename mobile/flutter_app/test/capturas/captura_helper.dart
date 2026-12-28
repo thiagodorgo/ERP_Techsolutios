@@ -500,6 +500,13 @@ const guinchoEstados = [
 ];
 
 BootstrapSession guinchoSession({bool status = true}) => BootstrapSession(
+  user: const AuthenticatedUser(
+    userId: aparUser,
+    email: 'guincho@example.test',
+    tenantRole: 'field_technician',
+    tenantRoles: ['field_technician'],
+    scope: 'tenant',
+  ),
   activeTenant: const TenantContext(
     tenantId: aparTenant,
     displayName: 'Org Exemplo',
