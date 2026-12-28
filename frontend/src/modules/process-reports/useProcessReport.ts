@@ -22,6 +22,8 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
   const [data, setData] = useState<T | null>(null);
   const [status, setStatus] = useState<ProcessReportStatus>("loading");
   const [stale, setStale] = useState(false);
+  // O recorte da última leitura que deu certo: diferente do de agora, o que está na tela ainda é do anterior.
+  const [readFor, setReadFor] = useState<unknown>(null);
   const refresh = useCallback(async () => {
     const current = ++sequence.current;
     if (heldScope.current !== scope) { heldScope.current = scope; hasData.current = false; setData(null); setStale(false); }
@@ -31,6 +33,7 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
       if (current !== sequence.current) return;
       hasData.current = true;
       setData(next);
+      setReadFor(dependency);
       setStatus(next.items.length === 0 ? "empty" : "ready");
       setStale(false);
     } catch (cause) {
@@ -43,8 +46,8 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
   }, [dependency, scope]);
   useEffect(() => { void refresh(); return () => { sequence.current += 1; }; }, [refresh]);
   // No próprio desenho da troca, antes de a leitura nova começar, a lista e o total anteriores já não valem.
-  if (heldScope.current !== scope) return { data: null, status: "loading" as const, stale: false, refresh };
-  return { data, status, stale, refresh };
+  if (heldScope.current !== scope) return { data: null, status: "loading" as const, stale: false, reading: true, refresh };
+  return { data, status, stale, reading: readFor !== dependency, refresh };
 }
 
 const IDLE: ReportActionState = { busy: false, error: null };
