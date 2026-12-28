@@ -12,7 +12,7 @@ import { setTenantRlsContext, withTenantRls, withTenantRlsBudget } from "../../d
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { applyLegacyM08People } from "./importers/m08.import.js";
-import { createPrismaM08PeopleTarget, persistM08ProcessRoles } from "./importers/m08-prisma.target.js";
+import { assertPersistedM08RoleCoverage, createPrismaM08PeopleTarget, persistM08ProcessRoles } from "./importers/m08-prisma.target.js";
 import {
   LegacyImportInProgressError,
   LegacyImportLeaseLostError,
@@ -316,6 +316,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           "legacy_import_checkpoint_identity_mismatch",
           "snapshot_or_version_or_scope_changed",
         );
+      }
+      if (input.state === "done") {
+        await assertPersistedM08RoleCoverage(tx, tenantId, batchId, input.m08LinkPassHasInput === true);
       }
       const updated = await tx.legacyImportBatch.update({
         where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },

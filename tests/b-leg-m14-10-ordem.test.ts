@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { LegacyImportBatch } from "@prisma/client";
+import type { LegacyImportBatch, Prisma, PrismaClient } from "@prisma/client";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { m08Input } from "./helpers/legacy-m08-input.js";
 import type { LegacyImportLeaseIdentity, LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 
@@ -248,4 +250,134 @@ test("ordem: lote sem M01 não usa M08", async () => {
   await h.service.run(actor, { ...runnerInput, m01Projection: undefined, sourceSystem: "other" });
   assert.equal(h.creations(), 1);
   assert.deepEqual(h.calls, []);
+});
+
+const archivedOwner = { ve_id: "10", ve_data_entrada: "2019-06-10", ve_prop_nome: "Titular da ficha", ve_prop_cpfcnpj: "52998224725" };
+const archivedBuyer = { vea_id: "11", vea_id_veic: "10", vea_comprador_nome: "Comprador da ficha", vea_comprador_cpfcnpj: "52998224725" };
+
+function coverageHarness(stage: "novo" | "arquivado" | "retomado", hasFiche: boolean, buyerWithoutName = false) {
+  const lease = { batchId: "same-batch", ownerToken: "same-owner", generation: stage === "novo" ? 1n : 2n };
+  const vehicle = hasFiche ? archivedOwner : { ve_id: "10", ve_data_entrada: "2019-06-10" };
+  const archive = [
+    { source_table: "veiculos", source_key: "10", payload: vehicle },
+    ...(hasFiche ? [{ source_table: "veiculos_adicional", source_key: "11", payload: buyerWithoutName ? { ...archivedBuyer, vea_comprador_nome: "" } : archivedBuyer }] : []),
+  ];
+  const owner = { process_id: PROC_AB, role: "OWNER", snapshot: { displayName: archivedOwner.ve_prop_nome, documentKey: "52998224725" } };
+  const buyer = { process_id: PROC_AB, role: "BUYER", snapshot: { displayName: archivedBuyer.vea_comprador_nome, documentKey: "52998224725" } };
+  const roles = stage === "retomado" && hasFiche ? [buyer] : [];
+  let batch = {
+    id: lease.batchId, tenant_id: tenantId, state: stage === "novo" ? "running" : "failed",
+    source_snapshot: runnerInput.sourceSnapshot, scope: runnerInput.scope,
+    extractor_version: "test", transformer_version: "test", dictionary_version: "test",
+    source_organization_map_version: null, operator_id: actor.userId,
+    checkpoint: stage === "novo" ? null : { nextTableIndex: 27 },
+    rows_read: 0n, rows_written: 0n, rows_held: 0n, rows_skipped_structure_only: 0n,
+  } as LegacyImportBatch;
+  const issues: { source_table: string; source_key_ref: string; issue_code: string; reason: string }[] = [];
+  let leased = false;
+  let mapped = stage === "retomado";
+  const tx = {
+    async $executeRaw(parts: TemplateStringsArray) {
+      if (parts.join("").includes("DELETE FROM legacy_import_tenant_leases")) leased = false;
+      return 1;
+    },
+    async $queryRaw() { assert.ok(leased); return [{ locked: 1 }]; },
+    legacyImportBatch: {
+      async findFirst() { return batch; },
+      async update({ data }: { data: Partial<LegacyImportBatch> }) {
+        batch = { ...batch, ...data };
+        return batch;
+      },
+    },
+    legacyRecordMap: { async findMany() { return mapped ? [{ source_key: "10", target_id: PROC_AB }] : []; } },
+    historicalRecord: { async findMany() { return archive; } },
+    impoundProcess: { async findMany() { return mapped ? [{ id: PROC_AB }] : []; } },
+    processPartyRole: { async findMany() { return roles; } },
+    legacyImportIssue: { async findMany() { return issues; } },
+  };
+  const client = { async $transaction(work: (transaction: Prisma.TransactionClient) => unknown) {
+    return work(tx as unknown as Prisma.TransactionClient);
+  } } as unknown as PrismaClient;
+  const prismaRepository = new PrismaLegacyImportRepository(client);
+  const repository = {
+    async createBatchAndAcquireLease() { leased = true; return { batch, lease }; },
+    async acquireLeaseForBatch() { leased = true; return lease; },
+    async findBatch() { return batch; },
+    async commitTable() { return { batch }; },
+    async readTenantModules() { return ["patios"]; },
+    async projectM08People() {},
+    async projectM01Processes(_tenant: string, _input: unknown, _lease: LegacyImportLeaseIdentity,
+      onPlan?: (plan: { steps: typeof steps; holds: ReadonlyMap<string, never> }) => void) {
+      mapped = true;
+      onPlan?.({ steps, holds: new Map<string, never>() });
+      return { total: 0, projected: 0, held: 0, alreadyLoaded: 0, excluded: 0, pendingByReason: {}, excludedByReason: {}, noticesByReason: {} };
+    },
+    async linkM08ProcessRoles(_tenant: string, input: NonNullable<RunLegacyImportInput["m08People"]>) {
+      if (input.rows.veiculos?.some((row) => row.ve_prop_nome) && !roles.includes(owner)) roles.push(owner);
+      if (input.rows.veiculos_adicional?.length && !roles.includes(buyer)) roles.push(buyer);
+      return { linked: roles.length, countedByReason: {} };
+    },
+    async countOpenBlockingIssues() { return 0; },
+    finishBatchAndReleaseLease: prismaRepository.finishBatchAndReleaseLease.bind(prismaRepository),
+    async failBatchAndReleaseLease() { batch = { ...batch, state: "failed" }; leased = false; },
+  } as unknown as LegacyImportRepository;
+  return {
+    service: new LegacyImportService(new LegacyImportBatchRunner(repository, () => context.cutoverDate)),
+    input: { ...runnerInput, existingBatchId: stage === "novo" ? undefined : batch.id },
+    state: () => batch.state, leased: () => leased, roles, issues, vehicle,
+  };
+}
+
+test("ordem: G-1 só conclui lote com cobertura persistida de cada ficha", async (t) => {
+  for (const stage of ["novo", "arquivado", "retomado"] as const) {
+    for (const people of ["cheio", "parcial", "vazio", "ausente"] as const) {
+      for (const hasFiche of [true, false]) {
+        await t.test(`${stage} / ${people} / ${hasFiche ? "com ficha" : "sem ficha"}`, async () => {
+          const h = coverageHarness(stage, hasFiche);
+          const full = m08Input({ veiculos: [h.vehicle], veiculos_adicional: hasFiche ? [archivedBuyer] : [] });
+          const sources = { cheio: full, parcial: m08Input({ veiculos: [h.vehicle] }), vazio: m08Input(), ausente: undefined };
+          const input = { ...h.input, m08People: sources[people] };
+          if (people === "ausente") {
+            await assert.rejects(async () => h.service.run(actor, input), /legacy_m08_required_for_m01/);
+            assert.equal(h.state(), stage === "novo" ? "running" : "failed");
+          } else if (hasFiche && (people === "vazio" || (people === "parcial" && stage !== "retomado"))) {
+            await assert.rejects(async () => h.service.run(actor, input), /legacy_m08_role_coverage_missing/);
+            assert.equal(h.state(), "failed");
+            assert.equal((await h.service.run(actor, { ...input, existingBatchId: "same-batch", m08People: full })).state, "done");
+          } else {
+            assert.equal((await h.service.run(actor, input)).state, "done");
+          }
+          assert.equal(h.leased(), false);
+        });
+      }
+    }
+  }
+});
+
+test("ordem: G-1 aceita só a pendência nominal da própria ficha e do próprio papel", async () => {
+  const h = coverageHarness("arquivado", true, true);
+  const input = { ...h.input, m08People: m08Input({ veiculos: [h.vehicle] }) };
+  const issue = {
+    source_table: "veiculos_adicional",
+    source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos_adicional", "11"),
+    issue_code: "PESSOA_SEM_NOME",
+    reason: "pessoa_sem_nome_no_legado (vea_comprador_nome)",
+  };
+  h.issues.push({ ...issue, source_key_ref: legacyIssueKeyRef("patio_legacy", "veiculos_adicional", "12") });
+  await assert.rejects(async () => h.service.run(actor, input), /legacy_m08_role_coverage_missing/);
+  h.issues.push({ ...issue, reason: "pessoa_sem_nome_no_legado (ve_prop_nome)" });
+  await assert.rejects(async () => h.service.run(actor, input), /legacy_m08_role_coverage_missing/);
+  h.issues.push(issue);
+  assert.equal((await h.service.run(actor, input)).state, "done");
+  assert.deepEqual(h.roles.map(({ role }) => role), ["OWNER"]);
+});
+
+test("ordem: G-1 conclusão sem a passada falha mesmo com papéis persistidos", async () => {
+  const h = coverageHarness("retomado", true);
+  h.roles.push({ process_id: PROC_AB, role: "OWNER", snapshot: { displayName: archivedOwner.ve_prop_nome, documentKey: "52998224725" } });
+  const input = { ...h.input, m08People: m08Input() };
+  await assert.rejects(async () => h.service.run(actor, input), /legacy_m08_role_coverage_missing/);
+  await assert.rejects(async () => h.service.run(actor, { ...h.input, m01Projection: undefined }), /legacy_m08_role_coverage_missing/);
+  assert.equal(h.state(), "failed");
+  assert.equal(h.leased(), false);
 });
