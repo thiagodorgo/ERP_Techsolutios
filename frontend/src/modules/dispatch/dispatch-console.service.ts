@@ -37,7 +37,7 @@ export const DISPATCH_CONSOLE_WORK_ORDERS_LIMIT = 100;
 
 export type ConsoleSourceResult<T> =
   | { readonly kind: "ok"; readonly data: T }
-  /** `requested: false` = a permissão não existe e a requisição nem saiu; `true` = o servidor respondeu 403. */
+  /** `requested: false` = a permissão não existe e a requisição nem saiu; `true` = o servidor recusou (401/403). */
   | { readonly kind: "forbidden"; readonly requested: boolean }
   | { readonly kind: "error"; readonly message: string };
 
@@ -60,7 +60,7 @@ const LOCATIONS_ERROR = "Não foi possível consultar a localização da equipe 
 const NOT_REQUESTED: ConsoleSourceResult<never> = { kind: "forbidden", requested: false };
 
 function failure(err: unknown, message: string): ConsoleSourceResult<never> {
-  if (err instanceof ApiError && err.status === 403) return { kind: "forbidden", requested: true };
+  if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return { kind: "forbidden", requested: true };
   return { kind: "error", message };
 }
 
