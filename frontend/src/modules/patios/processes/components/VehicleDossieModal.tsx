@@ -39,6 +39,7 @@ import type {
 } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
+import { useLegacyInspections } from "../useLegacyInspections";
 import { useInspectionVersions, useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useProcessDossie } from "../useProcessDossie";
 import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../useIssuingLetterhead";
@@ -140,6 +141,8 @@ export type DossieCorrectionProps = {
   readonly versionsDenied: boolean;
   readonly versionsLoadedAt: string | null;
   readonly checklistLoadedAt: string | null;
+  /** Execuções que guardam vistoria do sistema antigo: nunca oferecem "Reabrir". */
+  readonly legacyRunIds?: ReadonlySet<string>;
   /** `checklist_runs:reopen` — a gestão reabre o checklist do guincho. */
   readonly canReopen: boolean;
   /** `impound:inspect` — quem vistoria corrige a vistoria de recepção. */
@@ -470,7 +473,7 @@ function DossieContent({
                 error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}
                 denied={correction.versionsDenied}
                 loadedAt={correction.versionsLoadedAt ?? correction.checklistLoadedAt}
-                canReopen={correction.canReopen && canReadChecklist}
+                canReopen={correction.canReopen && canReadChecklist} legacyRunIds={correction.legacyRunIds}
                 canCorrect={correction.canCorrect}
                 locked={correctionLocked}
                 focusKey={correction.focusKey}
@@ -490,7 +493,7 @@ function DossieContent({
                 error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}
                 denied={correction.versionsDenied}
                 loadedAt={correction.versionsLoadedAt ?? correction.checklistLoadedAt}
-                canReopen={correction.canReopen && canReadChecklist}
+                canReopen={correction.canReopen && canReadChecklist} legacyRunIds={correction.legacyRunIds}
                 canCorrect={correction.canCorrect}
                 locked={correctionLocked}
                 focusKey={correction.focusKey}
@@ -526,7 +529,7 @@ function DossieContent({
               error={checklistError}
               denied={checklistDenied}
               loadedAt={correction.checklistLoadedAt}
-              canReopen={correction.canReopen}
+              canReopen={correction.canReopen} legacyRunIds={correction.legacyRunIds}
               locked={correctionLocked}
               focusRunId={correction.focusKey?.startsWith("checklist-") ? correction.focusKey.slice("checklist-".length) : null}
               onRetry={onReloadChecklist}
@@ -639,6 +642,12 @@ export function VehicleDossieModal({
     loadedAt: checklistLoadedAt,
     reload: reloadChecklist,
   } = useProcessChecklistRuns(processId, canRead);
+  // B-LEG-M02-15 (T-15cb-U3) — vistoria do sistema antigo não reabre. Enquanto a lista carrega, nenhuma é oferecida; se ela
+  // falha ou o perfil não a lê, o servidor continua recusando a reabertura.
+  const legacy = useLegacyInspections(processId, context, canReopenChecklist && canReadChecklist).state;
+  const legacyRunIds: ReadonlySet<string> = new Set(
+    legacy.status === "loading" ? checklistRuns.map((run) => run.id) : legacy.status === "ready" ? legacy.inspections.flatMap((item) => item.runId ?? []) : [],
+  );
 
   // B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (impound:read, a mesma guarda do dossiê) e os dois atos de
   // correção: reabrir o checklist do guincho (gestão) e corrigir a vistoria de recepção (quem vistoria).
@@ -820,6 +829,7 @@ export function VehicleDossieModal({
           versionsLoadedAt: versions.loadedAt,
           checklistLoadedAt,
           canReopen: canReopenChecklist,
+          legacyRunIds,
           canCorrect: canCorrectInspection,
           focusKey,
           notice,
@@ -837,7 +847,7 @@ export function VehicleDossieModal({
       />
 
       {dialog?.kind === "reopen" && canReopenChecklist ? (
-        <ChecklistReopenDialog key={[processId, dialog.runId ?? ""].join(":")} runs={checklistRuns} initialRunId={dialog.runId} onClose={() => setDialog(null)} onSubmit={submitReopen} />
+        <ChecklistReopenDialog key={[processId, dialog.runId ?? ""].join(":")} legacyRunIds={legacyRunIds} runs={checklistRuns} initialRunId={dialog.runId} onClose={() => setDialog(null)} onSubmit={submitReopen} />
       ) : null}
 
       {dialog?.kind === "correct" && canCorrectInspection && currentInspectionVersion ? (

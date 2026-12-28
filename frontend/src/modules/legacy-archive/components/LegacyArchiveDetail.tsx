@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 
 import { formatErpInstant, formatLegacyBusinessDate, legacyPeriodStateLabel, legacyRecordClassLabel, legacySourceLabel } from "../legacy-archive.labels";
-import type { LegacyArchiveRecord } from "../legacy-archive.types";
+import type { LegacyArchiveApiContext, LegacyArchiveRecord } from "../legacy-archive.types";
+import { hasMediaCounters, LegacyArchiveCounters } from "./LegacyArchiveCounters";
 import { LegacyPeopleDetail } from "./LegacyPeopleDetail";
 
 /** O valor que o servidor põe no lugar de toda credencial (`LEGACY_CREDENTIAL_REMOVED`); a tela nunca o mostra cru. */
@@ -32,7 +33,7 @@ function Field({ label, children }: { readonly label: string; readonly children:
 // B-LEG-M11-08b: a origem sai pelo rótulo da fonte ("Origem: <fonte> do sistema velho"), sem o nome cru da tabela nem a
 // versão do formato; usuário e perfil antigos abrem o detalhe próprio (`LegacyPeopleDetail`), sem nome cru de campo. Os
 // rótulos dos campos dos outros recortes ficam para `P-08B-ROTULOS-CAMPOS-OUTROS-RECORTES`.
-export function LegacyArchiveDetail({ record }: { readonly record: LegacyArchiveRecord }) {
+export function LegacyArchiveDetail({ record, context }: { readonly record: LegacyArchiveRecord; readonly context?: LegacyArchiveApiContext }) {
   if (record.sourceTable === "usuarios" || record.sourceTable === "perfil") return <LegacyPeopleDetail record={record} />;
   const entries = Object.entries(record.payload);
   return (
@@ -55,6 +56,7 @@ export function LegacyArchiveDetail({ record }: { readonly record: LegacyArchive
           </div>
         ))}
       </div>
+      {context && hasMediaCounters(record, context) ? <LegacyArchiveCounters record={record} context={context} /> : null}
       {entries.length > 12 ? <p className="pat-ab-detail-note">Mostrando os primeiros 12 campos. Abra o acervo verificado para o registro completo.</p> : null}
     </div>
   );

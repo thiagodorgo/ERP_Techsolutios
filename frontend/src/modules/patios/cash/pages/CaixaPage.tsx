@@ -246,6 +246,14 @@ export function CaixaContent(props: CaixaContentProps) {
   ];
   if (multiYard) tabs.push({ id: "patios", label: "Pátio por pátio" });
   const yardNames = useMemo(() => new Map((lines ?? []).map((item) => [item.yardId, item.yardName])), [lines]);
+  const yardsShown = activeTab === "patios";
+  const reviewShown = activeTab === "anteriores" && props.historyFilters.onlyToReview;
+  // Só com o resumo do servidor à vista e sem recusa: senão não há lista para onde levar.
+  const showReview = review && !props.history.forbidden ? () => {
+    // O número do bloco conta 30 dias: a lista abre no mesmo período.
+    props.onHistoryFilters(reviewShown ? { ...props.historyFilters, onlyToReview: false, offset: 0 } : { ...DEFAULT_CASH_HISTORY, onlyToReview: true });
+    if (!reviewShown) props.onTab("anteriores");
+  } : undefined;
 
   const actions = lines && lines.length > 0 && !forbidden ? (
     <>
@@ -293,7 +301,9 @@ export function CaixaContent(props: CaixaContentProps) {
           {!lines && !board.failed ? (
             <div className="cx-blocos" aria-busy="true">{[0, 1, 2, 3].map((item) => <div key={item} className="pat-kpi pat-skel"><Skeleton lines={3} /></div>)}</div>
           ) : (
-            <CaixaBlocos lines={lines} line={line} totals={totals} review={review} method={filters.method} now={now} boardAt={board.updatedAt} onOpenCash={openCash} onMethod={props.onMethod} />
+            <CaixaBlocos lines={lines} line={line} totals={totals} review={review} method={filters.method} now={now} boardAt={board.updatedAt} onOpenCash={openCash} onMethod={props.onMethod}
+              onShowYards={line === null && multiYard ? () => props.onTab(yardsShown ? "hoje" : "patios") : undefined} yardsShown={yardsShown}
+              onShowReview={showReview} reviewShown={reviewShown} />
           )}
           {props.history.failed && (activeTab !== "anteriores" || (review && !props.history.data)) ? (
             review ? (
