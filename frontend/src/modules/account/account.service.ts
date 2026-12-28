@@ -15,6 +15,9 @@ export type AccountData = {
 
 export type TextSize = "default" | "large";
 
+/** Altura das linhas das listas; `comfortable` é a de fábrica. */
+export type ListDensity = "comfortable" | "compact";
+
 export type SidebarStart = "open" | "collapsed";
 
 export type AccountPreferences = {
@@ -24,6 +27,7 @@ export type AccountPreferences = {
   readonly startPage?: string;
   readonly pageSize?: PageSize;
   readonly textSize?: TextSize;
+  readonly listDensity?: ListDensity;
 };
 
 export type PageSize = 20 | 50 | 100;
@@ -36,7 +40,25 @@ export type AccountPreferencesPatch = {
   readonly startPage?: string | null;
   readonly pageSize?: PageSize;
   readonly textSize?: TextSize | null;
+  readonly listDensity?: ListDensity | null;
 };
+
+/** O telefone vem do cadastro de profissional; quem não tem recebe `null`. */
+export async function getAccountPhone(context: AccountContext): Promise<{ readonly phone: string | null }> {
+  return { phone: (await apiData<{ phone?: string }>("/me/phone", context)).phone?.trim() || null };
+}
+
+/**
+ * Se a assinatura usada nos termos está cadastrada. Lê o próprio registro pela rota que a emissão de termos já usa e
+ * devolve SÓ a situação: nome, endereço e imagem do arquivo não saem daqui.
+ */
+export async function getOwnSignatureStatus(context: AccountContext, userId: string): Promise<{ readonly registered: boolean }> {
+  const { items } = await apiRequest<{ items: readonly { readonly documentType?: string | null }[] }>(
+    `/attachments?entityType=user_term_identity&entityId=${encodeURIComponent(userId)}`,
+    context,
+  );
+  return { registered: items.some((item) => item.documentType === "signature") };
+}
 
 /** A conta mudou nesta aba: a sidebar lê de novo (foto, apelido, menu ao entrar). */
 export const ACCOUNT_CHANGED_EVENT = "account:changed";

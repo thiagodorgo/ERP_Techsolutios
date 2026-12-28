@@ -1,20 +1,29 @@
 // B-CONFIGURACOES-USUARIO (F4) — "Meu perfil": foto, apelido e os dados que só quem administra usuários corrige.
 import { Camera, FileText, Trash2 } from "lucide-react";
-import { useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useRef, useState, type ChangeEvent } from "react";
 
 import { initialsOf } from "../../../components/patterns";
+import { usePermissions } from "../../../providers/PermissionProvider";
 import { ApiError } from "../../../services/api/client";
 import { PHOTO_MAX_SOURCE_BYTES, PHOTO_SOURCE_TYPES, photoErrorMessage } from "../account.labels";
-import { announceAccountChanged, removeAccountPhoto, uploadAccountPhoto, type AccountContext, type AccountData } from "../account.service";
+import { announceAccountChanged, getAccountPhone, getOwnSignatureStatus, removeAccountPhoto, uploadAccountPhoto, type AccountContext, type AccountData } from "../account.service";
+import { useBlock } from "../useBlock";
+import { BlockState } from "./BlockState";
 import { PhotoCropModal } from "./PhotoCropModal";
+
+/** A chave que o servidor pede para emitir termo e para ler a assinatura. */
+const ISSUE_TERM_PERMISSION = "release:process";
+const noPhone = async () => ({ phone: null });
+const noSignature = async () => null;
 
 export type ProfileSectionProps = {
   readonly account: AccountData;
   readonly photoUrl: string | null;
   readonly context: AccountContext;
   readonly roleLabel: string;
-  /** O console da plataforma não tem pátios. */
-  readonly showYards: boolean;
+  /** O console da plataforma não tem pátios, cadastro de profissional nem termo. */
+  readonly tenantScope: boolean;
+  readonly userId: string;
   readonly nickname: string;
   readonly nicknameError: string | null;
   readonly onNicknameChange: (value: string) => void;
@@ -27,12 +36,17 @@ export function yardsText(access: AccountData["access"]): string {
   return `${names.slice(0, -1).join(", ")} e ${names[names.length - 1]}`;
 }
 
-export function ProfileSection({ account, photoUrl, context, roleLabel, showYards, nickname, nicknameError, onNicknameChange }: ProfileSectionProps) {
+export function ProfileSection({ account, photoUrl, context, roleLabel, tenantScope, userId, nickname, nicknameError, onNicknameChange }: ProfileSectionProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [source, setSource] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const yards = yardsText(account.access);
+  const { permissions } = usePermissions();
+  const issuesTerms = tenantScope && permissions.includes(ISSUE_TERM_PERMISSION);
+  const phone = useBlock(context, tenantScope ? getAccountPhone : noPhone);
+  const loadSignature = useCallback((current: AccountContext) => getOwnSignatureStatus(current, userId), [userId]);
+  const signature = useBlock<{ readonly registered: boolean } | null>(context, issuesTerms ? loadSignature : noSignature);
 
   function closeCrop() {
     if (source) URL.revokeObjectURL(source);
@@ -126,13 +140,27 @@ export function ProfileSection({ account, photoUrl, context, roleLabel, showYard
           <dd>{account.email}</dd>
           <dt>Perfil</dt>
           <dd>{roleLabel}</dd>
-          {showYards && yards ? (
+          {phone.data?.phone ? (
+            <>
+              <dt>Telefone</dt>
+              <dd>{phone.data.phone}</dd>
+            </>
+          ) : null}
+          {tenantScope && yards ? (
             <>
               <dt>Pátios</dt>
               <dd>{yards}</dd>
             </>
           ) : null}
+          {issuesTerms && signature.data ? (
+            <>
+              <dt>Assinatura para documentos</dt>
+              <dd>{signature.data.registered ? "Cadastrada" : "Falta cadastrar. Peça a quem administra os usuários."}</dd>
+            </>
+          ) : null}
         </dl>
+        {phone.failure ? <BlockState block={phone} label="o seu telefone" /> : null}
+        {issuesTerms && (signature.failure || !signature.data) ? <BlockState block={signature} label="a situação da sua assinatura" /> : null}
         <p className="cfg__nota">
           <FileText size={16} aria-hidden="true" />
           <span>Recibos, documentos e auditoria usam sempre o seu nome verdadeiro.</span>

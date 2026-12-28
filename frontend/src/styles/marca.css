@@ -945,3 +945,9 @@
 .cfg-codigos { list-style: none; margin: 10px 0 14px; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .cfg-codigos li { padding: 8px 10px; border-radius: 8px; background: var(--ps-superficie-2); text-align: center; font-weight: 700; overflow-wrap: anywhere; }
 .cfg-marcar { display: flex; align-items: center; gap: 9px; font-weight: 700; }
+
+/* B-CONFIGURACOES-USUARIO (F6) — "Linhas compactas": as três tabelas do sistema, só dentro da moldura de quem escolheu. */
+.ps-palco[data-linhas="compact"] .pat-ab-row, .ps-palco[data-linhas="compact"] .pat-ab-row td { height: 32px; max-height: 32px; }
+.ps-palco[data-linhas="compact"] .pat-ab-row td { line-height: 32px; }
+.ps-palco[data-linhas="compact"] .pat-table__row { padding-block: 6px; }
+.ps-palco[data-linhas="compact"] .ui-table td { padding-block: 5px; }

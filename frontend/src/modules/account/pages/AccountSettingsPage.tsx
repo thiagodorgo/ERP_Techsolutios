@@ -20,7 +20,7 @@ import {
   type ThemeColor,
 } from "../../appearance/theme.storage";
 import { ACCOUNT_PAGE_TITLE, LOCAL_ONLY_SCHEME_NOTICE, SAVED_NOTICE } from "../account.labels";
-import { announceAccountChanged, patchAccountPreferences, saveColorScheme, type PageSize, type SidebarStart, type TextSize } from "../account.service";
+import { announceAccountChanged, patchAccountPreferences, saveColorScheme, type ListDensity, type PageSize, type SidebarStart, type TextSize } from "../account.service";
 import { AppearanceSection } from "../components/AppearanceSection";
 import { HelpSection } from "../components/HelpSection";
 import { ProfileSection } from "../components/ProfileSection";
@@ -62,6 +62,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
   // `""` é "a mais indicada para o meu perfil".
   const [pageDraft, setPageDraft] = useState<string | null>(null);
   const [textSizeDraft, setTextSizeDraft] = useState<TextSize | null>(null);
+  const [densityDraft, setDensityDraft] = useState<ListDensity | null>(null);
   const [sizeDraft, setSizeDraft] = useState<PageSize | null>(null);
   const [saving, setSaving] = useState(false);
   const [nicknameError, setNicknameError] = useState<string | null>(null);
@@ -75,6 +76,8 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
   const savedNickname = account?.nickname ?? "";
   const savedTextSize = preferences?.textSize ?? "default";
   const textSize = textSizeDraft ?? savedTextSize;
+  const savedDensity = preferences?.listDensity ?? "comfortable";
+  const listDensity = densityDraft ?? savedDensity;
   const savedStart = preferences?.sidebarStart ?? "open";
   const nickname = nicknameDraft ?? savedNickname;
   const scheme = schemeDraft ?? savedScheme;
@@ -85,7 +88,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
   const pageSize = sizeDraft ?? savedSize;
   const dirty =
     (section === "perfil" && nickname.trim() !== savedNickname) ||
-    (section === "aparencia" && (scheme !== savedScheme || sidebarStart !== savedStart || textSize !== savedTextSize)) ||
+    (section === "aparencia" && (scheme !== savedScheme || sidebarStart !== savedStart || textSize !== savedTextSize || listDensity !== savedDensity)) ||
     (section === "trabalho" && (startPage !== savedPage || pageSize !== savedSize));
   // O console da plataforma não tem listas com itens por página nem a tela inicial da organização.
   const sections = SECTIONS.filter(([key]) => scope !== "platform" || key !== "trabalho");
@@ -112,6 +115,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
     setSchemeDraft(null);
     setStartDraft(null);
     setTextSizeDraft(null);
+    setDensityDraft(null);
     setPageDraft(null);
     setSizeDraft(null);
     setNicknameError(null);
@@ -138,8 +142,13 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
           ...(pageSize !== savedSize ? { pageSize } : {}),
         });
       } else {
-        if (textSize !== savedTextSize) await patchAccountPreferences(context, { textSize: textSize === "default" ? null : textSize });
-        if (sidebarStart !== savedStart) await patchAccountPreferences(context, { sidebarStart });
+        // Num pedido só: ou tudo entra, ou nada. A cor vai à parte, porque pode ficar só neste navegador.
+        const patch = {
+          ...(textSize !== savedTextSize ? { textSize: textSize === "default" ? null : textSize } : {}),
+          ...(listDensity !== savedDensity ? { listDensity: listDensity === "comfortable" ? null : listDensity } : {}),
+          ...(sidebarStart !== savedStart ? { sidebarStart } : {}),
+        };
+        if (Object.keys(patch).length > 0) await patchAccountPreferences(context, patch);
         if (scheme !== savedScheme) {
           if ((await saveColorScheme(context, scheme)) === "local-only") message = LOCAL_ONLY_SCHEME_NOTICE;
           chooseThemeColor(userId, scheme);
@@ -152,6 +161,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
       setSchemeDraft(null);
       setStartDraft(null);
       setTextSizeDraft(null);
+      setDensityDraft(null);
       setPageDraft(null);
       setSizeDraft(null);
       setNotice(message);
@@ -222,7 +232,8 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
                   photoUrl={photoUrl}
                   context={context}
                   roleLabel={scope === "platform" ? "Admin Plataforma" : ROLE_SUBTITLE[roleKindFor(session?.user?.roles ?? [])]}
-                  showYards={scope !== "platform"}
+                  tenantScope={scope !== "platform"}
+                  userId={userId}
                   nickname={nickname}
                   nicknameError={nicknameError}
                   onNicknameChange={(value) => {
@@ -251,7 +262,15 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
               {section === "aparencia" ? (
                 <AppearanceSection
                   textSize={textSize}
-                  onTextSizeChange={(value) => { setNotice(null); setTextSizeDraft(value); }}
+                  onTextSizeChange={(value) => {
+                    setNotice(null);
+                    setTextSizeDraft(value);
+                  }}
+                  listDensity={listDensity}
+                  onListDensityChange={(value) => {
+                    setNotice(null);
+                    setDensityDraft(value);
+                  }}
                   scheme={scheme}
                   sidebarStart={sidebarStart}
                   onSchemeChange={previewScheme}

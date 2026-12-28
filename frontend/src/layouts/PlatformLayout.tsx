@@ -6,7 +6,7 @@ import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
 import { CommandPalette, useCommandPalette, type CommandDestination } from "../components/command-palette";
 import { RecordBoundary, Sidebar, activeSidebarPath, type SidebarGroup } from "../components/shell";
 import { PlatformGuard } from "../guards/PlatformGuard";
-import { ACCOUNT_PAGE_TITLE, PLATFORM_ACCOUNT_PATH, useAccountShell, TextSizeFrame } from "../modules/account";
+import { ACCOUNT_PAGE_TITLE, PLATFORM_ACCOUNT_PATH, TextSizeFrame, useAccountShell } from "../modules/account";
 import { AppearanceMenu } from "../modules/appearance";
 import { useAuth } from "../providers/AuthProvider";
 import { PlatformPermissionScope, usePermissions } from "../providers/PermissionProvider";
@@ -34,7 +34,7 @@ export function PlatformLayout() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
-  const { nickname, photoUrl, textSize } = useAccountShell(setCollapsed);
+  const { nickname, photoUrl, textSize, listDensity } = useAccountShell(setCollapsed);
   const PLATFORM_NAV = platformMenuGroups({ roles, permissions });
   const groups: readonly SidebarGroup[] = PLATFORM_NAV.map((group) => ({
     label: group.label,
@@ -48,7 +48,7 @@ export function PlatformLayout() {
 
   return (
     <PlatformGuard>
-      <TextSizeFrame textSize={textSize}>
+      <TextSizeFrame textSize={textSize} listDensity={listDensity}>
         <div className="ps-shell">
           {/* Sem sino na sidebar do console: ele não tem central de notificações. A busca abre a paleta com os destinos do console. */}
           <Sidebar
