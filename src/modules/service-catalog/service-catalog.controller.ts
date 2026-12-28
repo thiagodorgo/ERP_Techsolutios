@@ -28,7 +28,7 @@ export class ServiceCatalogController {
       item = await service.create(actor, request.body ?? {});
     } catch (error) {
       if (error instanceof ServiceCatalogError && error.details !== undefined) {
-        return this.custodyLinkErrorResult(error);
+        return this.errorResultWithDetails(error);
       }
       throw error;
     }
@@ -72,7 +72,7 @@ export class ServiceCatalogController {
       item = await service.update(actor, serviceId, body);
     } catch (error) {
       if (error instanceof ServiceCatalogError && error.details !== undefined) {
-        return this.custodyLinkErrorResult(error);
+        return this.errorResultWithDetails(error);
       }
       throw error;
     }
@@ -98,7 +98,7 @@ export class ServiceCatalogController {
     };
   }
 
-  private custodyLinkErrorResult(error: ServiceCatalogError) {
+  private errorResultWithDetails(error: ServiceCatalogError) {
     return {
       status: error.statusCode,
       body: {

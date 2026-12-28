@@ -131,7 +131,7 @@ if (!url) {
     } })).id;
     const table = await admin.priceTable.create({ data: { tenant_id: tenantId, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
     tariffId = (await admin.tariff.create({ data: {
-      tenant_id: tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diária", unit_price: "45.00",
+      tenant_id: tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diária", billing_mode: "DAILY", unit_price: "45.00",
       currency: "BRL", origin: "test", status: "active", is_active: true,
     } })).id;
     yardId = (await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio origem", address: "Endereço origem" } })).id;

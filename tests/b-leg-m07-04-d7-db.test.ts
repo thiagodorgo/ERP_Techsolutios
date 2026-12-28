@@ -192,7 +192,7 @@ async function seedDailyPricing(tenantId: string, profileId: string, unitPrice: 
   await admin.tariff.create({
     data: {
       tenant_id: tenantId, price_table_id: table.id, service_catalog_id: service.id,
-      name: "Diaria", unit_price: unitPrice, currency: "BRL", origin: "test", status: "active", is_active: true,
+      name: "Diaria", billing_mode: "DAILY", unit_price: unitPrice, currency: "BRL", origin: "test", status: "active", is_active: true,
     },
   });
 }
@@ -326,7 +326,7 @@ async function setupEntryCorrection(tenantId: string) {
     serviceCatalog.id, tenantId, profileId,
   );
   const priceTable = await admin.priceTable.create({ data: { tenant_id: tenantId, name: `Tabela ${randomUUID().slice(0, 6)}`, status: "published" } });
-  await admin.tariff.create({ data: { tenant_id: tenantId, price_table_id: priceTable.id, service_catalog_id: serviceCatalog.id, name: "Diaria", unit_price: "10.00", origin: "test" } });
+  await admin.tariff.create({ data: { tenant_id: tenantId, price_table_id: priceTable.id, service_catalog_id: serviceCatalog.id, name: "Diaria", billing_mode: "DAILY", unit_price: "10.00", origin: "test" } });
 
   const impound = new ImpoundService(new RlsPrismaImpoundRepository(runtime));
   const stubTariff = async (): Promise<any> => ({

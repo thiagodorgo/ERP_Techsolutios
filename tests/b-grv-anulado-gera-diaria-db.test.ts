@@ -92,7 +92,7 @@ if (!connectionString) {
     await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
     const service = await admin.serviceCatalog.create({ data: { tenant_id: tenantId, name: "Diária" } });
     const table = await admin.priceTable.create({ data: { tenant_id: tenantId, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
-    const tariff = await admin.tariff.create({ data: { tenant_id: tenantId, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", unit_price: "50.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+    const tariff = await admin.tariff.create({ data: { tenant_id: tenantId, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", billing_mode: "DAILY", unit_price: "50.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", daily_service_catalog_id: service.id } });
     const yard = await admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua Sintética, 1" } });
     store.saveTenant({ id: tenantId, name: slug, status: "active", modules: [], createdAt: new Date() });

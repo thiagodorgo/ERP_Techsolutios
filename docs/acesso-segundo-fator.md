@@ -1,0 +1,180 @@
+# Segundo fator de acesso
+
+O segundo fator é o código de 6 números que o aplicativo do celular mostra e que o sistema pede depois da senha.
+Serve qualquer aplicativo de códigos: Google Authenticator, Microsoft Authenticator, Authy e outros.
+
+Este documento descreve o que o código faz em 28/12/2026. As linhas citadas são dessa data.
+
+## Quem é obrigado
+
+É obrigado quem tem um dos perfis da lista fixa **ou** uma das permissões da lista fixa
+(`src/modules/auth/services/second-factor-policy.ts:4-11`). A permissão conta tanto pelo perfil quanto dada só àquela
+pessoa (`account-security.service.ts`, `resolveLoginSecondFactor`).
+
+- Perfis (linha 4): `platform_admin`, `super_admin`, `tenant_admin`, `manager`, `finance`.
+- Permissões (linhas 5 a 11): `users.manage`, `charging:settle`, `charging:reverse_settlement`, `commissions:approve`,
+  `financial_period:close`.
+
+O resultado, aplicando a regra ao catálogo de perfis (`src/modules/core-saas/permissions/catalog.ts`):
+
+| Perfil na tela | Obrigado? | Por quê |
+|---|---|---|
+| Admin Plataforma, Super Admin | Sim | perfil |
+| Administrador | Sim | perfil |
+| Gestor Operacional | Sim | perfil |
+| Financeiro · geral | Sim | perfil |
+| Liberação | Sim | recebe pagamento (`charging:settle`) |
+| Supervisor de pátio | Sim | recebe e estorna pagamento |
+| Gestor de unidade | Sim | administra usuários, recebe e estorna |
+| Gestor de unidade — autoridade | Sim | administra usuários |
+| Complemento Gestão de usuários | Sim | administra usuários |
+| Financeiro · pátio | Não | |
+| Operador Logístico, Operação de Campo, Técnico de Campo, Estoque | Não | |
+| Operador de pátio, Consulta, Consulta gerencial | Não | |
+| Auditor, Visualizador, Suporte e os demais complementos | Não | |
+
+Quem não é obrigado pode ativar por vontade própria em **Minhas configurações → Segurança**. Depois de ativado, o código
+passa a ser pedido em toda entrada, seja qual for o perfil (`second-factor-policy.ts:26`).
+
+O cadastro é **por organização**: quem trabalha em duas cadastra duas vezes e tem duas entradas no aplicativo.
+
+## Primeiro acesso, passo a passo
+
+1. Entre com o e-mail e a senha. Aparece a tela **Proteja sua conta**.
+2. No celular, abra o aplicativo de códigos, toque em **+** e leia o QR code da tela.
+   A entrada aparece no aplicativo como "ERP Techsolutions", com o seu e-mail.
+3. Digite na tela os 6 números que o aplicativo mostra e confirme.
+4. A tela mostra 10 códigos de recuperação. Copie ou baixe, guarde fora do celular, marque **Guardei meus códigos** e entre.
+
+Se não der para ler o QR code, use **Não consigo ler o QR**: a tela mostra a chave para copiar para o aplicativo.
+A chave tem 32 letras e números e vai **no aplicativo**. No campo da tela entram só os 6 números que o aplicativo mostra.
+
+A tela vale por **5 minutos**. Depois disso, entre de novo: o QR code será outro. Apague do aplicativo a entrada antiga,
+que não funciona mais.
+
+Quem troca de organização e ainda não tem cadastro na outra digita a senha antes de ver o QR code
+(`src/modules/auth/routes/auth.routes.ts:1060`).
+
+O cadastro só é feito pela web. No aplicativo de campo, quem precisa cadastrar recebe o aviso para usar o portal
+(`mobile/flutter_app/lib/features/auth/second_factor_screen.dart`).
+
+## Entradas seguintes
+
+1. Entre com o e-mail e a senha.
+2. Digite os 6 números do aplicativo. Vale também no aplicativo de campo.
+
+O código muda a cada 30 segundos. O sistema aceita o atual, o anterior e o seguinte. Na entrada, cada código serve uma vez
+só. A confirmação do cadastro não conta como uso: o código digitado nela ainda serve na entrada seguinte, enquanto valer.
+Não existe a opção "lembrar deste aparelho": toda entrada nova pede o código. Enquanto a sessão continua aberta, ele não é
+pedido de novo.
+
+## Códigos de recuperação
+
+- São 10, criados na confirmação do cadastro. Cada um vale uma vez.
+- Aparecem uma única vez: o sistema guarda só o resumo deles e não consegue mostrá-los de novo.
+- Para usar: na tela do código, escolha **Usar um código de recuperação**.
+- Quantos restam aparece em **Minhas configurações → Segurança**.
+- Não há como gerar outros mantendo o mesmo cadastro. O caminho é redefinir o segundo fator (abaixo).
+
+## Tentativas, bloqueios e prazos
+
+| O quê | Valor | Onde |
+|---|---|---|
+| Tela do código ou do cadastro | 5 minutos, um uso | `account-security.service.ts:37` |
+| Códigos errados na entrada | no 5º, bloqueio de 15 minutos | `anonymous-login.constants.ts:22-23` |
+| Pedidos por endereço de internet | 30, repostos a cada 5 minutos | `anonymous-login.constants.ts:35` |
+
+- O contador de erros só zera quando a pessoa acerta ou quando o segundo fator é redefinido. Passados os 15 minutos,
+  **um** erro novo já bloqueia por mais 15.
+- Código de recuperação errado conta igual.
+- No cadastro, código errado não bloqueia a pessoa. Valem o prazo da tela e o limite por endereço.
+- O limite por endereço é dividido entre a senha e o segundo fator e é contado por servidor.
+- Trocar ou recuperar a senha fecha a tela do código que estiver aberta. O cadastro do segundo fator continua valendo.
+
+## Celular perdido ou trocado
+
+**Ainda com o celular antigo e trocando de aparelho:** transfira as contas pelo próprio aplicativo de códigos, se ele
+tiver essa função. O sistema não tem tela para trocar de aparelho sozinho.
+
+**Sem o celular, com um código de recuperação:** entre com ele e peça a quem administra os usuários para redefinir o seu
+segundo fator. A redefinição encerra as suas sessões e o cadastro novo é feito na entrada seguinte.
+
+**Sem o celular e sem os códigos:** só com a redefinição por outra pessoa. "Esqueci minha senha" não ajuda: troca a senha e
+mantém o segundo fator.
+
+Ninguém redefine o próprio segundo fator (`identity-link.service.ts:1040`). O administrador que perde o celular precisa de
+outro administrador.
+
+## Como redefinir o de outra pessoa
+
+1. Confirme por outro meio que o pedido é mesmo da pessoa.
+2. Em **Usuários**, abra a pessoa em **Editar usuário** e use **Redefinir 2º fator**.
+3. Confirme. A tela mostra quantos cadastros foram anulados, quantas sessões foram encerradas e quantos pátios foram atingidos.
+4. Avise a pessoa para apagar a entrada antiga do aplicativo. Se for obrigada, ela cadastra de novo na próxima entrada.
+
+A permissão é `users.manage` (`auth.routes.ts:1317-1335`). Além dela:
+
+- o Administrador e a plataforma alcançam os usuários da organização; os outros, só quem está abaixo deles na hierarquia;
+- quem tem perfil de plataforma não é redefinido por aqui;
+- o gestor de um grupo de organizações só é redefinido pela plataforma;
+- a pessoa precisa estar ativa;
+- conta ligada a outra organização fora do grupo é recusada;
+- em organizações do mesmo grupo, a redefinição vale para todos os pátios da pessoa.
+
+A redefinição anula o cadastro, os códigos de recuperação e as telas abertas, encerra as sessões e fica registrada na
+auditoria (`user.second_factor_reset`).
+
+## O que o servidor guarda
+
+| Dado | Como fica no banco |
+|---|---|
+| Chave do aplicativo | cifrada (AES-256-GCM), em `mfa_enrollments` |
+| Códigos de recuperação | só o resumo SHA-256, em `mfa_recovery_codes` |
+| Passe da tela de 5 minutos | só o resumo SHA-256, em `mfa_login_challenges` |
+| Último código usado, erros e bloqueio | em `mfa_enrollments` |
+
+As tabelas são separadas por organização. A chave em claro sai do servidor uma única vez, na resposta do cadastro, com
+`Cache-Control: no-store`; cada cadastro novo gera outra chave. O QR code é desenhado no navegador: a chave não vai a outro
+serviço, ao endereço da página, a log nem ao armazenamento do navegador. Ela fica na memória da página enquanto a tela do
+cadastro vale e é descartada quando a tela vence, quando a pessoa volta e quando aparecem os códigos de recuperação.
+
+A chave aparece num endereço só: o link **Abrir neste celular** (`otpauth://`), oferecido no celular dentro de **Não consigo
+ler o QR**. Ele tem o mesmo conteúdo do QR code, é entregue ao aplicativo de códigos do próprio aparelho e não passa pela
+rede. Quem copia esse link copia a chave.
+
+A auditoria registra o cadastro (`auth.mfa.activated`), o pedido do segundo fator na entrada
+(`auth.login.second_factor_required`) e a redefinição, sem chave nem código.
+
+## Variáveis de ambiente
+
+- `JWT_SECRET`: dela sai a chave que cifra a chave do aplicativo. Em produção exige 32 caracteres ou mais.
+  **Trocar esse valor invalida os cadastros existentes**: os códigos do aplicativo param de funcionar e cada pessoa precisa
+  de redefinição. Os códigos de recuperação continuam servindo para entrar.
+- `CORE_SAAS_PERSISTENCE`: o segundo fator só é cobrado com `prisma`, valor obrigatório em produção.
+- `BILLING_WEBHOOK_TRUSTED_PROXY_HOPS`: diz quantos intermediários existem na frente do servidor. Errado, o limite por
+  endereço junta todo mundo num endereço só.
+
+## Solução de problemas
+
+| Sintoma | O que fazer |
+|---|---|
+| "O código não confere" no cadastro | Digite os 6 números do aplicativo, não a chave. Com mais de uma entrada, use a mais nova. |
+| O código nunca confere | Ligue a hora automática no celular: mais de 30 segundos de diferença já pode recusar. |
+| O mesmo código foi recusado na segunda entrada | Na entrada, cada um serve uma vez. Espere o próximo. |
+| "O tempo acabou" | Apague a entrada nova do aplicativo e entre de novo. |
+| "Muitas tentativas. Tente de novo em 15 minutos." | Espere os 15 minutos e confira a hora do celular antes: um erro novo bloqueia outra vez. |
+| "Muitas tentativas. Aguarde alguns minutos…" | É o limite por endereço, dividido por quem usa a mesma internet. Espere 5 minutos. |
+| Ninguém consegue confirmar o código | Veja se `JWT_SECRET` mudou e se o banco responde. |
+| O botão Redefinir 2º fator não aparece | Ele só aparece para quem vê a empresa inteira. Peça ao Administrador. |
+| O aplicativo de campo manda usar o portal | Faça o cadastro pela web e entre de novo no aplicativo. |
+
+## Para quem desenvolve
+
+- Tela: `frontend/src/pages/login/SecondFactorEnrollmentStep.tsx` (cadastro) e `SecondFactorStep.tsx` (entrada).
+- QR code: `frontend/src/components/QrCode.tsx`, o componente único do sistema.
+- Rotas em `/api/v1/auth`: `mfa/challenge/enroll`, `mfa/challenge/confirm`, `mfa/verify`, `mfa/enroll` e `mfa/confirm`, com
+  contrato em `API_CONTRACTS.md`.
+- Redefinição: `users/:userId/reset-second-factor`, também em `/api/v1/auth`. Ainda não tem contrato próprio em
+  `API_CONTRACTS.md`, que só a cita na linha de `reset-password`, pela mesma regra de hierarquia. Até lá, vale o código:
+  `auth.routes.ts:1317` e `resetSecondFactorByAdmin` em `identity-link.service.ts`.
+- Regras: `second-factor-policy.ts`, `account-security.service.ts` e `account-security.crypto.ts`, em `src/modules/auth/services/`.

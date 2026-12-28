@@ -1,3 +1,4 @@
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 
 export type ServiceCatalogActorContext = {
@@ -86,7 +87,17 @@ export type UpdateServiceCatalogInput = Partial<
   readonly serviceId: string;
   // null = limpar a ligação ("Não abre custódia"); undefined = deixar como está; string = ligar ao perfil.
   readonly custodyProfileId?: string | null;
+  readonly dailyProfileReach?: EffectiveUserAccessScope;
 };
+
+type DailyProfileSummary = { readonly name: string; readonly active: boolean };
+export type ProfileUsingDailyService = DailyProfileSummary & {
+  readonly appliesToAllYards: boolean;
+  readonly yardIds: readonly string[];
+};
+
+type ServiceCatalogErrorDetails = { readonly existingServiceName?: string }
+  | { readonly profiles: readonly DailyProfileSummary[]; readonly otherProfiles?: true };
 
 export class ServiceCatalogError extends Error {
   constructor(
@@ -94,9 +105,7 @@ export class ServiceCatalogError extends Error {
     readonly code: string,
     readonly reason: string,
     message: string,
-    // Fechado: só o NOME do serviço que já detém a ligação (cadastro da própria organização) — nunca
-    // id estranho, tenant ou outro texto livre. Espelha o padrão `details` de ImpoundError.
-    readonly details?: { readonly existingServiceName?: string },
+    readonly details?: ServiceCatalogErrorDetails,
   ) {
     super(message);
     this.name = "ServiceCatalogError";

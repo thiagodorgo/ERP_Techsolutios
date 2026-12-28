@@ -1,4 +1,4 @@
-import { localDateStr } from "../src/modules/charging/charge.accrual.js";
+import { auctionSaleFixture } from "./helpers/auction-sale-calendar-fixture.js";
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -75,12 +75,11 @@ if (!connectionString) {
     const service = await admin.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Diária ${randomUUID().slice(0, 6)}` } });
     await admin.$executeRawUnsafe("UPDATE jurisdiction_profiles SET daily_service_catalog_id = $1::uuid WHERE tenant_id = $2::uuid AND id = $3::uuid", service.id, tenant.id, ids.profileId);
     const table = await admin.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela ${randomUUID().slice(0, 6)}`, currency: "BRL", status: "published", is_active: true } });
-    await admin.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+    await admin.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", billing_mode: "DAILY", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
     return { tenantId: tenant.id, ...ids };
   }
 
-  async function seedProcess(t: TenantCtx, enteredDaysAgo: number, status: "ACTIVE_CUSTODY" | "AUCTION_ELIGIBLE" = "ACTIVE_CUSTODY"): Promise<Ctx> {
-    const enteredAt = ago(enteredDaysAgo);
+  async function seedProcess(t: TenantCtx, enteredDaysAgo: number, status: "ACTIVE_CUSTODY" | "AUCTION_ELIGIBLE" = "ACTIVE_CUSTODY", enteredAt = ago(enteredDaysAgo)): Promise<Ctx> {
     const processId = await withTenantRls(admin, t.tenantId, async (tx) => {
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
@@ -244,8 +243,9 @@ if (!connectionString) {
   });
 
   test("T-02 · P-LEILAO-VENDA-DIVIDA-ZERO: arremate grava a dívida real (guia com diárias), não 0,00", async () => {
+    const { enteredAt, auctionOn, asOf } = auctionSaleFixture(90);
     const t = await seedTenant("t02");
-    const ctx = await seedProcess(t, 90, "AUCTION_ELIGIBLE");
+    const ctx = await seedProcess(t, 90, "AUCTION_ELIGIBLE", enteredAt);
 
     const auction = await createDefaultAuctionService();
     const edict = (round = 1) => ({
@@ -260,10 +260,10 @@ if (!connectionString) {
     // Leia antes do congelamento para obter uma referência independente.
     const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
     const charge = await createDefaultChargeService();
-    const guia = await charge.getStatement(actor(ctx), ctx.processId, new Date());
+    const guia = await charge.getStatement(actor(ctx), ctx.processId, asOf);
     assert.ok(Number(guia.balance) > 0, "guia deve ter dívida positiva");
     await auction.recordSale(actor(ctx), ctx.processId, {
-      auction_on: localDateStr(new Date(), "America/Sao_Paulo"),
+      auction_on: auctionOn,
       round_number: 1, winner_ref: "Arrematante", sold_amount: "8000.00", sale_note_reference: "NF-A",
     });
 

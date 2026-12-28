@@ -37,12 +37,100 @@ export type CreationRequirementError = {
   readonly model: string;
 };
 
+// Os DTOs importados pelos testes web também carregam este módulo. Use só APIs nativas aqui.
+function objectValue(value: unknown, path: string): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${path}: esperado objeto`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function stringValue(value: unknown, path: string): string {
+  if (typeof value !== "string") throw new Error(`${path}: esperado texto`);
+  return value;
+}
+
+function nullableString(value: unknown, path: string): string | null {
+  return value === null ? null : stringValue(value, path);
+}
+
+function trimmedString(value: unknown, path: string): string {
+  const text = stringValue(value, path).trim();
+  if (text === "") throw new Error(`${path}: esperado texto não vazio`);
+  return text;
+}
+
+function stringList(value: unknown, path: string): string[] {
+  if (!Array.isArray(value)) throw new Error(`${path}: esperada lista`);
+  return value.map((item, index) => trimmedString(item, `${path}[${index}]`));
+}
+
+function parseRecord<T>(value: unknown, path: string, parseValue: (item: unknown, itemPath: string) => T): Record<string, T> {
+  const entries = Object.entries(objectValue(value, path))
+    .map(([key, item]) => [key, parseValue(item, `${path}.${key}`)] as const);
+  return Object.fromEntries(entries.filter(([key]) => key !== "__proto__"));
+}
+
+function parseEntry(value: unknown, path: string): CreationRequirementEntry {
+  const row = objectValue(value, path);
+  const { classe, conferidoEm, falta, naoCobrados, motivo, ...fields } = row;
+  if (classe !== "CADASTRO" && classe !== "FILHO" && classe !== "INTERNO") {
+    throw new Error(`${path}.classe: esperada CADASTRO, FILHO ou INTERNO`);
+  }
+  const source = conferidoEm === null ? null : objectValue(conferidoEm, `${path}.conferidoEm`);
+  const pending = falta == null ? null : objectValue(falta, `${path}.falta`);
+  return {
+    ...fields,
+    classe,
+    exige: stringList(row.exige, `${path}.exige`),
+    conferidoEm: source === null ? null : {
+      arquivo: stringValue(source.arquivo, `${path}.conferidoEm.arquivo`),
+      funcao: stringValue(source.funcao, `${path}.conferidoEm.funcao`),
+    },
+    tela: nullableString(row.tela, `${path}.tela`),
+    teste: nullableString(row.teste, `${path}.teste`),
+    rotas: stringList(row.rotas, `${path}.rotas`),
+    falta: pending === null ? null : {
+      bloco: stringValue(pending.bloco, `${path}.falta.bloco`),
+      nota: stringValue(pending.nota, `${path}.falta.nota`),
+    },
+    ...(naoCobrados === undefined ? {} : { naoCobrados: stringList(naoCobrados, `${path}.naoCobrados`) }),
+    ...(motivo === undefined ? {} : { motivo: nullableString(motivo, `${path}.motivo`) }),
+  };
+}
+
+export function parseCreationRequirements(json: string): CreationRequirementsRegistry {
+  try {
+    const data = objectValue(JSON.parse(json), "registro");
+    if (data.schemaVersion !== 1) throw new Error("schemaVersion: esperado 1");
+    const rotulos = parseRecord(data.rotulos, "rotulos", trimmedString);
+    const cadastros = parseRecord(data.cadastros, "cadastros", parseEntry);
+    if (Object.keys(cadastros).length === 0) throw new Error("cadastros: esperado pelo menos um cadastro");
+    const internos = parseRecord(data.internos, "internos", parseEntry);
+    const semCriterio = stringList(data.semCriterio, "semCriterio");
+    for (const [model, row] of Object.entries(cadastros)) {
+      for (const field of row.exige) {
+        if (!Object.hasOwn(rotulos, field)) throw new Error(model + ": campo sem rótulo " + field);
+      }
+    }
+    return { schemaVersion: data.schemaVersion, rotulos, cadastros, internos, semCriterio };
+  } catch (error) {
+    throw new Error("config/requisitos-de-criacao.json inválido: " + String(error), { cause: error });
+  }
+}
+
 let cache: CreationRequirementsRegistry | null = null;
 
 export function readCreationRequirements(): CreationRequirementsRegistry {
   if (cache === null) {
     const caminho = fileURLToPath(new URL("../../../config/requisitos-de-criacao.json", import.meta.url));
-    cache = JSON.parse(readFileSync(caminho, "utf8")) as CreationRequirementsRegistry;
+    let json: string;
+    try {
+      json = readFileSync(caminho, "utf8");
+    } catch (error) {
+      throw new Error("Falha ao ler " + caminho + ": " + String(error), { cause: error });
+    }
+    cache = parseCreationRequirements(json);
   }
   return cache;
 }

@@ -94,7 +94,7 @@ async function seedEligible() {
   const dailyServiceCatalogId = randomUUID();
   getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, opened.profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId });
   const priceTable = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: "Tabela teste", currency: "BRL", version: 1, status: "published" });
-  await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: priceTable.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária", unitPrice: 40, currency: "BRL", origin: "test", status: "active" });
+  await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: priceTable.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice: 40, currency: "BRL", origin: "test", status: "active" });
   const base = { tenantId, processId: opened.id, actorId: undefined };
   return { tenantId, processId: opened.id, impound, auction, base };
 }

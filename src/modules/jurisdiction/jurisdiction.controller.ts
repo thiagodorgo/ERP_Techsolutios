@@ -8,6 +8,7 @@ import {
   toJurisdictionProfileDto,
   toJurisdictionProfileListDto,
 } from "./jurisdiction.dto.js";
+import type { JurisdictionActorContext } from "./jurisdiction.types.js";
 import type { JurisdictionService } from "./jurisdiction.service.js";
 
 export type JurisdictionServiceResolver = () => Promise<JurisdictionService>;
@@ -17,7 +18,7 @@ export class JurisdictionController {
 
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const result = await service.list(actor, request.query as Record<string, unknown>);
+    const result = await service.list(actor, request.query as Record<string, unknown>, canEditDailyProfiles(actor));
     return { body: toJurisdictionProfileListDto(result) };
   }
 
@@ -38,7 +39,7 @@ export class JurisdictionController {
 
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const profile = await service.get(actor, readRouteParam(request.params.profileId));
+    const profile = await service.get(actor, readRouteParam(request.params.profileId), canEditDailyProfiles(actor));
     return { data: toJurisdictionProfileDto(profile) };
   }
 
@@ -60,12 +61,20 @@ export class JurisdictionController {
 
   // GET /jurisdiction-defaults?scope= — read-only, sem escrita/auditoria. Devolve os defaults federais da natureza.
   async defaults(request: Request) {
-    const [service] = await this.resolveServiceWithActor(request);
+    const [service, actor] = await this.resolveServiceWithActor(request);
     const { scope, defaults } = service.defaults(request.query as Record<string, unknown>);
-    return { data: toJurisdictionDefaultsDto(scope, defaults) };
+    const options = canEditDailyProfiles(actor) ? await service.dailyOptions(actor, scope) : {};
+    return { data: { ...toJurisdictionDefaultsDto(scope, defaults), ...options } };
   }
 
   private async resolveServiceWithActor(request: Request) {
     return [await this.resolveService(), requireTenantContext(request)] as const;
   }
+}
+
+function canEditDailyProfiles(actor: JurisdictionActorContext): boolean {
+  const canCreate = actor.permissions.includes("jurisdiction:create");
+  const canUpdate = actor.permissions.includes("jurisdiction:update");
+  const canEditProfiles = canCreate || canUpdate;
+  return canEditProfiles;
 }

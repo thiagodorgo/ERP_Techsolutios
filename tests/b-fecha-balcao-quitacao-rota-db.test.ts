@@ -174,7 +174,7 @@ if (!connectionString) {
     const process = await seedProcess(a, { dailies: 3 });
     const expected = {
       kind: "payment", amount: "300.00", currency: "BRL", chargeCount: 3, reversedDailyCount: 1,
-      account: { id: a.accountId, name: "Conta do pátio" }, accountProblem: null, earliestPaidOn: process.frozenDay, cashSessionOpen: false,
+      account: { id: a.accountId, name: "Conta do pátio" }, accountProblem: null, earliestPaidOn: process.frozenDay, cashSessionOpen: false, dailyPending: null,
     };
     for (const role of ALLOWED) {
       const day = await today();

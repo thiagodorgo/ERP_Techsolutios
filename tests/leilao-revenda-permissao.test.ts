@@ -84,7 +84,7 @@ async function seedResale(): Promise<Resale> {
   }
   const dailyServiceCatalogId = randomUUID();
   const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: "Tabela revenda", currency: "BRL", version: 1, status: "published" });
-  await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: table.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária", unitPrice: 40, currency: "BRL", origin: "test", status: "active" });
+  await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: table.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice: 40, currency: "BRL", origin: "test", status: "active" });
   getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId });
   getMemoryReleaseRepositoryForTests().setProfileRequirementsForTests(tenantId, profileId, []);
   auction.setAuctionProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });

@@ -1,3 +1,4 @@
+import type { DailyCoverageGap } from "../tariffs/daily-coverage.types.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 
 export type JurisdictionActorContext = {
@@ -31,6 +32,9 @@ export type JurisdictionProfile = {
   readonly appliesToAllYards: boolean;
   readonly yardIds: readonly string[];
   readonly id: string;
+  readonly dailyServiceCatalogId?: string;
+  readonly dailyServiceName?: string;
+  readonly dailyCoverageGaps?: readonly DailyCoverageGap[];
   readonly tenantId: string;
   readonly name: string;
   readonly scope: ProfileScope;

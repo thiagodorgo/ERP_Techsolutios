@@ -503,7 +503,7 @@ test("previa: o valor mostrado e o valor aceito", async (t) => {
     assert.deepEqual(await w.preview(), {
       kind: "payment", amount: "300.00", currency: "BRL", chargeCount: 3, reversedDailyCount: 0,
       account: { id: w.accountId, name: "Conta do pátio" }, accountProblem: null,
-      today: "2026-12-22", earliestPaidOn: "2026-12-22", cashSessionOpen: null,
+      today: "2026-12-22", earliestPaidOn: "2026-12-22", cashSessionOpen: null, dailyPending: null,
     });
     assert.equal(receiptOf(await w.pay("300.00")).amount, "300.00");
     const done = await w.preview();
@@ -591,7 +591,7 @@ async function live(ago: number, input: OpenInput = {}): Promise<World> {
   const w = await open(new Date(Date.now() - ago), input, createMemoryChargeService());
   const table = await getMemoryPriceTableRepositoryForTests().create({ tenantId: w.tenantId, name: "Tabela", currency: "BRL", version: 1, status: "published" });
   await getMemoryTariffRepositoryForTests().create({
-    tenantId: w.tenantId, priceTableId: table.id, serviceCatalogId: w.catalogId, name: "Diária", unitPrice: 50, currency: "BRL", origin: "test", status: "active",
+    tenantId: w.tenantId, priceTableId: table.id, serviceCatalogId: w.catalogId, name: "Diária", billingMode: "DAILY", unitPrice: 50, currency: "BRL", origin: "test", status: "active",
   });
   assert.equal((await w.sweep(new Date())).errors, 0);
   return w;

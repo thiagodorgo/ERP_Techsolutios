@@ -7,6 +7,9 @@ import type { DenseColumn } from "../../../../components/dense-list";
 import { DetailProp } from "../../../../components/patterns";
 import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { DailyServiceNotices } from "../../../patios/profiles/components/DailyServiceNotices";
+import { ASK_REGISTRY_KEEPER, DAILY_FILTER_LABELS, describeCoverageGaps, matchesDailyFilter, type DailyFilter } from "../../../patios/profiles/daily-service";
+import { useDailyRegistryLinks } from "../../../patios/profiles/useDailyRegistryLinks";
 import { getDailyModelLabel, getScopeLabel, getYardApplicationLabel } from "../../../patios/profiles/profiles.adapter";
 import type { ProfileDetail, ProfileItem } from "../../../patios/profiles/profiles.types";
 import { formatDay } from "../authority-units.adapter";
@@ -35,6 +38,7 @@ const CARDS: readonly ListCard[] = [
 function filters(key: string): ListFilter<ProfileItem> {
   if (key.startsWith("scope:")) return { label: getScopeLabel(key.slice(6)), test: (item) => item.scope === key.slice(6) };
   if (key.startsWith("model:")) return { label: `Diária: ${getDailyModelLabel(key.slice(6))}`, test: (item) => item.dailyModel === key.slice(6) };
+  if (key.startsWith("daily:")) return { label: DAILY_FILTER_LABELS[key.slice(6) as DailyFilter], test: (item) => matchesDailyFilter(item, key.slice(6) as DailyFilter) };
   if (key === "active") return { label: "Ativas", test: (item) => item.active };
   if (key === "inactive") return { label: "Inativas", test: (item) => !item.active };
   const all = key === "all-yards";
@@ -44,6 +48,7 @@ function filters(key: string): ListFilter<ProfileItem> {
 export function JurisdictionsView({ context, yardNames, canReadYards, canCreate, canUpdate }: { readonly context: RegistryApiContext; readonly yardNames: ReadonlyMap<string, string>; readonly canReadYards: boolean; readonly canCreate: boolean; readonly canUpdate: boolean }) {
   const source = useRegistryList<ProfileItem>(listJurisdictions, context);
   useAutoRefresh(source.refresh);
+  const links = useDailyRegistryLinks();
   const rows = source.items ?? [];
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ readonly profile: ProfileDetail | null } | null>(null);
@@ -82,6 +87,7 @@ export function JurisdictionsView({ context, yardNames, canReadYards, canCreate,
         title="Jurisdições cadastradas"
         empty={{ title: "Nenhuma jurisdição cadastrada", detail: canCreate ? "Cadastre a primeira com a natureza, os pátios em que vale e os prazos." : "Quem administra a organização cadastra as jurisdições." }}
         action={canCreate ? <button type="button" className="pat-btn pat-btn--primary" onClick={() => setEditing({ profile: null })}><Plus size={15} aria-hidden /> Nova jurisdição</button> : null}
+        notice={({ rows: all, pressed, toggle }) => <DailyServiceNotices profiles={all} pressed={pressed("daily:") as DailyFilter | null} onToggle={(key) => toggle(`daily:${key}`)} canComplete={canUpdate} links={links} />}
         expandedId={expandedId}
         onExpand={setExpandedId}
         charts={({ rows: all, pressed, toggle }) => [
@@ -90,7 +96,7 @@ export function JurisdictionsView({ context, yardNames, canReadYards, canCreate,
         ]}
         renderDetail={(item) => <JurisdictionDetail key={item.id} revision={revision} context={context} item={item} yards={yardsOf(item)} onEdit={canUpdate ? (profile) => setEditing({ profile }) : undefined} onToggle={() => setChanging(item)} />}
       />
-      {editing && !source.denied ? <JurisdictionFormModal key={editing.profile?.id ?? "new"} context={context} profile={editing.profile} knownIds={rows.map((item) => item.id)} canReadYards={canReadYards} yardNames={yardNames} onClose={() => setEditing(null)} onConflict={() => void source.refresh()} onSaved={saved} /> : null}
+      {editing && !source.denied ? <JurisdictionFormModal key={editing.profile?.id ?? "new"} context={context} profile={editing.profile} knownIds={rows.map((item) => item.id)} canReadYards={canReadYards} yardNames={yardNames} links={links} onClose={() => setEditing(null)} onConflict={() => void source.refresh()} onSaved={saved} /> : null}
       {changing && !source.denied ? (
         <ConfirmStatusModal
           key={changing.id}
@@ -132,6 +138,8 @@ function JurisdictionDetail({ revision, context, item, yards, onEdit, onToggle }
           <DetailProp label="Situação"><RegistryStatus active={profile.active} /></DetailProp>
           <DetailProp label="Diária">{profile.dailyModelLabel}{profile.dailyDateMidnightRule ? ", com virada da meia-noite" : profile.dailyDateOvernightRule ? ", com pernoite" : ""}</DetailProp>
           <DetailProp label="Teto">{profile.dailyCapLabel}</DetailProp>
+          <DetailProp label="Serviço de diária">{profile.dailyServiceMissing ? `Falta escolher: as diárias não são lançadas e nenhum carro sai.${onEdit ? "" : ` ${ASK_REGISTRY_KEEPER}`}` : profile.dailyServiceName ?? "—"}</DetailProp>
+          {profile.dailyCoverageGaps.length && !profile.dailyServiceMissing ? <DetailProp label="Sem preço de diária">{describeCoverageGaps(profile.dailyCoverageGaps)}</DetailProp> : null}
           <DetailProp label="Cadastrada em">{formatDay(profile.createdAt)}</DetailProp>
         </div>
         <div className="pat-ab-detail-col">
@@ -141,7 +149,7 @@ function JurisdictionDetail({ revision, context, item, yards, onEdit, onToggle }
           {profile.notes ? <DetailProp label="Observações">{profile.notes}</DetailProp> : null}
         </div>
       </div>
-      {onEdit ? <RegistryActions name={profile.name} active={profile.active} onEdit={() => onEdit(profile)} onToggle={onToggle} /> : null}
+      {onEdit ? <RegistryActions name={profile.name} active={profile.active} onEdit={() => onEdit(profile)} onToggle={onToggle}>{profile.dailyServiceMissing ? <Button type="button" size="sm" aria-label={`Completar ${profile.name}`} onClick={() => onEdit(profile)}>Completar</Button> : null}</RegistryActions> : null}
     </div>
   );
 }
