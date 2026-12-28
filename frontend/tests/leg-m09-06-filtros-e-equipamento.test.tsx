@@ -169,6 +169,34 @@ test("M09-06 Processos: a UOP do endereço volta ligada", async () => {
   } finally { await page.unmount(); }
 });
 
+test("M09-06 Processos: Imprimir ou exportar leva os filtros da lista para Entradas e saídas, só com a permissão", async () => {
+  const path = `/?patio=${YARD}&setor=${SECTOR}&uop=${UOP}&situacao=ACTIVE_CUSTODY&periodo_de=2026-12-01&periodo_ate=2026-12-10`;
+  const denied = await mount(ProcessosPage, { permissions: ["impound:read", "yard:read"], path });
+  try { assert.doesNotMatch(denied.content(), /Imprimir ou exportar/); } finally { await denied.unmount(); }
+  const page = await mount(ProcessosPage, { permissions: ["impound:read", "yard:read", "reports:read", "screen:reports.processMovements"], path });
+  let target = "";
+  try {
+    target = page.all("a").find((el) => text(el).trim() === "Imprimir ou exportar")?.getAttribute("href") ?? "";
+    assert.match(target, /^\/relatorios\/entradas-saidas\?/);
+  } finally { await page.unmount(); }
+  const report = await mount(ProcessMovementsPage, { permissions: ["reports:read"], path: target });
+  try {
+    const query = report.last("/reports/process-movements");
+    assert.deepEqual(["yard_id", "branch_id", "uop_id", "status", "from", "to"].map((key) => query.get(key)), [YARD, null, UOP, "ACTIVE_CUSTODY", "2026-12-01", "2026-12-10"]);
+  } finally { await report.unmount(); }
+});
+
+test("M09-06 Guincheiros: mudar só o nome não reenvia o equipamento", async () => {
+  const page = await mount(GuincheirosPage, { permissions: TOW });
+  try {
+    await page.openRow("Ana Guincheira");
+    await page.click("Editar");
+    await page.fire(page.all("input").find((el) => el.getAttribute("id") === "guincheiro-full-name"), "onChange", { target: { value: "Ana Nova" } });
+    await page.submit();
+    assert.deepEqual(page.calls.find((call) => call.method === "PATCH")?.body, { fullName: "Ana Nova" });
+  } finally { await page.unmount(); }
+});
+
 const TOW = ["tow_drivers:read", "tow_drivers:create", "tow_drivers:update", "suppliers:read", "yard:read", "provider_vehicles:read"];
 
 test("M09-06 Guincheiros: o detalhe mostra o equipamento usual e a conta de acesso", async () => {
@@ -203,6 +231,7 @@ test("M09-06 Guincheiros: trocar o fornecedor solta o equipamento e a tela avisa
     await page.click("Editar");
     await page.choose("Fornecedor *", "sup-2");
     assert.equal(propsOf(page.select("Equipamento usual") as MiniDomElement).value, "");
+    assert.equal(page.options("Equipamento usual")[0], "Escolha o equipamento");
     assert.match(page.content(), /O equipamento gravado é de outro fornecedor/);
     await page.choose("Equipamento usual", "veh-2");
     assert.doesNotMatch(page.content(), /O equipamento gravado é de outro fornecedor/);

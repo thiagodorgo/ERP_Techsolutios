@@ -1,7 +1,7 @@
 import { ArrowDownToLine, CalendarDays, CarFront, Filter, LogIn, LogOut, Printer, Warehouse } from "lucide-react";
 import React from "react";
 import { useCallback, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import type { DenseColumn } from "../../../components/dense-list";
 import { ColumnSelector, DenseTable } from "../../../components/dense-list";
@@ -12,7 +12,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { STATUS_OPTIONS } from "../../patios/processes/processes.adapter";
 import { formatDate, formatDay, ProcessReportPrintPortal } from "../components/ProcessReportPrint";
-import { canExportProcessReport, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
+import { canExportProcessReport, movementFiltersFromSearch, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
 import type { PeriodPreset, ProcessGroup, ProcessMovementsReport, ProcessReportRow, ProcessReportStatus, ReportActionState, ReportPeriod, ReportPlace, ReportScopeOption, ReportScopes } from "../process-reports.types";
 import { useProcessMovements, useReportFileActions, useReportScopes } from "../useProcessReport";
 
@@ -45,11 +45,14 @@ export function ProcessMovementsPage() {
 
 function ProcessMovements() {
   const { permissions } = usePermissions();
+  // O atalho de Processos traz os filtros da lista no endereço; valem só para abrir a tela.
+  const [searchParams] = useSearchParams();
+  const [initial] = useState(() => movementFiltersFromSearch(searchParams));
   const [plate, setPlate] = useState("");
   const [group, setGroup] = useState<ProcessGroup | null>(null);
-  const [vehicleTypeId, setVehicleTypeId] = useState<string | null>(null);
-  const [period, setPeriod] = useState<ReportPeriod>(() => initialPeriod("auto"));
-  const [place, setPlace] = useState<ReportPlace>(NO_PLACE);
+  const [vehicleTypeId, setVehicleTypeId] = useState<string | null>(initial.vehicleTypeId);
+  const [period, setPeriod] = useState<ReportPeriod>(() => initial.range ? { ...initialPeriod("auto"), preset: "custom", ...initial.range } : initialPeriod("auto"));
+  const [place, setPlace] = useState<ReportPlace>(initial.place);
   const scopeOptions = useReportScopes(permissions.includes("reports:read"));
   const scopes = scopeOptions.scopes ?? NO_SCOPES;
   const [filtersOpen, setFiltersOpen] = useState(false);

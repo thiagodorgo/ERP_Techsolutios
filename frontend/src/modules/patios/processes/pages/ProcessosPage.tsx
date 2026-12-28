@@ -1,4 +1,4 @@
-import { AlertTriangle, Landmark, PackageCheck, Plus, Truck, UserRoundX, X } from "lucide-react";
+import { AlertTriangle, Landmark, PackageCheck, Plus, Printer, Truck, UserRoundX, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -17,7 +17,7 @@ import type { DenseColumn, DenseListSort } from "../../../../components/dense-li
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, Input, SearchBar, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
-import { canAccessExitQueue } from "../../../../layouts/appSidebarNav";
+import { canAccessExitQueue, canAccessProcessReport } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
@@ -463,6 +463,11 @@ export function ProcessosPage() {
   const headerActions = (
     <>
       <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />
+      {canAccessProcessReport(permissions, "movements") ? (
+        <Link className="pat-btn" to={`/relatorios/entradas-saidas${listQuery ? `?${listQuery}` : ""}`} title="Abre Entradas e saídas com o pátio, o setor, a UOP, o tipo, a situação e o período desta lista. Sem período, mostra os últimos 30 dias.">
+          <Printer size={16} aria-hidden /> Imprimir ou exportar
+        </Link>
+      ) : null}
       {canPreentry ? (
         <Button type="button" variant="secondary" onClick={() => setPreentryOpen(true)}>
           <Truck size={16} aria-hidden /> Pré-entrada

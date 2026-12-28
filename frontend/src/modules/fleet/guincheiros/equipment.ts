@@ -19,9 +19,10 @@ export function equipmentLabel(vehicle: Pick<ReboqueItem, "plate" | "kind" | "is
 /** O que o detalhe diz sobre o equipamento, inclusive quando a pessoa não pode consultar ou a lista não veio. */
 export function usualEquipmentText(usualVehicleId: string | null | undefined, equipment: TowDriverEquipment): string {
   if (!usualVehicleId) return "Sem equipamento usual";
-  if (equipment.status === "denied") return "Seu perfil não consulta equipamentos";
-  if (equipment.status === "unavailable") return "Não foi possível carregar";
-  if (equipment.status === "loading") return "Carregando…";
+  if (equipment.status !== "ready") {
+    if (equipment.status === "denied") return "Seu perfil não consulta equipamentos";
+    return equipment.status === "unavailable" ? "Não foi possível carregar" : "Carregando…";
+  }
   const vehicle = equipment.data.items.find((item) => item.id === usualVehicleId);
   return vehicle ? equipmentLabel(vehicle) : "Fora da lista de equipamentos que você consulta";
 }

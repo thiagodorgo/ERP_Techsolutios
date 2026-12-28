@@ -156,7 +156,7 @@ export function GuincheiroFormModal({ guincheiro, context, equipment, onClose, o
           {equipment.status === "ready" ? (
             <Select id="guincheiro-vehicle" label="Equipamento usual" value={usualVehicleId} disabled={!supplierId} onChange={(event) => setUsualVehicleId(event.target.value)}>
               {savedVehicleId && usualVehicleId && supplierVehicles.some((vehicle) => vehicle.id === savedVehicleId) ? null : (
-                <option value="">{!supplierId ? "Escolha antes o fornecedor" : supplierVehicles.length === 0 ? "Nenhum deste fornecedor" : "Sem equipamento usual"}</option>
+                <option value="">{!supplierId ? "Escolha antes o fornecedor" : supplierVehicles.length === 0 ? "Nenhum deste fornecedor" : keepsOtherSupplierVehicle ? "Escolha o equipamento" : "Sem equipamento usual"}</option>
               )}
               {supplierVehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{equipmentLabel(vehicle)}</option>)}
             </Select>
