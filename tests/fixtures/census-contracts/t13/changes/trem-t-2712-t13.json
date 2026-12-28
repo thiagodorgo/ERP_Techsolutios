@@ -23,21 +23,6 @@
       "kind": "remove",
       "key": "L1\tsrc/modules/financial-yard-stamps/financial-yard-stamp.service.ts\tFinancialYardStampService.listPending\ttx\tRAW-SQL($queryRaw)\tfinancial_titles\tPARAMETRO(tx de callback de withBudget)\t×1",
       "reason": "CARIMBO: leitura absorvida pela consulta única acima."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.listIssues\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
-      "reason": "LEITURALEGADO: a lista de pendências da carga acha o registro do arquivo que corresponde a cada pendência já filtrada; organização fixada nas duas tabelas. Autorizado em 28/12."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.listIssues\ttx\tRAW-SQL($queryRaw)\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
-      "reason": "LEITURALEGADO: a lista de pendências da carga acha o registro do arquivo que corresponde a cada pendência já filtrada; organização fixada nas duas tabelas. Autorizado em 28/12."
-    },
-    {
-      "kind": "add",
-      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.summarize\ttx.legacyImportBatch\tlegacyImportBatch.findFirst\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
-      "reason": "LEITURALEGADO: o resumo lê a última carga concluída da própria organização. Autorizado em 28/12."
     }
   ]
 }
