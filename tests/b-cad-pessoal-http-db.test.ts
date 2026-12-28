@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
+import { decodeJwt } from 'jose';
+import { ensurePermission } from './helpers/db-permissions.js';
 import { montarSessaoReal, desmontarSessaoReal, novaOrganizacao, novoUsuario, entrar, type SessaoRealHarness } from './helpers/users-seg-desativado-sessao.js';
 
 process.env.CORE_SAAS_PERSISTENCE = 'prisma';
@@ -41,6 +43,100 @@ test('HTTP e PostgreSQL: prazo, conclusão, CPF duplicado e atomicidade', async 
   assert.ok(audits.some(audit => audit.action === 'account.personal_data_restricted'));
   assert.ok(audits.some(audit => audit.action === 'account.personal_data_duplicate_cpf'));
   assert.doesNotMatch(JSON.stringify(audits), /52998224725|11999999999/);
+});
+
+test('T-27: o único administrador legado perde o acesso após 48 h e volta ao completar os próprios dados', async () => {
+  const admin = await novaOrganizacao(h, 'cad-pessoal-admin-unico', { roleKey: 'tenant_admin' });
+  const operator = await novoUsuario(h, admin.tenantId, 'cad-pessoal-admin-operador', 'operator');
+  const permission = await ensurePermission(h.admin, 'users.read');
+  await h.admin.rolePermission.create({ data: { role_id: admin.roleId, permission_id: permission.id } });
+  await h.admin.userAccessScope.create({
+    data: {
+      tenant_id: admin.tenantId,
+      user_id: admin.userId,
+      scope_type: 'ORGANIZATION',
+      created_by: admin.userId,
+      updated_by: admin.userId,
+    },
+  });
+
+  const users = () => h.admin.user.findMany({
+    where: { tenant_id: admin.tenantId },
+    orderBy: { id: 'asc' },
+    select: { id: true, status: true },
+  });
+  const assignments = () => h.admin.userRoleAssignment.findMany({
+    where: { tenant_id: admin.tenantId },
+    orderBy: { id: 'asc' },
+    select: { id: true, user_id: true, role_id: true, branch_id: true, role: { select: { key: true } } },
+  });
+  const initialUsers = await users();
+  const initialAssignments = await assignments();
+  const expectedIds = [admin.userId, operator.userId].sort();
+  assert.deepEqual(initialUsers, expectedIds.map(id => ({ id, status: 'active' })));
+  assert.deepEqual(initialAssignments.map(row => [row.user_id, row.role.key]).sort(), [
+    [admin.userId, 'tenant_admin'],
+    [operator.userId, 'operator'],
+  ].sort());
+
+  const login = () => entrar(h, { tenantId: admin.tenantId, email: admin.email, password: admin.password });
+  const bearer = (accessToken: string) => ({ authorization: `Bearer ${accessToken}` });
+  const listUsers = async (accessToken: string) => {
+    const response = await fetch(`${h.baseUrl}/api/v1/users`, { headers: bearer(accessToken) });
+    return { status: response.status, body: await response.json() };
+  };
+  const assertAdminAccess = async (accessToken: string) => {
+    const { status, body } = await listUsers(accessToken);
+    assert.equal(status, 200, JSON.stringify(body.error));
+    assert.equal(body.viewer.wholeCompany, true);
+    assert.deepEqual(body.data.map((user: { id: string }) => user.id).sort(), expectedIds);
+  };
+
+  const now = Date.now();
+  const hour = 60 * 60 * 1000;
+  const setElapsed = async (hours: number) => {
+    const updated = await h.admin.user.updateMany({
+      where: { id: admin.userId, tenant_id: admin.tenantId },
+      data: { personal_data_origin: 'legacy', personal_data_clock_started_at: new Date(now - hours * hour) },
+    });
+    assert.equal(updated.count, 1);
+  };
+
+  await setElapsed(47);
+  const insideDeadline = await login();
+  await assertAdminAccess(insideDeadline.accessToken);
+
+  await setElapsed(49);
+  const expired = await login();
+  const denied = await listUsers(expired.accessToken);
+  assert.deepEqual([denied.status, denied.body.error?.code], [403, 'personal_data_restricted']);
+  const restricted = decodeJwt(expired.accessToken);
+  assert.deepEqual(
+    [restricted.sub, restricted.tenant_id, restricted.scope, restricted.roles],
+    [admin.userId, admin.tenantId, 'personal_data_restricted', []],
+  );
+  assert.deepEqual(await users(), initialUsers);
+  assert.deepEqual(await assignments(), initialAssignments);
+
+  const completion = await fetch(`${h.baseUrl}/api/v1/users/me/personal-data`, {
+    method: 'PATCH',
+    headers: { ...bearer(expired.accessToken), 'content-type': 'application/json' },
+    body: JSON.stringify({ cpf: '11144477735', phone: '11999999999', name: 'Administrador Legado', email: admin.email }),
+  });
+  const result = await completion.json();
+  assert.equal(completion.status, 200, JSON.stringify(result.error));
+  assert.equal(result.data.completed, true);
+  assert.deepEqual(result.data.personalData.falta, []);
+  const restored = result.data.session?.accessToken;
+  assert.equal(typeof restored, 'string');
+  const claims = decodeJwt(restored);
+  assert.deepEqual(
+    [claims.sub, claims.tenant_id, claims.sid, claims.scope, claims.roles],
+    [admin.userId, admin.tenantId, expired.sessionId, undefined, ['tenant_admin']],
+  );
+  await assertAdminAccess(restored);
+  assert.deepEqual(await users(), initialUsers);
+  assert.deepEqual(await assignments(), initialAssignments);
 });
 
 test('HTTP e PostgreSQL: só com pendência do sistema antigo, o e-mail não muda e completar exige confirmar nome e e-mail', async () => {
