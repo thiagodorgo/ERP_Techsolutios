@@ -2812,7 +2812,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (activeLots > 0) throw yardTransferLotActive(); // TRANSFER_LOT
   }
 
-  private async serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
+  async serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
     const process = await this.client.impoundProcess.findFirst({
       where: { tenant_id: input.tenantId, id: input.processId },
       select: { service_order_id: true },
@@ -3144,6 +3144,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findProcessById(tenantId, processId));
+  }
+
+  serviceOrderOf(input: { readonly tenantId: string; readonly processId: string }): Promise<string | null> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).serviceOrderOf(input));
   }
 
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]> {

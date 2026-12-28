@@ -91,6 +91,8 @@ export const YARD_AREAS: readonly YardArea[] = [
   // Os pátios em que a pessoa pode abrir OS: a mesma conta da criação, só id e nome.
   { method: "GET", pattern: "/work-orders/options/yards", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:create", "service_quotes:approve", "service_quotes:create", "service_quotes:update"], evidence: "tests/b-requisitos-os-patio-opcoes-db.test.ts" },
+  { method: "POST", pattern: "/work-orders/field-vehicle/resolve-qr", area: "ordens-de-servico", class: "SEPARA",
+    owner: null, reach: ["work_orders:read", "mobile:tow:access"], evidence: "tests/b-patio-etiqueta-qr-field-db.test.ts" },
   // Completar ou trocar o pátio da OS: o atual e o novo são conferidos sob trava; OS sem pátio, só a empresa inteira.
   { method: "PATCH", pattern: "/work-orders/:workOrderId/yard", area: "patios-da-os", class: "SEPARA",
     owner: null, reach: ["work_orders:update"], evidence: "tests/b-os-completar-patio-db.test.ts" },
