@@ -8,6 +8,14 @@ abstract class WorkOrderLocalStore {
   Future<List<WorkOrderTimelineEvent>> loadTimeline(String workOrderLocalId);
   Future<void> saveTimelineEvent(WorkOrderTimelineEvent event);
   Future<void> saveEvidence(WorkOrderEvidence evidence);
+
+  /// Grava o motivo do pulo se a foto ainda corresponde à versão observada.
+  /// LOCAL_BLOB_MISSING tem precedência sobre o motivo do pulo.
+  Future<void> recordEvidenceUploadSkip(
+    WorkOrderEvidence observed,
+    String reason,
+  );
+
   Future<List<WorkOrderEvidence>> loadEvidence(String workOrderLocalId);
   Future<List<WorkOrderEvidence>> loadAllEvidence();
   Future<WorkOrderEvidence?> findEvidence(String localId);
@@ -71,6 +79,35 @@ class InMemoryWorkOrderLocalStore implements WorkOrderLocalStore {
   @override
   Future<void> saveEvidence(WorkOrderEvidence evidence) async {
     _evidence[evidence.localId] = evidence;
+  }
+
+  @override
+  Future<void> recordEvidenceUploadSkip(
+    WorkOrderEvidence observed,
+    String reason,
+  ) async {
+    final current = _evidence[observed.localId];
+    if (current == null ||
+        current.uploadErrorCode == 'LOCAL_BLOB_MISSING' ||
+        current.serverId != observed.serverId ||
+        current.workOrderLocalId != observed.workOrderLocalId ||
+        current.tenantId != observed.tenantId ||
+        current.fileName != observed.fileName ||
+        current.mimeType != observed.mimeType ||
+        current.sizeBytes != observed.sizeBytes ||
+        current.captureSource != observed.captureSource ||
+        current.checksum != observed.checksum ||
+        current.syncStatus != observed.syncStatus ||
+        current.uploadStatus != observed.uploadStatus ||
+        current.createdAt.millisecondsSinceEpoch !=
+            observed.createdAt.millisecondsSinceEpoch ||
+        current.uploadedAt?.millisecondsSinceEpoch !=
+            observed.uploadedAt?.millisecondsSinceEpoch ||
+        current.uploadErrorCode != observed.uploadErrorCode ||
+        current.localBlobRef != observed.localBlobRef) {
+      return;
+    }
+    _evidence[current.localId] = current.copyWith(uploadErrorCode: reason);
   }
 
   @override

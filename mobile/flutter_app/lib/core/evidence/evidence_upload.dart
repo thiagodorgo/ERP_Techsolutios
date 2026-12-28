@@ -157,7 +157,7 @@ class EvidenceBinaryUploadService {
     try {
       final reason = known ?? await _skipReason?.call(item);
       if (reason == null || reason == item.uploadErrorCode) return;
-      await _store.saveEvidence(item.copyWith(uploadErrorCode: reason));
+      await _store.recordEvidenceUploadSkip(item, reason);
     } catch (_) {
       // Sem como gravar agora: a passada seguinte grava.
     }

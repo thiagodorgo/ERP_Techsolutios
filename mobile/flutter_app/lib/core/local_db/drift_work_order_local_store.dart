@@ -161,6 +161,41 @@ class DriftWorkOrderLocalStore implements WorkOrderLocalStore {
   }
 
   @override
+  Future<void> recordEvidenceUploadSkip(
+    WorkOrderEvidence observed,
+    String reason,
+  ) async {
+    // Compare e grave num único UPDATE. IS também compara os valores nulos.
+    await _db.customUpdate(
+      'UPDATE work_order_evidence SET upload_error_code = ? '
+      'WHERE local_id = ? AND server_id IS ? AND work_order_local_id = ? '
+      'AND tenant_id = ? AND file_name = ? AND mime_type = ? '
+      'AND size_bytes = ? AND capture_source = ? AND checksum IS ? '
+      'AND sync_status = ? AND upload_status = ? AND created_at = ? '
+      'AND uploaded_at IS ? AND upload_error_code IS ? AND local_blob_ref IS ? '
+      "AND upload_error_code IS NOT 'LOCAL_BLOB_MISSING'",
+      variables: [
+        Variable<String>(reason),
+        Variable<String>(observed.localId),
+        Variable<String>(observed.serverId),
+        Variable<String>(observed.workOrderLocalId),
+        Variable<String>(observed.tenantId),
+        Variable<String>(observed.fileName),
+        Variable<String>(observed.mimeType),
+        Variable<int>(observed.sizeBytes),
+        Variable<String>(observed.captureSource),
+        Variable<String>(observed.checksum),
+        Variable<String>(observed.syncStatus.name),
+        Variable<String>(observed.uploadStatus.name),
+        Variable<int>(observed.createdAt.millisecondsSinceEpoch),
+        Variable<int>(_msOrNull(observed.uploadedAt)),
+        Variable<String>(observed.uploadErrorCode),
+        Variable<String>(observed.localBlobRef),
+      ],
+    );
+  }
+
+  @override
   Future<List<WorkOrderEvidence>> loadEvidence(String workOrderLocalId) async {
     final rows = await _db
         .customSelect(
