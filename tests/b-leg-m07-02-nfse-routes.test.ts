@@ -72,6 +72,7 @@ type Context = {
   readonly viewer: User;
   readonly processA: SeededProcess;
   readonly processB: SeededProcess;
+  readonly restrictedYardProcess?: SeededProcess;
 };
 
 // Dependencias de memoria usadas SO para montar o cenario; o que e medido passa por HTTP.
@@ -374,9 +375,43 @@ test("A8/T-06 GET NFS-e: processo sem pátio é indistinguível do ausente para 
   }, { scopedFiscalRouter: true });
 });
 
+test("A8/T-06 GET NFS-e: nota de outro pátio da mesma organização fica oculta", async (t) => {
+  await withApi(async ({ baseUrl, tenantA, issuer, manager, processA, restrictedYardProcess }) => {
+    assert.ok(restrictedYardProcess);
+    assert.notEqual(restrictedYardProcess.yardId, processA.yardId);
+    const outside = nfsePath(processA.processId, processA.chargeIds[0]!);
+    const org = headers(tenantA, manager, "manager");
+    const issued = await call(baseUrl, outside, "POST", org, {
+      recipientRole: "OWNER", client_action_id: randomUUID(),
+    });
+    assert.equal(issued.status, 202, JSON.stringify(issued.body));
+    const visible = await call(baseUrl, outside, "GET", org);
+    assert.equal(visible.status, 200, JSON.stringify(visible.body));
+    assert.equal(visible.body.data.id, issued.body.data.id);
+
+    const { getMemoryFiscalDocumentRepositoryForTests } = await import("../src/modules/fiscal/fiscal-document.service.js");
+    const readNote = t.mock.method(getMemoryFiscalDocumentRepositoryForTests(), "findByCharge");
+    try {
+      const restricted = headers(tenantA, issuer, ISSUE_ROLE, ["fiscal_documents:read"]);
+      const missing = await call(baseUrl, nfsePath(randomUUID(), processA.chargeIds[0]!), "GET", restricted);
+      assert.deepEqual([missing.status, missing.body.error?.reason], [404, "process_not_found"]);
+      assert.deepEqual(await call(baseUrl, outside, "GET", restricted), missing);
+      assert.equal(readNote.mock.callCount(), 0);
+
+      const own = await call(baseUrl, nfsePath(restrictedYardProcess.processId, restrictedYardProcess.chargeIds[0]!), "GET", restricted);
+      assert.deepEqual([own.status, own.body.error?.reason], [404, "document_not_found"]);
+      assert.deepEqual(readNote.mock.calls.map(({ arguments: args }) => args), [
+        [tenantA.id, restrictedYardProcess.processId, restrictedYardProcess.chargeIds[0]],
+      ]);
+    } finally {
+      readNote.mock.restore();
+    }
+  }, { scopedFiscalRouter: true, extraRestrictedYard: true });
+});
+
 async function withApi(
   callback: (context: Context) => Promise<void>,
-  options: { classificationStartsInFuture?: boolean; scopedFiscalRouter?: boolean } = {},
+  options: { classificationStartsInFuture?: boolean; scopedFiscalRouter?: boolean; extraRestrictedYard?: boolean } = {},
 ): Promise<void> {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -447,6 +482,9 @@ async function withApi(
 
   const processA = await seedReleasedProcess(deps, tenantA.id, ["150.00", "50.00", "25.00", "30.00", "40.00"]);
   const processB = await seedReleasedProcess(deps, tenantB.id, ["150.00"]);
+  const restrictedYardProcess = options.extraRestrictedYard
+    ? await seedReleasedProcess(deps, tenantA.id, ["150.00"])
+    : undefined;
   await seedActiveFiscalConfiguration(deps, tenantA.id, processA.yardId, options.classificationStartsInFuture);
   await seedActiveFiscalConfiguration(deps, tenantB.id, processB.yardId);
   await seedPartyRole(deps, tenantA.id, processA.processId, "OWNER", { displayName: "Proprietario A" });
@@ -462,11 +500,26 @@ async function withApi(
       import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
     ]);
     const denyOrg = new fiscalScope.DenyFiscalOrgAuthorizer();
+    const denyYard = new fiscalScope.DenyFiscalYardAuthorizer();
+    const restrictedYardId = restrictedYardProcess?.yardId ?? processA.yardId;
     const service = new fiscalDocumentModule.FiscalDocumentService(
       fiscalDocumentModule.getMemoryFiscalDocumentRepositoryForTests(),
       fiscalModule.createMemoryFiscalService(),
       deps.partyRoles,
-      new fiscalDocumentModule.AllowMemoryFiscalYardAuthorizer(),
+      {
+        async resolveAccessScope(actor) {
+          const scope = await denyYard.resolveAccessScope();
+          return {
+            ...scope,
+            organizationWide: actor.tenantId === tenantA.id && actor.userId === manager.id,
+            yardIds: new Set(actor.tenantId === tenantA.id && actor.userId === issuer.id ? [restrictedYardId] : []),
+          };
+        },
+        async assertAccess(actor, yardId) {
+          const scope = await this.resolveAccessScope(actor);
+          if (!scope.organizationWide && !scope.yardIds.has(yardId)) await denyYard.assertAccess();
+        },
+      },
       undefined, undefined, undefined,
       {
         async assertOrganizationWide(actor) {
@@ -484,7 +537,7 @@ async function withApi(
   await new Promise<void>((resolve) => server.once("listening", () => resolve()));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
-    await callback({ baseUrl, tenantA, tenantB, issuer, issuerB, manager, auditor, viewer, processA, processB });
+    await callback({ baseUrl, tenantA, tenantB, issuer, issuerB, manager, auditor, viewer, processA, processB, restrictedYardProcess });
   } finally {
     await close(server);
     impoundModule.resetImpoundRuntimeForTests();
