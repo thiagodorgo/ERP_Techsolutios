@@ -29,6 +29,7 @@ import type {
   SettlementBatchTransaction,
   StoredSettlementBatch,
 } from "../src/modules/financial-entries/financial-settlement-batch.repository.js";
+import type { SettlementBatchDetails } from "../src/modules/financial-entries/financial-settlement-batch.types.js";
 import { FinancialSettlementBatchService } from "../src/modules/financial-entries/financial-settlement-batch.service.js";
 import {
   InMemoryFinancialPeriodCloseRepository,
@@ -81,6 +82,27 @@ function world() {
   const batches = new Map<string, CreateSettlementBatchRecord & { id: string }>();
   const state = { openSessions: new Map([[ACCOUNT, SESSION]]), visibleYards: [YARD_1], opened: 0 };
 
+  const detail = (row: CreateSettlementBatchRecord & { id: string }): SettlementBatchDetails => {
+    const lines = [
+      ...entries.snapshotTenantForUow(row.tenantId)
+        .filter((entry) => entry.settlementBatchId === row.id)
+        .map((entry) => ({
+          id: entry.id, financialTitleId: entry.titleId ?? null, accountId: entry.accountId,
+          amount: entry.amount, paymentMethod: entry.paymentMethod, reversed: false,
+        })),
+      ...cheques.snapshotTenantForUow(row.tenantId)
+        .filter((cheque) => cheque.settlementBatchId === row.id)
+        .map((cheque) => ({
+          id: cheque.id, financialTitleId: cheque.titleId ?? null, accountId: cheque.accountId,
+          amount: cheque.amount, paymentMethod: "check", chequeStatus: cheque.status, reversed: false,
+        })),
+    ];
+    return {
+      id: row.id, yardId: row.yardId, actorUserId: row.actorUserId, occurredAt: row.occurredAt,
+      direction: row.direction, currency: row.currency, status: "registered",
+      total: lines.reduce((total, line) => total + line.amount, 0), lines,
+    };
+  };
   const own = (fin: SettlementBatchTransaction["fin"]): SettlementBatchTransaction => ({
     fin,
     canAccessYard: async (_tenantId, _userId, yardId) => state.visibleYards.includes(yardId),
@@ -110,6 +132,19 @@ function world() {
     },
     reserveAccounts: async (_tenantId, _currency, accountIds) => {
       if (accountIds.includes(INACTIVE)) throw accountInactiveError();
+    },
+    listAccounts: async () => [{ id: ACCOUNT, name: "Conta", kind: "cash" }],
+    chequeNumberInUse: async (tenantId, accountId, number) =>
+      cheques.snapshotTenantForUow(tenantId).some((item) => item.accountId === accountId && item.chequeNumber === number),
+    listBatches: async ({ tenantId }, { yardId, limit, offset }) => {
+      if (yardId !== undefined && !state.visibleYards.includes(yardId)) return undefined;
+      const accessible = [...batches.values()].filter((row) =>
+        row.tenantId === tenantId && state.visibleYards.includes(row.yardId) && (yardId === undefined || row.yardId === yardId));
+      return { items: accessible.slice(offset, offset + limit).map(detail), total: accessible.length, limit, offset };
+    },
+    getBatch: async ({ tenantId }, id) => {
+      const row = batches.get(id);
+      return row && row.tenantId === tenantId && state.visibleYards.includes(row.yardId) ? detail(row) : undefined;
     },
     createBatch: async (input) => {
       const id = randomUUID();
@@ -179,6 +214,97 @@ async function refused(w: ReturnType<typeof world>, who: Actor, raw: Record<stri
   assert.equal(w.snapshot(), before, `${reason}: algo ficou gravado`);
 }
 
+describe("Leituras da baixa agrupada", () => {
+  it("T-LEITURA-01 prévia preserva todos os registros e coincide com 200 lotes gravados", async () => {
+    const cents = (amount: number) => Math.round(amount * 100);
+    for (let i = 0; i < 200; i++) {
+      const w = world();
+      const payable = i % 2 === 1;
+      // O CAS em memória soma paidAmount e abatementAmount como Number, sem arredondar a soma.
+      // Valores múltiplos de 25 centavos exercitam abatimento sem depender do arredondamento binário.
+      // Os outros casos exercitam os centavos arbitrários sem abatimento.
+      const withAbatement = i % 3 !== 0;
+      const alreadyPaid = withAbatement ? 25 * (i + 1) : 101 + i;
+      const abatement = withAbatement ? 25 * (i % 11 + 1) : 0;
+      const split = withAbatement ? 25 * (i % 17 + 1) : 17 + i;
+      const other = withAbatement ? 25 * (i % 13 + 1) : 251 + i * 3;
+      const total = split + other;
+      const paid = await w.title((alreadyPaid + abatement + total) / 100, { direction: payable ? "payable" : "receivable" });
+      const [row] = w.titles.snapshotTenantForUow(TENANT);
+      w.titles.restoreTenantForUow(TENANT, [{ ...row!, paidAmount: alreadyPaid / 100, abatementAmount: abatement / 100, status: "partially_paid" }]);
+      const pending = 501 + i * 31;
+      const byCheque = await w.title(pending / 100, { direction: payable ? "payable" : "receivable" });
+      const first = ["cash", "card", "pix", "boleto", "transfer"][i % 5]!;
+      const second = ["card", "pix", "boleto", "transfer", "cash"][i % 5]!;
+      const raw = body([item(paid, part(split / 100, first), part(other / 100, second)), item(byCheque, chequePart(pending / 100, "9001"))],
+        { direction: payable ? "out" : "in" });
+      const snapshot = () => structuredClone({
+        titles: w.titles.snapshotTenantForUow(TENANT),
+        entries: w.entries.snapshotTenantForUow(TENANT),
+        cheques: w.cheques.snapshotTenantForUow(TENANT),
+        periods: w.periods.listRows(TENANT),
+        batches: [...w.batches],
+      });
+      const before = snapshot();
+      const preview = await w.service.previewBatch(FULL, raw);
+      assert.deepEqual(snapshot(), before);
+      const result = await w.service.settleBatch(FULL, raw);
+      assert.equal(result.replayed, false);
+      const entries = w.entries.snapshotTenantForUow(TENANT);
+      const cheques = w.cheques.snapshotTenantForUow(TENANT);
+      assert.equal(cents(preview.total), [...entries, ...cheques].reduce((sum, line) => sum + cents(line.amount), 0));
+      assert.deepEqual(preview.totalsByPaymentMethod, { [first]: split / 100, [second]: other / 100, check: pending / 100 });
+      assert.equal(preview.installmentCount, 2);
+      for (const line of preview.installments) {
+        const saved = (await w.titles.findById(TENANT, line.financialTitleId))!;
+        assert.equal(cents(line.remainingBalance), cents(saved.amount) - cents(saved.paidAmount) - cents(saved.abatementAmount));
+      }
+      if (i === 0) {
+        const after = snapshot();
+        assert.deepEqual(await w.service.previewBatch(FULL, raw), preview);
+        assert.deepEqual(snapshot(), after);
+        await assert.rejects(() => w.service.previewBatch(FULL, { ...raw, titles: [item(paid, part(1))] }),
+          { statusCode: 409, reason: "client_action_collision" });
+      }
+    }
+  });
+
+  it("T-LEITURA-02 prévia usa as recusas do ato", async () => {
+    const w = world();
+    const id = await w.title();
+    const bad = body([item(id, part(99))]);
+    for (const request of [bad, { ...bad, yard_id: YARD_2 }]) {
+      const error = request.yard_id === YARD_2 ? { statusCode: 404, reason: "title_not_found" } :
+        { statusCode: 422, reason: "settlement_amount_mismatch" };
+      await assert.rejects(() => w.service.previewBatch(FULL, request), error);
+      await assert.rejects(() => w.service.settleBatch(FULL, request), error);
+    }
+    const first = body([item(id, chequePart(100, "9001"))]);
+    await w.service.settleBatch(FULL, first);
+    const second = body([item(await w.title(), chequePart(100, "9001"))], { client_action_id: "outro" });
+    const before = w.snapshot();
+    await assert.rejects(() => w.service.previewBatch(FULL, second), { statusCode: 409, reason: "cheque_number_exists" });
+    await assert.rejects(() => w.service.settleBatch(FULL, second), { statusCode: 409, reason: "cheque_number_exists" });
+    assert.equal(w.snapshot(), before);
+  });
+
+  it("T-LEITURA-03 lote com cheque pendente aparece e pátio alheio recebe 404", async () => {
+    const w = world();
+    const id = await w.title();
+    const batch = await w.service.settleBatch(FULL, body([item(id, chequePart(100, "9001"))]));
+    const list = await w.service.listBatches(FULL, {});
+    assert.equal(list.total, 1);
+    assert.equal(list.items[0]?.id, batch.id);
+    const detail = await w.service.getBatch(FULL, batch.id);
+    assert.equal(detail.total, 100);
+    assert.equal(detail.status, "registered");
+    assert.deepEqual(detail.lines.map((line) => [line.paymentMethod, line.chequeStatus]), [["check", "registered"]]);
+    w.state.visibleYards = [YARD_2];
+    await assert.rejects(() => w.service.getBatch(FULL, batch.id), { statusCode: 404, reason: "settlement_batch_not_found" });
+    await assert.rejects(() => w.service.listBatches(FULL, { yard_id: YARD_1 }), { statusCode: 404, reason: "settlement_batch_not_found" });
+    assert.equal((await w.service.listBatches(FULL, {})).total, 0);
+  });
+});
 describe("B-J4 baixa agrupada", () => {
   it("T-J4-01 lote multi-meio é uma unidade e cheque fica pendente", async () => {
     const w = world();
