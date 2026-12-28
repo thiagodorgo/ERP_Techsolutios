@@ -1,5 +1,5 @@
 import { CarFront, FilePenLine, HandCoins, RefreshCw, Scale } from "lucide-react";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ColumnBars } from "../../components/charts/DayBars";
@@ -87,7 +87,7 @@ export function BillingReportContent(props: BillingReportContentProps) {
     </div>
   );
   return (
-    <section className="page-stack process-reports-page" data-screen="billing-report">
+    <section className="page-stack process-reports-page" data-screen="billing-report" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
       <ProcessReportStyles />
       <PageHeader kicker="RELATÓRIOS" title="Faturamento" subtitle="Quanto cada veículo faturou no período, com os itens que formam o valor." actions={forbidden ? undefined : actions} />
       {forbidden ? (
@@ -151,23 +151,30 @@ function BillingIndicators({ filters, summary, onFilters }: BillingReportContent
 
 export function BillingMonths({ filters, chart, today, onFilters }: Pick<BillingReportContentProps, "filters" | "today" | "onFilters"> & { readonly chart: BillingReport }) {
   const selected = chart.months.find(({ competence }) => { const period = monthPeriod(competence, today); return period.from === filters.from && period.to === filters.to; })?.competence ?? null;
+  // Em tela estreita o gráfico rola: abre no mês mais recente.
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth; }, []);
   return (
     <article className="pat-an-card" data-grafico-meses="">
       <div className="pat-an-card__title"><span>Faturado por mês</span><small>pela {DATE_TYPE_LABELS[filters.orderBy]?.toLowerCase()} · clique num mês para filtrar</small></div>
-      <ColumnBars
-        ariaLabel="Filtrar por mês" height={150} barHeight={92} pressedKey={selected}
-        onSelect={(competence) => onFilters(competence === selected ? defaultPeriod(today) : monthPeriod(competence, today))}
-        items={chart.months.map(({ competence, total, currency }) => {
-          // O número só dá a altura da barra; o valor escrito é o que veio do servidor.
-          const height = Number(total);
-          return {
-            key: competence,
-            label: `${monthName(competence, "short")}\n${currency ? shortMoney(total, currency) : decimal(total)}`,
-            ariaLabel: `${monthName(competence, "long")}: ${formatMoney(total, currency)} faturados. Filtrar por este mês`,
-            bars: [{ tone: height < 0 ? "age-critical" as const : "age-week" as const, value: height === 0 ? null : height }],
-          };
-        })}
-      />
+      <div ref={scroller} style={{ overflowX: "auto" }}>
+        <div style={{ minWidth: 640 }}>
+          <ColumnBars
+            ariaLabel="Filtrar por mês" height={150} barHeight={92} pressedKey={selected}
+            onSelect={(competence) => onFilters(competence === selected ? defaultPeriod(today) : monthPeriod(competence, today))}
+            items={chart.months.map(({ competence, total, currency }) => {
+              // O número só dá a altura da barra; o valor escrito é o que veio do servidor.
+              const height = Number(total);
+              return {
+                key: competence,
+                label: `${monthName(competence, "short")}\n${currency ? shortMoney(total, currency) : decimal(total)}`,
+                ariaLabel: `${monthName(competence, "long")}: ${formatMoney(total, currency)} faturados. Filtrar por este mês`,
+                bars: [{ tone: height < 0 ? "age-critical" as const : "age-week" as const, value: height === 0 ? null : height }],
+              };
+            })}
+          />
+        </div>
+      </div>
     </article>
   );
 }

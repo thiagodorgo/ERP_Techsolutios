@@ -127,7 +127,9 @@ test("escolher o serviço: a lista vem do servidor, com o total de cada um, e na
   assert.deepEqual(all(page.root, "th").slice(0, 7).map((el) => plain(el)), ["Pátio", "Entrada", "Saída", "Placa", "Marca", "Modelo", "Valor"]);
   assert.equal(lines(page.root).length, 2);
   assert.equal(all(lines(page.root)[0]!, "button").length, 0, "botão na linha");
-  assert.equal(/[a-z]+_[a-z_]+|undefined|NaN|tenant|legacy|[0-9a-f]{8}-/.test(plain(page.root)), false, "termo técnico na tela");
+  // O texto do `<style>` não é visível para ninguém: fica fora da varredura.
+  const visible = elements(page.root, (el) => el.localName === "style").reduce((all, el) => all.replace(plain(el), ""), plain(page.root));
+  assert.equal(/[a-z]+_[a-z_]+|undefined|NaN|tenant|legacy|[0-9a-f]{8}-/.test(visible), false, "termo técnico na tela");
   await key(lines(page.root)[0], "Enter");
   assert.equal(details(page.root).length, 1);
   assert.match(plain(details(page.root)[0]!), /Recebimento.*Reboque/);

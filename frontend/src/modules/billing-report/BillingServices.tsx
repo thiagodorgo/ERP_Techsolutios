@@ -20,6 +20,18 @@ import { useBillingServices } from "./useBillingServices";
 
 export type BillingView = "revenue" | "services";
 
+// Em tela estreita o nome do serviço ganha a linha inteira, e barra e valor vão embaixo; nada sai do cartão.
+const NARROW_CSS = `@media (max-width: 640px) {
+[data-screen="billing-services"] .pat-page-header__lead { min-width: 0; flex-basis: 100%; }
+[data-screen="billing-services"] .pat-filter-grid { grid-template-columns: minmax(0, 1fr); }
+[data-screen="billing-services"] .pat-ab-detail-grid { grid-template-columns: minmax(0, 1fr) !important; }
+[data-screen="billing-services"] .pat-ab-table th, [data-screen="billing-services"] .pat-ab-row td { padding-inline: 6px; }
+[data-screen="billing-services"] .pat-ab-detail-field { flex-wrap: wrap; }
+[data-screen="billing-services"] .pat-ab-detail-val { flex: 1 1 100%; }
+[data-screen="billing-services"] .ui-proportion-bars__row { flex-wrap: wrap; }
+[data-screen="billing-services"] .ui-proportion-bars__label { width: 100%; }
+}`;
+
 const VIEWS: readonly { readonly key: BillingView; readonly label: string }[] = [{ key: "revenue", label: "Faturamento" }, { key: "services", label: "Serviços por veículo" }];
 
 export function BillingViewTabs({ view, onView }: { readonly view: BillingView; readonly onView: (view: BillingView) => void }) {
@@ -73,8 +85,9 @@ type ShellProps = {
 
 function Shell({ filters, today, filtersOpen, onFilters, onToggleFilters, onRevenue, forbidden, actions, children }: ShellProps & { readonly forbidden: boolean; readonly actions?: React.ReactNode; readonly children: React.ReactNode }) {
   return (
-    <section className="page-stack process-reports-page" data-screen="billing-services">
+    <section className="page-stack process-reports-page" data-screen="billing-services" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
       <ProcessReportStyles />
+      <style>{NARROW_CSS}</style>
       <PageHeader
         kicker="RELATÓRIOS" title="Faturamento" subtitle="Os veículos que receberam um serviço no período e quanto ele faturou em cada um."
         actions={forbidden ? undefined : (
@@ -144,12 +157,12 @@ function ServiceResult(props: ShellProps & { readonly serviceId: string }) {
       {model.stale ? <StaleDataBanner lastUpdatedAt={model.updatedAt} onRetry={retry} /> : <UpdatedLine at={list ? model.updatedAt : null} filters={filters} onRefresh={retry} />}
       <ServiceIndicators {...props} summary={model.summary} />
       {model.chart ? <BillingMonths filters={filters} today={today} onFilters={props.onFilters} chart={model.chart} /> : null}
-      <ActiveFilterChips chips={[{ key: "servico", label: `Serviço: ${name}`, clear: () => props.onFilters({ serviceId: undefined }) }, ...chips(props)]} />
+      <ActiveFilterChips chips={[{ key: "servico", label: name === UNNAMED ? name : `Serviço: ${name}`, clear: () => props.onFilters({ serviceId: undefined }) }, ...chips(props)]} />
       <section className="ui-card" aria-label="Veículos que receberam o serviço">
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "end", gap: 10, marginBottom: 10 }}>
-          <div className="pat-filter-field" style={{ minWidth: 220, maxWidth: "100%" }}>
+          <div className="pat-filter-field" style={{ flex: "0 1 280px", minWidth: 0 }}>
             <label htmlFor="fat-servico">Serviço</label>
-            <select id="fat-servico" value={serviceId} onChange={(event) => props.onFilters({ serviceId: event.target.value })}>
+            <select id="fat-servico" style={{ width: "100%" }} value={serviceId} onChange={(event) => props.onFilters({ serviceId: event.target.value })}>
               {services.options?.some((option) => option.id === serviceId) ? null : <option value={serviceId}>{name}</option>}
               {services.options?.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
             </select>
@@ -161,11 +174,11 @@ function ServiceResult(props: ShellProps & { readonly serviceId: string }) {
         {status === "empty" ? <StatePanel embedded tone="empty" title="Nenhum veículo com este serviço nestes filtros" detail="Mude o período, o pátio ou o serviço." /> : null}
         {status === "ready" && list ? (
           <>
-            <div className={compact ? undefined : "process-report-table"}>
+            <div className={compact ? undefined : "process-report-table"} style={compact ? { overflowX: "auto", contain: "inline-size" } : undefined}>
               <DenseTable
                 rows={list.items} keyForRow={(row) => row.key} sort={null} onSort={() => undefined} expandedKey={expandedKey}
                 onRowClick={(row) => setExpandedKey((current) => (current === row.key ? null : row.key))}
-                columns={serviceColumns(list).filter((column) => !compact || COMPACT.has(column.key))}
+                columns={serviceColumns(list).filter((column) => !compact || COMPACT.has(column.key)).map((column) => (compact ? { ...column, width: column.key === "amount" ? "96px" : undefined } : column))}
                 cellTitle={(row, key) => cellText(row, key, list)}
                 renderDetail={(row) => <BillingDetail row={row} list={list} filters={filters} permissions={permissions} compact={compact} onFilters={props.onFilters} />}
               />
@@ -224,12 +237,15 @@ function chips({ filters, today, scopes, onFilters }: ShellProps) {
   ];
 }
 
+const UNNAMED = "Serviço escolhido";
+
 /** O nome vem da lista de serviços; sem ela, da própria cobrança. */
 function serviceName(options: readonly BillingServiceOption[] | null, serviceId: string, list: BillingReport | null): string {
-  return options?.find((option) => option.id === serviceId)?.name ?? list?.items[0]?.lines[0]?.description ?? "Serviço escolhido";
+  return options?.find((option) => option.id === serviceId)?.name ?? list?.items[0]?.lines[0]?.description ?? UNNAMED;
 }
 
-const COMPACT: ReadonlySet<string> = new Set(["yard", "plate", "model", "amount"]);
+/** Tela estreita: placa e valor; o resto está no detalhe da linha. */
+const COMPACT: ReadonlySet<string> = new Set(["plate", "amount"]);
 
 function serviceColumns(list: BillingReport): DenseColumn<BillingItem>[] {
   const cell = (key: string) => (row: BillingItem) => cellText(row, key, list);
