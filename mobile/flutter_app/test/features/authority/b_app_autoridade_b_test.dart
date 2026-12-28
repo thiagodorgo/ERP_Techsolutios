@@ -18,6 +18,7 @@ import 'package:erp_techsolutions_mobile/features/authority/domain/authority_ses
 import 'package:erp_techsolutions_mobile/features/authority/state/authority_auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/features/authority/state/authority_removals_controller.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_home_screen.dart';
+import 'package:erp_techsolutions_mobile/features/authority/ui/authority_profile_screen.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_request_removal_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/ps_componentes.dart';
 
@@ -136,6 +137,42 @@ Future<AuthorityRemovalsController> _liga(ProviderContainer c) async {
 const _pedido = AuthorityRemovalDraft(plate: 'ABC1D23', location: 'Rua A');
 
 void main() {
+  test('G4 capacidade ausente preserva fila e retorno envia', () async {
+    final servidor = _Servidor()..falha = AuthoritySendFailure.rejected;
+    final store = InMemoryAuthorityRemovalStore();
+    final action = await AuthorityRemovalQueue(store).enqueue('a', _pedido);
+    final c = ProviderContainer(
+      overrides: [
+        authorityAuthStateProvider.overrideWith(
+          () => _Sessao(_sessao('a', caps: const {'my_requests'})),
+        ),
+        authorityRepositoryProvider.overrideWithValue(servidor),
+        authorityRemovalStoreProvider.overrideWithValue(store),
+      ],
+    );
+    addTearDown(c.dispose);
+    var controller = await _liga(c);
+    await controller.sync();
+    var actions = await AuthorityRemovalQueue(store).actionsOf('a');
+    expect(servidor.envios, isEmpty);
+    expect(actions.single.clientActionId, action.clientActionId);
+    expect(actions.single.status, SyncStatus.pending);
+    expect(actions.single.retryCount, 0);
+    servidor.falha = null;
+    (c.read(authorityAuthStateProvider.notifier) as _Sessao).trocar(
+      _sessao('a'),
+    );
+    await _assenta();
+    controller = c.read(authorityRemovalsProvider.notifier);
+    await controller.sync();
+    actions = await AuthorityRemovalQueue(store).actionsOf('a');
+    expect(servidor.envios, hasLength(1));
+    expect(
+      servidor.envios.single.body['client_action_id'],
+      action.clientActionId,
+    );
+    expect(actions.every((a) => a.status != SyncStatus.pending), isTrue);
+  });
   test('sem rede entra na fila; a volta da rede envia uma vez', () async {
     final servidor = _Servidor()..falha = AuthoritySendFailure.transient;
     final c = _container(servidor, InMemoryAuthorityRemovalStore());
@@ -359,6 +396,30 @@ void main() {
       return servidor;
     }
 
+    testWidgets('G3 perfil exige capacidade e mantém saída', (tester) async {
+      var saiu = false;
+      final sem = _sessao('a', caps: const {'my_requests'});
+      await monta(
+        tester,
+        AuthorityProfileScreen(session: sem, onLogout: () => saiu = true),
+        sessao: sem,
+      );
+      expect(find.text('Acesso não permitido'), findsOneWidget);
+      expect(find.text('Órgão a'), findsNothing);
+      expect(find.text('Aparência'), findsNothing);
+      await tester.tap(find.text('Sair'));
+      await tester.pumpAndSettle();
+      expect(saiu, isTrue);
+      final com = _sessao('a');
+      await monta(
+        tester,
+        AuthorityProfileScreen(session: com, onLogout: () {}),
+        sessao: com,
+      );
+      expect(find.text('Órgão a'), findsOneWidget);
+      expect(find.text('Aparência'), findsOneWidget);
+      expect(find.text('Acesso não permitido'), findsNothing);
+    });
     testWidgets('vazio', (tester) async {
       await monta(tester, AuthorityHomeScreen(session: _sessao('a')));
       expect(find.textContaining('ainda não pediu'), findsOneWidget);
