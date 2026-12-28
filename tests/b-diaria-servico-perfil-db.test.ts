@@ -419,9 +419,10 @@ async function dbSettlementFixture(priced: boolean, overdueDays = 3) {
   } });
   return {
     tenantId, userId, process, now, setPrice,
+    addCharge: (body: object) => call("POST", `/impound-processes/${process.id}/charges`, body),
     preview: () => call("GET", `/impound-processes/${process.id}/charges/settlement-preview`),
-    pay: () => call("POST", `/impound-processes/${process.id}/charges/settle`, {
-      client_action_id: randomUUID(), amount: "210.00", account_id: account.id, payment_method: "pix",
+    pay: (amount = "210.00") => call("POST", `/impound-processes/${process.id}/charges/settle`, {
+      client_action_id: randomUUID(), amount, account_id: account.id, payment_method: "pix",
     }),
     receipt: (id: string) => call("GET", `/impound-processes/${process.id}/settlement-receipt/${id}`),
     dailyLines: () => h.admin.processCharge.findMany({ where: { tenant_id: tenantId, process_id: process.id, kind: "DAILY" } }),
@@ -469,6 +470,37 @@ test("CA-1c: quitação com tarifa lança o atraso sem alterar recibo e para a c
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const charge = await createDefaultChargeService();
   assert.equal((await charge.accrueProcess(f.tenantId, f.process.id, new Date(f.now.getTime() + DAY))).accrued, 0);
+});
+
+test("N1: prévia e quitação no Prisma conservam o desconto já lançado", async () => {
+  const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+  const f = await dbSettlementFixture(true);
+  const charge = await createDefaultChargeService();
+  assert.equal((await charge.accrueProcess(f.tenantId, f.process.id, f.now, f.userId)).accrued, 3);
+  const [daily] = await f.dailyLines();
+  assert.ok(daily);
+  const discount = await f.addCharge({
+    kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "-50.00",
+    adjustment_of_charge_id: daily.id, description: "Desconto autorizado", client_action_id: randomUUID(),
+  });
+  assert.equal(discount.status, 201, JSON.stringify(discount.json));
+  const where = { tenant_id: f.tenantId, process_id: f.process.id };
+  const ledger = () => h.admin.processCharge.findMany({
+    where, orderBy: { id: "asc" }, select: { id: true, total_amount: true },
+  });
+  const book = await ledger();
+  const preview = await f.preview();
+  assert.equal(preview.status, 200, JSON.stringify(preview.json));
+  assert.equal(preview.json.data.amount, "283.00");
+  const paid = await f.pay(preview.json.data.amount);
+  assert.equal(paid.status, 200, JSON.stringify(paid.json));
+  assert.equal(paid.json.data.settlement.amount, preview.json.data.amount);
+  const receipt = await f.receipt(paid.json.data.settlement.id);
+  assert.equal(receipt.status, 200, JSON.stringify(receipt.json));
+  assert.equal(receipt.json.data.amount, "283.00");
+  assert.deepEqual(await ledger(), book);
+  assert.equal((await charge.getReleaseChargeState(f.tenantId, f.process.id, f.now))?.debtsSettled, true);
+  assert.ok(await f.stoppedAt());
 });
 
 test("N4: a unidade de quitação lança as diárias e seus eventos em lote", async () => {

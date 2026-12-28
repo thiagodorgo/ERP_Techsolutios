@@ -415,16 +415,16 @@ export function legacyAccrualFields(
   return { legacyHold: basis.hold, legacyBilledThrough: stopDay, legacyPaidStopAt: endOfLocalDay(stopDay, timezone) };
 }
 
-// A-01 — COBERTURA do horizonte por refDate: quantas ocorrências daquela data já estão cobertas por uma DAILY de
-// LÍQUIDO POSITIVO. DAILY zerada por estorno do SISTEMA não cobre (o período volta a ser devido); a DISPENSADA por pessoa
-// cobre o dia dela para sempre; líquido NEGATIVO é estado
-// financeiro impossível e falha fechado (não vira cobertura). O period_seq histórico NÃO entra nesta conta.
+// A-01 — Cobertura por refDate: a diária com líquido positivo ou dispensada por pessoa cobre o dia dela.
+// O desconto manual acima da diária também cobre o dia e mantém o líquido assinado na conta da quitação.
+// O estorno do sistema a zero reabre o período. Líquido negativo que não se explica pelo ajuste manual falha fechado.
+// O period_seq histórico não entra nesta conta.
 export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<string, number> {
   const coverage = new Map<string, number>();
   for (const line of lines) {
     if (line.kind !== "DAILY" || line.refDate === undefined) continue;
     const netCents = dailyNetCents(line.id, lines);
-    if (netCents < 0) {
+    if (netCents < 0 && netCents !== moneyToCents(line.totalAmount) + personAdjustmentCents(line, lines)) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_net_negative", "A daily charge has a negative net amount.");
     }
     if (netCents === 0 && !isWaivedDaily(line, lines)) continue; // WAIVED_COVERS_ITS_DAY

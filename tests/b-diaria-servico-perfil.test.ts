@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { describeCoverageGaps, matchesDailyFilter } from "../frontend/src/modules/patios/profiles/daily-service.js";
 import { adaptDailyServicesResponse, adaptProfileDetailResponse, adaptProfilesResponse } from "../frontend/src/modules/patios/profiles/profiles.adapter.js";
 import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
-import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
+import { createMemoryChargeService, getMemoryChargeRepositoryForTests, prepareSettlementInUnit } from "../src/modules/charging/charge.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests } from "../src/modules/release/release.service.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
@@ -438,6 +438,37 @@ async function settlementFixture() {
 
 const settlementNow = new Date(enteredAt.getTime() + 3 * DAY + 3_600_000);
 
+async function overDiscountedDailyFixture() {
+  const f = await settlementFixture();
+  await price(f.who.tenantId, f.daily.id, 41, { validFrom: enteredAt });
+  assert.equal((await f.charging.accrueProcess(f.who.tenantId, f.flow.processId, settlementNow)).accrued, 3);
+  const daily = (await f.lines()).find((line) => line.kind === "DAILY");
+  assert.ok(daily);
+  await f.charging.createManual(f.who, f.flow.processId, {
+    kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "-50.00",
+    adjustment_of_charge_id: daily.id, description: "Desconto autorizado",
+  });
+  return f;
+}
+
+for (const origin of ["balcão", "on-line"] as const) {
+  test(`N1: desconto maior que a diária mantém o total da prévia no recibo (${origin})`, async () => {
+    const f = await overDiscountedDailyFixture();
+    const amounts = async () => (await f.lines()).map((line) => [line.id, line.totalAmount]);
+    const before = await amounts();
+    const preview = await f.charging.getSettlementPreview(f.who, f.flow.processId, settlementNow);
+    assert.equal(preview.amount, "283.00");
+    const paid = origin === "balcão" ? await f.pay(settlementNow, preview.amount) : await applyOnline(f, preview.amount);
+    assert.equal(paid.kind, "settlement");
+    assert.equal(paid.receipt.amount, preview.amount);
+    assert.equal(paid.receipt.settledTotal, preview.amount);
+    assert.equal(paid.receipt.origin ?? "balcão", origin === "on-line" ? "online" : origin);
+    assert.deepEqual(await amounts(), before);
+    assert.equal((await f.charging.getReleaseChargeState(f.who.tenantId, f.flow.processId, settlementNow))?.debtsSettled, true);
+    assert.ok((await f.context())?.dailyPaidStopAt);
+  });
+}
+
 test("CA-1a: a prévia avisa quando falta tarifa e a quitação da remoção conserva a conta de diárias", async () => {
   const f = await settlementFixture();
   const preview = await f.charging.getSettlementPreview(f.who, f.flow.processId, settlementNow);
@@ -495,41 +526,45 @@ test("CA-1d: acerto de valor zero com dinheiro anterior conserva a conta quando 
   assert.equal((await f.context())?.dailyPaidStopAt, undefined, "sem tarifa, o acerto zero não encerra a conta das diárias");
 });
 
-test("CA-1e: o miolo da baixa on-line aplica o dinheiro com tarifa desativada e conserva a conta", async () => {
-  const f = await settlementFixture();
-  const { tariff } = await price(f.who.tenantId, f.daily.id, 41, { validFrom: enteredAt });
-  await tariffs.update({ tenantId: f.who.tenantId, tariffId: tariff.id, isActive: false });
+async function applyOnline(f: Awaited<ReturnType<typeof settlementFixture>>, amount: string) {
   const { tenantId, userId } = f.who;
   const { processId } = f.flow;
   const postingDate = deriveBusinessDate(settlementNow);
   const competencia = deriveCompetencia(settlementNow);
   const paymentIntentId = randomUUID();
   const receiptId = randomUUID();
+  const amountCents = Number(amount.replace(".", ""));
   const runner = createMemorySettlementUnitRunner(f.ledger, f.flow.repo, (t, p, at, actorId) => f.charging.accrueProcess(t, p, at, actorId));
   const { result } = await runner.run(tenantId, async (unit) => {
     const process = await unit.findProcessForUpdate(tenantId, processId);
-    const accrual = await unit.charges.loadAccrualContext(tenantId, processId);
-    assert.ok(process && accrual);
+    assert.ok(process);
+    const prepared = await prepareSettlementInUnit(unit, process, {
+      tenantId, processId, occurredAt: settlementNow, registeredAt: settlementNow, amountCents, paymentMethod: "pix",
+    });
+    assert.equal(prepared.selection.kind, "settlement");
     const { event } = await registerOnlineIngressInUnit(unit, {
       tenantId, processId, paymentIntentId, receiptId,
-      fact: { kind: "capture", providerFactKey: receiptId, grossCents: 21_000, occurredAt: settlementNow },
+      fact: { kind: "capture", providerFactKey: receiptId, grossCents: amountCents, occurredAt: settlementNow },
       yardAccountId: f.account.id, actorUserId: userId, currency: "BRL", paymentMethod: "pix",
-      serviceCents: 21_000, resolved: { kind: "open", postingDate, competencia },
+      serviceCents: amountCents, resolved: { kind: "open", postingDate, competencia },
     });
     return postSettlementMoneyInUnit(unit, {
-      tenantId, processId, process, accrual,
-      selection: {
-        kind: "settlement", coversAll: true, currency: "BRL", totalDueCents: 21_000,
-        lines: [{ charge: f.removal, amountCents: 21_000 }], stampChargeIds: [f.removal.id],
-      },
-      registeredAt: settlementNow, suspendedFrom: undefined, stoppedAt: settlementNow, estornos: [],
+      ...prepared, tenantId, processId, process, selection: prepared.selection, registeredAt: settlementNow,
       account: { ...f.account, isActive: true }, competencia, actorUserId: userId,
       occurredAt: settlementNow, paymentMethod: "pix", clientActionId: `online:${receiptId}:1`, requestFingerprint: "a".repeat(64),
-      amount: "210.00", amountCents: 21_000, titleDescription: "Quitação on-line",
+      amount, amountCents, titleDescription: "Quitação on-line",
       origin: "online", paymentIntentId, receiptId, actNumber: 1, postingDate,
-      allocations: [{ moneyEventId: event.id, serviceCents: 21_000 }],
+      allocations: [{ moneyEventId: event.id, serviceCents: amountCents }],
     });
   });
+  return result;
+}
+
+test("CA-1e: o miolo da baixa on-line aplica o dinheiro com tarifa desativada e conserva a conta", async () => {
+  const f = await settlementFixture();
+  const { tariff } = await price(f.who.tenantId, f.daily.id, 41, { validFrom: enteredAt });
+  await tariffs.update({ tenantId: f.who.tenantId, tariffId: tariff.id, isActive: false });
+  const result = await applyOnline(f, "210.00");
   assert.equal(result.receipt.amount, "210.00");
   assert.equal(result.receipt.origin, "online");
   assert.ok((await f.lines()).find((line) => line.id === f.removal.id)?.settledAt);
