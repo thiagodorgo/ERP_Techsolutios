@@ -52,6 +52,7 @@ export type LegacyUserDecision = {
   readonly withheldCapabilities: LegacyPermissionMapping["withheldCapabilities"];
   readonly mappedRoleKeys: LegacyPermissionMapping["roleKeys"];
   readonly mappedPermissionKeys: LegacyPermissionMapping["permissionKeys"];
+  readonly isAuthority: boolean;
   readonly historicalPayload: Readonly<Record<string, LegacyArchiveJsonValue>>;
 };
 
@@ -110,6 +111,7 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
     withheldCapabilities: ownMapping?.withheldCapabilities ?? [],
     mappedRoleKeys: accepted ? mapping.roleKeys : [],
     mappedPermissionKeys: accepted ? mapping.permissionKeys : [],
+    isAuthority: authority,
     historicalPayload: toHistoricalPayload(row),
   } as const;
 
@@ -143,6 +145,55 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
     return decision(base, "blocked_historical", "outside_activity_window", "request_reactivation_review");
   }
   return decision(base, "awaiting_invitation", "eligible_recent_activity", "invite_in_m11_05");
+}
+
+type CutoverUserDecision =
+  | { readonly kind: "existing_user" | "create_user"; readonly userId: string }
+  | { readonly kind: "authority_review"; readonly reason: string; readonly writeHold: boolean }
+  | { readonly kind: "hold"; readonly reason: string }
+  | { readonly kind: "archive" | "replay" };
+
+const AUTHORITY_WITHOUT_PROOF = "authority_without_recent_proof";
+const AUTHORITY_REQUIRES_REVIEW = "authority_requires_individual_review";
+
+export function decideCutoverUser(input: {
+  readonly origin: LegacyUserDecision;
+  readonly targetUserId: string;
+  readonly existingUserId: string | null;
+  readonly emailOwnerId: string | null;
+  readonly previousHoldReason: string | null;
+}): CutoverUserDecision {
+  const { origin, targetUserId, existingUserId, emailOwnerId, previousHoldReason } = input;
+  const linkedUserId = existingUserId ?? (emailOwnerId === targetUserId ? targetUserId : null);
+  if (linkedUserId) return { kind: "existing_user", userId: linkedUserId };
+
+  if (previousHoldReason !== null) {
+    if (previousHoldReason === AUTHORITY_WITHOUT_PROOF || previousHoldReason === AUTHORITY_REQUIRES_REVIEW) {
+      return { kind: "authority_review", reason: previousHoldReason, writeHold: false };
+    }
+    return { kind: "replay" };
+  }
+
+  if (origin.isAuthority) {
+    return {
+      kind: "authority_review",
+      reason: origin.status === "authority_review" ? origin.reason : AUTHORITY_REQUIRES_REVIEW,
+      writeHold: true,
+    };
+  }
+
+  switch (origin.status) {
+    case "identity_pending":
+    case "scope_pending":
+    case "permission_pending":
+      return { kind: "hold", reason: origin.reason };
+    case "awaiting_invitation":
+      if (emailOwnerId) return { kind: "hold", reason: "email_conflicts_with_current_user" };
+      if (origin.mappedRoleKeys.length === 0) return { kind: "hold", reason: "permission_mapping_unresolved" };
+      return { kind: "create_user", userId: targetUserId };
+    default:
+      return { kind: "archive" };
+  }
 }
 
 function permissionMappingAccepted(row: LegacyUserRow, sourceKey: string, mapping: unknown): boolean {

@@ -56,6 +56,7 @@ import { hashPassword } from "../../auth/services/password.service.js";
 import { generateInitialPassword } from "../../authority/authority-password.js";
 import { withTenantRls } from "../../../database/rls.js";
 import { UserPermissionGrantRepository } from "../repositories/user-permission-grant.repository.js";
+import { legacyUserReconciliationListQuery } from "../../legacy-import/legacy-user-reconciliation-prisma.repository.js";
 import { provisionDefaultCostCenterForTenant } from "../../registry/financial-classifications/financial-classifications.service.js";
 
 export class PrismaCoreSaasService {
@@ -451,8 +452,7 @@ export class PrismaCoreSaasService {
     assertTenantId(tenantId);
     const client = await this.identityPrisma();
     const rows = await withTenantRls(client, tenantId, (tx) => tx.legacyUserReconciliation.findMany({
-      where: { tenant_id: tenantId },
-      orderBy: [{ created_at: "asc" }, { id: "asc" }],
+      ...legacyUserReconciliationListQuery(tenantId),
       select: {
         id: true,
         user_id: true,

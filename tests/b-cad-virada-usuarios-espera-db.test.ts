@@ -19,7 +19,7 @@ const databaseUrl = process.env.DATABASE_URL;
 const businessTimeZone = "America/Sao_Paulo";
 const profileMap = syntheticLegacyProfileMap([{ legacyProfileKey: "PERFIL-A", categories: "CONS" }]);
 
-function planUser(sourceKey: string, { hasYard = true, hasProfile = true } = {}) {
+function planUser(sourceKey: string, { hasYard = true, hasProfile = true, authority = false } = {}) {
   const row: LegacyUserRow = {
     ...Object.fromEntries(LEGACY_USER_COLUMNS.map((column) => [column, null])) as LegacyUserRow,
     us_id: sourceKey,
@@ -28,6 +28,7 @@ function planUser(sourceKey: string, { hasYard = true, hasProfile = true } = {})
     us_status: "S",
     us_nivel: "PERFIL-A",
     us_patio: hasYard ? "7" : null,
+    us_autoridade: authority ? "42" : null,
   };
   return reconcileLegacyUser(row, {
     businessTimeZone,
@@ -144,8 +145,59 @@ test("T-18-db · CA-F10-4: virada guarda critérios pendentes e preserva a decis
     assert.equal(m11.import_batch_id, commonBatch.id);
     assert.ok(m11.user_id);
     assert.deepEqual(await persist(readyForM11, commonBatch.id), m11);
-    assert.equal(await persist(cases[2].decision), null);
-    assert.deepEqual(await readIssues(), savedIssues);
+    const replay = await persist(cases[2].decision);
+    assert.equal(replay?.status, "awaiting_invitation");
+    assert.equal(replay?.user_id, m11.user_id);
+    const afterReplay = await readIssues();
+    const closed = afterReplay.find((issue) => issue.source_key_ref === ref("3"))!;
+    assert.equal(closed.state, "resolved");
+    assert.equal(closed.reason, "permission_mapping_unresolved");
+    assert.equal(closed.resolved_by, m11.user_id);
+    assert.ok(closed.resolution_note);
+    assert.ok(closed.resolved_at);
+    assert.deepEqual(afterReplay.filter((issue) => issue.id !== closed.id), savedIssues.filter((issue) => issue.id !== closed.id));
+    assert.deepEqual(await persist(cases[2].decision), replay);
+    assert.deepEqual(await readIssues(), afterReplay);
+
+    const authority = planUser("5", { authority: true });
+    const review = await persist(authority);
+    assert.equal(review?.status, "authority_review");
+    assert.equal(review?.reason, "authority_requires_individual_review");
+    assert.equal(review?.next_action, "review_authority_individually");
+    assert.equal(review?.user_id, null);
+    assert.deepEqual(await persist(authority), review);
+    const reviewHolds = (await readIssues()).filter((issue) => issue.source_key_ref === ref("5"));
+    assert.deepEqual(reviewHolds.map(({ issue_code, severity, state, reason }) => [issue_code, severity, state, reason]), [
+      ["hold_missing_criteria", "review", "open", "authority_requires_individual_review"],
+    ]);
+
+    await withTenantRls(client, tenant.id, async (tx) => {
+      const historical = await tx.historicalRecord.findUniqueOrThrow({
+        where: { tenant_id_source_table_source_key: { tenant_id: tenant.id, source_table: "usuarios", source_key: "2" } },
+      });
+      await tx.legacyUserReconciliation.create({
+        data: {
+          tenant_id: tenant.id,
+          source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM,
+          source_table: "usuarios",
+          source_key: "2",
+          import_batch_id: batch.id,
+          status: "scope_pending",
+          reason: "operational_scope_unresolved",
+          next_action: "review_operational_scope",
+          business_timezone: businessTimeZone,
+          cutoff_at: cases[1].decision.cutoffAt,
+          historical_record_id: historical.id,
+        },
+      });
+      assert.equal(await tx.legacyUserReconciliation.count({ where: { ...where, source_key: "5" } }), 0);
+      assert.equal(await tx.user.count({ where }), 2);
+      assert.equal(await tx.userInvitation.count({ where }), 0);
+    });
+    const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
+    const listed = await new PrismaCoreSaasService(undefined, client).listLegacyUserSummariesForTenant(tenant.id);
+    assert.deepEqual(listed.map(({ reference }) => reference), (await readDecisions()).map(({ id }) => id));
+    assert.deepEqual(listed.map(({ reference }) => reference).sort(), [common.id, m11.id].sort());
   } finally {
     await withTenantRls(client, tenant.id, async (tx) => {
       await tx.legacyImportIssue.deleteMany({ where });

@@ -4,7 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { assertLegacyArchiveProjection, LEGACY_ARCHIVE_SOURCE_SYSTEM, payloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
 import { normalizeLegacySourceKey } from "./dictionaries/index.js";
 import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "./legacy-import-issues.service.js";
-import { deterministicLegacyUserId, type LegacyUserDecision } from "./legacy-user-reconciliation.js";
+import { decideCutoverUser, deterministicLegacyUserId, type LegacyUserDecision } from "./legacy-user-reconciliation.js";
 
 export type PersistLegacyUserDecisionInput = {
   readonly importBatchId: string;
@@ -13,46 +13,37 @@ export type PersistLegacyUserDecisionInput = {
   readonly actorUserId?: string | null;
 };
 
+type CutoverUserResult = Pick<LegacyUserReconciliation, "import_batch_id" | "status" | "reason" | "next_action" | "user_id"> & {
+  readonly id?: never;
+};
+
+export function legacyUserReconciliationListQuery(tenantId: string) {
+  return {
+    where: {
+      tenant_id: tenantId,
+      OR: [{ user_id: { not: null } }, { import_batch: { target_yard_legacy_id: null } }, { import_batch: { dry_run: true } }],
+    },
+    orderBy: [{ created_at: "asc" }, { id: "asc" }],
+  } satisfies Prisma.LegacyUserReconciliationFindManyArgs;
+}
+
 export class PrismaLegacyUserReconciliationRepository {
   constructor(private readonly client: PrismaClient) {}
 
-  persist(tenantId: string, input: PersistLegacyUserDecisionInput): Promise<LegacyUserReconciliation | null> {
+  persist(tenantId: string, input: PersistLegacyUserDecisionInput): Promise<LegacyUserReconciliation | CutoverUserResult | null> {
     assertLegacyArchiveProjection("usuarios", input.decision.historicalPayload);
     return withTenantRls(this.client, tenantId, async (tx) => {
       const cutover = await isCutoverBatch(tx, tenantId, input.importBatchId);
-      // O mesmo lote conserva a decisão registrada na espera, inclusive depois de revisão humana.
-      if (cutover && await hasCutoverHold(tx, tenantId, input)) return null;
-
       const existing = await tx.legacyUserReconciliation.findFirst({
         where: { tenant_id: tenantId, source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM, source_table: "usuarios", source_key: input.decision.sourceKey },
       });
-      // Versões anteriores ocupavam a chave M11 com uma virada que só arquivou a origem.
-      const established = existing && (
-        existing.user_id !== null || !(existing.import_batch_id === input.importBatchId
-          ? cutover
-          : await isCutoverBatch(tx, tenantId, existing.import_batch_id))
-      );
-      if (!cutover && established) return existing;
+      if (cutover) return persistCutoverUser(tx, tenantId, input, existing?.user_id ?? null);
+      // A primeira decisão do M11 reaproveita a chave ocupada por versões anteriores da virada.
+      if (existing && !(await isCutoverBatch(tx, tenantId, existing.import_batch_id))) return existing;
 
       const { status, reason, nextAction, targetUserId } = await evaluateEmailOwnership(tx, tenantId, input.decision);
-      if (cutover && targetUserId === null) {
-        if (!existing) await preserveHistoricalUser(tx, tenantId, input, status);
-        await putCutoverHold(tx, tenantId, input, { status, reason });
-        return null;
-      }
-      if (established) return existing;
-
-      const historicalId = await preserveHistoricalUser(tx, tenantId, input, status);
-      let userId: string | null = null;
-      if (targetUserId) {
-        const user = await tx.user.upsert({
-          where: { tenant_id_id: { tenant_id: tenantId, id: targetUserId } },
-          create: { id: targetUserId, tenant_id: tenantId, branch_id: null, name: input.decision.name!, email: input.decision.normalizedEmail!, status: "inactive" },
-          update: {},
-        });
-        userId = user.id;
-        await putMap(tx, tenantId, input, "User", userId);
-      }
+      const historicalId = await preserveHistoricalUser(tx, tenantId, input, targetUserId !== null);
+      const userId = targetUserId ? await createLegacyUser(tx, tenantId, input, targetUserId) : null;
 
       const data = {
         status,
@@ -89,21 +80,100 @@ export class PrismaLegacyUserReconciliationRepository {
   }
 
   listByTenant(tenantId: string): Promise<readonly LegacyUserReconciliation[]> {
-    return withTenantRls(this.client, tenantId, (tx) => tx.legacyUserReconciliation.findMany({
-      where: {
-        tenant_id: tenantId,
-        OR: [{ user_id: { not: null } }, { import_batch: { target_yard_legacy_id: null } }, { import_batch: { dry_run: true } }],
-      },
-      orderBy: [{ created_at: "asc" }, { id: "asc" }],
-    }));
+    return withTenantRls(this.client, tenantId, (tx) =>
+      tx.legacyUserReconciliation.findMany(legacyUserReconciliationListQuery(tenantId)));
   }
+}
+
+async function persistCutoverUser(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: PersistLegacyUserDecisionInput,
+  reconciledUserId: string | null,
+): Promise<CutoverUserResult | null> {
+  const origin = input.decision;
+  const targetUserId = deterministicLegacyUserId(tenantId, origin.sourceKey);
+  const key = cutoverHoldKey(tenantId, input);
+  const mapping = reconciledUserId === null ? await tx.legacyRecordMap.findFirst({
+    where: {
+      tenant_id: tenantId,
+      source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM,
+      source_table: "usuarios",
+      source_key: origin.sourceKey,
+      target_model: "User",
+    },
+    orderBy: [{ created_at: "asc" }, { id: "asc" }],
+    select: { target_id: true },
+  }) : null;
+  const existingUserId = reconciledUserId ?? mapping?.target_id ?? (await tx.user.findUnique({
+    where: { tenant_id_id: { tenant_id: tenantId, id: targetUserId } },
+    select: { id: true },
+  }))?.id ?? null;
+  const previousHold = existingUserId === null ? await tx.legacyImportIssue.findFirst({
+    where: key,
+    select: { reason: true },
+  }) : null;
+  const emailOwner = existingUserId === null && previousHold === null && !origin.isAuthority &&
+    origin.status === "awaiting_invitation" ? await findEmailOwner(tx, tenantId, origin.normalizedEmail!) : null;
+
+  const outcome = decideCutoverUser({
+    origin, targetUserId, existingUserId, emailOwnerId: emailOwner?.id ?? null,
+    previousHoldReason: previousHold?.reason ?? null,
+  });
+
+  if (outcome.kind === "replay") return null;
+  if (outcome.kind === "authority_review" && !outcome.writeHold) {
+    return authorityReviewResult(input.importBatchId, outcome.reason);
+  }
+  const linked = outcome.kind === "existing_user" || outcome.kind === "create_user";
+  await preserveHistoricalUser(tx, tenantId, input, linked);
+  if (outcome.kind === "existing_user" || outcome.kind === "create_user") {
+    const userId = outcome.kind === "create_user" ? await createLegacyUser(tx, tenantId, input, outcome.userId) : outcome.userId;
+    await closeCutoverHolds(tx, tenantId, input, userId);
+    return {
+      import_batch_id: input.importBatchId,
+      status: "awaiting_invitation",
+      reason: "legacy_user_linked",
+      next_action: "invite_in_m11_05",
+      user_id: userId,
+    };
+  }
+  if (outcome.kind === "hold" || outcome.kind === "authority_review") {
+    await upsertLegacyImportIssuePreservingReasons(tx, {
+      tenantId,
+      importBatchId: input.importBatchId,
+      actorUserId: input.actorUserId,
+      issue: { sourceTable: key.source_table, sourceKeyRef: key.source_key_ref, issueCode: key.issue_code, severity: "review", reason: outcome.reason },
+    });
+  }
+  return outcome.kind === "authority_review" ? authorityReviewResult(input.importBatchId, outcome.reason) : null;
+}
+
+function authorityReviewResult(importBatchId: string, reason: string): CutoverUserResult {
+  return {
+    import_batch_id: importBatchId,
+    status: "authority_review",
+    reason,
+    next_action: "review_authority_individually",
+    user_id: null,
+  };
+}
+
+async function createLegacyUser(tx: Prisma.TransactionClient, tenantId: string, input: PersistLegacyUserDecisionInput, targetUserId: string) {
+  const user = await tx.user.upsert({
+    where: { tenant_id_id: { tenant_id: tenantId, id: targetUserId } },
+    create: { id: targetUserId, tenant_id: tenantId, branch_id: null, name: input.decision.name!, email: input.decision.normalizedEmail!, status: "inactive" },
+    update: {},
+  });
+  await putMap(tx, tenantId, input, "User", user.id);
+  return user.id;
 }
 
 async function preserveHistoricalUser(
   tx: Prisma.TransactionClient,
   tenantId: string,
   input: PersistLegacyUserDecisionInput,
-  status: string,
+  linked: boolean,
 ): Promise<string> {
   const historical = await tx.historicalRecord.upsert({
     where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: "usuarios", source_key: input.decision.sourceKey } },
@@ -112,8 +182,8 @@ async function preserveHistoricalUser(
       source_system: LEGACY_ARCHIVE_SOURCE_SYSTEM,
       source_table: "usuarios",
       source_key: input.decision.sourceKey,
-      record_class: status === "awaiting_invitation" ? "both" : "historical",
-      period_state: status === "awaiting_invitation" ? "open" : "closed",
+      record_class: linked ? "both" : "historical",
+      period_state: linked ? "open" : "closed",
       business_date: input.decision.lastActivityAt,
       payload: input.decision.historicalPayload as Prisma.InputJsonValue,
       payload_schema_version: payloadSchemaVersion("usuarios"),
@@ -132,10 +202,7 @@ async function evaluateEmailOwnership(tx: Prisma.TransactionClient, tenantId: st
   if (status !== "awaiting_invitation") return { status, reason, nextAction, targetUserId: null };
 
   const targetUserId = deterministicLegacyUserId(tenantId, decision.sourceKey);
-  const emailOwner = await tx.user.findFirst({
-    where: { tenant_id: tenantId, email: decision.normalizedEmail! },
-    select: { id: true },
-  });
+  const emailOwner = await findEmailOwner(tx, tenantId, decision.normalizedEmail!);
   if (emailOwner && emailOwner.id !== targetUserId) {
     return {
       status: "identity_pending" as const,
@@ -155,8 +222,8 @@ async function isCutoverBatch(tx: Prisma.TransactionClient, tenantId: string, im
   return batch !== null && batch.target_yard_legacy_id !== null && !batch.dry_run;
 }
 
-function needsCutoverHold(status: string): boolean {
-  return status === "identity_pending" || status === "scope_pending" || status === "permission_pending";
+function findEmailOwner(tx: Prisma.TransactionClient, tenantId: string, email: string) {
+  return tx.user.findFirst({ where: { tenant_id: tenantId, email }, select: { id: true } });
 }
 
 function cutoverHoldKey(tenantId: string, input: PersistLegacyUserDecisionInput) {
@@ -169,38 +236,28 @@ function cutoverHoldKey(tenantId: string, input: PersistLegacyUserDecisionInput)
   } as const;
 }
 
-async function hasCutoverHold(
+async function closeCutoverHolds(
   tx: Prisma.TransactionClient,
   tenantId: string,
   input: PersistLegacyUserDecisionInput,
-): Promise<boolean> {
-  const issue = await tx.legacyImportIssue.findFirst({
-    where: cutoverHoldKey(tenantId, input),
-    select: { id: true },
-  });
-  return issue !== null;
-}
-
-async function putCutoverHold(
-  tx: Prisma.TransactionClient,
-  tenantId: string,
-  input: PersistLegacyUserDecisionInput,
-  decision: Pick<LegacyUserReconciliation, "status" | "reason">,
+  userId: string,
 ): Promise<void> {
-  const { status, reason } = decision;
-  if (!needsCutoverHold(status)) return;
-
   const key = cutoverHoldKey(tenantId, input);
-  await upsertLegacyImportIssuePreservingReasons(tx, {
-    tenantId,
-    importBatchId: input.importBatchId,
-    actorUserId: input.actorUserId,
-    issue: {
-      sourceTable: key.source_table,
-      sourceKeyRef: key.source_key_ref,
-      issueCode: key.issue_code,
-      severity: "review",
-      reason,
+  const resolverId = input.actorUserId ?? userId;
+  await tx.legacyImportIssue.updateMany({
+    where: {
+      tenant_id: tenantId,
+      source_table: key.source_table,
+      source_key_ref: key.source_key_ref,
+      issue_code: key.issue_code,
+      state: "open",
+    },
+    data: {
+      state: "resolved",
+      resolution_note: "Encerramento automático: a origem já está vinculada a um usuário.",
+      resolved_by: resolverId,
+      resolved_at: new Date(),
+      updated_by: resolverId,
     },
   });
 }
