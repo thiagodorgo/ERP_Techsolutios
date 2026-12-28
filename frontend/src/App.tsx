@@ -581,15 +581,7 @@ export function App() {
             />
             <Route
               path="/relatorios/faturamento"
-              element={
-                <PermissionGuard permissions={["reports:read"]}>
-                  <PermissionGuard permissions={["reports:money:read"]}>
-                    <PermissionGuard permissions={["screen:reports.billing"]}>
-                      <BillingReportPage />
-                    </PermissionGuard>
-                  </PermissionGuard>
-                </PermissionGuard>
-              }
+              element={<BillingReportPage />}
             />
             <Route
               path="/cadastros/orgaos-unidades"

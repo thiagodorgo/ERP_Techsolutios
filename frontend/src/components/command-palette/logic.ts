@@ -1,5 +1,5 @@
-import { canReadBillingReport } from "../../../../src/modules/reports/billing/billing.access";
 import { buildSidebarNav, YARD_CASH_PATH, YARD_CASH_PERMISSIONS } from "../../layouts/appSidebarNav";
+import { BILLING_REPORT_NAVIGATION, type BillingReportSession } from "../../modules/billing-report/billing-report.access";
 import { tenantNavigation } from "../../navigation/tenantNavigation";
 
 // Destino navegável da paleta (Ctrl+K): rótulo PT-BR + rota real + grupo (seção) PT-BR.
@@ -16,28 +16,25 @@ const PATH_ALL_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map(
   tenantNavigation.flatMap((item) => (item.requiredAllPermissions ? [[item.path, item.requiredAllPermissions] as const] : [])),
 );
 
-// Destinos visíveis para o papel = mesmos itens da sidebar (buildSidebarNav já molda
-// por papel + allowlist MVP) filtrados AINDA pela permissão real (can). Assim a paleta
-// mostra exatamente o que o usuário pode ver — igual à sidebar — sem duplicar regra.
+// Faturamento chega de buildSidebarNav com a decisão completa da sessão e do menu do servidor.
+// Os demais destinos conservam os filtros de permissão da paleta.
 export function buildCommandDestinations(
   roles: readonly string[],
   can: (permission: string) => boolean,
-  backendRoles?: readonly string[],
+  billingSession?: BillingReportSession,
 ): CommandDestination[] {
   const seen = new Set<string>();
   const destinations: CommandDestination[] = [];
 
-  for (const group of buildSidebarNav(roles, new Set(), null, [], backendRoles)) {
+  for (const group of buildSidebarNav(roles, new Set(), null, [], billingSession)) {
     for (const item of group.items) {
       if (seen.has(item.path)) continue;
-      if (item.path === "/relatorios/faturamento" && !canReadBillingReport(backendRoles)) continue;
-      const required = PATH_PERMISSIONS.get(item.path);
-      // Com mapa de permissão: exige ao menos uma concedida (backend é autoridade).
-      // Sem mapa: já foi filtrado por papel pela sidebar, então mantém.
-      if (required && required.length > 0 && !required.some((permission) => can(permission))) continue;
-      if (!(PATH_ALL_PERMISSIONS.get(item.path) ?? []).every((permission) => can(permission))) continue;
-      // Caixa exige todas as chaves, como o menu e a página.
-      if (item.path === YARD_CASH_PATH && !YARD_CASH_PERMISSIONS.every((permission) => can(permission))) continue;
+      if (item.path !== BILLING_REPORT_NAVIGATION.path) {
+        const required = PATH_PERMISSIONS.get(item.path);
+        if (required?.length && !required.some((permission) => can(permission))) continue;
+        if (!(PATH_ALL_PERMISSIONS.get(item.path) ?? []).every((permission) => can(permission))) continue;
+        if (item.path === YARD_CASH_PATH && !YARD_CASH_PERMISSIONS.every((permission) => can(permission))) continue;
+      }
       seen.add(item.path);
       destinations.push({ label: item.label, path: item.path, group: group.label });
     }

@@ -19,6 +19,7 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
   const [isFallback, setIsFallback] = useState(true);
   // Ω-ACESSO — vazio no fallback: sem menu real do backend, nada é escondido por provisionamento.
   const [governedPaths, setGovernedPaths] = useState<string[]>([]);
+  const [enabledModules, setEnabledModules] = useState<string[]>([]);
 
   const refetch = useCallback(async () => {
     if (!enabled) {
@@ -27,6 +28,7 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
       setError(null);
       setIsFallback(true);
       setGovernedPaths([]);
+      setEnabledModules([]);
       return;
     }
 
@@ -39,10 +41,12 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
         setItems(fallbackItems);
         setIsFallback(true);
         setGovernedPaths([]);
+        setEnabledModules([]);
       } else {
         setItems(nextItems);
         setIsFallback(false);
         setGovernedPaths(response.metadata?.governedPaths ?? []);
+        setEnabledModules(response.metadata?.enabledModules ?? []);
       }
       setError(null);
     } catch (caughtError) {
@@ -50,6 +54,7 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
       setError(caughtError instanceof Error ? caughtError : new Error("Navigation menu unavailable."));
       setIsFallback(true);
       setGovernedPaths([]);
+      setEnabledModules([]);
     } finally {
       setLoading(false);
     }
@@ -65,6 +70,7 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
     error,
     isFallback,
     governedPaths,
+    enabledModules,
     refetch,
   };
 }

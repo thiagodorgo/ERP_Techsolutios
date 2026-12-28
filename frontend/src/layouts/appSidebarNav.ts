@@ -1,4 +1,4 @@
-import { canReadBillingReport } from "../../../src/modules/reports/billing/billing.access";
+import { BILLING_REPORT_NAVIGATION, isBillingReportVisible, type BillingReportSession } from "../modules/billing-report/billing-report.access";
 import {
   KeyRound,
   AlertTriangle,
@@ -244,7 +244,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   frota: [VIATURAS, REBOQUES, GUINCHEIROS, ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS],
   cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
-  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA, FATURAMENTO],
+  financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, ESTOQUE_CUSTODIA],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
   patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
@@ -428,23 +428,22 @@ export function buildSidebarNav(
   plannedPaths: ReadonlySet<string> = new Set<string>(),
   groupPanelOrganizations: number | null = null,
   grantedModules: readonly string[] = [],
-  backendRoles?: readonly string[],
+  billingSession?: BillingReportSession,
 ): NavGroup[] {
   const hidden = groupPanelNavVisible(groupPanelOrganizations) ? plannedPaths : new Set([...plannedPaths, GROUP_PANEL_PATH]);
-  const baseGroups = NAV_BY_ROLE[roleKindFor(roles)]
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) => MVP_NAV_PATHS.has(item.path) && !hidden.has(item.path)),
-    }))
+  const roleGroups = NAV_BY_ROLE[roleKindFor(roles)];
+  // O perfil define onde apresentar Faturamento. O item candidato sempre passa pelo filtro da sessão.
+  const groups = roleGroups.some((group) => group.items.some((item) => item.path === BILLING_REPORT_NAVIGATION.path))
+    ? roleGroups
+    : [...roleGroups, { label: G_RELATORIOS.label, items: [FATURAMENTO] }];
+  const isVisible = (item: NavItem) => MVP_NAV_PATHS.has(item.path) && (
+    item.path === BILLING_REPORT_NAVIGATION.path
+      ? isBillingReportVisible(billingSession, BILLING_REPORT_NAVIGATION)
+      : !hidden.has(item.path)
+  );
+  const baseGroups = groups
+    .map((group) => ({ ...group, items: group.items.filter(isVisible) }))
     .filter((group) => group.items.length > 0);
-
-  // A precedência dos rótulos não deve ocultar faturamento de papéis cumulativos autorizados.
-  if (canReadBillingReport(backendRoles) && !hidden.has(FATURAMENTO.path)
-      && !baseGroups.some((group) => group.items.some((item) => item.path === FATURAMENTO.path))) {
-    const reports = baseGroups.find((group) => group.label === G_RELATORIOS.label);
-    if (reports) reports.items.push(FATURAMENTO);
-    else baseGroups.push({ label: G_RELATORIOS.label, items: [FATURAMENTO] });
-  }
 
   if (grantedModules.length === 0) return baseGroups;
 
@@ -458,7 +457,7 @@ export function buildSidebarNav(
     if (!Object.hasOwn(MODULE_NAV, moduleKey)) continue;
     const items = MODULE_NAV[moduleKey];
     for (const item of items) {
-      if (!existingPaths.has(item.path) && MVP_NAV_PATHS.has(item.path) && !hidden.has(item.path)) {
+      if (!existingPaths.has(item.path) && isVisible(item)) {
         extraItems.push(item);
         existingPaths.add(item.path);
       }
@@ -518,11 +517,6 @@ export function canAccessStockCustody(permissions: readonly string[]): boolean {
   const hasRead = permissions.includes("reports:read");
   const hasMoney = permissions.includes("reports:money:read");
   return hasRead && hasMoney && permissions.includes("screen:reports.stock");
-}
-
-/** B-LEG-M13-04 04c — Faturamento: a mesma régua do Estoque em custódia (as três chaves), com a chave própria da tela. */
-export function canAccessBillingReport(permissions: readonly string[]): boolean {
-  return ["reports:read", "reports:money:read", "screen:reports.billing"].every((permission) => permissions.includes(permission));
 }
 
 export type ProcessReportKey = "movements" | "removals";
@@ -608,9 +602,6 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessStockCustody(permissions)) {
     hidden.add(ESTOQUE_CUSTODIA.path);
-  }
-  if (!canReadBillingReport(backendRoles) || (permissions && !canAccessBillingReport(permissions))) {
-    hidden.add(FATURAMENTO.path);
   }
   if (permissions && !canAccessYardCash(permissions)) {
     hidden.add(YARD_CASH_PATH);

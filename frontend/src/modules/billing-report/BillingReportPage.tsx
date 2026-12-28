@@ -1,14 +1,11 @@
 import { CarFront, FilePenLine, HandCoins, RefreshCw, Scale } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 
-import { canReadBillingReport } from "../../../../src/modules/reports/billing/billing.access";
 import { ColumnBars } from "../../components/charts/DayBars";
 import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
 import { Skeleton } from "../../components/ui";
-import { canAccessBillingReport } from "../../layouts/appSidebarNav";
-import { useAuth } from "../../providers/AuthProvider";
 import { usePermissions } from "../../providers/PermissionProvider";
 import { formatMoney as formatCurrency } from "../patios/charges/charges.adapter";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
@@ -16,6 +13,7 @@ import { ActionAlerts, ActiveFilterChips, DATE_TYPE_LABELS, ExportButton, Filter
 import { canExportProcessReport, periodRange } from "../process-reports/process-reports.service";
 import type { ReportActionState, ReportPeriod } from "../process-reports/process-reports.types";
 import { FilterSelect, shortMoney, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
+import { BILLING_REPORT_NAVIGATION, isBillingReportVisible, type BillingReportOutletContext } from "./billing-report.access";
 import { businessToday, defaultPeriod, filtersFromSearch, monthPeriod, searchForServices, searchFromFilters } from "./billing-report.service";
 import type { BillingDateBasis, BillingFilters, BillingGroup, BillingItem, BillingLine, BillingReport, BillingScopes, BillingSituation, BillingStatus } from "./billing-report.types";
 import { BillingServicesPage, BillingViewTabs, type BillingView } from "./BillingServices";
@@ -25,9 +23,9 @@ type FilterPatch = Partial<Omit<BillingFilters, "limit" | "offset">>;
 
 export function BillingReportPage() {
   const [params] = useSearchParams();
-  const { session } = useAuth();
-  const { permissions } = usePermissions();
-  if (!canReadBillingReport(session?.user.backendRoles) || !canAccessBillingReport(permissions)) {
+  const navigation = useOutletContext<BillingReportOutletContext | null>();
+  if (navigation?.navigationLoading) return null;
+  if (!isBillingReportVisible(navigation?.billingSession, BILLING_REPORT_NAVIGATION)) {
     return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o faturamento." />;
   }
   return params.get("visao") === "servicos" ? <BillingServicesPage /> : <BillingVehiclesPage />;
