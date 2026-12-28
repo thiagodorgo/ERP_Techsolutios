@@ -4,7 +4,7 @@ import test from "node:test";
 import { Client } from "pg";
 import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 
-const migration = "20270107052900_impound_payment_watch_recovery";
+const migration = "20270110072400_impound_payment_watch_recovery";
 const checkName = "impound_payment_refs_recovery_claim_chk";
 const dueName = "impound_payment_refs_recovery_due_idx";
 const rearmName = "impound_payment_refs_recovery_rearm_idx";
