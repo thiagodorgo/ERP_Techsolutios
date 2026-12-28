@@ -234,3 +234,45 @@ test("CP9 — gestão que lê e altera a OS, mas não é o técnico dela, é rec
   assert.equal(ex.conflito, "assignment_changed_pending_review");
   assert.equal((await c.eventos(os)).length, 1);
 });
+
+test("CP10 — a OS muda de técnico entre a conferência e a trava: a chegada vira conflito e nada é gravado; a já gravada segue aceita", async () => {
+  const c = await montar();
+  const { getMemoryWorkOrderRepositoryForTests } = await import("../src/modules/work-orders/work-order.service.js");
+  const repositorio = getMemoryWorkOrderRepositoryForTests();
+  const unidade = repositorio.runFieldRequestUnit.bind(repositorio);
+  const novoTecnico = c.ator("field_technician");
+  /** Barreira: a atribuição ao outro técnico termina depois da 1ª conferência e antes de a unidade abrir. */
+  const enviarComTrocaNoMeio = async (quem: unknown, os: string, id?: string) => {
+    let trocas = 0;
+    repositorio.runFieldRequestUnit = (async (...args: Parameters<typeof unidade>) => {
+      trocas += 1;
+      await c.ordens.assign(c.gestor as never, os, { userId: novoTecnico.userId });
+      return unidade(...args);
+    }) as typeof repositorio.runFieldRequestUnit;
+    try {
+      const r = await c.enviar(quem, os, id);
+      assert.equal(trocas, 1, "a primeira conferência passou e a unidade abriu");
+      return r;
+    } finally {
+      delete (repositorio as { runFieldRequestUnit?: unknown }).runFieldRequestUnit;
+    }
+  };
+
+  for (const quem of [c.tecnico, c.gestor]) {
+    const os = await c.aCaminhoDoPatio();
+    await c.ordens.assign(c.gestor as never, os, { userId: quem.userId });
+    const r = await enviarComTrocaNoMeio(quem, os);
+    assert.equal((await c.eventos(os)).length, 0, "a chegada foi gravada por quem não é mais o técnico");
+    assert.equal(r.status, "conflict", JSON.stringify(r.acao));
+    assert.equal(r.conflito, "assignment_changed_pending_review");
+    assert.equal(r.motivo, "not_assigned_to_actor");
+    assert.equal((await c.enviar(novoTecnico, os)).status, "accepted", "o técnico atual registra");
+  }
+
+  const os = await c.aCaminhoDoPatio();
+  const id = randomUUID();
+  assert.equal((await c.enviar(c.tecnico, os, id)).status, "accepted");
+  c.reiniciar();
+  assert.equal((await enviarComTrocaNoMeio(c.tecnico, os, id)).status, "accepted", "o reenvio só confirma o que já está gravado");
+  assert.equal((await c.eventos(os)).length, 1);
+});

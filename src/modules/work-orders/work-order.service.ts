@@ -1169,8 +1169,11 @@ export class WorkOrderService {
     await this.assertActorIsAssigned(actor, workOrder);
   }
 
-  /** O ator é o técnico atribuído à OS, qualquer que seja o perfil dele; senão, 403 `not_assigned_to_actor`. */
-  private async assertActorIsAssigned(actor: WorkOrderActorContext, workOrder: WorkOrder): Promise<void> {
+  /**
+   * O ator é o técnico atribuído à OS, qualquer que seja o perfil dele; senão, 403 `not_assigned_to_actor`. Devolve as
+   * identidades com que ele casou, para quem grava reconferir a atribuição sob a trava da OS.
+   */
+  private async assertActorIsAssigned(actor: WorkOrderActorContext, workOrder: WorkOrder): Promise<WorkOrderAssignedToActorScope> {
     const resolver = this.references.resolveActorOperatorProfileId;
     const operatorProfileId = resolver ? await resolver(actor) : undefined;
 
@@ -1202,6 +1205,7 @@ export class WorkOrderService {
       });
       throw workOrderNotAssignedError(wasPreviouslyAssigned);
     }
+    return { userId: actor.userId, operatorProfileId };
   }
 
   /**
@@ -1970,7 +1974,7 @@ export class WorkOrderService {
    *
    * B-APP-PONTA-A-PONTA FP-3 — a chegada ao pátio (`yard_arrival`) usa o mesmo caminho: sem motivo e sem aprovação, e com
    * a coleta concluída como condição. As vistorias são lidas ANTES da unidade, para não abrir outra conexão com a trava
-   * tomada; a condição só é cobrada depois da repetição durável.
+   * tomada; a condição só é cobrada depois da repetição durável. A atribuição é conferida antes e DE NOVO sob a trava.
    */
   async recordFieldRequest(
     actor: WorkOrderActorContext,
@@ -1982,7 +1986,7 @@ export class WorkOrderService {
   ): Promise<FieldRequestOutcome> {
     const target = await this.getForMutation(actor, workOrderId);
     // B-APP-PONTA-A-PONTA FP-3 — a chegada ao pátio é só do técnico da OS: nem a gestão, que altera a OS, registra por ele.
-    if (kind === "yard_arrival") await this.assertActorIsAssigned(actor, target);
+    const assignedAs = kind === "yard_arrival" ? await this.assertActorIsAssigned(actor, target) : undefined;
     const eventType = FIELD_REQUEST_EVENT_TYPES[kind];
     const collectionConcluded = kind !== "yard_arrival" || (await this.hasConcludedCollectionRun(actor, target));
     const outcome = await this.repository.runFieldRequestUnit(
@@ -2000,6 +2004,10 @@ export class WorkOrderService {
         if (recorded !== undefined) {
           return { workOrder: target, created: false, dispatcherUserId, reason: recordedReason(recorded) };
         }
+
+        // A OS mudou de técnico entre a conferência acima e a trava: ele era o técnico há um instante, logo é a recusa com a
+        // marca de ex-técnico (conflito no lote, como nas outras ações). Sem consulta nova: a trava está tomada.
+        if (assignedAs && !matchesAssignedToActor(unit, assignedAs)) throw workOrderNotAssignedError(true); // FP-3:atribuicao-sob-trava
 
         const parsed = parseFieldRequestBody(kind, body);
         if (WORK_ORDER_TERMINAL_STATUSES.includes(unit.status)) {
