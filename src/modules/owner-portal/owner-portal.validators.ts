@@ -1,5 +1,5 @@
 // Ω5P PR-16 — validação dos corpos do owner-portal. Erros de FORMATO (400 genérico) NÃO são oráculo de
-// enumeração (independem da existência da placa). O 2 fatores placa+Renavam são OBRIGATÓRIOS.
+// enumeração (independem da existência da placa). Placa e documento do proprietário são obrigatórios.
 
 export class OwnerPortalBadRequestError extends Error {
   constructor(readonly reason: string, message: string) {
@@ -23,7 +23,7 @@ function requireString(value: unknown, field: string, maxLength: number): string
 
 export type LookupRequest = {
   readonly plate: string;
-  readonly renavam: string;
+  readonly ownerDocument: string;
   readonly challengeId: string;
   readonly solution: string;
 };
@@ -52,22 +52,26 @@ export function parseReleaseRequestNote(value: unknown): string | undefined {
   return sanitized;
 }
 
+const LOOKUP_FIELDS = new Set(["plate", "ownerDocument", "challengeId", "solution"]);
+
+export function normalizeOwnerDocument(value: string): string {
+  // CPF e CNPJ têm só dígitos em Party.document_key. Preserve zeros à esquerda.
+  return value.replace(/\D/g, "");
+}
+
 export function parseLookupRequest(body: RawRecord): LookupRequest {
-  const plate = requireString(body.plate ?? body.vehicle_plate, "placa", 16);
-  const renavam = requireString(body.renavam ?? body.vehicle_renavam, "Renavam", 20);
-  // CRÍTICO-1 (defesa em profundidade) — o 2º fator precisa conter DÍGITO. Um Renavam sem dígito ("N/A", "-",
-  // "SEM RENAVAM") normalizaria para "" e, contra um registro sem Renavam-dígito, degradaria os 2 fatores em 1
-  // (placa só). Isto é erro de FORMATO (400 genérico, NÃO-oráculo: independe da existência da placa). O compare
-  // do 2º fator permanece em tempo constante para os que passam. (Renavam real tem 9–11 dígitos; aqui exigimos ao
-  // menos 1 dígito para não regredir consultas legítimas cujo dado foi cadastrado fora do formato canônico.)
-  if (renavam.replace(/\D/g, "").length === 0) {
-    throw new OwnerPortalBadRequestError("invalid_field", "Renavam é inválido.");
+  if (Object.keys(body).some((field) => !LOOKUP_FIELDS.has(field))) {
+    throw new OwnerPortalBadRequestError("invalid_field", "Campo de consulta inválido.");
+  }
+  const ownerDocument = requireString(body.ownerDocument, "documento do proprietário", 20);
+  if (normalizeOwnerDocument(ownerDocument).length === 0) {
+    throw new OwnerPortalBadRequestError("invalid_field", "Documento do proprietário inválido.");
   }
   return {
-    plate,
-    renavam,
-    challengeId: requireString(body.challengeId ?? body.challenge_id, "challengeId", 64),
-    // solução do PoW: inteiro serializado como string; aceitamos número também.
+    plate: requireString(body.plate, "placa", 16),
+    ownerDocument,
+    challengeId: requireString(body.challengeId, "challengeId", 64),
+    // A solução do PoW continua aceitando inteiro serializado como string ou número.
     solution: requireString(
       typeof body.solution === "number" ? String(body.solution) : body.solution,
       "solution",

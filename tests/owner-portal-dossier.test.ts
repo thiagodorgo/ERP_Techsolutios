@@ -79,6 +79,8 @@ function buildHarness(overrides: { antiAbuse?: Partial<AntiAbuseConfig>; minLate
   const service = new OwnerPortalService({
     tenantId: TENANT,
     impound: createMemoryImpoundService(),
+    parties: new InMemoryPartyRepository(),
+    ownerRoles: new InMemoryProcessPartyRoleRepository(),
     charge: createMemoryChargeService(),
     yard: createMemoryYardService(),
     jurisdiction: createMemoryJurisdictionService(),

@@ -8,6 +8,7 @@ export type OwnerProcess = {
   readonly yardPublicAddress: string | null;
   readonly enteredAt: string | null;
   readonly totalDueLabel: string;
+  readonly ownerNameMasked: string | null;
 };
 
 type Challenge = { readonly challengeId: string; readonly salt: string; readonly difficulty: number; readonly expiresAt: string };
@@ -115,14 +116,14 @@ export async function submitReleaseRequest(session: string, note: string): Promi
   }
 }
 
-export async function lookupVehicle(plate: string, renavam: string): Promise<LookupOutcome> {
+export async function lookupVehicle(plate: string, ownerDocument: string): Promise<LookupOutcome> {
   try {
     const challenge = await requestChallenge();
     const solution = await solvePow(challenge);
     const response = await fetch("/portal/v1/owner/lookup", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ plate, renavam, challengeId: challenge.challengeId, solution }),
+      body: JSON.stringify({ plate, ownerDocument, challengeId: challenge.challengeId, solution }),
     });
     if (response.status === 429) return { kind: "rate_limited" };
     if (!response.ok) return { kind: "error" };

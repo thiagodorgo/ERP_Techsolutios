@@ -131,6 +131,8 @@ function buildHarness(
   const service = new OwnerPortalService({
     tenantId: TENANT,
     impound: createMemoryImpoundService(),
+    parties: new InMemoryPartyRepository(),
+    ownerRoles: new InMemoryProcessPartyRoleRepository(),
     charge: createMemoryChargeService(),
     yard: createMemoryYardService(),
     jurisdiction: createMemoryJurisdictionService(),
