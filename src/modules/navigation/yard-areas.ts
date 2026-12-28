@@ -1169,6 +1169,8 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /users/:userId/email-change",
     "DELETE /users/:userId/email-change",
   ]),
+  { method: "GET", pattern: "/users/personal-data-status", area: "usuarios", class: "SEPARA", owner: null,
+    reach: ["users.read"], evidence: "tests/b-cad-pessoal-gestor-leitura-db.test.ts" },
   ...area({
     area: "usuarios", class: "SEPARA", owner: null,
     reach: ["users.read"],
