@@ -209,6 +209,20 @@ if (!connectionString) {
     );
     const actor = actorOf(ctx);
 
+    // M07-07: impressão por ID não revela documento de outro pátio ou outra organização.
+    const findId = (tenant: string, chargeId: string) => withTenantRls(client, tenant, async (tx: any) => {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM fiscal_documents WHERE tenant_id = ${tenant}::uuid AND charge_id = ${chargeId}::uuid`;
+      return rows[0]!.id;
+    });
+    const ownProcessingId = await findId(ctx.tenantId, ctx.chargeIds[0]!);
+    const otherYardId = await findId(ctx.tenantId, ctx.chargeIds[2]!);
+    const foreignId = await findId(foreign.tenantId, foreign.chargeIds[0]!);
+    await assert.rejects(() => service.fetchPdfById(actor, ownProcessingId), (error: { statusCode?: number }) => error.statusCode === 409);
+    for (const id of [otherYardId, foreignId, randomUUID()]) {
+      await assert.rejects(() => service.fetchPdfById(actor, id), (error: { statusCode?: number }) => error.statusCode === 404);
+    }
+
     const page = await service.listFiscalDocuments(actor, {});
     assert.equal(page.pagination.totalItems, 2, "só o pátio A concedido aparece; pátio B e tenant alheio, não");
     assert.deepEqual(new Set(page.items.map((item) => item.yardId)), new Set([ctx.yardId]));

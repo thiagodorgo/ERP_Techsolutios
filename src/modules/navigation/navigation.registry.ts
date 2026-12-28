@@ -414,6 +414,11 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredPermissions: ["fiscal_documents:read"],
     requiredModules: ["finance"],
     tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/fiscal/documents",
+      "GET /api/v1/fiscal/documents/:id/print",
+      "GET /api/v1/fiscal/documents/report",
+    ],
   },
   // F19 — Configurações → Financeiro: só a chave fiscal, sem a de parâmetros gerais.
   // A leitura GET /fiscal/configuration aceita também fiscal_documents:read: ligada a esta tela, ela recusaria quem lê as notas

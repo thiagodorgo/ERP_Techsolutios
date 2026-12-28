@@ -13,7 +13,7 @@ import {
 
 const SCREEN_KEY = "screen:finance.fiscalDocuments";
 
-test("T-P2: catálogo da tela fiscal possui chave, caminho e permissão únicos sem rota futura", () => {
+test("T-P2: catálogo da tela fiscal possui chave, caminho, permissão e rotas vinculadas", () => {
   const screen = SCREEN_ACCESS_CATALOG.find((entry) => entry.id === "finance.fiscalDocuments");
   assert.deepEqual(screen, {
     id: "finance.fiscalDocuments",
@@ -22,7 +22,7 @@ test("T-P2: catálogo da tela fiscal possui chave, caminho e permissão únicos 
     actionPermissions: ["fiscal_documents:read"],
     modules: ["finance"],
     gatePermissions: [SCREEN_KEY],
-    relatedEndpoints: [],
+    relatedEndpoints: ["GET /api/v1/fiscal/documents", "GET /api/v1/fiscal/documents/:id/print", "GET /api/v1/fiscal/documents/report"],
   });
   assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m01-01$/);
   assert.equal(new Set(SCREEN_ACCESS_CATALOG.map((entry) => entry.id)).size, SCREEN_ACCESS_CATALOG.length);
@@ -32,5 +32,5 @@ test("T-P2: catálogo da tela fiscal possui chave, caminho e permissão únicos 
   assert.ok(PERMISSION_CATALOG.includes("fiscal_documents:read"));
   assert.ok(PERMISSION_CATALOG.includes(SCREEN_KEY));
   assert.ok(ROLE_PERMISSIONS.legacy_consultation.includes(SCREEN_KEY));
-  assert.deepEqual(screensForOperation("GET", "/api/v1/fiscal/documents"), []);
+  assert.ok(screensForOperation("GET", "/api/v1/fiscal/documents").some((entry) => entry.id === "finance.fiscalDocuments"));
 });
