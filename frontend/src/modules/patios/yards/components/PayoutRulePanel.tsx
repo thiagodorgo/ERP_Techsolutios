@@ -5,7 +5,7 @@ import { DenseTable, type DenseColumn } from "../../../../components/dense-list"
 import { DetailProp, FilterChip, KpiStatCard, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { formatPayoutDay, formatPayoutPercentage } from "../payout-rules.service";
-import type { PayoutRecipient, PayoutRule, PendingPayoutRule } from "../payout-rules.types";
+import type { PayoutRecipient, PayoutRule, PayoutRulePart, PendingPayoutRule } from "../payout-rules.types";
 import { usePayoutRules } from "../usePayoutRules";
 import type { YardsApiContext } from "../yards.types";
 import { PayoutAccountModal, PayoutPendingRuleModal, PayoutRecipientModal, PayoutRuleModal } from "./PayoutRuleModal";
@@ -19,7 +19,7 @@ const STATUS_TONE = { PENDING_ACCOUNT: "warning", ACTIVE: "success", INACTIVE: "
 const needsAccountCheck = (recipient: PayoutRecipient) => !recipient.accountConfirmed && recipient.status !== "INACTIVE";
 const canReceive = (recipient: PayoutRecipient) => recipient.accountConfirmed && recipient.status === "ACTIVE";
 
-type OpenWindow = { readonly kind: "recipient" } | { readonly kind: "rule"; readonly current: PayoutRule | null } | { readonly kind: "account"; readonly recipient: PayoutRecipient } | { readonly kind: "pending"; readonly pendingRule: PendingPayoutRule; readonly percentage: string; readonly recipientName: string } | null;
+type OpenWindow = { readonly kind: "recipient" } | { readonly kind: "rule"; readonly current: PayoutRule | null } | { readonly kind: "account"; readonly recipient: PayoutRecipient } | { readonly kind: "pending"; readonly pendingRule: PendingPayoutRule; readonly parts: readonly PayoutRulePart[] } | null;
 type View = "all" | "accounts" | "legacy";
 const FILTER_LABEL: Readonly<Record<View, string | null>> = { all: null, accounts: "Contas a conferir", legacy: "Regras do sistema antigo" };
 
@@ -90,7 +90,7 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
   const legacyColumns: DenseColumn<PendingPayoutRule>[] = [
     { key: "recipient", header: "Recebedor", render: (item) => <strong>{recipientOf(item, recipients)}</strong> },
     { key: "percentage", header: "Percentual", width: "17%", tabular: true, render: (item) => (item.share.kind === "single" ? formatPayoutPercentage(item.share.percentage) : "Dividido") },
-    { key: "reach", header: "Vale para", width: "22%", render: (item) => (item.forItem ? "Um item" : "O pátio todo") },
+    { key: "reach", header: "Vale para", width: "22%", render: (item) => (item.forItem ? item.itemName ?? "Um item" : "O pátio todo") },
     { key: "status", header: "Situação", width: "24%", render: (item) => <Chip tone={item.obsolete ? "default" : "warning"}>{item.obsolete ? "Obsoleta" : "A confirmar"}</Chip> },
   ];
 
@@ -156,13 +156,13 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
               onSort={() => undefined}
               expandedKey={expanded}
               onRowClick={(item) => setExpanded((current) => (current === item.id ? null : item.id))}
-              cellTitle={(item, column) => (column === "recipient" ? recipientOf(item, recipients) : undefined)}
+              cellTitle={(item, column) => (column === "recipient" ? recipientOf(item, recipients) : column === "reach" ? item.itemName ?? undefined : undefined)}
               renderDetail={(item) => (
                 <PendingRuleDetail
                   pendingRule={item}
                   recipients={recipients}
                   canManageRules={canManageRules}
-                  onConfirm={(percentage, recipientName) => openWindow({ kind: "pending", pendingRule: item, percentage, recipientName })}
+                  onConfirm={(parts) => openWindow({ kind: "pending", pendingRule: item, parts })}
                 />
               )}
             />
@@ -188,7 +188,7 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
                     <div className="pat-ab-detail-col">
                       <DetailProp label="Conta de repasse">{recipient.accountConfirmed ? "Conferida" : "Ainda não conferida"}</DetailProp>
                       <DetailProp label="Vigência desde">{formatPayoutDay(recipient.effectiveFrom, timezone)}</DetailProp>
-                      {rule?.share.kind === "single" && rule.share.recipientId === recipient.id ? <DetailProp label="Recebe">{formatPayoutPercentage(rule.share.percentage)}</DetailProp> : null}
+                      {rule ? partsOf(rule, recipients).filter((part) => part.recipientId === recipient.id).map((part) => <DetailProp key={part.recipientId} label="Recebe">{formatPayoutPercentage(part.percentage)}</DetailProp>) : null}
                     </div>
                   </div>
                   {canManageRules && needsAccountCheck(recipient) ? (
@@ -210,7 +210,7 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
       {open?.kind === "recipient" ? <PayoutRecipientModal {...windowProps} /> : null}
       {open?.kind === "account" ? <PayoutAccountModal key={open.recipient.id} {...windowProps} recipient={open.recipient} /> : null}
       {open?.kind === "rule" ? <PayoutRuleModal {...windowProps} current={open.current} recipients={eligible} everyone={recipients} onStale={() => void reload()} /> : null}
-      {open?.kind === "pending" ? <PayoutPendingRuleModal key={open.pendingRule.id} {...windowProps} pendingRule={open.pendingRule} percentage={open.percentage} recipientName={open.recipientName} onStale={() => void reload()} /> : null}
+      {open?.kind === "pending" ? <PayoutPendingRuleModal key={open.pendingRule.id} {...windowProps} pendingRule={open.pendingRule} parts={open.parts} onStale={() => void reload()} /> : null}
     </Card>
   );
 }
@@ -220,38 +220,54 @@ function recipientOf({ share }: PayoutRule, recipients: readonly PayoutRecipient
   return recipients.find((recipient) => recipient.id === share.recipientId)?.displayName ?? "Recebedor fora da lista";
 }
 
+/** Quem recebe e quanto, com nome; vazio quando não dá para mostrar tudo o que a pessoa confirmaria. */
+function partsOf({ share }: PayoutRule, recipients: readonly PayoutRecipient[]): readonly PayoutRulePart[] {
+  if (share.kind === "shared") return share.parts;
+  const recipient = recipients.find((candidate) => candidate.id === share.recipientId);
+  return recipient ? [{ recipientId: recipient.id, recipientName: recipient.displayName, percentage: share.percentage }] : [];
+}
+
 /** O que falta para a regra antiga valer. O botão só aparece quando a pessoa vê tudo o que vai confirmar. */
 function PendingRuleDetail({ pendingRule, recipients, canManageRules, onConfirm }: {
   readonly pendingRule: PendingPayoutRule;
   readonly recipients: readonly PayoutRecipient[];
   readonly canManageRules: boolean;
-  readonly onConfirm: (percentage: string, recipientName: string) => void;
+  readonly onConfirm: (parts: readonly PayoutRulePart[]) => void;
 }) {
-  const { share, forItem, obsolete } = pendingRule;
+  const { share, forItem, itemName, obsolete } = pendingRule;
+  const parts = partsOf(pendingRule, recipients);
   const name = recipientOf(pendingRule, recipients);
-  const ready = share.kind === "single" && !forItem && recipients.some((recipient) => recipient.id === share.recipientId && canReceive(recipient));
+  const visible = parts.length > 0 && (!forItem || itemName !== null);
+  const ready = visible && parts.every((part) => recipients.some((recipient) => recipient.id === part.recipientId && canReceive(recipient)));
   const next = obsolete
     ? "Já há outra regra em vigor no lugar dela. Esta não pode mais ser confirmada."
-    : share.kind === "shared"
-      ? "A parte de cada recebedor ainda não aparece aqui, por isso esta divisão não pode ser confirmada por esta tela."
-      : forItem ? "O nome do item da tabela de preço ainda não aparece aqui, por isso esta regra não pode ser confirmada por esta tela."
-      : ready ? "Confira o recebedor e o percentual e confirme a regra." : "Falta conferir a conta do recebedor.";
+    : ready ? (share.kind === "shared" ? "Confira a parte de cada recebedor e confirme a divisão." : "Confira o recebedor e o percentual e confirme a regra.")
+      : visible ? (share.kind === "shared" ? "Falta conferir a conta de um dos recebedores." : "Falta conferir a conta do recebedor.")
+        : share.kind === "shared" ? "A parte de cada recebedor ainda não aparece aqui, por isso esta divisão não pode ser confirmada por esta tela."
+          : forItem && parts.length > 0 ? "O nome do item da tabela de preço ainda não aparece aqui, por isso esta regra não pode ser confirmada por esta tela."
+            : "O recebedor desta regra não está na lista do pátio, por isso ela não pode ser confirmada agora.";
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <div className="pat-ab-detail-col">
-          <DetailProp label="Recebedor">{name}</DetailProp>
-          <DetailProp label="Percentual">{share.kind === "single" ? formatPayoutPercentage(share.percentage) : "Dividido"}</DetailProp>
+          {share.kind === "shared" && parts.length > 0 ? parts.map((part) => (
+            <DetailProp key={part.recipientId} label={part.recipientName}>{formatPayoutPercentage(part.percentage)}</DetailProp>
+          )) : (
+            <>
+              <DetailProp label="Recebedor">{name}</DetailProp>
+              <DetailProp label="Percentual">{share.kind === "single" ? formatPayoutPercentage(share.percentage) : "Dividido"}</DetailProp>
+            </>
+          )}
         </div>
         <div className="pat-ab-detail-col">
-          <DetailProp label="Vale para">{forItem ? "Um item da tabela de preço" : "O pátio todo"}</DetailProp>
+          <DetailProp label="Vale para">{forItem ? itemName ?? "Um item da tabela de preço" : "O pátio todo"}</DetailProp>
           <DetailProp label="Origem">Sistema antigo, sem vigência</DetailProp>
         </div>
       </div>
       <p className="rp-nota">{next}</p>
-      {canManageRules && !obsolete && ready && share.kind === "single" ? (
+      {canManageRules && !obsolete && ready ? (
         <div className="pat-ab-detail-actions">
-          <Button type="button" size="sm" onClick={() => onConfirm(share.percentage, name)}>
+          <Button type="button" size="sm" onClick={() => onConfirm(parts)}>
             Confirmar a regra
           </Button>
         </div>

@@ -52,6 +52,17 @@ export type PayoutRule = {
   readonly updatedAt: Date;
 };
 
+/** Quanto fica com cada recebedor da regra; o percentual é texto decimal, como foi gravado. */
+export type PayoutRuleShareView = { readonly recipientId: string; readonly recipientName: string; readonly percentage: string };
+
+/** A regra com o que a pessoa precisa ver antes de confirmar: as partes e o item da tabela de preço a que ela se aplica. */
+export type PayoutRuleView = PayoutRule & {
+  readonly shares: readonly PayoutRuleShareView[];
+  readonly priceSheetItemName?: string;
+  readonly vehicleCategory?: string;
+  readonly confirmedByName?: string;
+};
+
 export type PayoutScope = {
   readonly tenantId: string;
   readonly yardId: string;

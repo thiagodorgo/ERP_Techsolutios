@@ -14,6 +14,7 @@ import {
   type PayoutRecipient,
   type PayoutRule,
   type PayoutRuleScope,
+  type PayoutRuleView,
   type YardPayoutProfile,
   type YardPayoutProfileShare,
   type YardPayoutReceiptMode,
@@ -364,13 +365,13 @@ export class PayoutService {
     }
   }
 
-  async listDraftRulesMissingVigency(actor: PayoutActor, rawYardId: string): Promise<PayoutRule[]> {
+  async listDraftRulesMissingVigency(actor: PayoutActor, rawYardId: string): Promise<PayoutRuleView[]> {
     const yardId = requiredUuid(rawYardId, "yardId");
     if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) throw notFound("not_found");
-    return this.repository.listDraftRulesMissingVigency(actor.tenantId, yardId);
+    return this.repository.describeRules(actor.tenantId, await this.repository.listDraftRulesMissingVigency(actor.tenantId, yardId));
   }
 
-  async getActiveRule(actor: PayoutActor, query: ActiveRuleQuery): Promise<PayoutRule | null> {
+  async getActiveRule(actor: PayoutActor, query: ActiveRuleQuery): Promise<PayoutRuleView | null> {
     const yardId = requiredUuid(query.yardId, "yardId");
     if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) {
       throw notFound("not_found");
@@ -379,15 +380,8 @@ export class PayoutService {
     const yardPriceSheetId = optionalUuid(query.yardPriceSheetId, "yardPriceSheetId");
     const priceSheetItemId = optionalUuid(query.priceSheetItemId, "priceSheetItemId");
     assertScopeReferences(scope, yardPriceSheetId, priceSheetItemId);
-    return (
-      (await this.repository.getActiveRule({
-        tenantId: actor.tenantId,
-        yardId,
-        scope,
-        yardPriceSheetId,
-        priceSheetItemId,
-      })) ?? null
-    );
+    const active = await this.repository.getActiveRule({ tenantId: actor.tenantId, yardId, scope, yardPriceSheetId, priceSheetItemId });
+    return active ? (await this.repository.describeRules(actor.tenantId, [active]))[0] : null;
   }
 
   // B-LEG-M05-05 F2 — publicação de perfil. O serviço valida o modo e as partes; o repositório herda

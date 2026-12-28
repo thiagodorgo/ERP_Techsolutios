@@ -10034,6 +10034,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .rp-janela__campos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12) var(--space-16); align-items: start; }
 .rp-janela__largo { grid-column: 1 / -1; }
 .rp-janela__troca { display: grid; gap: var(--space-4); }
+.rp-partes { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-2); font-size: var(--text-sm); }
 .rp-janela__troca .ui-checkbox { min-height: 44px; }
 .rp-janela [aria-invalid="true"] { border-color: var(--border-critical); }
 .rp-janela__rodape { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: var(--space-8); padding-top: var(--space-8); background: var(--surface-panel); }

@@ -16,7 +16,7 @@ import {
   payoutToday,
   wasPayoutRefused,
 } from "../payout-rules.service";
-import type { PayoutRecipient, PayoutRule, PendingPayoutRule } from "../payout-rules.types";
+import type { PayoutRecipient, PayoutRule, PayoutRulePart, PendingPayoutRule } from "../payout-rules.types";
 import type { YardsApiContext } from "../yards.types";
 
 // B-LEG-M05-10 (F3) — as janelas do repasse do pátio: novo recebedor, conferir a conta, definir ou trocar a regra e
@@ -373,12 +373,15 @@ export function PayoutRuleModal({ current = null, recipients, everyone, yardId, 
 }
 
 /** Confirma uma regra trazida do sistema antigo. Só vale onde ainda não há regra em vigor; quem confere é o servidor. */
-export function PayoutPendingRuleModal({ pendingRule, percentage, recipientName, yardId, timezone, context, onClose, onSaved, onStale }: WindowProps & {
+export function PayoutPendingRuleModal({ pendingRule, parts, yardId, timezone, context, onClose, onSaved, onStale }: WindowProps & {
   readonly pendingRule: PendingPayoutRule;
-  readonly percentage: string;
-  readonly recipientName: string;
+  readonly parts: readonly PayoutRulePart[];
   readonly onStale: () => void;
 }) {
+  const divided = pendingRule.share.kind === "shared";
+  const reach = pendingRule.forItem ? `do item ${pendingRule.itemName}` : "deste pátio";
+  // Divisão entre recebedores só entra em vigor com a pessoa dizendo que conferiu a parte de cada um.
+  const [agreed, setAgreed] = useState(false);
   const today = payoutToday(timezone);
   const [day, setDay] = useState("");
   const [reason, setReason] = useState("");
@@ -433,11 +436,21 @@ export function PayoutPendingRuleModal({ pendingRule, percentage, recipientName,
   }
 
   return (
-    <PayoutWindow title="Confirmar a regra do sistema antigo" saving={saving} submitLabel="Confirmar a regra" submitDisabled={blocked} problem={problem} onSubmit={submit} onClose={onClose}>
-      <p className="rp-janela__largo rp-nota">
-        <strong>{recipientName}</strong> passa a receber <strong>{formatPayoutPercentage(percentage)}</strong>
-        {" do repasse deste pátio, só nas cobranças novas."}
-      </p>
+    <PayoutWindow title="Confirmar a regra do sistema antigo" saving={saving} submitLabel="Confirmar a regra" submitDisabled={blocked || (divided && !agreed)} problem={problem} onSubmit={submit} onClose={onClose}>
+      {divided ? (
+        <div className="rp-janela__largo rp-janela__troca">
+          <p className="rp-nota">{`O repasse ${reach} passa a ser dividido assim, só nas cobranças novas:`}</p>
+          <ul className="rp-partes">
+            {parts.map((part) => <li key={part.recipientId}><strong>{part.recipientName}</strong> recebe <strong>{formatPayoutPercentage(part.percentage)}</strong></li>)}
+          </ul>
+          <Checkbox label="Conferi a parte de cada recebedor e confirmo a divisão." data-campo="confirmo" checked={agreed} disabled={locked} onChange={(event) => setAgreed(event.target.checked)} />
+        </div>
+      ) : (
+        <p className="rp-janela__largo rp-nota">
+          <strong>{parts[0]?.recipientName}</strong> passa a receber <strong>{formatPayoutPercentage(parts[0]?.percentage ?? "")}</strong>
+          {` do repasse ${reach}, só nas cobranças novas.`}
+        </p>
+      )}
       <Field name="vigencia" label="Início da vigência" data-foco="" type="date" value={day} max={today} onChange={(event) => setDay(event.target.value)} disabled={locked} error={errors.vigencia} />
       <Field name="motivo" label="Motivo" value={reason} onChange={(event) => setReason(event.target.value)} disabled={locked} maxLength={500} autoComplete="off" error={errors.motivo} />
     </PayoutWindow>

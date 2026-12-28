@@ -1,6 +1,6 @@
 // Regra pura das partes do repasse. Mora fora de payout.service.ts porque a carga do sistema antigo também a usa, e o
 // caminho de carga não pode alcançar a configuração do servidor nem a conferência de acesso (B-LEG-M14-05 C2/C4).
-import { PayoutError, type YardPayoutProfileShare } from "./payout.types.js";
+import { PayoutError, type PayoutRule, type PayoutRuleShareView, type YardPayoutProfileShare } from "./payout.types.js";
 
 export function normalizePercentage(value: string): string {
   if (typeof value !== "string" || !/^(?:0|[1-9]\d{0,2})(?:\.\d{1,6})?$/.test(value)) {
@@ -55,4 +55,14 @@ export function carryProfileEntries(
     nextEntrySeq += 1n;
     return { recipientId: share.recipientId, percentage, enteredProfileAt: occurredAt, entrySeq: nextEntrySeq };
   });
+}
+
+/** As partes como a pessoa lê: o recebedor único da regra ou, na regra dividida, quem está no perfil para o qual ela aponta. */
+export function payoutRuleShares(
+  rule: Pick<PayoutRule, "recipientId" | "percentage">,
+  profileShares: readonly { readonly recipientId: string; readonly percentage: string }[],
+  nameOf: (recipientId: string) => string | undefined,
+): PayoutRuleShareView[] {
+  const parts = rule.recipientId && rule.percentage !== undefined ? [{ recipientId: rule.recipientId, percentage: rule.percentage }] : profileShares;
+  return parts.map(({ recipientId, percentage }) => ({ recipientId, recipientName: nameOf(recipientId) ?? "Recebedor não encontrado", percentage }));
 }

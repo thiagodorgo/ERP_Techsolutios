@@ -11,10 +11,12 @@ export type PayoutRecipient = {
   readonly effectiveFrom: string | null;
 };
 
-/** Regra de um recebedor só, ou dividida entre os sócios (o servidor não devolve as partes). */
+export type PayoutRulePart = { readonly recipientId: string; readonly recipientName: string; readonly percentage: string };
+
+/** Regra de um recebedor só, ou dividida entre os recebedores do pátio, com a parte de cada um. */
 export type PayoutRuleShare =
   | { readonly kind: "single"; readonly recipientId: string; readonly percentage: string }
-  | { readonly kind: "shared" };
+  | { readonly kind: "shared"; readonly parts: readonly PayoutRulePart[] };
 
 export type PayoutRule = {
   readonly id: string;
@@ -27,6 +29,8 @@ export type PayoutRule = {
 export type PendingPayoutRule = PayoutRule & {
   /** Vale para um item da tabela de preço, e não para o pátio inteiro. */
   readonly forItem: boolean;
+  /** O item e o tipo de veículo da tabela a que a regra se aplica; `null` = o servidor não informou. */
+  readonly itemName: string | null;
   /** Já há regra em vigor no mesmo alcance: esta ficou para trás e nunca mais entra em vigor. */
   readonly obsolete: boolean;
 };

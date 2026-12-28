@@ -3,7 +3,7 @@ import type { PayoutRecipient as PrismaPayoutRecipient, Prisma, PrismaClient } f
 import { withTenantRls } from "../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { activatedRuleId, assertExpectedActiveRule } from "./payout-activation.js";
-import { carryProfileEntries } from "./payout-shares.js";
+import { carryProfileEntries, payoutRuleShares } from "./payout-shares.js";
 import type {
   ActivatePayoutDraftRecord,
   CreateDraftRuleFromProfileRecord,
@@ -17,6 +17,7 @@ import { PayoutError } from "./payout.types.js";
 import type {
   PayoutRecipient,
   PayoutRule,
+  PayoutRuleView,
   PayoutScope,
   YardPayoutProfile,
 } from "./payout.types.js";
@@ -171,6 +172,42 @@ export class PrismaPayoutRepository {
       },
     });
     return row ? mapRule(row) : undefined;
+  }
+
+  async describeRules(tenantId: string, rules: readonly PayoutRule[]): Promise<PayoutRuleView[]> {
+    if (rules.length === 0) return [];
+    const among = (values: readonly (string | undefined)[]) => ({ in: [...new Set(values.filter((value): value is string => value !== undefined))] });
+    const shareRows = await this.client.yardPayoutProfileShare.findMany({
+      where: { tenant_id: tenantId, profile_id: among(rules.map((rule) => rule.profileId)) },
+      orderBy: [{ profile_id: "asc" }, { entry_seq: "asc" }],
+      select: { profile_id: true, recipient_id: true, percentage: true },
+    });
+    const recipients = await this.client.payoutRecipient.findMany({
+      where: { tenant_id: tenantId, id: among([...rules.map((rule) => rule.recipientId), ...shareRows.map((share) => share.recipient_id)]) },
+      select: { id: true, display_name: true },
+    });
+    const items = await this.client.yardPriceSheetItem.findMany({
+      where: { tenant_id: tenantId, id: among(rules.map((rule) => rule.priceSheetItemId)) },
+      select: { id: true, name: true, yard_price_sheet: { select: { vehicle_category: true } } },
+    });
+    const people = await this.client.user.findMany({
+      where: { tenant_id: tenantId, id: among(rules.map((rule) => rule.confirmedBy)) },
+      select: { id: true, name: true },
+    });
+    const nameById = new Map(recipients.map((row) => [row.id, row.display_name]));
+    const itemById = new Map(items.map((row) => [row.id, row]));
+    const personById = new Map(people.map((row) => [row.id, row.name]));
+    return rules.map((rule) => {
+      const item = rule.priceSheetItemId ? itemById.get(rule.priceSheetItemId) : undefined;
+      const parts = shareRows.filter((share) => share.profile_id === rule.profileId).map((share) => ({ recipientId: share.recipient_id, percentage: share.percentage.toFixed(6) }));
+      return {
+        ...rule,
+        shares: payoutRuleShares(rule, parts, (id) => nameById.get(id)),
+        priceSheetItemName: item?.name,
+        vehicleCategory: item?.yard_price_sheet.vehicle_category,
+        confirmedByName: rule.confirmedBy ? personById.get(rule.confirmedBy) : undefined,
+      };
+    });
   }
 
   async activateDraftRule(
@@ -522,6 +559,10 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
     return withTenantRls(this.client, scope.tenantId, (tx) =>
       new PrismaPayoutRepository(tx, this.faults).getActiveRule(scope),
     );
+  }
+
+  describeRules(tenantId: string, rules: readonly PayoutRule[]): Promise<PayoutRuleView[]> {
+    return withTenantRls(this.client, tenantId, (tx) => new PrismaPayoutRepository(tx, this.faults).describeRules(tenantId, rules));
   }
 
   activateDraftRule(

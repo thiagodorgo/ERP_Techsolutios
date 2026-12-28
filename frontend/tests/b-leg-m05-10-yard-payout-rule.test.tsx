@@ -716,6 +716,54 @@ test("T-F3-01 regra antiga obsoleta, dividida, de um item ou de conta por confer
   }
 });
 
+test("T-F3-02 confirmar a divisão: as partes aparecem com nome, só com todas as contas conferidas, e pede confirmação consciente", async () => {
+  const { recipientId: _recipient, percentage: _percentage, ...withoutShare } = legacyRule;
+  const shares = [{ recipientId: R1, recipientName: "Recebedor Um", percentage: "62.500000" }, { recipientId: R2, recipientName: "Recebedor Dois", percentage: "37.500000" }];
+  legacy = [{ ...withoutShare, profileId: OTHER, shares }];
+  let view = await mount();
+  await openLegacy(view.container);
+  assert.match(text(view.container), /Recebedor Um62,5%.*Recebedor Dois37,5%/);
+  assert.match(text(view.container), /Falta conferir a conta de um dos recebedores/);
+  assert.equal(button(view.container, "Confirmar a regra"), undefined, "uma conta por conferir trava a divisão inteira");
+  await view.close();
+
+  recipients = [confirmed, { ...pending, status: "ACTIVE", accountConfirmed: true }];
+  calls = [];
+  write = () => ({ data: activeRule });
+  view = await mount();
+  try {
+    await openLegacy(view.container);
+    await click(button(view.container, "Confirmar a regra"));
+    const windowText = text(dialog(view.container));
+    assert.match(windowText, /Recebedor Um recebe 62,5%.*Recebedor Dois recebe 37,5%/);
+    assert.doesNotMatch(windowText, TECHNICAL);
+    await type(view.container, "motivo", "Conferido");
+    await type(view.container, "vigencia", "2026-12-01");
+    const send = () => elements(dialog(view.container), (el) => el.localName === "button" && el.getAttribute("type") === "submit")[0];
+    assert.equal(propsOf(send()).disabled, true, "sem a confirmação consciente não envia");
+    await act(async () => (propsOf(field(view.container, "confirmo")).onChange as (event: unknown) => void)({ target: { checked: true } }));
+    assert.equal(propsOf(send()).disabled, false);
+    await submit(view.container);
+    assert.deepEqual(writes(), [["POST", `/rules/${LEGACY}/activate`, { reason: "Conferido", expectedActiveRuleId: null, effectiveFrom: "2026-12-01T03:00:00.000Z" }]]);
+  } finally {
+    await view.close();
+  }
+});
+
+test("T-F3-02 confirmar a regra de um item: a linha, o detalhe e a janela dizem de qual item ela é", async () => {
+  legacy = [{ ...legacyRule, scope: "YARD_ITEM", yardPriceSheetId: SHEET, priceSheetItemId: ITEM, priceSheetItemName: "Diária", vehicleCategory: "Moto" }];
+  read = (call) => (call.path.includes("scope=YARD_ITEM") ? { data: null } : undefined);
+  const view = await mount();
+  try {
+    await openLegacy(view.container);
+    assert.match(text(rows(view.container)[0]), /Diária \(Moto\)/);
+    await click(button(view.container, "Confirmar a regra"));
+    assert.match(text(dialog(view.container)), /Recebedor Um passa a receber 7,25% do repasse do item Diária \(Moto\)/);
+  } finally {
+    await view.close();
+  }
+});
+
 test("T-F3-01 a regra antiga de um item compara com a regra do mesmo item, não com a do pátio", async () => {
   legacy = [{ ...legacyRule, scope: "YARD_ITEM", yardPriceSheetId: SHEET, priceSheetItemId: ITEM }];
   rule = activeRule;

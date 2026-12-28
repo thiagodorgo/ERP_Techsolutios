@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
 import { PayoutError } from "../src/modules/payouts/payout.types.js";
+import { toPayoutRuleViewDto } from "../src/modules/payouts/payout.dto.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const tenantA = randomUUID();
@@ -73,6 +74,30 @@ test("T-20 perfil de um recebedor gera DRAFT por profileId e ativa sem escalares
   assert.equal(active.recipientId, undefined);
   assert.equal(active.percentage, undefined);
   assert.equal(repository.listRecipients(tenantA).length, recipientsBefore);
+});
+
+test("B-LEG-M05-10: a regra por perfil sai com as partes e o nome de cada recebedor, sem a conta", async () => {
+  const repository = new InMemoryPayoutRepository();
+  const service = new PayoutService(repository, () => new Date("2026-01-01T00:00:00Z"), organizationScope);
+  const parts = [];
+  for (const [displayName, percentage] of [["Recebedor A", "62.5"], ["Recebedor B", "37.5"]]) {
+    const recipient = await service.createRecipient(actorA, { effectiveFrom: "2026-01-01T00:00:00Z", yardId: yardA, displayName, paymentAccountRef: "conta-sintetica" });
+    await service.confirmRecipientAccount(actorA, recipient.id, "conta-opaca");
+    parts.push({ recipientId: recipient.id, percentage });
+  }
+  const profile = await service.publishYardPayoutProfile(actorA, { yardId: yardA, receiptMode: "PLATFORM_ACCOUNT", shares: parts });
+  // Regra importada: o rascunho nasce sem vigência.
+  await repository.createDraftRuleFromProfile({ tenantId: tenantA, yardId: yardA, scope: "YARD", profileId: profile.id, reason: "importação", actorId: userA, occurredAt: new Date("2026-01-01T00:00:00Z") });
+  const expected = [
+    { recipientId: parts[0].recipientId, recipientName: "Recebedor A", percentage: "62.500000" },
+    { recipientId: parts[1].recipientId, recipientName: "Recebedor B", percentage: "37.500000" },
+  ];
+  const [draft] = (await service.listDraftRulesMissingVigency(actorA, yardA)).map(toPayoutRuleViewDto);
+  assert.deepEqual(draft.shares, expected);
+  assert.doesNotMatch(JSON.stringify(draft), /conta-|tenant/i);
+  await service.activateDraftRule(actorA, draft.id, { reason: "confirmação", effectiveFrom: "2026-01-01" });
+  const active = await service.getActiveRule(actorA, { yardId: yardA, scope: "YARD" });
+  assert.deepEqual(active && toPayoutRuleViewDto(active).shares, expected);
 });
 
 test("T-20 profileId inexistente falha sem DRAFT inventada", async () => {

@@ -1,4 +1,4 @@
-import type { PayoutRecipient, PayoutRule } from "./payout.types.js";
+import type { PayoutRecipient, PayoutRule, PayoutRuleView } from "./payout.types.js";
 
 export function toPayoutRecipientDto(recipient: PayoutRecipient) {
   return {
@@ -24,5 +24,14 @@ export function toPayoutRuleDto(rule: PayoutRule) {
     status: rule.status,
     version: rule.version,
     effectiveFrom: rule.effectiveFrom?.toISOString() ?? null,
+  };
+}
+
+/** Leitura da regra: as partes com o nome de cada recebedor (nunca a conta) e o item da tabela de preço. */
+export function toPayoutRuleViewDto(rule: PayoutRuleView) {
+  return {
+    ...toPayoutRuleDto(rule),
+    shares: rule.shares.map(({ recipientId, recipientName, percentage }) => ({ recipientId, recipientName, percentage })),
+    ...(rule.scope === "YARD_ITEM" ? { priceSheetItemName: rule.priceSheetItemName ?? null, vehicleCategory: rule.vehicleCategory ?? null } : {}),
   };
 }

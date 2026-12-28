@@ -6,6 +6,7 @@ import type {
   PayoutRecipientStatus,
   PayoutRule,
   PayoutRuleCreatePayload,
+  PayoutRulePart,
   PendingPayoutRule,
 } from "./payout-rules.types";
 import type { YardsApiContext } from "./yards.types";
@@ -39,11 +40,11 @@ export async function listPendingPayoutRules(context: YardsApiContext, yardId: s
   return Promise.all(items.map(async (input) => {
     const item = asRecord(input);
     const base = adaptRule(item);
-    if (item.scope === "YARD") return { ...base, forItem: false, obsolete: yardRule !== null };
+    if (item.scope === "YARD") return { ...base, forItem: false, itemName: null, obsolete: yardRule !== null };
     if (item.scope !== "YARD_ITEM") return unexpected();
     const query = new URLSearchParams({ scope: "YARD_ITEM", yardPriceSheetId: requiredText(item.yardPriceSheetId), priceSheetItemId: requiredText(item.priceSheetItemId) });
     const current = await apiRequest<unknown>(`${basePath(yardId)}/rules?${query}`, context);
-    return { ...base, forItem: true, obsolete: current !== null && Boolean(adaptRule(current)) };
+    return { ...base, forItem: true, itemName: adaptItemName(item), obsolete: current !== null && Boolean(adaptRule(current)) };
   }));
 }
 
@@ -80,9 +81,26 @@ function adaptRule(input: unknown): PayoutRule {
   const item = asRecord(input);
   const recipientId = optionalText(item.recipientId);
   const common = { id: requiredText(item.id), version: typeof item.version === "number" ? item.version : null, effectiveFrom: optionalText(item.effectiveFrom) };
-  if (!recipientId && optionalText(item.profileId)) return { ...common, share: { kind: "shared" } };
+  if (!recipientId && optionalText(item.profileId)) return { ...common, share: { kind: "shared", parts: adaptParts(item.shares) } };
   if (!recipientId || typeof item.percentage !== "string" || !SERVER_PERCENTAGE.test(item.percentage)) return unexpected();
   return { ...common, share: { kind: "single", recipientId, percentage: item.percentage } };
+}
+
+/** Sem as partes na resposta, a regra continua "dividida" e a tela não oferece confirmação. Parte fora do formato é erro. */
+function adaptParts(input: unknown): PayoutRulePart[] {
+  if (input === undefined) return [];
+  if (!Array.isArray(input)) return unexpected();
+  return input.map((value) => {
+    const part = asRecord(value);
+    if (typeof part.percentage !== "string" || !SERVER_PERCENTAGE.test(part.percentage)) return unexpected();
+    return { recipientId: requiredText(part.recipientId), recipientName: requiredText(part.recipientName), percentage: part.percentage };
+  });
+}
+
+function adaptItemName(item: Record<string, unknown>): string | null {
+  const name = optionalText(item.priceSheetItemName);
+  const vehicle = optionalText(item.vehicleCategory);
+  return name && vehicle ? `${name} (${vehicle})` : name;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
