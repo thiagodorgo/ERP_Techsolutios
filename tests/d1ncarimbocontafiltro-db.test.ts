@@ -63,33 +63,56 @@ test("F2 · pendências do carimbo financeiro por conta", { skip: !databaseUrl &
       data: { ...tenantData, branch_id: branch.id, name: "Pátio", address: "Endereço de teste" },
     });
     const date = new Date("2026-12-01T12:00:00Z");
+    const otherDate = new Date("2026-12-02T12:00:00Z");
+    const partyA = randomUUID();
+    const partyB = randomUUID();
     const money = { ...tenantData, currency: "BRL" };
+    const titleDefaults = {
+      ...money, direction: "receivable", party_type: "customer", party_name: "Cliente",
+      issue_date: date, due_date: date, paid_amount: 0, status: "open", competencia: "2026-12",
+    };
+    const entryDefaults = {
+      ...money, direction: "in", payment_method: "cash", occurred_at: date, competencia: "2026-12",
+    };
+    const chequeDefaults = { ...money, direction: "received", bank: "001", status: "registered", created_at: date };
+
+    const titleA1 = { id: randomUUID(), account_id: accountA.id, party_id: partyA, amount: "10.01" };
+    const titleA2 = { id: randomUUID(), account_id: accountA.id, party_id: partyA, amount: "20.02" };
+    const titleB = { id: randomUUID(), account_id: accountB.id, party_id: partyA, amount: "31.03" };
+    const titleWithoutAccount = { id: randomUUID(), account_id: null, party_id: partyA, amount: "40.04" };
     await db.financialTitle.createMany({
       data: [
-        { account_id: accountA.id, amount: "10.01" },
-        { account_id: accountA.id, amount: "20.02" },
-        { account_id: accountB.id, amount: "31.03" },
-        { account_id: null, amount: "40.04" },
+        titleA1, titleA2, titleB, titleWithoutAccount,
         { account_id: accountA.id, amount: "100.00", yard_id: yard.id },
         { account_id: accountA.id, amount: "200.00", deleted_at: date },
-      ].map((row) => ({
-        ...money, direction: "receivable", party_type: "customer", party_name: "Cliente",
-        issue_date: date, due_date: date, paid_amount: 0, status: "open", competencia: "2026-12", ...row,
-      })),
+      ].map((row) => ({ ...titleDefaults, ...row })),
     });
+
+    const entryA = { id: randomUUID(), account_id: accountA.id, title_id: titleA1.id, amount: "4.04" };
+    const entryB1 = { id: randomUUID(), account_id: accountB.id, title_id: titleB.id, amount: "5.05" };
+    const entryB2 = { id: randomUUID(), account_id: accountB.id, title_id: titleB.id, amount: "6.06" };
     await db.financialEntry.createMany({
-      data: [
-        { account_id: accountA.id, amount: "4.04" },
-        { account_id: accountB.id, amount: "5.05" },
-        { account_id: accountB.id, amount: "6.06" },
-      ].map((row) => ({ ...money, direction: "in", payment_method: "cash", competencia: "2026-12", ...row })),
+      data: [entryA, entryB1, entryB2].map((row) => ({ ...entryDefaults, ...row })),
     });
+
+    const chequeA = { id: randomUUID(), account_id: accountA.id, title_id: titleA1.id, cheque_number: "1", amount: "7.07" };
+    const chequeB = { id: randomUUID(), account_id: accountB.id, title_id: titleB.id, cheque_number: "2", amount: "8.08" };
     await db.cheque.createMany({
-      data: [
-        { account_id: accountA.id, cheque_number: "1", amount: "7.07" },
-        { account_id: accountB.id, cheque_number: "2", amount: "8.08" },
-      ].map((row) => ({ ...money, direction: "received", bank: "001", status: "registered", ...row })),
+      data: [chequeA, chequeB].map((row) => ({ ...chequeDefaults, ...row })),
     });
+
+    const origins = ["title", "entry", "cheque"] as const;
+    type Origin = (typeof origins)[number];
+    const record = (type: Origin, row: { id: string }, amountCents: number) => ({ type, recordId: row.id, amountCents });
+    const rowsA = [
+      record("title", titleA1, 1001), record("title", titleA2, 2002),
+      record("entry", entryA, 404), record("cheque", chequeA, 707),
+    ];
+    const rowsB = [
+      record("title", titleB, 3103), record("entry", entryB1, 505),
+      record("entry", entryB2, 606), record("cheque", chequeB, 808),
+    ];
+    const withoutAccount = record("title", titleWithoutAccount, 4004);
 
     const app = express();
     app.use((request, _response, next) => {
@@ -105,53 +128,109 @@ test("F2 · pendências do carimbo financeiro por conta", { skip: !databaseUrl &
       return { status: response.status, body: await response.json() };
     }
 
+    async function assertViews(query: string, rows: readonly ReturnType<typeof record>[], types: readonly Origin[] = origins) {
+      assert.deepEqual(await getPending(query), {
+        status: 200,
+        body: { data: types.map((origin) => {
+          const group = rows.filter(({ type }) => type === origin);
+          return { origin, count: group.length, amountCents: group.reduce((sum, row) => sum + row.amountCents, 0) };
+        }) },
+      });
+
+      const expected = rows.map(({ type, recordId }) => ({ type, recordId }))
+        .sort((a, b) => a.type.localeCompare(b.type) || a.recordId.localeCompare(b.recordId));
+      const recordsQuery = query ? `${query}&view=records` : "?view=records";
+      // Cada recorte não vazio ocupa duas páginas. A consulta deve contar apenas seus membros para nextOffset.
+      const limit = Math.max(1, Math.ceil(expected.length / 2));
+      const hasNext = expected.length > limit;
+      assert.deepEqual(await getPending(`${recordsQuery}&limit=${limit}`), {
+        status: 200,
+        body: { data: { records: expected.slice(0, limit), nextOffset: hasNext ? limit : null } },
+      });
+      if (hasNext) {
+        assert.deepEqual(await getPending(`${recordsQuery}&limit=${limit}&offset=${limit}`), {
+          status: 200,
+          body: { data: { records: expected.slice(limit), nextOffset: null } },
+        });
+      }
+    }
+
     await t.test("T-F2-conta-origens distingue as duas contas nas três origens", async () => {
-      assert.deepEqual(await getPending(`?account_id=${accountA.id}`), {
-        status: 200,
-        body: { data: [
-          { origin: "title", count: 2, amountCents: 3003 },
-          { origin: "entry", count: 1, amountCents: 404 },
-          { origin: "cheque", count: 1, amountCents: 707 },
-        ] },
-      });
-      assert.deepEqual(await getPending(`?account_id=${accountB.id}`), {
-        status: 200,
-        body: { data: [
-          { origin: "title", count: 1, amountCents: 3103 },
-          { origin: "entry", count: 2, amountCents: 1111 },
-          { origin: "cheque", count: 1, amountCents: 808 },
-        ] },
-      });
+      const forA = `?account_id=${accountA.id}`;
+      const allForA = await getPending(`${forA}&view=records&limit=100`);
+      assert.equal(allForA.status, 200, JSON.stringify(allForA.body));
+      const { records, nextOffset } = allForA.body.data;
+      assert.deepEqual(
+        records.map(({ recordId }: { recordId: string }) => recordId).sort(),
+        rowsA.map(({ recordId }) => recordId).sort(),
+        "A leitura da conta A deve excluir todos os IDs da conta B e do título sem conta",
+      );
+      assert.equal(nextOffset, null);
+      await assertViews(forA, rowsA);
+      await assertViews(`?account_id=${accountB.id}`, rowsB);
     });
     await t.test("T-F2-conta-ausente mantém o título sem conta", async () => {
-      assert.deepEqual(await getPending(), {
-        status: 200,
-        body: { data: [
-          { origin: "title", count: 4, amountCents: 10110 },
-          { origin: "entry", count: 3, amountCents: 1515 },
-          { origin: "cheque", count: 2, amountCents: 1515 },
-        ] },
-      });
+      await assertViews("", [...rowsA, ...rowsB, withoutAccount]);
     });
     await t.test("T-F2-conta-tipo combina conta e tipo e preserva o agregado vazio", async () => {
-      assert.deepEqual(await getPending(`?type=entry&account_id=${accountB.id}`), {
-        status: 200, body: { data: [{ origin: "entry", count: 2, amountCents: 1111 }] },
-      });
-      assert.deepEqual(await getPending(`?type=title&account_id=${randomUUID()}`), {
-        status: 200, body: { data: [{ origin: "title", count: 0, amountCents: 0 }] },
-      });
+      await assertViews(`?type=title&account_id=${accountA.id}`, rowsA.filter(({ type }) => type === "title"), ["title"]);
+      await assertViews(`?type=entry&account_id=${accountB.id}`, rowsB.filter(({ type }) => type === "entry"), ["entry"]);
+      await assertViews(`?type=title&account_id=${randomUUID()}`, [], ["title"]);
     });
     await t.test("T-F2-conta-invalida recusa UUID malformado, vazio ou repetido", async () => {
-      for (const query of [
-        "?account_id=invalid",
-        "?account_id=",
-        `?account_id=${accountA.id}&account_id=${accountB.id}`,
-        `?account_id=${accountA.id}&account_id=${accountA.id}`,
+      for (const account of [
+        "account_id=invalid",
+        "account_id=",
+        `account_id=${accountA.id}&account_id=${accountB.id}`,
+        `account_id=${accountA.id}&account_id=${accountA.id}`,
       ]) {
-        const { status, body } = await getPending(query);
-        assert.equal(status, 400, JSON.stringify(body));
-        assert.equal(body.error.reason, "invalid_pending_account_id");
+        for (const view of ["", "&view=records", "&view=records&category=to_decide", "&view=categories"]) {
+          const { status, body } = await getPending(`?${account}${view}`);
+          assert.equal(status, 400, JSON.stringify(body));
+          assert.equal(body.error.reason, "invalid_pending_account_id");
+        }
       }
+    });
+    await t.test("T-F2-conta-intersecao cruza conta, período e pessoa nas três origens", async () => {
+      // A mesma conta tem registros para outra pessoa no dia e para a pessoa certa no dia seguinte.
+      const otherParty = await db.financialTitle.create({
+        data: { ...titleDefaults, account_id: accountA.id, party_id: partyB, amount: "51.01" },
+      });
+      await db.financialTitle.create({
+        data: { ...titleDefaults, account_id: accountA.id, party_id: partyA, issue_date: otherDate, due_date: otherDate, amount: "52.02" },
+      });
+      await db.financialEntry.createMany({
+        data: [
+          { ...entryDefaults, account_id: accountA.id, title_id: otherParty.id, amount: "53.03" },
+          { ...entryDefaults, account_id: accountA.id, title_id: titleA1.id, occurred_at: otherDate, amount: "54.04" },
+        ],
+      });
+      await db.cheque.createMany({
+        data: [
+          { ...chequeDefaults, account_id: accountA.id, title_id: otherParty.id, cheque_number: "3", amount: "55.05" },
+          { ...chequeDefaults, account_id: accountA.id, title_id: titleA1.id, cheque_number: "4", created_at: otherDate, amount: "56.06" },
+        ],
+      });
+
+      const query = `?account_id=${accountA.id}&from=2026-12-01&to=2026-12-01&party_id=${partyA}`;
+      await assertViews(query, rowsA);
+
+      const category = "to_decide";
+      const categorized = rowsA.map((row) => ({ ...row, category, unlinkedAccountId: null }))
+        .sort((a, b) => a.type.localeCompare(b.type) || a.recordId.localeCompare(b.recordId));
+      assert.deepEqual(await getPending(`${query}&view=categories&category=${category}`), {
+        status: 200,
+        body: { data: { categories: [{ category, count: 4, amountCents: 4114 }] } },
+      });
+      const categorizedQuery = `${query}&view=records&category=${category}&limit=2`;
+      assert.deepEqual(await getPending(categorizedQuery), {
+        status: 200,
+        body: { data: { records: categorized.slice(0, 2), nextOffset: 2 } },
+      });
+      assert.deepEqual(await getPending(`${categorizedQuery}&offset=2`), {
+        status: 200,
+        body: { data: { records: categorized.slice(2), nextOffset: null } },
+      });
     });
   } finally {
     try {
