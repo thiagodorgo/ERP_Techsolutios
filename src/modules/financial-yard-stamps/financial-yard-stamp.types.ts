@@ -95,11 +95,47 @@ export type StampDraftReplay = {
   readonly fingerprint: string;
 };
 
+type StampAmount = { readonly amountCents: number | null };
+
+/** Total dos valores disponíveis e quantidade sem valor, por universo financeiro independente. */
+export type StampAmountsByType = Readonly<Record<StampItemType, {
+  readonly amountCents: number;
+  readonly unavailableCount: number;
+}>>;
+
+export type StampReviewFamily = Omit<StampFamily, "items" | "amountCents"> & StampAmount & {
+  readonly items: readonly (StampRecordRef & StampAmount)[];
+};
+
+export type StampBatchDetail = Omit<StoredStampBatch, "items"> & {
+  readonly items: readonly (StoredStampItem & StampAmount)[];
+  readonly amountsByType: StampAmountsByType;
+};
+
+export function summarizeStampAmounts(items: readonly (StampRecordRef & StampAmount)[]): StampAmountsByType {
+  const totals = {
+    title: { amountCents: 0, unavailableCount: 0 },
+    entry: { amountCents: 0, unavailableCount: 0 },
+    cheque: { amountCents: 0, unavailableCount: 0 },
+  };
+  const seen = new Set<string>();
+  for (const item of items) {
+    const key = stampRecordKey(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const total = totals[item.type];
+    if (item.amountCents === null) total.unavailableCount += 1;
+    else total.amountCents += item.amountCents;
+  }
+  return totals;
+}
+
 /** Resultado do POST /batches (rascunho criado). */
 export type CreateBatchResult = {
   readonly batchId: string;
   readonly mode: "certain" | "manual";
-  readonly families: readonly StampFamily[];
+  readonly families: readonly StampReviewFamily[];
+  readonly amountsByType: StampAmountsByType;
 };
 
 /** Resultado do apply. `changed` só vem preenchido em lote antigo: hoje a mudança recusa o lote inteiro (409). */

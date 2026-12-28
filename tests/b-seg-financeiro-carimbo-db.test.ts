@@ -200,12 +200,45 @@ if (!connectionString) {
   }
 
   /** Família manual certa: título sem pátio + recebimento + pátio provado pela custódia. */
-  async function certainFamily(org: Awaited<ReturnType<typeof organization>>, yardId: string, accountId: string, actor: Actor) {
-    const titleId = await org.title(null);
-    const entryId = await org.entry(null, accountId);
+  async function certainFamily(org: Awaited<ReturnType<typeof organization>>, yardId: string, accountId: string, actor: Actor, amount = 100) {
+    const titleId = await org.title(null, { amount });
+    const entryId = await org.entry(null, accountId, { amount });
     const processId = await org.process(yardId);
-    await org.settle(processId, titleId, entryId, accountId, actor.userId);
+    await org.settle(processId, titleId, entryId, accountId, actor.userId, { amount });
     return { titleId, entryId, processId };
+  }
+
+  type ConferenceItem = { type: "title" | "entry" | "cheque"; recordId: string; amountCents: number | null };
+
+  function assertConference(
+    response: { amountsByType: unknown },
+    items: readonly ConferenceItem[],
+    expected: Record<string, number>,
+  ) {
+    const amounts = new Map(items.map((item) => [`${item.type}:${item.recordId}`, item.amountCents]));
+    assert.deepEqual(Object.fromEntries(amounts), expected);
+    const totals = Object.fromEntries(["title", "entry", "cheque"].map((type) => {
+      const cents = [...amounts].filter(([key]) => key.startsWith(`${type}:`)).map(([, amount]) => amount);
+      return [type, {
+        amountCents: cents.reduce<number>((sum, amount) => sum + (amount ?? 0), 0),
+        unavailableCount: cents.filter((amount) => amount === null).length,
+      }];
+    }));
+    assert.deepEqual(response.amountsByType, totals);
+  }
+
+  async function statementAmounts(actor: Actor, accountId: string) {
+    const statement = ok(await call(actor, "GET", `/financial-accounts/${accountId}/statement`));
+    assert.equal(statement.consolidated, true);
+    return {
+      items: statement.items.map(({ entry, saldoCorrenteCents }: {
+        entry: { id: string; amount: number }; saldoCorrenteCents: number;
+      }) => ({ id: entry.id, amount: entry.amount, saldoCorrenteCents })),
+      opening: statement.openingBalanceCents,
+      closing: statement.closingBalanceCents,
+      balance: statement.accountBalanceCents,
+      totals: statement.totals,
+    };
   }
 
   const yardsOfTitle = async (titleId: string) => (await admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } })).yard_id;
@@ -289,19 +322,29 @@ if (!connectionString) {
     const accountId = await org.account([yardId]);
     const actor = await org.user("org");
 
-    const { titleId, entryId } = await certainFamily(org, yardId, accountId, actor);
-    const before = await admin.$queryRawUnsafe(
-      `SELECT to_jsonb(t) AS row FROM financial_titles t WHERE tenant_id = $1::uuid AND id = $2::uuid
-       UNION ALL SELECT to_jsonb(t) FROM financial_entries t WHERE tenant_id = $1::uuid AND id = $3::uuid`,
-      org.tenantId, titleId, entryId,
-    );
-    ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "certain" }), 201);
-    const after = await admin.$queryRawUnsafe(
-      `SELECT to_jsonb(t) AS row FROM financial_titles t WHERE tenant_id = $1::uuid AND id = $2::uuid
-       UNION ALL SELECT to_jsonb(t) FROM financial_entries t WHERE tenant_id = $1::uuid AND id = $3::uuid`,
-      org.tenantId, titleId, entryId,
-    );
-    assert.deepEqual(after, before, "o retrato (inclusive updated_at) é igual");
+    const { titleId, entryId } = await certainFamily(org, yardId, accountId, actor, 123.47);
+    const chequeId = await org.cheque(null, accountId, { title_id: titleId, amount: 22.09 });
+    const snapshot = () => admin.$transaction([
+      admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } }),
+      admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } }),
+      admin.cheque.findUniqueOrThrow({ where: { id: chequeId } }),
+    ]);
+    const before = await snapshot();
+    const statement = await statementAmounts(actor, accountId);
+    assert.equal(statement.balance, 12347);
+    const raw = { mode: "certain", client_action_id: randomUUID() };
+    const draft = ok(await call(actor, "POST", "/financial-yard-stamps/batches", raw), 201);
+    assert.equal(draft.families.length, 1);
+    assert.equal(draft.families[0].origin, "manual_settlement");
+    assert.equal(draft.families[0].amountCents, 12347);
+    const expected = { [`title:${titleId}`]: 12347, [`entry:${entryId}`]: 12347, [`cheque:${chequeId}`]: 2209 };
+    assertConference(draft, draft.families.flatMap((family: { items: ConferenceItem[] }) => family.items), expected);
+    const replay = ok(await call(actor, "POST", "/financial-yard-stamps/batches", raw), 201);
+    assert.deepEqual(replay, draft);
+    const detail = ok(await call(actor, "GET", `/financial-yard-stamps/batches/${draft.batchId}`));
+    assertConference(detail, detail.items, expected);
+    assert.deepEqual(await snapshot(), before, "o retrato (inclusive updated_at) é igual");
+    assert.deepEqual(await statementAmounts(actor, accountId), statement);
     assert.equal((await admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } })).yard_id, null);
     assert.equal((await admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } })).yard_id, null);
   });
@@ -312,7 +355,9 @@ if (!connectionString) {
     const accountId = await org.account([yardId]);
     const actor = await org.user("org");
 
-    const { titleId, entryId } = await certainFamily(org, yardId, accountId, actor);
+    const { titleId, entryId } = await certainFamily(org, yardId, accountId, actor, 231.19);
+    const statement = await statementAmounts(actor, accountId);
+    assert.equal(statement.balance, 23119);
     const beforeTitle = await admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } });
     const beforeEntry = await admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } });
     const batch = ok(await call(actor, "POST", "/financial-yard-stamps/batches", { mode: "certain" }), 201);
@@ -324,6 +369,7 @@ if (!connectionString) {
     // "Só o pátio" — nem o updated_at nem as colunas do dinheiro mudam.
     const afterTitle = await admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } });
     const afterEntry = await admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } });
+    assert.deepEqual(await statementAmounts(actor, accountId), statement);
     assert.equal(afterTitle.updated_at.getTime(), beforeTitle.updated_at.getTime(), "updated_at do título não muda");
     assert.equal(Number(afterTitle.amount), Number(beforeTitle.amount));
     assert.equal(afterTitle.status, beforeTitle.status);
@@ -338,6 +384,43 @@ if (!connectionString) {
     assert.equal(history[0].kind, "updated");
     const trail = await admin.auditLog.findFirst({ where: { tenant_id: org.tenantId, entity_id: batch.batchId, action: "financial_yard_stamp.applied" } });
     assert.ok(trail, "trilha gravada");
+  });
+
+  test("T-CB-03 família manual confere as três origens e aplica só o pátio", async () => {
+    const org = await organization();
+    const yardId = await org.yard();
+    const accountId = await org.account([yardId]);
+    const actor = await org.user("org");
+    const titleId = await org.title(null, { amount: 210.37 });
+    const entryId = await org.entry(null, accountId, { title_id: titleId, amount: 45.27 });
+    const chequeId = await org.cheque(null, accountId, { title_id: titleId, amount: 63.11 });
+    const snapshot = () => admin.$transaction([
+      admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } }),
+      admin.financialEntry.findUniqueOrThrow({ where: { id: entryId } }),
+      admin.cheque.findUniqueOrThrow({ where: { id: chequeId } }),
+    ]);
+    const before = await snapshot();
+    const statement = await statementAmounts(actor, accountId);
+    assert.equal(statement.balance, 4527);
+    assert.deepEqual(statement.items, [{ id: entryId, amount: 45.27, saldoCorrenteCents: 4527 }]);
+    const draft = ok(await call(actor, "POST", "/financial-yard-stamps/batches", {
+      mode: "manual", manual_reason: "Conferência dos registros legados",
+      records: [{ type: "title", recordId: titleId, yardId }],
+    }), 201);
+    const expected = { [`title:${titleId}`]: 21037, [`entry:${entryId}`]: 4527, [`cheque:${chequeId}`]: 6311 };
+    assert.equal(draft.families.length, 1);
+    assert.equal(draft.families[0].amountCents, 21037);
+    assertConference(draft, draft.families[0].items, expected);
+    const path = `/financial-yard-stamps/batches/${draft.batchId}`;
+    const detail = ok(await call(actor, "GET", path));
+    assertConference(detail, detail.items, expected);
+    const applied = ok(await call(actor, "POST", `${path}/apply`, {}));
+    assert.deepEqual(applied.applied, [titleId]);
+    assert.deepEqual(await snapshot(), before.map((record) => ({ ...record, yard_id: yardId })));
+    assert.deepEqual(await statementAmounts(actor, accountId), statement);
+    const appliedDetail = ok(await call(actor, "GET", path));
+    assert.equal(appliedDetail.status, "applied");
+    assertConference(appliedDetail, appliedDetail.items, expected);
   });
 
   test("T-CB-04 o que mudou depois da simulação não é gravado: o lote inteiro recusa e a pessoa simula de novo", async () => {
