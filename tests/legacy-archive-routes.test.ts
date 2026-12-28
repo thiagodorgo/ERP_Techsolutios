@@ -74,7 +74,9 @@ test("B-LEG-M05-05 T-14: rota M05 exige tela e chave financeira, sem consulta ao
   const tenant = core.createTenant({ name: "Organização sintética", modules: [] });
   const user = core.createUser({ tenantId: tenant.id, name: "Usuário sintético", email: "synthetic@example.invalid", roles: ["tenant_admin"] });
   const repository = new FakeLegacyArchiveRepository();
-  const service = new LegacyArchiveService(repository, async () => memoryApprovalService());
+  const service = new LegacyArchiveService(repository, async () => memoryApprovalService(), undefined, undefined, {
+    listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+  });
   const app = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyArchiveService: async () => service });
   const server = app.listen(0);
   const baseUrl = await baseUrlOf(server);
