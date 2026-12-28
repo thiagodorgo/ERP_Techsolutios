@@ -18,6 +18,7 @@ import type {
   MaintenanceOrdersData,
   MaintenanceOrdersFilters,
   OdometerSuggestion,
+  WorkshopTransitionTarget,
 } from "./maintenance-orders.types";
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
@@ -148,6 +149,24 @@ export async function updateMaintenanceOrder(
     ...context,
     method: "PATCH",
     body: patch,
+  });
+  return adaptMaintenanceOrderResponse(response);
+}
+
+// B-FROTA-COMPRAS (d) — POST /maintenance-orders/:id/workshop: o gesto DISTINCTO de confirmar/avançar a
+// partir do agendamento SALVO (o salvar em si é o PATCH do formulário existente). Corpo { status } conforme
+// API_CONTRACTS.md:3212–3214; a resposta { data: ordem } traz workshopStatus/vehicleStoppedAt/
+// vehicleRestoredAt. Erros (403 autoria/alçada, 404 posse, 409 conflito, 422 etapa/dados) propagam como
+// ApiError com o reason estável — nada de resposta otimista no cliente.
+export async function transitionMaintenanceWorkshop(
+  context: MaintenanceOrdersApiContext,
+  id: string,
+  status: WorkshopTransitionTarget,
+): Promise<MaintenanceOrder | null> {
+  const response = await apiRequest<unknown>(`/maintenance-orders/${id}/workshop`, {
+    ...context,
+    method: "POST",
+    body: { status },
   });
   return adaptMaintenanceOrderResponse(response);
 }

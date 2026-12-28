@@ -19,6 +19,8 @@ import type {
   MaintenanceTab,
   MaintenanceType,
   OdometerSuggestion,
+  WorkshopStatus,
+  WorkshopTransitionTarget,
 } from "./maintenance-orders.types";
 
 const DESCRIPTION_MAX = 2000;
@@ -309,6 +311,176 @@ export function getValidTransitions(status: MaintenanceStatus): readonly Mainten
   return TRANSITIONS[status] ?? [];
 }
 
+// ── B-FROTA-COMPRAS (d) — agendamento na oficina ────────────────────────────────────────────────────────
+// O fluxo abaixo é ESPELHO do mapa do servidor (maintenance-order.service.ts, workshop(), :271–274):
+// scheduled → confirmed → in_service → done, com cancelamento antes do término. O botão só oferece o que o
+// servidor aceita a partir da etapa DEVOLVIDA POR ELE; quem decide é a rota (409/422 chegam como ApiError).
+export const WORKSHOP_FLOW: Record<WorkshopStatus, readonly WorkshopStatus[]> = {
+  scheduled: ["confirmed", "canceled"],
+  confirmed: ["in_service", "canceled"],
+  in_service: ["done", "canceled"],
+  done: [],
+  canceled: [],
+};
+
+const WORKSHOP_STATUS_META: Record<WorkshopStatus, { label: string; tone: "default" | "warning" | "info" | "success" | "audit" }> = {
+  scheduled: { label: "Agendado", tone: "default" },
+  confirmed: { label: "Confirmado", tone: "warning" },
+  in_service: { label: "Em serviço", tone: "info" },
+  done: { label: "Concluído", tone: "success" },
+  canceled: { label: "Cancelado", tone: "audit" },
+};
+
+const WORKSHOP_TRANSITION_LABEL: Record<WorkshopTransitionTarget, string> = {
+  confirmed: "Confirmar agendamento",
+  in_service: "Passar para em serviço",
+  done: "Concluir serviço",
+  canceled: "Cancelar agendamento",
+};
+
+export function coerceWorkshopStatus(value: string | undefined): WorkshopStatus {
+  return value && Object.hasOwn(WORKSHOP_STATUS_META, value) ? (value as WorkshopStatus) : "scheduled";
+}
+
+export function getWorkshopStatusLabel(status: WorkshopStatus): string {
+  return WORKSHOP_STATUS_META[status]?.label ?? "Agendado";
+}
+
+export function getWorkshopStatusTone(status: WorkshopStatus) {
+  return WORKSHOP_STATUS_META[status]?.tone ?? ("default" as const);
+}
+
+export type WorkshopTransition = { readonly to: WorkshopTransitionTarget; readonly label: string };
+
+// Etapas oferecidas a partir da etapa atual (espelho do servidor; `scheduled` nunca é destino).
+export function getWorkshopTransitions(status: WorkshopStatus): readonly WorkshopTransition[] {
+  return (WORKSHOP_FLOW[status] ?? [])
+    .filter((next): next is WorkshopTransitionTarget => next !== "scheduled")
+    .map((next) => ({ to: next, label: WORKSHOP_TRANSITION_LABEL[next] }));
+}
+
+// "Veículo parado" SÓ a partir do estado devolvido pelo servidor (DTO :34–36 e :69–71): carimbo de parada,
+// sem restauração, na etapa confirmed|in_service. Nunca presumido por clique, resposta otimista ou erro.
+export function isVehicleStoppedByServer(order: {
+  readonly workshopStatus: WorkshopStatus;
+  readonly vehicleStoppedAt: string | null;
+  readonly vehicleRestoredAt: string | null;
+}): boolean {
+  return (
+    (order.workshopStatus === "confirmed" || order.workshopStatus === "in_service") &&
+    order.vehicleStoppedAt != null &&
+    order.vehicleRestoredAt == null
+  );
+}
+
+// Confirmação exige agendamento SALVO (oficina do cadastro + horário): sem eles o servidor responde
+// 422 workshop_details_required. O gesto de salvar é o formulário existente (PATCH update).
+export function hasSavedWorkshopSchedule(order: {
+  readonly supplierId: string | null;
+  readonly scheduledFor: string | null;
+}): boolean {
+  return Boolean(order.supplierId) && order.scheduledFor != null;
+}
+
+// O MESMO predicado da rota POST /maintenance-orders/:id/workshop (routes.ts:85–93): update + workshop +
+// tela de manutenção. Sem as três chaves, nenhum gesto de transição aparece (D-DONO-1312: oculto, não desabilitado).
+export type WorkshopAccess = {
+  readonly canUpdate: boolean;
+  readonly canWorkshop: boolean;
+  readonly canScreen: boolean;
+  readonly currentUserId?: string | null;
+};
+
+export function canUseWorkshopTransitions(access: WorkshopAccess): boolean {
+  return access.canUpdate && access.canWorkshop && access.canScreen;
+}
+
+// Confirmação oculta para quem CRIOU a ordem (o servidor responde 403 self_workshop_confirmation; a autoria
+// vem da leitura de DETALHE, DTO :52 — a lista não traz createdBy). Sem autoria conhecida, o botão aparece e
+// o servidor decide.
+export function canConfirmWorkshopAppointment(
+  order: { readonly createdBy: string | null },
+  access: WorkshopAccess,
+): boolean {
+  if (!canUseWorkshopTransitions(access)) return false;
+  if (order.createdBy == null) return true;
+  return access.currentUserId == null || order.createdBy !== access.currentUserId;
+}
+
+export type WorkshopTransitionFeedback = {
+  readonly message: string;
+  // 409: conflito concorrente — nada foi gravado; recarregar o estado antes de repetir.
+  readonly conflict: boolean;
+  // conflito ou etapa que já avançou: o estado local ficou velho — recarrega o detalhe antes do retry.
+  readonly reload: boolean;
+};
+
+const WORKSHOP_REASON_FEEDBACK: Record<string, WorkshopTransitionFeedback> = {
+  self_workshop_confirmation: {
+    message: "Quem criou a ordem não pode confirmar o próprio agendamento. Peça a outra pessoa com alçada.",
+    conflict: false,
+    reload: false,
+  },
+  permission_required: {
+    message: "O seu acesso não inclui avançar o agendamento da oficina.",
+    conflict: false,
+    reload: false,
+  },
+  workshop_details_required: {
+    message: "Salve a oficina e o horário do agendamento antes de confirmar.",
+    conflict: false,
+    reload: false,
+  },
+  invalid_workshop_transition: {
+    message: "O agendamento já está em outra etapa. O estado foi recarregado.",
+    conflict: false,
+    reload: true,
+  },
+  invalid_workshop_status: {
+    message: "O agendamento já está em outra etapa. O estado foi recarregado.",
+    conflict: false,
+    reload: true,
+  },
+  workshop_changed: {
+    message: "Outra pessoa mudou este agendamento. Nada foi gravado aqui; o estado foi recarregado. Revise e tente novamente.",
+    conflict: true,
+    reload: true,
+  },
+  workshop_vehicle_conflict: {
+    message: "Esta viatura já tem um agendamento de oficina confirmado. Nada foi gravado.",
+    conflict: true,
+    reload: true,
+  },
+  vehicle_dispatched: {
+    message: "Esta viatura está em despacho ativo e não pode entrar em oficina agora. Nada foi gravado.",
+    conflict: true,
+    reload: true,
+  },
+  workshop_active: {
+    message: "Encerre o agendamento da oficina antes de alterar esta ordem.",
+    conflict: true,
+    reload: true,
+  },
+  not_found: {
+    message: "Esta ordem de manutenção não está mais disponível.",
+    conflict: false,
+    reload: true,
+  },
+};
+
+// Erros da rota workshop com o `reason` ESTÁVEL do backend ({ error: { code, reason } }) — mensagem em
+// português, sem termo técnico; 409 mantém os dados salvos e pede recarga do estado antes de repetir.
+export function interpretWorkshopTransitionError(error: unknown): WorkshopTransitionFeedback {
+  const reason = readErrorReason(error);
+  if (reason && WORKSHOP_REASON_FEEDBACK[reason]) return WORKSHOP_REASON_FEEDBACK[reason];
+  const status = readErrorStatus(error);
+  if (status === 409) {
+    return { message: "Conflito de dados no agendamento. O estado foi recarregado; tente novamente.", conflict: true, reload: true };
+  }
+  if (error instanceof Error && error.message) return { message: error.message, conflict: false, reload: false };
+  return { message: "Não foi possível avançar o agendamento. Tente novamente.", conflict: false, reload: false };
+}
+
 export function getMaintenanceStatusLabel(status: MaintenanceStatus): string {
   return MAINTENANCE_STATUS_META[status]?.label ?? "—";
 }
@@ -378,6 +550,14 @@ function adaptMaintenanceOrder(input: unknown): MaintenanceOrder | null {
   return {
     id,
     vehicleId,
+    // B-FROTA-COMPRAS (d) — etapa da oficina + parada/liberação da viatura: SÓ o que o servidor devolve
+    // (DTO detalhe :34–36, lista :69–71). Ausente (servidor antigo) = "scheduled"/null honestos.
+    workshopStatus: coerceWorkshopStatus(readString(item, ["workshopStatus", "workshop_status"])),
+    vehicleStoppedAt: readNullableString(item, ["vehicleStoppedAt", "vehicle_stopped_at"]),
+    vehicleRestoredAt: readNullableString(item, ["vehicleRestoredAt", "vehicle_restored_at"]),
+    // Autor da ordem: só o DTO de DETALHE traz (createdBy, :52); na lista vem null e a confirmação fica oculta
+    // até a leitura de detalhe dizer quem criou.
+    createdBy: readNullableString(item, ["createdBy", "created_by"]),
     type,
     status,
     scheduledFor: readNullableString(item, ["scheduledFor", "scheduled_for"]),

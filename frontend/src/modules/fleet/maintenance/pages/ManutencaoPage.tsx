@@ -1,4 +1,4 @@
-import { Ban, ChevronDown, Pencil, Plus, RefreshCw, RotateCcw } from "lucide-react";
+import { Ban, CalendarClock, ChevronDown, Pencil, Plus, RefreshCw, RotateCcw } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -14,6 +14,7 @@ import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { MaintenanceCompletionModal } from "../components/MaintenanceCompletionModal";
 import { MaintenanceFormModal } from "../components/MaintenanceFormModal";
+import { WorkshopScheduleModal } from "../components/WorkshopScheduleModal";
 import {
   filterMaintenanceOrders,
   formatCost,
@@ -24,6 +25,7 @@ import {
   getMaintenanceTypeTone,
   getValidTransitions,
   interpretMaintenanceSubmitError,
+  isVehicleStoppedByServer,
 } from "../maintenance-orders.adapter";
 import type { MaintenanceTransition } from "../maintenance-orders.adapter";
 import { updateMaintenanceOrder } from "../maintenance-orders.service";
@@ -97,6 +99,8 @@ export function ManutencaoPage() {
   const [editing, setEditing] = useState<MaintenanceOrder | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [completing, setCompleting] = useState<MaintenanceOrder | null>(null);
+  // B-FROTA-COMPRAS (d) — ordem com o modal de agendamento da oficina aberto.
+  const [scheduling, setScheduling] = useState<MaintenanceOrder | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -164,6 +168,13 @@ export function ManutencaoPage() {
     setEditing(null);
   }
 
+  // B-FROTA-COMPRAS (d) — abrir o agendamento da oficina; "Salvar oficina e data" reabre o formulário
+  // existente (o salvar é o gesto do PATCH update; o confirmar é gesto distinto, pela rota workshop).
+  function openSchedule(order: MaintenanceOrder) {
+    setActionError(null);
+    setScheduling(order);
+  }
+
   // Iniciar/Cancelar: transição direta (PATCH status). Concluir abre o modal de custo+data.
   async function applyTransition(order: MaintenanceOrder, transition: MaintenanceTransition) {
     if (transition.kind === "complete") {
@@ -203,7 +214,13 @@ export function ManutencaoPage() {
       header: "Situação",
       sortable: true,
       sortValue: (order) => getMaintenanceStatusLabel(order.status),
-      render: (order) => <Chip tone={getMaintenanceStatusTone(order.status)}>{getMaintenanceStatusLabel(order.status)}</Chip>,
+      render: (order) => (
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "var(--space-2)" }}>
+          <Chip tone={getMaintenanceStatusTone(order.status)}>{getMaintenanceStatusLabel(order.status)}</Chip>
+          {/* B-FROTA-COMPRAS (d) — selo SÓ com o estado devolvido pelo servidor (DTO lista :69–71). */}
+          {isVehicleStoppedByServer(order) ? <Chip tone="danger">Veículo parado</Chip> : null}
+        </div>
+      ),
     },
     {
       key: "type",
@@ -302,6 +319,9 @@ export function ManutencaoPage() {
           <div className="work-orders-row-actions">
             <Button type="button" size="sm" variant="secondary" aria-label={`Editar manutenção ${ref}`} onClick={() => openEdit(order)}>
               <Pencil size={14} aria-hidden /> Editar
+            </Button>
+            <Button type="button" size="sm" variant="secondary" aria-label={`Agendar oficina da manutenção ${ref}`} onClick={() => openSchedule(order)}>
+              <CalendarClock size={14} aria-hidden /> Agendar oficina
             </Button>
             <StatusTransitionMenu order={order} disabled={busyId === order.id} onPick={(transition) => void applyTransition(order, transition)} />
             <Button
@@ -472,6 +492,29 @@ export function ManutencaoPage() {
           onClose={() => setCompleting(null)}
           onCompleted={() => {
             setCompleting(null);
+            void refresh();
+          }}
+        />
+      ) : null}
+
+      {scheduling ? (
+        <WorkshopScheduleModal
+          key={scheduling.id}
+          order={scheduling}
+          context={context}
+          currentUserId={session?.user.id ?? null}
+          // MESMO predicado da rota POST /maintenance-orders/:id/workshop (update + workshop + tela).
+          canUpdate={canUpdate}
+          canWorkshop={can("maintenance_orders:workshop")}
+          canScreen={can("screen:fleet.maintenance")}
+          onClose={() => setScheduling(null)}
+          onEditSchedule={() => {
+            // salvar oficina e data/hora = gesto do formulário existente (PATCH update).
+            const target = scheduling;
+            setScheduling(null);
+            openEdit(target);
+          }}
+          onTransitioned={() => {
             void refresh();
           }}
         />
