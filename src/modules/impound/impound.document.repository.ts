@@ -36,7 +36,7 @@ export interface ImpoundDocumentRepository {
   createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument>;
   findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined>;
   findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined>;
-  findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined>;
+  findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined>;
   findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined>;
   // B-LEG-M02-12 (12a) — transação única snapshot + impressão + log de PII. O repositório é quem abre a
   // unidade (em memória: objeto delegando aos mesmos arrays; em Prisma: withTenantRls sobre um único $transaction).
@@ -122,6 +122,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   private readonly releaseSubjects = new Map<string, ReleaseDocumentSubject>();
   private readonly saleSubjects = new Map<string, AuctionDocumentSubject>();
   private readonly presentationSubjects = new Map<string, RepairPresentationDocumentSubject>();
+  private readonly presentationSubjectsById = new Map<string, RepairPresentationDocumentSubject>();
   private readonly judicialSubjects = new Map<string, JudicialReleaseDocumentSubject>();
   private readonly prints: ProcessDocumentPrintRecord[] = [];
   private readonly dataAccessLogs: CreatePersonalDataAccessLogInput[] = [];
@@ -169,8 +170,12 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return this.saleSubjects.get(`${tenantId}:${processId}`);
   }
 
-  async findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined> {
-    return this.presentationSubjects.get(`${tenantId}:${processId}`);
+  async findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined> {
+    const processKey = `${tenantId}:${processId}`;
+    if (presentationId !== undefined) {
+      return this.presentationSubjectsById.get(`${processKey}:${presentationId}`);
+    }
+    return this.presentationSubjects.get(processKey);
   }
 
   async findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined> {
@@ -249,7 +254,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     const result = await work({
       assertEntryScope,
       findLatestByDocumentId: (tenantId, processId, documentId) => this.findLatestByDocumentId(tenantId, processId, documentId),
-      findRepairPresentationSubject: (tenantId, processId) => this.findRepairPresentationSubject(tenantId, processId),
+      findRepairPresentationSubject: (tenantId, processId, presentationId) => this.findRepairPresentationSubject(tenantId, processId, presentationId),
       resolveExitInspection: async (actor, processId) => {
         await assertEntryScope(actor, processId);
         const [{ getMemoryChecklistRepositoryForTests }, { getMemoryImpoundChecklistLinkRepositoryForTests },
@@ -393,7 +398,11 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   }
 
   registerRepairPresentationForTests(tenantId: string, processId: string, subject: RepairPresentationDocumentSubject): void {
-    this.presentationSubjects.set(`${tenantId}:${processId}`, subject);
+    const processKey = `${tenantId}:${processId}`;
+    this.presentationSubjects.set(processKey, subject);
+    if (subject.id !== undefined) {
+      this.presentationSubjectsById.set(`${processKey}:${subject.id.toLowerCase()}`, subject);
+    }
   }
 
   registerJudicialReleaseForTests(tenantId: string, processId: string, subject: JudicialReleaseDocumentSubject): void {
@@ -407,6 +416,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.releaseSubjects.clear();
     this.saleSubjects.clear();
     this.presentationSubjects.clear();
+    this.presentationSubjectsById.clear();
     this.judicialSubjects.clear();
     this.prints.length = 0;
     this.dataAccessLogs.length = 0;

@@ -243,7 +243,7 @@ test("B-LEG-M02-11: termo de reapresentação com presentation_id só emite para
   });
 });
 
-test("B-LEG-M02-11: com prazos iguais, a reimpressão não tira o termo da obrigação anterior", async () => {
+test("B-LEG-M05-08a T-A09: reimprime o termo de obrigação anterior com os campos congelados e registra a impressão", async () => {
   await withEmissionController(async (ctx) => {
     const processId = randomUUID();
     const anterior = randomUUID();
@@ -255,21 +255,36 @@ test("B-LEG-M02-11: com prazos iguais, a reimpressão não tira o termo da obrig
     ctx.registerProcess(processId);
 
     ctx.registerPresentation(processId, { id: anterior, version: 1, dueAt });
-    const termoAnterior = (await emitir({ presentation_id: anterior })).data.document;
+    const primeira = await emitir({ presentation_id: anterior });
+    const termoAnterior = primeira.data.document;
+    assert.equal(termoAnterior.payload.dueAt, dueAt.toISOString());
+    assert.equal(termoAnterior.payload.presentedAt, null);
 
-    ctx.registerPresentation(processId, { id: atual, version: 1, dueAt });
+    const presentedAt = new Date("2026-12-09T10:00:00.000Z");
+    ctx.registerPresentation(processId, { id: anterior, version: 1, dueAt, presentedAt });
+    ctx.registerPresentation(processId, { id: atual, version: 1, dueAt, presentedAt });
     await recusada({ presentation_id: atual, documentId: termoAnterior.documentId });
+    await recusada({ presentation_id: anterior });
     assert.deepEqual([ctx.counts.versions(), ctx.counts.prints()], [1, 1]);
+
+    const reimpressao = await emitir({ presentation_id: anterior, documentId: termoAnterior.documentId });
+    assert.equal(reimpressao.status, 201);
+    assert.deepEqual(reimpressao.data.document, termoAnterior);
+    assert.notEqual(reimpressao.data.print.id, primeira.data.print.id);
+    assert.equal(reimpressao.data.print.processId, processId);
+    assert.equal(reimpressao.data.print.documentType, "REPAIR_PRESENTATION_TERM");
+    assert.equal(reimpressao.data.print.withPersonalData, false);
+    assert.deepEqual([ctx.counts.versions(), ctx.counts.prints(), ctx.counts.logs()], [1, 2, 0]);
 
     const termoAtual = (await emitir({ presentation_id: atual })).data.document;
     assert.deepEqual(termoAtual.payload.sourceAct, { kind: "REPAIR_PRESENTATION", id: atual, version: 1 });
     assert.equal((await emitir({ presentation_id: atual, documentId: termoAtual.documentId })).status, 201);
-    assert.deepEqual([ctx.counts.versions(), ctx.counts.prints()], [2, 3]);
+    assert.deepEqual([ctx.counts.versions(), ctx.counts.prints()], [2, 4]);
 
     // Prazo corrigido: a obrigação é a mesma, mas o termo guardado é o do prazo antigo.
     ctx.registerPresentation(processId, { id: atual, version: 2, dueAt: new Date("2026-12-20T10:00:00.000Z") });
     await recusada({ presentation_id: atual, documentId: termoAtual.documentId });
-    assert.deepEqual([ctx.counts.versions(), ctx.counts.prints()], [2, 3]);
+    assert.deepEqual([ctx.counts.versions(), ctx.counts.prints()], [2, 4]);
   });
 });
 
