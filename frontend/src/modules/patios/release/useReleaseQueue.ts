@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { listProcessesFromApi } from "../processes/processes.service";
-import type { ImpoundStatus, ProcessesApiContext, ProcessesData, ProcessListItem } from "../processes/processes.types";
+import type { ImpoundStatus, ProcessesApiContext, ProcessesData, ProcessesFilters, ProcessListItem } from "../processes/processes.types";
+import { fetchQueueTotals, type QueueStatusTotals } from "./release-queue-totals";
 import { releaseQueueStatuses } from "./release.adapter";
 
 // B-LEG-M10-05 (05d) — a fila de Liberações pedida ao servidor POR SITUAÇÃO. Antes a tela pegava os primeiros 100 processos
@@ -14,15 +15,19 @@ const MAX_PAGES = 5;
 
 type StatusRead = { readonly items: readonly ProcessListItem[]; readonly read: number; readonly total: number };
 export type ReleaseQueueTotals = Partial<Record<ImpoundStatus, { readonly read: number; readonly total: number }>>;
-type QueueData = { readonly items: readonly ProcessListItem[]; readonly totals: ReleaseQueueTotals };
+/** Totais contados no servidor, só das situações com mais processos do que a tela lê. */
+export type ReleaseQueueServerTotals = Partial<Record<ImpoundStatus, QueueStatusTotals>>;
+type QueueData = { readonly items: readonly ProcessListItem[]; readonly totals: ReleaseQueueTotals; readonly serverTotals: ReleaseQueueServerTotals };
+/** O recorte que o servidor sabe fazer na lista: pátio, autoridade ou com restrição. */
+export type ReleaseQueueSlice = Pick<Partial<ProcessesFilters>, "yardId" | "authority" | "restrictionType">;
 
-const EMPTY: QueueData = { items: [], totals: {} };
+const EMPTY: QueueData = { items: [], totals: {}, serverTotals: {} };
 
-async function readStatus(context: ProcessesApiContext, status: ImpoundStatus): Promise<StatusRead | ProcessesData> {
+async function readStatus(context: ProcessesApiContext, status: ImpoundStatus, slice: ReleaseQueueSlice = {}): Promise<StatusRead | ProcessesData> {
   const rows: ProcessListItem[] = [];
   let total = 0;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const data = await listProcessesFromApi(context, { status, limit: PAGE_LIMIT, offset: page * PAGE_LIMIT });
+    const data = await listProcessesFromApi(context, { ...slice, status, limit: PAGE_LIMIT, offset: page * PAGE_LIMIT });
     if (data.source === "fallback") return data;
     rows.push(...data.items);
     total = data.pagination.total;
@@ -76,7 +81,11 @@ export function useReleaseQueue(includeEligible: boolean) {
       }
     } else {
       const good = reads as readonly StatusRead[];
+      const cut = statuses.filter((_, index) => good[index]!.total > good[index]!.read);
+      const counted = await Promise.all(cut.map((status) => fetchQueueTotals(context, status)));
+      if (id !== request.current) return;
       setData({
+        serverTotals: Object.fromEntries(cut.flatMap((status, index) => (counted[index] ? [[status, counted[index]]] : []))),
         items: good.flatMap((read) => read.items),
         totals: Object.fromEntries(statuses.map((status, index) => [status, { read: good[index]!.read, total: good[index]!.total }])),
       });
@@ -94,5 +103,31 @@ export function useReleaseQueue(includeEligible: boolean) {
     };
   }, [refresh]);
 
-  return { ...data, loading, error, denied, stale, lastUpdatedAt, refresh };
+  return { ...data, context, loading, error, denied, stale, lastUpdatedAt, refresh };
+}
+
+/**
+ * As linhas de um filtro nas situações cortadas, pedidas ao servidor: o processo pode estar além do que a fila leu.
+ * `items: null` = ainda não chegou, falhou ou não há o que pedir; aí valem as linhas já lidas, e a tela diz quantas faltam.
+ */
+export function useReleaseQueueSlice(context: ProcessesApiContext, statuses: readonly ImpoundStatus[], slice: ReleaseQueueSlice | null, version: string | null) {
+  const wanted = slice && statuses.length > 0 ? JSON.stringify({ statuses, slice }) : null;
+  const [read, setRead] = useState<{ readonly wanted: string; readonly items: readonly ProcessListItem[] | null } | null>(null);
+  useEffect(() => {
+    if (!wanted) return undefined;
+    let active = true;
+    const { statuses: asked, slice: filters } = JSON.parse(wanted) as { statuses: ImpoundStatus[]; slice: ReleaseQueueSlice };
+    void Promise.all(asked.map((status) => readStatus(context, status, filters))).then((reads) => {
+      if (!active) return;
+      const failed = reads.some((item) => "source" in item);
+      // A recarga que falha não tira as linhas do mesmo filtro que já estavam na tela.
+      setRead((previous) => (failed && previous?.wanted === wanted ? previous : { wanted, items: failed ? null : reads.flatMap((item) => item.items) }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [context, version, wanted]);
+  // A recarga da fila repete o pedido sem tirar da tela as linhas do mesmo filtro.
+  const current = read && read.wanted === wanted ? read : null;
+  return { items: current?.items ?? null, loading: wanted !== null && current === null };
 }
