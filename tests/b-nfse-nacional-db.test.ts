@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { Prisma } from "@prisma/client";
@@ -246,6 +246,125 @@ test("T-NAC-02 PostgreSQL | consulta a DPS persistida após resposta de emissão
   } finally {
     try {
       for (const tenant of tenants) await sweepTenant(db, tenant, []);
+    } finally {
+      await db.$disconnect();
+    }
+  }
+});
+
+test("T-NAC-02 PostgreSQL | confirmação nacional guarda XML e protege a transição", {
+  skip: !connectionString && "Roda no job backend-postgres.",
+}, async () => {
+  assert.ok(connectionString);
+  const db = createPrismaClient(connectionString);
+  const tenants: string[] = [];
+  let role: EphemeralRole | undefined;
+
+  try {
+    const [input] = await seed(db, tenants, 1);
+    assert.ok(input);
+    const { tenantId } = input;
+    role = await createEphemeralRole(db, connectionString);
+    const repository = new PrismaFiscalDocumentRepository(role.client);
+    const { document } = await repository.reserve({
+      ...input,
+      classification: { ...input.classification, municipalServiceCode: "0604" },
+    });
+    assert.ok(document.dpsId);
+    const staleLease = await repository.leaseNextPending(tenantId, now, 30_000);
+    assert.equal(staleLease?.id, document.id);
+    assert.ok(staleLease?.dispatchGeneration);
+    await repository.releaseLease(tenantId, document.id, staleLease.dispatchGeneration);
+    const lease = await repository.leaseNextPending(tenantId, now, 30_000);
+    assert.equal(lease?.id, document.id);
+    assert.ok(lease?.dispatchGeneration);
+    assert.notEqual(lease.dispatchGeneration, staleLease.dispatchGeneration);
+    assert.equal(await repository.markSent(tenantId, document.id, now, 30_000, lease.dispatchGeneration), true);
+
+    const readConfirmation = () => withTenantRls(db, tenantId, (tx) => tx.fiscalDocument.findFirstOrThrow({
+      where: { tenant_id: tenantId, id: document.id },
+      select: {
+        status: true, dispatch_state: true, dispatch_generation: true, dispatch_lease_until: true,
+        dps_id: true, access_key: true, number: true, provider_xml: true, provider_xml_sha256: true,
+        confirmed_at: true, updated_at: true,
+        events: { select: {
+          action: true, from_status: true, to_status: true, occurred_at: true,
+          provider_reference: true, reason_code: true,
+        } },
+      },
+    }));
+
+    const confirmation = {
+      expectedGeneration: lease.dispatchGeneration,
+      expectedDpsId: document.dpsId,
+      accessKey: "1".repeat(50),
+      number: "42",
+      xml: '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02"><infNFSe>Confirmação</infNFSe></NFSe>',
+      at: new Date(now.getTime() + 1_000),
+    };
+
+    const previous = await readConfirmation();
+    assert.equal(previous.status, "DRAFT");
+    assert.equal(previous.dispatch_state, "SENT");
+    assert.equal(previous.provider_xml, null);
+    assert.equal(previous.provider_xml_sha256, null);
+    assert.deepEqual(previous.events, []);
+
+    const staleResult = await repository.markNationalConfirmed(tenantId, document.id, {
+      ...confirmation, expectedGeneration: staleLease.dispatchGeneration,
+    });
+    assert.equal(staleResult?.status, undefined, "uma geração obsoleta não pode confirmar");
+    assert.deepEqual(await readConfirmation(), previous);
+
+    const mismatchedDps = document.dpsId.slice(0, -1) + (document.dpsId.endsWith("9") ? "8" : "9");
+    assert.equal(await repository.markNationalConfirmed(tenantId, document.id, {
+      ...confirmation, expectedDpsId: mismatchedDps,
+    }), undefined);
+    assert.deepEqual(await readConfirmation(), previous);
+
+    const confirmed = await repository.markNationalConfirmed(tenantId, document.id, confirmation);
+    assert.ok(confirmed);
+    assert.equal(confirmed.status, "CONFIRMED");
+    assert.equal(confirmed.accessKey, confirmation.accessKey);
+    assert.equal(confirmed.number, confirmation.number);
+    assert.equal(confirmed.dispatchState, "DONE");
+    assert.equal(Object.hasOwn(confirmed, "providerXml"), false);
+    assert.equal(Object.hasOwn(confirmed, "provider_xml"), false);
+    assert.equal(JSON.stringify(confirmed).includes("Confirmação"), false);
+
+    const stored = await readConfirmation();
+    const bytes = new TextEncoder().encode(confirmation.xml);
+    assert.deepEqual(stored, {
+      status: "CONFIRMED",
+      dispatch_state: "DONE",
+      dispatch_generation: lease.dispatchGeneration + 1,
+      dispatch_lease_until: null,
+      dps_id: document.dpsId,
+      access_key: confirmation.accessKey,
+      number: confirmation.number,
+      provider_xml: bytes,
+      provider_xml_sha256: createHash("sha256").update(bytes).digest("hex"),
+      confirmed_at: confirmation.at,
+      updated_at: confirmation.at,
+      events: [{
+        action: "national_confirmation", from_status: "DRAFT", to_status: "CONFIRMED", occurred_at: confirmation.at,
+        provider_reference: null, reason_code: null,
+      }],
+    });
+
+    assert.equal(await repository.markNationalConfirmed(tenantId, document.id, confirmation), undefined);
+    assert.equal(await repository.markNationalConfirmed(tenantId, document.id, {
+      ...confirmation,
+      expectedGeneration: stored.dispatch_generation,
+      number: "43",
+      xml: confirmation.xml.replace("Confirmação", "Repetição"),
+      at: new Date(confirmation.at.getTime() + 1_000),
+    }), undefined);
+    assert.deepEqual(await readConfirmation(), stored);
+  } finally {
+    try {
+      // A fixture inclui um evento fiscal imutável e é descartada com o banco do job.
+      await role?.drop();
     } finally {
       await db.$disconnect();
     }

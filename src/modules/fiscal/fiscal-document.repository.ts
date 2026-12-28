@@ -44,6 +44,16 @@ export type ReserveFiscalDocumentResult = {
   readonly replayed: boolean;
 };
 
+export type NationalFiscalDocumentConfirmation = {
+  readonly expectedGeneration: number;
+  readonly expectedDpsId: string;
+  readonly accessKey: string;
+  readonly number: string;
+  /** XML recebido após validação pelo emissor nacional. */
+  readonly xml: string;
+  readonly at: Date;
+};
+
 export interface FiscalDocumentRepository {
   loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined>;
   findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined>;
@@ -61,6 +71,7 @@ export interface FiscalDocumentRepository {
   leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
   markSent(tenantId: string, documentId: string, now: Date, leaseMs: number, expectedGeneration: number): Promise<boolean>;
   markProcessing(tenantId: string, documentId: string, externalId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
+  markNationalConfirmed(tenantId: string, documentId: string, confirmation: NationalFiscalDocumentConfirmation): Promise<FiscalDocument | undefined>;
   markRejected(tenantId: string, documentId: string, code: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
   markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
   releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend?: boolean): Promise<void>;
@@ -773,6 +784,15 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       failureCode: null,
       updatedAt: at,
     }));
+  }
+
+  async markNationalConfirmed(
+    _tenantId: string,
+    _documentId: string,
+    _confirmation: NationalFiscalDocumentConfirmation,
+  ): Promise<undefined> {
+    // A confirmação nacional exige persistência durável do XML.
+    return undefined;
   }
 
   async markRejected(tenantId: string, documentId: string, code: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
