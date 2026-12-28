@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { toPayoutRecipientDto, toPayoutRuleDto } from "../src/modules/payouts/payout.dto.js";
+import { toPayoutRecipientDto, toPayoutRuleDto, toPayoutRuleViewDto } from "../src/modules/payouts/payout.dto.js";
 
 test("DTO de recebedor não expõe referência de conta nem tenant", () => {
   const dto = toPayoutRecipientDto({
@@ -40,4 +40,16 @@ test("DTO preserva a identidade de uma regra vinculada a perfil", () => {
     createdAt: new Date(), updatedAt: new Date(),
   });
   assert.equal(dto.profileId, "perfil");
+});
+
+test("B-LEG-M05-10: a leitura da regra por item traz o nome do item; a regra do pátio não ganha o campo", () => {
+  const rule = {
+    id: "r", tenantId: "t", yardId: "y", yardPriceSheetId: "s", priceSheetItemId: "i", recipientId: "p", percentage: "10.000000",
+    status: "DRAFT" as const, version: 0, reason: "motivo", createdBy: "u", updatedBy: "u", createdAt: new Date(), updatedAt: new Date(), shares: [],
+  };
+  const item = toPayoutRuleViewDto({ ...rule, scope: "YARD_ITEM", priceSheetItemName: "Diária", vehicleCategory: "MOTOCICLETA" });
+  assert.deepEqual([item.priceSheetItemName, item.vehicleCategory], ["Diária", "MOTOCICLETA"]);
+  const unnamed = toPayoutRuleViewDto({ ...rule, scope: "YARD_ITEM" });
+  assert.deepEqual([unnamed.priceSheetItemName, unnamed.vehicleCategory], [null, null]);
+  assert.equal("priceSheetItemName" in toPayoutRuleViewDto({ ...rule, scope: "YARD" }), false);
 });
