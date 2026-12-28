@@ -33,3 +33,15 @@ test("T-11 instituição reusa planejador e mantém as duas origens ambíguas em
   assert.deepEqual(plan.create.map(({ sourceKey }) => sourceKey), ["001"]);
   assert.deepEqual(plan.hold.map(({ sourceKey }) => sourceKey), ["002", "003", "004"]);
 });
+
+test("T-11 conserva fn_id textual com zeros, mesmo quando outro id tem a mesma forma numérica", () => {
+  const plan = planM04FinancialInstitutions([
+    { fn_id: "007", fn_nome: "Instituição Um" },
+    { fn_id: 7, fn_nome: "Instituição Dois" },
+  ]);
+  assert.deepEqual(plan.create, [
+    { sourceKey: "007", name: "Instituição Um" },
+    { sourceKey: "7", name: "Instituição Dois" },
+  ]);
+  assert.deepEqual(plan.hold, []);
+});

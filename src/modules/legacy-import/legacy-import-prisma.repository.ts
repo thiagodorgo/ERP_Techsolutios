@@ -5,8 +5,9 @@ import { assertM03RecordImage, completeM03Record } from "./importers/m03-physica
 import {
   assertM03TariffSnapshot, m03Cursor, resolveM03Tariff, type M03ArchiveCheckpoint, type M03ArchiveInput, type M03WorkCheckpoint, type M03WorkInput,
 } from "./importers/m03.import.js";
-import { m04CheckpointOf, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04ProveSource } from "./importers/m04.import.js";
+import { m04CheckpointOf, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04InstitutionDecision, type M04ProveSource } from "./importers/m04.import.js";
 import { m04HoldDraft } from "./importers/m04.js";
+import { PrismaFinancialInstitutionRepository } from "../financial-institutions/financial-institution-prisma.repository.js";
 import { PrismaPriceTableRepository } from "../price-tables/price-table-prisma.repository.js";
 import { parsePriceTableCreation } from "../price-tables/price-table.validators.js";
 import { buildTariffMutationOverlapChecker } from "../price-tables/price-table-resolution.js";
@@ -1031,6 +1032,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     }
 
     let held = false;
+    let institutionDecided = false;
     for (const { entry, saved, sourceKey, proofRef, yardId } of candidates) {
       const { record, origin, yardSourceKey } = entry;
       if (!saved) {
@@ -1070,6 +1072,14 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         const ref = legacyIssueKeyRef(input.sourceSystem, origin.table, origin.sourceKey);
         issues.push(...m04HoldDraft(origin.table, ref, ["par_recombinado"]));
       }
+      if (entry.institution && issues.length === 0) {
+        const result = await this.persistM04Institution(tx, tenantId, input, origin.sourceKey, entry.institution);
+        institutionDecided ||= result !== "reused";
+        if (result === "par_incompleto" || result === "conflito_de_cadastro") {
+          const ref = legacyIssueKeyRef(input.sourceSystem, origin.table, origin.sourceKey);
+          issues.push(...m04HoldDraft(origin.table, ref, [result]));
+        }
+      }
       for (const draft of issues) {
         // A F13 resolve a espera pela revisão privada e pelo vínculo exato já gravado.
         const issue = {
@@ -1092,8 +1102,53 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       }
     }
     if (divergent) return { outcome: "divergent", held };
+    if (institutionDecided) return { outcome: held ? "retained" : "applied", held };
     if (candidates.every(({ saved }) => saved)) return { outcome: "replayed", held };
     return { outcome: held ? "retained" : "applied", held };
+  }
+
+  private async persistM04Institution(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    input: M04ArchiveProjectionInput,
+    sourceKey: string,
+    decision: M04InstitutionDecision,
+  ): Promise<"created" | "reused" | "par_incompleto" | "conflito_de_cadastro"> {
+    if ("motive" in decision && decision.unprovenKey) return decision.motive;
+    const origin = {
+      tenant_id: tenantId, source_system: input.sourceSystem, source_table: "financeiras",
+      source_key: sourceKey, target_model: "FinancialInstitution",
+    };
+    const maps = await tx.legacyRecordMap.findMany({
+      where: origin, select: { target_id: true, relation_type: true }, take: 2,
+    });
+    if (maps.length > 0) {
+      const [map] = maps;
+      if (maps.length !== 1 || map?.relation_type !== "1:1") return "conflito_de_cadastro";
+      const mapped = await tx.financialInstitution.findFirst({
+        where: { tenant_id: tenantId, id: map.target_id }, select: { id: true },
+      });
+      return mapped ? "reused" : "conflito_de_cadastro";
+    }
+    if ("motive" in decision) return decision.motive;
+
+    const existing = await tx.financialInstitution.findFirst({
+      where: { OR: [{ tenant_id: tenantId }, { tenant_id: null }], name: { equals: decision.name, mode: "insensitive" } },
+      select: { id: true },
+    });
+    if (existing) return "conflito_de_cadastro";
+
+    const created = await new PrismaFinancialInstitutionRepository(tx).create({
+      tenantId, name: decision.name, createdBy: input.actorUserId ?? undefined,
+    });
+    await tx.legacyRecordMap.create({
+      data: {
+        ...origin, source_key_normalized: normalizeLegacySourceKey(sourceKey), target_id: created.id,
+        relation_type: "1:1", import_batch_id: input.importBatchId,
+        created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null,
+      },
+    });
+    return "created";
   }
 
   private async resolveM04ArchiveYard(
