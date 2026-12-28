@@ -342,7 +342,7 @@ export interface LegacyImportRepository {
     input: CreateLegacyImportBatchInput,
   ): Promise<{ readonly batch: LegacyImportBatch; readonly lease: LegacyImportLeaseIdentity }>;
   /** D2 — toma a lease de um lote existente: mesmo lote expirado gera geração+1; outro lote/lease viva recusa. */
-  acquireLeaseForBatch?(tenantId: string, batchId: string): Promise<LegacyImportLeaseIdentity>;
+  acquireLeaseForBatch?(tenantId: string, batchId: string, tariffIdentity?: string | null): Promise<LegacyImportLeaseIdentity>;
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
   resumeBatch(tenantId: string, batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch>;
   /** D3 — renova o prazo do dono vigente e não expirado; zero linhas = lease perdida. */

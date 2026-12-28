@@ -1,4 +1,4 @@
-import { PriceTableError, type PriceTableStatus, TARIFF_SCOPES, type TariffScope } from "./price-table.types.js";
+import { type CreatePriceTableInput, PriceTableError, type PriceTableStatus, TARIFF_SCOPES, type TariffScope } from "./price-table.types.js";
 import { VEHICLE_CATEGORIES, type VehicleCategory } from "../vehicle-types/vehicle-types.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -162,4 +162,31 @@ export function parseOptionalSearch(value: unknown): string | undefined {
   const search = optionalString(value);
   if (!search) return undefined;
   return search.slice(0, 120);
+}
+
+export function parsePriceTableCreation(
+  actor: { readonly tenantId: string; readonly userId?: string },
+  body: Readonly<Record<string, unknown>>,
+  branchId: string | undefined,
+  options?: { readonly requireCreationCriteria: true },
+): CreatePriceTableInput {
+  const validFrom = body.valid_from ?? body.validFrom;
+  const validTo = body.valid_to ?? body.validTo;
+  return {
+    tenantId: actor.tenantId,
+    name: parseName(body.name),
+    description: parseOptionalDescription(body.description),
+    currency: parseCurrency(body.currency),
+    version: parseOptionalVersion(body.version) ?? 1,
+    validFrom: options?.requireCreationCriteria ? requireCreationValidFrom(validFrom) : parseOptionalDate(validFrom, "validFrom"),
+    validTo: options?.requireCreationCriteria ? parseOptionalCreationDate(validTo, "validTo") : parseOptionalDate(validTo, "validTo"),
+    scope: options?.requireCreationCriteria ? requireCreationScope(body.scope) : parseOptionalScope(body.scope),
+    vehicleCategory: parseOptionalVehicleCategory(body.vehicle_category ?? body.vehicleCategory),
+    branchId,
+    // Nova tabela sempre nasce em rascunho (RN-CAD-008); publica-se depois via PATCH status.
+    status: "draft",
+    isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
+    createdBy: actor.userId,
+    updatedBy: actor.userId,
+  };
 }
